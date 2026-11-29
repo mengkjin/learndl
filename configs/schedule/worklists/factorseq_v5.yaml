@@ -1,5 +1,7 @@
 fit:
-  - factorseq_v5_graph_market
+  - name: factorseq_v5_graph_market
+    # Resume evaluation with existing checkpoints; do not fit again.
+    stage: 2
   - factorseq_v5_graph_market_events
   - name: factorseq_v4_graph_lr_probe
     stage: 1
@@ -11,6 +13,6 @@ lifecycle:
   step: 2
 stage: 0
 short_test: false
-resume: false
+resume: true
 force: false
-rerun_mark: 3
+rerun_mark: 4

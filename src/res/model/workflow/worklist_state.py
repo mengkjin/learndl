@@ -37,8 +37,8 @@ class WorklistState:
         for key in ('resume', 'force', 'short_test'):
             if key in options and type(options[key]) is not bool:
                 raise ValueError(f'worklist {key} must be a YAML boolean')
-        if 'stage' in options and (type(options['stage']) is not int or options['stage'] not in (0, 1)):
-            raise ValueError('worklist stage must be 0 (fit and test) or 1 (fit only)')
+        if 'stage' in options and (type(options['stage']) is not int or options['stage'] not in (0, 1, 2)):
+            raise ValueError('worklist stage must be 0 (fit and test), 1 (fit only), or 2 (test only)')
         from datetime import datetime
         for key in ('start', 'end'):
             if key in options:

@@ -41,7 +41,7 @@ class WorklistOptionsTest(TestCase):
                       {'name': 'a', 'resuem': True}, {'name': 'a', 'lifecycle': {'step': 0}},
                       {'name': 'a', 'lifecycle': {'step': True}}, {'name': 'a', 'lifecycle': {'stage': 'production'}},
                       {'name': 'a', 'start': 20260230}, {'name': 'a', 'start': 20260101, 'end': 20250101},
-                      {'name': 'a', 'stage': True}, {'name': 'a', 'stage': '1'}, {'name': 'a', 'stage': 2},
+                      {'name': 'a', 'stage': True}, {'name': 'a', 'stage': '1'}, {'name': 'a', 'stage': 3},
                       {'name': 'a', 'mode': 'quick', 'lifecycle': {'mode': 'sparse'}}, {'resume': True}):
             with self.subTest(entry=entry), self.assertRaises(ValueError):
                 WorklistState.entries({'fit': [entry]})
@@ -71,7 +71,7 @@ class WorklistExecutionTest(TestCase):
         self.main = Mock(side_effect=self.train)
         self.enterContext(patch.object(CarryOutScheduleWorkList, '_load_schedule_main', return_value=self.main))
         self.runs = []
-        self.config = {'resume': True, 'fit': ['one', {'name': 'two', 'resume': False, 'mode': 'sparse', 'stage': 1,
+        self.config = {'resume': True, 'fit': ['one', {'name': 'two', 'resume': False, 'mode': 'sparse', 'stage': 2,
                                                       'lifecycle': {'step': 3}}]}
         self.write()
 
@@ -94,7 +94,7 @@ class WorklistExecutionTest(TestCase):
         self.assertNotIn('stage', first.kwargs)
         self.assertNotIn('lifecycle_options', first.kwargs)
         self.assertFalse(second.kwargs['resume'])
-        self.assertEqual(second.kwargs['stage'], 1)
+        self.assertEqual(second.kwargs['stage'], 2)
         self.assertEqual(second.kwargs['lifecycle_options'], {'mode': 'sparse', 'step': 3})
         state = WorklistState('two').read()
         assert state is not None
@@ -115,7 +115,7 @@ class WorklistExecutionTest(TestCase):
         self.assertFalse(decide.call_args.kwargs['resume'])
         CarryOutScheduleWorkList(automatic=True, only_schedule='two', expected_version=request['version']).run()
         self.assertEqual(self.main.call_args.kwargs['lifecycle_options'], {'mode': 'sparse', 'step': 3})
-        self.assertEqual(self.main.call_args.kwargs['stage'], 1)
+        self.assertEqual(self.main.call_args.kwargs['stage'], 2)
         self.assertFalse(self.main.call_args.kwargs['resume'])
         self.assertEqual(self.main.call_args.kwargs['resume_selection'], 'latest')
         self.config['fit'][1]['mode'] = 'quick'
