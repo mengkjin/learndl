@@ -182,7 +182,7 @@ class BackendTaskRecorder:
             self.update_msg['exit_code'] = 1
             self.update_msg['exit_message'] = str(exc_value)
             self.update_msg['exit_error'] = ''.join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-        self.task_db.update_task(self.task_id, backend_updated = True, **self.update_msg)
+        self.task_db.persist_completion(self.task_id, **self.update_msg)
 
     @dataclass(slots = True)
     class ExitMessage:

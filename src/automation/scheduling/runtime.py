@@ -26,6 +26,7 @@ __all__ = [
 ]
 
 import json
+from contextlib import closing
 import os
 import signal
 import sqlite3
@@ -211,7 +212,7 @@ def timeout_override(task_id: str) -> dict[str, Any]:
     path = runtime_dir() / 'runs.sqlite'
     if not path.exists():
         return {}
-    with sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=15) as connection:
+    with closing(sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=2)) as connection:
         row = connection.execute('SELECT data FROM runs JOIN task_links ON runs.id=task_links.run_id WHERE task_id=?', (task_id,)).fetchone()
     if row:
         run = json.loads(row[0])

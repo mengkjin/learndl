@@ -94,6 +94,12 @@ class AutoRunCatchers:
     def exit(self, *args):
         for catcher in self.catchers[::-1]:
             catcher.__exit__(*args)
+            from src.proj.util.catcher import HtmlCatcher
+            if self.task_id and isinstance(catcher, HtmlCatcher):
+                from src.proj.util.script.task_journal import save_journal
+                save_journal(self.task_id, 'outputs', {
+                    'exit_files': [str(p) for p in catcher.export_file_list if p.is_file()],
+                })
         return self
 
 class AutoRunTask(BoundLogger):

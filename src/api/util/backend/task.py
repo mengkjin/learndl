@@ -22,6 +22,7 @@ runs_page_url(script_key)
 
 from __future__ import annotations
 import os , sys , re , time
+import sqlite3
 import pandas as pd
 import psutil
 from typing import Any , Literal , TypeAlias
@@ -276,6 +277,34 @@ class TaskDatabase:
         **kwargs:
             Column-value pairs to write; ``exit_files`` is handled separately.
         """
+        from src.proj.util.script.task_journal import database_busy
+
+        for attempt in range(3):
+            try:
+                self._update_task_once(task_id, backend_updated, **kwargs)
+                return
+            except sqlite3.OperationalError as exc:
+                if not database_busy(exc) or attempt == 2:
+                    raise
+                time.sleep(.1 * (attempt + 1))
+
+    def persist_completion(self, task_id: str, **updates) -> None:
+        """Journal before SQLite access so a busy database cannot lose completion."""
+        from src.proj.util.script.task_journal import database_busy, journal_path, save_journal, read_journal
+
+        outputs = read_journal(task_id, 'outputs').get('exit_files', [])
+        updates['exit_files'] = list(dict.fromkeys(str(p) for p in [*(updates.get('exit_files') or []), *outputs]))
+        save_journal(task_id, 'completion', updates)
+        try:
+            self.update_task(task_id, backend_updated=True, **updates)
+        except sqlite3.OperationalError as exc:
+            if not database_busy(exc):
+                raise
+            Logger.warning(f'Task {task_id}: database busy; completion saved for watchdog replay')
+        else:
+            journal_path(task_id, 'completion').unlink(missing_ok=True)
+
+    def _update_task_once(self, task_id: str, backend_updated: bool = False, **kwargs) -> None:
         if not kwargs or task_id == '': 
             return
         if 'status' in kwargs:
@@ -357,7 +386,25 @@ class TaskDatabase:
             task = self.get_task(task_id)
             if task is None:
                 continue
+            from src.proj.util.script.task_journal import read_journal, journal_path, database_busy
+
+            pending = read_journal(task_id, 'completion')
+            if pending:
+                try:
+                    self.update_task(task_id, backend_updated=True, **pending)
+                except sqlite3.OperationalError as exc:
+                    if not database_busy(exc):
+                        raise
+                    continue  # Durable completion exists: never infer a kill from the PID.
+                journal_path(task_id, 'completion').unlink(missing_ok=True)
+                current = self.get_task(task_id)
+                changed[task_id] = dict(pending, status=current.status if current else pending['status'])
+                continue
             crash_protector_paths = task.get_crash_protector()
+            saved_outputs = read_journal(task_id, 'outputs').get('exit_files', [])
+            recovered_outputs = list(dict.fromkeys(str(p) for p in [
+                *crash_protector_paths, *(task.exit_files or []), *saved_outputs]))
+            recovered_outputs = [str(p) for p in recovered_outputs if Path(p).is_file()]
             if task.is_running and task.pid is None:
                 if timestamp() - task.create_time < starting_timeout:
                     continue
@@ -380,7 +427,7 @@ class TaskDatabase:
                     'exit_error': (
                         f'Process {task.pid} ended unexpectedly before its recorder could persist completion. '
                         + ('See the recovered crash-protector output.' if crash_protector_paths else
-                           'See the registered task output files.' if any(Path(p).is_file() for p in task.exit_files or []) else
+                           'See the registered task output files.' if recovered_outputs else
                            'No persisted task output was recovered.')
                     ),
                 }
@@ -388,6 +435,8 @@ class TaskDatabase:
                     updates['exit_files'] = crash_protector_paths
             else:
                 continue
+            if recovered_outputs:
+                updates['exit_files'] = recovered_outputs
             self.update_task(task_id, backend_updated=True, **updates)
             changed[task_id] = updates
         return changed
