@@ -46,7 +46,7 @@ class NightlyTest(unittest.TestCase):
         from src.api.util.backend.script import ScriptRunner
         from src.automation.scheduling import runner
 
-        entry = ScriptRunner.from_key('1_autorun/8_nightly_maintenance.py')
+        entry = ScriptRunner.from_key('1_autorun/1_nightly_maintenance.py')
         with (patch.object(runner, 'supervise_nightly_script', side_effect=SystemExit(75)) as supervise,
               patch.object(nightly_maintenance, 'run') as work,
               self.assertRaises(SystemExit) as stopped):
@@ -477,27 +477,38 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(tables.call_args.args[2:], (20070104, 20261127))
 
     def test_known_gap_retains_verified_outputs_without_retrying_the_provider(self):
-        date = 20081024
-        archive = self.job.minute_path(date)
-        archive.parent.mkdir()
-        paths = [archive, *(self.root / f'{period}min.feather' for period in migration.bar_min.SEC_PERIODS)]
-        for path in paths:
-            path.write_bytes(path.name.encode())
-        outputs = [{'target': str(path), 'digest': migration.fingerprint(path)} for path in paths]
-        self.job.mark(self.job.repair_stage('prepared'), date, {'outputs': outputs})
-        self.job.mark(self.job.repair_stage('done'), date)
+        dates = (20081024, 20081027)
+        expected = {}
         stage = f'{native.FLAGGED_REVISION}_missing'
-        self.job.mark(stage, date, ['000001.XSHE', '601607.XSHG'])
-        self.assertFalse(native._retain_known_gap(self.job, date))
-        self.job.mark(stage, date, ['601607.XSHG'])
-        with (patch.object(native, 'FLAGGED_DATES', (date,)),
+        for date in dates:
+            archive = self.job.minute_path(date)
+            archive.parent.mkdir(exist_ok=True)
+            paths = [archive, *(self.root / f'{period}min.{date}.feather' for period in migration.bar_min.SEC_PERIODS)]
+            for path in paths:
+                path.write_bytes(path.name.encode())
+            outputs = [{'target': str(path), 'digest': migration.fingerprint(path)} for path in paths]
+            expected[date] = outputs
+            self.job.mark(self.job.repair_stage('prepared'), date, {'outputs': outputs})
+            self.job.mark(self.job.repair_stage('done'), date)
+            self.job.mark(stage, date, ['000001.XSHE', '601607.XSHG'])
+            self.assertFalse(native._retain_known_gap(self.job, date))
+            self.job.mark(stage, date, ['601607.XSHG'])
+        self.assertTrue(native._retain_known_gap(self.job, 20081024))
+        damaged = Path(expected[20081027][-1]['target'])
+        damaged.write_bytes(b'changed')
+        self.assertFalse(native._retain_known_gap(self.job, 20081027))
+        self.assertIsNone(self.job.read(f'{native.FLAGGED_REVISION}_done', 20081027))
+        damaged.write_bytes(damaged.name.encode())
+        with (patch.object(native, 'FLAGGED_DATES', dates),
               patch.object(self.job, 'direct_none', side_effect=AssertionError('provider retried'))):
             identity = native.redownload_flagged_days(self.job)
             self.assertIsNotNone(identity)
             self.assertEqual(native.redownload_flagged_days(self.job), identity)
-        receipt = self.job.require_record(f'{native.FLAGGED_REVISION}_done', date)
-        self.assertEqual(receipt['retained_for_missing'], ['601607.XSHG'])
-        self.assertEqual([migration.fingerprint(path) for path in paths], [item['digest'] for item in outputs])
+        for date, outputs in expected.items():
+            receipt = self.job.require_record(f'{native.FLAGGED_REVISION}_done', date)
+            self.assertEqual(receipt['retained_for_missing'], ['601607.XSHG'])
+            for item in outputs:
+                self.assertEqual(migration.fingerprint(Path(item['target'])), item['digest'])
 
     def test_receipt_missing_after_batch_write_reuses_download(self):
         response = pl.from_pandas(minute_frame(native.DATE).assign(order_book_id='000001.XSHE'))

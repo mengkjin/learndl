@@ -39,8 +39,8 @@ stops starting work at midnight. At 00:10 the supervisor forcibly ends runs
 admitted before that cutoff, including a child whose creation crossed midnight.
 
 For an immediate foreground run on the server, execute
-`PYTHONPATH=. .venv/bin/python scripts/1_autorun/8_nightly_maintenance.py` from the checkout,
-or launch `8_nightly_maintenance.py` in the Task Center. The manual run uses
+`PYTHONPATH=. .venv/bin/python scripts/1_autorun/1_nightly_maintenance.py` from the checkout,
+or launch `1_nightly_maintenance.py` in the Task Center. The manual run uses
 the same supervisor, execution lock, checkpoints and cutoff as the timer.
 A manual start uses the next configured cutoff strictly after it starts.
 With the defaults, a start at or after midnight can run through the previous
@@ -112,9 +112,10 @@ files are retained in `.native_volume_warning_days_v1_backup` where replaced.
 Dates with missing or invalid native minutes stay pending while downloads
 continue for other dates. Later runs prioritize new dates before retrying
 known gaps and retain the live files for each pending date.
-The confirmed unavailable `601607.XSHG` minutes on 2008-10-24 are recorded as
-an exception. Once the existing seven published files pass checksum verification,
-the replay can use them for that date.
+The missing `601607.XSHG` minutes on 2008-10-24 and 2008-10-27 are recorded
+as known gaps. For each date, the replay can use the existing seven published
+files once their checksums pass and the missing list contains only this stock.
+Downstream consumers apply their usual missing-data rules.
 
 Once all 183 dates are verified, a new downstream revision replays the full
 date range of minute-derived risk tables, minute characteristics, factors

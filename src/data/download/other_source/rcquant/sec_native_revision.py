@@ -31,9 +31,11 @@ DATE = 20260608
 REVISION = 'native_20260608_v1'
 
 FLAGGED_REVISION = 'native_volume_warning_days_v1'
-# The 2008 contract list uses the current code. Neither the current nor the
-# historical exchange code returned minutes for this date in the provider check.
-KNOWN_NATIVE_GAPS = {20081024: ['601607.XSHG']}
+# RCQuant's historical stock list uses Shanghai Pharmaceuticals' current code.
+KNOWN_NATIVE_GAPS = {
+    20081024: ['601607.XSHG'],
+    20081027: ['601607.XSHG'],
+}
 # Distinct dates in the completed November 27 history run (task 1795762688).
 FLAGGED_DATES = (
     20070122, 20070329, 20070402, 20070413, 20070416, 20070417, 20070418, 20070419,
