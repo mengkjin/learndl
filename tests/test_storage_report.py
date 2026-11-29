@@ -39,7 +39,12 @@ class StorageReportTest(unittest.TestCase):
 
     def test_depths_totals_and_hidden_files(self):
         for path in ('data/DataBase/DB_trade_ts/min/2025/a', 'models/nn/gru/archive/0/a',
-                     'data/Interim/DataBlock/fit/2025/a', 'data/Export/stock_factor/beta/2025/a',
+                     'data/DataBase/DB_trade_ts/5min/2025/5min.20250102.feather',
+                     'data/DataBase/DB_factor/example/2024/example.20240102.feather',
+                     'data/DataBase/DB_factor/example/2025',
+                     'data/Interim/DataBlock/fit/X_trade.mmap/values.npy',
+                     'data/Interim/MiniBatch/runs/active/train/batch.pt',
+                     'data/Export/stock_factor/beta/2025/a',
                      'results/trade/backtest/run/a', '.logs/model/operation/year/a',
                      '.local_resources/server/cache/deep/a', 'src/package/deep/a', '.git/objects/a'):
             self.file(path)
@@ -53,8 +58,12 @@ class StorageReportTest(unittest.TestCase):
                          '.local_resources/server/cache', 'src/package', '.git/objects', 'empty'):
             self.assertIn(expected, nodes)
         self.assertNotIn('models/nn/gru/archive', nodes)
-        self.assertIn('data/DataBase/DB_trade_ts/min/2025', nodes)
-        self.assertNotIn('data/DataBase/DB_trade_ts/min/2025/a', nodes)
+        for path in ('data/DataBase/DB_trade_ts/min/2025', 'data/DataBase/DB_trade_ts/5min/2025',
+                     'data/DataBase/DB_factor/example/2024', 'data/Export/stock_factor/beta/2025',
+                     'data/Interim/MiniBatch/runs/active', 'data/Interim/DataBlock/fit/X_trade.mmap'):
+            self.assertIn(path, nodes)
+            self.assertFalse(nodes[path].children)
+        self.assertNotIn('data/DataBase/DB_factor/example/2025', nodes)
         expected = self.root.stat().st_blocks * 512 + sum(p.lstat().st_blocks * 512 for p in self.root.rglob('*'))
         self.assertEqual(scan.node.size, expected)
         for node in nodes.values():
@@ -67,26 +76,33 @@ class StorageReportTest(unittest.TestCase):
         os.link(second, self.root / dataset / 'copy.20240302.feather')
         self.file(f'{dataset}/20250102.feather')
         self.file(f'{dataset}/20250230.feather')
-        self.file(f'{dataset}/.receipts/20230101.feather')
+        hidden = self.file(f'{dataset}/.pre_backup/20230101.feather')
+        os.link(hidden, self.root / dataset / '20230101.feather')
         self.file('data/Miscellaneous/Rcquant/etfmin/20240229.feather')
         self.file('data/DataBase/DB_trade_ts/min/scratch/test')
         scan, report = generate_report(self.root, self.root / 'report.html')
         nodes = self.nodes(scan.node)
         node = nodes[dataset]
-        self.assertEqual(node.file_count, 6)
-        self.assertEqual(set(node.years), {'2024', '2025'})
+        self.assertEqual(node.file_count, 7)
+        self.assertEqual(set(node.years), {'2023', '2024', '2025'})
+        backup = nodes[f'{dataset}/.pre_backup']
+        self.assertEqual(backup.size, (hidden.stat().st_blocks + hidden.parent.stat().st_blocks) * 512)
+        self.assertEqual(node.years['2023'].size, 0)
         group = node.years['2024']
         self.assertEqual((group.files, group.first, group.last), (3, '2024-02-29', '2024-03-02'))
         self.assertEqual(group.size, (first.stat().st_blocks + second.stat().st_blocks) * 512)
         self.assertNotIn('data/DataBase/DB_trade_ts/min/scratch', nodes)
         page = report.read_text()
         self.assertIn(f'data-path="{dataset}/2024"', page)
-        self.assertIn('Year total', page)
+        self.assertIn(f'data-path="{dataset}/.pre_backup"', page)
+        self.assertIn('<small class="kind">Multiple files</small>', page)
+        self.assertNotIn(f'data-path="{dataset}/.pre_backup/20230101.feather"', page)
+        self.assertIn('class="load-next"', page.split(f'data-path="{dataset}"', 1)[1].split('</summary>', 1)[0])
         self.assertNotIn('20240229.feather', page)
         with StorageReportServer(report) as server:
             rows = server.children(node.node_id)['html']
             self.assertIn('20240229.feather', rows)
-            self.assertNotIn('Year total', rows)
+            self.assertNotIn('Multiple files', rows)
 
     def test_sparse_hardlinks_and_symlinks(self):
         path = self.file('a/data')

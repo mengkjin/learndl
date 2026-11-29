@@ -18,7 +18,7 @@
     expand: ['全部展开', 'Expand all'], collapse: ['全部折叠', 'Collapse all'],
     item: ['名称', 'Name'], size: ['占用量', 'Size'], share: ['占上级比例', 'Share of parent'],
     file: ['文件', 'File'], link: ['链接', 'Link'], rowIncomplete: ['统计不完整', 'Incomplete'],
-    yearTotal: ['年度汇总', 'Year total'],
+    multipleFiles: ['多个文件', 'Multiple files'],
     more: ['加载下一级', 'Load next level'], loading: ['加载中…', 'Loading…'],
     retry: ['加载失败，重试', 'Load failed — retry'],
     errors: ['扫描错误', 'Scan errors'], errorLimit: ['最多显示前 100 条错误。', 'Showing up to the first 100 errors.'],
@@ -147,7 +147,7 @@
       for (const node of text.slice(1)) node.remove();
     }
     for (const badge of tree.querySelectorAll('.kind')) {
-      const key = badge.closest('.year') ? 'yearTotal' : ['Link', '链接'].includes(badge.textContent) ? 'link' : 'file';
+      const key = badge.closest('.year') ? 'multipleFiles' : ['Link', '链接'].includes(badge.textContent) ? 'link' : 'file';
       if (badge.textContent !== t(key)) badge.textContent = t(key);
     }
     for (const warning of tree.querySelectorAll('strong')) {
