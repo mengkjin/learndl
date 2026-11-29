@@ -28,7 +28,9 @@ from typing import Callable, Any
 
 
 RCQUANT = ('data', 'Miscellaneous', 'Rcquant')
-MINUTE_BARS = ('data', 'DataBase', 'DB_trade_ts', 'min')
+MINIBATCH_RUNS = ('data', 'Interim', 'MiniBatch', 'runs')
+DATABLOCK = ('data', 'Interim', 'DataBlock')
+DATED_TABLE_ROOTS = {'DataBase', 'Export'}
 
 
 @dataclass
@@ -60,6 +62,7 @@ class StorageNode:
     date_start: str | None = None
     date_end: str | None = None
     years: dict[str, YearSummary] | None = None
+    has_unlisted_children: bool = False
 
 
 @dataclass
@@ -80,8 +83,12 @@ def display_depth(parts: tuple[str, ...]) -> int:
     """Depth relative to the scan root; unknown project categories retain two levels."""
     if parts and parts[0] == 'data':
         if parts[:3] == RCQUANT:
+            if len(parts) >= 5 and parts[4].startswith(('.', '~')):
+                return 5
             return 4
-        if len(parts) >= 5 and parts[:4] == MINUTE_BARS:
+        if parts[:4] == MINIBATCH_RUNS or parts[:3] == DATABLOCK:
+            return 5
+        if len(parts) >= 5 and parts[1] in DATED_TABLE_ROOTS:
             year = parts[4]
             if len(year) == 4 and year.isascii() and year.isdigit():
                 return 5
@@ -157,6 +164,12 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
             if is_dir:
                 if visible and len(parts) == 4 and parts[:3] == RCQUANT and not parts[-1].startswith(('.', '~')):
                     node.years = {}
+                directories_only = visible and (
+                    parts == RCQUANT or (
+                        len(parts) == 4 and parts[0] == 'data'
+                        and (parts[1] in DATED_TABLE_ROOTS or parts[:3] == RCQUANT)
+                    )
+                )
                 with os.scandir(path) as iterator:
                     names = sorted(entry.name for entry in iterator)
                 for name in names:
@@ -177,10 +190,11 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
                         node.date_end = max(node.date_end or child.date_end, child.date_end)
                     node.complete = node.complete and child.complete
                     node.has_children = True
-                    if retain and (child.is_dir or parts not in (RCQUANT, MINUTE_BARS)):
+                    if retain and (child.is_dir or not directories_only):
                         node.children.append(child)
                     else:
                         node.own += child.size
+                        node.has_unlisted_children = True
         except OSError as exc:
             error(node, exc)
         if on_node:
@@ -205,7 +219,7 @@ def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
     children = ''.join(render_node(child, node.size, depth + 1)
                        for child in sorted(node.children, key=lambda child: (-child.size, child.path)))
     button = ('<button class="load-next" type="button" hidden>Load next level</button>'
-              if node.is_dir and node.has_children and not node.children else '')
+              if node.is_dir and node.has_children and (not node.children or node.has_unlisted_children) else '')
     if not node.is_dir:
         kind = 'Link' if node.target is not None else 'File'
         return (f'<div class="node file" data-path="{escape(node.path, quote=True)}" '
@@ -223,7 +237,7 @@ def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
         for year, group in sorted(node.years.items(), key=lambda item: (-item[1].size, item[0])):
             share = f'{group.size / node.size:.1%}' if node.size else '—'
             children += (f'<div class="node year" data-path="{escape(node.path, quote=True)}/{year}" data-size="{group.size}">'
-                         f'<div class="entry-row"><span><small class="kind">Year total</small> {year}'
+                         f'<div class="entry-row"><span><small class="kind">Multiple files</small> {year}'
                          f'<span class="description">{group.files:,} files · Dates: {group.first} → {group.last}</span>'
                          f'</span><b>{format_size(group.size)}</b><small>{share}</small></div></div>')
     return (f'<details class="node" data-path="{escape(node.path, quote=True)}" '
