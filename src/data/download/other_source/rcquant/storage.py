@@ -22,7 +22,7 @@ import uuid
 import portalocker
 
 RAW_IPC = 'zstd'
-BAR_IPC = 'uncompressed'
+BAR_IPC = 'lz4'
 GIB = 1 << 30
 MIB = 1 << 20
 
@@ -101,6 +101,13 @@ def atomic_frame(frame, path, *, prefix=None, indent=1, vb_level: Any = 1,
     try:
         if ipc_compression is None:
             result = Save.df(frame, temp, async_save=False, vb_level='never', empty_ok=empty_ok, **kwargs)
+        elif ipc_compression == BAR_IPC:
+            import polars as pl
+            from pyarrow import feather
+            if not isinstance(frame, pl.DataFrame):
+                frame = pl.from_pandas(frame, nan_to_null=False)
+            feather.write_feather(frame.rechunk().to_arrow(), temp, compression=BAR_IPC, version=2)
+            result = True
         else:
             import polars as pl
             if not isinstance(frame, pl.DataFrame):

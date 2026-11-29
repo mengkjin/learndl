@@ -74,7 +74,7 @@ def write_frame(frame, path, *, empty_ok=False, ipc_compression=None):
     if isinstance(frame, pd.DataFrame):
         frame = frame.reset_index(drop=True)
     elif ipc_compression is None:
-        ipc_compression = BAR_IPC
+        ipc_compression = 'uncompressed'
     atomic_frame(frame, path, vb_level='never', empty_ok=empty_ok, ipc_compression=ipc_compression)
     sync_directory(path.parent)
 

@@ -322,8 +322,9 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(sum('202505: 1 published' in line for line in lines), 1)
         self.assertEqual(sum('202504: 2 written' in line for line in lines), 1)
 
-    def test_daily_stock_writer_uses_zstd_for_raw_and_uncompressed_for_periods(self):
+    def test_daily_stock_writer_uses_zstd_for_raw_and_feather_lz4_for_periods(self):
         from src.proj.db.interface.db_path import DBPath
+        from pyarrow import feather
 
         day = 20261127
         frame = minute_frame(day)
@@ -333,15 +334,107 @@ class NightlyTest(unittest.TestCase):
             return self.root / f'{descriptor.key}.{date}.feather'
         with patch.object(bar_min, 'RQ_PATH', self.root), \
                 patch.object(DBPath, 'path_exact', path_exact), \
+                patch.object(feather, 'write_feather', wraps=feather.write_feather) as lz4, \
                 patch.object(pl.DataFrame, 'write_ipc', autospec=True, side_effect=write_ipc) as write:
             bar_min.write_min(frame, day, bar_min.MinDataType.SEC)
             for period in bar_min.SEC_PERIODS:
                 key = bar_min.src_key(bar_min.MinDataType.SEC, period)
                 bar_min._save_bar(frame, 'trade_ts', key, day, vb_level='never')
-        self.assertEqual([call.kwargs['compression'] for call in write.call_args_list],
-                         ['zstd', *['uncompressed'] * 6])
+        self.assertEqual([call.kwargs['compression'] for call in write.call_args_list], ['zstd'])
+        self.assertEqual([call.kwargs['compression'] for call in lz4.call_args_list], ['lz4'] * 6)
         pd.testing.assert_frame_equal(pd.read_feather(self.root / 'secmin' / f'{day}.feather'), frame)
         pd.testing.assert_frame_equal(pd.read_feather(self.root / f'min.{day}.feather'), frame)
+
+    def test_period_lz4_conversion_resumes_without_changing_native_replay_identity(self):
+        from pyarrow import feather
+
+        day, daily = 20081027, 20261125
+        def descriptor(_, key):
+            parent = self.root / key
+            return SimpleNamespace(parent=parent, path_exact=lambda d: parent / str(d // 10000) / f'{key}.{d}.feather')
+
+        frame = pl.DataFrame({'minute': [0, 1, 2] * 1000, 'price': [None, float('nan'), 4.59] * 1000,
+                              'num_trades': [1, 0, 3] * 1000})
+        raw = self.job.minute_path(day)
+        raw.parent.mkdir()
+        frame.write_ipc(raw, compression='zstd')
+        outputs = [{'target': str(raw), 'digest': migration.fingerprint(raw)}]
+        for period in migration.bar_min.SEC_PERIODS:
+            key = migration.bar_min.src_key(migration.SEC, period)
+            path = descriptor('trade_ts', key).path_exact(day)
+            path.parent.mkdir(parents=True)
+            frame.write_ipc(path)
+            outputs.append({'target': str(path), 'digest': migration.fingerprint(path)})
+        extra = descriptor('trade_ts', 'min').path_exact(daily)
+        extra.parent.mkdir(parents=True)
+        frame.write_ipc(extra)
+        self.job.mark(f'{native.FLAGGED_REVISION}_done', day, native._publication_receipt({
+            'outputs': outputs, 'retained_for_missing': ['601607.XSHG']}))
+        first = Path(outputs[1]['target'])
+        replace = recovery.os.replace
+        def interrupt_after_replace(src, dest):
+            replace(src, dest)
+            if dest == first:
+                raise migration.EveningEnded
+        with (patch.object(recovery, 'DBPath', side_effect=descriptor),
+              patch.object(native, 'FLAGGED_DATES', (day,)),
+              patch.object(self.job, 'direct_none', side_effect=AssertionError('provider retried'))):
+            identity = native.redownload_flagged_days(self.job)
+            with (patch.object(recovery.os, 'replace', side_effect=interrupt_after_replace),
+                  self.assertRaises(migration.EveningEnded)):
+                recovery.transcode_periods(self.job, [day])
+            self.assertNotEqual(migration.fingerprint(first), outputs[1]['digest'])
+            self.assertFalse(self.job.read(recovery.PERIOD_TRANSCODE, 'complete'))
+            self.assertEqual(native.redownload_flagged_days(self.job), identity)
+            with patch.object(feather, 'write_feather', wraps=feather.write_feather) as write:
+                recovery.transcode_periods(self.job, [day])
+                recovery.transcode_periods(self.job, [day])
+            self.assertEqual(write.call_count, 6)  # five remaining periods and the daily file
+            self.assertEqual(native.redownload_flagged_days(self.job), identity)
+            for item in outputs:
+                self.assertTrue(recovery.published_matches(self.job, day, item))
+            self.assertEqual(migration.fingerprint(raw), outputs[0]['digest'])
+            for path in [extra, *(Path(item['target']) for item in outputs[1:])]:
+                self.assertTrue(pl.read_ipc(path, memory_map=False).equals(frame))
+
+    def test_period_conversion_preserves_live_file_on_checksum_or_space_failure(self):
+        target = self.root / 'min.20250422.feather'
+        pl.DataFrame({'num_trades': [1, 2]}).write_ipc(target)
+        digest = migration.fingerprint(target)
+        with self.assertRaisesRegex(RuntimeError, 'checksum differs'):
+            recovery._transcode_period(self.job, target, {'digest': 'unexpected'})
+        with (patch.object(recovery, 'check_space', side_effect=SpaceDeferred('disk reserve')),
+              self.assertRaises(SpaceDeferred)):
+            recovery._transcode_period(self.job, target, {'digest': digest})
+        self.assertEqual(migration.fingerprint(target), digest)
+        self.assertIsNone(self.job.read(recovery.PERIOD_TRANSCODE, str(target)))
+
+    def test_verified_pending_period_survives_sqlite_reopen_and_preserves_backup(self):
+        from pyarrow import feather
+
+        target = self.root / 'min.20260608.feather'
+        pl.DataFrame({'num_trades': [17] * 1024}).write_ipc(target)
+        backup = self.root / '.native_20260608_v1_backup' / target.name
+        backup.parent.mkdir()
+        backup.hardlink_to(target)
+        original = migration.fingerprint(target)
+        output = {'target': str(target), 'digest': original}
+        ledger = self.root / 'progress.sqlite'
+        with closing(sqlite3.connect(ledger)) as db:
+            job = migration.Migration(self.root, self.root / 'exfactor', db, None)
+            job.mark(f'{native.REVISION}_done', native.DATE, {'outputs': [output]})
+            with patch.object(recovery.os, 'replace', side_effect=migration.EveningEnded), self.assertRaises(migration.EveningEnded):
+                recovery._transcode_period(job, target, output)
+            self.assertEqual(migration.fingerprint(target), original)
+        with closing(sqlite3.connect(ledger)) as db:
+            job = migration.Migration(self.root, self.root / 'exfactor', db, None)
+            with patch.object(feather, 'write_feather', side_effect=AssertionError('pending file recompressed')):
+                recovery._transcode_period(job, target, output)
+                recovery._transcode_period(job, target, output)
+            self.assertTrue(recovery.published_matches(job, native.DATE, output))
+            self.assertEqual(job.read(f'{native.REVISION}_done', native.DATE)['outputs'], [output])
+        self.assertNotEqual(migration.fingerprint(target), original)
+        self.assertEqual(migration.fingerprint(backup), original)
 
     def test_flagged_native_minutes_resume_batches_and_publish_without_tushare(self):
         from src.data.download.other_source.rcquant.initializer import QuotaExceeded
@@ -401,6 +494,7 @@ class NightlyTest(unittest.TestCase):
         with (patch.object(migration.bar_min, 'RQ_PATH', self.root),
               patch.object(native, 'redownload_flagged_days',
                            side_effect=[QuotaExceeded('daily quota exceeded'), None, 'complete-id']) as refresh,
+              patch.object(recovery, 'transcode_periods') as convert,
               patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers',
                     return_value=True) as replay):
             self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'quota deferred')
@@ -410,7 +504,9 @@ class NightlyTest(unittest.TestCase):
             refresh.assert_called_once()
             self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'waiting on data')
             replay.assert_not_called()
+            convert.assert_not_called()
             self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'complete')
+            convert.assert_called_once()
             replay.assert_called_once()
             self.assertEqual(replay.call_args.kwargs, {'refreshed': 'complete-id'})
 
@@ -591,6 +687,7 @@ class NightlyTest(unittest.TestCase):
                 patch.object(migration.Migration, 'run', return_value=days) as history, \
                 patch.object(migration.Migration, 'mark', mark), \
                 patch.object(native, 'redownload_flagged_days', return_value='refresh-id'), \
+                patch.object(recovery, 'transcode_periods'), \
                 patch.object(Email, 'enqueue_once', side_effect=[False, True, True]) as enqueue, \
                 patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers',
                       return_value=True) as downstream:
