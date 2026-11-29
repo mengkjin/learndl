@@ -11,6 +11,7 @@ from src.automation.version_patch import load_patch_support
 from src.data.preprocess.processors import factors
 from src.data.util import DataBlock
 from src.proj import CALENDAR, Logger, MACHINE, Save
+from src.proj.db.io.torch import torch_load
 from src.res.factor.calculator import FactorCalculator
 
 
@@ -62,8 +63,15 @@ def _rebuild(ctx, processor, allow_create):
     if interrupted.exists() and not path.exists():
         interrupted.rename(path)
     original = DataBlock.path_preprocess(key, frame)
-    if not original.exists() and not allow_create:
+    desktop = MACHINE.platform_coding
+    if not original.exists() and (desktop or not allow_create):
         return None
+    index_path = original / 'index.pt'
+    if desktop and index_path.is_file():
+        dates = torch_load(index_path, migrate_stale=False)['date']
+        if len(dates) and (latest := int(np.max(dates))) <= LAST_GOOD_DATE:
+            Logger.stdout(f'{key}/{frame}: cache through {latest} predates the affected window', vb_level=0)
+            return None
 
     old = processor.load_dump() if frame == 'fit' else DataBlock()
     start = processor.load_start

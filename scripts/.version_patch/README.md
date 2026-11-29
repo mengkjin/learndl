@@ -245,7 +245,9 @@ reads and require investigation.
   the first trading day after 2026-04-10. Predict dumps are rebuilt for the
   current prediction window. Each written dump is checked for usable values
   on its latest stored source date. The attempt backup includes the original
-  dumps and `factor-datablocks.json` with the verified dates.
+  dumps and `factor-datablocks.json` with the verified dates. On macOS, absent
+  caches and mmap caches whose last indexed date is on or before 2026-04-10
+  are skipped without reading factor sources.
 
 If `0.7.11/002` stops at `liquidity/fit` with a string arithmetic error,
 preserve the first attempt's backup. From the affected checkout, this read-only

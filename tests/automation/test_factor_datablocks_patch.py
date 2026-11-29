@@ -39,6 +39,7 @@ class FactorDataBlocksPatchTest(TestCase):
         self.enterContext(patch.object(DataBlock, 'mask_values', lambda block, **_: block))
         self.enterContext(patch.object(migration.MACHINE, 'cuda_server', False))
         self.enterContext(patch.object(migration.MACHINE, 'updatable', False))
+        self.enterContext(patch.object(migration.MACHINE, 'platform_coding', False))
 
     def stored_dates(self, src, key):
         return Dates(self.source_dates if key == self.factor else [])
@@ -90,6 +91,21 @@ class FactorDataBlocksPatchTest(TestCase):
         with self.assertRaisesRegex(ValueError, 'latest stored date 20260414'):
             migration.apply(self.ctx)
         self.assertEqual(path.stat().st_ino, inode)
+
+    def test_desktop_skips_pre_regression_and_missing_caches_before_reading_sources(self):
+        fit_path = self.seed_dump('fit')
+        predict_path = self.seed_dump('predict')
+        files = [path / name for path in (fit_path, predict_path) for name in ('index.pt', 'values/data.bin')]
+        stamps = [path.stat().st_mtime_ns for path in files]
+        with (patch.object(migration.MACHINE, 'platform_coding', True),
+              patch.object(migration.MACHINE, 'updatable', True),
+              patch.object(migration, '_source_window') as source_window):
+            migration.apply(self.ctx)
+            self.assertTrue(migration.verify(self.ctx))
+            source_window.assert_not_called()
+        self.assertEqual([path.stat().st_mtime_ns for path in files], stamps)
+        self.assertFalse((self.ctx.backup_dir / 'fit').exists())
+        self.assertFalse((self.ctx.backup_dir / 'predict').exists())
 
     def test_named_loader_keeps_factor_filters_separate_from_logging(self):
         loader = FactorLoader([self.factor], category1=self.key, notice_empty=False, indent=2, vb_level=4)
@@ -179,6 +195,7 @@ class StoredStockFactorPatchTest(TestCase):
         self.enterContext(patch.object(DataBlock, 'mask_values', lambda block, **_: block))
         self.enterContext(patch.object(migration.MACHINE, 'cuda_server', True))
         self.enterContext(patch.object(migration.MACHINE, 'updatable', True))
+        self.enterContext(patch.object(migration.MACHINE, 'platform_coding', False))
         keys = []
         for processor_name in migration.factors.__all__:
             processor = getattr(migration.factors, processor_name)('fit')
