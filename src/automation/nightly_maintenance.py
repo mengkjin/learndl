@@ -33,7 +33,7 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
     from src.data.download.other_source.rcquant.initializer import QuotaExceeded
     from src.data.download.other_source.rcquant.sec_none_migration import EveningEnded, Migration, REPAIR
     from src.data.download.other_source.rcquant.sec_native_revision import DATE, REVISION, redownload_flagged_days
-    from src.data.download.other_source.rcquant.sec_storage_recovery import recover_storage
+    from src.data.download.other_source.rcquant.sec_storage_recovery import recover_storage, transcode_periods
     from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, disk_full
 
     reserve = yaml.safe_load((PATH.main / 'configs/automation/nightly.yaml').read_text()).get('disk_reserve_gib', 50)
@@ -96,6 +96,9 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
             refreshed = redownload_flagged_days(job)
             if refreshed is None:
                 return 'waiting on data', reason
+            reason = 'trade_ts minute Feather LZ4 conversion before downstream replay'
+            guard()
+            transcode_periods(job, dates)
             guard()
             from src.data.download.other_source.rcquant.sec_minute_downstream import rebuild_minute_consumers
             reason = f'downstream replay, native audit {state / REVISION}'

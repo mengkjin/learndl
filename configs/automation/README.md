@@ -94,7 +94,12 @@ match the published output and its receipt. It transcodes published stock
 `secmin` files to Polars Feather IPC with Zstd and records both digests in the
 same ledger. The native-day and downstream receipts retain their original
 identities. Daily downloads also write stock `secmin` with Zstd. Every new stock
-`trade_ts/min` and 5/10/15/30/60-minute output uses uncompressed Polars IPC.
+`trade_ts/min` and 5/10/15/30/60-minute output uses PyArrow Feather V2 with LZ4.
+After the native refresh and before downstream replay, nightly converts existing
+stock bar files one at a time under the stock-date lock. Each replacement is
+read back and checked for identical schema, rows and values. Per-file receipts
+preserve the original publication digests across interruptions. Conversion uses
+one temporary sibling file and the same disk-space reserve rules as `secmin`.
 Historical success messages are reported by month. Date-specific warnings and
 errors are emitted when found and VWAP audit details remain on disk.
 

@@ -8,6 +8,7 @@ __all__ = [
     'clean_staged',
     'transcode_raw',
     'recover_storage',
+    'transcode_periods',
 ]
 
 from itertools import groupby
@@ -19,15 +20,18 @@ from time import perf_counter
 import pandas as pd
 import polars as pl
 from polars.testing import assert_frame_equal
+from pyarrow import feather
 
 from src.proj import Logger
+from src.proj.db.interface.db_path import DBPath
 
 from . import bar_min
 from .sec_native_revision import FLAGGED_REVISION, REVISION
 from .sec_none_migration import REPAIR, SEC, file_matches, fingerprint, sync_directory, write_frame
-from .storage import GIB, RAW_IPC, check_space, date_lock, frame_bytes
+from .storage import BAR_IPC, GIB, MIB, RAW_IPC, check_space, date_lock, frame_bytes
 
 TRANSCODE = 'secmin_zstd_v1'
+PERIOD_TRANSCODE = 'trade_ts_minute_feather_lz4_v1'
 RECOVERY_RESERVE = 2 * GIB
 
 
@@ -38,7 +42,110 @@ def published_matches(job, date, output):
         if conversion and conversion['before'] == output['digest']:
             if file_matches(target, conversion['after']):
                 return True
+    else:
+        conversion = job.read(PERIOD_TRANSCODE, str(target))
+        if conversion and conversion['before'] == output['digest'] and file_matches(target, conversion['after']):
+            return True
     return file_matches(target, output['digest'])
+
+
+def _transcode_period(job, target, output):
+    """Called under the stock-date lock. The staged inode survives the atomic rename."""
+    identity = bar_min.minute_identity(target)
+    receipt = job.read(PERIOD_TRANSCODE, str(target))
+    expected = output['digest'] if output else None
+    if receipt and (not expected or expected == receipt['before']) and identity == receipt['identity']:
+        return 0
+    before = fingerprint(target)
+    if expected and before != expected and not (
+        receipt and expected == receipt['before'] and before == receipt['after']
+    ):
+        raise RuntimeError(f'Published minute checksum differs, cannot transcode {target}')
+    pending = target.with_name(f'.{target.name}.{PERIOD_TRANSCODE}.pending')
+    if receipt and before == receipt['after']:
+        pending.unlink(missing_ok=True)
+        job.mark(PERIOD_TRANSCODE, str(target), {**receipt, 'identity': identity})
+        return 0
+    if output and output.get('ipc_compression') == BAR_IPC:
+        job.mark(PERIOD_TRANSCODE, str(target), {'before': before, 'after': before, 'identity': identity})
+        return 0
+
+    reclaimable = _allocated(target)
+    if not (receipt and receipt['before'] == before and file_matches(pending, receipt['after'])):
+        # A hard stop can leave one unfinished temporary file. Reclaim it before the space check.
+        pending.unlink(missing_ok=True)
+        table = feather.read_table(target, memory_map=True)
+        reserve = RECOVERY_RESERVE if reclaimable else job.reserve_bytes
+        check_space(target.parent, table.nbytes + MIB, reserve, operation=f'transcode {target.name}')
+        try:
+            feather.write_feather(table, pending, compression=BAR_IPC, version=2)
+            with pending.open('rb') as stream:
+                os.fsync(stream.fileno())
+            restored = feather.read_table(pending)
+            if not table.schema.equals(restored.schema, check_metadata=True):
+                raise ValueError(f'Feather schema changed for {target}')
+            assert_frame_equal(pl.from_arrow(table), pl.from_arrow(restored), check_exact=True)
+            receipt = {'before': before, 'after': fingerprint(pending), 'identity': bar_min.minute_identity(pending)}
+            job.mark(PERIOD_TRANSCODE, str(target), receipt)
+        except Exception:
+            pending.unlink(missing_ok=True)
+            raise
+    saved = reclaimable - _allocated(pending)
+    if before == receipt['after']:
+        pending.unlink()
+        job.mark(PERIOD_TRANSCODE, str(target), {**receipt, 'identity': identity})
+        return 0
+    if saved <= 0:
+        job.check_space(target.parent, 0, operation=f'replace {target.name} without net savings')
+    os.replace(pending, target)
+    sync_directory(target.parent)
+    return saved
+
+
+def transcode_periods(job, history_dates):
+    """Convert the six live stock bar tables, including daily files outside migrated history."""
+    if job.read(PERIOD_TRANSCODE, 'complete') == list(history_dates):
+        Logger.info('Nightly trade_ts minute Feather LZ4 conversion already complete', vb_level=0)
+        return
+    history = set(history_dates)
+    files = {}
+    for period in bar_min.SEC_PERIODS:
+        key = bar_min.src_key(SEC, period)
+        descriptor = DBPath('trade_ts', key)
+        pattern = f'[0-9][0-9][0-9][0-9]/{key}.????????.feather'
+        live_dates = {int(path.stem[-8:]) for path in descriptor.parent.glob(pattern)
+                      if path.stem[-8:].isdigit()}
+        for date in history | live_dates:
+            files.setdefault(date, []).append(descriptor.path_exact(date))
+    Logger.info(f'Nightly trade_ts minute Feather LZ4: checking {len(files)} dates', vb_level=0)
+    for month, days in groupby(sorted(files), key=lambda date: date // 100):
+        saved = 0
+        for date in days:
+            job.guard()
+            with date_lock(job.root, SEC, date):
+                flagged_stage = f'{FLAGGED_REVISION}_done'
+                flagged = job.read(flagged_stage, date)
+                publication = (flagged or job.read(f'{REVISION}_done', date)
+                               or job.read(job.repair_stage('prepared'), date) or {})
+                outputs = {item['target']: item for item in publication.get('outputs', [])}
+                changed_identity = False
+                for target in files[date]:
+                    job.guard()
+                    if date in history and str(target) not in outputs:
+                        raise RuntimeError(f'{date}: missing historical publication receipt for {target}')
+                    saved += _transcode_period(job, target, outputs.get(str(target)))
+                    if flagged:
+                        item = outputs[str(target)]
+                        identity = bar_min.minute_identity(target)
+                        if item.get('file_identity') != identity:
+                            item['file_identity'] = identity
+                            changed_identity = True
+                if changed_identity:
+                    # Keep the source digests that identify the downstream calculation.
+                    job.mark(flagged_stage, date, flagged)
+        Logger.stdout(f'Nightly trade_ts minute Feather LZ4 {month}: verified, {saved / GIB:.2f} GiB reclaimed')
+    job.mark(PERIOD_TRANSCODE, 'complete', list(history_dates))
+    Logger.info(f'Nightly trade_ts minute Feather LZ4 complete: {len(files)} dates', vb_level=0)
 
 
 def _allocated(path):
