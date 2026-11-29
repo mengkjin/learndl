@@ -738,7 +738,7 @@ sys.stdin.buffer.read()
                                              'lock_group': 'daily_update', 'overlap': 'skip', 'timeout_seconds': 60}}}
         store = RunStore(self.scheduling / 'runs.sqlite')
         self.enterContext(patch.object(runner, 'RunStore', return_value=store))
-        self.enterContext(patch.dict(runner.ENTRYPOINTS, daily_update=str(script)))
+        self.enterContext(patch.object(runner, 'resolve_entrypoint', return_value=script))
         self.enterContext(patch.object(ScriptLockMultiple, 'LOCK_DIR', self.scheduling / 'script-locks'))
         popen = subprocess.Popen
         children = []

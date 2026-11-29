@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 
 import psutil
 
-from src.automation.scheduling.config import duration, load_config, schedule_slots
+from src.automation.scheduling.config import EntrypointError, duration, load_config, resolve_entrypoint, schedule_slots
 from src.automation import version_patch
 from src.automation.scheduling.installer import apply_plan, build_plan, command, cron_coverage, external_cron, service, validate_unit
 from src.automation.scheduling.maintenance_gate import MaintenanceBusy
@@ -49,6 +49,33 @@ class ScheduleConfigTest(unittest.TestCase):
         old = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
         self.assertEqual([job.name for job in default_jobs(old)], ['email_outbox', 'task_lifecycle', 'cli_recovery'])
         self.assertEqual(default_jobs({'jobs': {'cli_recovery': {'enabled': False}, 'email_outbox': {'enabled': False}}}), ())
+
+    def test_autorun_numbers_can_change_without_changing_the_entrypoint(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / 'scripts/1_autorun'
+            directory.mkdir(parents=True)
+            script = directory / 'weekly_update.py'
+            script.touch()
+            self.assertEqual(resolve_entrypoint('weekly_update', root), script)
+            numbered = script.rename(directory / '012_weekly_update.py')
+            self.assertEqual(resolve_entrypoint('weekly_update', root), numbered)
+            script.touch()
+            with self.assertRaisesRegex(EntrypointError, r'Ambiguous.*012_weekly_update.py, weekly_update.py'):
+                resolve_entrypoint('weekly_update', root)
+            numbered.unlink()
+            script.rename(directory / 'weekly_update_backup.py')
+            (directory / '.2_weekly_update.py').touch()
+            with self.assertRaisesRegex(EntrypointError, 'Missing script for .weekly_update'):
+                resolve_entrypoint('weekly_update', root)
+
+    def test_installer_rejects_a_missing_registered_script(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = dict(self.config, tasks={'weekly_update': self.config['tasks']['weekly_update']})
+            with self.assertRaisesRegex(EntrypointError, 'Missing script for .weekly_update'):
+                build_plan(config, '', Path(temp), Path(sys.executable), 'Asia/Shanghai')
+        old = f'0 6 * * 6 python {ROOT}/scripts/1_autorun/327_weekly_update.py'
+        self.assertIn('weekly_update', cron_coverage(old, self.config, ROOT, 'Asia/Shanghai')[1])
 
     def test_nightly_maintenance_replaces_the_independent_nine_pm_timer(self):
         plan = build_plan(self.config, '', ROOT, Path(sys.executable), 'Asia/Shanghai')
@@ -456,12 +483,14 @@ class RunnerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             config = load_config(ROOT / 'configs/automation', 'mengkjin-server')
-            fixture = str(ROOT / 'tests/automation/fixtures/scheduler_probe.py')
+            directory = root / 'scripts/1_autorun'
+            directory.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'tests/automation/fixtures/scheduler_probe.py', directory / '93_daily_update.py')
             with self.scheduling_runtime(root), \
                  patch('src.automation.scheduling.runner.installed_config', return_value=config), \
                  patch('src.automation.scheduling.runtime.runtime_dir', return_value=root), \
                  patch.object(ScriptLockMultiple, 'LOCK_DIR', root / 'locks'), \
-                 patch.dict('src.automation.scheduling.runner.ENTRYPOINTS', {'daily_update': fixture}):
+                 patch('src.automation.scheduling.runner.resolve_entrypoint', side_effect=lambda name, _: resolve_entrypoint(name, root)):
                 self.assertEqual(run('daily_update'), 0)
                 store = RunStore(root / 'runs.sqlite')
                 records = store.active()

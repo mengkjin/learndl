@@ -22,7 +22,7 @@ from src.automation import version_patch
 from src.automation.console import logger
 from src.automation.paths import ROOT
 
-from .config import require_installed_config, runtime_dir
+from .config import EntrypointError, require_installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, load_window
 from .autofix_store import Store, state_dir
 from .runtime import RunStore, members
@@ -176,6 +176,10 @@ def worker(task_id):
                                     delay_seconds=time.time() - int(key.rsplit(':', 1)[1]) * 60)
                         try:
                             code = _run(task_id, code_fd=code_fd, request_id=key, config_snapshot=config)
+                        except EntrypointError as exc:
+                            store.schedule_state(key, 'failed')
+                            observation(store, key, status='failed', reason=str(exc), finished_at=time.time())
+                            raise
                         except BaseException:
                             store.schedule_state(key, 'unknown')
                             observation(store, key, status='unknown', reason='launcher outcome requires reconciliation')

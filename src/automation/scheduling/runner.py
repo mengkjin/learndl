@@ -21,7 +21,7 @@ from pathlib import Path
 
 import psutil
 
-from .config import ENTRYPOINTS, installed_config, runtime_dir
+from .config import resolve_entrypoint, installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, latest_nightly_slot, load_window, manual_nightly_slot
 from .runtime import RunStore, members, nightly_hard_deadline
 
@@ -200,13 +200,13 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
             run_record.update(nightly_admitted_at=admitted_at, nightly_cutoff=window.cutoff,
                               hard_deadline=window.hard_deadline)
             nightly_env.update(LEARNDL_NIGHTLY_SLOT=str(slot), LEARNDL_NIGHTLY_CUTOFF=str(window.cutoff))
+        script = str(resolve_entrypoint(task['entrypoint'], PATH.main))
         store.put(run_record)
         read_fd, write_fd = os.pipe()
         lock_fd = lock.acquired_locks[0].fileno()
         env = os.environ.copy()
         env.update(LEARNDL_MANAGED_RUN=run_id, LEARNDL_LOCK_FD=str(lock_fd),
                    LEARNDL_LOCK_GROUP=task['lock_group'], LEARNDL_GATE_FD=str(read_fd), **nightly_env)
-        script = str(PATH.main / ENTRYPOINTS[task['entrypoint']])
         arguments = ['--source=bash', '--email=1', *task['args']] if script_args is None else script_args
         command = [sys.executable, '-m', 'src.automation.scheduling.runner', '_child', script, *arguments]
         from .maintenance_gate import pass_fds, child_env
@@ -277,7 +277,7 @@ def legacy(task_id: str, arguments: list[str]) -> int:
     if not config or not state_dir().exists():
         try:
             with permit(blocking=False), version_patch.business_lease(runtime_dir()) as code_fd:
-                return subprocess.call([sys.executable, str(PATH.main / ENTRYPOINTS[task_id]),
+                return subprocess.call([sys.executable, str(resolve_entrypoint(task_id, PATH.main)),
                                         '--source=bash', '--email=1', *arguments], pass_fds=(code_fd, *pass_fds()))
         except (MaintenanceBusy, version_patch.CodeBusy) as exc:
             logger.info('Calendar task %s waiting: %s', task_id, exc)

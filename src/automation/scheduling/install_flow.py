@@ -37,7 +37,7 @@ import psutil
 from . import installer as install
 from . import install_request as requests
 from .autofix_store import initialize, state_dir
-from .config import ENTRYPOINTS, load_config, runtime_dir
+from .config import ENTRYPOINTS, entrypoint_pattern, load_config, runtime_dir
 from .maintenance_gate import MaintenanceBusy, permit
 from .runtime import boot_id
 from src.automation.paths import config_directory
@@ -121,7 +121,7 @@ def check_business_tasks(plan: dict) -> None:
     if reason:
         raise MaintenanceBusy(reason)
     from src.proj import PATH
-    entrypoints = {str(PATH.main / value) for value in ENTRYPOINTS.values()}
+    entrypoints = [entrypoint_pattern(name, PATH.main) for name in ENTRYPOINTS]
     wrappers = {str(PATH.runs / name) for name in ('daily_update.sh', 'weekly_update.sh', 'rcquant_sec_backfill.sh')}
     from .runtime import RunStore
     owned = {run.get('pid'): run for run in RunStore().active()} if groups is not None else {}
@@ -130,7 +130,8 @@ def check_business_tasks(plan: dict) -> None:
         if registered and abs(registered.get('process_created', -1) - process.create_time()) < .01:
             continue
         argv = process.info.get('cmdline') or []
-        if process.pid != os.getpid() and (entrypoints | wrappers).intersection(argv):
+        if process.pid != os.getpid() and (wrappers.intersection(argv) or any(
+                pattern.fullmatch(arg) for arg in argv for pattern in entrypoints)):
             waiter = state_dir() / f'waiting-{process.pid}.json'
             try:
                 parked = json.loads(waiter.read_text())
