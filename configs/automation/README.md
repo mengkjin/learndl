@@ -516,10 +516,10 @@ watchdog 发送一次启动通知，脚本接手执行后的收尾邮件由脚�
 
 ## Pending email retry
 
-`email_outbox` runs every 60 seconds through the existing watchdog. It retries
-only published entries in `PATH.email_outbox`; it does not generate alerts or
-consume other subsystems' notification queues. No timer reinstall is needed for
-an older nonempty watchdog snapshot: the missing job defaults to enabled.
+The watchdog or its dedicated mail worker runs `email_outbox` every 60 seconds.
+It retries queued SMTP messages and publishes logical notifications from
+`PATH.email_outbox/.notifications/` through Artifact Exchange. Each channel uses
+its own lock. Older nonempty watchdog snapshots default the missing job to enabled.
 
 Retries take the same exclusive `.lock` as ordinary email sending, without waiting.
 If a sender is active the job skips that tick. Reading, SMTP delivery and removal

@@ -1,0 +1,317 @@
+"""Round trips from server mail producers to the local archive without live SMTP."""
+from __future__ import annotations
+
+__all__ = ['MailNotificationTest']
+
+import errno
+import json
+import os
+import runpy
+import tempfile
+import unittest
+from contextlib import nullcontext
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from src.api.learndl_monitor.artifact_library import Library
+from src.automation import watchdog
+from src.automation.artifact_exchange import core, mail_spool
+from src.automation.artifact_exchange.research import CURRENT_TASK
+from src.proj.util.script.autorun import AutoRunTask
+from src.proj.util.script.script_tool import ScriptTool
+from src.proj.util.web import emailer
+from src.proj.util.web.emailer import Email
+from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
+
+
+class MailNotificationTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.outbox = self.root / 'email_outbox'
+        self.share = self.root / 'share'
+        self.share.mkdir()
+        (self.share / '.stfolder').mkdir()
+        self.pub = core.Config(True, 'publisher', self.share, self.root / 'pub', self.root / 'server',
+                               source_host='server')
+        self.rec = core.Config(True, 'receiver', self.share, self.root / 'rec', self.root / 'local',
+                               source_host='local')
+        self.enterContext(patch.object(core.Config, 'load', return_value=self.pub))
+        self.enterContext(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.outbox)))
+        self.enterContext(patch('src.proj.env.MACHINE.emailable', True))
+        self.enterContext(patch.object(Email, 'sender', 'auto@example.test'))
+        self.smtp = self.enterContext(patch.object(Email, '_deliver'))
+        self.enterContext(patch.object(watchdog, 'PATH', SimpleNamespace(email_outbox=self.outbox)))
+
+    def records(self):
+        return sorted((self.outbox / '.notifications').glob('*/notification.json'))
+
+    def received(self):
+        core.receive(self.rec)
+        return list(Library('mail_archive', self.rec, self.root / 'library').rows().values())
+
+    def test_autofix_failure_retains_original_and_worker_recovers_after_publisher_failure(self):
+        original = self.root / 'report.pdf'
+        original.write_bytes(b'original attachment')
+        owner = SimpleNamespace(task_name='autofix_task', execution_status='Error', kwargs={},
+                                init_time=datetime.now(), source='autofix', _mail_original=[('report.pdf', original)])
+        token = CURRENT_TASK.set(owner)
+        connection = OSError('SMTP offline')
+        connection.mail_stage = 'connect'
+        self.smtp.side_effect = connection
+        try:
+            with patch.dict(os.environ, {'LEARNDL_AUTOFIX_ID': 'autofix-run'}):
+                for _ in range(2):
+                    self.assertFalse(Email.send('Repair result', 'Repair failed', 'ops@example.test',
+                                                queue_on_failure=False, archive_task=True, delivery_id='repair:1'))
+                self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 0)
+        finally:
+            CURRENT_TASK.reset(token)
+        self.assertEqual(len(self.records()), 1)
+        original.unlink()
+        (self.share / '.stfolder').rmdir()
+        stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
+        self.assertEqual(stats['pending'], 1)
+        self.assertIn('marker', stats['error'])
+        ledger, = self.pub.state.glob('outbox/*/delivery.json')
+        package = json.loads(ledger.read_text())['id']
+        (self.share / '.stfolder').mkdir()
+        with patch('src.automation.artifact_exchange.mail_spool.time.time', return_value=4e9), \
+                patch('src.proj.env.MACHINE.emailable', False):
+            stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
+        self.assertEqual(stats['published'], 1)
+        self.assertEqual(json.loads(ledger.read_text())['id'], package)
+        item, = self.received()
+        self.assertEqual(item['metadata']['status'], 'Error')
+        self.assertEqual(item['metadata']['notification_id'], 'repair:1')
+        self.assertEqual(item['files'][2][1].read_bytes(), b'original attachment')
+
+    def test_committed_package_replayed_after_receipt_failure_and_receive_is_idempotent(self):
+        self.assertTrue(Email.send('日常更新', '完成', 'ops@example.test'))
+        with core.locked(self.pub, 'mail-notifications'):
+            self.assertIsNotNone(mail_spool.deliver_pending(self.outbox)['error'])
+        save = mail_spool.atomic_json
+
+        def fail_receipt(path, data):
+            if path.name == 'published.json':
+                raise OSError(errno.EIO, 'receipt write interrupted')
+            save(path, data)
+
+        with patch.object(mail_spool, 'atomic_json', side_effect=fail_receipt):
+            self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 0)
+        archive, = self.pub.inbox.glob('*/*/*.zip')
+        saved = archive.read_bytes()
+        item, = self.received()
+        with patch('src.automation.artifact_exchange.mail_spool.time.time', return_value=4e9):
+            self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 1)
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        archive.write_bytes(saved)
+        replay, = self.received()
+        self.assertIn('日常更新', replay['label'])
+        self.assertEqual(item['id'], replay['id'])
+        self.smtp.assert_called_once()
+
+    def test_failed_package_does_not_starve_later_notifications(self):
+        self.assertTrue(Email.send('Older', 'Done'))
+        record, = self.records()
+        (record.parent / 'message.eml').write_bytes(b'corrupt')
+        self.assertEqual(mail_spool.deliver_pending(self.outbox, max_messages=1)['pending'], 1)
+        self.assertTrue(Email.send('Newer', 'Done'))
+        with patch.object(mail_spool.time, 'time', return_value=4e9):
+            stats = mail_spool.deliver_pending(self.outbox, max_messages=1)
+        self.assertEqual((stats['pending'], stats['published']), (1, 1))
+        row, = self.received()
+        self.assertIn('Newer', row['label'])
+
+    def test_direct_queue_and_queue_warning_and_recovery(self):
+        with Email._outbox_lock() as locked:
+            self.assertTrue(locked)
+            queue = Email._queue()
+            queue.notice('batch', subject='Bad SMTP recipient', size=1, status='isolated')
+            from src.shared.file_ops import atomic_json
+
+            atomic_json(self.outbox / '.transport.json', {'next_retry_at': 4e9})
+        self.assertTrue(Email.enqueue_once('Nightly checkpoint', 'Complete', delivery_id='checkpoint'))
+        self.assertTrue(Email.enqueue_once('Nightly checkpoint', 'Complete', delivery_id='checkpoint'))
+        self.assertEqual(watchdog._run_email_outbox(Mock()).stats['mail_archive']['published'], 2)
+        self.smtp.assert_not_called()
+        self.assertEqual(len(self.received()), 2)
+        (self.outbox / '.transport.json').unlink()
+        Email.retry_pending()
+        queue.resolved('batch', 'accepted')
+        receipt = self.outbox / '.notice_delivery.json'
+        state = json.loads(receipt.read_text())
+        state['finished_at'] = 0
+        receipt.write_text(json.dumps(state))
+        Email.retry_pending()
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 1)
+        self.assertEqual(len(self.received()), 3)
+        self.assertEqual(self.smtp.call_count, 3)
+
+    def test_watchdog_freezes_the_first_batch_and_queues_new_failure(self):
+        path = self.root / 'watchdog.json'
+        repository = Mock()
+        calls = []
+        smtp = Mock(side_effect=[False, True, True])
+
+        def sender(title, body, **kwargs):
+            calls.append((title, body, kwargs['delivery_id']))
+            return smtp()
+
+        def deliver(failures):
+            state = watchdog._load_state(path)
+            return watchdog._deliver_alerts(task_db=repository, state=state, unit_failures=failures,
+                                            state_path=path, email_sender=sender)
+
+        self.assertFalse(deliver([('first.service', 'failed')]))
+        self.assertFalse(deliver([('first.service', 'failed'), ('second.service', 'failed')]))
+        self.assertTrue(deliver([('first.service', 'failed')]))
+        self.assertEqual(calls[0], calls[1])
+        self.assertNotEqual(calls[0][2], calls[2][2])
+        self.assertIn('second.service', calls[2][1])
+
+    def test_only_archive_runs_without_credentials_and_opt_out_stays_private(self):
+        task = AutoRunTask('report', email=False, mail_sync=True)
+        task.status = 'Success'
+        task.end_time = datetime.now()
+        task.task_run_id = 'run-1'
+        task.exit_message = 'Done'
+        token = CURRENT_TASK.set(task)
+        try:
+            with patch.object(emailer, '_get_email_setting', side_effect=AssertionError('SMTP settings used')):
+                task.send_email()
+            task.kwargs['mail_sync'] = None
+            task.send_email()
+        finally:
+            CURRENT_TASK.reset(token)
+        self.smtp.assert_not_called()
+        self.assertFalse(Email._pending_outbox())
+        self.assertTrue(Email.send('Private', 'No sync', mail_sync=False))
+        self.assertEqual(len(self.records()), 2)
+        mail_spool.deliver_pending(self.outbox)
+        item, = self.received()
+        self.assertEqual(item['metadata']['smtp_status'], 'disabled')
+        self.assertEqual(item['metadata']['task_run_id'], 'run-1')
+        self.assertEqual(item['metadata']['notification_id'], 'run-1')
+
+    def test_server_can_archive_project_mail_while_smtp_is_disabled(self):
+        with patch('src.proj.env.MACHINE.emailable', False), \
+                patch.object(emailer, '_get_email_setting', side_effect=AssertionError('SMTP settings used')):
+            self.assertFalse(Email.send('Summary', 'Done'))
+            self.assertTrue(TaskResultMail(self.root / 'task-mail')('Task report', 'Done'))
+            self.assertFalse(Email.enqueue_once('Nightly checkpoint', 'Done', delivery_id='checkpoint'))
+            self.assertEqual(watchdog._run_email_outbox(Mock()).stats['mail_archive']['published'], 3)
+        self.smtp.assert_not_called()
+        self.assertEqual({row['metadata']['smtp_status'] for row in self.received()}, {'disabled'})
+
+    def test_script_tool_settings_and_reuse(self):
+        class Recorder:
+            kwargs = {}
+
+            def __call__(self, func):
+                return lambda *args, **kwargs: (self.kwargs.copy(), func(*args, **kwargs))
+
+        def settings(tool, **runtime):
+            receiver = Recorder()
+            tool.autorun_task = receiver
+            tool.backend_recorder = lambda func: func
+            with patch('src.automation.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
+                    patch('src.automation.scheduling.runner.inherited_lock', return_value=True), \
+                    patch('src.proj.util.script.script_tool._resolve_script_header_path', return_value=Path('script.py')), \
+                    patch('src.api.util.backend.ScriptHeader.read_from_file',
+                          return_value=SimpleNamespace(mail_sync=True, email=False)):
+                wrapped = tool(lambda: 'done')
+                first, _ = wrapped(**runtime)
+                second, _ = wrapped()
+            return first, second
+
+        script, _ = settings(ScriptTool('report'), email=True, mail_sync=False)
+        self.assertEqual(script, {'email': True, 'mail_sync': False})
+        _, api = settings(ScriptTool('report', source_mode='api', interaction={'email': False, 'mail_sync': True}),
+                          email=True, mail_sync=False)
+        self.assertEqual(api, {'email': False, 'mail_sync': True})
+        _, decorator = settings(ScriptTool('report', source_mode='api', mail_sync=True, interaction={'email': False}),
+                                mail_sync=False)
+        self.assertTrue(decorator['mail_sync'])
+
+    def test_cli_and_programmatic_notification_settings_share_the_real_recorder(self):
+        from src.api.util.backend.recorder import BackendTaskRecorder
+
+        tool = ScriptTool('training', email=True)
+        with patch('sys.argv', ['train.py', '--email=0', '--mail_sync=true']):
+            recorder = BackendTaskRecorder(**tool._recorder_kwargs)
+        with patch.object(BackendTaskRecorder, '__enter__'), patch.object(BackendTaskRecorder, '__exit__'), \
+                patch.object(recorder, '_func_return'):
+            @recorder
+            def notification_settings(email, mail_sync, **kwargs):
+                return email, mail_sync
+
+            self.assertEqual(notification_settings(), (False, True))
+            self.assertEqual(notification_settings(email=True, mail_sync=False), (True, False))
+
+    def test_split_mail_keeps_one_complete_message_and_retries_only_missing_parts(self):
+        attachments = [self.root / f'report-{index}.bin' for index in range(4)]
+        for attachment in attachments:
+            attachment.write_bytes(os.urandom(8_000))
+        transport = Mock(side_effect=[False] + [True] * 8)
+        directory = self.root / 'task-delivery'
+        self.assertFalse(TaskResultMail(directory, max_bytes=20_000, transport=transport)(
+            'Training report', 'Done', attachments=attachments))
+        ledger = json.loads((directory / 'delivery.json').read_text())
+        self.assertGreater(len(ledger['messages']), 1)
+        self.assertTrue(retry_delivery(directory, transport=transport))
+        self.assertEqual(transport.call_count, len(ledger['messages']) + 1)
+        mail_spool.deliver_pending(self.outbox)
+        row, = self.received()
+        self.assertEqual(row['metadata']['notification_id'], ledger['notification_id'])
+        self.assertEqual([path.read_bytes() for _, path in row['files'][2:]],
+                         [attachment.read_bytes() for attachment in attachments])
+
+    def test_rl_volumes_share_an_archive_when_retry_sends_only_failed_volume(self):
+        from src.res.rl_experimental.bundle import send_bundle
+
+        metadata = self.root / 'run.json'
+        metadata.write_text('{}')
+        parts = [self.root / 'report.zip.001', self.root / 'report.zip.002']
+        for index, part in enumerate(parts):
+            part.write_bytes(bytes([index]))
+        # A submission error for the first volume permits the second to proceed.
+        error = OSError('SMTP submission failed')
+        error.mail_stage = 'submit'
+        self.smtp.side_effect = [error, None, None]
+        with patch('src.res.rl_experimental.bundle._parts', return_value=({'run_id': 'run'}, parts)), \
+                patch('src.automation.artifact_exchange.research.bundle_delivery', return_value=None):
+            send_bundle(metadata)
+            for ledger in self.outbox.glob('.external/*/payload/manifest.json'):
+                state = json.loads(ledger.read_text())
+                for payload in state['messages']:
+                    payload['next_retry_at'] = 0
+                ledger.write_text(json.dumps(state))
+            result = send_bundle(metadata, only_failed=True)
+        self.assertTrue(all(item['sent'] for item in result['parts'].values()))
+        self.assertEqual(self.smtp.call_count, 3)
+        self.assertEqual(len(self.records()), 1)
+        mail_spool.deliver_pending(self.outbox)
+        row, = self.received()
+        self.assertEqual(row['metadata']['volumes'], [part.name for part in parts])
+        self.assertEqual([path.read_bytes() for _, path in row['files'][3:]], [b'\x00', b'\x01'])
+
+    def test_startup_mail_is_excluded(self):
+        with patch('logging.FileHandler'), patch('logging.basicConfig'):
+            module = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/_miscellaneous/startup_notifier.py'))
+        with patch('smtplib.SMTP') as smtp:
+            self.assertTrue(module['send_email']('Startup', 'Booted', dict(
+                sender_email='server@example.test', receiver_email='ops@example.test',
+                server='smtp.example.test', port=25, password='mock')))
+        smtp.return_value.sendmail.assert_called_once()
+        self.assertEqual(self.records(), [])
+
+    def test_same_id_preserves_first_content_and_distinct_calls_stay_distinct(self):
+        message = Email.message('First', 'original')
+        self.assertEqual(Email.retain_notification(message, notification_id='same'), 'same')
+        self.assertIsNone(Email.retain_notification(Email.message('Changed'), notification_id='same'))
+        self.assertTrue(Email.send('First', 'original'))
+        self.assertTrue(Email.send('First', 'original'))
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 3)
+        self.assertEqual([row['label'].split(': ')[-1] for row in self.received()], ['First'] * 3)

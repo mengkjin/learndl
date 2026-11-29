@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from src.shared.file_ops import atomic_json
+
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -194,21 +196,26 @@ def send_bundle(
     delivery_path = metadata.with_name(f"{definition['run_id']}.delivery.json")
     previous = json.loads(delivery_path.read_text(encoding="utf-8")) if delivery_path.is_file() else {"parts": {}}
 
+    from src.proj.env import MACHINE
+
+    archive = transport is None
     if transport is None:
         def default_transport(title: str, body: str, address: str | None, attachments: list[Path]) -> bool:
             from src.proj.util.web.emailer import Email
 
+            if not MACHINE.emailable:
+                return False
             message = Email.message(title, body, address, attachments=attachments)
             return Email.send_with_smtplib(message, address, confirmation_message="RL experiment bundle",
-                                           delivery_id=f"rl-bundle:{metadata}:{attachments[0].name}")
+                                           delivery_id=f"rl-bundle:{metadata}:{attachments[0].name}", archive=False)
 
         transport = default_transport
 
     from src.automation.artifact_exchange.research import bundle_delivery, notice
     transfer = bundle_delivery(metadata)
+    directory = metadata.parent / (metadata.stem + '.analysis_mail')
     if transfer and not delivery_path.exists():
         from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
-        directory = metadata.parent / (metadata.stem + '.analysis_mail')
         if (directory / 'delivery.json').exists():
             ok = retry_delivery(directory)
         else:
@@ -216,6 +223,24 @@ def send_bundle(
                 notice(transfer['records']), recipient=recipient, attachments=bundle_attachments(metadata))
         return {'status': 'sent' if ok else 'failed', 'artifact_delivery': transfer['records']}
 
+    notification_id = previous.get('notification_id')
+    if archive:
+        from src.proj.util.web.emailer import Email
+        from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+
+        if MACHINE.emailable or publisher_wants_mail():
+            # Use the ordered package definition as the identity even when a
+            # subsequent retry sends only a subset of its volumes.
+            group_id = 'rl-bundle:' + hashlib.sha256(str(metadata).encode()).hexdigest()
+            if not notification_id:
+                message = Email.message(f"RL experiment {definition['run_id']}",
+                                        f"Run: {definition['run_id']}\nKeep the manifest beside all volumes.",
+                                        recipient, attachments=[metadata], local_only=not MACHINE.emailable)
+                notification_id = Email.retain_notification(message, notification_id=group_id,
+                                                            volumes=parts, smtp=MACHINE.emailable)
+                if notification_id:
+                    previous['notification_id'] = notification_id
+                    atomic_json(delivery_path, previous)
     states = dict(previous.get("parts", {}))
     total = len(parts)
     for index, part in enumerate(parts, 1):
@@ -232,7 +257,14 @@ def send_bundle(
         sent = bool(transport(title, body, recipient, [part, metadata]))
         states[part.name] = {"sent": sent, "attempted_at": datetime.now(timezone.utc).isoformat()}
         delivery = {"run_id": definition["run_id"], "recipient": recipient, "parts": states}
-        delivery_path.write_text(json.dumps(delivery, ensure_ascii=False, indent=2), encoding="utf-8")
+        if notification_id:
+            delivery["notification_id"] = notification_id
+        atomic_json(delivery_path, delivery)
+    if archive and notification_id and MACHINE.emailable:
+        from src.proj.util.web.emailer import Email
+
+        complete = all(states.get(part.name, {}).get('sent') for part in parts)
+        Email.record_notification_smtp(notification_id, 'sent' if complete else 'pending')
     return json.loads(delivery_path.read_text(encoding="utf-8"))
 
 

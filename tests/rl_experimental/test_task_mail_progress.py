@@ -115,6 +115,10 @@ class TaskMailTest(unittest.TestCase):
             AutoRunTask.send_email(cast(AutoRunTask, task))
             receipt.assert_called_once_with(success=True)
             default.assert_called_once()  # unrelated task behavior unchanged
+            receipt.reset_mock()
+            with patch('src.proj.env.MACHINE.emailable', False):
+                AutoRunTask.send_email(cast(AutoRunTask, task))
+            receipt.assert_not_called()
 
     def test_bounded_batches_retry_only_failed_and_keep_html(self):
         with tempfile.TemporaryDirectory() as tmp:

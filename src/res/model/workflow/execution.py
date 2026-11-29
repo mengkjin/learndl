@@ -216,10 +216,15 @@ class ScheduleWorklist:
                             metadata = {'name': schedule_name, 'revisions': revisions, 'remaining': schedules[index + 1:],
                                         'automatic_source': automatic_source,
                                         'reference': reference_for(worklist, schedule_name)}
+                            mail_options = {'email': True}
+                            if resume_ticket:
+                                mail_options.update({key: resume_ticket[key] for key in ('email', 'mail_sync')
+                                                     if key in resume_ticket})
                             with worklist_entry(metadata), continuation(resume_ticket):
                                 task = self._train_one_schedule(
                                     main, schedule_name=reference_for(worklist, schedule_name), short_test=entry.get('short_test'),
-                                    resume=effective_resume, start=entry.get('start'), end=entry.get('end'), email=True,
+                                    resume=effective_resume, start=entry.get('start'), end=entry.get('end'),
+                                    **mail_options,
                                     **({'stage': entry['stage']} if 'stage' in entry else {}),
                                     **({'lifecycle_options': entry['lifecycle']} if entry.get('lifecycle') else {}),
                                     resume_selection='latest' if automatic else 'interactive',

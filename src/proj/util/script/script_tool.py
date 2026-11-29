@@ -90,6 +90,7 @@ class ScriptTool:
         self.lock_name = lock_name
         self.source_mode = source_mode
         self.interaction = interaction
+        self._email = kwargs.pop('email', None)
         self._recorder_kwargs = kwargs
         self._forfeit_if_done = forfeit_if_done
         self._markdown_catcher = markdown_catcher
@@ -144,30 +145,27 @@ class ScriptTool:
             from src.proj.util.functional.parallel import is_main_process
             if not is_main_process():
                 return inner(*args , **kwargs)
-            self.autorun_task.kwargs = _get_default_args(func) | self.autorun_task.kwargs
+            options = _get_default_args(func)
+            email = self._email if self._email is not None else options.get('email')
             archive = self._mail_sync
-            header = None
-            if self.source_mode != 'api' and (header_path := _resolve_script_header_path()) is not None:
+            if self.source_mode == 'api':
+                from src.api.util.contract import endpoint_schema
+                schema = self.interaction if self.interaction is not None else endpoint_schema(func)
+                if schema:
+                    archive = schema.get('mail_sync', archive)
+                    email = schema.get('email', email)
+                email = bool(email)
+            elif (path := _resolve_script_header_path()) is not None:
                 from src.api.util.backend import ScriptHeader
-                header = ScriptHeader.read_from_file(header_path)
+                header = ScriptHeader.read_from_file(path)
                 if header.mail_sync is not None:
                     archive = header.mail_sync
-            elif self.source_mode == 'api' and self.interaction and 'mail_sync' in self.interaction:
-                archive = self.interaction['mail_sync']
-            self.autorun_task.kwargs['mail_sync'] = kwargs.get('mail_sync', archive)
-            if 'email' in kwargs:
-                self.autorun_task.kwargs['email'] = bool(kwargs['email'])
-            if self.source_mode == 'api':
-                data = self.interaction
-                if data is None:
-                    from src.api.util.contract import endpoint_schema
-                    data = endpoint_schema(func)
-                if data is not None and 'email' in data:
-                    self.autorun_task.kwargs['email'] = bool(data['email'])
-                elif 'email' not in self.autorun_task.kwargs:
-                    self.autorun_task.kwargs['email'] = False
-            elif 'email' not in self.autorun_task.kwargs and header is not None:
-                self.autorun_task.kwargs['email'] = header.email
+                if email is None:
+                    email = header.email
+            options['mail_sync'] = archive
+            if email is not None:
+                options['email'] = email
+            self.autorun_task.kwargs = options | kwargs
             from src.automation.scheduling.runner import inherited_lock
             task_func = self.autorun_task(inner)
             if not inherited_lock(self.lock_name or self.task_name):

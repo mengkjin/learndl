@@ -72,7 +72,9 @@ class TaskWatchdogTest(unittest.TestCase):
         for now in (1000, 1030, 1060):
             self._run(db, sender, now=now)
         self.assertEqual(self.retry_pending.call_count, 2)
-        self.assertEqual(json.loads(self.state_path.read_text())['jobs']['email_outbox']['stats'], {'status': 'complete'})
+        stats = json.loads(self.state_path.read_text())['jobs']['email_outbox']['stats']
+        self.assertEqual(stats['status'], 'complete')
+        self.assertIn('pending', stats['mail_archive'])
 
     def test_email_outbox_old_config_and_explicit_disable(self):
         from src.automation.watchdog import default_jobs
@@ -94,17 +96,17 @@ class TaskWatchdogTest(unittest.TestCase):
 
     def test_newly_killed_task_sends_once_and_retries_delivery(self) -> None:
         db = _FakeTaskDatabase({'train.py@1': {'status': 'killed'}}, {'train.py@1': self.task})
-        attempts = 0
+        attempts = []
 
         def send(*args: Any, **kwargs: Any) -> bool:
-            nonlocal attempts
-            attempts += 1
-            return attempts > 1
+            attempts.append(kwargs['delivery_id'])
+            return len(attempts) > 1
 
         self.assertFalse(self._run(db, send, now=1_000))
         self.assertEqual(json.loads(self.state_path.read_text())['alerts']['pending_tasks'], ['train.py@1'])
         self.assertTrue(self._run(db, send, now=1_060))
-        self.assertEqual(attempts, 2)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
         self.assertEqual(json.loads(self.state_path.read_text())['alerts']['pending_tasks'], [])
 
     def test_cli_kill_uses_interactive_outbox_without_generic_duplicate(self) -> None:

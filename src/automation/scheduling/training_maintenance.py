@@ -179,6 +179,7 @@ def checkpoint(trainer):
                               for name, digest in weights.items()})
     run = trainer.training_run
     trainer.record.purge_retrained_model_preds()
+    task = CURRENT_TASK.get()
     ticket = {
         'id': run.run_id, 'entry': kind, 'managed_parent': managed, 'worklist': worklist,
         'maintenance': request, 'model_path': str(manager.base.absolute()), 'weights': files,
@@ -190,10 +191,12 @@ def checkpoint(trainer):
         'start': config.beg_date, 'end': config.end_date,
         'stage': 0 if 'test' in config.queue_of_stages else 1,
         'short_test': config.short_test,
-        'email': CURRENT_TASK.get().email if CURRENT_TASK.get() is not None else True,
+        'email': task.email if task is not None else True,
         'schedule_name': worklist['reference'] if worklist else (
             config.model_config.schedule_name or (_resume.get() or {}).get('schedule_name')),
     }
+    if task is not None and task.kwargs.get('mail_sync') is not None:
+        ticket['mail_sync'] = task.kwargs['mail_sync']
     admission = training_scheduler.current()
     if admission and (admission['mode'] == 'unified' or (_resume.get() or {}).get('training_priority')):
         ticket['training_priority'] = admission['kind']
@@ -390,6 +393,8 @@ def execute(request):
         with as_script_main(script):
             main = next(iter(dynamic_modules(script))).main
             options = {'email': ticket['email'], 'short_test': ticket['short_test']}
+            if 'mail_sync' in ticket:
+                options['mail_sync'] = ticket['mail_sync']
             if ticket['entry'] == 'schedule':
                 options.update(schedule_name=ticket['schedule_name'], resume=True,
                                base_path=ticket['model_path'])

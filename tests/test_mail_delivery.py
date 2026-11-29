@@ -259,6 +259,7 @@ class QueueTest(unittest.TestCase):
         self.enterContext(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.root)))
         self.enterContext(patch.object(emailer, 'MACHINE', SimpleNamespace(emailable=True)))
         self.enterContext(patch.object(Email, 'logger', Mock()))
+        self.enterContext(patch.object(Email, 'sender', 'server@example.test'))
         self.enterContext(patch.object(Email, 'max_message_bytes', 50000))
         self.deliver = self.enterContext(patch.object(Email, '_deliver'))
         self.now = [1_800_000_000.0]

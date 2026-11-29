@@ -248,7 +248,7 @@ class ExchangeTest(unittest.TestCase):
         from email.message import EmailMessage
         from types import SimpleNamespace
         from src.api.learndl_monitor.artifact_library import Library
-        from src.automation.artifact_exchange.mail_archive import archive_message
+        from src.automation.artifact_exchange.mail_spool import deliver_pending, retain
         from src.automation.artifact_exchange.research import CURRENT_TASK
 
         message = EmailMessage()
@@ -263,12 +263,12 @@ class ExchangeTest(unittest.TestCase):
                                 init_time=datetime.now(), _mail_original=[('report.txt', original)])
         token = CURRENT_TASK.set(owner)
         try:
-            with patch('src.automation.artifact_exchange.mail_archive.Config.load', return_value=self.pub), \
-                    patch('src.automation.artifact_exchange.research.log_results'):
-                archive_message(message, main_task=True, notification_id='one')
-                archive_message(message, main_task=True, notification_id='one')
+            outbox = self.root / 'email_outbox'
+            retain(outbox, message, main_task=True, notification_id='one')
+            retain(outbox, message, main_task=True, notification_id='one')
         finally:
             CURRENT_TASK.reset(token)
+        self.assertEqual(deliver_pending(outbox, config=self.pub)['published'], 1)
         self.assertEqual(len(receive(self.rec)), 1)
         library = Library('mail_archive', self.rec, self.root / 'library')
         row, = library.rows().values()
@@ -294,13 +294,12 @@ class ExchangeTest(unittest.TestCase):
 
     def test_disabled_mail_override_keeps_archive_private(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.mail_archive import publisher
+        from src.automation.artifact_exchange.mail_archive import enabled
 
         owner = SimpleNamespace(task_name='daily_update', kwargs={'mail_sync': 'false'})
-        with patch('src.automation.artifact_exchange.mail_archive.Config.load', return_value=self.pub):
-            self.assertIs(publisher(None), self.pub)
-            self.assertIsNone(publisher(owner))
-            self.assertIs(publisher(owner, override=True), self.pub)
+        self.assertTrue(enabled(None))
+        self.assertFalse(enabled(owner))
+        self.assertTrue(enabled(owner, True))
 
     def test_static_mail_html_retains_format_and_drops_active_content(self):
         from src.api.learndl_monitor.mail_html import static_mail_html

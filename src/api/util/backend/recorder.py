@@ -87,7 +87,9 @@ class BackendTaskRecorder:
         @wraps(func)
         def wrapper(*args , **kwargs):
             with self:
-                ret = func(*args , **kwargs , **self.params)
+                # The supervisor owns the frozen request inside Autofix.
+                params = kwargs | self.params if os.environ.get('LEARNDL_AUTOFIX_ID') else self.params | kwargs
+                ret = func(*args, **params)
                 self._func_return(ret)
             return ret
         return wrapper

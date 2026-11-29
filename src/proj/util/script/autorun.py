@@ -438,7 +438,9 @@ class AutoRunTask(BoundLogger):
             return
         from src.automation.scheduling.recovery import script_result
         script_result(self.execution_status)
-        if self.email: 
+        from src.automation.artifact_exchange.mail_archive import enabled
+        archive_only = self.kwargs.get('mail_sync') is not None and enabled(self)
+        if self.email or archive_only:
             title = f'{self.execution_status} - {self.task_name.replace("_", " ").title()} - {self.time_str}'
             bodies = [
                 f'Machine : {MACHINE.name}' ,
@@ -460,14 +462,21 @@ class AutoRunTask(BoundLogger):
             # Optional task-owned delivery (e.g. size-bounded RL result parts).
             # It runs after HtmlCatcher closes and must return True only when all
             # parts reached SMTP. Other tasks retain the existing outbox behavior.
-            sender = getattr(self, 'email_sender', None) or Email.send
-            if sender == Email.send:
-                sent = Email.send(title, '\n'.join(bodies), recipient=self.kwargs.get('email_recipient'),
-                                  confirmation_message='Autorun', attachments=self.exit_files,
-                                  project_attachments=True, archive_task=True)
+            body = '\n'.join(bodies)
+            options: dict[str, Any] = {
+                'recipient': self.kwargs.get('email_recipient'), 'attachments': self.exit_files,
+                'project_attachments': True,
+            }
+            if not self.email:
+                Email.archive_only(title, body, **options)
+                return
+            sender = getattr(self, 'email_sender', None)
+            if sender is None or sender == Email.send:
+                sent = Email.send(title, body, confirmation_message='Autorun', archive_task=True, **options)
             else:
-                sent = sender(title , '\n'.join(bodies) , recipient=self.kwargs.get('email_recipient'),
-                              confirmation_message='Autorun' , attachments = self.exit_files , project_attachments = True)
+                sent = sender(title, body, confirmation_message='Autorun', **options)
+                # TaskResultMail also returns True when disabled by machine policy.
+                sent = bool(sent and MACHINE.emailable)
             if getattr(self, '_autofix_primary', False):
                 from src.automation.scheduling.autofix_sandbox import script_event
                 script_event('mail', enabled=True, delivered=bool(sent))

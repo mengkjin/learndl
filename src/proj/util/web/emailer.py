@@ -75,6 +75,14 @@ def _fsync_dir(path : Path) -> None:
     finally:
         os.close(fd)
 
+class _SMTPSetting:
+    def __init__(self, name: str):
+        self.name = name
+
+    def __get__(self, instance, owner) -> Any:
+        return _get_email_setting(self.name)
+
+
 class Email(BoundLogger, metaclass=NoInstance):
     """
     Email class for sending email with attachment
@@ -86,10 +94,10 @@ class Email(BoundLogger, metaclass=NoInstance):
             'results/detailed_alpha_data.xlsx' , filename = 'detailed_alpha_data_gru.xlsx'))
     """
     max_message_bytes: int = MAX_BYTES
-    smtp_server : str = _get_email_setting('smtp_server')
-    smtp_port : int | Literal['auto'] = _get_email_setting('smtp_port')
-    sender : str = _get_email_setting('sender')
-    password : str = _get_email_setting('password')
+    smtp_server = _SMTPSetting('smtp_server')
+    smtp_port = _SMTPSetting('smtp_port')
+    sender = _SMTPSetting('sender')
+    password = _SMTPSetting('password')
 
     @classmethod
     def recipient(cls , recipient : str | None = None) -> str:
@@ -102,11 +110,11 @@ class Email(BoundLogger, metaclass=NoInstance):
     @classmethod
     def message(cls , title : str  , body : str | None = None , recipient : str | None = None , * ,
                 attachments : AttachmentSpec | Sequence[AttachmentSpec] | None = None ,
-                project_attachments : bool = False ,
+                project_attachments : bool = False , local_only: bool = False,
                 title_prefix : str | None = f'Learndl [{MACHINE.nickname}]:') -> Message:
         message = MIMEMultipart()
-        message['From'] = cls.sender
-        message['To'] = cls.recipient(recipient)
+        message['From'] = 'learndl@localhost' if local_only else cls.sender
+        message['To'] = (recipient or 'learndl@localhost') if local_only else cls.recipient(recipient)
         message['Subject'] = f'{title_prefix} {title}' if title_prefix else title
 
         if attachments is None:
@@ -206,16 +214,15 @@ class Email(BoundLogger, metaclass=NoInstance):
             return False
         if delivery_id is None and not needs_preparation(message, cls.max_message_bytes):
             delivery_id = uuid.uuid4().hex
+        notice = None
         try:
             if archive:
-                from src.automation.artifact_exchange.mail_archive import archive_message
-
                 if recipient:
                     if message.get('To'):
                         message.replace_header('To', recipient)
                     else:
                         message['To'] = recipient
-                archive_message(message, notification_id=delivery_id or fingerprint(message))
+                notice = cls.retain_notification(message, notification_id=delivery_id or fingerprint(message))
             with cls._outbox_lock() as locked:
                 if not locked:
                     return False
@@ -223,6 +230,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         except Exception as error:
             cls.logger.error(f'Email external delivery failed: {type(error).__name__}: {error}')
             return False
+        cls.record_notification_smtp(notice, 'sent' if sent else 'pending')
         if sent and confirmation_message:
             cls.logger.success(f'Send email {confirmation_message}')
         return sent
@@ -293,7 +301,7 @@ class Email(BoundLogger, metaclass=NoInstance):
 
     @classmethod
     def _enqueue(cls, message: Message, confirmation_message: str, last_error: str,
-                 attempts: int = 0, *, name: str | None = None) -> Path:
+                 attempts: int = 0, *, name: str | None = None, notification_id: str | None = None) -> Path:
         """Publish one assembled message. The directory appears only after both files exist."""
         root = PATH.email_outbox
         root.mkdir(parents = True , exist_ok = True)
@@ -311,6 +319,9 @@ class Email(BoundLogger, metaclass=NoInstance):
                 'subject': str(message.get('Subject', '')),
                 'source_bytes': (staging / 'message.eml').stat().st_size,
             }
+            if notification_id is not None:
+                meta['notification_id'] = notification_id
+                cls.record_notification_smtp(notification_id, 'queued')
             cls._write_meta(staging , meta)
             _fsync_dir(staging)
             dest = root / name
@@ -326,15 +337,24 @@ class Email(BoundLogger, metaclass=NoInstance):
     def enqueue_once(cls, title: str, body: str, *, delivery_id: str) -> bool:
         """Persist an event in the ordinary outbox, including retries after caller interruption."""
         if not MACHINE.emailable:
+            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+
+            if publisher_wants_mail():
+                cls.retain_notification(cls.message(title, body, local_only=True),
+                                        notification_id=delivery_id, smtp=False)
             return False
         name = 'event-' + sha256(delivery_id.encode()).hexdigest()
         with cls._outbox_lock() as locked:
             if not locked:
                 return False
             root = PATH.email_outbox
-            if any((directory / name).is_dir() for directory in (root, root / '.archive', root / 'dead')):
-                return True
-            cls._enqueue(cls.message(title, body), '', '', name=name)
+            for directory in (root, root / '.archive', root / 'dead'):
+                folder = directory / name
+                if folder.is_dir():
+                    return True
+            message = cls.message(title, body)
+            notice = cls.retain_notification(message, notification_id=delivery_id)
+            cls._enqueue(message, '', '', name=name, notification_id=notice)
             return True
 
     @classmethod
@@ -342,6 +362,10 @@ class Email(BoundLogger, metaclass=NoInstance):
         """Isolate rejected/corrupt mail, preserving corrupt metadata for inspection."""
         if meta is not None:
             cls._write_meta(folder , meta)
+        else:
+            meta = json.loads((folder / 'meta.json').read_text())
+        if meta:
+            cls.record_notification_smtp(meta.get('notification_id'), 'isolated')
         dead = PATH.email_outbox / 'dead'
         dead.mkdir(parents = True , exist_ok = True)
         dest = dead / folder.name
@@ -390,6 +414,24 @@ class Email(BoundLogger, metaclass=NoInstance):
         return stats
 
     @classmethod
+    def retain_notification(cls, message, **options):
+        from src.automation.artifact_exchange.mail_spool import retain
+
+        return retain(PATH.email_outbox, message, **options)
+
+    @classmethod
+    def record_notification_smtp(cls, notification_id, status):
+        from src.automation.artifact_exchange.mail_spool import record_smtp
+
+        record_smtp(PATH.email_outbox, notification_id, status)
+
+    @classmethod
+    def archive_only(cls, title, body, recipient=None, *, attachments=None, project_attachments=False):
+        message = cls.message(title, body, recipient, attachments=attachments,
+                              project_attachments=project_attachments, local_only=True)
+        return cls.retain_notification(message, override=True, main_task=True, smtp=False)
+
+    @classmethod
     def send(cls, title: str, body: str = 'This is test! Hello, World!', recipient: str | None = None, *,
              attachments: AttachmentSpec | Sequence[AttachmentSpec] | None = None,
              project_attachments: bool = False, title_prefix: str | None = f'Learndl [{MACHINE.nickname}]:',
@@ -401,18 +443,25 @@ class Email(BoundLogger, metaclass=NoInstance):
         Automatic mail has a single durable outbox owner. External callers use
         queue_on_failure=False and a stable delivery_id to retry only unsent parts.
         """
-        if not MACHINE.emailable:
-            cls.logger.alert1(f'{MACHINE.name} is not available for email, skip sending email')
+        smtp = MACHINE.emailable
+        if not smtp:
+            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+
+            if not publisher_wants_mail(mail_sync):
+                return False
+        message = cls.message(title, body, recipient, attachments=attachments, project_attachments=project_attachments,
+                              title_prefix=title_prefix, local_only=not smtp)
+        notice = cls.retain_notification(message, override=mail_sync, main_task=archive_task,
+                                         notification_id=delivery_id, smtp=smtp)
+        if not smtp:
             return False
-        message = cls.message(title, body, recipient, attachments=attachments,
-                              project_attachments=project_attachments, title_prefix=title_prefix)
-        from src.automation.artifact_exchange.mail_archive import archive_message
-        archive_message(message, override=mail_sync, main_task=archive_task, notification_id=delivery_id)
         if not queue_on_failure:
-            return cls.send_with_smtplib(message, recipient, confirmation_message, delivery_id=delivery_id,
+            sent = cls.send_with_smtplib(message, recipient, confirmation_message, delivery_id=delivery_id,
                                          archive=False)
+            cls.record_notification_smtp(notice, 'sent' if sent else 'pending')
+            return sent
         # Publish before network work. A competing worker can safely deliver this entry.
-        folder = cls._enqueue(message, confirmation_message, '')
+        folder = cls._enqueue(message, confirmation_message, '', notification_id=notice)
         del message
         with cls._outbox_lock() as locked:
             if not locked:

@@ -83,15 +83,17 @@ class MailQueue:
         # Repeated attempts for the same problem must not generate repeated warnings.
         return digest(json.dumps([row['status'], row['error']], ensure_ascii=False).encode())
 
+    def _notice_message(self, receipt, index, page):
+        message = self.api.message(f'Mail delivery status [{index}/{len(receipt["pages"])}]',
+                                   '邮件发送异常 / 恢复摘要（无原始附件）\n\n' + page['body'])
+        message['Message-ID'] = f'<notice.{receipt["id"]}.{index}@learndl.local>'
+        return message
+
     def deliver_notices(self, budget):
-        if self.cooling() or not budget.available():
-            return
         notices_path = self.root / '.notices.json'
         notices = read_json(notices_path)
         receipt_path = self.root / '.notice_delivery.json'
         receipt: dict[str, Any] = read_json(receipt_path)
-        if receipt.get('next_retry_at', 0) > time.time():
-            return
         if receipt.get('complete', True):
             changed = {}
             for key, row in notices.items():
@@ -123,16 +125,26 @@ class MailQueue:
                            id=uuid.uuid4().hex)
             atomic_json(receipt_path, receipt)
         for index, page in enumerate(receipt['pages'], 1):
+            if page['sent'] or 'notification_id' in page:
+                continue
+            message = self._notice_message(receipt, index, page)
+            notification_id = f'mail-queue:{receipt["id"]}:{index}'
+            notice = self.api.retain_notification(message, notification_id=notification_id, task='mail_queue')
+            if notice:
+                page['notification_id'] = notice
+                atomic_json(receipt_path, receipt)
+        if self.cooling() or receipt.get('next_retry_at', 0) > time.time():
+            return
+        for index, page in enumerate(receipt['pages'], 1):
             if page['sent'] or not budget.available():
                 continue
-            message = self.api.message(f'Mail delivery status [{index}/{len(receipt["pages"])}]',
-                                       '邮件发送异常 / 恢复摘要（无原始附件）\n\n' + page['body'])
-            message['Message-ID'] = f'<notice.{receipt["id"]}.{index}@learndl.local>'
+            message = self._notice_message(receipt, index, page)
             budget.attempt()
             try:
                 self.api._deliver(message)
             except Exception as error:
                 # No notification about a failed notification. Persist and retry after cooling.
+                self.api.record_notification_smtp(page.get('notification_id'), 'pending')
                 receipt.update(last_error=f'{type(error).__name__}: {error}', next_retry_at=time.time()+300)
                 atomic_json(receipt_path, receipt)
                 if getattr(error, 'mail_stage', 'connect') in ('connect', 'tls', 'auth'):
@@ -140,6 +152,7 @@ class MailQueue:
                 return
             self.connected()
             page['sent'] = True
+            self.api.record_notification_smtp(page.get('notification_id'), 'sent')
             atomic_json(receipt_path, receipt)
         if all(p['sent'] for p in receipt['pages']):
             current = read_json(notices_path)
@@ -183,6 +196,7 @@ class MailQueue:
     def archive(self, folder):
         self.resolved(folder.name, 'all messages accepted')
         meta = read_json(folder / 'meta.json')
+        self.api.record_notification_smtp(meta.get('notification_id'), 'sent')
         if meta.get('confirmation_message'):
             self.api.logger.success(f'Send email {meta["confirmation_message"]}')
         dest = self.root / '.archive' / folder.name

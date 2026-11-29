@@ -83,7 +83,11 @@ class TrainingMaintenanceTest(TestCase):
                     train()
             self.assertFalse((self.root / 'maintenance-resumes').exists())
             sync.reset_mock()
-            pause = train()
+            with patch('src.automation.artifact_exchange.research.CURRENT_TASK') as current:
+                current.get.return_value = SimpleNamespace(email=False, kwargs={'mail_sync': True})
+                pause = train()
+        self.assertFalse(pause.ticket['email'])
+        self.assertTrue(pause.ticket['mail_sync'])
         sync.assert_called_once_with(raise_first_error=True, caller_name='maintenance checkpoint')
         recorder.purge_retrained_model_preds.assert_called_once_with()
         assert isinstance(pause, maintenance.TrainingPaused)

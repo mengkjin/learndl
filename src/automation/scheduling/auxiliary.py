@@ -67,7 +67,9 @@ def control_notice(detail):
 
 
 def deliver(context, sender):
-    from src.automation.watchdog import _load_state, _save_state, _deliver_alerts
+    from src.automation.watchdog import (
+        _deliver_alerts, _load_state, _remember_unit_failures, _reset_unit_alert, _save_state,
+    )
     path = runtime_dir() / 'auxiliary' / 'alerts.json'
     state = _load_state(path)
     with queue() as db:
@@ -83,10 +85,11 @@ def deliver(context, sender):
         alerts['task_alerted'] = sorted(set(alerts.get('task_alerted', [])) | set(packet['alerts'].get('task_alerted', [])))
         if packet['probed']:
             failed = {unit for unit, _ in packet['failures']}
-            for unit in alerts.get('unit_alerted', {}):
+            for unit in set(alerts['unit_alerted']) | {event['unit'] for event in alerts.get('pending_units', [])}:
                 if unit not in failed:
-                    alerts['unit_alerted'][unit] = False
+                    _reset_unit_alert(alerts, unit)
             state['failures'] = packet['failures']
+            _remember_unit_failures(alerts, state['failures'])
         state['snapshot'] = sequence
     _save_state(path, state)
     # Receipts and cursor are owned only by this single-instance mail worker.
@@ -174,6 +177,14 @@ def worker(name):
                     deliver(context, Email.send)
                 except Exception as exc:
                     errors.append(f'{type(exc).__name__}: {exc}')
+                if not due:
+                    from src.automation.artifact_exchange.mail_spool import deliver_pending
+                    from src.proj import PATH
+
+                    try:
+                        state.setdefault('stats', {})['mail_archive'] = deliver_pending(PATH.email_outbox)
+                    except Exception as exc:
+                        errors.append(f'Mail archive: {type(exc).__name__}: {exc}')
             state.update(status='error' if errors else 'complete', error='; '.join(errors) or None,
                          finished_at=time.time())
             state['last_error'] = state['error']

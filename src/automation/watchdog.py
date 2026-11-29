@@ -11,13 +11,16 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Protocol
+from uuid import uuid4
 
 from src.api.task_monitor.output import OutputCache
 from src.api.util.backend.task import TaskDatabase, TaskItem
@@ -195,7 +198,13 @@ def _run_task_monitor_cache(context: _WatchdogContext) -> JobResult:
 
 def _run_email_outbox(context: _WatchdogContext) -> JobResult:
     from src.proj.util.web.emailer import Email
-    return JobResult(stats=Email.retry_pending())
+    from src.automation.artifact_exchange.mail_spool import deliver_pending
+
+    try:
+        stats = Email.retry_pending()
+    finally:
+        archive = deliver_pending(PATH.email_outbox)
+    return JobResult(stats=stats | {'mail_archive': archive})
 
 
 def _run_task_timeouts(context: _WatchdogContext) -> JobResult:
@@ -311,6 +320,29 @@ def _task_description(task_id: str, task: TaskItem | None) -> tuple[str, list[Pa
     return '\n'.join(lines), attachments
 
 
+def _reset_unit_alert(alerts: dict, unit: str) -> None:
+    alerts['unit_alerted'][unit] = False
+    generations = alerts.setdefault('unit_generations', {})
+    generation = generations.get(unit, 0)
+    batch = alerts.get('delivery_batch') or {}
+    pending = alerts.get('pending_units', [])
+    if (batch.get('units', {}).get(unit) == generation
+            or any(event['unit'] == unit and event['generation'] == generation for event in pending)):
+        generations[unit] = generation + 1
+
+
+def _remember_unit_failures(alerts: dict, failures: Sequence[tuple[str, str]]) -> None:
+    pending = alerts.setdefault('pending_units', [])
+    batch = alerts.get('delivery_batch') or {}
+    seen = {(event['unit'], event['generation']) for event in pending}
+    seen.update(batch.get('units', {}).items())
+    for unit, status in failures:
+        generation = alerts.get('unit_generations', {}).get(unit, 0)
+        if not alerts['unit_alerted'].get(unit, False) and (unit, generation) not in seen:
+            pending.append({'unit': unit, 'status': status, 'generation': generation})
+            seen.add((unit, generation))
+
+
 def _deliver_alerts(
     *, task_db: _TaskRepository, state: dict[str, Any], unit_failures: Sequence[tuple[str, str]],
     state_path: Path, email_sender: Callable[..., bool] | None,
@@ -326,44 +358,77 @@ def _deliver_alerts(
     unit_alerted = {str(key): bool(value) for key, value in alerts.get('unit_alerted', {}).items()}
     for unit, _ in unit_failures:
         unit_alerted.setdefault(unit, False)
-    new_unit_failures = [(unit, status) for unit, status in unit_failures if not unit_alerted.get(unit, False)]
     alerts.update({'pending_tasks': sorted(pending_tasks), 'unit_alerted': unit_alerted})
+    _remember_unit_failures(alerts, unit_failures)
     _save_state(state_path, state)
-    if not pending_tasks and not new_unit_failures:
-        return True
-
-    sections: list[str] = []
-    attachments: list[Path] = []
-    for task_id in sorted(pending_tasks):
-        description, task_attachments = _task_description(task_id, task_db.get_task(task_id))
-        sections.append(description)
-        attachments.extend(task_attachments)
-    for unit, status in new_unit_failures:
-        sections.append(f'Systemd unit: {unit}\nStatus: {status}')
-    body = '\n\n'.join([
-        'The Learndl watchdog detected services or scripts that stopped unexpectedly.',
-        *sections,
-        f'Watchdog host: {MACHINE.name}',
-        f'Watchdog state: {state_path}',
-    ])
+    batch = alerts.get('delivery_batch')
+    if batch is None:
+        new_unit_failures = alerts['pending_units']
+        if not pending_tasks and not new_unit_failures:
+            return True
+        sections: list[str] = []
+        attachments: list[Path] = []
+        for task_id in sorted(pending_tasks):
+            description, task_attachments = _task_description(task_id, task_db.get_task(task_id))
+            sections.append(description)
+            attachments.extend(task_attachments)
+        for event in new_unit_failures:
+            sections.append(f'Systemd unit: {event["unit"]}\nStatus: {event["status"]}')
+        body = '\n\n'.join([
+            'The Learndl watchdog detected services or scripts that stopped unexpectedly.',
+            *sections,
+            f'Watchdog host: {MACHINE.name}',
+            f'Watchdog state: {state_path}',
+        ])
+        batch_id = uuid4().hex
+        parent = state_path.parent / 'alert-attachments'
+        parent.mkdir(parents=True, exist_ok=True)
+        frozen = []
+        with TemporaryDirectory(dir=parent, prefix='.stage-') as directory:
+            stage = Path(directory) / batch_id
+            stage.mkdir()
+            for index, source in enumerate(dict.fromkeys(attachments)):
+                target = stage / str(index) / source.name
+                target.parent.mkdir()
+                try:
+                    shutil.copyfile(source, target)
+                except OSError as error:
+                    body += f'\nWarning: Attachment skipped: {source} ({error})'
+                else:
+                    frozen.append(str(parent / batch_id / target.relative_to(stage)))
+            stage.rename(parent / batch_id)
+        batch = {
+            'id': batch_id, 'title': f'Watchdog Alert - {len(pending_tasks) + len(new_unit_failures)} Learndl failure(s)',
+            'body': body, 'attachments': frozen, 'tasks': sorted(pending_tasks),
+            'units': {event['unit']: event['generation'] for event in new_unit_failures},
+        }
+        alerts['delivery_batch'] = batch
+        alerts['pending_units'] = []
+        _save_state(state_path, state)
     if email_sender is None:
         from src.proj.util.web.emailer import Email
         email_sender = Email.send
     sent = email_sender(
-        f'Watchdog Alert - {len(pending_tasks) + len(new_unit_failures)} Learndl failure(s)',
-        body, attachments=list(dict.fromkeys(attachments)),
+        batch['title'], batch['body'], attachments=[Path(path) for path in batch['attachments']],
         confirmation_message='Learndl watchdog alert',
-        queue_on_failure=False,
+        queue_on_failure=False, delivery_id='watchdog-alert:' + batch['id'],
     )
     if sent:
-        for unit, _ in new_unit_failures:
-            unit_alerted[unit] = True
-        alerts.update({'pending_tasks': [], 'unit_alerted': unit_alerted, 'task_alerted': sorted(already_alerted | pending_tasks)})
+        generations = alerts.get('unit_generations', {})
+        for unit, generation in batch['units'].items():
+            if generations.get(unit, 0) == generation:
+                unit_alerted[unit] = True
+        tasks = set(batch['tasks'])
+        alerts.update(pending_tasks=sorted(pending_tasks - tasks), unit_alerted=unit_alerted,
+                      task_alerted=sorted(already_alerted | tasks))
+        del alerts['delivery_batch']
         _save_state(state_path, state)
+        if re.fullmatch('[0-9a-f]{32}', batch['id']):
+            shutil.rmtree(state_path.parent / 'alert-attachments' / batch['id'], ignore_errors=True)
         Logger.success('Learndl watchdog alert delivered')
     else:
         Logger.error('Learndl watchdog alert delivery failed; it will be retried')
-    return sent
+    return bool(sent) and not (pending_tasks - set(batch['tasks']) or alerts['pending_units'])
 
 
 def run_watchdog(
@@ -449,11 +514,12 @@ def run_watchdog(
         unit_probe_ran = unit_probe_ran or job.name == 'systemd_unit_probe'
 
     unit_alerted = {str(key): bool(value) for key, value in alerts.get('unit_alerted', {}).items()}
+    alerts['unit_alerted'] = unit_alerted
     if unit_probe_ran:
         failed_units = {unit for unit, _ in unit_failures}
         for unit in context.units:
             if unit not in failed_units:
-                unit_alerted[unit] = False
+                _reset_unit_alert(alerts, unit)
     alerts.update({
         'pending_tasks': sorted(pending_tasks),
         'unit_alerted': unit_alerted,

@@ -62,7 +62,16 @@ class TaskResultMail:
 
     def __call__(self, title, body, recipient=None, *, attachments=None,
                  project_attachments=False, confirmation_message='', mail_sync=None):
+        notification_id = hashlib.sha256(str(self.directory).encode()).hexdigest()
         if _skip_disabled():
+            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.proj.util.web.emailer import Email
+
+            if publisher_wants_mail(mail_sync):
+                message = Email.message(title, body, recipient, attachments=attachments,
+                                        project_attachments=project_attachments, local_only=True)
+                Email.retain_notification(message, override=mail_sync, main_task=confirmation_message == 'Autorun',
+                                          notification_id=notification_id, smtp=False)
             return True
         if self.email_api is None:
             from src.proj.util.web.emailer import Email
@@ -78,13 +87,15 @@ class TaskResultMail:
             from src.proj import Proj
             paths.extend(Proj.email_attachments.pop_all())
         message = api.message(title, body, api.recipient(recipient), attachments=paths)
-        from src.automation.artifact_exchange.mail_archive import archive_message
-        archive_message(message, override=mail_sync, main_task=confirmation_message == 'Autorun',
-                        notification_id=hashlib.sha256(str(directory).encode()).hexdigest())
+        retain = getattr(api, 'retain_notification', None)
+        notice = retain(message, override=mail_sync, main_task=confirmation_message == 'Autorun',
+                        notification_id=notification_id) if retain else None
         prepared = prepare(message, directory, str(directory), limit=self.max_bytes)
         state = {'schema_version': 2, 'recipient': api.recipient(recipient),
                  'max_mime_bytes': self.max_bytes, 'attachments': prepared['attachments'],
                  'messages': prepared['messages'], 'status': 'prepared'}
+        if notice:
+            state['notification_id'] = notice
         save_json(ledger, state)
         return retry_delivery(directory, transport=self.transport)
 
@@ -139,6 +150,10 @@ def _retry_delivery(directory, *, transport=None):
         save_json(ledger, state)
     state['status'] = 'sent' if all(item['sent'] for item in state['messages']) else 'failed'
     save_json(ledger, state)
+    if state.get('notification_id'):
+        from src.proj.util.web.emailer import Email
+
+        Email.record_notification_smtp(state['notification_id'], 'sent' if state['status'] == 'sent' else 'pending')
     Logger.stdout(f'[Task/mail] {sum(item["sent"] for item in state["messages"])}/{len(state["messages"])} messages accepted; receipt: {ledger}', flush=True)
     return state['status'] == 'sent'
 

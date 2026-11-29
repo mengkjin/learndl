@@ -38,7 +38,7 @@ REQUIRED_SCHEMA_KEYS = frozenset({
     "execution_time" , "memory_usage" ,
 })
 OPTIONAL_SCHEMA_KEYS = frozenset({
-    "lock_timeout" , "override_arg_attr" , "email" ,
+    "lock_timeout" , "override_arg_attr" , "email" , "mail_sync" ,
 })
 KNOWN_SCHEMA_KEYS = REQUIRED_SCHEMA_KEYS | OPTIONAL_SCHEMA_KEYS
 FORBIDDEN_SCHEMA_KEYS = frozenset({"max_concurrent"})
@@ -255,8 +255,9 @@ def _validate_interaction_schema(
     if mu is not None and mu not in MEMORY_USAGE:
         errs.append(_err(f"memory_usage must be one of {sorted(MEMORY_USAGE)!r}"))
 
-    if "email" in data and data["email"] is not None and not isinstance(data["email"] , bool):
-        errs.append(_err("email must be a boolean when present"))
+    for option in ("email", "mail_sync"):
+        if data.get(option) is not None and not isinstance(data[option], bool):
+            errs.append(_err(f"{option} must be a boolean when present"))
 
     oaa = data.get("override_arg_attr")
     if oaa is not None:

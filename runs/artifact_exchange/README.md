@@ -291,11 +291,19 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
 端口可分别由 `LEARNDL_MAIL_ARCHIVE_PORT` 和 `LEARNDL_MODEL_PREVIEW_PORT` 覆盖。
 两个服务监听本机地址，远程访问使用现有的 SSH 端口转发方式。
 
-- 启用 artifact 发布的服务器默认归档项目邮件，包括日常更新、模型训练和测试、Watchdog 通知
-  及直接通过项目 SMTP 接口发送的邮件。可在脚本
-  YAML 头部设置 `mail_sync: true` 或 `false`，也可在 `ScriptTool`、`AutoRunTask`
-  或邮件入口显式传入。SMTP 仍使用原有配置。邮件档案中的“SMTP 未知”表示接收时
-  没有 SMTP 回执，发送与重试进度仍由发件端的原有队列记录。
+- 项目通知在服务器 `email_outbox/.notifications/` 保存原始 EML、通知 ID 和留档附件。
+  启用 artifact 发布时，现有 watchdog 邮件任务或独立 `email_outbox` worker 自动补投。
+  开机通知随原有 systemd 服务发送。若服务运行的是安装到 `/usr/local/bin` 的独立脚本副本，
+  服务器更新时用新版 `scripts/_miscellaneous/startup_notifier.py` 替换该副本，保留原服务的权限和环境配置。
+- `ScriptTool` 原有邮件通知默认同步。脚本头部、装饰器或调用参数可以组合
+  `email: false` 和 `mail_sync: true` 生成仅归档通知。实际发送的邮件始终在服务器留档，
+  `mail_sync: false` 关闭其 Syncthing 投递。已有档案继续使用原来的接收目录和控制台。
+- 服务器更新后通过 `doctor` 核对 publisher 配置，再确认现有邮件 worker 正常运行。
+  检查 watchdog 的 `jobs.email_outbox.stats.mail_archive` 或独立 worker 的
+  `stats.mail_archive`。其中 `pending`、`oldest_pending` 和 `error` 对应待发数、最早待发时间和最近错误。
+  在 `.notifications` 中用 `notification.json` 核对逻辑 ID，`published.json` 记录对应的包 ID。
+  本机以接收回执和邮件档案页面为准。档案中的 SMTP 状态是打包时的快照，
+  发送及重试进度以服务器发件账本为准。
 - 档案含逻辑通知的 EML、正文、SMTP 附件与产物交接前的原附件。邮件及附件长期保留。
   归档只改变列表显示。删除进入本机应用回收站，恢复或彻底删除在该视图操作。
 - 0.7.7 起，模型本地的 `logs/train.md` 和 `logs/test.md` 按实际运行阶段追加。

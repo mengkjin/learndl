@@ -8,9 +8,9 @@ import shutil
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from .core import ArtifactSpec, Config, atomic_json, component, publish_artifacts, sandboxed
+from .core import ArtifactSpec, Config, atomic_json, component, publish_artifacts
 
-__all__ = ['DEFAULT_TASKS', 'freeze_task_attachments', 'archive_message', 'publish_archive']
+__all__ = ['DEFAULT_TASKS', 'freeze_task_attachments', 'enabled', 'mail_metadata', 'publish_archive']
 
 # The published 0.7.2 patch uses this allowlist to recognize historical mail.
 DEFAULT_TASKS = {
@@ -29,13 +29,6 @@ def enabled(owner, override=None):
     return bool(explicit)
 
 
-def publisher(owner, override=None):
-    if sandboxed() or not enabled(owner, override):
-        return None
-    config = Config.load()
-    return config if config.enabled and config.role == 'publisher' else None
-
-
 @contextmanager
 def freeze_task_attachments(owner):
     """Keep the original bytes available after artifact handoff edits the mail list."""
@@ -43,7 +36,11 @@ def freeze_task_attachments(owner):
 
     owner._mail_original = []
     try:
-        config = publisher(owner) if getattr(owner, 'email', False) and not owner.should_forfeit else None
+        sync = getattr(owner, 'kwargs', {}).get('mail_sync')
+        wants_notification = getattr(owner, 'email', False) or (sync is not None and enabled(owner, sync))
+        config = Config.load() if wants_notification and not owner.should_forfeit else None
+        if config is not None and (not config.enabled or config.role != 'publisher'):
+            config = None
     except Exception as exc:
         owner.logger.warning(f'Mail archive configuration failed: {exc}', vb_level=0)
         config = None
@@ -71,49 +68,36 @@ def freeze_task_attachments(owner):
             owner._mail_original = []
 
 
-def archive_message(message, *, override=None, main_task=False, notification_id=None):
-    from .research import CURRENT_TASK, delivery_log
+def mail_metadata(owner, notification_id=None):
+    from src.proj.util.cli.session import git_head
 
-    owner = CURRENT_TASK.get()
-    try:
-        config = publisher(owner, override)
-        if config is None:
-            return
-        from src.proj.util.cli.session import git_head
-
-        metadata = {
-            'notification_id': notification_id or uuid4().hex, 'created_at': datetime.now(timezone.utc).isoformat(),
-            'task': owner.task_name if owner is not None else 'script_mail',
-            'status': owner.execution_status if owner is not None else 'unknown',
-            'task_run_id': getattr(owner, 'task_run_id', None),
-            'model_runs': getattr(owner, '_model_run_ids', []),
-            'script': getattr(owner, '_script_entry', None), 'revision': git_head(),
-            'started_at': owner.init_time.isoformat() if owner is not None else None,
-            'finished_at': owner.end_time.isoformat() if owner is not None and hasattr(owner, 'end_time') else None,
-            'source': owner.source if owner is not None else None,
-            'artifact_ids': [r['id'] for r in getattr(owner, '_artifact_results', []) if r.get('id')],
-            'smtp_status': 'unknown',
-        }
-        originals = getattr(owner, '_mail_original', ()) if main_task else ()
-        records = publish_archive(config, message, metadata, originals=originals)
-        for record in records:
-            if record.get('status') != 'published':
-                reason = record.get('error') or record.get('reason') or record['status']
-                delivery_log(f'Mail archive {record["status"]}: {reason}', failed=True, owner=owner)
-    except Exception as exc:
-        delivery_log(f'Mail archive failed: {exc}', failed=True, owner=owner)
+    return {
+        'notification_id': notification_id or uuid4().hex, 'created_at': datetime.now(timezone.utc).isoformat(),
+        'task': owner.task_name if owner is not None else 'script_mail',
+        'status': owner.execution_status if owner is not None else 'unknown',
+        'task_run_id': getattr(owner, 'task_run_id', None),
+        'model_runs': getattr(owner, '_model_run_ids', []),
+        'script': getattr(owner, '_script_entry', None), 'revision': git_head(),
+        'started_at': owner.init_time.isoformat() if owner is not None else None,
+        'finished_at': owner.end_time.isoformat() if owner is not None and hasattr(owner, 'end_time') else None,
+        'source': owner.source if owner is not None else None,
+        'artifact_ids': [r['id'] for r in getattr(owner, '_artifact_results', []) if r.get('id')],
+        'smtp_status': 'unknown',
+    }
 
 
-
-def publish_archive(config, message, metadata, *, originals=(), historical_parts=(), prepare_only=False):
+def publish_archive(config, message, metadata, *, originals=(), historical_parts=(), prepare_only=False,
+                    raw_message=None):
     """Publish a live notification or a historical receipt through the same archive format."""
     from email import message_from_bytes
     from hashlib import sha256
-    from src.proj.util.web.mail_package import wire
+    from src.proj.util.web.mail_package import decoded, wire
 
     with TemporaryDirectory(prefix='learndl-mail-archive-') as work:
         folder = Path(work).resolve()
-        raw = historical_parts[0] if historical_parts else wire(message)
+        raw = historical_parts[0] if historical_parts else raw_message
+        if raw is None:
+            raw = wire(message)
         (folder / 'message.eml').write_bytes(raw)
         attachments = []
         bodies = []
@@ -141,8 +125,7 @@ def publish_archive(config, message, metadata, *, originals=(), historical_parts
             for part in part_message.walk():
                 if part.is_multipart():
                     continue
-                decoded = part.get_payload(decode=True)
-                data = decoded if isinstance(decoded, bytes) else b''
+                data = decoded(part) or b''
                 if name := part.get_filename():
                     attachment(name, data, smtp=True)
                 elif part.get_content_maintype() == 'text':
