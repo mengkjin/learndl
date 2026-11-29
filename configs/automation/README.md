@@ -16,6 +16,13 @@ This directory is the single editable source for non-training automation setting
 and `autofix.yaml` declares one-shot repairs. See [autofix operations](AUTOFIX.md).
 Model/worklist/RL configurations and `.secret` machine settings stay in place.
 
+Calendar task entrypoints use stable names. At launch, the runner looks in
+`scripts/1_autorun/` for either `<name>.py` or `<digits>_<name>.py`.
+For example, `weekly_update.py` and `12_weekly_update.py` each serve the
+`weekly_update` task. Keep exactly one matching file per entrypoint. Both
+installation preview and task launch report missing or ambiguous matches.
+The manual RCQuant backfill also accepts its existing dot-prefixed filename.
+
 ## Overnight production training
 
 The `production_model_update` task checks registered production models daily at

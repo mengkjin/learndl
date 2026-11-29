@@ -48,7 +48,7 @@ from zoneinfo import ZoneInfo
 import portalocker
 import psutil
 
-from .config import DAYS, ENTRYPOINTS, load_config, runtime_dir, schedule_slots
+from .config import DAYS, entrypoint_pattern, resolve_entrypoint, load_config, runtime_dir, schedule_slots
 from src.automation.paths import ROOT, config_directory
 
 from src.automation.console import logger
@@ -164,7 +164,7 @@ def cron_coverage(text: str, config: dict, root: Path, local_timezone: str) -> t
             environment = True
             continue
         candidates = [key for key, task in config['tasks'].items()
-                      if f'runs/{task["entrypoint"]}.sh' in line or ENTRYPOINTS[task['entrypoint']] in line]
+                      if f'runs/{task["entrypoint"]}.sh' in line or entrypoint_pattern(task['entrypoint']).search(line)]
         if not candidates:
             if str(root) in line and ('task_monitor.watchdog' in line or 'automation.watchdog' in line or 'task_monitor_maintenance' in line or 'scheduling.idle_worklist' in line):
                 extras.append('Existing watchdog cron requires explicit removal before installing its timer: ' + line)
@@ -243,6 +243,8 @@ def next_times(slots: set, timezone: str) -> list[str]:
 
 def build_plan(config: dict, cron: str, root: Path, python: Path, local_timezone: str) -> dict:
     config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True)
+    for name in {task['entrypoint'] for task in config['tasks'].values() if task['enabled']}:
+        resolve_entrypoint(name, root)
     coverage, conflicts, global_conflicts = cron_coverage(cron, config, root, local_timezone)
     desired: dict[str, set] = {key: set() for key in config['tasks']}
     for schedule in config['schedules'].values():
@@ -482,8 +484,8 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
                 continue
             argv = process.info.get('cmdline') or []
             for key, task in plan['config']['tasks'].items():
-                expected = str(ROOT / ENTRYPOINTS[task['entrypoint']])
-                if expected in argv and plan['report'].get(key, {}).get('managed_slots'):
+                expected = entrypoint_pattern(task['entrypoint'], ROOT)
+                if any(expected.fullmatch(arg) for arg in argv) and plan['report'].get(key, {}).get('managed_slots'):
                     plan['conflicts'].setdefault(key, []).append(f'Legacy PID {process.pid} is still running; installation deferred')
     # Adopt the pre-existing project watchdog, including its exact contents for rollback.
     for name in ('learndl-watchdog.service', 'learndl-watchdog.timer'):

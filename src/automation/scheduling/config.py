@@ -3,6 +3,9 @@ from __future__ import annotations
 
 __all__ = [
     'ENTRYPOINTS',
+    'EntrypointError',
+    'entrypoint_pattern',
+    'resolve_entrypoint',
     'DAYS',
     'JOB_NAMES',
     'IDENTIFIER',
@@ -16,6 +19,7 @@ __all__ = [
     'require_installed_config',
 ]
 
+from collections.abc import Mapping
 import json
 import re
 from pathlib import Path
@@ -24,16 +28,59 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from src.automation.paths import config_directory
+from src.automation.paths import ROOT, config_directory
 
-ENTRYPOINTS = {
-    'daily_update': 'scripts/1_autorun/0_daily_update.py',
-    'production_model_update': 'scripts/1_autorun/6_production_model_update.py',
-    'weekly_update': 'scripts/1_autorun/1_weekly_update.py',
-    'rcquant_sec_backfill': 'scripts/1_autorun/.5_rcquant_sec_backfill.py',
-    'rcquant_sec_none': 'scripts/1_autorun/1_nightly_maintenance.py',
-    'nightly_maintenance': 'scripts/1_autorun/1_nightly_maintenance.py',
+_AUTORUN = Path('scripts/1_autorun')
+_ENTRYPOINT_NAMES = {
+    'daily_update': 'daily_update',
+    'production_model_update': 'production_model_update',
+    'weekly_update': 'weekly_update',
+    'rcquant_sec_backfill': 'rcquant_sec_backfill',
+    'rcquant_sec_none': 'nightly_maintenance',
+    'nightly_maintenance': 'nightly_maintenance',
 }
+
+
+class EntrypointError(ValueError):
+    """A registered scheduling script could not be uniquely located."""
+
+
+def entrypoint_pattern(entrypoint: str, root: Path = Path()) -> re.Pattern[str]:
+    """Also recognizes old numbers in cron and the argv of live processes."""
+    name = _ENTRYPOINT_NAMES[entrypoint]
+    hidden = r'\.?' if name == 'rcquant_sec_backfill' else ''
+    directory = re.escape(str(root / _AUTORUN))
+    return re.compile(rf'{directory}/{hidden}(?:[0-9]+_)?{re.escape(name)}\.py')
+
+
+def resolve_entrypoint(entrypoint: str, root: Path = ROOT) -> Path:
+    directory = root / _AUTORUN
+    pattern = entrypoint_pattern(entrypoint, root)
+    matches = sorted(path for path in directory.glob('*.py')
+                     if pattern.fullmatch(str(path)) and path.is_file())
+    if not matches:
+        raise EntrypointError(f'Missing script for {entrypoint!r} in {directory} '
+                              f'(expected {_ENTRYPOINT_NAMES[entrypoint]}.py with optional numeric prefix)')
+    if len(matches) > 1:
+        raise EntrypointError(f'Ambiguous script for {entrypoint!r} in {directory}: '
+                              + ', '.join(path.name for path in matches))
+    return matches[0]
+
+
+class _Entrypoints(Mapping[str, str]):
+    """Existing callers can still look up a checkout-relative script path."""
+
+    def __iter__(self):
+        return iter(_ENTRYPOINT_NAMES)
+
+    def __len__(self):
+        return len(_ENTRYPOINT_NAMES)
+
+    def __getitem__(self, key):
+        return str(resolve_entrypoint(key).relative_to(ROOT))
+
+
+ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
 JOB_NAMES = {'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
@@ -150,7 +197,7 @@ def load_config(directory: Path, host: str) -> dict:
         if not IDENTIFIER.fullmatch(key):
             raise ValueError(f'Invalid task ID: {key}')
         _keys(task, {'entrypoint', 'args', 'lock_group', 'overlap', 'wait_timeout_seconds', 'timeout', 'backend', 'enabled', 'channel', 'window', 'priority'})
-        if task['entrypoint'] not in ENTRYPOINTS or not IDENTIFIER.fullmatch(task['lock_group']):
+        if task['entrypoint'] not in _ENTRYPOINT_NAMES or not IDENTIFIER.fullmatch(task['lock_group']):
             raise ValueError(f'Invalid entrypoint/lock for {key}')
         if task['overlap'] not in {'skip', 'wait'}:
             raise ValueError(f'Invalid overlap policy for {key}')

@@ -174,14 +174,14 @@ $PYTHON_CMD [具体Python脚本路径] [参数]
 
 ### 1. `daily_update.sh` - 每日更新脚本
 **作用**：执行每日数据更新任务
-- **目标脚本**：`src/scripts/1_autorun/0_daily_update.py`
+- **目标脚本**：`scripts/1_autorun/` 中的 `daily_update` 入口（数字前缀可选）
 - **参数**：`--source=bash --email=1`；额外参数经 `"$@"` 透传（如 `--forfeit_if_done False` 强制重跑）
 - **功能**：自动化执行每日数据更新，支持邮件通知
 - **使用场景**：定时任务、每日维护
 
 ### 2. `weekly_update.sh` - 每周更新脚本
 **作用**：执行每周数据更新任务
-- **目标脚本**：`src/scripts/1_autorun/1_weekly_update.py`
+- **目标脚本**：`scripts/1_autorun/` 中的 `weekly_update` 入口（数字前缀可选）
 - **参数**：`--source=bash --email=1`
 - **功能**：自动化执行每周数据更新，支持邮件通知
 - **使用场景**：定时任务、每周维护

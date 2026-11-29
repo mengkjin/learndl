@@ -198,7 +198,7 @@ class ChannelsTest(unittest.TestCase):
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
               patch.object(runner.version_patch, 'admission_reason', return_value=None),
               patch.object(ScriptLockMultiple, 'LOCK_DIR', self.base / 'locks'),
-              patch.dict(runner.ENTRYPOINTS, {task: str(script)}),
+              patch.object(runner, 'resolve_entrypoint', return_value=script),
               ThreadPoolExecutor(max_workers=1) as pool):
             cutoff = time.time() + 4
             with patch.object(runner, 'load_window', return_value=NightlyWindow(cutoff, cutoff + 1, ())):
