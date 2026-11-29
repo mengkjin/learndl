@@ -175,12 +175,13 @@ class Publisher:
             summaries.append(summary)
         summaries.sort(key=lambda task: task['key'])
         index_tasks = [{name: value for name, value in task.items() if name in
-                       {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive'}}
+                       {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive', 'linked_ids'}}
                        for task in summaries]
         metadata(Path('index.json'), dict(version=2, host=self.host, tasks=index_tasks))
         metadata(Path('heartbeat.json'), dict(sampled_at=now))
         state['cursor'] += 1
         state['collected_at'] = now
+        state['run_links'] = True
         journal = dict(state=state, writes=writes, delete=deleted, pending_delete=pending_delete)
         atomic_json(journal_path, journal)
         self._finish(journal)

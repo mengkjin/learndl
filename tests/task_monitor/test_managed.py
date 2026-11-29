@@ -107,16 +107,37 @@ class ManagedTests(unittest.TestCase):
         second = self.repo.list_tasks(
             window="history", limit=1, cursor=first.next_cursor
         )
-        third = self.repo.list_tasks(
-            window="history", limit=1, cursor=second.next_cursor
-        )
-        ids = [p.tasks[0].task_id for p in (first, second, third)]
-        self.assertEqual(len(set(ids)), 3)
-        self.assertIn("managed:scheduler:unwrapped", ids)
-        self.assertNotIn("managed:scheduler:parent", ids)
-        self.assertIsNone(third.next_cursor)
-        self.assertEqual(first.total, 3)
-        self.assertEqual(self.repo.status_counts(window="history")["running"], 3)
+        ids = [page.tasks[0].task_id for page in (first, second)]
+        self.assertEqual(set(ids), {"managed:scheduler:parent", "managed:scheduler:unwrapped"})
+        self.assertIsNone(second.next_cursor)
+        self.assertEqual(first.total, 2)
+        self.assertEqual(self.repo.status_counts(window="history")["running"], 2)
+        for page in (first, second):
+            parent, script = page.tasks[0].parts
+            self.assertEqual(parent['task_id'], page.tasks[0].task_id)
+            self.assertIsNotNone(self.repo.get_task(script['task_id']))
+
+    def test_completed_daily_groups_preserve_script_outcomes(self):
+        from src.api.task_monitor.core import TaskFilters
+        legacy = ('task daily_update_20261129 is forfeit, most likely due to '
+                  'finished autoupdate, skip daily update')
+        _create_database(self.db, [
+            (key, '0_daily_update.py', '', 2, status, 'bash', None, 3, 4, code, None, reason)
+            for key, status, code, reason in [('old', 'error', 1, legacy), ('new', 'skipped', 0, None),
+                ('failed', 'error', 1, legacy + '\nDisk full')]])
+        with sqlite3.connect(self.runs) as db:
+            for key in ('old', 'new', 'failed'):
+                doc = dict(id=key, task='daily_update', phase='complete', started_at=2, finished_at=5)
+                db.execute('INSERT INTO runs VALUES (?,?)', (key, json.dumps(doc)))
+                db.execute('INSERT INTO task_links VALUES (?,?)', (key, key))
+        page = self.repo.list_tasks(window='history', statuses={'skipped'}, filters=TaskFilters(script='0_daily'))
+        self.assertEqual(page.total, 2)
+        self.assertEqual([part['status'] for part in page.tasks[0].parts], ['complete', 'skipped'])
+        counts = self.repo.status_counts(window='history')
+        self.assertEqual((counts['skipped'], counts['error'], counts['complete']), (2, 1, 0))
+        failed = self.repo.get_task('failed')
+        assert failed is not None
+        self.assertEqual(failed.status, 'error')
 
     def test_autofix_history_and_corrupt_row_are_readonly(self):
         af = self.root / "ledger.sqlite"

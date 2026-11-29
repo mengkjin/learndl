@@ -496,6 +496,8 @@ class RunnerTest(unittest.TestCase):
                 records = store.active()
                 self.assertEqual(len(records), 1)
                 self.assertEqual(records[0]['returncode'], 0)
+                self.assertLessEqual(records[0]['registered_at'], records[0]['started_at'])
+                self.assertLessEqual(records[0]['started_at'], records[0]['exited_at'])
                 self.assertEqual(records[0]['timeout_seconds'], 43200)
                 inspect_timeouts(store)
                 self.assertFalse(store.active())

@@ -11,7 +11,7 @@ from dataclasses import asdict
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TaskFilters, TaskMonitorRepository
-from .managed import SCHEDULE_LOG_PREFIX_BYTES, duplicate_schedule_wrappers
+from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
 from .output import OutputCache, format_live_output, parse_live_output
 from . import patch_progress
 from .remote import CHUNK_BYTES, task_key
@@ -21,7 +21,7 @@ from .resources import sample_resources
 __all__ = ['TaskCenter']
 
 ACTIVE = {'starting', 'running'}
-TERMINAL = {'complete', 'error', 'killed'}
+TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
 WINDOWS = {'history', 'last_day', 'last_week', 'last_month'}
 HISTORY_BYTES = 64 * 1024
 
@@ -84,12 +84,12 @@ class TaskCenter:
             tasks = []
             while True:
                 page = self.repository.list_tasks(statuses={'running'}, window='history', cursor=cursor, limit=50)
-                tasks.extend(task_summary(task) for task in page.tasks)
+                tasks.extend(dict(task_summary(task), parts=task.parts) for task in page.tasks)
                 cursor = page.next_cursor
                 if not cursor:
                     return dict(tasks=tasks, health=self.health(),
                                 version_patch=patch_progress.snapshot(ROOT, self.repository.runtime_dir))
-        statuses = set(filter(None, params.get('statuses', 'complete,error,killed').split(',')))
+        statuses = set(filter(None, params.get('statuses', 'complete,error,killed,paused,skipped').split(',')))
         window = params.get('window', 'history')
         if not statuses <= TERMINAL or window not in WINDOWS:
             raise ValueError('Invalid task filter')
@@ -98,7 +98,7 @@ class TaskCenter:
         filters = TaskFilters(params.get('script', '').strip(),
                               date_bounds(params, 'started'), date_bounds(params, 'ended'))
         page = self.repository.list_tasks(statuses=statuses, window=window, cursor=cursor, limit=50, filters=filters)
-        return dict(tasks=[task_summary(task) for task in page.tasks], total=page.total,
+        return dict(tasks=[dict(task_summary(task), parts=task.parts) for task in page.tasks], total=page.total,
                     next_cursor=page.next_cursor,
                     counts=self.repository.status_counts(statuses=statuses, window=window, filters=filters),
                     health=self.health())
@@ -113,7 +113,7 @@ class TaskCenter:
         task = self.local_task(task_id)
         return dict(task_summary(task), cmd=task.cmd, child_pids=task.child_pids,
                     exit_message=task.exit_message, exit_error=task.exit_error,
-                    active=task.is_active,
+                    active=task.is_active, exit_code=task.exit_code, scheduler_events=task.scheduler_events,
                     kill_reason=kill_unavailable_reason(task) if task.is_active else None,
                     files=[dict(name=path.name, path=str(path), html=path.suffix.lower() in {'.html', '.htm'})
                            for path in output_sources(task)])
@@ -165,23 +165,28 @@ class TaskCenter:
                     return self.remote_cache.read(root, task, 0, min(limit, task['offset'])) or b''
 
                 # Older publishers may still send both rows for the same scheduled training.
-                duplicates = duplicate_schedule_wrappers(
-                    tasks, lambda task: log_prefix(task, SCHEDULE_LOG_PREFIX_BYTES),
-                    lambda task: bool(log_prefix(task, 1)),
-                )
-                summaries = []
-                for task in tasks:
-                    if task['task_id'] in duplicates:
+                fallback = schedule_log_links(tasks,
+                                              lambda row: log_prefix(row, SCHEDULE_LOG_PREFIX_BYTES))
+                summaries = {row['task_id']: dict(task_id=row['task_id'], script=row['script'],
+                             status=remote_task_status(row), start_time=row.get('start_time'),
+                             end_time=row.get('end_time'), phase=row.get('phase'), pid_alive=row.get('pid_alive'))
+                             for row in tasks}
+                hidden = set()
+                for row in tasks:
+                    if not row['task_id'].startswith('managed:scheduler:'):
                         continue
-                    summary = {name: value for name, value in task.items() if name in
-                               {'task_id', 'script', 'start_time', 'end_time', 'pid_alive', 'phase'}}
-                    summary['status'] = remote_task_status(task)
-                    summaries.append(summary)
+                    ids = row.get('linked_ids') or fallback.get(row['task_id'], ())
+                    parts = [summaries[key] for key in ids if key in summaries and not key.startswith('managed:')]
+                    if parts:
+                        parent = summaries[row['task_id']]
+                        parent['parts'] = [dict(parent), *parts]
+                        parent['status'] = group_status(parent['status'], parts)
+                        hidden.update(part['task_id'] for part in parts)
                 heartbeat = self.remote_cache.document(root / 'heartbeat.json') if packet['version'] == 2 else packet
                 path = root / patch_progress.FILENAME
                 progress = self.remote_cache.document(path) if path.is_file() else None
                 hosts.append(dict(id=identity, name=packet['host'], sampled_at=(heartbeat or {}).get('sampled_at'),
-                                  tasks=summaries, version_patch=progress))
+                                  tasks=[row for key, row in summaries.items() if key not in hidden], version_patch=progress))
             return hosts
 
     def remote_task(self, host, task_id):

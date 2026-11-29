@@ -199,6 +199,32 @@ class DashboardTest(unittest.TestCase):
             stop.assert_called_once_with(target)
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_expands_one_skipped_run_and_switches_between_logs(self):
+        from playwright.sync_api import expect, sync_playwright
+        wrapper = dict(task_id='managed:scheduler:calendar', script='daily_update_force', status='complete',
+                       phase='complete', start_time=100, end_time=110, log=str(self.log), linked_ids=['daily'])
+        child = dict(task_id='daily', script='0_daily_update.py', status='skipped',
+                     start_time=101, end_time=102, log=str(self.remote_log))
+        self.publisher.tick([wrapper, child])
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.goto(self.base + '/remote?lang=en')
+            page.locator('#remote-tools summary').click()
+            page.locator('#recent').check()
+            expect(page.locator('.card')).to_have_count(1)
+            expect(page.locator('.card')).to_contain_text('Skipped')
+            expect(page.locator('.output')).to_contain_text('Remote output')
+            page.locator('#run-parts summary').click()
+            page.get_by_role('button', name='Scheduler · daily_update_force · Complete').click()
+            expect(page.locator('.output')).to_contain_text('Running output')
+            page.locator('#refresh-page').click()
+            expect(page.locator('#part-buttons [aria-pressed=true]')).to_contain_text('Scheduler')
+            page.get_by_role('button', name='Script · 0_daily_update.py · Skipped').click()
+            expect(page.locator('.output')).to_contain_text('Remote output')
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_terminal_preferences_and_finished_report(self):
         from playwright.sync_api import expect, sync_playwright
         with sync_playwright() as playwright:

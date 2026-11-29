@@ -68,6 +68,8 @@
       <summary data-label="filters">状态、脚本与日期</summary>
       <div class="actions filter-controls">
         <label class="inline"><input type="checkbox" name="status" value="complete" checked> <span data-label="complete">完成</span></label>
+        <label class="inline"><input type="checkbox" name="status" value="skipped" checked> <span data-label="skipped">已跳过</span></label>
+        <label class="inline"><input type="checkbox" name="status" value="paused" checked> <span data-label="paused">已暂停</span></label>
         <label class="inline"><input type="checkbox" name="status" value="error" checked> <span data-label="failed">错误</span></label>
         <label class="inline"><input type="checkbox" name="status" value="killed" checked> <span data-label="killed">已终止</span></label>
         <label for="window" data-label="startTime">开始时间</label>
@@ -119,6 +121,10 @@
           <button id="stop-task" class="danger" data-label="kill" hidden>终止任务</button>
         </div>
         <p class="subline muted" id="task-status"></p>
+        <details id="run-parts" hidden>
+          <summary data-label="runParts">调度与脚本日志</summary>
+          <div id="part-buttons" class="actions"></div>
+        </details>
         <details id="details">
           <summary data-label="details">任务详情</summary>
           <dl id="metadata"></dl>

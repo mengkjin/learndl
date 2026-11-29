@@ -96,7 +96,7 @@ class TaskMonitorRepositoryTest(unittest.TestCase):
             self.assertEqual((first.total, second.total), (2, 2))
             self.assertIsNone(second.next_cursor)
             self.assertEqual(repository.status_counts(window='history', filters=filters),
-                             {'running': 0, 'complete': 1, 'error': 1, 'killed': 0})
+                             {'running': 0, 'complete': 1, 'error': 1, 'killed': 0, 'skipped': 0, 'paused': 0})
 
     def test_keyset_pagination_on_ten_thousand_records(self) -> None:
         large_path = self.root / 'large.db'

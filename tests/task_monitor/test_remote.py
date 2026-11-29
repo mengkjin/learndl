@@ -46,18 +46,21 @@ class RemotePublicationTest(unittest.TestCase):
         repository = TaskMonitorRepository(database, runtime)
         hidden = set()
         tasks = collect(repository, now=110, hidden=hidden)
-        self.assertEqual(hidden, {wrapper_id})
-        self.assertEqual([task['task_id'] for task in tasks], [script_id])
+        self.assertFalse(hidden)
+        self.assertEqual(tasks[1]['linked_ids'], [script_id])
+        self.assertEqual(repository.list_tasks(window='history').total, 1)
 
         # A client with a new viewer and an old server snapshot can also identify the wrapper.
         wrapper = dict(task_id=wrapper_id, script='factorseq_graph', status='running',
                        cmd='watchdog / idle_worklist / scheduler', log=str(self.log))
         standalone = dict(wrapper, task_id='managed:scheduler:standalone', log=None)
-        self.publisher.tick([*tasks, wrapper, standalone], now=110)
+        self.publisher.tick([tasks[0], wrapper, standalone], now=110)
         center = TaskCenter(repository=repository, shared_root=self.root / 'shared')
         remote = center.remote_list()[0]
         self.assertEqual({task['task_id'] for task in remote['tasks']},
-                         {script_id, 'managed:scheduler:standalone'})
+                         {wrapper_id, 'managed:scheduler:standalone'})
+        group = next(row for row in remote['tasks'] if row['task_id'] == wrapper_id)
+        self.assertEqual([row['task_id'] for row in group['parts']], [wrapper_id, script_id])
         first_segment = next((self.publisher.shared / 'tasks' / task_key(script_id)).glob('*.bin'))
         first_segment.unlink()
         center.remote_cache.clear_task(self.publisher.shared, script_id)
@@ -143,15 +146,15 @@ class RemotePublicationTest(unittest.TestCase):
         store.put(dict(deferred, phase='deferred'))
         hidden = set()
         tasks = collect(repository, now=115, pending_ids=known, hidden=hidden)
-        self.assertEqual(hidden, {'managed:scheduler:linked', 'managed:scheduler:deferred'})
+        self.assertEqual(hidden, {'managed:scheduler:deferred'})
         self.publisher.tick(tasks, now=115, hidden=hidden)
         index = json.loads((self.publisher.shared / 'index.json').read_text())
-        self.assertEqual({row['task_id'] for row in index['tasks']}, {'script', 'managed:scheduler:queued'})
+        self.assertEqual({row['task_id'] for row in index['tasks']}, {'script', 'managed:scheduler:queued', 'managed:scheduler:linked'})
 
         packet = self.publisher.tick([], now=130)
-        self.assertEqual({row['task_id'] for row in packet['tasks']}, {'script', 'managed:scheduler:queued'})
+        self.assertEqual({row['task_id'] for row in packet['tasks']}, {'script', 'managed:scheduler:queued', 'managed:scheduler:linked'})
         self.publisher.tick([], now=115 + 24 * 3600)
-        self.assertFalse((self.publisher.shared / 'tasks' / task_key('managed:scheduler:linked')).exists())
+        self.assertFalse((self.publisher.shared / 'tasks' / task_key('managed:scheduler:deferred')).exists())
 
     def test_replacement_retains_previous_history_and_missing_volume_waits(self):
         self.log.write_text('before\n')

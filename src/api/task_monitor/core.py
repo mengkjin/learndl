@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -15,13 +15,18 @@ from src.proj import PATH
 from src.api.task_monitor.output import parse_live_output
 from src.api.util.backend.task import TaskDatabase
 
-TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed']
+TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
 TimeWindow: TypeAlias = Literal['history', 'last_day', 'last_week', 'last_month']
 PageCursor: TypeAlias = tuple[float, str]
 
 ACTIVE_STATUSES = frozenset(('starting', 'running'))
-FINISHED_STATUSES = frozenset(('complete', 'error', 'killed'))
+FINISHED_STATUSES = frozenset(('complete', 'error', 'killed', 'skipped', 'paused'))
 BACKGROUND_SOURCES = frozenset(('bash', 'cron', 'nohup', 'systemd', 'autofix', 'watchdog'))
+# Older autorun versions reported a completed-day skip as their sole error conclusion.
+LEGACY_DAILY_SKIP = ('task daily_update_' + '[0-9]' * 8
+                     + ' is forfeit, most likely due to finished autoupdate, skip daily update')
+MONITOR_STATUS = (f"CASE WHEN status='error' AND exit_code=1 AND exit_error GLOB '{LEGACY_DAILY_SKIP}' "
+                  "THEN 'skipped' ELSE status END")
 TIME_WINDOW_SECONDS: dict[TimeWindow, float | None] = {
     'history': None,
     'last_day': 86400,
@@ -59,6 +64,9 @@ class TaskSnapshot:
     managed_phase: str | None = None
     process_created: float | None = None
     child_pids: tuple[int, ...] = ()
+    scheduler_events: tuple[tuple[str, float], ...] = ()
+    linked_ids: tuple[str, ...] = ()
+    parts: tuple[dict, ...] = ()
 
     @property
     def is_active(self) -> bool:
@@ -100,7 +108,8 @@ class TaskFilters:
     ended: tuple[float | None, float | None] = (None, None)
 
     def matches(self, task: TaskSnapshot) -> bool:
-        if self.script and self.script.casefold() not in _script_name(task.script):
+        if self.script and not any(self.script.casefold() in _script_name(name)
+                                   for name in (task.script, *(part['script'] for part in task.parts))):
             return False
         for value, (lower, upper) in ((task.effective_start, self.started), (task.end_time, self.ended)):
             if lower is not None and (value is None or value < lower):
@@ -183,11 +192,22 @@ class TaskMonitorRepository:
     @staticmethod
     def _database_statuses(statuses: set[TaskStatus]) -> tuple[str, ...]:
         result: list[str] = []
-        for status in ('running', 'complete', 'error', 'killed'):
+        for status in ('running', 'complete', 'error', 'killed', 'skipped', 'paused'):
             if status not in statuses:
                 continue
             result.extend(('starting', 'running') if status == 'running' else (status,))
         return tuple(result)
+
+    @staticmethod
+    def _script_conditions(statuses, hidden):
+        # Use the indexed, stored status unless the filter distinguishes historical skips from errors.
+        status_column = MONITOR_STATUS if ('skipped' in statuses) != ('error' in statuses) else 'status'
+        where = [f"{status_column} IN ({','.join('?' for _ in statuses)})"]
+        params: list[object] = list(statuses)
+        if hidden:
+            where.append('task_id NOT IN (SELECT value FROM json_each(?))')
+            params.append(json.dumps(hidden))
+        return where, params
 
     @staticmethod
     def _cutoff(window: TimeWindow, now: float | None) -> float | None:
@@ -199,7 +219,7 @@ class TaskMonitorRepository:
         record: sqlite3.Row, *, detail: bool = False, files: tuple[Path, ...] = (),
         runtime_dir: Path | None = None,
     ) -> TaskSnapshot:
-        status = record['status']
+        status = record['monitor_status']
         pid = record['pid']
         return TaskSnapshot(
             task_id=record['task_id'], script=record['script'], cmd=record['cmd'],
@@ -214,17 +234,29 @@ class TaskMonitorRepository:
         from .managed import snapshots
         return snapshots(self, detail=detail, task_id=task_id, since=since, hidden=hidden)
 
+    def _grouped_runs(self):
+        from .managed import group_status
+        runs, hidden = [], []
+        for task in self._managed_tasks():
+            if task.parts:
+                scheduler = dict(task_id=task.task_id, script=task.script, status=task.display_status)
+                hidden.extend(part['task_id'] for part in task.parts)
+                task = replace(task, status=group_status(task.status, task.parts), parts=(scheduler, *task.parts))
+            runs.append(task)
+        return runs, hidden
+
     def list_tasks(self, *, statuses=None, window: TimeWindow = 'last_day', cursor=None, limit=50,
                    now=None, filters: TaskFilters = TaskFilters()):
         """Merge script rows and managed groups with one stable pagination cursor."""
-        selected = {'running','complete','error','killed'} if statuses is None else statuses
+        selected = {'running','complete','error','killed','skipped','paused'} if statuses is None else statuses
         cutoff = self._cutoff(window, now)
-        managed = [t for t in self._managed_tasks()
+        runs, hidden = self._grouped_runs()
+        managed = [t for t in runs
                    if ('running' if t.is_active else t.status) in selected
                    and (cutoff is None or t.is_active or t.effective_start >= cutoff)
                    and filters.matches(t)]
         base = self._list_script_tasks(statuses=statuses, window=window, cursor=cursor,
-                                       limit=limit+1, now=now, filters=filters)
+                                       limit=limit+1, now=now, filters=filters, hidden=hidden)
         visible = [t for t in managed if cursor is None or (t.effective_start,t.task_id)<cursor]
         combined = sorted([*base.tasks,*visible], key=lambda t:(t.effective_start,t.task_id), reverse=True)
         more = len(combined)>limit or base.next_cursor is not None
@@ -235,21 +267,20 @@ class TaskMonitorRepository:
     def _list_script_tasks(
         self, *, statuses: set[TaskStatus] | None = None, window: TimeWindow = 'last_day',
         cursor: PageCursor | None = None, limit: int = 50, now: float | None = None,
-        filters: TaskFilters = TaskFilters(),
+        filters: TaskFilters = TaskFilters(), hidden=(),
     ) -> TaskPage:
         """Return one metadata-only page using a stable descending cursor."""
         if not self.db_path.is_file():
             return TaskPage((), 0, None, False)
         selected: set[TaskStatus] = (
-            {'running', 'complete', 'error', 'killed'}
+            {'running', 'complete', 'error', 'killed', 'skipped', 'paused'}
             if statuses is None
             else statuses
         )
         database_statuses = self._database_statuses(selected)
         if not database_statuses:
             return TaskPage((), 0, None, False)
-        where = [f"status IN ({','.join('?' for _ in database_statuses)})"]
-        params: list[object] = list(database_statuses)
+        where, params = self._script_conditions(database_statuses, hidden)
         if (cutoff := self._cutoff(window, now)) is not None:
             where.append("(COALESCE(start_time, create_time) >= ? OR status IN ('starting','running'))")
             params.append(cutoff)
@@ -264,7 +295,7 @@ class TaskMonitorRepository:
             params.extend((cursor[0], cursor[0], cursor[1]))
         where_sql = ' AND '.join(where)
         query = f"""
-            SELECT task_id, script, cmd, create_time, status, source, pid, start_time,
+            SELECT task_id, script, cmd, create_time, {MONITOR_STATUS} AS monitor_status, source, pid, start_time,
                    end_time, exit_code, exit_message, exit_error
             FROM task_records
             WHERE {where_sql}
@@ -295,7 +326,7 @@ class TaskMonitorRepository:
             return None
         try:
             with self._connect() as connection:
-                record = connection.execute('SELECT * FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
+                record = connection.execute(f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
                 if record is None:
                     return None
                 files = tuple(
@@ -313,22 +344,22 @@ class TaskMonitorRepository:
     ) -> dict[str, int]:
         """Count logical monitor statuses without loading task rows."""
         selected: set[TaskStatus] = (
-            {'running', 'complete', 'error', 'killed'}
+            {'running', 'complete', 'error', 'killed', 'skipped', 'paused'}
             if statuses is None
             else statuses
         )
         database_statuses = self._database_statuses(selected)
-        counts = {status: 0 for status in ('running', 'complete', 'error', 'killed')}
+        counts = {status: 0 for status in ('running', 'complete', 'error', 'killed', 'skipped', 'paused')}
         cutoff = self._cutoff(window, now)
-        for task in self._managed_tasks():
+        runs, hidden = self._grouped_runs()
+        for task in runs:
             logical = 'running' if task.is_active else task.status
             if (logical in selected and (cutoff is None or task.is_active or task.effective_start >= cutoff)
                     and filters.matches(task)):
                 counts[logical] += 1
         if not self.db_path.is_file() or not database_statuses:
             return counts
-        where = [f"status IN ({','.join('?' for _ in database_statuses)})"]
-        params: list[object] = list(database_statuses)
+        where, params = self._script_conditions(database_statuses, hidden)
         if (cutoff := self._cutoff(window, now)) is not None:
             where.append("(COALESCE(start_time, create_time) >= ? OR status IN ('starting','running'))")
             params.append(cutoff)
@@ -336,13 +367,13 @@ class TaskMonitorRepository:
         try:
             with self._connect() as connection:
                 rows = connection.execute(
-                    f"SELECT status, COUNT(*) AS count FROM task_records WHERE {' AND '.join(where)} GROUP BY status",
+                    f"SELECT {MONITOR_STATUS} AS monitor_status, COUNT(*) AS count FROM task_records WHERE {' AND '.join(where)} GROUP BY monitor_status",
                     params,
                 ).fetchall()
         except sqlite3.Error:
             return counts
         for row in rows:
-            logical = 'running' if row['status'] in ACTIVE_STATUSES else row['status']
+            logical = 'running' if row['monitor_status'] in ACTIVE_STATUSES else row['monitor_status']
             counts[logical] += int(row['count'])
         return counts
 

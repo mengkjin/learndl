@@ -3,7 +3,7 @@ from __future__ import annotations
 
 __all__ = [
     'PHASES',
-    'rows',
+    'rows', 'group_status', 'schedule_log_links',
     'snapshots',
 ]
 import json
@@ -23,24 +23,33 @@ _SCHEDULE_CAPTURE = re.compile(
 )
 
 
-def duplicate_schedule_wrappers(tasks, read_prefix, has_script_output):
-    """Find ordinary worklist wrappers whose log explicitly names the recorded training script."""
-    scripts = {task['task_id']: task for task in tasks if _SCHEDULE_SCRIPT.fullmatch(task['task_id'])}
-    if not scripts:
-        return set()
-    duplicates = set()
-    for task in tasks:
-        if (not task['task_id'].startswith('managed:scheduler:')
-                or task.get('cmd') != 'watchdog / idle_worklist / scheduler'):
-            continue
-        matches = set(_SCHEDULE_CAPTURE.findall(read_prefix(task)))
-        if len(matches) != 1:
-            continue
-        script = scripts.get(next(iter(matches)).decode('ascii'))
-        if (script and script['status'] == task['status']
-                and script.get('pid_alive') is not False and has_script_output(script)):
-            duplicates.add(task['task_id'])
-    return duplicates
+def captured_script(prefix):
+    matches = set(_SCHEDULE_CAPTURE.findall(prefix))
+    return next(iter(matches)).decode('ascii') if len(matches) == 1 else None
+
+
+def schedule_log_links(tasks, read_prefix):
+    """Recover links from an explicit script run ID in older worklist logs."""
+    links = {}
+    scripts = {task['task_id'] for task in tasks if _SCHEDULE_SCRIPT.fullmatch(task['task_id'])}
+    if scripts:
+        for task in tasks:
+            if (task['task_id'].startswith('managed:scheduler:') and not task.get('linked_ids')
+                    and task.get('cmd') == 'watchdog / idle_worklist / scheduler'):
+                key = captured_script(read_prefix(task))
+                if key in scripts:
+                    links[task['task_id']] = [key]
+    return links
+
+
+def group_status(parent, parts):
+    if parent != 'complete':
+        return parent
+    statuses = {part['status'] for part in parts}
+    for status in ('error', 'killed', 'paused', 'stale', 'running', 'starting'):
+        if status in statuses:
+            return status
+    return 'skipped' if statuses == {'skipped'} else parent
 
 
 def rows(path, query, parameters=(), *, strict=False):
@@ -57,16 +66,12 @@ def rows(path, query, parameters=(), *, strict=False):
 
 
 def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None):
-    from .core import TaskSnapshot
+    from .core import MONITOR_STATUS, TaskSnapshot
     scheduler = repository.runtime_dir/'scheduling/runs.sqlite'
     links = {}
     for linked_task_id, run_id in rows(scheduler, 'SELECT task_id,run_id FROM task_links', strict=since is not None):
         links.setdefault(run_id, set()).add(linked_task_id)
     # Metadata only. Never instantiate either lifecycle store (constructors may write).
-    scripts = {r[0]: r[1:] for r in rows(repository.db_path,
-        "SELECT task_id,pid,status,start_time FROM task_records" +
-        (" WHERE status IN ('starting','running') OR end_time>=?" if since is not None else ''),
-        (since,) if since is not None else (), strict=since is not None)}
     sources = [('scheduler', scheduler, 'SELECT data FROM runs')]
     if repository.autofix_path is not None:
         sources.append(('autofix', repository.autofix_path, 'SELECT data FROM fixes'))
@@ -101,20 +106,19 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                 status = PHASES[phase]
                 pid = doc.get('pid')
                 created = doc.get('process_created')
-                # Only collapse the SAME process explicitly linked to a script.
-                # Child scripts have different PIDs and remain separate from their group.
-                if kind == 'scheduler' and pid and any(
-                    key in scripts and scripts[key][0] == pid
-                    and ('running' if scripts[key][1] in ('starting','running') else scripts[key][1])
-                        == ('running' if status in ('starting','running') else status)
-                    for key in links.get(doc['id'], ())):
-                    if hidden is not None:
-                        hidden.add(identity)
-                    continue
+                linked_ids = sorted(links.get(doc['id'], ())) if kind == 'scheduler' else []
                 item = doc.get('item', {})
                 started = doc.get('started_at')
                 queued = doc.get('queued_at') or doc.get('created_at') or doc.get('registered_at') or started or doc.get('finished_at') or 0
                 log = Path(doc['log_path']) if doc.get('log_path') else None
+                if not linked_ids and kind == 'scheduler' and doc.get('owner') == 'idle_worklist' and log:
+                    try:
+                        with log.open('rb') as stream:
+                            legacy = captured_script(stream.read(SCHEDULE_LOG_PREFIX_BYTES))
+                    except OSError:
+                        legacy = None
+                    if legacy:
+                        linked_ids = [legacy]
                 alive = None
                 children = ()
                 if status in ('starting','running') and pid and created:
@@ -127,6 +131,9 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                         alive = False
                     except psutil.Error:
                         alive = None
+                events = tuple((field, doc[field]) for field in
+                               ('queued_at', 'registered_at', 'started_at', 'term_at', 'kill_at', 'exited_at', 'finished_at')
+                               if isinstance(doc.get(field), (float, int))) if detail and kind == 'scheduler' else ()
                 result.append(TaskSnapshot(
                     task_id=identity,
                     script=doc.get('script') or item.get('script') or doc.get('task') or doc['id'],
@@ -136,8 +143,18 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                     exit_message=f'Managed phase: {phase}; '+str(doc.get('blocked_by') or ''),
                     exit_error=doc.get('error'), exit_files=(log,) if detail and log else (),
                     pid_alive=alive, managed_kind=kind, managed_phase=phase,
-                    process_created=created, child_pids=children))
+                    process_created=created, child_pids=children, scheduler_events=events, linked_ids=tuple(linked_ids)))
             except (TypeError, ValueError, KeyError):
                 # One malformed row must not hide the remaining managed processes.
                 continue
+    if task_id is None and since is None:
+        from dataclasses import replace
+        keys = {key for run in result for key in run.linked_ids}
+        if keys:
+            scripts = {key: dict(task_id=key, script=script, status=status)
+                       for key, script, status in rows(repository.db_path,
+                           f'SELECT task_id,script,{MONITOR_STATUS} FROM task_records '
+                           'WHERE task_id IN (SELECT value FROM json_each(?))', (json.dumps(sorted(keys)),))}
+            result = [replace(run, parts=tuple(scripts[key] for key in run.linked_ids if key in scripts))
+                      if run.linked_ids else run for run in result]
     return result

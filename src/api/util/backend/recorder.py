@@ -173,7 +173,7 @@ class BackendTaskRecorder:
         from src.automation.scheduling.training_maintenance import TrainingPaused
 
         if exc_type is None:
-            self.update_msg['status'] = 'error' if self.exit_msg.code else 'complete'
+            self.update_msg['status'] = 'error' if self.exit_msg.code else 'skipped' if self.exit_msg.skipped else 'complete'
         elif isinstance(exc_value, TrainingPaused):
             self.update_msg['status'] = 'paused'
             self.update_msg['exit_message'] = str(exc_value)
@@ -194,6 +194,7 @@ class BackendTaskRecorder:
         files : list[Any] | None = None
         code : int = 0
         error : str | None = None
+        skipped: bool = False
 
         @classmethod
         def from_return(cls , ret : Any | None = None) -> BackendTaskRecorder.ExitMessage:
@@ -234,7 +235,8 @@ class BackendTaskRecorder:
                 return cls(**{k:v for k,v in ret.items() if k in cls.__slots__})
             elif isinstance(ret , AutoRunTask):
                 return cls(message = ret.exit_message , files = ret.exit_files ,
-                           code = len(ret.error_messages) , error = '\n'.join(ret.error_messages))
+                           code = len(ret.error_messages) , error = '\n'.join(ret.error_messages),
+                           skipped=ret.execution_status == 'Skipped')
             else:
                 return cls(message = str(ret))
 

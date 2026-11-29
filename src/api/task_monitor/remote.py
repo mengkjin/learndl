@@ -6,7 +6,6 @@ import time
 from pathlib import Path
 
 from src.shared.file_ops import atomic_json
-from .managed import SCHEDULE_LOG_PREFIX_BYTES, duplicate_schedule_wrappers
 from .remote_transport import CHUNK_BYTES, ROUND_BYTES, RETENTION, Publisher, task_key
 
 __all__ = [
@@ -41,15 +40,16 @@ def retain_log(path: Path, task_id: str) -> bool:
 
 def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) -> list[dict]:
     """Read scripts changed within the retention window, plus all active scripts."""
+    from .core import MONITOR_STATUS
     tasks = []
     since = now - RETENTION if since is None else since
     if repository.db_path.exists():
         with repository._connect() as db:
-            records = db.execute("SELECT * FROM task_records WHERE status IN ('starting','running') OR end_time >= ?", (since,)).fetchall()
+            records = db.execute(f"SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE status IN ('starting','running') OR end_time >= ?", (since,)).fetchall()
             found = {row['task_id'] for row in records}
             for task_id in pending_ids:
                 if task_id not in found:
-                    row = db.execute('SELECT * FROM task_records WHERE task_id=?', (task_id,)).fetchone()
+                    row = db.execute(f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id=?', (task_id,)).fetchone()
                     if row is not None:
                         records.append(row)
         from dataclasses import replace
@@ -63,7 +63,7 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
                     output = db.execute('SELECT file_path FROM task_exit_files WHERE task_id=? ORDER BY id LIMIT 1', (task.task_id,)).fetchone()
                 log = Path(output[0]) if output and Path(output[0]).suffix.lower() in {'.md', '.txt', '.log', '.html'} else None
             tasks.append(replace(task, crash_log=log))
-    # Managed adapter applies the same deduplication rules as the local monitor.
+    # Ship both records so either log can be opened independently.
     hidden = set() if hidden is None else hidden
     tasks.extend(repository._managed_tasks(detail=True, since=since, hidden=hidden))
     found = {task.task_id for task in tasks}
@@ -76,27 +76,9 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
         result.append(dict(task_id=task.task_id, script=task.script, cmd=task.cmd,
                            status=task.status, pid_alive=task.pid_alive, start_time=task.effective_start,
                            end_time=task.end_time, log=str(log) if log else None,
-                           phase=task.managed_phase))
-    duplicates = duplicate_schedule_wrappers(result, schedule_log_prefix, script_log_available)
-    hidden.update(duplicates)
-    return [task for task in result if task['task_id'] not in duplicates]
-
-
-def schedule_log_prefix(task):
-    if not task.get('log'):
-        return b''
-    try:
-        with Path(task['log']).open('rb') as log:
-            return log.read(SCHEDULE_LOG_PREFIX_BYTES)
-    except OSError:
-        return b''
-
-
-def script_log_available(task):
-    try:
-        return bool(task.get('log') and Path(task['log']).stat().st_size)
-    except OSError:
-        return False
+                           phase=task.managed_phase, linked_ids=list(task.linked_ids),
+                           exit_code=task.exit_code, scheduler_events=task.scheduler_events))
+    return result
 
 
 def publish_once() -> int:
@@ -128,7 +110,7 @@ def publish_once() -> int:
                 sampled_at = time.time()
                 publish(ROOT, repository.runtime_dir, config)
                 hidden = set()
-                collected_at = state.get('collected_at')
+                collected_at = state.get('collected_at') if state.get('run_links') else None
                 since = collected_at if isinstance(collected_at, (int, float)) else sampled_at - RETENTION
                 tasks = collect(repository, now=sampled_at, pending_ids=set(pending_ids),
                                 since=since - 60, hidden=hidden)

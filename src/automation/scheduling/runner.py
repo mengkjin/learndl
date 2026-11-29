@@ -182,6 +182,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         run_record = {'id': run_id, 'task': task_id, 'phase': 'starting', 'started_at': time.time(),
                       'timeout_seconds': task['timeout_seconds'], 'uid': os.getuid(), 'lock_group': task['lock_group'],
                       'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data')}
+        run_record['registered_at'] = run_record['started_at']
         nightly_env = {}
         if task['entrypoint'] in NIGHTLY_ENTRYPOINTS:
             now = time.time()
@@ -229,6 +230,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         while True:
             try:
                 returncode = child.wait(timeout=wait)
+                exited_at = time.time()
                 break
             except subprocess.TimeoutExpired:
                 from .runtime import inspect_timeouts
@@ -243,7 +245,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         with store.connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
             current = store.get(run_id)
-            current['returncode'] = returncode
+            current.update(returncode=returncode, exited_at=exited_at)
             import json
             connection.execute('UPDATE runs SET data=? WHERE id=?', (json.dumps(current), run_id))
         return returncode if returncode >= 0 else 128 - returncode

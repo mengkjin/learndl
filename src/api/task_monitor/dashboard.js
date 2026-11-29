@@ -17,6 +17,13 @@ const words = {
   server: ['服务器', 'Server'], filters: ['状态、脚本与日期', 'Status, script and dates'],
   remoteFilters: ['服务器与任务状态', 'Server and task status'], taskList: ['任务列表', 'Task list'],
   complete: ['完成', 'Complete'], failed: ['错误', 'Error'], killed: ['已终止', 'Killed'],
+  skipped: ['已跳过', 'Skipped'], paused: ['已暂停', 'Paused'],
+  runParts: ['调度与脚本日志', 'Scheduler and script logs'], scheduler: ['调度', 'Scheduler'],
+  exitCode: ['退出码', 'Exit code'], schedulerRecord: ['调度执行记录', 'Scheduler execution record'],
+  queued_at: ['进入队列', 'Queued'], registered_at: ['登记调度', 'Run registered'],
+  started_at: ['启动', 'Started'], exited_at: ['子进程退出', 'Child exited'],
+  term_at: ['请求终止', 'Termination requested'], kill_at: ['强制终止', 'Kill requested'],
+  finished_at: ['调度结束', 'Run finalized'],
   starting: ['启动中', 'Starting'], queued: ['排队中', 'Queued'], stale: ['状态过期', 'Stale'],
   exited: ['进程已退出', 'Process exited'],
   startTime: ['开始时间', 'Started'], ended: ['结束时间', 'Ended'],
@@ -78,6 +85,8 @@ let host = localStorage.getItem('learndl-tasks-host') || '';
 let cursorStack = [null];
 let nextCursor = null;
 let selectedFinished = null;
+let partOwner = null;
+let selectedPart = null;
 let identity = '';
 let task = null;
 let source = 0;
@@ -315,16 +324,44 @@ function selectTask(nextIdentity) {
   resetOutput();
 }
 
-function displayTask(row) {
+function choosePart(row) {
+  const owner = JSON.stringify([mode, host, row?.task_id]);
+  const panel = $('run-parts');
+  if (owner !== partOwner) {
+    partOwner = owner;
+    selectedPart = null;
+    panel.open = false;
+  }
+  const parts = row?.parts || [];
+  panel.hidden = parts.length < 2;
+  if (panel.hidden) return row?.task_id;
+  if (!parts.some(part => part.task_id === selectedPart)) {
+    selectedPart = (parts.slice(1).find(part => part.status === row.status) || parts[1]).task_id;
+  }
+  const signature = JSON.stringify([lang, parts, selectedPart]);
+  if ($('part-buttons').dataset.signature !== signature) {
+    $('part-buttons').dataset.signature = signature;
+    $('part-buttons').replaceChildren(...parts.map((part, index) => {
+      const button = element('button', [t(index ? 'script' : 'scheduler'), nameOf(part.script),
+                                       taskStatus(part)].join(' · '));
+      button.setAttribute('aria-pressed', String(selectedPart === part.task_id));
+      button.onclick = () => { selectedPart = part.task_id; updateNow(); };
+      return button;
+    }));
+  }
+  return selectedPart;
+}
+
+function displayTask(row, group) {
   $('empty').hidden = true;
   $('task').hidden = false;
-  $('script').textContent = nameOf(row.script);
-  $('task-status').textContent = [taskStatus(row), date(row.start_time), duration(row)].join(' · ');
+  $('script').textContent = nameOf(group.script);
+  $('task-status').textContent = [taskStatus(group), date(group.start_time), duration(group)].join(' · ');
   const metadata = {
-    script: row.script, taskId: row.task_id, startTime: date(row.start_time),
+    status: taskStatus(row), script: row.script, taskId: row.task_id, startTime: date(row.start_time),
     ended: row.end_time ? date(row.end_time) : null, PID: row.pid, origin: row.source,
     background: finished && row.background ? '✓' : null,
-    phase: row.phase, children: row.child_pids?.length ? row.child_pids.join(', ') : null,
+    phase: row.phase, exitCode: row.exit_code, children: row.child_pids?.length ? row.child_pids.join(', ') : null,
     sampled: remote ? date(hosts.find(entry => entry.id === host)?.sampled_at) : null,
     lastOutput: remote ? date(row.output_at) : null,
     availableUntil: row.expires_at ? date(row.expires_at) : null,
@@ -387,6 +424,19 @@ function drawRemote(block, {prepend = false} = {}) {
 }
 
 async function loadOutput(version) {
+  if (task.task_id.startsWith('managed:scheduler:') && (remote ? !task.syncing && !task.offset : !task.files?.length)) {
+    const events = task.scheduler_events?.length ? task.scheduler_events
+      : [['started_at', task.start_time], ['finished_at', task.end_time]];
+    const lines = [[t('taskId'), task.task_id], ...events.filter(([, stamp]) => stamp != null)
+                   .map(([event, stamp]) => [date(stamp), t(event)]), [t('phase'), task.phase],
+                   [t('exitCode'), task.exit_code], [t('failed'), task.exit_error]];
+    // The scheduler ledger retains these events even when stdout went only to journald.
+    const content = lines.filter(([, value]) => value != null).map(([key, value]) => key + '  ' + value).join('\n');
+    viewport.firstElementChild.textContent = content;
+    $('output-page').hidden = $('output-page-label').hidden = true;
+    $('output-info').textContent = t('schedulerRecord');
+    return;
+  }
   if (remote) {
     if (task.syncing) {
       $('output-info').textContent = t('syncing');
@@ -448,20 +498,22 @@ async function refresh() {
     if (finished && !rows.some(row => row.task_id === selectedFinished)) selectedFinished = null;
     const active = finished ? selectedFinished : pinned.get(pinKey) || rows[0]?.task_id;
     renderCards(rows, active, pinKey);
-    selectTask(active ? JSON.stringify([mode, host, active]) : '');
+    const group = rows.find(row => row.task_id === active);
+    const part = choosePart(group);
+    selectTask(active ? JSON.stringify([mode, host, active, part]) : '');
     if (!active) {
       $('task').hidden = true;
       $('empty').hidden = false;
       $('empty').textContent = t(finished ? rows.length ? 'selectFinished' : 'noFinished' : remote && $('recent').checked ? 'noFinished' : 'empty');
       return;
     }
-    const row = await request(remote ? '/api/remote/task' : '/api/task', {query: {host, task: active}});
+    const row = await request(remote ? '/api/remote/task' : '/api/task', {query: {host, task: part}});
     if (version !== revision) return;
     if (remote && generation == null && task?.generation != null && row.generation !== task.generation) {
       resetOutput();
     }
     task = row;
-    displayTask(row);
+    displayTask(row, group);
     await loadOutput(version);
   } catch (error) {
     if (version === revision) message(error.message);

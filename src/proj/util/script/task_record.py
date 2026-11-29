@@ -124,10 +124,10 @@ class TaskRecorder:
             return False
         with self.conn_handler as (conn, cursor):
             cursor.execute(f"""
-                SELECT sum(success) FROM {self.task_type(type)} 
-                WHERE task_name = ? AND task_key = ?
+                SELECT 1 FROM {self.task_type(type)}
+                WHERE task_name = ? AND task_key = ? AND success = 1 LIMIT 1
             """, (self.task_name(name), self.task_key(key)))
-            return cursor.fetchone()[0] == 1
+            return cursor.fetchone() is not None
     
     def get_task_info(self, name: str | None = None, key: str | None = None, type : str | None = None):
         """get task info"""

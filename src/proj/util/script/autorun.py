@@ -246,17 +246,15 @@ class AutoRunTask(BoundLogger):
         with freeze_task_attachments(self):
             AutoRunTask._finish_delivery(self, exc_type, exc_value, exc_traceback, artifact_saves_complete)
 
-        try:
-            if self.execution_success:
-                self.task_recorder.mark_finished(
-                    remark=f'source: {self.source} | exit_code: {len(self.error_messages)}'
-                )
-            else:
-                self.task_recorder.mark_failed(
-                    remark=f'source: {self.source} | exit_code: {len(self.error_messages)}'
-                )
-        except Exception as e:
-            self.logger.error(f'AutoRunTask task_record update failed: {e}')
+        if self.execution_status != 'Skipped':
+            try:
+                remark = f'source: {self.source} | exit_code: {len(self.error_messages)}'
+                if self.execution_success:
+                    self.task_recorder.mark_finished(remark=remark)
+                else:
+                    self.task_recorder.mark_failed(remark=remark)
+            except Exception as e:
+                self.logger.error(f'AutoRunTask task_record update failed: {e}')
         if getattr(self, '_autofix_primary', False):
             from src.automation.scheduling.autofix_sandbox import script_event
             script_event('finished', success=self.status == 'Success' and not self.error_messages,
@@ -318,7 +316,8 @@ class AutoRunTask(BoundLogger):
                     self.forfeit_if_done = bool(raw)
             with self:
                 if self.should_forfeit:
-                    self.logger.conclude(f'task {self.task_full_name} is forfeit, most likely due to finished autoupdate, skip daily update' , level = 'error')
+                    self.status = 'Skipped'
+                    self.logger.conclude(f'Skipped {self.task_full_name}: already completed', level='info')
                 else:
                     try:
                         self.func_return = func(*args , **self.kwargs)

@@ -42,7 +42,7 @@ __all__ = [
     'TaskDatabase' , 'TaskQueue' , 'TaskItem' , 'runs_page_url'
 ]
 
-RunStatus : TypeAlias = Literal['starting', 'running', 'complete', 'error', 'killed', 'paused']
+RunStatus : TypeAlias = Literal['starting', 'running', 'complete', 'error', 'killed', 'paused', 'skipped']
 RunSource : TypeAlias = Literal['script' , 'shell' , 'os'] | str
 TimeType : TypeAlias = Literal['create', 'start', 'end']
 InfoType : TypeAlias = Literal['all' , 'enter' , 'exit']
@@ -1361,6 +1361,8 @@ class TaskItem:
             icon , color = ':material/close:' , 'red'
         elif status == 'killed':
             icon , color = ':material/cancel:' , 'violet'
+        elif status == 'skipped':
+            icon, color = ':material/skip_next:', 'gray'
         elif status == 'paused':
             icon , color = ':material/pause:' , 'orange'
         else: 
@@ -1371,7 +1373,7 @@ class TaskItem:
     def status_state(self):
         if self.is_running: 
             return 'running'
-        elif self.is_complete or self.status == 'paused':
+        elif self.is_complete or self.status in ('paused', 'skipped'):
             return 'complete'
         elif self.is_error or self.is_killed: 
             return 'error'
@@ -1389,6 +1391,8 @@ class TaskItem:
             return 'Error'
         elif self.is_killed:
             return 'Killed'
+        elif self.status == 'skipped':
+            return 'Skipped'
         elif self.status == 'paused':
             return 'Paused'
         else:
@@ -1405,6 +1409,8 @@ class TaskItem:
             return 'red'
         elif self.is_killed:
             return 'violet'
+        elif self.status == 'skipped':
+            return 'gray'
         elif self.status == 'paused':
             return 'orange'
         else:
@@ -1446,6 +1452,10 @@ class TaskItem:
             icon = '❌'
         elif self.is_killed:
             icon = '💀'
+        elif self.status == 'skipped':
+            icon = '⏭'
+        elif self.status == 'paused':
+            icon = '⏸'
         else:
             raise ValueError(f"Invalid status: {self.status}")
         return icon

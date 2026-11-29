@@ -42,7 +42,7 @@ input { accent-color: var(--accent); }
   width: 100%; min-width: 0; display: block; text-align: left; padding: 9px 10px;
   border: 1px solid #344355; background: #1b2734;
 }
-.card[aria-pressed="true"] { background: #20363b; border-color: var(--accent); }
+.card[aria-pressed="true"], #part-buttons button[aria-pressed="true"] { background: #20363b; border-color: var(--accent); }
 .card strong { display: block; overflow-wrap: anywhere; }
 .subline { margin: 4px 0 10px; }
 #details, #report { border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; margin: 8px 0; }

@@ -35,6 +35,33 @@ class CompletionJournalTest(unittest.TestCase):
         assert task is not None
         return task
 
+    def test_completed_daily_skip_survives_repeated_forced_successes(self):
+        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.proj.util.script.autorun import AutoRunTask
+        from src.proj.util.script.task_record import TaskRecorder
+        self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
+        ledger = TaskRecorder('autorun', 'daily_update', '20261129')
+        for _ in range(2):
+            ledger.mark_finished()
+        job = AutoRunTask('daily_update', '20261129', source='bash', forfeit_if_done=True)
+        self.enterContext(patch.object(job, 'catchers'))
+        self.enterContext(patch.object(job, 'set_verbosity'))
+        self.enterContext(patch.object(job, 'set_debug_mode'))
+        mail = self.enterContext(patch.object(job, 'send_email'))
+        business = Mock()
+        backend = BackendTaskRecorder(task_id=self.task.id, parse_cli=False)
+        backend.task_db = self.db
+        with patch.object(TaskRecorder, 'mark_finished') as completed, patch.object(TaskRecorder, 'mark_failed') as failed:
+            backend(job(business))()
+            business.assert_not_called()
+            mail.assert_not_called()
+            completed.assert_not_called()
+            failed.assert_not_called()
+        task = self.recorded()
+        self.assertEqual(task.status, 'skipped')
+        self.assertIn('already completed', task.exit_message or '')
+        self.assertFalse(task.exit_error)
+
     def test_real_exclusive_lock_defers_and_replays_completion(self):
         store = RunStore(self.root / 'runs.sqlite')
         lock = store.connect()
