@@ -19,6 +19,7 @@ __all__ = [
     "label_digest",
     "current_label_snapshot",
     "load_label_snapshot",
+    "load_evaluation_snapshot",
 ]
 
 LABEL = "std_lag1_10"
@@ -129,3 +130,55 @@ def load_label_snapshot(path):
         secid=secids,
         feature=np.array([LABEL]),
     )
+
+
+def load_evaluation_snapshot(training_path):
+    """Freeze missing evaluation returns separately; retain the pinned training target."""
+    from src.data.util import DataBlock
+    import portalocker
+
+    training_path = Path(training_path)
+    training = load_label_snapshot(training_path)
+    folder = training_path.parent / f"{training_path.stem}.evaluation-v1"
+    receipt = folder / "verification.json"
+    features = np.array(["rtn_lag1_10", LABEL])
+    with portalocker.Lock(str(training_path.parent / f"{folder.name}.lock"), timeout=120):
+        if not folder.exists():
+            with DataBlock.preprocess_lock("y", "fit"):
+                live = DataBlock.load_preprocess("y", frame="fit")
+            if not live.initiated or features[0] not in live.feature:
+                raise ValueError("Missing evaluation label rtn_lag1_10 in fit/Y")
+            returns = (live.align_feature([features[0]]).align_secid(training.secid)
+                       .align_date(training.date).values.detach().cpu().numpy())
+            if not np.isfinite(returns).any(axis=(0, 2, 3)).all():
+                raise ValueError("Missing evaluation returns on a frozen label date")
+            values = np.concatenate([returns, training.values.detach().cpu().numpy()], axis=-1)
+            with TemporaryDirectory(dir=training_path.parent) as temporary:
+                stage = Path(temporary) / "snapshot"
+                stage.mkdir()
+                payload = stage / "labels.npz"
+                np.savez(payload, values=values, dates=training.date, secids=training.secid, features=features)
+                checksum = file_digest(payload)
+                payload.rename(stage / f"{checksum}.npz")
+                write_json(stage / "verification.json", {
+                    "training_sha256": training_path.stem, "snapshot_sha256": checksum,
+                    "returns_source": "fit/Y", "standardized_source": str(training_path),
+                })
+                stage.rename(folder)
+        info = json.loads(receipt.read_text())
+        checksum = info["snapshot_sha256"]
+        if (info["training_sha256"] != training_path.stem or len(checksum) != 64
+                or any(c not in "0123456789abcdef" for c in checksum)):
+            raise ValueError(f"Invalid evaluation snapshot receipt: {receipt}")
+        payload = folder / f"{checksum}.npz"
+        if file_digest(payload) != checksum:
+            raise ValueError(f"Corrupt evaluation snapshot: {payload}")
+        with np.load(payload, allow_pickle=False) as snapshot:
+            values = snapshot["values"]
+            if (not np.array_equal(snapshot["dates"], training.date)
+                    or not np.array_equal(snapshot["secids"], training.secid)
+                    or not np.array_equal(snapshot["features"], features)
+                    or values.shape != (*training.values.shape[:-1], 2)):
+                raise ValueError(f"Invalid evaluation snapshot schema: {payload}")
+    return DataBlock(values=torch.from_numpy(values), date=training.date,
+                     secid=training.secid, feature=features)

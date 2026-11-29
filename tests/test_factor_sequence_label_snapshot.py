@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from typing import cast
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -109,3 +110,60 @@ class GraphLabelSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing labels"):
             self.freeze()
         self.assertFalse(list(self.pin_path.parent.glob("*.v5-current-labels.*")))
+
+    def evaluation_source(self, path):
+        from src.data.util import DataBlock
+        import torch
+
+        training = labels.load_label_snapshot(path)
+        values = torch.ones((*training.values.shape[:-1], 2))
+        values[..., 0] = 0.25
+        values[..., 1] = -999  # Must not replace the pinned training target.
+        return DataBlock(values=values, date=training.date, secid=training.secid,
+                         feature=np.array(["rtn_lag1_10", labels.LABEL]))
+
+    def test_resume_evaluation_freezes_missing_return_without_changing_training(self):
+        from types import SimpleNamespace
+        import pandas as pd
+        from src.res.model.callback.test.basic import BasicTestResult
+
+        path = self.freeze()
+        original = path.read_bytes()
+        source = self.evaluation_source(path)
+        module = ModuleData.initialize(['factorseq'], y_labels=[labels.LABEL],
+                                       factor_sequence_dataset=str(self.dataset), factor_sequence_view="compact",
+                                       factor_sequence_label_snapshot=str(path))
+        module.blocks['y'] = labels.load_label_snapshot(path)
+        callback = SimpleNamespace(data=SimpleNamespace(datas=module), EVAL_LABELS=BasicTestResult.EVAL_LABELS)
+        preds = pd.DataFrame({'secid': [source.secid[0]], 'date': [self.used[0]], 'pred': [0.5]})
+        with patch('src.data.util.DataBlock.load_preprocess', return_value=source) as live:
+            result = BasicTestResult._attach_eval_labels(cast(BasicTestResult, callback), preds)
+            live.assert_called_once_with('y', frame='fit')
+        self.assertEqual(result['rtn_lag1_10'].iloc[0], 0.25)
+        self.assertEqual(result[labels.LABEL].iloc[0], self.live[0, 1])
+        with patch('src.data.util.DataBlock.load_preprocess', side_effect=AssertionError('must reuse frozen eval')):
+            repeated = BasicTestResult._attach_eval_labels(cast(BasicTestResult, callback), preds)
+            training = module.load_one('y', dates=self.used)
+        pd.testing.assert_frame_equal(result, repeated)
+        self.assertEqual(list(training.feature), [labels.LABEL])
+        self.assertEqual(list(module.y.feature), [labels.LABEL])
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_missing_eval_labels_do_not_publish_snapshot(self):
+        path = self.freeze()
+        source = labels.load_label_snapshot(path)
+        with patch('src.data.util.DataBlock.load_preprocess', return_value=source):
+            with self.assertRaisesRegex(ValueError, 'Missing evaluation label'):
+                labels.load_evaluation_snapshot(path)
+        self.assertFalse((path.parent / f'{path.stem}.evaluation-v1').exists())
+
+    def test_eval_snapshot_corruption_is_not_silently_rebuilt(self):
+        path = self.freeze()
+        with patch('src.data.util.DataBlock.load_preprocess', return_value=self.evaluation_source(path)):
+            labels.load_evaluation_snapshot(path)
+        payload = next((path.parent / f'{path.stem}.evaluation-v1').glob('*.npz'))
+        with payload.open('ab') as stream:
+            stream.write(b'corrupt')
+        with patch('src.data.util.DataBlock.load_preprocess', side_effect=AssertionError('must not rebuild')):
+            with self.assertRaisesRegex(ValueError, 'Corrupt evaluation'):
+                labels.load_evaluation_snapshot(path)

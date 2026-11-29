@@ -73,7 +73,7 @@ class BasicTestResult(BaseCallBack):
         if any(c not in y_blk.feature for c in self.EVAL_LABELS):
             # Training y contains only selected targets, and may use no default y.
             # Load full cross sections so on-demand neutralisation is unchanged.
-            y_blk = self.data.datas.load_one('y', dates=np.sort(preds['date'].unique()))
+            y_blk = self.data.datas.load_one('y', dates=np.sort(preds['date'].unique()), evaluation=True)
         if not y_blk.initiated:
             raise ValueError('Default y evaluation labels are unavailable for prediction dates')
         missing = [c for c in self.EVAL_LABELS if c not in y_blk.feature]

@@ -417,9 +417,11 @@ class ModuleData(Base.BoundLogger):
     ) -> DataBlock:
         """Load a block via the registered ``PreProcessor`` for ``key``."""
         from src.data.preprocess import PrePros
+        evaluation = kwargs.pop("evaluation", False)
         if key == "y" and self.config.factor_sequence_label_snapshot:
-            from src.res.model.experiment.factor_sequence.label_snapshot import load_label_snapshot
-            block = load_label_snapshot(self.config.factor_sequence_label_snapshot)
+            from src.res.model.experiment.factor_sequence.label_snapshot import load_label_snapshot, load_evaluation_snapshot
+            loader = load_evaluation_snapshot if evaluation else load_label_snapshot
+            block = loader(self.config.factor_sequence_label_snapshot)
             return block.align_date(dates, inplace=True).align_secid(secid, inplace=True)
         type = "predict" if self.use_data == "predict" else "fit"
         vb_level = kwargs.pop('vb_level', self.vb_level + 2)
