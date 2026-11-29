@@ -84,7 +84,7 @@ def _transcode_period(job, target, output):
             restored = feather.read_table(pending)
             if not table.schema.equals(restored.schema, check_metadata=True):
                 raise ValueError(f'Feather schema changed for {target}')
-            assert_frame_equal(pl.from_arrow(table), pl.from_arrow(restored), check_exact=True)
+            assert_frame_equal(pl.DataFrame(table), pl.DataFrame(restored), check_exact=True)
             receipt = {'before': before, 'after': fingerprint(pending), 'identity': bar_min.minute_identity(pending)}
             job.mark(PERIOD_TRANSCODE, str(target), receipt)
         except Exception:

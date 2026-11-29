@@ -432,7 +432,7 @@ class NightlyTest(unittest.TestCase):
                 recovery._transcode_period(job, target, output)
                 recovery._transcode_period(job, target, output)
             self.assertTrue(recovery.published_matches(job, native.DATE, output))
-            self.assertEqual(job.read(f'{native.REVISION}_done', native.DATE)['outputs'], [output])
+            self.assertEqual(job.require_record(f'{native.REVISION}_done', native.DATE)['outputs'], [output])
         self.assertNotEqual(migration.fingerprint(target), original)
         self.assertEqual(migration.fingerprint(backup), original)
 

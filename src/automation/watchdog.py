@@ -320,27 +320,104 @@ def _task_description(task_id: str, task: TaskItem | None) -> tuple[str, list[Pa
     return '\n'.join(lines), attachments
 
 
+def _alert_batches(alerts: dict) -> list[dict]:
+    batches = alerts.setdefault('delivery_batches', [])
+    # Existing installations may have one frozen batch with partial SMTP receipts.
+    if batch := alerts.pop('delivery_batch', None):
+        batches.insert(0, batch)
+    return batches
+
+
 def _reset_unit_alert(alerts: dict, unit: str) -> None:
     alerts['unit_alerted'][unit] = False
     generations = alerts.setdefault('unit_generations', {})
     generation = generations.get(unit, 0)
-    batch = alerts.get('delivery_batch') or {}
     pending = alerts.get('pending_units', [])
-    if (batch.get('units', {}).get(unit) == generation
+    if (any(batch['units'].get(unit) == generation for batch in _alert_batches(alerts))
             or any(event['unit'] == unit and event['generation'] == generation for event in pending)):
         generations[unit] = generation + 1
 
 
 def _remember_unit_failures(alerts: dict, failures: Sequence[tuple[str, str]]) -> None:
     pending = alerts.setdefault('pending_units', [])
-    batch = alerts.get('delivery_batch') or {}
     seen = {(event['unit'], event['generation']) for event in pending}
-    seen.update(batch.get('units', {}).items())
+    for batch in _alert_batches(alerts):
+        seen.update(batch['units'].items())
     for unit, status in failures:
         generation = alerts.get('unit_generations', {}).get(unit, 0)
         if not alerts['unit_alerted'].get(unit, False) and (unit, generation) not in seen:
             pending.append({'unit': unit, 'status': status, 'generation': generation})
             seen.add((unit, generation))
+
+
+def _freeze_alert_batch(task_db: _TaskRepository, pending_tasks: set[str], new_unit_failures: list[dict],
+                        state_path: Path) -> dict:
+    sections: list[str] = []
+    attachments: list[Path] = []
+    for task_id in sorted(pending_tasks):
+        description, task_attachments = _task_description(task_id, task_db.get_task(task_id))
+        sections.append(description)
+        attachments.extend(task_attachments)
+    for event in new_unit_failures:
+        sections.append(f'Systemd unit: {event["unit"]}\nStatus: {event["status"]}')
+    body = '\n\n'.join([
+        'The Learndl watchdog detected services or scripts that stopped unexpectedly.',
+        *sections,
+        f'Watchdog host: {MACHINE.name}',
+        f'Watchdog state: {state_path}',
+    ])
+    batch_id = uuid4().hex
+    parent = state_path.parent / 'alert-attachments'
+    parent.mkdir(parents=True, exist_ok=True)
+    frozen = []
+    with TemporaryDirectory(dir=parent, prefix='.stage-') as directory:
+        stage = Path(directory) / batch_id
+        stage.mkdir()
+        for index, source in enumerate(dict.fromkeys(attachments)):
+            target = stage / str(index) / source.name
+            target.parent.mkdir()
+            try:
+                shutil.copyfile(source, target)
+            except OSError as error:
+                body += f'\nWarning: Attachment skipped: {source} ({error})'
+            else:
+                frozen.append(str(parent / batch_id / target.relative_to(stage)))
+        stage.rename(parent / batch_id)
+    return {
+        'id': batch_id, 'title': f'Watchdog Alert - {len(pending_tasks) + len(new_unit_failures)} Learndl failure(s)',
+        'body': body, 'attachments': frozen, 'tasks': sorted(pending_tasks),
+        'units': {event['unit']: event['generation'] for event in new_unit_failures},
+    }
+
+
+def _deliver_alert_batch(batch: dict, email_sender: Callable[..., bool] | None, *, attempt_smtp: bool) -> bool:
+    """Retain each notification independently and resume SMTP with its original delivery ID."""
+    from src.proj.util.web.emailer import Email
+    from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+
+    key = 'watchdog-alert:' + batch['id']
+    attachments = [Path(path) for path in batch['attachments']]
+    if email_sender is not None and email_sender != Email.send:
+        return attempt_smtp and email_sender(
+            batch['title'], batch['body'], attachments=attachments, queue_on_failure=False,
+            confirmation_message='Learndl watchdog alert', delivery_id=key)
+
+    if not batch.get('retained') and not (MACHINE.emailable or publisher_wants_mail()):
+        return False
+    smtp = batch.setdefault('smtp_required', MACHINE.emailable)
+    message = None
+    if not batch.get('retained'):
+        message = Email.message(batch['title'], batch['body'], attachments=attachments,
+                                local_only=not (smtp and MACHINE.emailable))
+        batch['retained'] = bool(Email.retain_notification(message, notification_id=key, smtp=smtp))
+    if smtp and not batch.get('smtp_sent') and attempt_smtp and MACHINE.emailable:
+        if message is None:
+            message = Email.message(batch['title'], batch['body'], attachments=attachments)
+        batch['smtp_sent'] = Email.send_with_smtplib(
+            message, confirmation_message='Learndl watchdog alert', delivery_id=key, archive=False)
+    if batch.get('retained') and smtp and 'smtp_sent' in batch and (attempt_smtp or message is not None):
+        Email.record_notification_smtp(key, 'sent' if batch['smtp_sent'] else 'pending')
+    return bool(batch.get('retained') and (not smtp or batch.get('smtp_sent')))
 
 
 def _deliver_alerts(
@@ -360,75 +437,45 @@ def _deliver_alerts(
         unit_alerted.setdefault(unit, False)
     alerts.update({'pending_tasks': sorted(pending_tasks), 'unit_alerted': unit_alerted})
     _remember_unit_failures(alerts, unit_failures)
-    _save_state(state_path, state)
-    batch = alerts.get('delivery_batch')
-    if batch is None:
-        new_unit_failures = alerts['pending_units']
-        if not pending_tasks and not new_unit_failures:
-            return True
-        sections: list[str] = []
-        attachments: list[Path] = []
-        for task_id in sorted(pending_tasks):
-            description, task_attachments = _task_description(task_id, task_db.get_task(task_id))
-            sections.append(description)
-            attachments.extend(task_attachments)
-        for event in new_unit_failures:
-            sections.append(f'Systemd unit: {event["unit"]}\nStatus: {event["status"]}')
-        body = '\n\n'.join([
-            'The Learndl watchdog detected services or scripts that stopped unexpectedly.',
-            *sections,
-            f'Watchdog host: {MACHINE.name}',
-            f'Watchdog state: {state_path}',
-        ])
-        batch_id = uuid4().hex
-        parent = state_path.parent / 'alert-attachments'
-        parent.mkdir(parents=True, exist_ok=True)
-        frozen = []
-        with TemporaryDirectory(dir=parent, prefix='.stage-') as directory:
-            stage = Path(directory) / batch_id
-            stage.mkdir()
-            for index, source in enumerate(dict.fromkeys(attachments)):
-                target = stage / str(index) / source.name
-                target.parent.mkdir()
-                try:
-                    shutil.copyfile(source, target)
-                except OSError as error:
-                    body += f'\nWarning: Attachment skipped: {source} ({error})'
-                else:
-                    frozen.append(str(parent / batch_id / target.relative_to(stage)))
-            stage.rename(parent / batch_id)
-        batch = {
-            'id': batch_id, 'title': f'Watchdog Alert - {len(pending_tasks) + len(new_unit_failures)} Learndl failure(s)',
-            'body': body, 'attachments': frozen, 'tasks': sorted(pending_tasks),
-            'units': {event['unit']: event['generation'] for event in new_unit_failures},
-        }
-        alerts['delivery_batch'] = batch
+    batches = _alert_batches(alerts)
+    new_tasks = pending_tasks.difference(task for batch in batches for task in batch['tasks'])
+    if new_tasks or alerts['pending_units']:
+        batches.append(_freeze_alert_batch(task_db, new_tasks, alerts['pending_units'], state_path))
         alerts['pending_units'] = []
-        _save_state(state_path, state)
-    if email_sender is None:
-        from src.proj.util.web.emailer import Email
-        email_sender = Email.send
-    sent = email_sender(
-        batch['title'], batch['body'], attachments=[Path(path) for path in batch['attachments']],
-        confirmation_message='Learndl watchdog alert',
-        queue_on_failure=False, delivery_id='watchdog-alert:' + batch['id'],
-    )
-    if sent:
-        generations = alerts.get('unit_generations', {})
-        for unit, generation in batch['units'].items():
-            if generations.get(unit, 0) == generation:
-                unit_alerted[unit] = True
-        tasks = set(batch['tasks'])
-        alerts.update(pending_tasks=sorted(pending_tasks - tasks), unit_alerted=unit_alerted,
-                      task_alerted=sorted(already_alerted | tasks))
-        del alerts['delivery_batch']
-        _save_state(state_path, state)
-        if re.fullmatch('[0-9a-f]{32}', batch['id']):
-            shutil.rmtree(state_path.parent / 'alert-attachments' / batch['id'], ignore_errors=True)
-        Logger.success('Learndl watchdog alert delivered')
-    else:
-        Logger.error('Learndl watchdog alert delivery failed; it will be retried')
-    return bool(sent) and not (pending_tasks - set(batch['tasks']) or alerts['pending_units'])
+    _save_state(state_path, state)
+    if not batches:
+        return True
+
+    # Bound SMTP work to one batch per pass. Every batch can enter the archive spool
+    # immediately, even during a prolonged SMTP outage.
+    smtp_available = True
+    finished = []
+    for batch in batches.copy():
+        attempt_smtp = smtp_available and batch.get('smtp_required', True) and not batch.get('smtp_sent')
+        try:
+            delivered = _deliver_alert_batch(batch, email_sender, attempt_smtp=attempt_smtp)
+        except Exception as exc:
+            Logger.error(f"Watchdog alert {batch['id']} delivery failed: {exc}")
+            delivered = False
+        if attempt_smtp and batch.get('smtp_required', True):
+            smtp_available = False
+            if not delivered:
+                batches.remove(batch)
+                batches.append(batch)
+        if delivered:
+            for unit, generation in batch['units'].items():
+                if alerts.get('unit_generations', {}).get(unit, 0) == generation:
+                    unit_alerted[unit] = True
+            already_alerted.update(batch['tasks'])
+            pending_tasks.difference_update(batch['tasks'])
+            alerts.update(pending_tasks=sorted(pending_tasks), task_alerted=sorted(already_alerted))
+            batches.remove(batch)
+            finished.append(batch['id'])
+    _save_state(state_path, state)
+    for identity in finished:
+        if re.fullmatch('[0-9a-f]{32}', identity):
+            shutil.rmtree(state_path.parent / 'alert-attachments' / identity, ignore_errors=True)
+    return not batches
 
 
 def run_watchdog(

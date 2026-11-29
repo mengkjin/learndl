@@ -86,11 +86,11 @@ class TrainingMaintenanceTest(TestCase):
             with patch('src.automation.artifact_exchange.research.CURRENT_TASK') as current:
                 current.get.return_value = SimpleNamespace(email=False, kwargs={'mail_sync': True})
                 pause = train()
+        assert isinstance(pause, maintenance.TrainingPaused)
         self.assertFalse(pause.ticket['email'])
         self.assertTrue(pause.ticket['mail_sync'])
         sync.assert_called_once_with(raise_first_error=True, caller_name='maintenance checkpoint')
         recorder.purge_retrained_model_preds.assert_called_once_with()
-        assert isinstance(pause, maintenance.TrainingPaused)
         self.assertEqual(pause.ticket['completed'], [[20240102, 0], [20240102, 1]])
         self.assertEqual(pause.ticket['retrained'], [[20240102, 1]])
         request = maintenance.candidate(self.store)

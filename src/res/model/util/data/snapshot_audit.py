@@ -1,4 +1,5 @@
 """Compare annual snapshot tables and retain the evidence for publication."""
+from __future__ import annotations
 
 import gzip
 import json
@@ -9,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_float_dtype, is_numeric_dtype
+
+__all__ = ["FIELDS", "TableDiff", "compare_tables", "open_details", "validate_keys", "write_summary"]
 
 RTOL = 1e-6
 ATOL = 1e-8

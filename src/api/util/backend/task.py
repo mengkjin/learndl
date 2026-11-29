@@ -277,16 +277,21 @@ class TaskDatabase:
         **kwargs:
             Column-value pairs to write; ``exit_files`` is handled separately.
         """
+        self._update_task(task_id, backend_updated, **kwargs)
+
+    def _update_task(self, task_id: str, backend_updated: bool, *, observed: TaskItem | None = None,
+                     **kwargs) -> bool:
         from src.proj.util.script.task_journal import database_busy
 
-        for attempt in range(3):
+        attempt = 1
+        while True:
             try:
-                self._update_task_once(task_id, backend_updated, **kwargs)
-                return
+                return self._update_task_once(task_id, backend_updated, observed=observed, **kwargs)
             except sqlite3.OperationalError as exc:
-                if not database_busy(exc) or attempt == 2:
+                if not database_busy(exc) or attempt == 3:
                     raise
-                time.sleep(.1 * (attempt + 1))
+                time.sleep(.1 * attempt)
+                attempt += 1
 
     def persist_completion(self, task_id: str, **updates) -> None:
         """Journal before SQLite access so a busy database cannot lose completion."""
@@ -304,9 +309,10 @@ class TaskDatabase:
         else:
             journal_path(task_id, 'completion').unlink(missing_ok=True)
 
-    def _update_task_once(self, task_id: str, backend_updated: bool = False, **kwargs) -> None:
-        if not kwargs or task_id == '': 
-            return
+    def _update_task_once(self, task_id: str, backend_updated: bool = False, *,
+                          observed: TaskItem | None = None, **kwargs) -> bool:
+        if not kwargs or task_id == '':
+            return False
         if 'status' in kwargs:
             from src.automation.scheduling.runtime import timeout_override
             kwargs.update(timeout_override(task_id))
@@ -318,8 +324,15 @@ class TaskDatabase:
                 "WHERE task_id = ?"
             ])
             params = list(kwargs.values()) + [task_id]
+            if observed is not None:
+                # The PID probe happened outside the transaction. Apply its result
+                # only to the same active process, including the pre-PID launch case.
+                query += " AND status IN ('starting', 'running') AND status = ? AND pid IS ? AND start_time IS ?"
+                params.extend((observed.status, observed.pid, observed.start_time))
             if kwargs:
                 cursor.execute(query, params)
+                if observed is not None and cursor.rowcount == 0:
+                    return False
             
             if exit_files:
                 cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task_id,))
@@ -337,7 +350,9 @@ class TaskDatabase:
                     (task_id, timestamp()),
                 )
 
-        new_status = self.check_task_status(task_id)
+            if 'status' in kwargs:
+                cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task_id,))
+                new_status = cursor.fetchone()['status']
         if 'status' in kwargs:
             if kwargs['status'] != new_status:
                 raise ValueError(f"Task {task_id} status update failed , expected {kwargs['status']} but got {new_status}")
@@ -348,6 +363,7 @@ class TaskDatabase:
                         assert v is None or isinstance(v, float) , f'{k} must be a float, but got {type(v)}'
                         new_kwargs[k] = f'{v} ({datetime.fromtimestamp(v).strftime('%Y-%m-%d %H:%M:%S')})' if v else 'None'
                 Logger.info(f"Task {task_id} status [{new_status.upper()}]")
+        return True
 
     def check_task_status(self, task_id: str) -> RunStatus:
         """Check task status"""
@@ -384,7 +400,7 @@ class TaskDatabase:
         changed: dict[str, dict[str, Any]] = {}
         for task_id in task_ids:
             task = self.get_task(task_id)
-            if task is None:
+            if task is None or not task.is_running:
                 continue
             from src.proj.util.script.task_journal import read_journal, journal_path, database_busy
 
@@ -437,8 +453,12 @@ class TaskDatabase:
                 continue
             if recovered_outputs:
                 updates['exit_files'] = recovered_outputs
-            self.update_task(task_id, backend_updated=True, **updates)
-            changed[task_id] = updates
+            # A recorder can leave a journal and exit while the PID probe is in
+            # flight. Keep its row active so the next pass can replay completion.
+            if not read_journal(task_id, 'completion') and self._update_task(
+                task_id, backend_updated=True, observed=task, **updates
+            ):
+                changed[task_id] = updates
         return changed
 
     @staticmethod

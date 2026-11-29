@@ -25,6 +25,7 @@ class OutboxRetryTest(unittest.TestCase):
         self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.stack.enter_context(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.root)))
         self.stack.enter_context(patch.object(emailer, 'MACHINE', SimpleNamespace(emailable=True)))
+        self.stack.enter_context(patch.object(Email, 'sender', 'sender@example.invalid'))
         self.stack.enter_context(patch.object(Email, 'logger', Mock()))
         self.deliver = self.stack.enter_context(patch.object(Email, '_deliver'))
 

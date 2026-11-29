@@ -22,6 +22,7 @@ from src.res.model.analytic.factor_sequence.compare_v5 import (
     _fit_detail,
     _hac_interval,
     _snapshot_rows,
+    compare_learning_rate,
     compare_v5,
 )
 from src.res.model.experiment.factor_sequence.repaired_schedule import (
@@ -215,6 +216,31 @@ class V5ScheduleTests(unittest.TestCase):
 
 
 class V5ReportTests(unittest.TestCase):
+    def test_learning_rate_report_names_each_runs_label_source(self):
+        with TemporaryDirectory() as temp:
+            graph, probe, output = (Path(temp) / name for name in ("graph", "probe", "report"))
+            snapshot = "/server/labels/verified-fold-labels.npz"
+            for root, name, lr in ((graph, SOURCES[0], .001), (probe, "factorseq_v4_graph_lr_probe", .0003)):
+                config = dict.fromkeys(CAMPAIGN_FIELDS) | {"model.name": name, "train.trainer.learn_rate.base": lr}
+                if root == probe:
+                    config["input.factor_sequence.label_snapshot"] = snapshot
+                (root / "configs").mkdir(parents=True)
+                (root / "configs/model.yaml").write_text(json.dumps(config))
+            fit = probe / "results/factor_context_v4/fit"
+            fit.mkdir(parents=True)
+            for node in GRAPH_LR_PROBE_NODES:
+                (fit / f"{node}.0.json").touch()
+            curve = pd.DataFrame({"cumulative_steps": [1, 2], "ValidIC": [.1, .2]})
+            with patch("src.res.model.analytic.factor_sequence.compare_v5._fit_detail", return_value=({}, curve)):
+                compare_learning_rate(graph, probe, output)
+            html = (output / "graph-learning-rate.html").read_text()
+            labels = pd.read_html(output / "graph-learning-rate.html")[0].to_dict(orient="records")
+            by_rate = {row["学习率"]: row for row in labels}
+            self.assertEqual(by_rate[.001]["训练标签来源"], "该次训练时的 fit/Y")
+            self.assertEqual(by_rate[.0003]["训练标签来源"], "从 fit/Y 冻结的折内标签快照")
+            self.assertEqual(by_rate[.0003]["快照文件"], Path(snapshot).name)
+            self.assertIn("同时包含标签与学习率的影响", html)
+
     def test_best_epoch_joins_numeric_attempt_and_redo(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

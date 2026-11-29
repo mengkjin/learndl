@@ -51,6 +51,11 @@ class MailNotificationTest(unittest.TestCase):
         core.receive(self.rec)
         return list(Library('mail_archive', self.rec, self.root / 'library').rows().values())
 
+    def run_archive_worker(self):
+        stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
+        assert isinstance(stats, dict)
+        return stats
+
     def test_autofix_failure_retains_original_and_worker_recovers_after_publisher_failure(self):
         original = self.root / 'report.pdf'
         original.write_bytes(b'original attachment')
@@ -58,7 +63,6 @@ class MailNotificationTest(unittest.TestCase):
                                 init_time=datetime.now(), source='autofix', _mail_original=[('report.pdf', original)])
         token = CURRENT_TASK.set(owner)
         connection = OSError('SMTP offline')
-        connection.mail_stage = 'connect'
         self.smtp.side_effect = connection
         try:
             with patch.dict(os.environ, {'LEARNDL_AUTOFIX_ID': 'autofix-run'}):
@@ -71,7 +75,7 @@ class MailNotificationTest(unittest.TestCase):
         self.assertEqual(len(self.records()), 1)
         original.unlink()
         (self.share / '.stfolder').rmdir()
-        stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
+        stats = self.run_archive_worker()
         self.assertEqual(stats['pending'], 1)
         self.assertIn('marker', stats['error'])
         ledger, = self.pub.state.glob('outbox/*/delivery.json')
@@ -79,7 +83,7 @@ class MailNotificationTest(unittest.TestCase):
         (self.share / '.stfolder').mkdir()
         with patch('src.automation.artifact_exchange.mail_spool.time.time', return_value=4e9), \
                 patch('src.proj.env.MACHINE.emailable', False):
-            stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
+            stats = self.run_archive_worker()
         self.assertEqual(stats['published'], 1)
         self.assertEqual(json.loads(ledger.read_text())['id'], package)
         item, = self.received()
@@ -134,7 +138,7 @@ class MailNotificationTest(unittest.TestCase):
             atomic_json(self.outbox / '.transport.json', {'next_retry_at': 4e9})
         self.assertTrue(Email.enqueue_once('Nightly checkpoint', 'Complete', delivery_id='checkpoint'))
         self.assertTrue(Email.enqueue_once('Nightly checkpoint', 'Complete', delivery_id='checkpoint'))
-        self.assertEqual(watchdog._run_email_outbox(Mock()).stats['mail_archive']['published'], 2)
+        self.assertEqual(self.run_archive_worker()['published'], 2)
         self.smtp.assert_not_called()
         self.assertEqual(len(self.received()), 2)
         (self.outbox / '.transport.json').unlink()
@@ -171,6 +175,81 @@ class MailNotificationTest(unittest.TestCase):
         self.assertNotEqual(calls[0][2], calls[2][2])
         self.assertIn('second.service', calls[2][1])
 
+    def test_successive_watchdog_alerts_arrive_with_smtp_disabled(self):
+        path = self.root / 'watchdog.json'
+        failures = [('first.service', 'failed'), ('second.service', 'failed')]
+        with (patch('src.proj.env.MACHINE.emailable', False),
+              patch.object(emailer, '_get_email_setting', side_effect=AssertionError('SMTP settings used'))):
+            for units in (failures[:1], failures, failures):
+                self.assertTrue(watchdog._deliver_alerts(
+                    task_db=Mock(), state=watchdog._load_state(path), unit_failures=units,
+                    state_path=path, email_sender=Email.send))
+        self.assertEqual(self.run_archive_worker()['published'], 2)
+        rows = self.received()
+        self.assertEqual(len(rows), 2)
+        bodies = [next(path for label, path in row['files'] if label == '正文').read_text() for row in rows]
+        for unit, _ in failures:
+            self.assertEqual(sum(unit in body for body in bodies), 1)
+        self.assertEqual({row['metadata']['smtp_status'] for row in rows}, {'disabled'})
+        self.smtp.assert_not_called()
+
+    def test_new_watchdog_alert_is_archived_while_first_smtp_batch_is_pending(self):
+        path = self.root / 'watchdog.json'
+        failures = [('first.service', 'failed'), ('second.service', 'failed')]
+        self.smtp.side_effect = ConnectionError('offline')
+        for units in (failures[:1], failures):
+            self.assertFalse(watchdog._deliver_alerts(
+                task_db=Mock(), state=watchdog._load_state(path), unit_failures=units,
+                state_path=path, email_sender=None))
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 2)
+        self.assertEqual(len(self.received()), 2)
+
+        self.smtp.side_effect = None
+        with patch('src.proj.util.web.mail_queue.time.time', return_value=4e9):
+            for expected in (False, True, True):
+                self.assertEqual(watchdog._deliver_alerts(
+                    task_db=Mock(), state=watchdog._load_state(path), unit_failures=failures,
+                    state_path=path, email_sender=None), expected)
+        self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 0)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_watchdog_retries_archive_without_repeating_accepted_smtp(self):
+        path = self.root / 'watchdog.json'
+        failures = [('first.service', 'failed')]
+        with patch.object(Email, 'retain_notification', return_value=None):
+            self.assertFalse(watchdog._deliver_alerts(
+                task_db=Mock(), state=watchdog._load_state(path), unit_failures=failures,
+                state_path=path, email_sender=None))
+        self.assertTrue(watchdog._deliver_alerts(
+            task_db=Mock(), state=watchdog._load_state(path), unit_failures=failures,
+            state_path=path, email_sender=None))
+        self.smtp.assert_called_once()
+        self.assertEqual(self.run_archive_worker()['published'], 1)
+        row, = self.received()
+        self.assertEqual(row['metadata']['smtp_status'], 'sent')
+
+    def test_old_watchdog_batch_reuses_delivery_id_after_restart(self):
+        path = self.root / 'watchdog.json'
+        state = watchdog._load_state(path)
+        key = 'a' * 32
+        state['alerts']['delivery_batch'] = {
+            'id': key, 'tasks': [], 'units': {'legacy.service': 0}, 'title': 'Original',
+            'body': 'Frozen alert body', 'attachments': [],
+        }
+        watchdog._save_state(path, state)
+        with patch('src.proj.env.MACHINE.emailable', False):
+            with patch.object(Email, 'retain_notification', return_value=None):
+                self.assertFalse(watchdog._deliver_alerts(
+                    task_db=Mock(), state=watchdog._load_state(path), unit_failures=[],
+                    state_path=path, email_sender=None))
+            self.assertTrue(watchdog._deliver_alerts(
+                task_db=Mock(), state=watchdog._load_state(path), unit_failures=[],
+                state_path=path, email_sender=None))
+        self.assertEqual(self.run_archive_worker()['published'], 1)
+        row, = self.received()
+        self.assertEqual(row['metadata']['notification_id'], 'watchdog-alert:' + key)
+        self.smtp.assert_not_called()
+
     def test_only_archive_runs_without_credentials_and_opt_out_stays_private(self):
         task = AutoRunTask('report', email=False, mail_sync=True)
         task.status = 'Success'
@@ -201,7 +280,7 @@ class MailNotificationTest(unittest.TestCase):
             self.assertFalse(Email.send('Summary', 'Done'))
             self.assertTrue(TaskResultMail(self.root / 'task-mail')('Task report', 'Done'))
             self.assertFalse(Email.enqueue_once('Nightly checkpoint', 'Done', delivery_id='checkpoint'))
-            self.assertEqual(watchdog._run_email_outbox(Mock()).stats['mail_archive']['published'], 3)
+            self.assertEqual(self.run_archive_worker()['published'], 3)
         self.smtp.assert_not_called()
         self.assertEqual({row['metadata']['smtp_status'] for row in self.received()}, {'disabled'})
 
@@ -278,7 +357,7 @@ class MailNotificationTest(unittest.TestCase):
             part.write_bytes(bytes([index]))
         # A submission error for the first volume permits the second to proceed.
         error = OSError('SMTP submission failed')
-        error.mail_stage = 'submit'
+        setattr(error, 'mail_stage', 'submit')
         self.smtp.side_effect = [error, None, None]
         with patch('src.res.rl_experimental.bundle._parts', return_value=({'run_id': 'run'}, parts)), \
                 patch('src.automation.artifact_exchange.research.bundle_delivery', return_value=None):

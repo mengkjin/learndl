@@ -447,10 +447,18 @@ def compare_learning_rate(graph, probe, output):
         GRAPH_LR_PROBE_NODES,
     )
 
-    _campaign(
-        _config(probe, "factorseq_v4_graph_lr_probe", 0.0003),
-        _config(graph, SOURCES[0], 0.001),
-    )
+    graph_config = _config(graph, SOURCES[0], 0.001)
+    probe_config = _config(probe, "factorseq_v4_graph_lr_probe", 0.0003)
+    _campaign(probe_config, graph_config)
+    sources = []
+    for config in (graph_config, probe_config):
+        snapshot = config.get("input.factor_sequence.label_snapshot")
+        sources.append({
+            "学习率": config["train.trainer.learn_rate.base"],
+            "模型": config["model.name"],
+            "训练标签来源": "从 fit/Y 冻结的折内标签快照" if snapshot else "该次训练时的 fit/Y",
+            "快照文件": Path(snapshot).name if snapshot else "训练配置未记录快照",
+        })
     actual = {p.stem for p in (probe / "results/factor_context_v4/fit").glob("*.json")}
     if actual != {f"{node}.0" for node in GRAPH_LR_PROBE_NODES}:
         raise ValueError("The probe must contain exactly the three prescribed nodes")
@@ -479,8 +487,10 @@ def compare_learning_rate(graph, probe, output):
     _html(
         output / "graph-learning-rate.html",
         "Graph 三折学习率小试",
-        "同折验证比较 0.001 和 0.0003。优化步数从训练批次记录累计。依据三个验证期的表现与稳定性判断，主要 v5 比较仍使用 0.001。",
+        "两组曲线使用相同的三个训练节点，横轴为累计优化步数。历史 Graph 与学习率小试的标签来源见下表。"
+        "标签版本不同时，验证 Rank IC 的差异同时包含标签与学习率的影响。V5 主对照仍使用 0.001。",
         [
+            ("两组训练标签来源", pd.DataFrame(sources)),
             ("所选 epoch、停止原因与步数", pd.DataFrame(summaries)),
             ("逐 epoch 曲线数据", history),
         ],

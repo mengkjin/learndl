@@ -66,6 +66,33 @@ class CompletionJournalTest(unittest.TestCase):
         self.assertEqual(self.recorded().status, 'killed')
         self.assertEqual(self.recorded().exit_code, -9)
 
+    def test_recorder_completion_wins_during_watchdog_inspection(self):
+        report = self.root / 'result.html'
+        report.touch()
+
+        def finish(task):
+            self.db.persist_completion(task.id, status='complete', end_time=200.,
+                                       exit_code=0, exit_files=[report])
+            return True
+
+        with patch.object(self.db, '_recorded_process_stopped', side_effect=finish):
+            self.assertEqual(self.db.reconcile_stopped_tasks(), {})
+        task = self.recorded()
+        self.assertEqual((task.status, task.end_time, task.exit_code), ('complete', 200., 0))
+        self.assertEqual(task.exit_files, [str(report)])
+        self.assertFalse(self.db.get_killed_tasks_since(0))
+
+    def test_recorder_journal_written_during_probe_is_replayed(self):
+        def finish(task):
+            save_journal(task.id, 'completion', {'status': 'error', 'exit_error': 'recorder failure'})
+            return True
+
+        with patch.object(self.db, '_recorded_process_stopped', side_effect=finish):
+            self.db.reconcile_stopped_tasks()
+        self.assertFalse(self.db.get_killed_tasks_since(0))
+        self.db.reconcile_stopped_tasks()
+        self.assertEqual(self.recorded().exit_error, 'recorder failure')
+
     def test_html_recovered_without_crash_file_and_no_cross_task_match(self):
         html = self.root / 'report.html'
         html.write_text('task log')
