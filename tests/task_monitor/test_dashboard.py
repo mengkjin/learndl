@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,10 +18,11 @@ from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from src.api.task_monitor.actions import KillResult, KillTarget
-from src.api.task_monitor.core import TaskPage, TaskSnapshot, WatchdogHealth
+from src.api.task_monitor.core import TaskMonitorRepository, TaskPage, TaskSnapshot, WatchdogHealth
 from src.api.task_monitor.launch import create_server
-from src.api.task_monitor.remote import Publisher
+from src.api.task_monitor.remote import Publisher, task_key
 from src.api.task_monitor.web_api import TaskCenter
+from tests.task_monitor.test_core import _create_database
 
 
 class DashboardTest(unittest.TestCase):
@@ -43,7 +45,7 @@ class DashboardTest(unittest.TestCase):
         repo.status_counts.return_value = {'complete': 1, 'error': 0, 'killed': 0}
         repo.watchdog_health.return_value = WatchdogHealth(None, False, {'disabled': True})
         self.repository = repo
-        self.center = TaskCenter(repo, self.root / 'shared')
+        self.center = TaskCenter(repo, self.root / 'shared', local_host='test local')
         self.publisher = Publisher(self.root / 'shared', self.root / 'private', 'test server')
         self.remote_log = self.root / 'remote.log'
         self.remote_log.write_bytes(b'earlier remote log\n' + b'partial line\n' * 5500 +
@@ -103,6 +105,42 @@ class DashboardTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as invalid:
             self.get_json('/api/finished', query={'ended_from': 20, 'ended_before': 10})
         self.assertEqual(invalid.exception.code, 400)
+
+    def test_combined_lists_deduplicate_before_status_filter_and_page_equal_keys(self):
+        now = time.time()
+        start = now - 8 * 86400
+        db = self.root / 'tasks.sqlite'
+        _create_database(db, [
+            (name, name + '.py', '', start, 'complete', 'script', None, start, now, 0, None, None)
+            for name in ('run', 'long', 'older')
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        own = Publisher(self.root / 'shared', self.root / 'publisher-local', 'test local')
+        own.tick([dict(self.remote_task, start_time=start)])
+        self.publisher.tick([dict(self.remote_task, script='run.py', start_time=start)])
+
+        query = {'view': 'combined'}
+        running = self.get_json('/api/running', query=query)
+        self.assertEqual([(row['host_id'], row['task_id']) for row in running['tasks']], [(self.host, 'run')])
+        self.assertEqual([row['name'] for row in running['servers']], ['test server'])
+        local = self.get_json('/api/finished', query=dict(query, computer='local', script='LONG.PY'))
+        self.assertEqual([(row['computer'], row['task_id']) for row in local['tasks']], [('test local', 'long')])
+
+        self.publisher.tick([dict(self.remote_task, script='run.py', start_time=start,
+                                  status='complete', end_time=now)])
+        with patch('src.api.task_monitor.web_api.PAGE_SIZE', 1):
+            seen = []
+            for _ in range(4):
+                page = self.get_json('/api/finished', query=query)
+                self.assertEqual(page['total'], 4)
+                self.assertEqual(page['counts']['complete'], 4)
+                row, = page['tasks']
+                seen.append((row['task_id'], row['host_id']))
+                if page['next_cursor'] is None:
+                    break
+                query.update(zip(('cursor_time', 'cursor_id', 'cursor_host'), page['next_cursor']))
+        self.assertEqual(seen, [('run', 'local'), ('run', self.host), ('older', 'local'), ('long', 'local')])
+        self.assertIsNone(page['next_cursor'])
 
     def test_report_preview_and_download_are_task_scoped(self):
         query = {'task': 'old', 'source': 0}
@@ -231,16 +269,16 @@ class DashboardTest(unittest.TestCase):
             page.get_by_role('button', name='Pause rotation').click()
             page.get_by_role('button', name='Next warning').click()
             summary.click()
-            page.locator('nav a[href="/remote"]').click()
+            page.locator('nav a[href="/finished"]').click()
             expect(summary).to_have_text('Second')
             expect(summary).to_have_attribute('aria-expanded', 'true')
             expect(page.get_by_role('button', name='Resume rotation')).to_be_visible()
 
             page.get_by_role('button', name='Close warnings').click()
-            page.locator('nav a[href="/finished"]').click()
+            page.locator('nav a[href="/"]').click()
             page.go_back()
             page.locator('nav a[href="/"]').click()
-            expect(page.locator('.card')).to_have_count(1)
+            expect(page.locator('.card')).to_have_count(2)
             expect(page.locator('#monitor-warning-root')).to_be_hidden()
             self.assertEqual(len(requests), 1)
 
@@ -256,19 +294,19 @@ class DashboardTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_expands_one_skipped_run_and_switches_between_logs(self):
         from playwright.sync_api import expect, sync_playwright
+        now = time.time()
         wrapper = dict(task_id='managed:scheduler:calendar', script='daily_update_force', status='complete',
-                       phase='complete', start_time=100, end_time=110, log=str(self.log), linked_ids=['daily'])
+                       phase='complete', start_time=now - 10, end_time=now, log=str(self.log), linked_ids=['daily'])
         child = dict(task_id='daily', script='0_daily_update.py', status='skipped',
-                     start_time=101, end_time=102, log=str(self.remote_log))
+                     start_time=now - 9, end_time=now - 1, log=str(self.remote_log))
         self.publisher.tick([wrapper, child])
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
             page = browser.new_page()
-            page.goto(self.base + '/remote?lang=en')
-            page.locator('#remote-tools summary').click()
-            page.locator('#recent').check()
+            page.goto(self.base + '/finished?computer=remote&lang=en')
             expect(page.locator('.card')).to_have_count(1)
             expect(page.locator('.card')).to_contain_text('Skipped')
+            page.locator('.card').click()
             expect(page.locator('.output')).to_contain_text('Remote output')
             page.locator('#run-parts summary').click()
             page.get_by_role('button', name='Scheduler · daily_update_force · Complete').click()
@@ -289,7 +327,13 @@ class DashboardTest(unittest.TestCase):
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(self.base + '/?lang=en')
             expect(page.locator('h1')).to_have_text('Task Center')
-            expect(page.locator('.card')).to_have_count(1)
+            expect(page.locator('nav[aria-label="Task Center"] a')).to_have_text(['Running', 'Finished'])
+            expect(page.locator('.card')).to_have_count(2)
+            expect(page.locator('.card[data-host-id="local"]')).to_contain_text('test local (Local)')
+            expect(page.locator('.card[data-host-id="' + self.host + '"]')).to_contain_text('test server')
+            expect(page.locator('.output')).to_contain_text('Remote output')
+            expect(page.locator('#stop-task')).to_be_hidden()
+            page.locator('.card[data-host-id="local"]').click()
             expect(page.locator('.output span')).to_have_text('Running output')
             width = page.get_by_role('separator', name='Resize task list width')
             height = page.get_by_role('separator', name='Resize task list height')
@@ -322,7 +366,7 @@ class DashboardTest(unittest.TestCase):
             expect(phone.locator('#cards')).to_be_hidden()
             expect(phone.locator('.live-output')).to_be_visible()
             phone.locator('#sidebar-toggle').click()
-            expect(phone.locator('.card')).to_be_visible()
+            expect(phone.locator('.card').first).to_be_visible()
             phone.locator('#settings summary').click()
             settings_panel = phone.locator('#settings .monitor-panel').bounding_box()
             assert settings_panel is not None
@@ -338,22 +382,30 @@ class DashboardTest(unittest.TestCase):
             phone.close()
             self.publisher.tick([self.remote_task, dict(task_id='queued', script='queued.py',
                                                        status='starting', phase='queued', start_time=1)])
-            page.locator('nav a[href="/remote"]').click()
+            page.goto(self.base + '/remote?lang=en')
+            expect(page).to_have_url(self.base + '/?computer=remote')
+            expect(page.locator('#computer')).to_have_value('remote')
             expect(page.locator('#style')).to_have_value('text')
             expect(page.locator('#queue-title')).to_have_text('Running (1) · Queued (1)')
             from src.shared.file_ops import atomic_json
 
             page.route('**/api/warnings', lambda route: route.fulfill(json={'warnings': []}))
             heartbeat = self.publisher.shared / 'heartbeat.json'
+            manifest = self.publisher.shared / 'tasks' / task_key('run') / 'manifest.json'
+            details = json.loads(manifest.read_text())
+            atomic_json(manifest, dict(details, output_at=time.time() - 7200))
+            page.locator('#refresh-page').click()
+            expect(page.locator('#remote-sample')).to_contain_text('Last output')
+            expect(page.locator('#sample')).to_be_hidden()
+            expect(page.locator('.monitor-warning-summary')).to_be_hidden()
             atomic_json(heartbeat, {'sampled_at': time.time() - 90})
             page.locator('#refresh-page').click()
-            expect(page.locator('.monitor-warning-summary')).to_contain_text('Remote task snapshot is out of date')
-            page.get_by_role('button', name='Close warnings').click()
-            page.locator('nav a[href="/"]').click()
-            expect(page.locator('.card')).to_have_count(1)
-            page.locator('nav a[href="/remote"]').click()
-            expect(page.locator('#sample')).to_contain_text('Snapshot is out of date')
-            expect(page.locator('#monitor-warning-root')).to_be_hidden()
+            expect(page.locator('#sample')).to_contain_text('Waiting for a new snapshot')
+            expect(page.locator('.monitor-warning-summary')).to_be_hidden()
+            atomic_json(heartbeat, {'sampled_at': time.time() - 181})
+            page.locator('#refresh-page').click()
+            expect(page.locator('.monitor-warning-summary')).to_contain_text('Sampling or sync delayed')
+            expect(page.locator('.card[data-task-id="run"]')).to_contain_text('Running')
             atomic_json(heartbeat, {'sampled_at': time.time()})
             page.locator('#refresh-page').click()
             expect(page.locator('.monitor-welcome')).to_have_text('Welcome to Learndl Monitor')
@@ -402,39 +454,36 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.output span')).to_have_text('Remote output')
             self.publisher.tick([dict(self.remote_task, pid_alive=False)])
             page.locator('#refresh-page').click()
-            expect(page.locator('.card[data-task-id="run"]')).to_have_count(0)
-            page.locator('#remote-tools summary').click()
-            page.locator('#recent').check()
             expect(page.locator('.card[data-task-id="run"]')).to_contain_text('Process exited')
             expect(page.locator('.output')).to_contain_text('Remote output')
-            page.locator('#settings summary').click()
             page.locator('#language').select_option('zh')
             expect(page.locator('h1')).to_have_text('任务中心')
             screenshot = os.environ.get('LEARNDL_TEST_SCREENSHOT')
             if screenshot:
                 page.screenshot(path=screenshot)
 
-            older = self.snapshot('older', 'complete', self.report)
+            older = replace(self.snapshot('older', 'complete', self.report), end_time=self.finished.end_time - 1)
             repository = self.repository
             repository.get_task.side_effect = {'old': self.finished, 'older': older}.get
 
             def finished_page(*, statuses, cursor, filters, **_):
                 if 'complete' not in statuses:
                     return TaskPage((), 0, None, False)
-                if filters.script or any(value is not None for value in (*filters.started, *filters.ended)):
+                if filters.script:
                     rows = tuple(row for row in (self.finished, older) if filters.matches(row))
                     return TaskPage(rows, len(rows), None, False)
                 if cursor:
                     return TaskPage((older,), 2, None, False)
-                return TaskPage((self.finished,), 2, (self.finished.effective_start, 'old'), False)
+                return TaskPage((self.finished,), 2, (self.finished.end_time, 'old'), False)
 
             repository.list_tasks.side_effect = finished_page
             page.locator('nav a[href="/finished"]').click()
+            expect(page.locator('#window')).to_have_value('last_week')
             card = page.locator('#sidebar').get_by_role('button', name='old.py')
             card.click()
             expect(card).to_have_attribute('aria-pressed', 'true')
             expect(page.locator('.live-output')).to_have_css('font-size', '18px')
-            filters = page.locator('#finished-filters').bounding_box()
+            filters = page.locator('#task-filters').bounding_box()
             sidebar = page.locator('#sidebar').bounding_box()
             detail = page.locator('.task-panel').bounding_box()
             assert filters is not None and sidebar is not None and detail is not None
@@ -448,6 +497,7 @@ class DashboardTest(unittest.TestCase):
             page.locator('#prev-page').click()
             expect(card).to_be_visible()
             page.locator('#filters summary').click()
+            page.locator('#window').select_option('history')
             script = page.locator('#script-filter')
             script.fill('OLDER.PY')
             expect(page.locator('#sidebar').get_by_role('button', name='older.py')).to_be_visible()

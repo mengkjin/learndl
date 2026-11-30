@@ -108,10 +108,13 @@ class TaskFilters:
     ended: tuple[float | None, float | None] = (None, None)
 
     def matches(self, task: TaskSnapshot) -> bool:
+        return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time)
+
+    def matches_summary(self, script, parts, start, end) -> bool:
         if self.script and not any(self.script.casefold() in _script_name(name)
-                                   for name in (task.script, *(part['script'] for part in task.parts))):
+                                   for name in (script, *(part['script'] for part in parts))):
             return False
-        for value, (lower, upper) in ((task.effective_start, self.started), (task.end_time, self.ended)):
+        for value, (lower, upper) in ((start, self.started), (end, self.ended)):
             if lower is not None and (value is None or value < lower):
                 return False
             if upper is not None and (value is None or value >= upper):
@@ -245,29 +248,44 @@ class TaskMonitorRepository:
             runs.append(task)
         return runs, hidden
 
+    def known_task_ids(self, task_ids, *, grouped):
+        """Find matching local records before applying a status or date filter."""
+        from .managed import rows
+        runs, children = grouped
+        managed_ids = {task.task_id for task in runs}.union(children)
+        scripts = task_ids - managed_ids
+        matches = rows(self.db_path, 'SELECT task_id FROM task_records WHERE task_id IN (SELECT value FROM json_each(?))',
+                       (json.dumps(sorted(scripts)),)) if scripts else ()
+        return (task_ids & managed_ids) | {task_id for (task_id,) in matches}
+
     def list_tasks(self, *, statuses=None, window: TimeWindow = 'last_day', cursor=None, limit=50,
-                   now=None, filters: TaskFilters = TaskFilters()):
+                   now=None, filters: TaskFilters = TaskFilters(), by_end=False, include_cursor=False, grouped=None):
         """Merge script rows and managed groups with one stable pagination cursor."""
         selected = {'running','complete','error','killed','skipped','paused'} if statuses is None else statuses
         cutoff = self._cutoff(window, now)
-        runs, hidden = self._grouped_runs()
+        runs, hidden = self._grouped_runs() if grouped is None else grouped
+        def order(task):
+            return ((task.end_time or 0) if by_end else task.effective_start, task.task_id)
+
         managed = [t for t in runs
                    if ('running' if t.is_active else t.status) in selected
                    and (cutoff is None or t.is_active or t.effective_start >= cutoff)
                    and filters.matches(t)]
         base = self._list_script_tasks(statuses=statuses, window=window, cursor=cursor,
-                                       limit=limit+1, now=now, filters=filters, hidden=hidden)
-        visible = [t for t in managed if cursor is None or (t.effective_start,t.task_id)<cursor]
-        combined = sorted([*base.tasks,*visible], key=lambda t:(t.effective_start,t.task_id), reverse=True)
+                                       limit=limit+1, now=now, filters=filters, hidden=hidden,
+                                       by_end=by_end, include_cursor=include_cursor)
+        visible = [t for t in managed if cursor is None or order(t) < cursor
+                   or (include_cursor and order(t) == cursor)]
+        combined = sorted([*base.tasks, *visible], key=order, reverse=True)
         more = len(combined)>limit or base.next_cursor is not None
         tasks = tuple(combined[:limit])
-        next_cursor = (tasks[-1].effective_start,tasks[-1].task_id) if more and tasks else None
+        next_cursor = order(tasks[-1]) if more and tasks else None
         return TaskPage(tasks,base.total+len(managed),next_cursor,any(t.is_active for t in tasks))
 
     def _list_script_tasks(
         self, *, statuses: set[TaskStatus] | None = None, window: TimeWindow = 'last_day',
         cursor: PageCursor | None = None, limit: int = 50, now: float | None = None,
-        filters: TaskFilters = TaskFilters(), hidden=(),
+        filters: TaskFilters = TaskFilters(), hidden=(), by_end=False, include_cursor=False,
     ) -> TaskPage:
         """Return one metadata-only page using a stable descending cursor."""
         if not self.db_path.is_file():
@@ -287,19 +305,18 @@ class TaskMonitorRepository:
         filters.add_sql_conditions(where, params)
         count_where = list(where)
         count_params = list(params)
+        order_time = 'COALESCE(end_time, 0)' if by_end else 'COALESCE(start_time, create_time)'
         if cursor is not None:
-            where.append(
-                '(COALESCE(start_time, create_time) < ? OR '
-                '(COALESCE(start_time, create_time) = ? AND task_id < ?))'
-            )
-            params.extend((cursor[0], cursor[0], cursor[1]))
+            comparison = '<=' if include_cursor else '<'
+            where.append(f'({order_time}, task_id) {comparison} (?, ?)')
+            params.extend(cursor)
         where_sql = ' AND '.join(where)
         query = f"""
             SELECT task_id, script, cmd, create_time, {MONITOR_STATUS} AS monitor_status, source, pid, start_time,
                    end_time, exit_code, exit_message, exit_error
             FROM task_records
             WHERE {where_sql}
-            ORDER BY COALESCE(start_time, create_time) DESC, task_id DESC
+            ORDER BY {order_time} DESC, task_id DESC
             LIMIT ?
         """
         count_query = f"SELECT COUNT(*) FROM task_records WHERE {' AND '.join(count_where)}"
@@ -315,7 +332,7 @@ class TaskMonitorRepository:
         next_cursor = None
         if has_more and tasks:
             last = tasks[-1]
-            next_cursor = (last.effective_start, last.task_id)
+            next_cursor = ((last.end_time or 0) if by_end else last.effective_start, last.task_id)
         return TaskPage(tasks, total, next_cursor, any(task.is_active for task in tasks))
 
     def get_task(self, task_id: str) -> TaskSnapshot | None:
@@ -340,7 +357,7 @@ class TaskMonitorRepository:
 
     def status_counts(
         self, *, statuses: set[TaskStatus] | None = None, window: TimeWindow = 'last_day',
-        now: float | None = None, filters: TaskFilters = TaskFilters(),
+        now: float | None = None, filters: TaskFilters = TaskFilters(), grouped=None,
     ) -> dict[str, int]:
         """Count logical monitor statuses without loading task rows."""
         selected: set[TaskStatus] = (
@@ -351,7 +368,7 @@ class TaskMonitorRepository:
         database_statuses = self._database_statuses(selected)
         counts = {status: 0 for status in ('running', 'complete', 'error', 'killed', 'skipped', 'paused')}
         cutoff = self._cutoff(window, now)
-        runs, hidden = self._grouped_runs()
+        runs, hidden = self._grouped_runs() if grouped is None else grouped
         for task in runs:
             logical = 'running' if task.is_active else task.status
             if (logical in selected and (cutoff is None or task.is_active or task.effective_start >= cutoff)

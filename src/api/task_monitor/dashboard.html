@@ -47,42 +47,36 @@
 <div id="monitor-warning-root" data-warning-tabs="tasks" data-token-meta="task-token" hidden></div>
 <nav aria-label="Task Center">
   <a href="/" data-label="running">运行中</a>
-  <a href="/remote" data-label="remote">远程运行</a>
-  <a href="/finished" data-label="finished">已结束</a>
+  <a href="/finished" data-label="finished">已完成</a>
 </nav>
 <p id="error" class="error" role="alert" hidden></p>
-<details id="remote-tools" class="strip" hidden>
-  <summary data-label="remoteFilters">服务器与任务状态</summary>
-  <div class="actions filter-controls">
-  <label for="host" data-label="server">服务器</label>
-  <select id="host"></select>
-  <label class="inline"><input id="recent" type="checkbox"> <span data-label="recent">最近结束</span></label>
-  <span id="sample" class="muted"></span>
-  </div>
-</details>
 <main>
-  <section id="finished-filters" class="strip" hidden>
-    <details id="filters">
-      <summary data-label="filters">状态、脚本与日期</summary>
+  <section id="task-filters" class="strip">
+    <div class="actions filter-controls">
+      <label for="computer" data-label="origin">来源</label>
+      <select id="computer"><option value="all" data-label="allComputers">全部计算机</option></select>
+      <label for="script-filter" data-label="scriptName">脚本名</label>
+      <input id="script-filter" type="search" autocomplete="off">
+      <div id="finished-window" class="actions" hidden>
+        <label for="window" data-label="ended">结束时间</label>
+        <select id="window">
+          <option value="history" data-label="history">全部</option>
+          <option value="last_day" data-label="lastDay">最近一天</option>
+          <option value="last_week" data-label="lastWeek" selected>最近一周</option>
+          <option value="last_month" data-label="lastMonth">最近一月</option>
+        </select>
+      </div>
+    </div>
+    <details id="filters" hidden>
+      <summary data-label="filters">状态与日期</summary>
       <div class="actions filter-controls">
         <label class="inline"><input type="checkbox" name="status" value="complete" checked> <span data-label="complete">完成</span></label>
         <label class="inline"><input type="checkbox" name="status" value="skipped" checked> <span data-label="skipped">已跳过</span></label>
         <label class="inline"><input type="checkbox" name="status" value="paused" checked> <span data-label="paused">已暂停</span></label>
         <label class="inline"><input type="checkbox" name="status" value="error" checked> <span data-label="failed">错误</span></label>
         <label class="inline"><input type="checkbox" name="status" value="killed" checked> <span data-label="killed">已终止</span></label>
-        <label for="window" data-label="startTime">开始时间</label>
-        <select id="window">
-          <option value="history" data-label="history">全部</option>
-          <option value="last_day" data-label="lastDay">最近一天</option>
-          <option value="last_week" data-label="lastWeek">最近一周</option>
-          <option value="last_month" data-label="lastMonth">最近一月</option>
-        </select>
       </div>
       <div class="actions filter-controls">
-        <label class="script-filter">
-          <span data-label="scriptName">脚本名</span>
-          <input id="script-filter" type="search" autocomplete="off">
-        </label>
         <fieldset class="actions date-filter" data-date-range="started">
           <legend data-label="startDate">开始日期</legend>
           <label><span data-label="dateFrom">从</span> <input type="date" data-bound="from"></label>
@@ -95,7 +89,8 @@
         </fieldset>
       </div>
     </details>
-    <p id="counts" class="muted"></p>
+    <p id="counts" class="muted" hidden></p>
+    <p id="sample" class="muted" hidden></p>
   </section>
   <div id="workspace" class="workspace">
     <aside id="sidebar" class="panel">
@@ -133,6 +128,7 @@
           <pre id="command"></pre>
           <p id="exit-error" class="error" hidden></p>
         </details>
+        <p id="remote-sample" class="subline muted" hidden></p>
         <div class="actions output-tools">
           <label id="source-label" for="source" data-label="source" hidden>输出文件</label>
           <select id="source" hidden></select>

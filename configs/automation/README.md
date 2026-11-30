@@ -885,7 +885,7 @@ A subsequent edit to a schedule still creates a new version. Keep the move and
 its migration manifest together in the same commit.
 
 
-### Remote Running via Syncthing
+### Task Center 的远程任务同步
 
 服务器使用现有 artifact exchange publisher 配置及固定 `source_host`。
 启用 `remote_monitor` 并通过调度安装 plan/apply/status 发布配置后，
@@ -909,20 +909,22 @@ its migration manifest together in the same commit.
 批间检查代码维护请求，每次服务运行最多补传约 20 秒，再交由下一次定时触发继续。
 日志轮换、截断无法恢复的区间会显示缺失提示并使用新代次。
 脚本退出前把运行日志原子移至私有 `remote_monitor/pending/`，与运行日志应位于同一文件系统。
-移交失败保留原文件。结束后进入最近结束列表，最终输出发布完成后保留 7 天再清理。
+移交失败保留原文件。任务结束后进入「已完成」，最终输出发布完成后保留 7 天再清理。
 升级时，尚未清理的日志会按最初的发布完成时间延长到 7 天。
 
 本机任务中心通过 Learndl Monitor 控制台启动，也可使用
 `uv run --frozen python -m src.api.task_monitor.launch --open`。
-Remote Running 每 5 秒检查索引和当前任务清单，正文按需读取。
+「运行中」和「已完成」合并本机与 Syncthing 记录，同一台计算机上的同一次运行优先采用本机记录。
+两页都可按计算机和脚本名筛选，「已完成」默认查看最近 7 天结束的任务。
+「运行中」每 5 秒刷新列表，正文按需读取。
 本机服务共享 64 MiB 的日志字节及渲染结果缓存，超过上限淘汰较旧内容。
-Running 和 Remote Running 共用输出样式设置。
+两个标签页共用输出样式设置。
 `Reload logs` 清除当前任务缓存，服务重启后按需重建。
-采样超过 60 秒标记过期，错误记录在 `scheduling/auxiliary/remote_monitor.json`。
+远程任务分别显示上次采样和最近输出时间。主机心跳超过 60 秒显示等待新快照，
+超过 3 分钟显示采样或同步延迟。采样器错误记录在 `scheduling/auxiliary/remote_monitor.json`。
 两端离线超过完成后保留窗口可能错过远程日志。
 
-任务中心的「运行中」页读取本机补丁账本。「远程运行」页在所选服务器的任务列表上方
-显示「版本升级与补丁」，可查看数据版本、目标版本、当前脚本、待验证补丁数和尝试次数。
+任务中心通过 Monitor 警告栏显示本机和已同步服务器的等待升级状态。
 补丁持有独占代码锁期间，由执行器每 15 秒更新同一共享主机目录的 `version-patch.json`。
 补丁和业务任务分别显示采样时间。补丁快照超过 60 秒未更新时，页面标明上次记录的状态。
 失败或中断后保留原因，重试和验证完成后自动刷新。该功能沿用现有 `remote_monitor` 发布配置。

@@ -2,20 +2,20 @@ import renderTerminal from './live_output.js';
 
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="task-token"]').content;
-const mode = ({'/remote': 'remote', '/finished': 'finished'})[location.pathname] || 'running';
-const remote = mode === 'remote';
+const mode = location.pathname === '/finished' ? 'finished' : 'running';
 const finished = mode === 'finished';
-const styleKey = finished ? 'learndl-tasks-finished-style' : 'learndl-tasks-output-style';
+const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
   outputStyle: ['输出样式', 'Output Style'], colored: ['彩色文本', 'Colored text'],
   terminalSize: ['终端字号', 'Terminal font size'],
   plain: ['纯文本', 'Text only'],
-  running: ['运行中', 'Running'], remote: ['远程运行', 'Remote Running'],
-  finished: ['已结束', 'Finished'], recent: ['最近结束', 'Recently finished'],
-  server: ['服务器', 'Server'], filters: ['状态、脚本与日期', 'Status, script and dates'],
-  remoteFilters: ['服务器与任务状态', 'Server and task status'], taskList: ['任务列表', 'Task list'],
+  running: ['运行中', 'Running'], finished: ['已完成', 'Finished'],
+  filters: ['状态与日期', 'Status and dates'], taskList: ['任务列表', 'Task list'],
+  computer: ['计算机', 'Computer'], allComputers: ['全部计算机', 'All computers'],
+  allRemote: ['全部远程', 'All remote computers'], local: ['本机', 'Local'],
+  computerUnavailable: ['所选计算机暂不可用', 'Selected computer unavailable'],
   complete: ['完成', 'Complete'], failed: ['错误', 'Error'], killed: ['已终止', 'Killed'],
   skipped: ['已跳过', 'Skipped'], paused: ['已暂停', 'Paused'],
   runParts: ['调度与脚本日志', 'Scheduler and script logs'], scheduler: ['调度', 'Scheduler'],
@@ -44,12 +44,14 @@ const words = {
   script: ['脚本', 'Script'], duration: ['耗时', 'Duration'], origin: ['来源', 'Source'],
   background: ['后台', 'Background'], taskId: ['任务 ID', 'Task ID'],
   phase: ['调度阶段', 'Managed phase'], children: ['子进程', 'Child PIDs'],
-  sampled: ['采样时间', 'Sampled'], lastOutput: ['最近输出', 'Last output'],
+  sampled: ['上次采样', 'Last sample'], lastOutput: ['最近输出', 'Last output'],
   availableUntil: ['保留至', 'Available until'], empty: ['暂无运行任务', 'No running tasks'],
   noFinished: ['没有符合条件的任务', 'No matching tasks'],
   selectFinished: ['从列表选择任务查看详情和输出', 'Select a task from the list to view its details and output'],
   noHosts: ['等待 Syncthing 同步服务器快照', 'Waiting for server snapshots in Syncthing'],
-  expired: ['快照已过期', 'Snapshot is out of date'],
+  firstSample: ['等待首次采样', 'Waiting for first sample'],
+  waitingSample: ['等待新快照', 'Waiting for a new snapshot'],
+  delayedSample: ['采样或同步延迟', 'Sampling or sync delayed'],
   syncing: ['部分输出正在同步', 'Some output is still syncing'],
   collecting: ['服务器正在收集日志', 'Server is collecting output'],
   missing: ['源日志有缺失', 'Some source output is missing'],
@@ -66,9 +68,12 @@ const words = {
   terminateProcess: ['将终止选中的脚本进程。', 'The selected script process will stop.'],
 };
 let lang = monitorNavigation.language();
-let style = localStorage.getItem(styleKey) === 'text' ? 'text' : 'colored';
+let style = (localStorage.getItem(styleKey) ?? localStorage.getItem('learndl-tasks-finished-style'))
+  === 'text' ? 'text' : 'colored';
 let hosts = [];
-let host = localStorage.getItem('learndl-tasks-host') || '';
+let computer = new URLSearchParams(location.search).get('computer') || 'all';
+let host = '';
+let remote = false;
 let cursorStack = [null];
 let nextCursor = null;
 let selectedFinished = null;
@@ -93,9 +98,11 @@ const pinned = new Map();
 const t = key => words[key]?.[lang === 'en' ? 1 : 0] || key;
 const labelStatus = status => t(status === 'error' ? 'failed' : status);
 const taskStatus = row => {
-  if (remote && row.status === 'stale') return t('exited');
+  if (row.status === 'stale') return t('exited');
   return labelStatus(row.phase === 'queued' ? 'queued' : row.status);
 };
+const taskKey = row => JSON.stringify([row.host_id, row.task_id]);
+const computerLabel = row => row.host_id === 'local' ? row.computer + ' (' + t('local') + ')' : row.computer;
 const nameOf = path => path.split(/[\\/]/).at(-1);
 const date = value => value ? new Date(value * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US') : '—';
 const terminal = $('terminal');
@@ -161,34 +168,47 @@ function applyTerminalSize() {
 }
 
 function duration(row) {
-  if (!row.start_time || (remote && row.status === 'stale' && !row.end_time)) return '—';
+  if (!row.start_time || (row.status === 'stale' && !row.end_time) || (finished && !row.end_time)) return '—';
   const seconds = Math.max(0, Math.floor((row.end_time || Date.now() / 1000) - row.start_time));
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map(n => String(n).padStart(2, '0')).join(':');
 }
 
-let lastRemoteServer;
-function showRemoteWarnings(server) {
-  lastRemoteServer = server;
-  const expired = server && (!server.sampled_at || Date.now() / 1000 - server.sampled_at > 60);
-  window.monitorWarnings?.setSpecific(expired ? [{
-    id: 'remote-snapshot:' + server.id,
-    level: 'warning',
-    title: server.sampled_at ? ['远程任务快照已过期', 'Remote task snapshot is out of date']
-      : ['等待首份远程任务快照', 'Waiting for the first remote task snapshot'],
-    source: [server.name, server.name],
-    fields: [{
-      label: ['任务状态', 'Task status'],
-      value: server.sampled_at ? ['等待服务器同步新快照', 'Awaiting a new server snapshot']
-        : ['等待首份任务快照', 'Waiting for the first task snapshot'],
-    }],
-    sampled_at: server.sampled_at,
-  }] : []);
-  return expired;
+function sampleStatus(server) {
+  if (!server?.sampled_at) return 'firstSample';
+  const age = Date.now() / 1000 - server.sampled_at;
+  if (age > 180) return 'delayedSample';
+  return age > 60 ? 'waitingSample' : '';
 }
-window.addEventListener('monitor-warnings-ready', () => {
-  if (lastRemoteServer !== undefined) showRemoteWarnings(lastRemoteServer);
-});
+
+function showRemoteWarnings() {
+  window.monitorWarnings?.setSpecific(hosts.filter(server => sampleStatus(server) === 'delayedSample')
+    .map(server => ({
+      id: 'remote-snapshot:' + server.id,
+      level: 'warning',
+      title: words.delayedSample,
+      source: [server.name, server.name],
+      fields: [],
+      sampled_at: server.sampled_at,
+    })));
+}
+window.addEventListener('monitor-warnings-ready', showRemoteWarnings);
+
+function renderComputers(localComputer) {
+  const choices = [['all', t('allComputers')], ['local', computerLabel({host_id: 'local', computer: localComputer})],
+    ['remote', t('allRemote')], ...hosts.map(server => [server.id, server.name])];
+  if (!choices.some(([id]) => id === computer)) choices.push([computer, t('computerUnavailable')]);
+  setOptions($('computer'), choices, computer);
+  const messages = hosts.filter(server => ['all', 'remote', server.id].includes(computer))
+    .flatMap(server => {
+      const status = sampleStatus(server);
+      return status ? [server.name + ' · ' + t(status)] : [];
+    });
+  if (computer === 'remote' && !hosts.length) messages.push(t('noHosts'));
+  $('sample').textContent = messages.join('   |   ');
+  $('sample').hidden = !messages.length;
+  showRemoteWarnings();
+}
 
 function setOptions(select, values, value) {
   const signature = JSON.stringify(values);
@@ -222,7 +242,7 @@ function renderHealth(health) {
 }
 
 function renderCards(rows, active, pinKey) {
-  const title = finished ? 'finished' : remote && $('recent').checked ? 'recent' : 'running';
+  const title = finished ? 'finished' : 'running';
   const queued = title === 'running' ? rows.filter(row => row.phase === 'queued').length : 0;
   $('queue-title').textContent = t(title) + ' (' + (rows.length - queued) + ')'
     + (queued ? ' · ' + t('queued') + ' (' + queued + ')' : '');
@@ -236,14 +256,23 @@ function renderCards(rows, active, pinKey) {
     const button = element('button', undefined, 'card');
     button.title = row.script;
     button.dataset.taskId = row.task_id;
-    button.setAttribute('aria-pressed', String(row.task_id === active));
-    const secondary = [taskStatus(row), date(row.start_time)];
+    button.dataset.hostId = row.host_id;
+    const key = taskKey(row);
+    button.setAttribute('aria-pressed', String(key === active));
+    const secondary = [taskStatus(row), date(finished ? row.end_time : row.start_time)];
     if (finished) secondary.push(duration(row));
-    button.append(element('strong', nameOf(row.script)),
-                  element('span', secondary.join(' · '), 'muted'));
+    const summary = element('span', undefined, 'muted');
+    if (row.computer === 'mengkjin-server') {
+      summary.append(element('span', row.computer, 'card-computer-highlight'));
+      if (row.host_id === 'local') summary.append(' (' + t('local') + ')');
+    } else {
+      summary.append(computerLabel(row));
+    }
+    summary.append(' · ' + secondary.join(' · '));
+    button.append(element('strong', nameOf(row.script)), summary);
     button.onclick = () => {
-      if (finished) selectedFinished = row.task_id;
-      else pinned.set(pinKey, row.task_id);
+      if (finished) selectedFinished = key;
+      else pinned.set(pinKey, key);
       updateNow();
     };
     return button;
@@ -260,12 +289,15 @@ function renderFinishedSummary(packet) {
   $('counts').textContent = Object.entries(counts).map(([name, count]) => labelStatus(name) + ' ' + count).join(' · ');
 }
 
-function finishedQuery() {
+function listQuery() {
   const query = {
-    statuses: [...document.querySelectorAll('[name=status]:checked')].map(node => node.value).join(','),
-    window: $('window').value,
+    view: 'combined',
+    computer,
     script: $('script-filter').value.trim(),
   };
+  if (!finished) return query;
+  query.statuses = [...document.querySelectorAll('[name=status]:checked')].map(node => node.value).join(',');
+  query.window = $('window').value;
   for (const range of document.querySelectorAll('[data-date-range]')) {
     const from = range.querySelector('[data-bound=from]').value;
     const through = range.querySelector('[data-bound=before]').value;
@@ -279,7 +311,7 @@ function finishedQuery() {
     }
   }
   const cursor = cursorStack.at(-1);
-  if (cursor) [query.cursor_time, query.cursor_id] = cursor;
+  if (cursor) [query.cursor_time, query.cursor_id, query.cursor_host] = cursor;
   return query;
 }
 
@@ -311,7 +343,7 @@ function selectTask(nextIdentity) {
 }
 
 function choosePart(row) {
-  const owner = JSON.stringify([mode, host, row?.task_id]);
+  const owner = row ? taskKey(row) : null;
   const panel = $('run-parts');
   if (owner !== partOwner) {
     partOwner = owner;
@@ -342,18 +374,22 @@ function displayTask(row, group) {
   $('empty').hidden = true;
   $('task').hidden = false;
   $('script').textContent = nameOf(group.script);
-  $('task-status').textContent = [taskStatus(group), date(group.start_time), duration(group)].join(' · ');
+  $('task-status').textContent = [computerLabel(group), taskStatus(group), date(group.start_time), duration(group)].join(' · ');
   const metadata = {
-    status: taskStatus(row), script: row.script, taskId: row.task_id, startTime: date(row.start_time),
+    computer: computerLabel(group), status: taskStatus(row), script: row.script, taskId: row.task_id, startTime: date(row.start_time),
     ended: row.end_time ? date(row.end_time) : null, PID: row.pid, origin: row.source,
     background: finished && row.background ? '✓' : null,
     phase: row.phase, exitCode: row.exit_code, children: row.child_pids?.length ? row.child_pids.join(', ') : null,
-    sampled: remote ? date(hosts.find(entry => entry.id === host)?.sampled_at) : null,
-    lastOutput: remote ? date(row.output_at) : null,
     availableUntil: row.expires_at ? date(row.expires_at) : null,
   };
   $('metadata').replaceChildren(...Object.entries(metadata).filter(([,value]) => value != null)
     .flatMap(([key,value]) => [element('dt', t(key)), element('dd', value)]));
+  const server = hosts.find(entry => entry.id === host);
+  const sampling = remote && sampleStatus(server);
+  const sample = $('remote-sample');
+  sample.hidden = !remote;
+  sample.textContent = remote ? [t('sampled') + ' ' + date(server?.sampled_at),
+    t('lastOutput') + ' ' + date(row.output_at), sampling && t(sampling)].filter(Boolean).join(' · ') : '';
   $('command').textContent = row.cmd || '';
   $('command').hidden = !row.cmd;
   $('exit-error').textContent = [row.exit_message, row.exit_error].filter(Boolean).join('\n');
@@ -372,7 +408,7 @@ function displayTask(row, group) {
   $('generation').hidden = $('generation-label').hidden = !remote || histories.length < 2;
   setOptions($('generation'), histories.map(value => [value, String(value + 1)]), generation ?? row.generation);
   $('reload').hidden = !remote;
-  $('report').hidden = !finished || !files[source]?.html;
+  $('report').hidden = remote || !finished || !files[source]?.html;
 }
 
 function outputQuery() {
@@ -456,39 +492,27 @@ async function loadOutput(version) {
 async function refresh() {
   const version = ++revision;
   try {
-    let rows;
-    if (remote) {
-      const response = await request('/api/remote');
-      if (version !== revision) return;
-      hosts = response;
-      if (!hosts.some(entry => entry.id === host)) host = hosts[0]?.id || '';
-      setOptions($('host'), hosts.map(entry => [entry.id, entry.name]), host);
-      const server = hosts.find(entry => entry.id === host);
-      const expired = showRemoteWarnings(server);
-      $('sample').textContent = server ? t('sampled') + ' ' + date(server.sampled_at) + (expired ? ' · ' + t('expired') : '') : t('noHosts');
-      $('sample').classList.toggle('warning', Boolean(expired));
-      rows = (server?.tasks || []).filter(row => ['starting', 'running'].includes(row.status) !== $('recent').checked);
-    } else {
-      const query = finished ? finishedQuery() : {};
-      const packet = await request(finished ? '/api/finished' : '/api/running', {query});
-      if (version !== revision) return;
-      rows = packet.tasks;
-      if (finished) renderFinishedSummary(packet);
-      renderHealth(packet.health);
-    }
-    const pinKey = remote ? host + '/' + $('recent').checked : 'local';
-    if (!finished) rows.sort((a, b) => b.start_time - a.start_time);
-    if (!rows.some(row => row.task_id === pinned.get(pinKey))) pinned.delete(pinKey);
-    if (finished && !rows.some(row => row.task_id === selectedFinished)) selectedFinished = null;
-    const active = finished ? selectedFinished : pinned.get(pinKey) || rows[0]?.task_id;
+    const packet = await request('/api/' + mode, {query: listQuery()});
+    if (version !== revision) return;
+    const rows = packet.tasks;
+    hosts = packet.servers;
+    renderComputers(packet.local_computer);
+    if (finished) renderFinishedSummary(packet);
+    renderHealth(packet.health);
+    const pinKey = computer;
+    if (!rows.some(row => taskKey(row) === pinned.get(pinKey))) pinned.delete(pinKey);
+    if (finished && !rows.some(row => taskKey(row) === selectedFinished)) selectedFinished = null;
+    const active = finished ? selectedFinished : pinned.get(pinKey) || (rows.length ? taskKey(rows[0]) : null);
     renderCards(rows, active, pinKey);
-    const group = rows.find(row => row.task_id === active);
+    const group = rows.find(row => taskKey(row) === active);
     const part = choosePart(group);
-    selectTask(active ? JSON.stringify([mode, host, active, part]) : '');
-    if (!active) {
+    remote = Boolean(group && group.host_id !== 'local');
+    host = remote ? group.host_id : '';
+    selectTask(group ? JSON.stringify([active, part]) : '');
+    if (!group) {
       $('task').hidden = true;
       $('empty').hidden = false;
-      $('empty').textContent = t(finished ? rows.length ? 'selectFinished' : 'noFinished' : remote && $('recent').checked ? 'noFinished' : 'empty');
+      $('empty').textContent = t(finished ? rows.length ? 'selectFinished' : 'noFinished' : 'empty');
       return;
     }
     const row = await request(remote ? '/api/remote/task' : '/api/task', {query: {host, task: part}});
@@ -534,18 +558,20 @@ $('earlier').onclick = () => manual(async () => {
   }
 });
 
-$('host').onchange = event => {
-  host = event.target.value;
-  localStorage.setItem('learndl-tasks-host', host);
-  updateNow();
+$('computer').onchange = event => {
+  computer = event.target.value;
+  const url = new URL(location.href);
+  if (computer === 'all') url.searchParams.delete('computer');
+  else url.searchParams.set('computer', computer);
+  history.replaceState(history.state, '', url);
+  applyFilters();
 };
-$('recent').onchange = updateNow;
 sizeInput.oninput = () => {
   applyTerminalSize();
   localStorage.setItem(sizeKey, sizeInput.value);
 };
 $('follow-task').onclick = () => {
-  pinned.delete(remote ? host + '/' + $('recent').checked : 'local');
+  pinned.delete(computer);
   updateNow();
 };
 $('style').onchange = event => {
@@ -597,18 +623,17 @@ function changeFinishedPage() {
   updateNow();
 }
 
-function applyFinishedFilters() {
+function applyFilters() {
   clearTimeout(scriptFilterTimer);
   cursorStack = [null];
   changeFinishedPage();
 }
 
-$('filters').onchange = event => {
-  if (event.target !== $('script-filter')) applyFinishedFilters();
-};
+$('filters').onchange = applyFilters;
+$('window').onchange = applyFilters;
 $('script-filter').oninput = () => {
   clearTimeout(scriptFilterTimer);
-  scriptFilterTimer = setTimeout(applyFinishedFilters, 250);
+  scriptFilterTimer = setTimeout(applyFilters, 250);
 };
 $('prev-page').onclick = () => {
   if (cursorStack.length > 1) {
@@ -624,7 +649,7 @@ $('next-page').onclick = () => {
 };
 
 $('stop-task').onclick = () => manual(async () => {
-  if (!task) return;
+  if (!task || remote || finished) return;
   const selected = identity;
   const prepared = await request('/api/kill/prepare', {body: {task: task.task_id}});
   if (identity !== selected) return;
@@ -649,7 +674,7 @@ $('execute').onclick = () => manual(async () => {
 $('confirm').addEventListener('close', () => {confirmation = null;});
 
 $('report').addEventListener('toggle', () => manual(async () => {
-  if (!$('report').open || !task) return;
+  if (!$('report').open || !task || remote) return;
   const key = JSON.stringify([identity, source]);
   if (key === loadedReport) return;
   $('report-info').textContent = '';
@@ -690,12 +715,11 @@ if (Number.isInteger(savedSize) && savedSize >= Number(sizeInput.min) && savedSi
 }
 applyTerminalSize();
 document.querySelector(`nav a[href="${location.pathname}"]`)?.setAttribute('aria-current', 'page');
-$('remote-tools').hidden = !remote;
-$('finished-filters').hidden = !finished;
+for (const id of ['finished-window', 'filters', 'counts']) $(id).hidden = !finished;
 $('finished-pagination').hidden = !finished;
 $('follow-task').hidden = finished;
 async function poll() {
   if (!document.hidden && !manualRequests && !$('confirm').open) await refresh();
-  setTimeout(poll, remote ? 5000 : finished ? 30000 : 3000);
+  setTimeout(poll, finished ? 15000 : 5000);
 }
 poll();

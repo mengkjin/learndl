@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import math
 import secrets
+import socket
 import threading
 import time
 from dataclasses import asdict
 
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
-from .core import TaskFilters, TaskMonitorRepository
+from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
 from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
 from .output import OutputCache, format_live_output, parse_live_output
 from . import patch_progress
@@ -22,8 +23,8 @@ __all__ = ['TaskCenter']
 
 ACTIVE = {'starting', 'running'}
 TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
-WINDOWS = {'history', 'last_day', 'last_week', 'last_month'}
 HISTORY_BYTES = 64 * 1024
+PAGE_SIZE = 50
 
 
 def task_summary(task):
@@ -56,9 +57,10 @@ def date_bounds(params, field):
 
 
 class TaskCenter:
-    def __init__(self, repository=None, shared_root=None):
+    def __init__(self, repository=None, shared_root=None, *, local_host=None):
         self.repository = repository if repository is not None else TaskMonitorRepository()
         self.shared_root = shared_root
+        self.local_host = local_host
         self.remote_cache = RemoteCache()
         self.remote_lock = threading.Lock()
         self.resource_lock = threading.Lock()
@@ -91,7 +93,7 @@ class TaskCenter:
                                 version_patch=patch_progress.snapshot(ROOT, self.repository.runtime_dir))
         statuses = set(filter(None, params.get('statuses', 'complete,error,killed,paused,skipped').split(',')))
         window = params.get('window', 'history')
-        if not statuses <= TERMINAL or window not in WINDOWS:
+        if not statuses <= TERMINAL or window not in TIME_WINDOW_SECONDS:
             raise ValueError('Invalid task filter')
         if 'cursor_time' in params:
             cursor = (float(params['cursor_time']), params['cursor_id'])
@@ -102,6 +104,93 @@ class TaskCenter:
                     next_cursor=page.next_cursor,
                     counts=self.repository.status_counts(statuses=statuses, window=window, filters=filters),
                     health=self.health())
+
+    def combined_list(self, mode, params):
+        finished = mode == 'finished'
+        source = params.get('computer', 'all')
+        window = params.get('window', 'last_week' if finished else 'history')
+        statuses = set(filter(None, params.get('statuses', 'complete,error,killed,paused,skipped').split(',')))
+        if window not in TIME_WINDOW_SECONDS or not statuses <= TERMINAL:
+            raise ValueError('Invalid task filter')
+        cursor = None
+        if finished and 'cursor_time' in params:
+            stamp = float(params['cursor_time'])
+            if not math.isfinite(stamp) or not {'cursor_id', 'cursor_host'} <= params.keys():
+                raise ValueError('Invalid task cursor')
+            cursor = (stamp, params['cursor_id'], params['cursor_host'])
+        start = date_bounds(params, 'started')
+        end_from, end_before = date_bounds(params, 'ended')
+        if finished and (seconds := TIME_WINDOW_SECONDS[window]) is not None:
+            cutoff = time.time() - seconds
+            end_from = cutoff if end_from is None else max(cutoff, end_from)
+        filters = TaskFilters(params.get('script', '').strip(), start, (end_from, end_before))
+
+        hosts = self.remote_list()
+        local_host = self.local_host or socket.gethostname()
+        local_id = task_key(local_host)
+        own_snapshots = [host for host in hosts if host['id'] == local_id or host['name'] == local_host]
+        include_local = source in {'all', 'local'}
+        grouped = self.repository._grouped_runs() if include_local or own_snapshots else None
+        own_tasks = {part['task_id'] for host in own_snapshots for row in host['tasks']
+                     for part in (row, *row.get('parts', ()))}
+        known = self.repository.known_task_ids(own_tasks, grouped=grouped) if own_tasks else set()
+        counts = dict.fromkeys(sorted(TERMINAL), 0)
+        rows = []
+        more_local = False
+        total = 0
+        if include_local:
+            local_cursor = cursor[:2] if cursor else None
+            while True:
+                page = self.repository.list_tasks(
+                    statuses=statuses if finished else {'running'}, window='history',
+                    cursor=local_cursor, limit=PAGE_SIZE, filters=filters, by_end=finished,
+                    include_cursor=bool(cursor and 'local' < cursor[2]), grouped=grouped,
+                )
+                rows.extend(dict(task_summary(task), parts=task.parts, computer=local_host, host_id='local')
+                            for task in page.tasks)
+                if finished or not page.next_cursor:
+                    break
+                local_cursor = page.next_cursor
+            total = page.total
+            more_local = page.next_cursor is not None
+            if finished:
+                counts.update(self.repository.status_counts(statuses=statuses, window='history',
+                                                            filters=filters, grouped=grouped))
+                counts.pop('running', None)
+
+        def order(row):
+            timestamp = row.get('end_time' if finished else 'start_time') or 0
+            return timestamp, row['task_id'], row['host_id']
+
+        servers = []
+        for host in hosts:
+            owned = host in own_snapshots
+            candidates = [row for row in host['tasks'] if not owned or
+                          not known.intersection([row['task_id'], *(part['task_id'] for part in row.get('parts', ()))])]
+            if not owned or candidates:
+                servers.append({key: host[key] for key in ('id', 'name', 'sampled_at')})
+            if source not in {'all', 'remote', host['id']}:
+                continue
+            for row in candidates:
+                logical = row['status']
+                accepted = logical in statuses if finished else logical in ACTIVE or logical == 'stale'
+                if not accepted or not filters.matches_summary(row['script'], row.get('parts', ()),
+                                                                row['start_time'], row['end_time']):
+                    continue
+                total += 1
+                if finished:
+                    counts[logical] += 1
+                summary = dict(row, computer=host['name'], host_id=host['id'])
+                if cursor is None or order(summary) < cursor:
+                    rows.append(summary)
+        rows.sort(key=order, reverse=True)
+        next_cursor = None
+        if finished and rows:
+            if len(rows) > PAGE_SIZE or more_local:
+                next_cursor = order(rows[min(len(rows), PAGE_SIZE) - 1])
+            rows = rows[:PAGE_SIZE]
+        return dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
+                    servers=servers, local_computer=local_host, health=self.health())
 
     def local_task(self, task_id):
         task = self.repository.get_task(task_id)
@@ -135,9 +224,18 @@ class TaskCenter:
         return paths[index]
 
     def remote_hosts(self):
-        if self.shared_root is None:
+        if self.shared_root is None or self.local_host is None:
             from src.automation.artifact_exchange.core import Config
-            self.shared_root = Config.load().shared_root
+            try:
+                config = Config.load()
+            except (OSError, ValueError, TypeError, KeyError):
+                config = None
+            if self.local_host is None:
+                self.local_host = config.source_host if config is not None else socket.gethostname()
+            if self.shared_root is None:
+                if config is None:
+                    return {}
+                self.shared_root = config.shared_root
         hosts = {}
         directories = self.shared_root / 'runtime'
         for root in sorted({path.parent for name in ('index.json', patch_progress.FILENAME)

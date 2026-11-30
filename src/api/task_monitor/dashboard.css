@@ -49,6 +49,8 @@ input { accent-color: var(--accent); }
 }
 .card[aria-pressed="true"], #part-buttons button[aria-pressed="true"] { background: #20363b; border-color: var(--accent); }
 .card strong { display: block; overflow-wrap: anywhere; }
+.card[aria-pressed="true"] strong { color: #8de2d3; }
+.card-computer-highlight { color: #f8d28b; font-weight: 600; }
 .subline { margin: 4px 0 10px; }
 #details, #report { border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; margin: 8px 0; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 9px 0; }
@@ -56,8 +58,9 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; white-space
 pre { font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .output-tools, .filter-controls, .pagination { margin: 10px 0; }
 .filter-controls:has(.date-filter) { align-items: flex-end; gap: 12px; }
-.script-filter { display: grid; gap: 4px; }
-.script-filter input { width: min(220px, 100%); }
+#script-filter { width: min(220px, 100%); }
+#computer { max-width: 100%; }
+#remote-sample { margin-top: 10px; }
 .date-filter { min-width: 0; margin: 0; border: 0; padding: 0; }
 .date-filter legend { margin-bottom: 4px; padding: 0; color: var(--muted); font-size: 13px; }
 #counts { margin: 6px 0 0; }
@@ -98,5 +101,4 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
   .workspace:not(.collapsed) #sidebar { position:relative; width:min(78vw,340px); z-index:2; box-shadow:6px 8px 18px #0008; }
   .task-panel { grid-row:1; }
   #task-list-width { display:none; }
-  #host { max-width:100%; }
 }

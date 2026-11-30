@@ -13,7 +13,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import psutil
 
@@ -27,7 +27,7 @@ __all__ = ['create_server', 'main']
 
 ASSETS = Path(__file__).parent
 MAX_HTML_PREVIEW_BYTES = 4 * 1024 * 1024
-PAGES = {'/', '/remote', '/finished'}
+PAGES = {'/', '/finished'}
 STATIC = {'/dashboard.js': 'dashboard.js', '/dashboard.css': 'dashboard.css',
           '/live_output.js': 'live_output.js'}
 
@@ -76,6 +76,15 @@ def create_server(port=8502, *, center=None):
             url = urlsplit(self.path)
             if url.path in PAGE_ASSETS:
                 return serve_page_asset(self, url.path)
+            if url.path == '/remote':
+                query = dict(parse_qsl(url.query))
+                query['computer'] = 'remote'
+                self.send_response(302)
+                self.send_header('Location', '/?' + urlencode(query))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             if url.path in PAGES:
                 page = (ASSETS / 'dashboard.html').read_text(encoding='utf-8')
                 page = role_page(page, self.headers).replace('__TOKEN__', token)
@@ -103,7 +112,8 @@ def create_server(port=8502, *, center=None):
 
         def get_api(self, route, params):
             if route in {'/api/running', '/api/finished'}:
-                return self.reply(center.local_list(route.rsplit('/', 1)[-1], params))
+                listing = center.combined_list if params.get('view') == 'combined' else center.local_list
+                return self.reply(listing(route.rsplit('/', 1)[-1], params))
             if route == '/api/warnings':
                 return self.reply(*warning_response())
             if route == '/api/resources':
