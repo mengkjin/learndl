@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -71,10 +72,20 @@ def inventory(context):
                    short='yes' if fields['st'] else 'no', stage='unknown', started='')
         row['host_display'] = row['host'] if row['external'] else MACHINE.name
         base = real_tree(row['path'])
-        row['fingerprint'] = (load(base / 'build.json', {}).get('build', {}).get('fingerprint')
-                              if row['external'] else read_properties(base / PROPERTY_FILE).get('build', {}).get('fingerprint'))
+        properties = {}
+        with suppress(OSError, ValueError, KeyError, TypeError):
+            properties = read_properties(base / PROPERTY_FILE)
+        saved_build = properties.get('build', {})
+        identity = load(base / 'build.json', {}).get('build', {}) if row['external'] else saved_build
+        row['fingerprint'] = identity.get('fingerprint')
+        row['created_at'] = identity.get('created_at') or saved_build.get('created_at')
+        if not row['created_at'] and not row['external'] and not row['preview_only']:
+            with suppress(OSError):
+                birthtime = getattr(base.stat(), 'st_birthtime', None)
+                if birthtime:
+                    row['created_at'] = datetime.fromtimestamp(birthtime, timezone.utc).isoformat()
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            row['started'] = read_properties(base / PROPERTY_FILE).get('initial_training', {}).get('started_at', '')
+            row['started'] = properties.get('initial_training', {}).get('started_at', '')
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             row['stage'] = safe_load((base / 'configs/lifecycle.yaml').read_text()).get('stage', 'unknown')
         row['stage'] = ModelLifecycle.catalog_stage(row['name'], row['stage'], registered, archived=row['archived'])

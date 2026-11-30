@@ -277,11 +277,15 @@ class Library:
             key = entry['model_id']
             if key not in models:
                 models[key] = dict(id=key, name=entry['name'], host=entry['host'], builds=[])
-            if not any(build['build'] == entry['build'] for build in models[key]['builds']):
-                models[key]['builds'].append(dict(id=key, name=entry['name'], host=entry['host'],
+            builds = models[key]['builds']
+            build = next((build for build in builds if build['build'] == entry['build']), None)
+            if build is None:
+                build = dict(id=key, name=entry['name'], host=entry['host'],
                     build=entry['build'], source_name=entry['source_name'], module_type=entry['module_type'],
                     module=entry['module'], stage=entry['stage'], short_test=entry['short']=='yes',
-                    physically_archived=entry['archived'], experiments=[], versions=[], properties={}))
+                    physically_archived=entry['archived'], experiments=[], versions=[], properties={})
+                builds.append(build)
+            build['created_at'] = entry['created_at']
         views = self._model_views()
         for key, model in models.items():
             for build in model['builds']:

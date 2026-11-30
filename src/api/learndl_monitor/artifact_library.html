@@ -40,8 +40,11 @@ button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#55c
  grid-template-rows:auto;grid-template-areas:"list split detail preview";column-gap:6px}
 .model-layout.collapsed{--sidebar:46px}
 .mail-layout{grid-template-rows:auto;grid-template-areas:"list split detail"}
-.model-layout.collapsed :is(#items,#count,#actions,#mail-pages,#model-splitter,#list-height-handle){display:none}
+.model-layout.collapsed :is(#items,#count,#actions,#mail-pages,#model-splitter,#list-height-handle,.list-sort){display:none}
 .model-list{grid-area:list;padding:8px}.model-list-header{justify-content:space-between;min-height:32px;margin-bottom:6px}
+.model-list .server-source{color:#f8d28b;font-weight:600}
+.list-sort{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.list-sort select{flex:1;min-width:0}
 .model-layout.collapsed .model-list-header{margin:0}
 #model-splitter{grid-area:split;align-self:start;height:100%;min-height:60px;justify-items:center}
 #model-splitter::before{content:"";width:2px;height:100%;border-radius:2px;background:#293748}
@@ -81,7 +84,7 @@ small{display:block;color:#a6b8cc}pre{white-space:pre-wrap;overflow-wrap:anywher
 .management-table{overflow:auto;margin:12px 0}.management-table table{width:100%;border-collapse:collapse}
 .management-table :is(th,td){padding:8px;text-align:left;border-bottom:1px solid #334155;overflow-wrap:anywhere}
 .management-table input[type=text]{width:9rem}.management-results li{margin:6px 0;overflow-wrap:anywhere}
-#catalog-navigation{margin-bottom:12px}
+#catalog-navigation{display:block}
 #management-error:empty{display:none}
 #management-error{color:#f4bd9b}
 dialog{background:#17212c;color:inherit;border:1px solid #52667e;border-radius:10px;max-width:90vw;max-height:85vh;overflow:auto}dialog::backdrop{background:#0009}.management-table th{vertical-align:top}.management-table details label{display:block;white-space:nowrap}.management-table{font-size:12px}.management-table :is(th,td){padding:4px 6px;line-height:1.3}
@@ -108,7 +111,6 @@ dialog{background:#17212c;color:inherit;border:1px solid #52667e;border-radius:1
   <button class="monitor-icon" id="refresh" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
 <div id="monitor-warning-root" data-warning-tabs="__KIND__" data-token="__TOKEN__" hidden></div>
-<div id="catalog-navigation" class="toolbar" hidden></div>
 <div id="preview-page">
 <details class="catalog-filters"><summary id="filter-title"></summary>
 <div class="toolbar">
@@ -162,6 +164,9 @@ const terms={
  selectModel:['选择一个模型查看结果。','Select a model to view its results.'],
  noMail:['没有符合条件的记录。','No matching records.'], noModel:['没有符合条件的模型。','No matching models.'],
  selectFile:['选择一个文件预览，或选择 TensorBoard / Optuna 启动。','Select a file to preview or choose TensorBoard / Optuna to launch.'],
+ sort:['排序','Sort'], originalOrder:['原始顺序','Original order'],
+ newestCreated:['最新创建','Newest created'], newestTrained:['最新训练','Latest training'],
+ newestTested:['最新测试','Latest test'],
  layout:['布局','Layout'], below:['下方预览','Preview below'], right:['右侧预览','Preview on right'],
  collapseSidebar:modelPage?['收起模型列表','Collapse model list']:['收起邮件列表','Collapse mail list'],
  expandSidebar:modelPage?['展开模型列表','Expand model list']:['展开邮件列表','Expand mail list'],
@@ -271,6 +276,7 @@ function field(id,key,tag='select'){
 }
 const modelFields={type:'module_type',module:'module',stage:'stage',short:'short_test'};
 const filterLabels={type:'allTypes',module:'allModules',stage:'allStages',short:'short'};
+const modelSortOptions={original:'originalOrder',created_at:'newestCreated',last_train:'newestTrained',last_test:'newestTested'};
 function setupModelLayout(){
  const layout=document.querySelector('.layout');
  const preference='learndl-model-preview-';
@@ -287,6 +293,21 @@ function setupModelLayout(){
  const preview=element('section');preview.id='model-file-detail';preview.className='panel';preview.hidden=true;
  layout.append(preview);
  setupSidebar(preference,232);
+ $('list-header').after(sortControl('model-sort',preference,modelSortOptions,'last_train'));
+}
+function sortControl(id,preference,choices,defaultOrder){
+ const sort=field(id,'sort');
+ sort.append(...Object.entries(choices).map(([value,key])=>option(value,key)));
+ sort.value=localStorage.getItem(preference+'sort')||defaultOrder;
+ if(!sort.value)sort.value=defaultOrder;
+ sort.onchange=()=>{
+  localStorage.setItem(preference+'sort',sort.value);
+  render();
+  $('items').scrollTop=0;
+ };
+ const sortLabel=element('label');sortLabel.className='list-sort';
+ sortLabel.append(label('span','sort'),sort);
+ return sortLabel;
 }
 function setupSidebar(preference,initialWidth){
  const layout=document.querySelector('.layout'), list=$('list-panel'), header=$('list-header');
@@ -326,12 +347,12 @@ function restorePage(){
  activeModel=filters.get('model')||state.activeModel||'';
  activeBuild=filters.get('build')||state.activeBuild||null;
  for(const [id,value] of Object.entries(state.controls||{})){
-  const el=$(id);if(el&&id!=='language'){if(el.type==='checkbox')el.checked=value;else el.value=value;}
+  const el=$(id);if(el&&id!=='language'&&id!=='model-sort'){if(el.type==='checkbox')el.checked=value;else el.value=value;}
  }
  managementFilters=state.managementFilters||{};managementChecked=new Set(state.checked||[]);
 }
 let managementFilters={},managementChecked=new Set();
-async function toggleManagement(){savePage();location.href=location.pathname==='/manage'?'/preview':'/manage';}
+function toggleManagement(){savePage();location.href=location.pathname==='/manage'?'/preview':'/manage';}
 let saveTimer;
 window.addEventListener('scroll',()=>{clearTimeout(saveTimer);saveTimer=setTimeout(savePage,120);});
 document.addEventListener('click',event=>{if(!event.target.closest('.column-dropdown'))for(const menu of document.querySelectorAll('.column-menu'))menu.hidden=true;});
@@ -516,9 +537,10 @@ function setup(){
  if(modelPage){
   setupModelLayout();
   if(!guest){
-   const navigation=label('a',location.pathname==='/manage'?'backPreview':'manageModels');
-   navigation.href=location.pathname==='/manage'?'/preview':'/manage';navigation.onpointerdown=savePage;navigation.onkeydown=savePage;
-   $('catalog-navigation').hidden=false;$('catalog-navigation').append(navigation);
+   const navigation=action(location.pathname==='/manage'?'backPreview':'manageModels',toggleManagement);
+   navigation.id='catalog-navigation';
+   const settings=$('settings-panel');
+   settings.insertBefore(navigation,settings.querySelector('.service-restart'));
   }
   const bar=$('model-filters');bar.hidden=false;
   for(const id of Object.keys(modelFields))bar.append(field(id,id));
@@ -591,6 +613,16 @@ function visibleState(r){
  return state==='trash'?r.trashed:!r.trashed&&Boolean(r.archived)===(state==='archived');
 }
 const matchesText=(values,query)=>values.filter(Boolean).join(' ').toLowerCase().includes(query);
+function modelDate(model,field){
+ if(field==='created_at')return model.created_at;
+ if(field==='last_train')return model.last_train?.finished_at;
+ if(field==='last_test')return model.properties?.last_test?.finished_at;
+ return model.properties?.initial_training?.started_at;
+}
+function modelSortTime(build,order){
+ const time=Date.parse(modelDate(build,order));
+ return Number.isFinite(time)?time:-Infinity;
+}
 function modelMatches(model){
  if($('host').value&&model.host!==$('host').value)return false;
  for(const [id,key] of Object.entries(modelFields))if($(id).value&&$(id).value!==modelValue(model,key))return false;
@@ -599,8 +631,7 @@ function modelMatches(model){
           !model.experiments.includes(exp.toLowerCase())))return false;
  const from=$('from').value, to=$('to').value, field=$('dateField').value;
  if(!from&&!to&&!$('dateUnknown').checked)return true;
- const value=field==='last_train'?model.last_train?.finished_at:field==='last_test'?
-  model.properties?.last_test?.finished_at:model.properties?.initial_training?.started_at;
+ const value=modelDate(model,field);
  if($('dateUnknown').checked)return !value;
  if(!value)return false;
  const date=new Date(value);
@@ -697,6 +728,8 @@ function properties(model){
  return [fields,details];
 }
 function renderModels(records,query){
+ const order=$('model-sort').value;
+ const newestFirst=(a,b)=>(modelSortTime(b,order)-modelSortTime(a,order))||0;
  const groups=new Map();
  for(const row of records){
   const key=row.model_id;
@@ -717,22 +750,28 @@ function renderModels(records,query){
    return (!build.hidden||filters.get('hidden')==='1'&&build.build===activeBuild)&&Boolean(build.physically_archived)===($('view').value==='archived')&&modelMatches(build)&&
     matchesText([build.name,build.source_name,model.host,build.build,build.stage,build.module,...candidates.map(r=>r.relative)],query);
   });
-  if(builds.length)modelEntries.set(key,{model,builds,total:all.length});
+  if(!builds.length)continue;
+  if(order!=='original')builds.sort(newestFirst);
+  modelEntries.set(key,{model,builds,total:all.length});
  }
+ const orderedEntries=[...modelEntries];
+ if(order!=='original')orderedEntries.sort(([,a],[,b])=>newestFirst(a.builds[0],b.builds[0]));
  if(!modelEntries.has(activeModel)){
-  activeModel=modelEntries.keys().next().value||'';activeBuild=null;active='';version='';
+  activeModel=orderedEntries[0]?.[0]||'';activeBuild=null;active='';version='';
  }
  const current=modelEntries.get(activeModel);
  if(current&&!current.builds.some(b=>b.build===activeBuild)){
   activeBuild=current.builds[0].build;active='';version='';
  }
- const entries=Array.from(modelEntries,([key,{model,builds,total}])=>{
+ const entries=orderedEntries.map(([key,{model,builds,total}])=>{
   const item=element('div');
   const b=button('',()=>{
    if(activeModel!==key){activeModel=key;activeBuild=null;active='';version='';render();}
   });
-  b.replaceChildren(element('span',builds.find(b=>key===activeModel&&b.build===activeBuild)?.name||builds[0].name),localized(element('small'),()=>
-   model.host+' · '+count(total,['个版本','build','builds'])));
+  const metadata=element('small'),source=element('span',model.host);
+  if(model.host==='mengkjin-server')source.className='server-source';
+  metadata.append(source,' · ',localized(element('span'),()=>count(total,['个版本','build','builds'])));
+  b.replaceChildren(element('span',builds.find(b=>key===activeModel&&b.build===activeBuild)?.name||builds[0].name),metadata);
   b.className='item';b.setAttribute('aria-current',String(key===activeModel));item.append(b);
   if(key===activeModel&&builds.length>1){
    const list=element('div');list.className='model-builds';

@@ -114,6 +114,15 @@ class ModelBuildTest(unittest.TestCase):
         received, = receive(self.rec)
         self.assertEqual(Path(received['target']).parent.parent.name, 'another-server')
         self.assertEqual((numbered / 'results/report.txt').read_text(), 'update')
+        # Report-only packages still carry the source build's creation date in the index.
+        catalog = library.model_listing()['models']
+        dates = {(build['host'], build['build']): build['created_at']
+                 for model in catalog.values() for build in model['builds']}
+        self.assertEqual(dates, {
+            ('server', original['name']): original['created_at'],
+            ('server', newer['name']): newer['created_at'],
+            ('another-server', original['name']): original['created_at'],
+        })
 
     def test_manage_local_empty_directory_and_restore_with_number_conflict(self):
         from src.res.model.workflow.model_management import inventory, manage
