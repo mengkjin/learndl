@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 __all__ = [
+    'CalendarExit',
     'RunStore',
+    'calendar_exit',
     'record_script_email',
     'idle_exit_needs_email',
     'register_task',
@@ -27,6 +29,7 @@ __all__ = [
 
 import json
 from contextlib import closing
+from dataclasses import dataclass
 import os
 import signal
 import sqlite3
@@ -146,26 +149,28 @@ def pin_crash_logs(store: RunStore, task: TaskItem) -> list[str]:
     return paths
 
 
-def record_script_email(*, success: bool) -> None:
+def record_script_email(*, success: bool = False, outcome: str | None = None) -> None:
     """Receipt after SMTP success, separate from concurrently updated run state."""
     run_id = os.getenv('LEARNDL_MANAGED_RUN')
     if not run_id:
         return
     store = RunStore()
     run = store.get(run_id)
-    if run.get('owner') != 'idle_worklist' or run.get('pid') != os.getpid():
+    if run.get('pid') != os.getpid() or not (run.get('owner') == 'idle_worklist' or run.get('schedule_config')):
         return
     with store.connect() as connection:
         connection.execute('INSERT OR REPLACE INTO script_mail VALUES (?, ?, ?)',
-                           (run_id, 'success' if success else 'error', time.time()))
+                           (run_id, outcome or ('success' if success else 'error'), time.time()))
 
 
 def idle_exit_needs_email(store: RunStore, run: dict) -> bool:
     """Keep legacy no-script-mail runs covered across a rolling code update."""
     if run['phase'] == 'deferred' or run.get('no_email'):
         return False
+    from .recovery import evidence
+    if run.get('returncode') == 0 and 'term_at' not in run and evidence(store, run['id']).get('script_outcome') == 'skipped':
+        return False
     if run.get('task_kind') in {'rl_experiment', 'nn_metrics_ab', 'factor_sequence'}:
-        from .recovery import evidence
         if (evidence(store, run['id']).get('script_notification_handoff')
                 or run['phase'] == 'complete' or run.get('returncode') == 0):
             return False
@@ -376,10 +381,43 @@ def finish_idle_event(store: RunStore, run: dict, detail: str) -> None:
 
 def _finish_production_event(store: RunStore, run: dict, detail: str) -> None:
     if (run.get('task') == 'production_model_update' and not run.get('operator_stop')
-            and run.get('returncode') not in (0, 75)):
+            and ('term_at' in run or run.get('returncode') not in (0, 75))):
         # The script writes the same event for a completed batch, even on a
         # model error. INSERT OR IGNORE preserves that report if it exists.
         store.event(run, 'production_finished', detail)
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarExit:
+    code: int
+    status: str = ''
+    reason: str = ''
+
+    @property
+    def queue_state(self) -> str:
+        """Classify a completed launch for both calendar queue implementations."""
+        if self.status == 'killed':
+            return 'killed'
+        if self.code == 75:
+            return 'queued'
+        if self.code != 0:
+            return 'failed'
+        return 'skipped' if self.status == 'skipped' else 'finished'
+
+
+def calendar_exit(store: RunStore, run: dict) -> CalendarExit:
+    """Resolve the script result against the supervisor's observed process exit."""
+    from .recovery import evidence
+
+    code = run.get('returncode', 1)
+    if 'term_at' in run:
+        return CalendarExit(128 - code if code < 0 else code, 'killed', timeout_message(run))
+    if code < 0:
+        return CalendarExit(128 - code, 'killed' if code in (-2, -9, -15) else '')
+    result = evidence(store, run['id']).get('calendar_result', {})
+    status = {(0, 'Success'): 'complete', (0, 'Skipped'): 'skipped',
+              (1, 'Error'): 'error', (75, 'Paused'): 'paused'}.get((code, result.get('status')), '')
+    return CalendarExit(code, status, result.get('reason', '') if status else '')
 
 
 def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
@@ -413,7 +451,11 @@ def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
                     except psutil.NoSuchProcess:
                         pass
                 timed_out = 'term_at' in run
-                run.update(phase='finalizing' if timed_out else ('error' if run.get('returncode', 1) else 'complete'), finished_at=run.get('finished_at', now))
+                result = calendar_exit(store, run) if run.get('schedule_config') else None
+                phase = (result.status if result else '') or ('error' if run.get('returncode', 1) else 'complete')
+                run.update(phase='finalizing' if timed_out else phase, finished_at=run.get('finished_at', now))
+                if result and result.reason:
+                    run['result_reason'] = result.reason
                 detail = timeout_message(run) if timed_out else (
                     f'Process exited without a batch summary. Return code: {run.get("returncode", "unavailable")}.')
                 _finish_production_event(store, run, detail)

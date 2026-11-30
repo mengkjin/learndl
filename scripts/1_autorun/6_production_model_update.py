@@ -5,8 +5,8 @@
 
 import os
 
-from src.proj import Logger, MACHINE
-from src.proj.util.script import ScriptTool
+from src.proj import MACHINE
+from src.proj.util.script import ScriptResult, ScriptTool
 
 
 @ScriptTool('production_model_update', lock_name='daily_update', email=False)
@@ -18,11 +18,9 @@ def main():
     from src.res.model.model_module.application import ModelTrainer
 
     if not (MACHINE.updatable and MACHINE.cuda_server):
-        Logger.info('Production training requires an updatable CUDA server.')
-        return
+        return ScriptResult.skipped('Production training requires an updatable CUDA server.')
     if not DataAPI.is_updated():
-        Logger.info('Production training data is no longer up to date. Returning the request to the queue.')
-        return 75
+        return ScriptResult.deferred('Production training data is no longer up to date.')
 
     store = RunStore()
     run = store.get(os.environ.get('LEARNDL_MANAGED_RUN', ''))
@@ -45,9 +43,8 @@ def main():
             from src.proj.util.web.emailer import Email
             Email.send(f'Production Model Update - {kind}', message)
 
-    ModelTrainer.update_models(production_notice=notify)
+    return ModelTrainer.update_models(production_notice=notify)
 
 
 if __name__ == '__main__':
-    result = main()
-    raise SystemExit((result.func_return or 0) if result.execution_success else 1)
+    raise SystemExit(main().exit_code)

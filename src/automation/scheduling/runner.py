@@ -23,7 +23,7 @@ import psutil
 
 from .config import resolve_entrypoint, installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, latest_nightly_slot, load_window, manual_nightly_slot
-from .runtime import RunStore, members, nightly_hard_deadline
+from .runtime import CalendarExit, RunStore, calendar_exit, members, nightly_hard_deadline
 
 from src.automation import version_patch
 from src.automation.console import logger
@@ -62,7 +62,7 @@ def run(task_id: str, *, deferred: bool = False) -> int:
                 pass
     try:
         with permit(blocking=False, priority=deferred), version_patch.business_lease(runtime_dir()) as code_fd:
-            return _run(task_id, code_fd=code_fd, retry_busy=deferred)
+            return _run(task_id, code_fd=code_fd, retry_busy=deferred).code
     except (MaintenanceBusy, version_patch.CodeBusy) as exc:
         logger.info('Calendar task %s waiting: %s', task_id, exc)
         if state_dir().exists() and not deferred:
@@ -80,12 +80,13 @@ def run_deferred(store) -> None:
                   version_patch.business_lease(runtime_dir()) as code_fd):
                 store.schedule_state(key, 'starting')
                 try:
-                    code = _run(task, code_fd=code_fd, retry_busy=True, scheduled_at=int(key.rsplit(':', 1)[1]) * 60)
+                    result = _run(task, code_fd=code_fd, retry_busy=True, scheduled_at=int(key.rsplit(':', 1)[1]) * 60)
                 except BaseException:
                     store.schedule_state(key, 'unknown')
                     raise
-                store.schedule_state(key, 'queued' if code == 75 else 'finished')
-                if code == 75:
+                state = result.queue_state
+                store.schedule_state(key, state)
+                if state == 'queued':
                     break
         except (MaintenanceBusy, version_patch.CodeBusy) as exc:
             logger.info('Calendar task %s waiting: %s', task, exc)
@@ -135,7 +136,7 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
                 config = load_config(PATH.main / 'configs/automation', MACHINE.name)
                 task_id = 'nightly_maintenance'
             code = _run(task_id, code_fd=fd, config_snapshot=config,
-                        script_args=sys.argv[1:] if script_args is None else script_args)
+                        script_args=sys.argv[1:] if script_args is None else script_args).code
     except (MaintenanceBusy, version_patch.CodeBusy) as exc:
         logger.info('Manual nightly maintenance deferred: %s', exc)
         code = 75
@@ -144,7 +145,7 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
 
 def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: str | None = None,
          config_snapshot: dict | None = None, scheduled_at: float | None = None,
-         script_args: list[str] | None = None) -> int:
+         script_args: list[str] | None = None) -> CalendarExit:
     from src.proj import PATH
     from src.proj.util.script.script_lock import ScriptLockMultiple
     config = config_snapshot or installed_config()
@@ -163,7 +164,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         lock.__enter__()
     except (BlockingIOError, TimeoutError):
         logger.info(f'SCHEDULER SKIPPED: {task_id}: execution lock unavailable')
-        return 76 if request_id else 75 if retry_busy else 0
+        return CalendarExit(76 if request_id else 75 if retry_busy else 0)
     try:
         store = RunStore()
         # A previous runner can die before its descendants release inherited
@@ -176,7 +177,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
             while members(older):
                 if not wait_in_runner or time.monotonic() - wait_started >= task['wait_timeout_seconds']:
                     logger.info(f'SCHEDULER SKIPPED: {task_id}: previous supervised session remains active')
-                    return 76 if request_id else 75 if retry_busy else 0
+                    return CalendarExit(76 if request_id else 75 if retry_busy else 0)
                 time.sleep(1)
         run_id = uuid.uuid4().hex
         run_record = {'id': run_id, 'task': task_id, 'phase': 'starting', 'started_at': time.time(),
@@ -197,7 +198,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
             admitted_at = time.time()
             if admitted_at >= window.cutoff:
                 logger.info('SCHEDULER SKIPPED: %s: nightly cutoff already passed', task_id)
-                return 0
+                return CalendarExit(0)
             run_record.update(nightly_admitted_at=admitted_at, nightly_cutoff=window.cutoff,
                               hard_deadline=window.hard_deadline)
             nightly_env.update(LEARNDL_NIGHTLY_SLOT=str(slot), LEARNDL_NIGHTLY_CUTOFF=str(window.cutoff))
@@ -248,7 +249,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
             current.update(returncode=returncode, exited_at=exited_at)
             import json
             connection.execute('UPDATE runs SET data=? WHERE id=?', (json.dumps(current), run_id))
-        return returncode if returncode >= 0 else 128 - returncode
+        return calendar_exit(store, store.get(run_id))
     finally:
         lock.__exit__(None, None, None)
 

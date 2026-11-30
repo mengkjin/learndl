@@ -7,8 +7,9 @@ from __future__ import annotations
 from src.res.model.util import ModelPath
 from src.res.model.model_module.application import (
   ModelTrainer , ModelTestor , ArchivedPredictorModel , ModelPortfolioBuilder)
-from src.proj import PATH , MACHINE , Logger , Proj
+from src.proj import PATH , Logger , Proj
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
+from src.proj.util.script.result import ScriptResult
 from src.data import PreProcessorTask
 
 from src.api.util.wrapper import wrap_update
@@ -36,7 +37,7 @@ class ModelAPI:
         wrap_update(ModelPortfolioBuilder.update , 'update predictor portfolios')
     
     @classmethod
-    def update_models(cls , force_update : bool = False):
+    def update_models(cls , force_update : bool = False) -> ScriptResult:
         """
         Update models for both laptop and server:
         a. for laptop, do nothing
@@ -55,10 +56,7 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
-        if MACHINE.cuda_server:
-            ModelTrainer.update_models(force_update = force_update)
-        else:
-            Logger.alert1('This is not a server with cuda, skip this process')
+        return ModelTrainer.update_models(force_update=force_update)
 
     @classmethod
     def resume_testing(cls , force_resume : bool = False , daily_update_component : bool = False):

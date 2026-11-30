@@ -14,7 +14,7 @@
 
 
 from src.proj import CALENDAR
-from src.proj.util.script import ScriptTool
+from src.proj.util.script import ScriptResult, ScriptTool
 from src.proj.util.filesys.shared_sync import SharedSync
 
 @ScriptTool('daily_update' , CALENDAR.update_to() , forfeit_if_done = True)
@@ -30,6 +30,7 @@ def main(forfeit_if_done : bool = True , **kwargs):
         from src.automation.artifact_exchange.production import sync_current_safe
         sync_current_safe()
         publish_daily_safe(PATH.production, time.time())
+    return ScriptResult.success()
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main().exit_code)

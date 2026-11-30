@@ -1,7 +1,10 @@
 """Bottom resize handle for the Streamlit workbench's script list."""
+from __future__ import annotations
+
 from pathlib import Path
 
 import streamlit as st
+from streamlit.components.v2 import component
 
 from .streamlit_language import text
 
@@ -43,7 +46,7 @@ export default function({data, parentElement}) {
 @st.cache_resource
 def _component():
     resize = Path(__file__).with_name('panel_resize.js').read_text(encoding='utf-8')
-    return st.components.v2.component(
+    return component(
         'learndl_script_list_resize',
         html='<div class="script-list-height"></div>',
         css="""

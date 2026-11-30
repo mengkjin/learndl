@@ -175,7 +175,7 @@ def worker(task_id):
                         observation(store, key, status='starting', started_at=time.time(),
                                     delay_seconds=time.time() - int(key.rsplit(':', 1)[1]) * 60)
                         try:
-                            code = _run(task_id, code_fd=code_fd, request_id=key, config_snapshot=config)
+                            result = _run(task_id, code_fd=code_fd, request_id=key, config_snapshot=config)
                         except EntrypointError as exc:
                             store.schedule_state(key, 'failed')
                             observation(store, key, status='failed', reason=str(exc), finished_at=time.time())
@@ -184,14 +184,17 @@ def worker(task_id):
                             store.schedule_state(key, 'unknown')
                             observation(store, key, status='unknown', reason='launcher outcome requires reconciliation')
                             raise
-                        if code == 75 or (code == 76 and wait_for_overlap):
-                            store.schedule_state(key, 'queued')
-                            observation(store, key, status='waiting',
-                                        reason='readiness changed before launch' if code == 75 else 'execution lock occupied')
-                            break
-                        status = 'skipped_overlap' if code == 76 else 'finished' if code == 0 else 'failed'
+                        code = result.code
+                        status = result.queue_state
+                        if code == 76 and status != 'killed':
+                            status = 'queued' if wait_for_overlap else 'skipped_overlap'
                         store.schedule_state(key, status)
-                        observation(store, key, status=status, returncode=code, finished_at=time.time())
+                        if status == 'queued':
+                            observation(store, key, status='waiting',
+                                        reason=result.reason or ('readiness changed before launch' if code == 75 else 'execution lock occupied'))
+                            break
+                        observation(store, key, status=status, reason=result.reason, returncode=code,
+                                    finished_at=time.time())
                 except MaintenanceBusy as exc:
                     observation(store, key, status='waiting', reason=str(exc))
                 # At most one request per worker tick; the next tick re-reads state.

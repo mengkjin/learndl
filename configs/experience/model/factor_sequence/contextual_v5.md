@@ -9,7 +9,7 @@
 
 ## 普通训练入口
 
-闲时训练读取 `configs/schedule/worklists/factorseq_v5.yaml`，依次安排市场版、事件版和学习率小试。前两项使用 stage 0 和步长 2，小试使用 stage 1 和步长 18。worklist 文件随代码进入 Git 历史后才会被自动调度。
+闲时训练读取 `configs/schedule/worklists/factorseq_v5.yaml`。当前清单使用 `resume: true`、`rerun_mark: 4`。市场版按 stage 2 从已有检查点恢复评测；事件版按 stage 0 训练和评测，两者步长均为 2。学习率小试按 stage 1 训练，步长为 18。worklist 文件随代码进入 Git 历史后才会被自动调度。
 
 在 CLI 的 Train Schedule Model 选择以上两个正式 schedule，依次运行。两者均选 stage 0、`short_test=False`、`resume=False`、`sparse`、步长 2。服务端必须存在 Graph 已经建立的 `repaired_20261117` pin。对照复用原 19 个训练点、`std_lag1_10`、种子 17、恒定学习率 0.001、最多 30 epoch 和验证 Rank IC 早停耐心 5。普通训练接口按模型归档和投递，启用 DetailedAlphaAnalysis 的 `factor` 和 `t50`。
 
@@ -20,6 +20,8 @@
 三个任务沿用原历史切分。首个任务从当前 `fit/Y` 读取各折日期的 `std_lag1_10`，按数据块证券顺序保存数值与缺失位置。两个 V5 和学习率小试共用这份快照，后续周更独立更新公共标签。
 
 快照位于 pin 旁的 `repaired_20261117.v5-current-labels.<摘要>/`。实际训练配置记录 `input.factor_sequence.label_snapshot`。旧 Graph 作为历史参考；本轮两个 V5 使用同一份训练标签，可直接比较事件层增量。
+
+首次需要原始收益评测时，从当时的 `fit/Y` 读取 `rtn_lag1_10`，按训练快照的证券和日期对齐，并与冻结的 `std_lag1_10` 一起写入 `<训练快照摘要>.evaluation-v1/`。后续评测校验并复用这份快照。
 
 ## 从服务器快照构建报告
 

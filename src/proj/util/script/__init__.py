@@ -4,6 +4,7 @@ from .script_cmd import ScriptCmd
 from .script_lock import ScriptLockMultiple
 from .fit_lock import FitLock, FitLockNN
 from .script_tool import ScriptTool
+from .result import ScriptResult
 from .autorun import AutoRunTask 
 from .task_record import TaskRecorder 
 from .param_codec import (

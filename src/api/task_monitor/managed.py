@@ -15,7 +15,7 @@ import psutil
 PHASES = {'queued':'starting', 'starting':'starting', 'running':'running',
           'terminating':'running', 'finalizing':'running', 'complete':'complete',
           'success':'complete', 'error':'error', 'failed':'error', 'timed_out':'error',
-          'unknown':'error', 'killed':'killed', 'cancelled':'killed'}
+          'unknown':'error', 'killed':'killed', 'cancelled':'killed', 'skipped':'skipped', 'paused':'paused'}
 SCHEDULE_LOG_PREFIX_BYTES = 8192
 _SCHEDULE_SCRIPT = re.compile(r'4_train/2_schedule_model\.py@\d+')
 _SCHEDULE_CAPTURE = re.compile(
@@ -140,7 +140,7 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                     cmd=f'watchdog / {doc.get("owner",kind)} / {doc.get("task_kind",kind)}',
                     create_time=float(queued), status=status, source='watchdog', pid=pid,
                     start_time=started, end_time=doc.get('finished_at'), exit_code=doc.get('returncode', doc.get('code')),
-                    exit_message=f'Managed phase: {phase}; '+str(doc.get('blocked_by') or ''),
+                    exit_message=doc.get('result_reason') or f'Managed phase: {phase}; '+str(doc.get('blocked_by') or ''),
                     exit_error=doc.get('error'), exit_files=(log,) if detail and log else (),
                     pid_alive=alive, managed_kind=kind, managed_phase=phase,
                     process_created=created, child_pids=children, scheduler_events=events, linked_ids=tuple(linked_ids)))

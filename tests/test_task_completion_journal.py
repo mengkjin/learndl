@@ -43,24 +43,109 @@ class CompletionJournalTest(unittest.TestCase):
         ledger = TaskRecorder('autorun', 'daily_update', '20261129')
         for _ in range(2):
             ledger.mark_finished()
-        job = AutoRunTask('daily_update', '20261129', source='bash', forfeit_if_done=True)
+        job = AutoRunTask('daily_update', '20261129', source='bash', forfeit_if_done=True, email=True)
         self.enterContext(patch.object(job, 'catchers'))
         self.enterContext(patch.object(job, 'set_verbosity'))
         self.enterContext(patch.object(job, 'set_debug_mode'))
-        mail = self.enterContext(patch.object(job, 'send_email'))
+        mail = self.enterContext(patch('src.proj.util.web.emailer.Email.send', return_value=True))
         business = Mock()
         backend = BackendTaskRecorder(task_id=self.task.id, parse_cli=False)
         backend.task_db = self.db
         with patch.object(TaskRecorder, 'mark_finished') as completed, patch.object(TaskRecorder, 'mark_failed') as failed:
             backend(job(business))()
             business.assert_not_called()
-            mail.assert_not_called()
+            mail.assert_called_once()
+            self.assertTrue(mail.call_args.args[0].startswith('Skipped - Daily Update'))
+            self.assertIn('daily_update_20261129: already completed', mail.call_args.args[1])
+            self.assertEqual(mail.call_args.kwargs['attachments'], [])
             completed.assert_not_called()
             failed.assert_not_called()
         task = self.recorded()
         self.assertEqual(task.status, 'skipped')
+        self.assertEqual(task.exit_code, 0)
         self.assertIn('already completed', task.exit_message or '')
         self.assertFalse(task.exit_error)
+
+        forced = backend(job(business))(forfeit_if_done=False)
+        self.assertEqual((forced.execution_status, forced.exit_code), ('Success', 0))
+        self.assertEqual(self.recorded().status, 'complete')
+        self.assertFalse(self.recorded().exit_message)
+        self.assertTrue(ledger.is_finished())
+        self.assertEqual(backend(job(business))().execution_status, 'Skipped')
+        business.assert_called_once()
+
+    def test_managed_script_result_is_available_before_smtp_and_survives_mail_failure(self):
+        import os
+        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.api.task_monitor.core import TaskMonitorRepository
+        from src.automation.scheduling import recovery, runtime
+        from src.proj.util.script import AutoRunTask, ScriptResult, TaskRecorder
+
+        self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
+        store = RunStore(self.root / 'scheduling' / 'runs.sqlite')
+        run: dict = dict(id='model-run', task='production_model_update', phase='running', pid=os.getpid(),
+                   started_at=1, schedule_config={'entrypoint': 'production_model_update'})
+        store.put(run)
+        store.link(self.task.id, run['id'])
+        self.enterContext(patch.object(recovery, 'RunStore', return_value=store))
+        self.enterContext(patch.object(runtime, 'RunStore', return_value=store))
+        self.enterContext(patch.dict(os.environ, LEARNDL_MANAGED_RUN=run['id']))
+        job = AutoRunTask('production_model_update', email=True)
+        self.enterContext(patch.object(job, 'catchers'))
+        self.enterContext(patch.object(job, 'set_verbosity'))
+        self.enterContext(patch.object(job, 'set_debug_mode'))
+        backend = BackendTaskRecorder(task_id=self.task.id, parse_cli=False)
+        backend.task_db = self.db
+        reason = 'No production models are due for training.'
+
+        def failed_smtp(*args, **kwargs):
+            self.assertEqual(recovery.evidence(store, run['id'])['calendar_result'],
+                             {'status': 'Skipped', 'reason': reason})
+            raise OSError('SMTP unavailable')
+
+        with patch('src.proj.util.web.emailer.Email.send', side_effect=failed_smtp) as send:
+            result = backend(job(lambda **_: ScriptResult.skipped(reason)))()
+            send.assert_called_once()
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual((self.recorded().status, self.recorded().exit_message), ('skipped', reason))
+
+        store.put(dict(run, returncode=0))
+        with patch.object(runtime, 'members', return_value=[]):
+            runtime.inspect_timeouts(store, now=200)
+        repo = TaskMonitorRepository(self.db.get_db_path(), self.root, autofix_path=self.root / 'no-autofix')
+        parent, = repo.list_tasks(window='history', statuses={'skipped'}).tasks
+        self.assertEqual(parent.status, 'skipped')
+        self.assertEqual(repo.status_counts(window='history')['skipped'], 1)
+        detail = repo.get_task(parent.task_id)
+        assert detail is not None
+        self.assertEqual(detail.exit_message, reason)
+
+    def test_deferred_is_paused_and_disabled_skip_is_quiet(self):
+        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.proj import Logger
+        from src.proj.util.script import AutoRunTask, ScriptResult, TaskRecorder
+
+        self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
+        job = AutoRunTask('result', email=False)
+        self.enterContext(patch.object(job, 'catchers'))
+        self.enterContext(patch.object(job, 'set_verbosity'))
+        self.enterContext(patch.object(job, 'set_debug_mode'))
+        backend = BackendTaskRecorder(task_id=self.task.id, parse_cli=False)
+        backend.task_db = self.db
+        with patch('src.proj.util.web.emailer.Email.send') as send:
+            self.assertEqual(backend(job(lambda **_: ScriptResult.skipped('Current')))().exit_code, 0)
+            self.assertEqual(self.recorded().status, 'skipped')
+            self.assertEqual(backend(job(lambda **_: ScriptResult.deferred('Waiting')))().exit_code, 75)
+            self.assertEqual((self.recorded().status, self.recorded().exit_message), ('paused', 'Waiting'))
+            send.assert_not_called()
+
+        def false_skip(**kwargs):
+            Logger.conclude('Required work failed', level='error')
+            return ScriptResult.skipped('Current')
+
+        self.assertEqual(backend(job(false_skip))().exit_code, 1)
+        self.assertEqual(self.recorded().status, 'error')
+        self.assertIn('Required work failed', self.recorded().exit_error or '')
 
     def test_real_exclusive_lock_defers_and_replays_completion(self):
         store = RunStore(self.root / 'runs.sqlite')

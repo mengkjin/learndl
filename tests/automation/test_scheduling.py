@@ -240,6 +240,20 @@ class TimeoutTest(unittest.TestCase):
         with self.store.connect() as connection:
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 0)
 
+    def test_calendar_result_cannot_override_termination_or_failed_exit(self):
+        from src.automation.scheduling.recovery import record
+        from src.automation.scheduling.runtime import calendar_exit
+
+        run: dict = dict(self.run_record, schedule_config={'entrypoint': 'daily_update'}, returncode=0)
+        record(self.store, run['id'], calendar_result={'status': 'Skipped', 'reason': 'Already done'})
+        self.assertEqual(calendar_exit(self.store, run).status, 'skipped')
+        self.assertEqual(calendar_exit(self.store, dict(run, returncode=1)).status, '')
+        self.assertEqual(calendar_exit(self.store, dict(run, returncode=-9)).status, 'killed')
+        self.store.put(dict(run, term_at=110, phase='terminating'))
+        with patch('src.automation.scheduling.runtime.members', return_value=[]):
+            inspect_timeouts(self.store, now=120)
+        self.assertEqual(self.store.get(run['id'])['phase'], 'killed')
+
     def test_production_exit_notice_keeps_script_summary_and_falls_back_once(self):
         from src.automation.scheduling.runtime import deliver_timeout_events
 

@@ -6,6 +6,7 @@ __all__ = [
 ]
 import os
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import time
@@ -51,6 +52,30 @@ class ChannelsTest(unittest.TestCase):
 
     def permit(self, kind):
         return maintenance_gate.permit(task_class=kind, directory=self.control, blocking=False)
+
+    def test_deferred_queue_records_process_outcome_and_retries_only_when_requested(self):
+        task = 'daily_update'
+        outcomes = (
+            (1, 'error', 'failed'), (19, '', 'failed'), (0, 'skipped', 'skipped'),
+            (75, 'killed', 'killed'), (75, 'paused', 'queued'), (0, 'complete', 'finished'),
+        )
+        with (patch.object(maintenance_gate, 'permit', return_value=nullcontext()),
+              patch.object(runner.version_patch, 'business_lease', return_value=nullcontext(0)),
+              patch.object(runner, '_run') as launch):
+            for slot, (code, status, expected) in enumerate(outcomes):
+                with self.subTest(code=code, status=status):
+                    key = f'{task}:{slot}'
+                    self.store.enqueue(task, slot)
+                    launch.return_value = runner.CalendarExit(code, status)
+                    runner.run_deferred(self.store)
+                    with self.store.connect() as db:
+                        state, = db.execute('SELECT state FROM scheduled WHERE id=?', (key,)).fetchone()
+                    self.assertEqual(state, expected)
+                    if expected == 'queued':
+                        launch.return_value = runner.CalendarExit(0)
+                        runner.run_deferred(self.store)
+                    self.assertEqual(self.store.scheduled(), [])
+            self.assertEqual(launch.call_count, len(outcomes) + 1)
 
     def test_due_check_does_not_block_business(self):
         self.assertTrue(priority.git_due(self.store))
@@ -231,7 +256,7 @@ class ChannelsTest(unittest.TestCase):
              patch.object(calendar_lanes, 'runtime_dir', return_value=self.base), \
              patch.object(runner.version_patch, 'admission_reason', return_value=None), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
-             patch.object(runner, '_run', return_value=0) as run:
+             patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as run:
             calendar_lanes.worker('weekly_update')
             calendar_lanes.worker('weekly_update')
         run.assert_called_once_with('weekly_update', code_fd=ANY, request_id='weekly_update:101', config_snapshot=self.config)
@@ -249,7 +274,7 @@ class ChannelsTest(unittest.TestCase):
               patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
               patch.object(runner.version_patch, 'admission_reason', return_value=None),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
-              patch.object(runner, '_run', side_effect=[76, 0, 0]) as run):
+              patch.object(runner, '_run', side_effect=[runner.CalendarExit(code) for code in (76, 0, 0)]) as run):
             calendar_lanes.worker('production_model_update')
             run.assert_not_called()
             self.assertEqual(self.store.scheduled(), [('production_model_update:10', 'production_model_update')])
@@ -271,6 +296,33 @@ class ChannelsTest(unittest.TestCase):
             calendar_lanes.worker('daily_update_force')
             self.assertEqual(run.call_count, 3)
             self.assertEqual(self.store.scheduled(), [])
+
+    def test_production_deferred_attempt_requeues_then_skip_consumes_slot(self):
+        task = 'production_model_update'
+        key = f'{task}:10'
+        self.config['tasks'][task] = dict(self.config['tasks']['daily_update'], overlap='wait')
+        with patch.dict(os.environ, LEARNDL_SCHEDULE_SLOT='10'):
+            calendar_lanes.register(task)
+
+        def state():
+            with self.store.connect() as db:
+                return db.execute('SELECT state FROM scheduled WHERE id=?', (key,)).fetchone()[0]
+
+        with (patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')),
+              patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
+              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(maintenance_gate, 'state_dir', return_value=self.control),
+              patch.object(runner, '_run', side_effect=[runner.CalendarExit(75, 'paused', 'Data stale'),
+                                                        runner.CalendarExit(0, 'skipped', 'No due models')]) as run,
+              patch.object(calendar_lanes, 'observation', wraps=calendar_lanes.observation) as observe):
+            calendar_lanes.worker(task)
+            self.assertEqual(state(), 'queued')
+            self.assertEqual(observe.call_args.kwargs['reason'], 'Data stale')
+            calendar_lanes.worker(task)
+            self.assertEqual(state(), 'skipped')
+            self.assertEqual(observe.call_args.kwargs['reason'], 'No due models')
+            calendar_lanes.worker(task)
+            self.assertEqual(run.call_count, 2)
 
     def test_production_waits_for_current_trade_data(self):
         from src.proj import CALENDAR

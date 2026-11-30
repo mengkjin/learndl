@@ -623,8 +623,8 @@ class ModelLifecycle:
                 or _digest(current) != request.get('registration_version', _digest(current))):
             raise ValueError('Lifecycle registration changed during repair')
 
-    def repair(self, request: Mapping, run: Callable[..., Any]) -> None:
-        """Resume in the prediction directory, preserving compatible weights and saved predictions."""
+    def repair(self, request: Mapping, run: Callable[..., Any]) -> bool:
+        """Update in place and report whether this attempt performed the repair."""
         from .core import ModelPath
         from .config import ModelConfig
 
@@ -635,7 +635,7 @@ class ModelLifecycle:
             self.check_registration(request)
             state = self.state
             if state.get('accepted_request') == request['version']:
-                return
+                return False
             model = ModelPath(self.base)
             self.save(stage='production', status='updating', update_in_place=True, accepted_request=None)
             try:
@@ -687,6 +687,7 @@ class ModelLifecycle:
                 raise
             from src.automation.artifact_exchange.production import publish_approved_model_safe
             publish_approved_model_safe(self.base)
+            return True
 
     def fit_and_validate(self, request, run, *, title, **kwargs):
         from src.proj import Save

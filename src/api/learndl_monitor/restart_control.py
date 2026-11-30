@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from .services import STATE
 
+__all__ = ['console_port', 'restart_button', 'restart_frame_source']
+
 
 def console_port(state=STATE):
     try:

@@ -12,11 +12,11 @@ from src.api.util.contract import APIEndpoint
 from src.proj.util.script import ScriptTool
 
 @ScriptTool("run_api_interaction" , "@qualname" , markdown_catcher = True)
-def main(qualname: str = "" , **kwargs: Any) -> str:
+def main(qualname: str = "" , **kwargs: Any) -> Any:
     endpoint = APIEndpoint.from_qualname(qualname)
     out = endpoint.execute(**kwargs)
     return out
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main().exit_code)

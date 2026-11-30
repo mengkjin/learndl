@@ -11,6 +11,37 @@ from src.api.task_monitor.remote_transport import task_key
 
 
 class MonitorWarningTest(unittest.TestCase):
+    def test_patch_failure_interruption_and_retry_remain_visible_until_ready(self):
+        phases = [
+            ('pending', 'Upgrade pending', ''), ('running', 'Applying patch', ''),
+            ('failed', 'Patch failed', 'Verification failed on fixture'),
+            ('running', 'Applying patch', ''), ('interrupted', 'Patch interrupted', 'Worker exited'),
+            ('unconfirmed', 'Awaiting patch reconciliation', ''), ('running', 'Applying patch', ''),
+            ('ready', '', ''),
+        ]
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / 'runtime' / task_key('server') / FILENAME
+            path.parent.mkdir(parents=True)
+            for phase, title, error in phases:
+                with self.subTest(phase=phase):
+                    progress = dict(status=phase, sampled_at=100, patch='0.7.18/001', attempt=2, error=error)
+                    path.write_text(json.dumps(dict(progress, host='server')), encoding='utf-8')
+                    with patch('src.api.task_monitor.patch_progress.snapshot', return_value=progress):
+                        warnings = _collect(root, root, root, 'local', now=175)
+                    if phase == 'ready':
+                        self.assertEqual(warnings, [])
+                        continue
+                    local, remote = warnings
+                    self.assertEqual(local['title'][1], title)
+                    self.assertEqual(remote['title'][1], title + ' at last sync')
+                    self.assertEqual(local['fields'], remote['fields'])
+                    details = {field['label'][1]: field['value'] for field in local['fields']}
+                    self.assertEqual(details['Attempt'], 2)
+                    self.assertEqual(details.get('Reason', ''), error)
+                    if error:
+                        self.assertEqual(local['level'], 'error')
+
     def test_collects_pending_local_and_synced_hosts_without_duplicates(self):
         pending = {'status': 'pending', 'applied': '0.7.16', 'target': '0.7.17', 'remaining': 2,
                    'patch': '0.7.17/001', 'script': '001_example.py', 'sampled_at': 100}

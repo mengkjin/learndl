@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import json
-import logging
 import math
 from threading import Lock
 import time
@@ -11,6 +10,16 @@ import time
 __all__ = ['common_warnings', 'warning_response']
 
 _REFRESH_SECONDS = 12
+_PATCH_TITLES = {
+    'uninitialized': ('尚未建立升级基线', 'Upgrade baseline not initialized'),
+    'pending': ('等待升级', 'Upgrade pending'),
+    'partial': ('升级尚未完成', 'Upgrade incomplete'),
+    'running': ('正在执行补丁', 'Applying patch'),
+    'unconfirmed': ('补丁执行状态待核对', 'Awaiting patch reconciliation'),
+    'failed': ('补丁执行失败', 'Patch failed'),
+    'interrupted': ('补丁执行中断', 'Patch interrupted'),
+    'unavailable': ('无法读取补丁状态', 'Patch status unavailable'),
+}
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='monitor-warnings')
 _lock = Lock()
 _pending = None
@@ -19,22 +28,26 @@ _next_read = 0.0
 
 
 def _upgrade(identity, host, progress, *, remote, now):
-    if progress is None or progress.get('status') != 'pending':
+    phase = progress.get('status') if progress else None
+    if not isinstance(phase, str) or phase not in _PATCH_TITLES:
         return None
     sampled = progress.get('sampled_at')
     sampled = sampled if type(sampled) in (int, float) and math.isfinite(sampled) else None
     stale = remote and (sampled is None or now - sampled > 60)
-    title = ('上次同步时等待升级', 'Upgrade pending at last sync') if stale else ('等待升级', 'Upgrade pending')
+    zh, en = _PATCH_TITLES[phase]
+    title = (f'上次同步时{zh}', f'{en} at last sync') if stale else (zh, en)
     fields = [
         (('当前数据版本', 'Current data version'), progress.get('applied')),
         (('目标版本', 'Target version'), progress.get('target')),
         (('待处理补丁数', 'Patches remaining'), progress.get('remaining')),
-        (('下一项补丁', 'Next patch'), progress.get('patch')),
+        (('补丁', 'Patch'), progress.get('patch')),
         (('补丁脚本', 'Patch script'), progress.get('script')),
+        (('尝试次数', 'Attempt'), progress.get('attempt')),
+        (('原因', 'Reason'), progress.get('error') or None),
     ]
     return {
         'id': f'upgrade:{identity}',
-        'level': 'warning',
+        'level': 'error' if phase in ('failed', 'interrupted', 'unavailable') else 'warning',
         'title': title,
         'source': (host, host) if remote else ('本机', 'Local'),
         'fields': [{'label': label, 'value': value} for label, value in fields
@@ -77,7 +90,8 @@ def _read():
     try:
         config = Config.load()
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        logging.getLogger(__name__).warning('Could not read synced Monitor warning sources: %s', exc)
+        from src.proj.log import Logger
+        Logger.warning(f'Could not read synced Monitor warning sources: {exc}')
         return _collect(ROOT, runtime_dir().parent)
     return _collect(ROOT, runtime_dir().parent, config.shared_root, config.source_host)
 
@@ -99,8 +113,9 @@ def common_warnings(*, wait=False):
         if not future.done():
             return _last_warnings
         warnings = None
-    except Exception:
-        logging.getLogger(__name__).exception('Could not read Monitor warnings')
+    except Exception as exc:
+        from src.proj.log import Logger
+        Logger.error(f'Could not read Monitor warnings: {exc}')
         warnings = None
 
     with _lock:

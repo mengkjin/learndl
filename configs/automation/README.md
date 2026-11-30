@@ -30,8 +30,21 @@ The `production_model_update` task checks registered production models daily at
 update modes. Requests queue when the lock is occupied. Production training waits
 for current data and reserves fit priority for the entire batch once due models
 are found. It sends batch mail on training-lock contention, acquisition and
-completion. A check with no due models only writes a log. Publish the new timer
-through the Watchdog Installer and verify it in `status` after installation.
+completion. A completed check with no due models records `Skipped` and sends a
+brief result if email is enabled for that run. If data readiness changes after
+admission, the attempt records `Paused` and the calendar request returns to the queue.
+
+Daily update also records `Skipped` when a scheduled run finds a successful
+record for its target trading date and `forfeit_if_done` is enabled. The prior
+success record remains available for dependent tasks. A forced daily run bypasses
+this check. To report an explicit result from a `ScriptTool` entrypoint, return
+`ScriptResult.success()`, `ScriptResult.skipped(reason)` or
+`ScriptResult.deferred(reason)`, and use `raise SystemExit(main().exit_code)` in
+the CLI entry. `Success` and `Skipped` exit with code `0`, `Error` with `1`, and
+deferred work with `75`. The scheduler records the result and its reason separately
+from the process exit code. Both queue implementations record script failures as
+`failed` and supervised termination as `killed`. A terminated attempt stays
+terminal even if its process exited with code `75`.
 
 ## Installation and maintenance
 
@@ -924,10 +937,10 @@ its migration manifest together in the same commit.
 超过 3 分钟显示采样或同步延迟。采样器错误记录在 `scheduling/auxiliary/remote_monitor.json`。
 两端离线超过完成后保留窗口可能错过远程日志。
 
-任务中心通过 Monitor 警告栏显示本机和已同步服务器的等待升级状态。
+任务中心通过 Monitor 警告栏显示本机和已同步服务器的补丁进度，包括等待、执行、待核对和部分完成。补丁失败或中断时可展开查看尝试次数和账本记录的原因，重试完成、数据版本就绪后清除该主机的警告。
 补丁持有独占代码锁期间，由执行器每 15 秒更新同一共享主机目录的 `version-patch.json`。
 补丁和业务任务分别显示采样时间。补丁快照超过 60 秒未更新时，页面标明上次记录的状态。
-失败或中断后保留原因，重试和验证完成后自动刷新。该功能沿用现有 `remote_monitor` 发布配置。
+该功能沿用现有 `remote_monitor` 发布配置。
 
 ## Installation checks and authorized business retiming
 

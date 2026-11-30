@@ -146,6 +146,8 @@ class BackendTaskRecorder:
 
     def __enter__(self) -> BackendTaskRecorder:
         """Enter the recording context; returns self."""
+        self.update_msg.clear()
+        self.exit_msg = self.ExitMessage()
         self.resolve_task_id()
         if not self._task_id:
             return self
@@ -173,7 +175,12 @@ class BackendTaskRecorder:
         from src.automation.scheduling.training_maintenance import TrainingPaused
 
         if exc_type is None:
-            self.update_msg['status'] = 'error' if self.exit_msg.code else 'skipped' if self.exit_msg.skipped else 'complete'
+            if self.exit_msg.paused:
+                self.update_msg['status'] = 'paused'
+            elif self.exit_msg.code:
+                self.update_msg['status'] = 'error'
+            else:
+                self.update_msg['status'] = 'skipped' if self.exit_msg.skipped else 'complete'
         elif isinstance(exc_value, TrainingPaused):
             self.update_msg['status'] = 'paused'
             self.update_msg['exit_message'] = str(exc_value)
@@ -195,6 +202,7 @@ class BackendTaskRecorder:
         code : int = 0
         error : str | None = None
         skipped: bool = False
+        paused: bool = False
 
         @classmethod
         def from_return(cls , ret : Any | None = None) -> BackendTaskRecorder.ExitMessage:
@@ -232,11 +240,11 @@ class BackendTaskRecorder:
                 else:
                     return cls(message = '\n'.join(ret))
             elif isinstance(ret , dict):
-                return cls(**{k:v for k,v in ret.items() if k in cls.__slots__})
+                return cls(**{k:v for k,v in ret.items() if k in cls.__slots__ and k != 'paused'})
             elif isinstance(ret , AutoRunTask):
                 return cls(message = ret.exit_message , files = ret.exit_files ,
-                           code = len(ret.error_messages) , error = '\n'.join(ret.error_messages),
-                           skipped=ret.execution_status == 'Skipped')
+                           code = ret.exit_code, error = ret.error_message,
+                           skipped=ret.execution_status == 'Skipped', paused=ret.execution_status == 'Paused')
             else:
                 return cls(message = str(ret))
 
@@ -244,13 +252,16 @@ class BackendTaskRecorder:
         """Extract exit metadata from the wrapped function's return value into update_msg."""
         if not self._task_id:
             return
+        from src.proj.util.script.autorun import AutoRunTask
+
         exit_msg = self.ExitMessage.from_return(func_return)
         self.exit_msg = exit_msg
-        if exit_msg.message:
-            self.update_msg['exit_message'] = exit_msg.message
+        autorun = isinstance(func_return, AutoRunTask)
+        if exit_msg.message or autorun:
+            self.update_msg['exit_message'] = exit_msg.message or None
         if exit_msg.files:
             self.update_msg['exit_files'] = [str(f) for f in exit_msg.files]
-        if exit_msg.code:
+        if exit_msg.code or autorun:
             self.update_msg['exit_code'] = exit_msg.code
-        if exit_msg.error:
-            self.update_msg['exit_error'] = exit_msg.error
+        if exit_msg.error or autorun:
+            self.update_msg['exit_error'] = exit_msg.error or None

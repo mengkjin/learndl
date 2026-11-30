@@ -24,6 +24,9 @@ from src.api.task_monitor.remote import Publisher, task_key
 from src.api.task_monitor.web_api import TaskCenter
 from tests.task_monitor.test_core import _create_database
 
+if os.environ.get('LEARNDL_TEST_BROWSER'):
+    from playwright.sync_api import expect, sync_playwright
+
 
 class DashboardTest(unittest.TestCase):
     def setUp(self):
@@ -249,9 +252,38 @@ class DashboardTest(unittest.TestCase):
             stop.assert_called_once_with(target)
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
-    def test_browser_warning_bar_continues_across_tabs(self):
-        from playwright.sync_api import expect, sync_playwright
+    def test_browser_displays_patch_failure_reason_until_retry_succeeds(self):
+        from src.api.learndl_monitor.warnings import _collect
 
+        progress = {'status': 'running', 'attempt': 1}
+        with (patch('src.api.task_monitor.patch_progress.snapshot', return_value=progress),
+              patch('src.api.learndl_monitor.warnings.common_warnings',
+                    side_effect=lambda **_: _collect(self.root, self.root)),
+              sync_playwright() as playwright):
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.goto(self.base + '/?lang=en')
+            summary = page.locator('.monitor-warning-summary')
+            refresh = page.locator('#refresh-page')
+            expect(summary).to_contain_text('Applying patch')
+            progress.update(status='failed', error='Fixture verification failed')
+            refresh.click()
+            expect(summary).to_contain_text('Patch failed')
+            summary.click()
+            expect(page.locator('.monitor-warning-details')).to_contain_text('Fixture verification failed')
+            expect(page.locator('.monitor-warning')).to_have_attribute('data-level', 'error')
+            progress.update(status='running', attempt=2, error='')
+            refresh.click()
+            expect(summary).to_contain_text('Applying patch')
+            expect(page.locator('.monitor-warning-details')).not_to_contain_text('Fixture verification failed')
+            progress.update(status='ready')
+            refresh.click()
+            expect(summary).to_be_hidden()
+            expect(page.locator('.monitor-welcome')).to_be_visible()
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_warning_bar_continues_across_tabs(self):
         warnings = [dict(id=name, title=[name, name], level='warning', fields=[]) for name in ('First', 'Second')]
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
@@ -293,7 +325,6 @@ class DashboardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_expands_one_skipped_run_and_switches_between_logs(self):
-        from playwright.sync_api import expect, sync_playwright
         now = time.time()
         wrapper = dict(task_id='managed:scheduler:calendar', script='daily_update_force', status='complete',
                        phase='complete', start_time=now - 10, end_time=now, log=str(self.log), linked_ids=['daily'])
@@ -319,7 +350,6 @@ class DashboardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_terminal_preferences_and_finished_report(self):
-        from playwright.sync_api import expect, sync_playwright
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
             page = browser.new_page(viewport={'width': 1280, 'height': 900}, timezone_id='America/New_York')
@@ -337,14 +367,19 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.output span')).to_have_text('Running output')
             width = page.get_by_role('separator', name='Resize task list width')
             height = page.get_by_role('separator', name='Resize task list height')
-            before = page.locator('#sidebar').bounding_box()['width']
+            def sidebar_width():
+                bounds = page.locator('#sidebar').bounding_box()
+                assert bounds is not None, 'The sidebar must be visible to measure its width'
+                return bounds['width']
+
+            before = sidebar_width()
             width.press('ArrowRight')
-            self.assertAlmostEqual(page.locator('#sidebar').bounding_box()['width'] - before, 16, delta=1)
+            self.assertAlmostEqual(sidebar_width() - before, 16, delta=1)
             height.press('Home')
             height.press('ArrowDown')
             expect(page.locator('#cards')).to_have_css('height', '88px')
             page.locator('#sidebar-toggle').click()
-            self.assertLess(page.locator('#sidebar').bounding_box()['width'], 50)
+            self.assertLess(sidebar_width(), 50)
             expect(width).to_be_hidden()
             expect(height).to_be_hidden()
             page.locator('#sidebar-toggle').click()
@@ -462,7 +497,9 @@ class DashboardTest(unittest.TestCase):
             if screenshot:
                 page.screenshot(path=screenshot)
 
-            older = replace(self.snapshot('older', 'complete', self.report), end_time=self.finished.end_time - 1)
+            finished_at = self.finished.end_time
+            assert finished_at is not None
+            older = replace(self.snapshot('older', 'complete', self.report), end_time=finished_at - 1)
             repository = self.repository
             repository.get_task.side_effect = {'old': self.finished, 'older': older}.get
 
@@ -474,7 +511,7 @@ class DashboardTest(unittest.TestCase):
                     return TaskPage(rows, len(rows), None, False)
                 if cursor:
                     return TaskPage((older,), 2, None, False)
-                return TaskPage((self.finished,), 2, (self.finished.end_time, 'old'), False)
+                return TaskPage((self.finished,), 2, (finished_at, 'old'), False)
 
             repository.list_tasks.side_effect = finished_page
             page.locator('nav a[href="/finished"]').click()

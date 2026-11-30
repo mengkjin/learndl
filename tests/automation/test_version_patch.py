@@ -671,7 +671,7 @@ def verify(ctx):
         self.enterContext(patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()))
         self.enterContext(patch('src.automation.scheduling.runtime.process_cgroup', return_value='/learndl-autofix.service'))
         self.enterContext(patch.object(runner, 'installed_config', return_value=None))
-        launch = self.enterContext(patch.object(runner, '_run', return_value=0))
+        launch = self.enterContext(patch.object(runner, '_run', return_value=runner.CalendarExit(0)))
         controls.register([{'id': 'test-repair', 'script': 'scripts/test.py'}], 'fixture')
         self.enterContext(patch.object(autofix, 'discover', return_value=True))
         repair = self.enterContext(patch.object(autofix, 'execute',

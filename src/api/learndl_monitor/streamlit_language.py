@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import overload
 
 import streamlit as st
+from streamlit.components.v2 import component
 
 from .restart_control import console_port
 
@@ -19,7 +20,7 @@ def text(zh, en):
 @st.cache_resource
 def _restart_component():
     js = Path(__file__).with_name('service_restart.js').read_text(encoding='utf-8')
-    return st.components.v2.component(
+    return component(
         'learndl_service_restart',
         html='<button type="button" class="service-restart"></button>',
         css='.service-restart { background:#202c3a; color:#e2e8f0; border:1px solid #53667c; '

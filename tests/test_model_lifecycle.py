@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from contextlib import nullcontext
 
 import torch
 import numpy as np
@@ -14,6 +15,69 @@ from src.proj import PATH
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
 from src.res.model.util.lifecycle import ModelLifecycle, _read, _write, _digest, _target_digest
+
+
+class ModelUpdateOutcomeTest(unittest.TestCase):
+    def test_production_entrypoint_defers_if_data_is_stale(self):
+        import runpy
+        from src.api.pkgs.data import DataAPI
+        from src.proj import MACHINE
+
+        script = PATH.scpt / '1_autorun' / '6_production_model_update.py'
+        main = runpy.run_path(str(script))['main'].__wrapped__
+        with (patch.object(MACHINE, 'cuda_server', True), patch.object(MACHINE, 'updatable', True),
+              patch.object(DataAPI, 'is_updated', return_value=False),
+              patch('src.automation.scheduling.runtime.RunStore') as store):
+            self.assertEqual(main().outcome, 'deferred')
+            store.assert_not_called()
+
+    def test_batch_propagates_no_work_success_and_partial_errors(self):
+        from src.proj import MACHINE, Proj
+        from src.proj.util.script.fit_lock import FitLock
+        from src.automation.scheduling import training_scheduler
+        from src.res.model.model_module.application import ModelTrainer
+        from src.api.pkgs.model import ModelAPI
+
+        requests = [{'name': name, 'base': name} for name in ('one', 'two')]
+        with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
+              patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
+              patch.object(ModelLifecycle, 'repair') as repair,
+              patch.object(training_scheduler, 'admit', return_value=nullcontext()) as admit,
+              patch.object(FitLock, 'production_guard', return_value=nullcontext(0.))):
+            notify = Mock()
+            result = ModelTrainer.update_models(production_notice=notify)
+            self.assertEqual(result.outcome, 'skipped')
+            self.assertIn('No production models', result.reason)
+            notify.assert_not_called()
+            admit.assert_not_called()
+            repair.assert_not_called()
+
+            scan.return_value = requests
+            repair.return_value = False
+            result = ModelAPI.update_models()
+            self.assertEqual(result.outcome, 'skipped')
+            self.assertIn('one, two', result.reason)
+
+            repair.side_effect = [True, False]
+            result = ModelAPI.update_models()
+            self.assertEqual(result.outcome, 'success')
+            self.assertIn('Updated models: one', result.reason)
+            self.assertIn('Already updated: two', result.reason)
+
+            repair.side_effect = [True, ValueError('failed validation')]
+            with self.assertRaises(ExceptionGroup) as raised:
+                ModelAPI.update_models()
+            summary, = raised.exception.__notes__
+            self.assertIn('Updated models: one', summary)
+            self.assertIn('Failed models: two: ValueError: failed validation', summary)
+
+            def failed_scan(*, force_check, on_error):
+                on_error('invalid', ValueError('invalid registration'))
+                return []
+
+            scan.side_effect = failed_scan
+            with self.assertRaisesRegex(ExceptionGroup, 'scan failed'):
+                ModelAPI.update_models()
 
 
 class ModelLifecycleTest(unittest.TestCase):

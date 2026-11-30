@@ -37,6 +37,7 @@
 .monitor-warning { font-size:15px; line-height:21px; margin:0; border:1px solid #675336; border-radius:8px; background:#292319; color:#f5d9a6; }
 .monitor-warning[data-level="welcome"] { color:#b6c6d5; background:#17212c; border-color:#344355; }
 .monitor-warning[data-level="info"] { border-color:#365d61; background:#172b31; color:#a2e4e2; }
+.monitor-warning[data-level="error"] { border-color:#804341; background:#341f22; color:#ffc7c2; }
 .monitor-warning [hidden], #monitor-warning-root[hidden] { display:none !important; }
 .monitor-warning-row { display:flex; align-items:center; gap:6px; min-width:0; padding:5px 10px; }
 .monitor-warning-indicator { flex:none; display:grid; place-items:center; width:20px; height:20px; line-height:1; border:1px solid currentColor; border-radius:50%; font-size:12px; font-weight:700; }
@@ -50,6 +51,7 @@
 .monitor-warning-controls button { min-width:32px; min-height:36px; }
 .monitor-warning-details { border-top:1px solid #675336; padding:8px 13px; }
 .monitor-warning[data-level="info"] .monitor-warning-details { border-color:#365d61; }
+.monitor-warning[data-level="error"] .monitor-warning-details { border-color:#804341; }
 .monitor-warning-details dl { margin:0; display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:4px 10px; }
 .monitor-warning-details dd { margin:0; overflow-wrap:anywhere; }
 

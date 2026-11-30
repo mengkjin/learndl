@@ -38,7 +38,7 @@ def freeze_task_attachments(owner):
     try:
         sync = getattr(owner, 'kwargs', {}).get('mail_sync')
         wants_notification = getattr(owner, 'email', False) or (sync is not None and enabled(owner, sync))
-        config = Config.load() if wants_notification and not owner.should_forfeit else None
+        config = Config.load() if wants_notification and owner.status not in ('Skipped', 'Paused') else None
         if config is not None and (not config.enabled or config.role != 'publisher'):
             config = None
     except Exception as exc:

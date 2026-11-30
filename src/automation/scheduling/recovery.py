@@ -8,6 +8,7 @@ __all__ = [
     'stop_post',
     'child_progress',
     'script_result',
+    'record_calendar_result',
     'exit_reason',
     'recovery_plan',
     'validate_recovery_request',
@@ -70,12 +71,24 @@ def child_progress(run_id: str, training: dict, store: RunStore | None = None) -
 def script_result(status: str) -> None:
     """Persist normal script outcomes before SMTP, including setup exceptions."""
     run_id = os.environ.get('LEARNDL_MANAGED_RUN')
-    if not run_id or status not in {'Success', 'Error'}:
+    if not run_id or status not in {'Success', 'Error', 'Skipped'}:
         return
     store = RunStore()
     run = store.get(run_id)
     if run.get('owner') == 'idle_worklist' and run.get('pid') == os.getpid():
-        record(store, run_id, script_outcome='success' if status == 'Success' else 'error')
+        record(store, run_id, script_outcome=status.lower())
+
+
+def record_calendar_result(task: str, status: str, reason: str) -> None:
+    """Bind explicit results to the launched calendar script, before sending mail."""
+    run_id = os.environ.get('LEARNDL_MANAGED_RUN')
+    if not run_id:
+        return
+    store = RunStore()
+    run = store.get(run_id)
+    if (run.get('pid') == os.getpid() and run.get('phase') == 'running'
+            and run.get('schedule_config', {}).get('entrypoint') == task and 'term_at' not in run):
+        record(store, run_id, calendar_result={'status': status, 'reason': reason})
 
 
 def exit_reason(store: RunStore, run: dict) -> str:
@@ -84,6 +97,8 @@ def exit_reason(store: RunStore, run: dict) -> str:
         return 'watchdog_timeout'
     if data.get('script_outcome') == 'error' or data.get('training_status') == 'failed':
         return 'script_error'
+    if data.get('script_outcome') == 'skipped' and run.get('returncode') == 0:
+        return 'skipped'
     if data.get('script_outcome') == 'success' or data.get('training_status') == 'success' or run.get('returncode') == 0:
         return 'success'
     if data.get('script_outcome') == 'interrupted' or data.get('training_status') == 'interrupted':

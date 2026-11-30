@@ -15,6 +15,7 @@ from src.proj.core import strPath , lit
 from src.proj.cal import CALENDAR
 from src.proj.bases import BoundLogger
 from src.proj.db import Save
+from .result import ScriptResult
 
 __all__ = ['AutoRunTask']
 
@@ -145,6 +146,7 @@ class AutoRunTask(BoundLogger):
         self.task_id = task_id
 
         self.catchers = AutoRunCatchers(task_id , markdown_catcher = markdown_catcher)
+        self._default_forfeit_if_done = forfeit_if_done
         self.forfeit_if_done = forfeit_if_done
 
         self.verbosity = verbosity
@@ -159,6 +161,7 @@ class AutoRunTask(BoundLogger):
         self._artifact_delivery = None
         self.status = 'Starting'
         self.func_return : Any | None = None
+        self.result: ScriptResult | None = None
         
 
     def __bool__(self):
@@ -174,6 +177,11 @@ class AutoRunTask(BoundLogger):
     def __enter__(self):
         from src.automation.artifact_exchange.research import CURRENT_TASK
         self.init_time = datetime.now()
+        self.func_return = None
+        self.result = None
+        self.error_messages.clear()
+        self.exit_files.clear()
+        self.exit_message = ''
         self._artifacts = []
         self._artifact_results = []
         self._artifact_delivery = None
@@ -226,7 +234,7 @@ class AutoRunTask(BoundLogger):
         except Exception as e:
             artifact_saves_complete = False
             self.logger.error(f'AutoRunTask async wait failed: {e}')
-            if os.environ.get('LEARNDL_AUTOFIX_ID'):
+            if self.result is not None or os.environ.get('LEARNDL_AUTOFIX_ID'):
                 self.status = 'Error'
                 self.error_messages.append(f'Async save failed: {e}')
         self.end_time = datetime.now()
@@ -241,12 +249,14 @@ class AutoRunTask(BoundLogger):
             self.status = 'Error'
             self.logger.conclude(
                 f'AutoRunTask aborted: {exc_type.__name__}: {exc_value}' , level = 'error')
+        elif self.status == 'Running':
+            self.status = 'Success'
 
         from src.automation.artifact_exchange.mail_archive import freeze_task_attachments
         with freeze_task_attachments(self):
             AutoRunTask._finish_delivery(self, exc_type, exc_value, exc_traceback, artifact_saves_complete)
 
-        if self.execution_status != 'Skipped':
+        if self.execution_status in ('Success', 'Error'):
             try:
                 remark = f'source: {self.source} | exit_code: {len(self.error_messages)}'
                 if self.execution_success:
@@ -261,7 +271,7 @@ class AutoRunTask(BoundLogger):
                          status=self.execution_status, email=self.email)
 
     def _finish_delivery(self, exc_type, exc_value, exc_traceback, artifact_saves_complete):
-        if not self.should_forfeit:
+        if self.status not in ('Skipped', 'Paused'):
             from src.automation.artifact_exchange.research import finalize_task_artifacts
             try:
                 finalize_task_artifacts(self, artifact_saves_complete)
@@ -277,6 +287,9 @@ class AutoRunTask(BoundLogger):
             self.exit_message = ''
             self.logger.error(f'AutoRunTask draw_conclusions failed: {e}')
 
+        if self.result and self.result.reason:
+            self.exit_message = '\n'.join(filter(None, (self.result.reason, self.exit_message)))
+
         try:
             self.catchers.exit(exc_type, exc_value, exc_traceback)
         except Exception as e:
@@ -284,7 +297,17 @@ class AutoRunTask(BoundLogger):
 
         self.exit_files = [p for p in Proj.exit_files.pop_all()]
 
-        if not self.should_forfeit:
+        if os.getenv('LEARNDL_MANAGED_RUN'):
+            from src.automation.scheduling.recovery import record_calendar_result
+            reason = self.error_message if self.execution_status == 'Error' else (self.result.reason if self.result else '')
+            try:
+                record_calendar_result(self.task_name, self.execution_status, reason)
+            except Exception as e:
+                self.logger.error(f'AutoRunTask managed result write failed: {e}')
+
+        if self.execution_status == 'Paused':
+            Proj.email_attachments.pop_all()
+        else:
             from src.automation.artifact_exchange.research import delivered_report_paths
             excluded = delivered_report_paths(self._artifact_results)
             if excluded:
@@ -294,7 +317,8 @@ class AutoRunTask(BoundLogger):
                     Proj.email_attachments.append(p.path, filename=p.filename)
             try:
                 from src.automation.artifact_exchange.research import run_deferred_mail
-                run_deferred_mail(self)
+                if self.execution_status != 'Skipped':
+                    run_deferred_mail(self)
                 self.send_email()
             except Exception as e:
                 # Email sending failures should not break the rest of cleanup.
@@ -302,26 +326,31 @@ class AutoRunTask(BoundLogger):
                 if getattr(self, '_autofix_primary', False):
                     from src.automation.scheduling.autofix_sandbox import script_event
                     script_event('mail', enabled=self.email, delivered=False, error=type(e).__name__)
+            finally:
+                if self.execution_status == 'Skipped':
+                    Proj.email_attachments.pop_all()
 
     def __call__(self , func : Callable):
         assert callable(func) , 'func must be a callable'
         @wraps(func)
         def wrapper(*args , **kwargs):
             self.kwargs.update(kwargs)
-            if 'forfeit_if_done' in kwargs:
-                raw = kwargs['forfeit_if_done']
-                if isinstance(raw, str):
-                    self.forfeit_if_done = raw.strip().lower() not in ('false', '0', 'no', 'off', '')
-                else:
-                    self.forfeit_if_done = bool(raw)
+            raw = kwargs.get('forfeit_if_done', self._default_forfeit_if_done)
+            if isinstance(raw, str):
+                self.forfeit_if_done = raw.strip().lower() not in ('false', '0', 'no', 'off', '')
+            else:
+                self.forfeit_if_done = bool(raw)
             with self:
                 if self.should_forfeit:
-                    self.status = 'Skipped'
-                    self.logger.conclude(f'Skipped {self.task_full_name}: already completed', level='info')
+                    self._set_result(ScriptResult.skipped(f'{self.task_full_name}: already completed'))
                 else:
                     try:
-                        self.func_return = func(*args , **self.kwargs)
-                        self.status = 'Success'
+                        returned = func(*args , **self.kwargs)
+                        if isinstance(returned, ScriptResult):
+                            self._set_result(returned)
+                        else:
+                            self.func_return = returned
+                            self.status = 'Success'
                     except Exception as e:
                         self.status = 'Error'
                         error_msg = self.logger.print_exc(e)
@@ -331,6 +360,12 @@ class AutoRunTask(BoundLogger):
                 raise RuntimeError('Autofix script did not complete successfully; see script report')
             return self
         return wrapper
+
+    def _set_result(self, result: ScriptResult) -> None:
+        self.result = result
+        self.status = {'success': 'Success', 'skipped': 'Skipped', 'deferred': 'Paused'}[result.outcome]
+        if result.reason:
+            self.logger.info(result.reason, vb_level=0)
 
     def get(self , key : str) -> Any:
         """get the value of the key from the object or kwargs"""
@@ -407,14 +442,14 @@ class AutoRunTask(BoundLogger):
 
     @property
     def execution_success(self) -> bool:
-        """
-        return the execution status of the task script
-        will be 'Success' only if no error messages , otherwise 'Error'
-        more strict than status
-        """
+        """Whether execution ended normally, including a verified skip."""
         if os.environ.get('LEARNDL_AUTOFIX_ID'):
             return self.status == 'Success' and not self.error_messages
-        return not self.error_messages
+        return self.execution_status in ('Success', 'Skipped')
+
+    @property
+    def exit_code(self) -> int:
+        return {'Success': 0, 'Skipped': 0, 'Paused': 75}.get(self.execution_status, 1)
    
     @property
     def error_message(self) -> str:
@@ -453,24 +488,30 @@ class AutoRunTask(BoundLogger):
                 f'Task name : {self.task_full_name}' ,
                 f'Start time : {self.init_time.strftime("%Y-%m-%d %H:%M:%S")}' ,
                 f'End time : {self.end_time.strftime("%Y-%m-%d %H:%M:%S")}' ,
-                f'AutoRun Status : {self.status}' ,
-                f'Excution Status : {self.execution_status}' ,
-                f'CMD line : {" ".join(sys.argv)}' ,
-                f'Error Messages : ' + '-' * 20 ,
-                self.error_message ,
-                f'Final Messages : ' + '-' * 20 ,
-                self.exit_message ,
             ]
-            from src.automation.artifact_exchange.research import notice
-            bodies.append(notice(getattr(self, '_artifact_results', [])))
+            skipped = self.execution_status == 'Skipped'
+            if skipped:
+                bodies.append(self.exit_message)
+            else:
+                from src.automation.artifact_exchange.research import notice
+                bodies.extend([
+                    f'AutoRun Status : {self.status}',
+                    f'Excution Status : {self.execution_status}',
+                    f'CMD line : {" ".join(sys.argv)}',
+                    f'Error Messages : ' + '-' * 20,
+                    self.error_message,
+                    f'Final Messages : ' + '-' * 20,
+                    self.exit_message,
+                    notice(getattr(self, '_artifact_results', [])),
+                ])
             from src.proj.util.web.emailer import Email
             # Optional task-owned delivery (e.g. size-bounded RL result parts).
             # It runs after HtmlCatcher closes and must return True only when all
             # parts reached SMTP. Other tasks retain the existing outbox behavior.
             body = '\n'.join(bodies)
             options: dict[str, Any] = {
-                'recipient': self.kwargs.get('email_recipient'), 'attachments': self.exit_files,
-                'project_attachments': True,
+                'recipient': self.kwargs.get('email_recipient'), 'attachments': [] if skipped else self.exit_files,
+                'project_attachments': not skipped,
             }
             if not self.email:
                 Email.archive_only(title, body, **options)
@@ -487,7 +528,10 @@ class AutoRunTask(BoundLogger):
                 script_event('mail', enabled=True, delivered=bool(sent))
             if sent:
                 from src.automation.scheduling.runtime import record_script_email
-                record_script_email(success=self.execution_status == 'Success')
+                if skipped:
+                    record_script_email(outcome='skipped')
+                else:
+                    record_script_email(success=self.execution_status == 'Success')
 
     @classmethod
     def get_value(cls , key : str) -> Any:

@@ -1,7 +1,10 @@
 """Streamlit-specific warning panel that paints after the initial page run."""
+from __future__ import annotations
+
 from pathlib import Path
 
 import streamlit as st
+from streamlit.components.v2 import component
 
 from .warnings import common_warnings
 
@@ -28,7 +31,7 @@ export default function({data, parentElement}) {
 
 @st.cache_resource
 def _component():
-    return st.components.v2.component(
+    return component(
         'learndl_warning_bar',
         html='<div class="streamlit-warning-view" hidden></div>',
         css=(_ASSETS / 'streamlit_warnings.css').read_text(encoding='utf-8'),

@@ -11,6 +11,7 @@
 }
 .monitor-warning[data-level="welcome"] { --warning-accent:var(--st-text-color,#adb9c6); border-inline-start-width:1px; }
 .monitor-warning[data-level="info"] { --warning-accent:#67c2ba; }
+.monitor-warning[data-level="error"] { --warning-accent:#ed8079; }
 .monitor-warning-row { display:flex; gap:6px; align-items:center; min-width:0; padding:5px 10px; }
 .monitor-warning-indicator { flex:none; display:grid; place-items:center; width:20px; height:20px; line-height:1; border:1px solid var(--warning-accent); color:var(--warning-accent); border-radius:50%; font-size:12px; font-weight:700; }
 .monitor-warning button { color:inherit; background:none; border:1px solid transparent; border-radius:6px; padding:1px 4px; font:inherit; cursor:pointer; }
