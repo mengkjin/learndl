@@ -60,7 +60,7 @@ class StorageServiceTest(unittest.TestCase):
                 return server
 
             with patch('src.api.calls.computer.ProjectStorageReport.run', report_run), \
-                    patch('src.automation.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', enabled=False, role='receiver')), \
+                    patch('src.automation.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
                     patch('src.automation.artifact_exchange.storage_insights.publish_daily_safe') as publisher, \
                     patch('src.proj.PATH', SimpleNamespace(production=root)), \
                     patch('src.proj.util.web.emailer.Email.send', return_value=True) as email, \
@@ -90,6 +90,7 @@ class StorageServiceTest(unittest.TestCase):
 
                     self.assertFalse(status()['busy'])
                     self.assertEqual(calls, [])
+                    self.assertEqual(status()['local_host'], 'laptop')
                     self.assertEqual(status()['sources'][0]['source_host'], 'server')
                     with urlopen(address + '/remote/server', timeout=5) as response:
                         self.assertIn('sandbox allow-scripts', response.headers['Content-Security-Policy'])
@@ -118,8 +119,9 @@ class StorageServiceTest(unittest.TestCase):
                     with urlopen(address + '?lang=en', timeout=5) as response:
                         page = response.read()
                         self.assertIn(b'emailAfter', page)
-                        self.assertIn(b'role="tablist"', page)
-                    with urlopen(address + '/snapshot/', timeout=5) as response:
+                        self.assertIn(b'<select id="source"', page)
+                        self.assertNotIn(b'role="tablist"', page)
+                    with urlopen(address + '/snapshot/?view=2&lang=zh', timeout=5) as response:
                         snapshot_page = response.read()
                         self.assertIn(b'/snapshot/', snapshot_page)
                         self.assertIn(b'color-scheme: dark', snapshot_page)

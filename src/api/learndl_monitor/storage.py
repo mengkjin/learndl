@@ -28,7 +28,8 @@ def main():
     from src.proj.util.filesys.storage_browser import StorageReportServer
     from src.automation.artifact_exchange.storage_insights import ReportCatalog, publish_daily_safe
     from src.automation.artifact_exchange.core import Config
-    catalog = ReportCatalog(Config.load().shared_root)
+    config = Config.load()
+    catalog = ReportCatalog(config.shared_root)
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     port = SERVICES['storage']['port']
     origin = f'http://127.0.0.1:{port}'
@@ -153,7 +154,7 @@ def main():
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(json.dumps(dict(status, sources=catalog.refresh())).encode())
+                self.wfile.write(json.dumps(dict(status, local_host=config.source_host, sources=catalog.refresh())).encode())
                 return
             remote_prefix = '/' + token + '/remote/'
             if self.path.startswith(remote_prefix):
@@ -171,9 +172,11 @@ def main():
             prefix = '/' + token + '/snapshot/'
             if self.path.startswith(prefix) and active:
                 from urllib.request import urlopen
+                # The embedded document uses its query for presentation. Index queries still reach the browser service.
+                suffix = '' if urlsplit(self.path).path == prefix else self.path[len(prefix):]
                 with view_lock:
                     snapshot = active[0]
-                    with urlopen(snapshot.url + self.path[len(prefix):], timeout=10) as response:
+                    with urlopen(snapshot.url + suffix, timeout=10) as response:
                         content = response.read()
                         content_type = response.headers.get('Content-Type', 'application/json')
                         if response.headers.get_content_type() == 'text/html':

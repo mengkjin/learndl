@@ -186,11 +186,19 @@
     translated.forEach(update => update());
     localizeRows();
   }
+  const view = new URLSearchParams(window.location.search);
+  function applyLanguage(language) {
+    setLanguage(language);
+    if (view.has('view')) {
+      window.parent.postMessage(
+        {type: 'learndl-storage-ready', view: view.get('view'), language}, window.location.origin);
+    }
+  }
   window.addEventListener('message', event => {
     if (event.source !== window.parent || event.origin !== window.location.origin) return;
     if (event.data?.type === 'learndl-storage-language' && ['zh', 'en'].includes(event.data.language)) {
-      setLanguage(event.data.language);
+      applyLanguage(event.data.language);
     }
   });
-  setLanguage(lang);
+  applyLanguage(view.get('lang') === 'zh' ? 'zh' : 'en');
 })();

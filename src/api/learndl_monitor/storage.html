@@ -21,15 +21,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { max-width: 1440px; min-height: 100dvh; margin: 0 auto; padding: 36px 24px 24px; display: flex; flex-direction: column; }
-.page-header, .actions, nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.page-header, .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .page-header { justify-content: space-between; gap: 12px; }
 h1 { font-size: 28px; line-height: 1.25; margin: 0; }
-nav { margin: 18px 0 14px; border-bottom: 1px solid var(--border); }
 button, select { font: inherit; background: var(--control); color: inherit; border: 1px solid #3b4b60; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
 button:enabled:hover, button:focus-visible, select:focus-visible { border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
-nav button { color: var(--muted); background: transparent; padding: 7px 13px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
-nav button:hover, nav button[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 label, .muted { font-size: 13px; color: var(--muted); }
 .inline { display: inline-flex; align-items: center; gap: 5px; }
 input { accent-color: var(--accent); }
@@ -39,6 +36,7 @@ input { accent-color: var(--accent); }
 #error { color: #f4bd9b; margin: 0 0 12px; white-space: pre-wrap; }
 #error:empty { display: none; }
 #source { max-width: min(27rem, 100%); }
+#report-controls { margin-top: 14px; }
 #sourceInfo { overflow-wrap: anywhere; }
 main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 iframe { border: 0; width: 100%; flex: 1; min-height: 24rem; display: block; }
@@ -60,26 +58,24 @@ iframe { border: 0; width: 100%; flex: 1; min-height: 24rem; display: block; }
 </div>
 </header>
 <div id="monitor-warning-root" data-url="__SERVICE_BASE__/warnings" hidden></div>
-<nav id="tabs" role="tablist" aria-label="报告来源">
-  <button type="button" id="local-tab" role="tab" aria-selected="true" aria-controls="report-panel">本机</button>
-  <button type="button" id="remote-tab" role="tab" aria-selected="false" aria-controls="report-panel" tabindex="-1">服务器</button>
-</nav>
-<main id="report-panel" role="tabpanel" aria-labelledby="local-tab">
-  <div id="local-tools" class="strip actions" hidden>
-    <button id="scan"></button>
-    <button id="email"></button>
-  </div>
-  <details id="remote-tools" class="strip" hidden><summary id="sourceFilters"></summary>
-    <div class="actions">
-    <label id="sourceLabel" for="source"></label>
-    <select id="source"></select>
+<main>
+  <div id="report-controls" class="strip actions">
+    <label id="sourceLabel" for="source">计算机</label>
+    <select id="source" disabled></select>
+    <div id="local-tools" class="actions" hidden>
+      <button id="scan"></button>
+      <button id="email"></button>
+    </div>
     <span id="sourceInfo" class="muted"></span>
     <button id="newReport" hidden></button>
-    </div>
-  </details>
+  </div>
   <details id="activity" hidden><summary id="summary"></summary><pre id="progress" role="log" aria-live="polite"></pre></details>
   <p id="error" role="alert"></p>
   <p id="empty" class="muted" hidden></p>
+  <div id="report-state" class="strip actions">
+    <span id="report-status" class="muted" role="status">正在读取报告来源…</span>
+    <button id="retry-report" type="button" hidden></button>
+  </div>
   <iframe id="report" title="存储报告" hidden></iframe>
 </main>
 <script src="/monitor-service-restart.js"></script>
@@ -87,21 +83,24 @@ iframe { border: 0; width: 100%; flex: 1; min-height: 24rem; display: block; }
 <script>
 const base = '__SERVICE_BASE__';
 const el = id => document.getElementById(id);
-const savedSource = localStorage.getItem('learndl-storage-source') || '';
+const sourceKey = 'learndl-storage-source';
 let lang = monitorNavigation.language();
-let tab = savedSource.startsWith('remote:') ? 'remote' : savedSource === 'local' ? 'local' : '';
-let host = savedSource.startsWith('remote:') ? savedSource.slice(7) : '';
+const savedSource = localStorage.getItem(sourceKey) || '';
+let selection = savedSource === 'local' || /^remote:.+/.test(savedSource) ? savedSource : '';
 let latest, loaded, refreshing = false, pending = false, requestError = '';
-let hostOptions = '';
+let sourceOptions = '', view = 0, reportTimer;
 const words = {
-  sourceFilters: ['服务器报告来源', 'Server report source'],
-  title: ['存储洞察', 'Storage Insights'], tabs: ['报告来源', 'Report source'],
-  local: ['本机', 'Local'], remote: ['服务器', 'Server'],
+  title: ['存储洞察', 'Storage Insights'], sourceLabel: ['计算机', 'Computer'],
+  local: ['本机', 'Local'], unavailable: ['等待同步', 'Waiting for sync'],
   report: ['存储报告', 'Storage report'],
+  loadingSources: ['正在读取报告来源…', 'Loading report sources…'],
+  loadingReport: ['正在加载报告…', 'Loading report…'],
+  reportFailed: ['暂时无法显示这份报告。', 'This report could not be displayed.'],
+  retry: ['重试', 'Retry'],
   scan: ['重新扫描', 'Rescan'], email: ['发送当前报告', 'Email current report'],
   emailLabel: ['扫描后发送邮件', 'Email after scan'], progress: ['执行记录', 'Activity'],
   busy: ['正在处理', 'Working'], localEmpty: ['暂无本机报告。请重新扫描。', 'No local report yet. Start a scan.'],
-  remoteEmpty: ['等待 Syncthing 同步服务器报告。', 'Waiting for Syncthing to sync server reports.'],
+  remoteEmpty: ['等待 Syncthing 同步这台计算机的报告。', 'Waiting for Syncthing to sync this computer’s report.'],
   newReport: ['查看新版', 'View newer report'], finished: ['扫描完成', 'Scan completed'],
   partial: ['部分统计', 'Partial scan'], outdated: ['正在查看上一版', 'Viewing previous report'],
   confirm: ['将发送当前报告邮件，是否继续？', 'Send the current report by email?'],
@@ -114,27 +113,55 @@ const words = {
 };
 const t = key => words[key][lang === 'en' ? 1 : 0];
 function renderLabels() {
-  for (const id of ['title', 'scan', 'email', 'emailLabel', 'newReport', 'sourceFilters']) el(id).textContent = t(id);
-  for (const id of ['local', 'remote']) el(id + '-tab').textContent = t(id);
-  el('sourceLabel').textContent = t('remote');
-  el('tabs').setAttribute('aria-label', t('tabs'));
+  for (const id of ['title', 'scan', 'email', 'emailLabel', 'newReport', 'sourceLabel']) el(id).textContent = t(id);
+  el('retry-report').textContent = t('retry');
   el('report').title = t('report');
   document.title = t('title');
   monitorNavigation.apply(lang);
+  renderReportState();
 }
 function reportLanguage() {
-  // Synced HTML runs in an opaque-origin sandbox and receives only the language choice.
   if (loaded) el('report').contentWindow?.postMessage(
     {type: 'learndl-storage-language', language: lang}, loaded.remote ? '*' : window.location.origin);
 }
+function renderReportState() {
+  el('report-state').hidden = Boolean(latest && (!loaded || loaded.ready));
+  el('retry-report').hidden = !loaded?.failed;
+  el('report-status').textContent = t(!latest ? 'loadingSources' : loaded?.failed ? 'reportFailed' : 'loadingReport');
+}
 function showReport(key, remote, url, info) {
-  loaded = {key, remote, info};
+  clearTimeout(reportTimer);
+  loaded = {key, remote, url, info, view: String(++view), ready: false};
   const report = el('report');
+  report.hidden = true;
   if (remote) report.setAttribute('sandbox', 'allow-scripts');
   else report.removeAttribute('sandbox');
-  report.src = url;
-  report.hidden = false;
+  // Give retries and new local snapshots a fresh document, including when their report path is the same.
+  const address = new URL(url, window.location.href);
+  address.searchParams.set('view', loaded.view);
+  address.searchParams.set('lang', lang);
+  report.src = address.href;
+  reportTimer = setTimeout(() => {
+    loaded.failed = true;
+    renderReportState();
+  }, 15000);
+  renderReportState();
 }
+window.addEventListener('message', event => {
+  const report = el('report');
+  if (!loaded || loaded.ready || event.source !== report.contentWindow ||
+      event.origin !== (loaded.remote ? 'null' : window.location.origin) ||
+      event.data?.type !== 'learndl-storage-ready' || event.data.view !== loaded.view) return;
+  if (event.data.language !== lang) {
+    reportLanguage();
+    return;
+  }
+  clearTimeout(reportTimer);
+  loaded.ready = true;
+  loaded.failed = false;
+  report.hidden = false;
+  renderReportState();
+});
 function loadRemote(info) {
   const url = base + '/remote/' + encodeURIComponent(info.id) + '?revision=' + encodeURIComponent(info.revision);
   showReport(info.revision, true, url, info);
@@ -142,35 +169,41 @@ function loadRemote(info) {
 function render() {
   if (!latest) return;
   const sources = latest.sources || [];
-  if (!tab) tab = latest.snapshot || !sources.length ? 'local' : 'remote';
-  const remote = tab === 'remote';
-  let info = sources.find(source => source.id === host);
-  if (!info && sources.length) {
-    info = sources.reduce((a, b) => Date.parse(a.finished) >= Date.parse(b.finished) ? a : b);
-    host = info.id;
+  const own = sources.find(source => source.source_host === latest.local_host);
+  const others = sources.filter(source => source !== own)
+    .sort((a, b) => a.source_host.localeCompare(b.source_host));
+  if (!selection) {
+    const newest = others.length && others.reduce((a, b) => Date.parse(a.finished) >= Date.parse(b.finished) ? a : b);
+    selection = latest.snapshot || own || !newest ? 'local' : 'remote:' + newest.id;
   }
-  const signature = JSON.stringify(sources.map(source => [source.id, source.source_host]));
-  if (signature !== hostOptions) {
-    el('source').replaceChildren(...sources.map(source => {
+  if (own && selection === 'remote:' + own.id) {
+    selection = 'local';
+    localStorage.setItem(sourceKey, selection);
+  }
+  const local = selection === 'local';
+  const useSnapshot = local && !!latest.snapshot;
+  const info = local ? (useSnapshot ? null : own) : others.find(source => 'remote:' + source.id === selection);
+  const choices = [['local', latest.local_host ? latest.local_host + ' (' + t('local') + ')' : t('local')],
+    ...others.map(source => ['remote:' + source.id, source.source_host])];
+  if (!local && !info) choices.push([selection, selection.slice(7) + ' · ' + t('unavailable')]);
+  const signature = JSON.stringify(choices);
+  const source = el('source');
+  if (signature !== sourceOptions) {
+    source.replaceChildren(...choices.map(([id, name]) => {
       const option = document.createElement('option');
-      option.value = source.id;
-      option.textContent = source.source_host;
+      option.value = id;
+      option.textContent = name;
       return option;
     }));
-    hostOptions = signature;
+    sourceOptions = signature;
   }
-  el('source').value = info?.id || '';
-  for (const id of ['local', 'remote']) {
-    el(id + '-tab').setAttribute('aria-selected', String(tab === id));
-    el(id + '-tab').tabIndex = tab === id ? 0 : -1;
-  }
-  el('report-panel').setAttribute('aria-labelledby', tab + '-tab');
-  el('local-tools').hidden = remote;
-  el('remote-tools').hidden = !remote || !info;
+  source.disabled = false;
+  source.value = selection;
+  el('local-tools').hidden = !local;
   el('scan').disabled = latest.busy || pending;
   el('email').disabled = latest.busy || pending || !latest.snapshot;
   el('emailAfter').disabled = latest.busy || pending;
-  el('activity').hidden = remote || !(latest.busy || pending || latest.progress.length);
+  el('activity').hidden = !local || !(latest.busy || pending || latest.progress.length);
   el('summary').textContent = t(latest.busy || pending ? 'busy' : 'progress');
   const progress = el('progress');
   const atBottom = progress.scrollHeight - progress.scrollTop - progress.clientHeight < 30;
@@ -179,19 +212,21 @@ function render() {
     progress.textContent = lines;
     if (atBottom) progress.scrollTop = progress.scrollHeight;
   }
-  el('error').textContent = requestError || (remote ? '' : localError(latest.error));
-  const available = remote ? !!info : !!latest.snapshot;
+  el('error').textContent = requestError || (local ? localError(latest.error) : '');
+  const available = useSnapshot || !!info;
   el('empty').hidden = available;
-  el('empty').textContent = t(remote ? 'remoteEmpty' : 'localEmpty');
+  el('empty').textContent = t(local ? 'localEmpty' : 'remoteEmpty');
   if (!available) {
-    if (loaded) el('report').removeAttribute('src');
+    clearTimeout(reportTimer);
     el('report').hidden = true;
+    if (loaded) el('report').removeAttribute('src');
     loaded = undefined;
-  } else if (remote && loaded?.info?.id !== info.id) {
+  } else if (info && loaded?.info?.id !== info.id) {
     loadRemote(info);
-  } else if (!remote && (loaded?.remote !== false || loaded.key !== latest.revision)) {
+  } else if (useSnapshot && (loaded?.remote !== false || loaded.key !== latest.revision)) {
     showReport(latest.revision, false, base + '/snapshot/');
   }
+  renderReportState();
   renderRemoteStatus(info);
 }
 function localError(message) {
@@ -214,10 +249,11 @@ function localProgress(line) {
 }
 function renderRemoteStatus(info) {
   const shown = loaded?.info;
-  const stale = tab === 'remote' && info && shown?.revision !== info.revision;
+  const stale = info && shown?.revision !== info.revision;
   el('newReport').hidden = !stale;
-  showReportWarnings(tab === 'remote' ? shown : null, stale ? info : null);
-  if (tab !== 'remote' || !shown) return;
+  showReportWarnings(shown, stale ? info : null);
+  el('sourceInfo').hidden = !shown;
+  if (!shown) return;
   const date = new Date(shown.finished);
   const finished = Number.isNaN(+date) ? shown.finished :
     date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', {dateStyle: 'medium', timeStyle: 'short'});
@@ -250,7 +286,7 @@ function showReportWarnings(shown, newer) {
       ],
     });
   }
-  window.monitorWarnings?.setSpecific(entries, tab);
+  window.monitorWarnings?.setSpecific(entries, 'storage-report');
 }
 window.addEventListener?.('monitor-warnings-ready', render);
 
@@ -268,12 +304,6 @@ async function refresh() {
   } finally {
     refreshing = false;
   }
-}
-function selectTab(next) {
-  tab = next;
-  localStorage.setItem('learndl-storage-source', tab === 'local' ? 'local' : 'remote:' + host);
-  requestError = '';
-  render();
 }
 async function submit(action) {
   if (action === 'email' && !confirm(t('confirm'))) return;
@@ -295,26 +325,19 @@ async function submit(action) {
     render();
   }
 }
-for (const id of ['local', 'remote']) {
-  const button = el(id + '-tab');
-  button.onclick = () => selectTab(id);
-  button.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home' ? 'local' : event.key === 'End' ? 'remote' : id === 'local' ? 'remote' : 'local';
-    selectTab(next);
-    el(next + '-tab').focus();
-  };
-}
 el('source').onchange = () => {
-  host = el('source').value;
-  selectTab('remote');
+  selection = el('source').value;
+  localStorage.setItem(sourceKey, selection);
+  requestError = '';
+  render();
 };
 el('newReport').onclick = () => {
-  const info = latest?.sources?.find(source => source.id === host);
+  const info = latest?.sources?.find(source => source.id === loaded?.info?.id);
   if (info) { loadRemote(info); renderRemoteStatus(info); }
 };
-el('report').onload = reportLanguage;
+el('retry-report').onclick = () => {
+  if (loaded?.failed) showReport(loaded.key, loaded.remote, loaded.url, loaded.info);
+};
 el('refresh-page').onclick = refresh;
 el('emailAfter').checked = localStorage.getItem('learndl-storage-email-after') !== 'false';
 el('emailAfter').onchange = event => localStorage.setItem('learndl-storage-email-after', String(event.target.checked));
@@ -326,7 +349,7 @@ el('language').onchange = event => {
   localStorage.setItem('learndl-language', lang);
   renderLabels();
   render();
-  reportLanguage();
+  if (loaded?.ready) reportLanguage();
 };
 renderLabels();
 refresh();
