@@ -66,16 +66,20 @@ class GuestAccessTest(unittest.TestCase):
         self.assertNotIn(b'http://127.0.0.1:8384/', guest_page)
         self.assertIn(b'id="syncthing-link" href="http://127.0.0.1:8384/" target="_blank"', admin_page)
 
-    def test_guest_can_preview_models_and_manage_mail_without_deleting_data(self):
+    def test_guest_can_preview_models_and_mail_but_cannot_manage_them(self):
         with patch.object(library_server, 'Library') as library:
             model = self.handler(library_server, 8507, lambda: library_server.main('model_preview', state=self.state))
             mail = self.handler(library_server, 8506, lambda: library_server.main('mail_archive', state=self.state))
         catalog = library.return_value
         catalog.model_listing.return_value = [{'name': 'test model'}]
+        catalog.listing.return_value = [{'label': 'test mail'}]
         catalog.mail_headers.return_value = {'From': 'fixture@example.com'}
+        catalog.open_mail_attachment.return_value = 'test.pdf'
         catalog.manage.return_value = []
         self.assertIn(b'test model', model('/api/models')[1])
+        self.assertIn(b'test mail', mail('/api/list')[1])
         self.assertIn(b'fixture@example.com', mail('/api/mail-headers?id=test')[1])
+        self.assertEqual(mail('/api/action', {'action': 'open_attachment', 'id': 'test', 'index': 0})[0], 200)
         self.assertEqual(model('/preview')[0], 200)
         self.assertEqual(model('/manage')[0], 403)
         self.assertEqual(model('/api/model-management')[0], 403)
@@ -87,14 +91,16 @@ class GuestAccessTest(unittest.TestCase):
             manage.assert_not_called()
             self.assertEqual(model('/api/action', operation, guest=False)[0], 200)
             manage.assert_called_once()
-        for action in ('delete', 'purge'):
+        self.assertEqual(mail('/')[0], 200)
+        self.assertEqual(mail('/manage')[0], 403)
+        self.assertEqual(mail('/manage', guest=False)[0], 200)
+        actions = ('archive', 'unarchive', 'delete', 'restore', 'purge')
+        for action in actions:
             self.assertEqual(mail('/api/action', {'action': action, 'ids': ['test']})[0], 403)
         catalog.manage.assert_not_called()
-        for action in ('archive', 'unarchive', 'restore'):
-            self.assertEqual(mail('/api/action', {'action': action, 'ids': ['test']})[0], 200)
-        self.assertEqual(mail('/api/action', {'action': 'delete', 'ids': ['test']}, guest=False)[0], 200)
-        self.assertEqual(catalog.manage.call_args_list,
-                         [call(action, ['test']) for action in ('archive', 'unarchive', 'restore', 'delete')])
+        for action in actions:
+            self.assertEqual(mail('/api/action', {'action': action, 'ids': ['test']}, guest=False)[0], 200)
+        self.assertEqual(catalog.manage.call_args_list, [call(action, ['test']) for action in actions])
 
     def test_guest_can_only_start_a_listed_experiment(self):
         manager = MagicMock()

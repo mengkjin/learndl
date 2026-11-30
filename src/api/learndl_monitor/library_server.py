@@ -66,7 +66,8 @@ def main(kind, *, state=STATE):
             url = urlsplit(self.path)
             if not self.local():
                 return self.reply({'error': 'Forbidden'}, 403)
-            if kind == 'model_preview' and url.path in ('/manage', '/api/model-management') and is_guest(self.headers):
+            if is_guest(self.headers) and (url.path == '/manage' or
+                                           kind == 'model_preview' and url.path == '/api/model-management'):
                 return self.reply({'error': ADMIN_REQUIRED}, 403)
             if url.path in PAGE_ASSETS:
                 return serve_page_asset(self, url.path)
@@ -77,7 +78,7 @@ def main(kind, *, state=STATE):
                 self.send_header('Location', '/preview' + ('?' + url.query if url.query else ''))
                 self.end_headers()
                 return
-            if url.path == '/' or kind == 'model_preview' and url.path in ('/preview', '/manage'):
+            if url.path in ('/', '/manage') or kind == 'model_preview' and url.path == '/preview':
                 page = Path(__file__).with_name('artifact_library.html').read_text()
                 return self.reply(role_page(page, self.headers).replace('__TOKEN__', token).replace('__TITLE__', title)
                                   .replace('__KIND__', kind).replace('__OTHER__', str(other))
