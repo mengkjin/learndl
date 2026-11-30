@@ -1,0 +1,26 @@
+.streamlit-warning-view[hidden], .monitor-warning [hidden] { display:none !important; }
+.streamlit-warning-view { padding-block:16px; }
+.monitor-warning {
+  font-size:15px; line-height:21px;
+  --warning-accent:#e9ba6b;
+  color:var(--st-text-color,#eee);
+  background:var(--st-secondary-background-color,#262730);
+  border:1px solid color-mix(in srgb,var(--warning-accent) 40%,transparent);
+  border-inline-start:3px solid var(--warning-accent);
+  border-radius:8px; width:100%; box-sizing:border-box;
+}
+.monitor-warning[data-level="welcome"] { --warning-accent:var(--st-text-color,#adb9c6); border-inline-start-width:1px; }
+.monitor-warning[data-level="info"] { --warning-accent:#67c2ba; }
+.monitor-warning-row { display:flex; gap:6px; align-items:center; min-width:0; padding:5px 10px; }
+.monitor-warning-indicator { flex:none; display:grid; place-items:center; width:20px; height:20px; line-height:1; border:1px solid var(--warning-accent); color:var(--warning-accent); border-radius:50%; font-size:12px; font-weight:700; }
+.monitor-warning button { color:inherit; background:none; border:1px solid transparent; border-radius:6px; padding:1px 4px; font:inherit; cursor:pointer; }
+.monitor-warning button:is(:hover,:focus-visible) { border-color:var(--warning-accent); }
+.monitor-warning .monitor-warning-summary { flex:1; min-width:0; min-height:36px; text-align:start; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.monitor-welcome { flex:1; min-width:0; padding-inline-start:4px; }
+.monitor-warning .monitor-warning-summary[aria-expanded="true"] { white-space:normal; overflow-wrap:anywhere; }
+.monitor-warning-count { flex:none; font-size:12px; }
+.monitor-warning-controls { display:flex; flex:none; gap:1px; }
+.monitor-warning-controls button { min-width:32px; min-height:36px; }
+.monitor-warning-details { padding:10px 14px; border-top:1px solid color-mix(in srgb,var(--warning-accent) 40%,transparent); }
+.monitor-warning-details dl { margin:0; display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:4px 10px; }
+.monitor-warning-details dd { margin:0; overflow-wrap:anywhere; }

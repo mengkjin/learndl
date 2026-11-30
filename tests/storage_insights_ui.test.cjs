@@ -100,3 +100,23 @@ test('server tab stays selected while waiting for the first server report', asyn
   assert.equal(app.element('empty').hidden, false);
   assert.match(app.element('empty').textContent, /Syncthing/);
 });
+
+test('remote report warnings track the displayed partial report and the available revision', async () => {
+  const app = page();
+  const feed = [];
+  vm.runInContext('window.monitorWarnings = {setSpecific: entries => recordWarnings(entries)}', app.context);
+  app.context.recordWarnings = entries => feed.push(Array.from(entries, entry => entry.id));
+  app.state.sources[0].complete = false;
+  await settle();
+  assert.deepEqual(feed.at(-1), ['storage-partial:server']);
+
+  const oldReport = app.element('report').src;
+  app.state.sources[0] = {...app.state.sources[0], complete: true, revision: 'new'};
+  await vm.runInContext('refresh()', app.context);
+  assert.deepEqual(feed.at(-1), ['storage-partial:server', 'storage-newer:server']);
+  assert.equal(app.element('report').src, oldReport);
+
+  app.element('newReport').onclick();
+  assert.deepEqual(feed.at(-1), []);
+  assert.notEqual(app.element('report').src, oldReport);
+});

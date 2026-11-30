@@ -81,3 +81,42 @@ test('mobile startup waits for publication of the requested port', async()=>{
  await vm.runInContext("monitorNavigation.waitForRoute('http://127.0.0.1:8505', 'zh')",current.context);
  assert.equal(checks,2);
 });
+
+test('service restart returns to the same service page and uses the new storage token', async()=>{
+ const current=page(async()=>ok([]));
+ await tick();
+ const resolve=(id,url,path)=>vm.runInContext(
+  `restartIntent.set('return-to', ${JSON.stringify(path)});restartReturnAddress(${JSON.stringify({id,url})})`,current.context);
+ assert.equal(resolve('tasks','http://127.0.0.1:8502','/remote?host=server#state'),
+  'http://127.0.0.1:8502/remote?host=server&lang=zh#state');
+ assert.equal(resolve('storage','http://127.0.0.1:8503/new-token','/old-token'),
+  'http://127.0.0.1:8503/new-token?lang=zh');
+ assert.equal(resolve('tasks','http://127.0.0.1:8502','//other.invalid/path'),
+  'http://127.0.0.1:8502/?lang=zh');
+});
+
+test('inline restart checks the active service origin and PID before submitting', async()=>{
+ const bridge=fs.readFileSync('src/api/learndl_monitor/restart_bridge.html','utf8').split('<script>')[1].split('</script>')[0];
+ const before={id:'tasks',state:'running',pid:42,created:100,url:'http://127.0.0.1:8502'};
+ async function run(origin,pid){
+  let receive;
+  const operations=[],messages=[];
+  const parent={postMessage:(data,target)=>{assert.equal(target,origin);messages.push(data.type);}};
+  const window={addEventListener:(name,fn)=>{receive=fn;},removeEventListener(){}};
+  const fetch=async(path,options)=>{
+   if(path==='/api/action')operations.push(JSON.parse(options.body));
+   return ok([operations.length?{...before,pid:77}:before]);
+  };
+  vm.runInNewContext(bridge,{parent,top:parent,window,fetch,URL,AbortSignal,
+   location:new URL('http://127.0.0.1:8500'),document:{querySelector:()=>({content:'fixture'})},
+   setTimeout:queueMicrotask,monitorNavigation:{waitForRoute:async()=>{}}});
+  await receive({source:parent,origin,data:{type:'monitor-restart',service:'tasks',lang:'en',pid}});
+  return {operations,messages};
+ }
+ const valid=await run('http://127.0.0.1:8502',42);
+ assert.deepEqual(valid.operations,[{service:'tasks',action:'restart',pid:42,created:100}]);
+ assert.deepEqual(valid.messages,['monitor-restart-accepted','monitor-restart-ready']);
+ for(const [origin,pid] of [['http://127.0.0.1:8503',42],['http://127.0.0.1:8502',41],['https://other.invalid',42]]){
+  assert.deepEqual((await run(origin,pid)).operations,[]);
+ }
+});

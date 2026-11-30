@@ -91,8 +91,10 @@ def custom_sidebar_navigation() -> None:
         with st.container(key = "sidebar-quick-links"):
             # intro_links()
             from src.api.learndl_monitor.streamlit_language import text
-            with st.expander(text('脚本列表', 'Script list'), expanded=True):
-                script_links()
+            from src.api.learndl_monitor.streamlit_sidebar import show_script_list_resize
+            st.markdown(f"**{text('脚本列表', 'Script list')}**")
+            script_links()
+            show_script_list_resize()
 
 def intro_links() -> None:
     """Render icon-button shortcuts for each intro page in the sidebar."""
@@ -159,10 +161,12 @@ def page_setup(navigation_position : NavigationPosition | None = None):
         navigation_position = Const.Pref.interactive.get('navigation_position' , 'both')
     page_config()
     from src.api.learndl_monitor.streamlit_language import page_toolbar
+    from src.api.learndl_monitor.streamlit_warnings import show_warnings
     from .control_panel.buttons import ControlRefreshInteractiveButton
     from .control_panel.popovers import GlobalSettingsPopover
 
-    refresh, _ = page_toolbar(default='en', render_settings=GlobalSettingsPopover().popover)
+    refresh, _ = page_toolbar(default='en', service='research', render_settings=GlobalSettingsPopover().popover)
+    show_warnings(refresh=refresh)
     if refresh:
         ControlRefreshInteractiveButton().run()
     pg = top_navigation(hidden = navigation_position == 'sidebar')

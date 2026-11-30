@@ -18,7 +18,9 @@ from urllib.request import urlopen
 import portalocker
 import psutil
 
+from src.api.learndl_monitor.restart_control import restart_button
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
+from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.services import ROOT, STATE, SERVICES
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
 
@@ -428,11 +430,14 @@ def main():
                 serve_page_asset(self, self.path)
             elif urlsplit(self.path).path == '/':
                 page = Path(__file__).with_name('experiments.html').read_text().replace('__TOKEN__', token)
+                page = page.replace('__RESTART_BUTTON__', restart_button('experiments'))
                 self.reply(role_page(page, self.headers), html=True)
             elif self.path == '/health':
                 self.reply({'ok': True})
             elif self.headers.get('Authorization') != 'Bearer ' + token:
                 self.reply({'error': 'Refresh the page to reconnect'}, 403)
+            elif self.path == '/api/warnings':
+                self.reply(*warning_response())
             elif self.path == '/api/status':
                 instances = manager.discover()
                 if is_guest(self.headers):

@@ -12,7 +12,9 @@ from urllib.parse import urlsplit
 
 import psutil
 
+from .restart_control import restart_button
 from .page_assets import PAGE_ASSETS, serve_page_asset
+from .warnings import warning_response
 from .services import STATE, SERVICES
 from .access import role_page
 
@@ -140,6 +142,13 @@ def main():
                 return
             if self.path in PAGE_ASSETS:
                 return serve_page_asset(self, self.path)
+            if self.path == '/' + token + '/warnings':
+                payload, code = warning_response()
+                self.send_response(code)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+                return
             if self.path == '/' + token + '/status':
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
@@ -182,6 +191,7 @@ def main():
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
+            page = page.replace('__RESTART_BUTTON__', restart_button('storage'))
             self.wfile.write(role_page(page, self.headers).encode())
 
         def do_POST(self):

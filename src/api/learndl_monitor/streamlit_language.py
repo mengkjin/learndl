@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import os
+from pathlib import Path
 from typing import overload
 
 import streamlit as st
+
+from .restart_control import console_port
 
 __all__ = ['text', 'page_toolbar']
 
@@ -12,15 +16,34 @@ def text(zh, en):
     return zh if st.session_state.get('monitor_language') == 'zh' else en
 
 
-@overload
-def page_toolbar[T](*, default: str = 'zh', render_settings: Callable[[], T]) -> tuple[bool, T]: ...
+@st.cache_resource
+def _restart_component():
+    js = Path(__file__).with_name('service_restart.js').read_text(encoding='utf-8')
+    return st.components.v2.component(
+        'learndl_service_restart',
+        html='<button type="button" class="service-restart"></button>',
+        css='.service-restart { background:#202c3a; color:#e2e8f0; border:1px solid #53667c; '
+            'border-radius:6px; font:inherit; padding:6px 12px; cursor:pointer } '
+            '.service-restart:is(:hover,:focus-visible) { border-color:#55ccb9 }',
+        js=js + """
+        export default function({data, parentElement}) {
+          const button = parentElement.querySelector('button');
+          Object.assign(button.dataset, {service:data.service, pid:data.pid, consolePort:data.port});
+          bindServiceRestart(button, data.lang);
+        }
+        """,
+    )
 
 
 @overload
-def page_toolbar(*, default: str = 'zh', render_settings: None = None) -> tuple[bool, None]: ...
+def page_toolbar[T](*, default: str = 'zh', service: str | None = None, render_settings: Callable[[], T]) -> tuple[bool, T]: ...
 
 
-def page_toolbar(*, default='zh', render_settings=None):
+@overload
+def page_toolbar(*, default: str = 'zh', service: str | None = None, render_settings: None = None) -> tuple[bool, None]: ...
+
+
+def page_toolbar(*, default='zh', service=None, render_settings=None):
     """Render the settings and refresh controls used by Streamlit child services."""
     names = {'zh': '中文', 'en': 'English'}
     initial = st.query_params.get('lang')
@@ -60,6 +83,9 @@ def page_toolbar(*, default='zh', render_settings=None):
                 st.selectbox(text('页面语言', 'Page language'), list(names), format_func=names.__getitem__,
                              key='monitor_language_choice')
                 settings = render_settings() if render_settings else None
+                if service:
+                    _restart_component()(key='restart-' + service, data=dict(
+                        service=service, port=console_port(), pid=os.getpid(), lang=st.session_state['monitor_language']))
         refresh_label = text('刷新', 'Refresh')
         refresh = st.button(refresh_label, icon=':material/refresh:', help=refresh_label, key='monitor-page-refresh')
     return refresh, settings

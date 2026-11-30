@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__ · Learndl</title>
 <link rel="stylesheet" href="/monitor-toolbar.css">
+<script defer src="/monitor-warnings.js"></script>
 <style>
 :root{color-scheme:dark;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#10161e;color:#e2e8f0}
 *{box-sizing:border-box}body{margin:0}main{max-width:1240px;margin:36px auto;padding:0 24px}h1,h2{line-height:1.25}h1{font-size:28px;margin:0}header{justify-content:space-between;margin-bottom:16px}h2{font-size:19px;overflow-wrap:anywhere}
@@ -13,7 +14,7 @@ button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#55c
 [hidden]{display:none!important}
 .layout{display:grid;grid-template-columns:minmax(290px,2fr) minmax(330px,3fr);gap:18px;margin-top:14px}
 .panel{border:1px solid #293748;border-radius:10px;background:#17212c;padding:14px;min-width:0}
-#items{max-height:68vh;overflow:auto}#items label{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #273544}
+#items{height:var(--sidebar-list-height,auto);max-height:var(--sidebar-list-height,68vh);overflow:auto}#items label{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid #273544}
 .item{border:0;background:transparent;text-align:left;width:100%;overflow-wrap:anywhere}.item[aria-current=true]{color:#8de2d3;background:#203b3c}
 .mail-heading{justify-content:space-between;margin-bottom:12px}
 .mail-heading h2{flex:1;min-width:0;margin:0}
@@ -37,17 +38,14 @@ button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#55c
  grid-template-areas:"list split detail" "list split preview"}
 .model-layout[data-layout=right]{grid-template-columns:var(--sidebar) 14px minmax(0,1fr) minmax(0,1.16fr);
  grid-template-rows:auto;grid-template-areas:"list split detail preview";column-gap:6px}
-.model-layout.collapsed{--sidebar:44px}
+.model-layout.collapsed{--sidebar:46px}
 .mail-layout{grid-template-rows:auto;grid-template-areas:"list split detail"}
-.mail-layout.collapsed :is(#actions,#mail-pages){display:none}
+.model-layout.collapsed :is(#items,#count,#actions,#mail-pages,#model-splitter,#list-height-handle){display:none}
 .model-list{grid-area:list;padding:8px}.model-list-header{justify-content:space-between;min-height:32px;margin-bottom:6px}
 .model-layout.collapsed .model-list-header{margin:0}
-.sidebar-name{margin-left:6px}.model-layout.collapsed .sidebar-name{display:none}
-#sidebar-toggle{padding:1px 6px;min-height:28px;min-width:26px}
-#model-splitter{grid-area:split;align-self:stretch;cursor:col-resize;touch-action:none;display:grid;justify-items:center}
+#model-splitter{grid-area:split;align-self:start;height:100%;min-height:60px;justify-items:center}
 #model-splitter::before{content:"";width:2px;height:100%;border-radius:2px;background:#293748}
-#model-splitter:hover::before,#model-splitter:focus-visible::before{background:#55ccb9}
-.model-layout.resizing{user-select:none;cursor:col-resize}
+#model-splitter:is(:hover,:focus-visible,.dragging)::before{background:#55ccb9}
 .model-layout #detail{grid-area:detail}.model-layout #model-file-detail{grid-area:preview}
 .model-layout[data-layout=right] .panel{padding:12px}
 .model-layout.collapsed .model-list{padding:8px}
@@ -71,14 +69,14 @@ button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#55c
 .properties dt{color:#a6b8cc}.properties dd{margin:0;overflow-wrap:anywhere}
 small{display:block;color:#a6b8cc}pre{white-space:pre-wrap;overflow-wrap:anywhere}iframe{width:100%;height:57vh;background:white;border:0;border-radius:4px}
 #notice{color:#f4bd9b;white-space:pre-wrap}details{margin:8px 0;border-bottom:1px solid #293748}summary{cursor:pointer;padding:6px 0}
-@media(max-width:760px){main{margin:20px auto;padding:0 12px}.layout{grid-template-columns:1fr}#items{max-height:42vh}}
+@media(max-width:760px){main{margin:20px auto;padding:0 12px}.layout{grid-template-columns:1fr}}
 @media(max-width:760px){
- .model-layout,.model-layout[data-layout=right]{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"list" "detail" "preview";gap:10px}
+ .model-layout,.model-layout[data-layout=right]{grid-template-columns:46px minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"list detail" "list preview";gap:10px 8px}
  #model-splitter{display:none}
- .model-layout #items{max-height:34vh}
- .model-layout.collapsed .sidebar-name{display:inline}
+ .model-layout #items{max-height:var(--sidebar-list-height,34vh)}
+ .model-layout:not(.collapsed) .model-list{position:relative;width:min(78vw,340px);z-index:2;box-shadow:6px 8px 18px #0008}
  .toolbar :is(input,select),.header-actions select{max-width:100%}
- .mail-layout{grid-template-areas:"list" "detail"}
+ .mail-layout{grid-template-areas:"list detail"}
 }
 .management-table{overflow:auto;margin:12px 0}.management-table table{width:100%;border-collapse:collapse}
 .management-table :is(th,td){padding:8px;text-align:left;border-bottom:1px solid #334155;overflow-wrap:anywhere}
@@ -104,10 +102,12 @@ dialog{background:#17212c;color:inherit;border:1px solid #52667e;border-radius:1
     <details id="settings" class="monitor-menu"><summary class="monitor-icon" data-monitor-icon="settings" aria-label="设置"></summary>
     <div class="monitor-panel" id="settings-panel">
       <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
+      __RESTART_BUTTON__
     </div>
   </details>
   <button class="monitor-icon" id="refresh" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
+<div id="monitor-warning-root" data-warning-tabs="__KIND__" data-token="__TOKEN__" hidden></div>
 <div id="catalog-navigation" class="toolbar" hidden></div>
 <div id="preview-page">
 <details class="catalog-filters"><summary id="filter-title"></summary>
@@ -119,14 +119,16 @@ dialog{background:#17212c;color:inherit;border:1px solid #52667e;border-radius:1
 </details>
 <p id="notice" role="status"></p>
 <div class="layout">
-<section class="panel" id="list-panel"><div id="list-header"><div id="actions" class="actions"></div><small id="count" role="status"></small></div><div id="items"></div><nav id="mail-pages" class="row" hidden></nav></section>
+<section class="panel" id="list-panel"><div id="list-header"><div id="actions" class="actions"></div><small id="count" role="status"></small></div><div id="items"></div><nav id="mail-pages" class="row" hidden></nav><div id="list-height-handle" class="monitor-resize-height"></div></section>
 <section class="panel" id="detail" aria-live="polite"></section>
 </div>
 </div>
 <p id="management-error" role="alert"></p>
 <section id="management" class="panel" hidden></section>
 </main>
+<script src="/monitor-service-restart.js"></script>
 <script src="/monitor-navigation.js"></script>
+<script src="/monitor-panel-resize.js"></script>
 <script>
 const kind='__KIND__', other='http://127.0.0.1:__OTHER__/';
 const modelPage=kind==='model_preview', $=id=>document.getElementById(id);
@@ -292,59 +294,23 @@ function setupSidebar(preference,initialWidth){
  list.classList.add('model-list');
  header.className='row model-list-header';
  const splitter=field('model-splitter','resizeSidebar','div');
- splitter.tabIndex=0;
- splitter.setAttribute('role','separator');
- splitter.setAttribute('aria-orientation','vertical');
- splitter.setAttribute('aria-controls','list-panel');
+ splitter.className='monitor-resize-width';
  list.after(splitter);
-
- let width=Number(localStorage.getItem(preference+'width'))||initialWidth;
- const min=168, max=()=>Math.max(min,Math.floor(layout.clientWidth*.38));
- const setWidth=(next,save=false)=>{
-  width=Math.max(min,Math.min(max(),next));
-  layout.style.setProperty('--sidebar-width',width+'px');
-  splitter.setAttribute('aria-valuemin',min);
-  splitter.setAttribute('aria-valuemax',max());
-  splitter.setAttribute('aria-valuenow',width);
-  if(save)localStorage.setItem(preference+'width',width);
- };
- const toggle=button('',()=>setCollapsed(!layout.classList.contains('collapsed')));
- const listName=localized(element('span'),()=>modelPage?tr('模型列表','Model list'):tr('邮件列表','Mail list'));
- listName.className='sidebar-name';
- toggle.id='sidebar-toggle';toggle.setAttribute('aria-controls','items');
- const toggleText=()=>t(layout.classList.contains('collapsed')?'expandSidebar':'collapseSidebar');
- localized(toggle,toggleText,'aria-label');localized(toggle,toggleText,'title');
+ bindPanelResize(splitter,list,{axis:'x',owner:layout,property:'--sidebar-width',key:preference+'width',
+  initial:()=>initialWidth,min:168,max:()=>Math.max(168,Math.floor(layout.clientWidth*.38))});
+ const heightHandle=$('list-height-handle');
+ localized(heightHandle,()=>tr('调整列表高度','Resize list height'),'aria-label');
+ bindPanelResize(heightHandle,$('items'),{axis:'y',property:'--sidebar-list-height',key:preference+'height',
+  min:72,max:()=>Math.max(72,Math.floor(innerHeight*.78))});
+ const toggle=element('button');
+ toggle.type='button';toggle.id='sidebar-toggle';toggle.className='monitor-sidebar-toggle';
+ toggle.setAttribute('aria-controls','items');
+ toggle.append(localized(element('span'),()=>modelPage?tr('模型列表','Model list'):tr('邮件列表','Mail list')));
  header.prepend(toggle);
- function setCollapsed(collapsed){
-  layout.classList.toggle('collapsed',collapsed);
-  for(const id of ['items','count'])$(id).hidden=collapsed;
-  splitter.hidden=collapsed;
-  toggle.replaceChildren(collapsed?'›':'‹',listName);
-  toggle.setAttribute('aria-expanded',String(!collapsed));
-  for(const update of bindings.get(toggle))update();
-  localStorage.setItem(preference+'collapsed',collapsed?'1':'0');
- }
- setWidth(width);
- setCollapsed(localStorage.getItem(preference+'collapsed')==='1');
- window.addEventListener('resize',()=>{
-  const saved=Number(localStorage.getItem(preference+'width'))||initialWidth;
-  if(!layout.classList.contains('resizing'))setWidth(saved);
- });
- splitter.onpointerdown=e=>{
-  if(e.button!==0)return;
-  e.preventDefault();splitter.setPointerCapture(e.pointerId);layout.classList.add('resizing');
- };
- splitter.onpointermove=e=>{
-  if(splitter.hasPointerCapture(e.pointerId))setWidth(Math.round(e.clientX-layout.getBoundingClientRect().left));
- };
- splitter.onlostpointercapture=()=>{
-  layout.classList.remove('resizing');setWidth(width,true);
- };
- splitter.onkeydown=e=>{
-  if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-  e.preventDefault();
-  setWidth({ArrowLeft:width-16,ArrowRight:width+16,Home:min,End:max()}[e.key],true);
- };
+ const updateLabel=bindSidebarToggle(layout,toggle,preference+'collapsed',
+  collapsed=>t(collapsed?'expandSidebar':'collapseSidebar'));
+ toggle.dataset.localized='';
+ bindings.set(toggle,[updateLabel]);
 }
 
 function savePage(){
@@ -534,7 +500,7 @@ async function renderManagement(){
 }
 function appendSetting(control, key){
  const wrapper=element('label');wrapper.className='monitor-field';
- wrapper.append(label('span',key),control);$('settings-panel').append(wrapper);
+ wrapper.append(label('span',key),control);$('settings-panel').insertBefore(wrapper, document.querySelector('.service-restart'));
 }
 function setup(){
  localized($('filter-title'),()=>modelPage?tr('模型属性、产物与日期','Model properties, artifacts and dates'):tr('邮件来源、类型与状态','Mail source, type and status'));

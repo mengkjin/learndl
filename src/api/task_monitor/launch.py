@@ -18,6 +18,8 @@ from urllib.parse import parse_qsl, quote, urlsplit
 import psutil
 
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
+from src.api.learndl_monitor.warnings import warning_response
+from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
 from src.api.task_monitor.web_api import TaskCenter
 
@@ -33,6 +35,8 @@ STATIC = {'/dashboard.js': 'dashboard.js', '/dashboard.css': 'dashboard.css',
 def create_server(port=8502, *, center=None):
     center = center if center is not None else TaskCenter()
     token = secrets.token_urlsafe(32)
+
+    restart_source = restart_frame_source()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -58,7 +62,7 @@ def create_server(port=8502, *, center=None):
             self.send_header('Referrer-Policy', 'same-origin')
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "connect-src 'self'; img-src data:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                             f"connect-src 'self'; img-src data:; frame-src 'self' {restart_source}; base-uri 'none'; frame-ancestors 'none'")
 
         def reply(self, value, status=200, mime='application/json'):
             data = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()
@@ -75,6 +79,7 @@ def create_server(port=8502, *, center=None):
             if url.path in PAGES:
                 page = (ASSETS / 'dashboard.html').read_text(encoding='utf-8')
                 page = role_page(page, self.headers).replace('__TOKEN__', token)
+                page = page.replace('__RESTART_BUTTON__', restart_button('tasks'))
                 return self.reply(page.encode(), mime='text/html; charset=utf-8')
             if url.path in STATIC:
                 asset = ASSETS / STATIC[url.path]
@@ -99,6 +104,8 @@ def create_server(port=8502, *, center=None):
         def get_api(self, route, params):
             if route in {'/api/running', '/api/finished'}:
                 return self.reply(center.local_list(route.rsplit('/', 1)[-1], params))
+            if route == '/api/warnings':
+                return self.reply(*warning_response())
             if route == '/api/resources':
                 return self.reply(center.resource_snapshot())
             if route == '/api/task':

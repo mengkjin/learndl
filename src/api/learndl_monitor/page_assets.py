@@ -6,7 +6,10 @@ from pathlib import Path
 __all__ = ['PAGE_ASSETS', 'serve_page_asset']
 
 PAGE_ASSETS = {
+    '/monitor-service-restart.js': ('service_restart.js', 'text/javascript'),
     '/monitor-navigation.js': ('navigation.js', 'text/javascript'),
+    '/monitor-panel-resize.js': ('panel_resize.js', 'text/javascript'),
+    '/monitor-warnings.js': ('warning_bar.js', 'text/javascript'),
     '/monitor-toolbar.css': ('toolbar.css', 'text/css'),
 }
 

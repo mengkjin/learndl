@@ -21,6 +21,7 @@ import psutil
 from .preferences import Preferences
 from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, role_page
 from .page_assets import PAGE_ASSETS, serve_page_asset
+from .warnings import warning_response
 from .services import ROOT, STATE, Manager, SERVICES
 
 __all__ = ['main']
@@ -98,7 +99,7 @@ def main():
 
         def do_GET(self):
             path = urlsplit(self.path).path
-            if path == '/' or path in PAGE_ASSETS:
+            if path in ('/', '/service-restart') or path in PAGE_ASSETS:
                 if (self.headers.get('Host') != f'127.0.0.1:{args.port}'
                         or self.headers.get('Origin', origin) != origin):
                     self.send_error(403)
@@ -109,6 +110,13 @@ def main():
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Referrer-Policy', 'same-origin')
                 self.send_header('Cache-Control', 'no-store')
+                if path == '/service-restart':
+                    self.send_header('Content-Security-Policy',
+                                     "frame-ancestors http://127.0.0.1:* https://*.ts.net:*; base-uri 'none'")
+                    self.end_headers()
+                    page = Path(__file__).with_name('restart_bridge.html').read_text()
+                    self.wfile.write(page.replace('__CONSOLE_TOKEN__', token).encode())
+                    return
                 self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
                 self.end_headers()
                 page = Path(__file__).with_name('index.html').read_text()
@@ -126,6 +134,8 @@ def main():
                             'services': [manager.snapshot(key) for key in SERVICES if not guest or key in GUEST_SERVICES],
                             'preferences': preferences.read(), 'instance': instance,
                             'restart_batch': manager.restart_status()})
+            elif path == '/api/warnings':
+                self.reply(*warning_response())
             elif self.path == '/api/resources':
                 from src.api.task_monitor.resources import sample_resources
 

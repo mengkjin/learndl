@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="console-token" content="__CONSOLE_TOKEN__">
+<script src="/monitor-navigation.js"></script>
+<script>
+window.addEventListener('message', async function restart(event) {
+  if (parent === window || parent !== top || event.source !== parent || event.data?.type !== 'monitor-restart') return;
+  if (event.origin === 'null') return;
+  const origin = new URL(event.origin);
+  if (origin.protocol !== location.protocol || origin.hostname !== location.hostname) return;
+  window.removeEventListener('message', restart);
+  const {service, pid, lang} = event.data;
+  const reply = (type, data = {}) => parent.postMessage({type:'monitor-restart-' + type, ...data}, event.origin);
+  const unavailable = lang === 'en' ? 'This service is not ready to restart. Refresh and try again.' : '当前服务无法重启，请刷新页面后重试。';
+  async function api(path, body) {
+    const headers = {Authorization:'Bearer ' + document.querySelector('meta[name=console-token]').content};
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(path, {method:body ? 'POST' : 'GET', headers, body:JSON.stringify(body),
+      cache:'no-store', signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw Error(unavailable);
+    return response.json();
+  }
+  const snapshot = async () => (await api('/api/services')).services.find(row => row.id === service);
+  try {
+    const before = await snapshot();
+    if (!before?.url || before.pid !== pid || new URL(before.url).port !== origin.port ||
+        before.state !== 'running') throw Error(unavailable);
+    await api('/api/action', {service, action:'restart', pid, created:before.created});
+    reply('accepted');
+    for (let i = 0; i < 90; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const current = await snapshot();
+      if (current?.error && !['starting','restarting'].includes(current.state)) throw Error(current.error);
+      if (current?.url && current.state === 'running' && (current.pid !== pid || current.created !== before.created)) {
+        await monitorNavigation.waitForRoute(current.url, lang);
+        const url = new URL(current.url);
+        reply('ready', {port:url.port, path:url.pathname});
+        return;
+      }
+    }
+    throw Error(lang === 'en' ? 'Service readiness timed out.' : '等待服务就绪超时。');
+  } catch (error) {
+    reply('error', {message:error.message});
+  }
+});
+</script>

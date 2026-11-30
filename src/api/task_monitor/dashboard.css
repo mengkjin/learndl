@@ -34,10 +34,15 @@ input { accent-color: var(--accent); }
   min-width: 0;
 }
 .strip { margin-bottom: 12px; }
-.patch-line { margin: 3px 0 0; overflow-wrap: anywhere; }
-.patch-line:empty { display: none; }
-.workspace { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr); gap: 14px; align-items: start; }
-#cards { margin-top: 10px; max-height: min(62dvh, 540px); overflow: auto; display: grid; gap: 7px; }
+.workspace { display: grid; grid-template-columns: var(--sidebar-width, minmax(220px, 1fr)) 14px minmax(0, 3fr); gap: 0; align-items: start; }
+#cards { margin-top:10px; height:var(--sidebar-list-height,auto); max-height:var(--sidebar-list-height,min(62dvh,540px)); overflow:auto; display:grid; align-content:start; gap:7px; }
+#task-list-width { height:100%; min-height:60px; }
+#task-list-width::before { content:""; width:2px; height:100%; border-radius:2px; background:#293748; }
+#task-list-width:is(:hover,:focus-visible,.dragging)::before { background:#55ccb9; }
+#sidebar { padding:8px; }
+.workspace.collapsed { grid-template-columns:46px 10px minmax(0,1fr); }
+.workspace.collapsed #task-list, .workspace.collapsed #task-list-width { display:none; }
+.task-panel { grid-column:3; }
 .card {
   width: 100%; min-width: 0; display: block; text-align: left; padding: 9px 10px;
   border: 1px solid #344355; background: #1b2734;
@@ -84,15 +89,14 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
 @media (max-width: 760px) {
   body { padding: 20px 12px; }
   .page-header { position: relative; }
-  .workspace { grid-template-columns: 1fr; }
-  #cards { max-height: 230px; }
+  #cards { max-height:var(--sidebar-list-height,230px); }
 }
-#task-list > summary { font-weight:600; }
 #task-list .toolbar { margin-top:8px; }
-@media (min-width:761px) {
-  .workspace:has(#task-list:not([open])) { grid-template-columns:minmax(145px,max-content) minmax(0,1fr); }
-}
 @media (max-width:760px) {
-  .workspace { grid-template-columns:minmax(0,1fr); }
+  .workspace, .workspace.collapsed { position:relative; grid-template-columns:46px 8px minmax(0,1fr); }
+  #sidebar { grid-column:1; grid-row:1; }
+  .workspace:not(.collapsed) #sidebar { position:relative; width:min(78vw,340px); z-index:2; box-shadow:6px 8px 18px #0008; }
+  .task-panel { grid-row:1; }
+  #task-list-width { display:none; }
   #host { max-width:100%; }
 }

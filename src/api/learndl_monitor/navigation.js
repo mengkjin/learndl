@@ -83,6 +83,8 @@ const monitorNavigation = (() => {
     for (const label of document.querySelectorAll?.('[data-monitor-label]') || []) {
       label.textContent = translated(label.dataset.monitorLabel);
     }
+    const restart = document.querySelector('.service-restart');
+    if (restart?.dataset?.service) bindServiceRestart(restart, lang);
     for (const icon of document.querySelectorAll?.('[data-monitor-icon]') || []) {
       const name = icon.dataset.monitorIcon;
       icon.title = translated(name);

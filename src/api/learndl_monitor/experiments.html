@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>实验面板</title>
 <link rel="stylesheet" href="/monitor-toolbar.css">
+<script defer src="/monitor-warnings.js"></script>
 <style>
 :root {color-scheme:dark;font:15px/1.55 system-ui;background:#10161e;color:#dce8ee}
 * {box-sizing:border-box} body {max-width:1200px;margin:36px auto;padding:0 24px}
@@ -13,7 +14,7 @@ nav {margin:18px 0 14px;border-bottom:1px solid #344355}
 input,select,button {font:inherit;background:#202c3a;color:inherit;border:1px solid #425468;border-radius:6px;padding:5px 10px}
 nav button {background:transparent;border:0;border-radius:0;border-bottom:2px solid transparent}
 nav button[aria-selected=true] {color:#8de2d3;border-color:#55ccb9}
-section {background:#17212c;border:1px solid #344355;border-radius:10px;padding:14px}
+[role=tabpanel] {background:#17212c;border:1px solid #344355;border-radius:10px;padding:14px}
 select.path {flex:1 1 15rem;min-width:0;max-width:100%}
 button,summary {cursor:pointer} button:disabled {opacity:.45}
 .instance,.instance-list {border-top:1px solid #344355;margin-top:14px;padding-top:10px}
@@ -28,10 +29,12 @@ small {color:#a6b8cc} pre {white-space:pre-wrap;overflow-wrap:anywhere} #error {
       <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
 <div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>
 <div class="monitor-field"><label for="optuna-limit">Optuna · <span data-key="limit"></span></label><div class="row"><input id="optuna-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="optuna-save"></button></div></div>
+      __RESTART_BUTTON__
     </div>
   </details>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
+<div id="monitor-warning-root" data-token="__TOKEN__" hidden></div>
 <nav role="tablist" id="tabs" aria-label="实验类型">
   <button id="tensorboard-tab" role="tab" aria-selected="true" aria-controls="tensorboard">TensorBoard</button>
   <button id="optuna-tab" role="tab" aria-selected="false" aria-controls="optuna" tabindex="-1">Optuna</button>
@@ -46,6 +49,7 @@ small {color:#a6b8cc} pre {white-space:pre-wrap;overflow-wrap:anywhere} #error {
     <details class="instance-list" open><summary></summary><div class="instances"></div></details>
   </section>
 </template>
+<script src="/monitor-service-restart.js"></script>
 <script src="/monitor-navigation.js"></script>
 <script>
 const token = '__TOKEN__', kinds = ['tensorboard', 'optuna'];

@@ -25,6 +25,7 @@ def main():
     from src.proj import PATH
     from src.res.model.analytic.compare import CompareConfig
     from src.api.learndl_monitor.streamlit_language import page_toolbar, text as t
+    from src.api.learndl_monitor.streamlit_warnings import show_warnings
 
     st.set_page_config(page_title='Model Compare', layout='wide')
 
@@ -41,8 +42,9 @@ def main():
             config[key] = st.text_input(t(*names), value=config[key], key='compare-' + key)
         return config, custom_periods
 
-    refresh, (config, custom_periods) = page_toolbar(render_settings=comparison_settings)
+    refresh, (config, custom_periods) = page_toolbar(service='compare', render_settings=comparison_settings)
     st.title(t('模型对比', 'Model Compare'))
+    show_warnings(refresh=refresh)
     candidates = sorted(PATH.model.rglob('detailed_alpha_data.xlsx'))
     with st.form('comparison'):
         with st.expander(t('模型、日期与比较指标', 'Models, dates and comparison metrics'), expanded=True):

@@ -30,3 +30,44 @@
   .monitor-toolbar details { position:static; }
   .monitor-toolbar .monitor-panel { right:0; top:calc(100% + 8px); }
 }
+
+/* Native monitor warning bar. Streamlit uses its own component styles. */
+#monitor-warning-root { margin-block:16px; }
+#monitor-warning-root:not([hidden]) + nav { margin-block-start:0; }
+.monitor-warning { font-size:15px; line-height:21px; margin:0; border:1px solid #675336; border-radius:8px; background:#292319; color:#f5d9a6; }
+.monitor-warning[data-level="welcome"] { color:#b6c6d5; background:#17212c; border-color:#344355; }
+.monitor-warning[data-level="info"] { border-color:#365d61; background:#172b31; color:#a2e4e2; }
+.monitor-warning [hidden], #monitor-warning-root[hidden] { display:none !important; }
+.monitor-warning-row { display:flex; align-items:center; gap:6px; min-width:0; padding:5px 10px; }
+.monitor-warning-indicator { flex:none; display:grid; place-items:center; width:20px; height:20px; line-height:1; border:1px solid currentColor; border-radius:50%; font-size:12px; font-weight:700; }
+.monitor-warning button { background:transparent; color:inherit; border:1px solid transparent; border-radius:5px; padding:1px 4px; font:inherit; cursor:pointer; }
+.monitor-warning button:is(:hover,:focus-visible) { border-color:currentColor; }
+.monitor-warning .monitor-warning-summary { flex:1; min-width:0; min-height:36px; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.monitor-welcome { flex:1; min-width:0; padding-inline-start:4px; }
+.monitor-warning .monitor-warning-summary[aria-expanded="true"] { white-space:normal; overflow-wrap:anywhere; }
+.monitor-warning-count { flex:none; font-size:12px; }
+.monitor-warning-controls { flex:none; display:flex; gap:1px; }
+.monitor-warning-controls button { min-width:32px; min-height:36px; }
+.monitor-warning-details { border-top:1px solid #675336; padding:8px 13px; }
+.monitor-warning[data-level="info"] .monitor-warning-details { border-color:#365d61; }
+.monitor-warning-details dl { margin:0; display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:4px 10px; }
+.monitor-warning-details dd { margin:0; overflow-wrap:anywhere; }
+
+.monitor-panel .service-restart { display:inline-flex; margin-top:12px; padding:6px 12px; border:1px solid #53667c; border-radius:6px; font:inherit; background:#202c3a; color:#e2e8f0; cursor:pointer; }
+.monitor-resize-width, .monitor-resize-height { display:grid; place-items:center; touch-action:none; }
+.monitor-resize-width { cursor:col-resize; }
+.monitor-resize-height { min-height:16px; cursor:row-resize; }
+.monitor-resize-height::before { content:""; width:44px; height:3px; border-radius:3px; background:#73869c; }
+.monitor-resize-height:is(:hover,:focus-visible,.dragging)::before { background:#55ccb9; }
+.monitor-resize-width[hidden], .monitor-resize-height[hidden] { display:none !important; }
+
+button.monitor-sidebar-toggle {
+  display:inline-flex; align-items:center; gap:6px; min-width:24px; min-height:24px;
+  padding:2px 7px; background:#202c3a; color:#e2e8f0; border:1px solid #3b4b60;
+  border-radius:6px; font:inherit; cursor:pointer;
+}
+button.monitor-sidebar-toggle:is(:hover,:focus-visible) { border-color:#55ccb9; }
+.monitor-sidebar-toggle::before { content:"‹"; font:22px/1 sans-serif; }
+.monitor-sidebar-toggle[aria-expanded=false] { justify-content:center; padding-inline:0; }
+.monitor-sidebar-toggle[aria-expanded=false]::before { content:"›"; }
+.monitor-sidebar-toggle[aria-expanded=false] > span { display:none; }

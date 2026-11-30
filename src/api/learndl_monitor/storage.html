@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>存储洞察</title>
 <link rel="stylesheet" href="/monitor-toolbar.css">
+<script defer src="/monitor-warnings.js"></script>
 <style>
 :root {
   color-scheme: dark;
@@ -52,11 +53,13 @@ iframe { border: 0; width: 100%; flex: 1; min-height: 24rem; display: block; }
     <div class="monitor-panel" id="settings-panel">
       <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="language"><option value="zh">中文</option><option value="en">English</option></select></label>
       <label class="inline"><input id="emailAfter" type="checkbox" checked><span id="emailLabel"></span></label>
+      __RESTART_BUTTON__
     </div>
   </details>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div>
 </header>
+<div id="monitor-warning-root" data-url="__SERVICE_BASE__/warnings" hidden></div>
 <nav id="tabs" role="tablist" aria-label="报告来源">
   <button type="button" id="local-tab" role="tab" aria-selected="true" aria-controls="report-panel">本机</button>
   <button type="button" id="remote-tab" role="tab" aria-selected="false" aria-controls="report-panel" tabindex="-1">服务器</button>
@@ -79,6 +82,7 @@ iframe { border: 0; width: 100%; flex: 1; min-height: 24rem; display: block; }
   <p id="empty" class="muted" hidden></p>
   <iframe id="report" title="存储报告" hidden></iframe>
 </main>
+<script src="/monitor-service-restart.js"></script>
 <script src="/monitor-navigation.js"></script>
 <script>
 const base = '__SERVICE_BASE__';
@@ -212,6 +216,7 @@ function renderRemoteStatus(info) {
   const shown = loaded?.info;
   const stale = tab === 'remote' && info && shown?.revision !== info.revision;
   el('newReport').hidden = !stale;
+  showReportWarnings(tab === 'remote' ? shown : null, stale ? info : null);
   if (tab !== 'remote' || !shown) return;
   const date = new Date(shown.finished);
   const finished = Number.isNaN(+date) ? shown.finished :
@@ -219,6 +224,36 @@ function renderRemoteStatus(info) {
   el('sourceInfo').textContent = [t('finished') + ' ' + finished, shown.complete ? '' : t('partial'), stale ? t('outdated') : ''].filter(Boolean).join(' · ');
   el('sourceInfo').title = shown.finished;
 }
+function showReportWarnings(shown, newer) {
+  const entries = [];
+  if (shown?.complete === false) {
+    entries.push({
+      id: 'storage-partial:' + shown.id,
+      level: 'warning',
+      title: ['存储报告为部分统计', 'Storage report contains partial results'],
+      source: [shown.source_host, shown.source_host],
+      fields: [{
+        label: ['当前报告完成时间', 'Current report finished'],
+        value: shown.finished,
+      }],
+    });
+  }
+  if (newer && shown) {
+    entries.push({
+      id: 'storage-newer:' + newer.id,
+      level: 'info',
+      title: ['有新版存储报告可查看', 'A newer storage report is available'],
+      source: [newer.source_host, newer.source_host],
+      fields: [
+        {label: ['当前报告完成时间', 'Current report finished'], value: shown.finished},
+        {label: ['新版报告完成时间', 'New report finished'], value: newer.finished},
+      ],
+    });
+  }
+  window.monitorWarnings?.setSpecific(entries, tab);
+}
+window.addEventListener?.('monitor-warnings-ready', render);
+
 async function refresh() {
   if (refreshing) return;
   refreshing = true;

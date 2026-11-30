@@ -5,6 +5,7 @@
 <title>Learndl Monitor</title>
 <meta name="console-token" content="__CONSOLE_TOKEN__">
 <link rel="stylesheet" href="/monitor-toolbar.css">
+<script defer src="/monitor-warnings.js"></script>
 <style>
 :root{color-scheme:dark;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#10161e;color:#e2e8f0}
 *{box-sizing:border-box}body{margin:0}main{max-width:1120px;margin:60px auto;padding:0 28px}
@@ -69,6 +70,7 @@ h2:hover+.tooltip,h2:focus+.tooltip{display:block}#notice{color:#ffb6a6;margin-b
   <button class="monitor-icon" id="restart-services" type="button" data-monitor-icon="restart" aria-label="重启运行中的子服务" disabled></button>
  </div>
 </header>
+<div id="monitor-warning-root" data-token-meta="console-token" hidden></div>
 <div id="notice" role="alert"></div><div id="preferences-error" role="alert"></div>
 <p id="batch-status" role="status"></p>
 <section class="actions" id="restart-request" hidden></section>
@@ -104,7 +106,11 @@ async function api(path,body,retry=true){
   const page=await request('/');
   if(page.ok){
    const current=new DOMParser().parseFromString(await page.text(),'text/html').querySelector('meta[name=console-token]');
-   if(current?.content&&current.content!==sentToken){token=current.content;return api(path,body,false);}
+   if(current?.content&&current.content!==sentToken){
+    token=current.content;
+    document.querySelector('meta[name=console-token]').content=token;
+    return api(path,body,false);
+   }
   }
  }
  if(!r.ok){
@@ -213,6 +219,17 @@ async function refreshResources(){
 function serviceAddress(address) {
  return monitorNavigation.address(address, lang);
 }
+function restartReturnAddress(service){
+ const address=new URL(service.url);
+ const path=restartIntent.get('return-to');
+ if(service.id!=='storage'&&path?.startsWith('/')){
+  try{
+   const destination=new URL(path,address);
+   if(destination.origin===address.origin)return serviceAddress(destination.href);
+  }catch{}
+ }
+ return serviceAddress(address.href);
+}
 function prepareServiceRestart(){
  const key=restartIntent.get('restart-service'), port=Number(restartIntent.get('port'));
  if(!key)return;
@@ -226,7 +243,7 @@ function prepareServiceRestart(){
  const caption=element('span',lang==='zh'?`重启 ${service[lang]}？`:`Restart ${service[lang]}?`);
  caption.setAttribute('role','status');
  const accept=element('button',t('restart')), cancel=element('button',lang==='zh'?'返回':'Back');
- cancel.onclick=()=>location.replace(serviceAddress(service.url));
+ cancel.onclick=()=>location.replace(restartReturnAddress(service));
  accept.onclick=async()=>{
   accept.disabled=true;cancel.disabled=true;caption.textContent=t('restarting')+' · '+service[lang];
   try{
@@ -234,10 +251,10 @@ function prepareServiceRestart(){
    notifyChange();
    for(let i=0;i<90;i++){
     const current=(await api('/api/services')).services.find(item=>item.id===key);
-    if(current?.error)throw Error(current.error);
+    if(current?.error&&!['starting','restarting'].includes(current.state))throw Error(current.error);
     if(current?.state==='running'&&current.url&&(current.pid!==service.pid||current.created!==service.created)){
      await monitorNavigation.waitForRoute(current.url, lang);
-     location.replace(serviceAddress(current.url));return;
+     location.replace(restartReturnAddress(current));return;
     }
     await new Promise(resolve=>setTimeout(resolve,1000));
    }

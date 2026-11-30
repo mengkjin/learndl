@@ -14,7 +14,9 @@ from zipfile import BadZipFile
 from .artifact_library import LOCAL_DATA_TYPES, Library, open_folder, open_local
 from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
 from .mail_html import static_mail_html
+from .restart_control import restart_button, restart_frame_source
 from .page_assets import PAGE_ASSETS, serve_page_asset
+from .warnings import warning_response
 from .services import SERVICES, STATE
 
 
@@ -29,6 +31,8 @@ def main(kind, *, state=STATE):
     title = SERVICES[kind]['zh']
     other_kind = 'model_preview' if kind == 'mail_archive' else 'mail_archive'
     other = SERVICES[other_kind]['port']
+
+    restart_source = restart_frame_source(state)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -54,7 +58,7 @@ def main(kind, *, state=STATE):
                              referrer='same-origin' if html else 'no-referrer')
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                             "connect-src 'self'; img-src data: blob:; frame-src blob:; base-uri 'none'; frame-ancestors 'none'")
+                             f"connect-src 'self'; img-src data: blob:; frame-src blob: {restart_source}; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(output)
 
@@ -76,9 +80,12 @@ def main(kind, *, state=STATE):
             if url.path == '/' or kind == 'model_preview' and url.path in ('/preview', '/manage'):
                 page = Path(__file__).with_name('artifact_library.html').read_text()
                 return self.reply(role_page(page, self.headers).replace('__TOKEN__', token).replace('__TITLE__', title)
-                                  .replace('__KIND__', kind).replace('__OTHER__', str(other)), html=True)
+                                  .replace('__KIND__', kind).replace('__OTHER__', str(other))
+                                  .replace('__RESTART_BUTTON__', restart_button(kind, state=state)), html=True)
             if not self.authorized():
                 return self.reply({'error': 'Forbidden'}, 403)
+            if url.path == '/api/warnings':
+                return self.reply(*warning_response())
             params = parse_qs(url.query)
             def param(name, default=''):
                 return params.get(name, [default])[0]

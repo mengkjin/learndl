@@ -113,6 +113,18 @@ class DashboardTest(unittest.TestCase):
                 self.request('/api/download', query=invalid)
             self.assertEqual(missing.exception.code, 404)
 
+    def test_warning_feed_requires_task_token_and_serves_guest_sessions(self):
+        payload = {'warnings': []}
+        with patch('src.api.task_monitor.launch.warning_response', return_value=(payload, 200)) as warnings:
+            with self.assertRaises(HTTPError) as forbidden:
+                self.request('/api/warnings', token=False)
+            self.assertEqual(forbidden.exception.code, 403)
+            warnings.assert_not_called()
+            headers = {'Authorization': 'Bearer ' + self.token, 'X-LearnDL-Role': 'guest'}
+            with urlopen(Request(self.base + '/api/warnings', headers=headers)) as response:
+                self.assertEqual(json.load(response), payload)
+            warnings.assert_called_once()
+
     def test_remote_latest_history_styles_and_reload(self):
         self.assertEqual(self.get_json('/api/remote')[0]['id'], self.host)
         query = {'host': self.host, 'task': 'run', 'style': 'colored'}
@@ -199,6 +211,49 @@ class DashboardTest(unittest.TestCase):
             stop.assert_called_once_with(target)
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_warning_bar_continues_across_tabs(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        warnings = [dict(id=name, title=[name, name], level='warning', fields=[]) for name in ('First', 'Second')]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            requests = []
+
+            def feed(route):
+                requests.append(route.request.url)
+                route.fulfill(json={'warnings': warnings})
+
+            page.route('**/api/warnings', feed)
+            page.goto(self.base + '/?lang=en')
+            summary = page.locator('.monitor-warning-summary')
+            expect(summary).to_have_text('First')
+            page.get_by_role('button', name='Pause rotation').click()
+            page.get_by_role('button', name='Next warning').click()
+            summary.click()
+            page.locator('nav a[href="/remote"]').click()
+            expect(summary).to_have_text('Second')
+            expect(summary).to_have_attribute('aria-expanded', 'true')
+            expect(page.get_by_role('button', name='Resume rotation')).to_be_visible()
+
+            page.get_by_role('button', name='Close warnings').click()
+            page.locator('nav a[href="/finished"]').click()
+            page.go_back()
+            page.locator('nav a[href="/"]').click()
+            expect(page.locator('.card')).to_have_count(1)
+            expect(page.locator('#monitor-warning-root')).to_be_hidden()
+            self.assertEqual(len(requests), 1)
+
+            warnings.append(dict(id='new', title=['New', 'New'], level='warning', fields=[]))
+            expect(summary).to_have_text('New', timeout=20000)
+            self.assertEqual(len(requests), 2)
+            page.get_by_role('button', name='Close warnings').click()
+            page.reload()
+            expect(summary).to_be_visible()
+            self.assertEqual(len(requests), 3)
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_expands_one_skipped_run_and_switches_between_logs(self):
         from playwright.sync_api import expect, sync_playwright
         wrapper = dict(task_id='managed:scheduler:calendar', script='daily_update_force', status='complete',
@@ -236,7 +291,27 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('h1')).to_have_text('Task Center')
             expect(page.locator('.card')).to_have_count(1)
             expect(page.locator('.output span')).to_have_text('Running output')
+            width = page.get_by_role('separator', name='Resize task list width')
+            height = page.get_by_role('separator', name='Resize task list height')
+            before = page.locator('#sidebar').bounding_box()['width']
+            width.press('ArrowRight')
+            self.assertAlmostEqual(page.locator('#sidebar').bounding_box()['width'] - before, 16, delta=1)
+            height.press('Home')
+            height.press('ArrowDown')
+            expect(page.locator('#cards')).to_have_css('height', '88px')
+            page.locator('#sidebar-toggle').click()
+            self.assertLess(page.locator('#sidebar').bounding_box()['width'], 50)
+            expect(width).to_be_hidden()
+            expect(height).to_be_hidden()
+            page.locator('#sidebar-toggle').click()
+            expect(page.locator('#cards')).to_have_css('height', '88px')
             page.locator('#settings summary').click()
+            restart = page.get_by_role('button', name='Restart service')
+            expect(restart).to_have_attribute('data-service', 'tasks')
+            page.once('dialog', lambda dialog: dialog.dismiss())
+            restart.click()
+            self.assertEqual(page.url, self.base + '/')
+            expect(restart).to_be_enabled()
             slider = page.get_by_role('slider', name='Terminal font size')
             slider.fill('18')
             expect(page.locator('.live-output')).to_have_css('font-size', '18px')
@@ -244,10 +319,9 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.output span')).to_have_count(0)
             phone = browser.new_page(viewport={'width': 375, 'height': 812}, is_mobile=True, has_touch=True)
             phone.goto(self.base)
-            phone.locator('#task-list summary').click()
             expect(phone.locator('#cards')).to_be_hidden()
             expect(phone.locator('.live-output')).to_be_visible()
-            phone.locator('#task-list summary').click()
+            phone.locator('#sidebar-toggle').click()
             expect(phone.locator('.card')).to_be_visible()
             phone.locator('#settings summary').click()
             settings_panel = phone.locator('#settings .monitor-panel').bounding_box()
@@ -267,24 +341,40 @@ class DashboardTest(unittest.TestCase):
             page.locator('nav a[href="/remote"]').click()
             expect(page.locator('#style')).to_have_value('text')
             expect(page.locator('#queue-title')).to_have_text('Running (1) · Queued (1)')
-            from src.api.task_monitor.patch_progress import FILENAME
             from src.shared.file_ops import atomic_json
 
-            progress = dict(host='test server', status='running', applied='0.7.1', target='0.7.2',
-                            patch='0.7.2/001', script='001_update.py', remaining=2, attempt=1,
-                            started=time.time() - 180, sampled_at=time.time())
-            path = self.publisher.shared / FILENAME
-            atomic_json(path, progress)
+            page.route('**/api/warnings', lambda route: route.fulfill(json={'warnings': []}))
+            heartbeat = self.publisher.shared / 'heartbeat.json'
+            atomic_json(heartbeat, {'sampled_at': time.time() - 90})
             page.locator('#refresh-page').click()
-            expect(page.locator('#patch-phase')).to_contain_text('Applying patch')
-            expect(page.locator('#patch-detail')).to_contain_text('Patches remaining 2')
-            atomic_json(path, dict(progress, sampled_at=time.time() - 90))
+            expect(page.locator('.monitor-warning-summary')).to_contain_text('Remote task snapshot is out of date')
+            page.get_by_role('button', name='Close warnings').click()
+            page.locator('nav a[href="/"]').click()
+            expect(page.locator('.card')).to_have_count(1)
+            page.locator('nav a[href="/remote"]').click()
+            expect(page.locator('#sample')).to_contain_text('Snapshot is out of date')
+            expect(page.locator('#monitor-warning-root')).to_be_hidden()
+            atomic_json(heartbeat, {'sampled_at': time.time()})
             page.locator('#refresh-page').click()
-            expect(page.locator('#patch-phase')).to_contain_text('Last reported running')
-            atomic_json(path, dict(host='test server', status='ready', applied='0.7.2', target='0.7.2',
-                                   remaining=0, sampled_at=time.time()))
+            expect(page.locator('.monitor-welcome')).to_have_text('Welcome to Learndl Monitor')
+            expect(page.locator('.monitor-welcome')).to_be_visible()
+            expect(page.locator('.monitor-warning-summary')).to_be_hidden()
+            bar = page.locator('.monitor-warning').bounding_box()
+            header = page.locator('.page-header').bounding_box()
+            nav = page.locator('nav').first.bounding_box()
+            assert bar and header and nav
+            self.assertGreaterEqual(bar['height'], 48)
+            self.assertGreaterEqual(bar['y'] - (header['y'] + header['height']), 16)
+            self.assertGreaterEqual(nav['y'] - (bar['y'] + bar['height']), 16)
+            page.get_by_role('button', name='Dismiss welcome message').click()
+            expect(page.locator('#monitor-warning-root')).to_be_hidden()
+
+            warning = {'id': 'upgrade:local', 'level': 'warning', 'source': ['本机', 'Local'],
+                       'title': ['等待升级', 'Upgrade pending'], 'fields': []}
+            page.route('**/api/warnings', lambda route: route.fulfill(json={'warnings': [warning]}))
             page.locator('#refresh-page').click()
-            expect(page.locator('#patch-phase')).to_have_text('Version ready')
+            expect(page.locator('.monitor-warning-summary')).to_contain_text('Upgrade pending')
+            expect(page.locator('#patch-status')).to_have_count(0)
             expect(page.locator('.card[data-task-id="queued"]')).to_contain_text('Queued')
             expect(page.locator('.output')).to_contain_text('Remote output')
             viewport = page.locator('.live-output')
