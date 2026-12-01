@@ -275,7 +275,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(row['metadata']['subject'], 'Daily run')
         self.assertEqual([item['smtp'] for item in row['metadata']['attachments']], [True, False])
         self.assertEqual([path.read_bytes() for _, path in row['files'][2:]], [b'actual', b'before handoff'])
-        self.assertEqual(library.listing()[0]['mail_type'], 'daily')
+        listed, = library.listing()
+        self.assertEqual(listed['mail_type'], 'daily')
+        self.assertTrue(listed['outbound'])
         self.assertEqual(library.mail_headers(row)['From'], 'automation@example.test')
         self.assertEqual(library.mail_headers(row)['To'], 'research@example.test')
         with patch('src.api.learndl_monitor.artifact_library.open_local') as opener:
@@ -289,8 +291,20 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue(library.manage('delete', [row['id']])[0]['ok'])
         trashed, = library.listing()
         self.assertTrue(trashed['trashed'])
+        self.assertTrue(trashed['outbound'])
         self.assertTrue(library.manage('restore', [trashed['id']])[0]['ok'])
         self.assertEqual(library.listing()[0]['label'], 'Daily run')
+
+        internal = EmailMessage()
+        internal['Subject'] = 'Internal run'
+        internal['From'] = 'Automation <automation@example.test>'
+        internal['To'] = 'AUTOMATION@example.test'
+        internal.set_content('Project notification')
+        retain(outbox, internal, notification_id='internal')
+        self.assertEqual(deliver_pending(outbox, config=self.pub)['published'], 1)
+        self.assertEqual(len(receive(self.rec)), 1)
+        self.assertEqual({row['label']: row['outbound'] for row in library.listing()},
+                         {'Daily run': True, 'Internal run': False})
 
     def test_disabled_mail_override_keeps_archive_private(self):
         from types import SimpleNamespace

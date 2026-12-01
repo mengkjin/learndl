@@ -26,9 +26,12 @@ button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#55c
 .mail-body pre{font-size:12px;line-height:1.45}
 .mail-item-title{display:flex;align-items:baseline;gap:7px}
 .mail-status{flex:none;font-size:12px;color:#9aabba}
-.mail-status[data-state=success]{color:#70d8bc}
-.mail-status[data-state=failed]{color:#ff9e91}
-.mail-status[data-state=running]{color:#ebc27c}
+.mail-status[data-tone=success]{color:#70d8bc}
+.mail-status[data-tone=failed]{color:#ff9e91}
+.mail-status[data-tone=running]{color:#ebc27c}
+.mail-status[data-tone=muted]{color:#88919d}
+.mail-outbound-tag{display:inline-block;flex:none;border:1px solid #8875ab;border-radius:4px;padding:0 4px;color:#dcc8ff;font-size:11px;white-space:nowrap;vertical-align:middle}
+#mail-status-filters label{display:inline-flex;align-items:center;gap:4px}
 #mail-preview:empty{display:none}
 #mail-preview{margin-top:14px}
 #mail-preview img{display:block;max-width:100%;max-height:57vh}
@@ -201,6 +204,9 @@ const terms={
  operation_log:['操作日志','Operation log'], training_history:['训练历史','Training history'],
  exploration:['探索','Exploration'], validation:['验证','Validation'], production:['生产','Production'],
  success:['成功','Success'], failed:['失败','Failed'], skipped:['跳过','Skipped'], running:['进行中','Running'],
+ taskStarted:['已启动','Started'], gitUpdated:['Git 已更新','Git updated'], waiting:['等待中','Waiting'],
+ alert:['告警','Alert'], cancelled:['已取消','Cancelled'], paused:['已暂停','Paused'],
+ hideMailStatus:['隐藏','Hide'],
  interrupted:['中断','Interrupted'], completed:['已完成','Completed'], sent:['已发送','Sent'],
  pending:['待处理','Pending'], queued:['已排队','Queued'], prepared:['已准备','Prepared'],
  modelFolder:['打开模型文件夹','Open model folder'], folder:['打开所在文件夹','Open containing folder'],
@@ -224,6 +230,7 @@ const terms={
  openAttachment:['打开附件','Open attachment'], noAttachments:['无附件。','No attachments.'], noBody:['无正文。','No message body.'],
  htmlPopupBlocked:['请允许此页面打开新标签页。','Allow this site to open a new tab.'],
  mailType:['邮件类型','Mail type'], mailTime:['归档时间','Archive time'], mailTask:['任务','Task'], mailScript:['脚本','Script'],
+ outbound:['外发','Outbound'], hideOutbound:['隐藏外发邮件','Hide outbound mail'],
  From:['发件人','From'], To:['收件人','To'], Cc:['抄送','Cc'], Date:['邮件时间','Message date'],
  research:['研究','Research'], daily:['日更','Daily update'], weekly:['周更','Weekly update'],
  data_update:['数据更新','Data update'], watchdog:['Watchdog 告警','Watchdog alert'],
@@ -287,6 +294,7 @@ const modelFields={type:'module_type',module:'module',stage:'stage',short:'short
 const filterLabels={type:'allTypes',module:'allModules',stage:'allStages',short:'short'};
 const modelSortOptions={original:'originalOrder',created_at:'newestCreated',last_train:'newestTrained',last_test:'newestTested'};
 const mailSortOptions={newest:'newestMail',oldest:'oldestMail',subject:'subjectOrder'};
+const hiddenMailStatuses=['taskStarted','gitUpdated','skipped'];
 function setupModelLayout(){
  const layout=document.querySelector('.layout');
  const preference='learndl-model-preview-';
@@ -594,8 +602,18 @@ function setup(){
   const type=field('mail-type','mailType');
   type.append(option('','allMailTypes'));
   $('status').before(type);
+  const exclusions=field('mail-status-filters','view','div');
+  exclusions.className='toolbar';
+  exclusions.setAttribute('role','group');
+  for(const status of [...hiddenMailStatuses,'outbound']){
+   const check=element('input'), wrapper=element('label');
+   check.type='checkbox';check.value=status;check.checked=true;
+   wrapper.append(check,localized(element('span'),()=>status==='outbound'?t('hideOutbound'):t('hideMailStatus')+' '+t(status)));
+   exclusions.append(wrapper);
+  }
+  $('status').closest('.toolbar').after(exclusions);
  }
- const ids=['search','host','status','view','mail-type',...Object.keys(modelFields),'experiment','dateField','from','to','dateUnknown'];
+ const ids=['search','host','status','view','mail-type','mail-status-filters',...Object.keys(modelFields),'experiment','dateField','from','to','dateUnknown'];
  for(const id of ids)if($(id))$(id).oninput=()=>{mailPage=0;selectedMail.clear();render();};
  $('refresh').onclick=modelPage&&managing?refreshManagement:refresh;
  $('language').value=lang;
@@ -616,11 +634,16 @@ async function refresh(){
  try{
   const data=await (await api(url(modelPage?'/api/models':'/api/list',{run:filters.get('run')||''}))).json();
   rows=modelPage?data.files:data;models=modelPage?data.models:{};
-  options('host',rows.map(r=>r.host),'allHosts');options('status',rows.map(r=>r.metadata?.status),'allStatus');
+  options('host',rows.map(r=>r.host),'allHosts');
   if(modelPage){
    const builds=Object.values(models).flatMap(model=>model.builds);
    for(const [id,key] of Object.entries(modelFields))options(id,builds.map(build=>modelValue(build,key)),filterLabels[id]);
-  }else options('mail-type',rows.map(r=>r.mail_type||'other'),'allMailTypes');
+  }else{
+   const types=rows.map(r=>r.mail_type||'other');
+   if(rows.some(r=>r.outbound))types.push('outbound');
+   options('mail-type',types,'allMailTypes');
+   options('status',rows.map(mailStatus),'allStatus');
+  }
   loaded=true;setNotice(filters.has('run')?()=>t('runFilter'):'');render();
  }catch(error){
   if(!loaded){bindings.delete($('count'));localized($('count'),()=>t('loadFailed'));}
@@ -666,9 +689,12 @@ function render(){
  if(!loaded)return;
  const query=$('search').value.trim().toLowerCase();
  if(modelPage){renderModels(rows.filter(r=>!r.trashed),query);return;}
+ const status=$('status').value, type=$('mail-type').value;
+ const hidden=new Set([...$('mail-status-filters').querySelectorAll(':checked')].map(check=>check.value));
  const matches=rows.filter(visibleState).filter(r=>(!$('host').value||r.host===$('host').value)&&
-  (!$('status').value||r.metadata?.status===$('status').value)&&
-  (!$('mail-type').value||(r.mail_type||'other')===$('mail-type').value)&&
+  (status?mailStatus(r)===status:!hidden.has(mailStatus(r)))&&
+  (type==='outbound'?r.outbound:!type||(r.mail_type||'other')===type)&&
+  (type==='outbound'||!r.outbound||!hidden.has('outbound'))&&
   matchesText([r.label,r.host,r.metadata?.task,r.metadata?.script,r.stamp],query));
  const order=$('mail-sort').value;
  // The listing already orders original message times newest first.
@@ -699,21 +725,66 @@ function mailSortTime(row){
  const time=Date.parse(row.stamp);
  return Number.isFinite(time)?time:Infinity;
 }
+function mailSubjectWithoutPlatform(row){
+ return row.label.replace(/^Learndl\s*\[[^\]]+\]\s*[:：]\s*/i,'');
+}
 function mailSubject(row){
- const subject=row.label.replace(/^Learndl\s*\[[^\]]+\]\s*[:：]\s*/i,'');
+ const subject=mailSubjectWithoutPlatform(row);
  return subject.replace(/^(?:success|succeeded|completed?|fail(?:ed|ure)?|error|killed|timeout|aborted|cancelled|skipped|running|pending)\s+[-–—]\s+/i,'')||subject||row.label;
+}
+function mailStatusKey(value){
+ const status=value?.trim().toLowerCase().replace(/[\s_-]+/g,' ')||'';
+ if(/^(success|succeeded|complete|completed)$/.test(status))return 'success';
+ if(/^(fail|failed|failure|error|killed|timeout|timed out|aborted|interrupted)$/.test(status))return 'failed';
+ if(/^(skipped|skip)$/.test(status))return 'skipped';
+ if(/^(cancelled|canceled)$/.test(status))return 'cancelled';
+ if(status==='started')return 'taskStarted';
+ if(status==='git updated')return 'gitUpdated';
+ if(['running','waiting','pending','paused','alert'].includes(status))return status;
+ return '';
+}
+function mailStatus(row){
+ const [subject,phase,event]=mailSubjectWithoutPlatform(row).toLowerCase().split(/\s+[-–—]\s+/);
+ const raw=row.metadata?.status?.trim(), status=mailStatusKey(raw);
+ // Older Watchdog notifications have no structured event status.
+ if(subject==='watchdog git updated')return 'gitUpdated';
+ if(['watchdog alert','watchdog git update blocked'].includes(subject))return 'alert';
+ if(subject==='watchdog git update paused')return 'paused';
+ if(subject==='maintenance admission delayed')return 'waiting';
+ if(subject==='watchdog idle worklist')return mailStatusKey(event)||status||'unknown';
+ if(subject==='watchdog installation'){
+  if(phase==='check or retiming failed'||phase==='repair_required')return 'failed';
+  return mailStatusKey(phase)||status||'unknown';
+ }
+ if(subject==='learndl version patch failed')return 'failed';
+ if(subject==='learndl version patches completed')return 'success';
+ return status||(phase&&mailStatusKey(subject))||
+  (raw&&raw.toLowerCase()!=='unknown'?raw:'unknown');
+}
+function mailStatusMark(status){
+ if(hiddenMailStatuses.includes(status))return ['●','muted'];
+ if(status==='success')return ['●','success'];
+ if(status==='failed'||status==='alert')return ['◆','failed'];
+ if(status==='running')return ['◐','running'];
+ if(['waiting','pending','paused'].includes(status))return ['○','running'];
+ return ['○','unknown'];
+}
+function outboundTag(){
+ const tag=label('span','outbound');
+ tag.className='mail-outbound-tag';
+ return tag;
 }
 function fileRow(r){
  const shortTitle=mailSubject(r), b=button('',()=>details(r));
  b.className='item';b.dataset.file=r.id;b.setAttribute('aria-current',String(active===r.id));b.title=shortTitle;
  const title=element('span');title.className='mail-item-title';
- const status=r.metadata?.status||'unknown', normalized=status.toLowerCase();
- const state=['success','succeeded','complete','completed'].includes(normalized)?'success':
-  /fail|error|killed|timeout|abort/i.test(normalized)?'failed':/running|pending|start/i.test(normalized)?'running':'unknown';
- const mark=element('span',{success:'●',failed:'◆',running:'◐',unknown:'○'}[state]);
- mark.className='mail-status';mark.dataset.state=state;mark.setAttribute('role','img');
+ const status=mailStatus(r), [symbol,tone]=mailStatusMark(status);
+ const mark=element('span',symbol);
+ mark.className='mail-status';mark.dataset.state=status;mark.dataset.tone=tone;mark.setAttribute('role','img');
  localized(mark,()=>t(status),'aria-label');
+ localized(mark,()=>t(status),'title');
  title.append(mark,element('span',shortTitle));
+ if(r.outbound)title.append(outboundTag());
  b.append(title,localized(element('small'),()=>
   [r.host,r.stamp&&formatDate(r.stamp)].filter(Boolean).join(' · ')));
  return b;
@@ -982,6 +1053,7 @@ function renderMailManagement(pageRows){
   row.insertCell().append(check);
   const subject=row.insertCell();
   subject.textContent=mailSubject(mail);subject.title=mail.label;
+  if(mail.outbound)subject.append(' ',outboundTag());
   row.insertCell().textContent=mail.host;
   localized(row.insertCell(),()=>mail.stamp?formatDate(mail.stamp):t('unknown'));
  }
@@ -1110,6 +1182,7 @@ async function details(r){
  bindings.delete(pane);header.className='row mail-heading';
  if(blobURL){URL.revokeObjectURL(blobURL);blobURL='';}
  header.append(element('h2',r.label));pane.replaceChildren(header);
+ if(r.outbound)header.append(outboundTag());
  if(r.trashed){pane.append(label('p','mustRestore'));return;}
  header.append(action('folder',folder('folder',r.id)));
 
@@ -1128,7 +1201,7 @@ async function details(r){
  field('mailTime',()=>r.stamp?formatDate(r.stamp):t('unknown'));
  field('host',[r.host,m.source].filter(Boolean).join(' · '));
  field('mailTask',m.task);field('mailScript',m.script);
- field('status',()=>t(m.status||'unknown'));field('smtp',()=>t(m.smtp_status||'unknown'));
+ field('status',()=>t(mailStatus(r)));field('smtp',()=>t(m.smtp_status||'unknown'));
  field('started',m.started_at?()=>formatDate(m.started_at):null);
  field('finished',m.finished_at?()=>formatDate(m.finished_at):null);
  field('Git HEAD',m.revision);field('runId',m.task_run_id);

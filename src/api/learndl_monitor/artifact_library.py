@@ -72,6 +72,32 @@ def _mail_timestamp(value):
         return float('-inf')
 
 
+def _read_mail_headers(path):
+    with path.open('rb') as stream:
+        return BytesHeaderParser(policy=policy.default).parsebytes(stream.read(64 * 1024))
+
+
+def _mail_is_outbound(row):
+    """Recognize mail addressed outside the sending account, including older archives."""
+    try:
+        original = row['path'] / 'mail/message.eml'
+        archived = next((path for _, path in row.get('files', ()) if path == original), None)
+        if row.get('trashed'):
+            archived = existing(row['path'], 'mail/message.eml')
+        if archived is None:
+            return False
+        headers = _read_mail_headers(archived)
+
+        def addresses(*keys):
+            return {address.addr_spec.casefold() for key in keys for header in headers.get_all(key, [])
+                    for address in header.addresses if address.username and address.domain}
+
+        senders = addresses('From')
+        return bool(senders and addresses('To', 'Cc', 'Bcc') - senders)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 class Library:
     def __init__(self, kind, config=None, state=STATE):
         self.kind = kind
@@ -244,6 +270,7 @@ class Library:
             public['files'] = [name for name, _ in files]
             if row['type'] == 'mail':
                 public['mail_type'] = _mail_type(row['metadata'])
+                public['outbound'] = _mail_is_outbound(row)
                 public['mail_parts'] = [{'body.txt': 'body', 'message.eml': 'original'}.get(
                     path.name, '') if path.parent == row['path'] / 'mail' else '' for _, path in files]
             if row.get('type') == 'mail' and not row.get('trashed'):
@@ -306,8 +333,7 @@ class Library:
         for index, (_, path) in enumerate(row.get('files', ())):
             if path == original:
                 path, _, _ = self.file(row, index)
-                with path.open('rb') as stream:
-                    message = BytesHeaderParser(policy=policy.default).parsebytes(stream.read(64 * 1024))
+                message = _read_mail_headers(path)
                 return {key: str(message.get(key, '')) for key in ('From', 'To', 'Cc', 'Date')}
         return {}
 
