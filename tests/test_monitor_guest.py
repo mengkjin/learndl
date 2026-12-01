@@ -16,13 +16,14 @@ class GuestAccessTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.state = Path(temporary.name)
 
-    def handler(self, module, port, launch):
+    def handler(self, module, port, launch, *, start_upgrade_worker=None):
         with patch.object(module, 'ThreadingHTTPServer') as server, \
-                patch.object(module.secrets, 'token_urlsafe', return_value='test-token'):
+                patch.object(module.secrets, 'token_urlsafe', return_value='test-token'), \
+                patch.object(console.upgrades, 'start_desktop_worker', side_effect=start_upgrade_worker):
             launch()
         implementation = server.call_args.args[1]
 
-        def request(path, data=None, *, guest=True):
+        def request(path, data=None, *, guest=True, extra_headers=None):
             origin = f'127.0.0.1:{port}'
             body = json.dumps(data).encode() if data is not None else b''
             handler = object.__new__(implementation)
@@ -31,6 +32,8 @@ class GuestAccessTest(unittest.TestCase):
                                'Authorization': 'Bearer test-token', 'Content-Length': str(len(body))}
             if guest:
                 handler.headers.update({'X-LearnDL-Role': 'admin', 'X-Forwarded-Proto': 'https'})
+            if extra_headers:
+                handler.headers.update(extra_headers)
             handler.rfile, handler.wfile = BytesIO(body), BytesIO()
             handler.send_response, handler.send_header, handler.end_headers = MagicMock(), MagicMock(), MagicMock()
             if data is None:
@@ -40,6 +43,19 @@ class GuestAccessTest(unittest.TestCase):
             return handler.send_response.call_args.args[0], handler.wfile.getvalue()
 
         return request
+
+    def test_console_restart_waits_for_an_active_local_upgrade(self):
+        def upgrading(stop, execution_lock):
+            execution_lock.acquire()
+            self.addCleanup(execution_lock.release)
+
+        with patch.object(console, 'STATE', self.state), patch.object(console, 'Manager') as manager, \
+                patch('sys.argv', ['monitor', '--serve']):
+            manager.return_value.restart_status.return_value = None
+            request = self.handler(console, 8500, console.main, start_upgrade_worker=upgrading)
+        status, response = request('/api/restart', {}, guest=False)
+        self.assertEqual(status, 409)
+        self.assertIn('local upgrade is in progress', json.loads(response)['error'])
 
     def test_console_guest_can_control_viewers(self):
         with patch.object(console, 'STATE', self.state), patch.object(console, 'Manager') as manager, \
@@ -51,6 +67,20 @@ class GuestAccessTest(unittest.TestCase):
                          [call('tasks', action, None, None) for action in ('start', 'stop', 'restart')])
         self.assertEqual(request('/api/preferences', {'show_all': True})[0], 200)
         self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'})[0], 403)
+        with patch.object(console.upgrades, 'preview', return_value={'action': 'upgrade'}) as preview, \
+                patch.object(console.upgrades, 'submit', return_value={'id': 'request'}) as submit, \
+                patch.object(console.upgrades, 'installation_preview', return_value={}) as installation:
+            for forwarded in ({'X-LearnDL-Role': 'guest'}, {'X-Forwarded-Proto': 'https'}):
+                for path in ('/api/upgrade', '/api/upgrade/installation'):
+                    self.assertEqual(request(path, guest=False, extra_headers=forwarded)[0], 403)
+                self.assertEqual(request('/api/upgrade', {'id': 'request'},
+                                         guest=False, extra_headers=forwarded)[0], 403)
+            preview.assert_not_called()
+            submit.assert_not_called()
+            installation.assert_not_called()
+            self.assertEqual(request('/api/upgrade', guest=False)[0], 200)
+            self.assertEqual(request('/api/upgrade', {'id': 'request'}, guest=False)[0], 202)
+            submit.assert_called_once_with('request')
         manager.return_value.restart_running.return_value = {'active': True}
         targets = [{'id': 'tasks', 'pid': 1, 'created': 1.0}]
         self.assertEqual(request('/api/restart-services', {'targets': targets})[0], 202)

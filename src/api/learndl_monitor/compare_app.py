@@ -44,7 +44,7 @@ def main():
 
     refresh, (config, custom_periods) = page_toolbar(service='compare', render_settings=comparison_settings)
     st.title(t('模型对比', 'Model Compare'))
-    show_warnings(refresh=refresh)
+    show_warnings(refresh=refresh, service='compare')
     candidates = sorted(PATH.model.rglob('detailed_alpha_data.xlsx'))
     with st.form('comparison'):
         with st.expander(t('模型、日期与比较指标', 'Models, dates and comparison metrics'), expanded=True):

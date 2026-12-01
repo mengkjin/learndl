@@ -57,6 +57,51 @@ test('an old tab recovers credentials after a server restart',async()=>{
  assert.deepEqual(calls,['/api/services','/','/api/services']);
  assert.equal(current.elements.notice.textContent,'');
 });
+
+test('console restart confirms once and waits for the new instance before reloading',async()=>{
+ const operations=[];
+ let reconnects=0,reloads=0;
+ const current=page(async(path,options)=>{
+  if(path==='/api/restart'){
+   operations.push(JSON.parse(options.body));
+   return {ok:true,json:async()=>({instance:'old'})};
+  }
+  if(operations.length&&++reconnects===1)throw Error('Restarting');
+  return {ok:true,json:async()=>({services:[],instance:reconnects>2?'new':'old'})};
+ });
+ await tick();
+ current.context.location.reload=()=>{reloads++;};
+ current.context.confirm=()=>false;
+ await current.elements['restart-console'].onclick();
+ assert.deepEqual(operations,[]);
+ current.context.confirm=()=>true;
+ current.context.setTimeout=(callback,delay)=>delay===500?queueMicrotask(callback):undefined;
+ await current.elements['restart-console'].onclick();
+ assert.deepEqual(operations,[{}]);
+ assert.equal(reconnects,3);
+ assert.equal(reloads,1);
+});
+
+test('bulk restart sends the identities of running services only',async()=>{
+ const services=[
+  {id:'tasks',state:'running',pid:42,created:100,zh:'任务中心'},
+  {id:'storage',state:'stopped',zh:'存储洞察'},
+ ];
+ let targets;
+ const current=page(async(path,options)=>{
+  if(path!=='/api/restart-services')return ok(services);
+  targets=JSON.parse(options.body).targets;
+  return {ok:true,json:async()=>({restart_batch:null})};
+ });
+ await tick();
+ current.context.confirm=message=>{
+  assert.match(message,/任务中心/);
+  assert.doesNotMatch(message,/存储洞察/);
+  return true;
+ };
+ await current.elements['restart-services'].onclick();
+ assert.deepEqual(targets,[{id:'tasks',pid:42,created:100}]);
+});
 test('mobile service links keep the browser host, port, deep link and language', async()=>{
  const current=page(async()=>ok([]));
  await tick();
@@ -119,4 +164,19 @@ test('inline restart checks the active service origin and PID before submitting'
  for(const [origin,pid] of [['http://127.0.0.1:8503',42],['http://127.0.0.1:8502',41],['https://other.invalid',42]]){
   assert.deepEqual((await run(origin,pid)).operations,[]);
  }
+});
+
+test('maintenance requests explain old console HTML responses and preserve JSON errors', async()=>{
+ const warningBar=fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8');
+ const context=vm.createContext({AbortSignal, document:{getElementById:()=>null}});
+ vm.runInContext(warningBar,context);
+ const request=(path,lang)=>vm.runInContext('monitorUpgradeRequest('+JSON.stringify(path)+
+  ',"token",'+JSON.stringify(lang)+')',context);
+ context.fetch=async()=>new Response('<!DOCTYPE html>',{status:404});
+ await assert.rejects(request('/api/upgrade','zh'),/请重启 Learndl Monitor 控制台/);
+ await assert.rejects(request('/api/upgrade/installation','en'),/Restart Learndl Monitor/);
+ context.fetch=async()=>new Response('<!DOCTYPE html>',{status:502});
+ await assert.rejects(request('/api/services','en'),/HTTP 502/);
+ context.fetch=async()=>new Response('{"error":"The plan changed."}',{status:409});
+ await assert.rejects(request('/api/upgrade','en'),/The plan changed/);
 });

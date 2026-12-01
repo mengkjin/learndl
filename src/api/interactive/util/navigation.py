@@ -166,7 +166,7 @@ def page_setup(navigation_position : NavigationPosition | None = None):
     from .control_panel.popovers import GlobalSettingsPopover
 
     refresh, _ = page_toolbar(default='en', service='research', render_settings=GlobalSettingsPopover().popover)
-    show_warnings(refresh=refresh)
+    show_warnings(refresh=refresh, service='research')
     if refresh:
         ControlRefreshInteractiveButton().run()
     pg = top_navigation(hidden = navigation_position == 'sidebar')

@@ -35,7 +35,11 @@ class MonitorWarningTest(unittest.TestCase):
                     local, remote = warnings
                     self.assertEqual(local['title'][1], title)
                     self.assertEqual(remote['title'][1], title + ' at last sync')
-                    self.assertEqual(local['fields'], remote['fields'])
+                    fields = [field for field in local['fields'] if field['label'][1] != 'Next step']
+                    self.assertEqual(fields, remote['fields'][:-1])
+                    actions = {'pending': ['upgrade'], 'failed': ['retry'], 'interrupted': ['retry']}
+                    self.assertEqual(local['solutions'], actions.get(phase, []))
+                    self.assertEqual(remote['solutions'], [])
                     details = {field['label'][1]: field['value'] for field in local['fields']}
                     self.assertEqual(details['Attempt'], 2)
                     self.assertEqual(details.get('Reason', ''), error)

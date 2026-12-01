@@ -22,6 +22,7 @@ from .preferences import Preferences
 from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, role_page
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warnings import warning_response
+from . import upgrades
 from .services import ROOT, STATE, Manager, SERVICES
 
 __all__ = ['main']
@@ -78,6 +79,8 @@ def main():
     preferences = Preferences(STATE, SERVICES)
     origin = f'http://127.0.0.1:{args.port}'
     operations = threading.Lock()
+    upgrade_execution = threading.Lock()
+    stop_upgrades = threading.Event()
     restarting = False
 
     class Handler(BaseHTTPRequestHandler):
@@ -134,6 +137,10 @@ def main():
                             'services': [manager.snapshot(key) for key in SERVICES if not guest or key in GUEST_SERVICES],
                             'preferences': preferences.read(), 'instance': instance,
                             'restart_batch': manager.restart_status()})
+            elif path in ('/api/upgrade', '/api/upgrade/installation'):
+                if guest:
+                    return self.reply({'error': ADMIN_REQUIRED}, 403)
+                self.upgrade_operation(upgrades.preview if path == '/api/upgrade' else upgrades.installation_preview)
             elif path == '/api/warnings':
                 self.reply(*warning_response())
             elif self.path == '/api/resources':
@@ -159,7 +166,7 @@ def main():
             if not self.authorized() or self.headers.get('Origin') != origin:
                 self.reply({'error': 'Console request was not authorized.'}, 403)
                 return
-            if self.path not in ('/api/action', '/api/preferences', '/api/restart', '/api/restart-services'):
+            if self.path not in ('/api/action', '/api/preferences', '/api/restart', '/api/restart-services', '/api/upgrade'):
                 self.reply({'error': 'Unknown console operation.'}, 404)
                 return
             try:
@@ -171,10 +178,24 @@ def main():
                     raise ValueError('Expected an object')
                 if is_guest(self.headers) and not permits_guest_action('console', self.path, data):
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
+                if self.path == '/api/upgrade':
+                    return self.upgrade_operation(lambda: upgrades.submit(data.get('id')), 202)
                 with operations:
                     self.handle_operation(data)
             except (ValueError, KeyError) as exc:
                 self.reply({'error': str(exc)}, 400)
+
+        def upgrade_operation(self, operation, code=200):
+            from src.automation.version_patch import MigrationError
+            import sqlite3
+
+            try:
+                self.reply(operation(), code)
+            except ValueError as exc:
+                self.reply({'error': str(exc)}, 409)
+            except (MigrationError, OSError, RuntimeError, sqlite3.Error, SyntaxError,
+                    subprocess.SubprocessError, portalocker.LockException) as exc:
+                self.reply({'error': str(exc)}, 503)
 
         def handle_operation(self, data):
             nonlocal restarting
@@ -196,13 +217,20 @@ def main():
                 if (batch and batch['active']) or any(lock.locked() for lock in manager.locks.values()):
                     self.reply({'error': 'A service operation is in progress. Try again shortly.'}, 409)
                     return
-                with interface_operation(STATE, key='console'):
-                    restarting = True
-                    try:
-                        self.reply({'instance': instance}, 202)
-                    finally:
-                        # shutdown() must run outside the serve_forever thread.
-                        threading.Thread(target=server.shutdown).start()
+                if not upgrade_execution.acquire(blocking=False):
+                    self.reply({'error': 'A local upgrade is in progress. Try restarting the console shortly.'}, 409)
+                    return
+                try:
+                    with interface_operation(STATE, key='console'):
+                        stop_upgrades.set()
+                        restarting = True
+                        try:
+                            self.reply({'instance': instance}, 202)
+                        finally:
+                            # shutdown() must run outside the serve_forever thread.
+                            threading.Thread(target=server.shutdown).start()
+                finally:
+                    upgrade_execution.release()
             else:
                 manager.submit(data['service'], data['action'], data.get('pid'), data.get('created'))
                 self.reply({'accepted': True}, 202)
@@ -211,7 +239,11 @@ def main():
         with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
             record.write_text(json.dumps({'url': origin, 'token': token, 'pid': os.getpid(), 'created': psutil.Process().create_time()}))
             record.chmod(0o600)
-            server.serve_forever()
+            upgrades.start_desktop_worker(stop_upgrades, upgrade_execution)
+            try:
+                server.serve_forever()
+            finally:
+                stop_upgrades.set()
     if restarting:
         os.execv(sys.executable, [sys.executable, '-m', 'src.api.learndl_monitor', '--serve', '--port', str(args.port)])
 

@@ -73,3 +73,21 @@ button.monitor-sidebar-toggle:is(:hover,:focus-visible) { border-color:#55ccb9; 
 .monitor-sidebar-toggle[aria-expanded=false] { justify-content:center; padding-inline:0; }
 .monitor-sidebar-toggle[aria-expanded=false]::before { content:"›"; }
 .monitor-sidebar-toggle[aria-expanded=false] > span { display:none; }
+
+.monitor-warning-solutions { margin-top:12px; }
+.monitor-warning-solutions h3 { margin:0 0 6px; padding:0; font:inherit; font-weight:600; }
+.monitor-warning-options { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.monitor-warning-options button { min-height:36px; padding-inline:10px; border-color:currentColor; }
+.monitor-warning-options button:disabled { opacity:.7; cursor:default; }
+.monitor-upgrade-dialog {
+  box-sizing:border-box; width:min(44rem,calc(100vw - 24px)); max-height:85dvh;
+  border:1px solid #53667c; border-radius:10px; padding:16px; background:#17212c; color:#e2e8f0;
+}
+.monitor-upgrade-dialog::backdrop { background:#0009; }
+.monitor-upgrade-dialog h2 { margin:0 0 12px; font-size:18px; }
+.monitor-upgrade-dialog pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.5 system-ui; }
+.monitor-upgrade-dialog form { display:flex; justify-content:flex-end; gap:8px; }
+.monitor-upgrade-dialog button { border:1px solid #53667c; border-radius:6px; padding:7px 12px;
+  background:#202c3a; color:inherit; font:inherit; cursor:pointer; }
+.monitor-upgrade-dialog button[value="confirm"] { background:#27564f; border-color:#55ccb9; }
+.monitor-upgrade-dialog [hidden] { display:none; }

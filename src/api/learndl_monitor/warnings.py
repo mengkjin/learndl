@@ -45,14 +45,28 @@ def _upgrade(identity, host, progress, *, remote, now):
         (('尝试次数', 'Attempt'), progress.get('attempt')),
         (('原因', 'Reason'), progress.get('error') or None),
     ]
+    solutions = []
+    if remote:
+        fields.append((('操作位置', 'Where to act'), ('请在目标主机操作', 'Use Monitor on the target host')))
+    elif phase in ('pending', 'partial', 'failed', 'interrupted'):
+        solutions.append('retry' if phase in ('failed', 'interrupted') else 'upgrade')
+    elif phase in ('uninitialized', 'unconfirmed', 'unavailable'):
+        instructions = {
+            'uninitialized': ('先在本机终端核实数据版本，再登记升级基线。', 'Verify the data version and initialize the baseline in the local terminal.'),
+            'unconfirmed': ('等待维护程序核对账本。无 Watchdog 的主机可以在本机终端运行 version_patch apply 核对。',
+                            'Wait for maintenance to reconcile the ledger. On a host without Watchdog, run version_patch apply locally to reconcile.'),
+            'unavailable': ('在本机终端运行 version_patch status 查看原因。', 'Run version_patch status in the local terminal to inspect the problem.'),
+        }
+        fields.append((('处理指引', 'Next step'), instructions[phase]))
     return {
         'id': f'upgrade:{identity}',
         'level': 'error' if phase in ('failed', 'interrupted', 'unavailable') else 'warning',
         'title': title,
         'source': (host, host) if remote else ('本机', 'Local'),
         'fields': [{'label': label, 'value': value} for label, value in fields
-                   if type(value) in (str, int)],
+                   if type(value) in (str, int, tuple)],
         'sampled_at': sampled,
+        'solutions': solutions,
     }
 
 
@@ -62,9 +76,52 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
 
     now = time.time() if now is None else now
     result = []
-    local = _upgrade('local', None, patch_progress.snapshot(root, runtime), remote=False, now=now)
+    from src.automation import upgrade_requests
+
+    progress = patch_progress.snapshot(root, runtime)
+    local = _upgrade('local', None, progress, remote=False, now=now)
+    directory = runtime / 'scheduling'
     if local:
+        row = upgrade_requests.read(directory)
+        if row.get('target') == progress.get('target') and row.get('phase') in upgrade_requests.ACTIVE | {'failed', 'cancelled'}:
+            phase = row['phase']
+            local['request'] = {key: row[key] for key in ('id', 'phase', 'updated_at')}
+            if phase in upgrade_requests.ACTIVE:
+                local['solutions'] = []
+                if progress['status'] == 'running':
+                    local['request']['phase'] = 'running'
+                else:
+                    local['title'] = ('已排队升级', 'Upgrade queued') if phase == 'queued' else ('升级中', 'Upgrading')
+            reason = row.get('reason')
+            if row.get('mode') == 'watchdog' and phase == 'queued':
+                reason = (upgrade_requests.watchdog_blocker(directory) or
+                          upgrade_requests.read(directory, 'git-channel.json').get('reason') or reason)
+            localized = {
+                'watchdog_not_configured': ('服务器维护通道尚未启用', 'The server maintenance channel is not configured'),
+                'watchdog_stale': ('服务器维护 worker 状态过期', 'The server maintenance worker has not checked in'),
+                'checkout_changed': ('代码修订已改变，请重新确认', 'The checkout changed. Review and confirm again.'),
+                'patch_changed': ('补丁状态已改变，请重新核对', 'Patch status changed. Review it again.'),
+            }
+            local['fields'].append({'label': ('更新时间', 'Updated'), 'timestamp': row['updated_at']})
+            if reason:
+                local['fields'].append({'label': ('请求详情', 'Request details'), 'value': localized.get(reason, reason)})
         result.append(local)
+    if (directory / 'installed.json').is_file() or (directory / 'installation-check.json').is_file():
+        from .upgrades import installation_status
+
+        try:
+            installation = installation_status(directory)
+        except (OSError, ValueError):
+            installation = {'label': ('无法读取安装状态', 'Installation status unavailable'), 'reason': None}
+        if installation:
+            fields = [{'label': ('安装状态', 'Installation status'), 'value': installation['label']}]
+            if installation.get('expires_at') and installation['phase'] == 'waiting':
+                fields.append({'label': ('授权截止', 'Authorization expires'), 'timestamp': installation['expires_at']})
+            if installation['reason']:
+                fields.append({'label': ('原因', 'Reason'), 'value': installation['reason']})
+            result.append(dict(id='installation:local', level='warning', source=('本机', 'Local'),
+                               title=('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'),
+                               fields=fields, solutions=['installation']))
     if shared_root is None:
         return result
     local_directory = task_key(source_host) if source_host else None

@@ -13,6 +13,10 @@ header{display:flex;justify-content:space-between;align-items:center;margin-bott
 #filter-options label{display:flex;align-items:center;gap:8px;padding:6px 2px;cursor:pointer}
 #filter-options input{accent-color:#55ccb9}
 #show-all{margin-top:8px}
+#restart-settings{display:grid;gap:8px;margin:0 0 14px}
+#restart-settings button{text-align:start}
+#console-restart-status{margin:0 0 14px}
+#console-restart-status:empty{display:none}
 #syncthing-link{display:block;margin-top:12px;padding-top:12px;border-top:1px solid #344355;color:#8de2d3}
 #syncthing-link[aria-disabled=true]{color:#a8bdcc}
 #batch-status{white-space:pre-line;color:#a8bdcc;margin:0 0 14px}
@@ -62,16 +66,20 @@ h2:hover+.tooltip,h2:focus+.tooltip{display:block}#notice{color:#ffb6a6;margin-b
     <label class="monitor-field"><span data-monitor-label="language">页面语言</span>
      <select id="language"><option value="zh">中文</option><option value="en">English</option></select>
     </label>
+    <div id="restart-settings">
+     <button id="restart-console" type="button" data-monitor-label="restartConsole" disabled>重启控制台</button>
+     <button id="restart-services" type="button" data-monitor-label="restart" disabled>重启运行中的子服务</button>
+    </div>
     <h2 class="monitor-section-title" id="service-list-title">子服务列表</h2>
     <div id="filter-options"></div><button id="show-all" type="button"></button>
    </div>
   </details>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
-  <button class="monitor-icon" id="restart-services" type="button" data-monitor-icon="restart" aria-label="重启运行中的子服务" disabled></button>
  </div>
 </header>
 <div id="monitor-warning-root" data-token-meta="console-token" hidden></div>
 <div id="notice" role="alert"></div><div id="preferences-error" role="alert"></div>
+<p id="console-restart-status" role="status"></p>
 <p id="batch-status" role="status"></p>
 <section class="actions" id="restart-request" hidden></section>
 <section class="grid" id="cards"></section>
@@ -86,7 +94,7 @@ let lang=monitorNavigation.language(),services=[];
 history.replaceState(null,'',location.pathname);
 let hiddenServices=new Set(),preferencesReady=false,savingPreferences=false,preferencesGeneration=0;
 let serviceOrder=[];
-let submittingBatch=false,batch=null,resource=null,loadingResources=false,resourceError="";
+let restartingConsole=false,submittingBatch=false,batch=null,resource=null,loadingResources=false,resourceError="";
 const labels={
  zh:{start:'启动',open:'打开',restart:'重启',stop:'关闭',stopped:'已关闭',running:'运行中',starting:'启动中',stopping:'关闭中',restarting:'重启中',scanning:'扫描中',unavailable:'未就绪',managed:'控制台启动',external:'外部发现',confirm:'确认执行此操作？',descriptions:{mail_archive:'同步邮件、执行信息及附件',model_preview:'训练、测试日志与实验结果',compare:'已有模型结果的交互对比',experiments:'TensorBoard 与 Optuna 多实例管理',tasks:'任务状态、运行输出与进程管理',storage:'磁盘占用、目录分布与快照报告',research:'数据、模型与研究工作流'}},
  en:{start:'Start',open:'Open',restart:'Restart',stop:'Stop',stopped:'Stopped',running:'Running',starting:'Starting',stopping:'Stopping',restarting:'Restarting',scanning:'Scanning',unavailable:'Not ready',managed:'Console managed',external:'Discovered externally',confirm:'Confirm this operation?',descriptions:{mail_archive:'Synced mail and attachments',model_preview:'Training and test logs and results',compare:'Interactive comparison of existing model results',experiments:'TensorBoard and Optuna instance management',tasks:'Task status, live output and process controls',storage:'Disk usage, directory insights and snapshot reports',research:'Data, models and research workflows'}}
@@ -116,7 +124,7 @@ async function api(path,body,retry=true){
  if(!r.ok){
   const fallback=lang==='zh'?'请求失败，请稍后重试。':'Request failed. Please try again.';
   const error=await r.json().catch(()=>({}));
-  if(r.status===403&&!error.error&&['/api/preferences','/api/restart-services','/api/resources'].includes(path)){
+  if(r.status===403&&!error.error&&['/api/preferences','/api/restart','/api/restart-services','/api/resources'].includes(path)){
    throw Error(lang==='zh'?'当前控制台后端尚未更新，请从 CLI 重启 Learndl Monitor。':'This console is running an older backend. Restart Learndl Monitor from the CLI.');
   }
   throw Error(error.error||fallback);
@@ -156,7 +164,8 @@ function renderSettings(ordered){
 const batchActive=()=>submittingBatch||batch?.active;
 const runningServices=()=>services.filter(item=>item.state==='running'&&item.pid);
 function renderBatch(){
- document.getElementById('restart-services').disabled=!!batchActive()||!runningServices().length;
+ document.getElementById('restart-console').disabled=!preferencesReady||restartingConsole||!!batchActive();
+ document.getElementById('restart-services').disabled=restartingConsole||!!batchActive()||!runningServices().length;
  const status=document.getElementById('batch-status');
  if(submittingBatch&&!batch?.active){status.textContent=lang==='zh'?'正在提交重启请求…':'Requesting service restarts…';return;}
  if(!batch){status.textContent='';return;}
@@ -171,9 +180,35 @@ function renderBatch(){
  })].join('\n');
  if(status.textContent!==message)status.textContent=message;
 }
+async function restartConsole(){
+ if(restartingConsole||batchActive()||!preferencesReady)return;
+ if(!confirm(lang==='zh'?'确认重启 Learndl Monitor 控制台？':'Restart the Learndl Monitor console?'))return;
+ const status=document.getElementById('console-restart-status');
+ restartingConsole=true;
+ renderBatch();
+ status.textContent=lang==='zh'?'正在重启控制台，等待重新连接…':'Restarting the console and waiting to reconnect…';
+ try{
+  const {instance}=await api('/api/restart',{});
+  const deadline=Date.now()+30000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,500));
+   const current=await api('/api/services').catch(()=>null);
+   if(current?.instance&&current.instance!==instance){
+    location.reload();
+    return;
+   }
+  }
+  throw Error(lang==='zh'?'控制台重连超时，请检查控制台是否已启动。':'The console did not reconnect in time. Check whether it is running.');
+ }catch(error){
+  status.textContent=error.message;
+  restartingConsole=false;
+  renderBatch();
+  refresh();
+ }
+}
 async function restartServices(){
  const targets=runningServices();
- if(batchActive()||!targets.length)return;
+ if(restartingConsole||batchActive()||!targets.length)return;
  const caption=lang==='zh'?'重启以下正在运行的子服务？':'Restart these running services?';
  if(!confirm(caption+'\n'+targets.map(item=>item[lang]).join('\n')))return;
  submittingBatch=true;render();
@@ -374,6 +409,7 @@ function notifyChange(){
  try{localStorage.setItem('learndl-services-changed',Date.now()+':'+Math.random());}catch{}
 }
 function refresh(){
+ if(restartingConsole)return Promise.resolve();
  if(refreshing){refreshAgain=true;return refreshing;}
  refreshing=(async()=>{
   try{
@@ -404,6 +440,7 @@ document.getElementById('language').value=lang;
 document.getElementById('language').onchange=e=>{lang=e.target.value;localStorage.setItem('learndl-language',lang);render();renderResources();};
 document.getElementById('show-all').onclick=()=>savePreferences({show_all:true});
 document.getElementById('empty-show-all').onclick=()=>savePreferences({show_all:true},true);
+document.getElementById('restart-console').onclick=restartConsole;
 document.getElementById('restart-services').onclick=restartServices;
 document.getElementById('resources').ontoggle=refreshResources;
 document.getElementById('refresh-page').onclick=async event=>{

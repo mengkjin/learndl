@@ -21,14 +21,29 @@ class MonitorWarningBar {
             <button type="button" data-warning-action="close">×</button>
           </div>
         </div>
-        <div id="monitor-warning-details" class="monitor-warning-details" hidden></div>
-      </section>`;
+        <div id="monitor-warning-details" class="monitor-warning-details" hidden>
+          <dl></dl>
+          <section class="monitor-warning-solutions" aria-labelledby="monitor-warning-solutions-title" hidden>
+            <h3 id="monitor-warning-solutions-title"></h3>
+            <div class="monitor-warning-options"></div>
+          </section>
+        </div>
+      </section>
+      <dialog class="monitor-upgrade-dialog" aria-labelledby="monitor-upgrade-title">
+        <h2 id="monitor-upgrade-title"></h2>
+        <pre></pre>
+        <form method="dialog"><button type="submit"></button><button type="submit" value="confirm"></button></form>
+      </dialog>`;
     this.panel = root.querySelector('section');
     this.summary = root.querySelector('.monitor-warning-summary');
     this.welcome = root.querySelector('.monitor-welcome');
     this.indicator = root.querySelector('.monitor-warning-indicator');
+    this.dialog = root.querySelector('dialog');
     this.count = root.querySelector('.monitor-warning-count');
     this.details = root.querySelector('.monitor-warning-details');
+    this.fields = this.details.querySelector('dl');
+    this.solutions = this.details.querySelector('.monitor-warning-solutions');
+    this.options = this.solutions.querySelector('.monitor-warning-options');
     this.buttons = Object.fromEntries([...root.querySelectorAll('[data-warning-action]')]
       .map(button => [button.dataset.warningAction, button]));
     this.summary.onclick = () => {
@@ -65,7 +80,7 @@ class MonitorWarningBar {
       if (!this.root.isConnected) { this.stop(); return; }
       this.state.nextRotation = Date.now() + 6000;
       this.timer = setTimeout(rotate, 6000);
-      if (this.root.hidden || document.hidden || this.state.expanded || this.state.paused ||
+      if (this.root.hidden || document.hidden || this.state.expanded || this.state.paused || this.operationBusy ||
           matchMedia('(prefers-reduced-motion: reduce)').matches ||
           this.panel.matches(':hover, :focus-within')) return;
       this.move(1);
@@ -152,6 +167,7 @@ class MonitorWarningBar {
     this.buttons.pause.setAttribute('aria-pressed', String(this.state.paused));
     this.details.hidden = !this.state.expanded;
     if (!this.state.expanded) return;
+    this.renderSolutions(item);
     const detailsKey = JSON.stringify([item.id, this.lang, item.fields, item.sampled_at]);
     if (this.details.dataset.detailsKey === detailsKey) return;
     this.details.dataset.detailsKey = detailsKey;
@@ -160,20 +176,199 @@ class MonitorWarningBar {
       const stamp = new Date(item.sampled_at * 1000);
       fields.push({label: ['采样时间', 'Sampled at'], value: stamp.toLocaleString(this.lang === 'en' ? 'en-US' : 'zh-CN')});
     }
-    const details = document.createElement('dl');
+    const details = document.createDocumentFragment();
     for (const field of fields) {
       const term = document.createElement('dt');
       const value = document.createElement('dd');
       term.textContent = text(field.label);
-      value.textContent = Array.isArray(field.value) ? text(field.value) : String(field.value);
+      value.textContent = field.timestamp ? new Date(field.timestamp * 1000).toLocaleString(this.lang === 'en' ? 'en-US' : 'zh-CN')
+        : Array.isArray(field.value) ? text(field.value) : String(field.value);
       details.append(term, value);
     }
-    this.details.replaceChildren(details);
+    this.fields.replaceChildren(details);
   }
+
+  renderSolutions(item) {
+    const en = this.lang === 'en';
+    const recent = this.submitted;
+    const confirmed = recent && item?.id === 'upgrade:local' && !item.request &&
+      (item.sampled_at ?? 0) < recent.updated_at ? recent : item?.request;
+    const active = ['queued', 'running'].includes(confirmed?.phase);
+    const labels = new Map([
+      ['upgrade', en ? 'Upgrade' : '升级'],
+      ['retry', en ? 'Retry patch' : '重试补丁'],
+      ['installation', en ? 'View installation changes' : '查看安装差异'],
+    ]);
+    // Older service processes can still return a single action.
+    const offered = item.solutions ?? (item.action ? [item.action] : []);
+    const actions = this.transport ? offered.filter(action =>
+      labels.has(action) && !(active && ['upgrade', 'retry'].includes(action))) : [];
+    const localOnly = !this.transport && offered.some(action => labels.has(action));
+    const status = active ? (confirmed.phase === 'running' ? (en ? 'Upgrading' : '升级中') :
+      (en ? 'Queued' : '已排队')) : '';
+    this.solutions.hidden = !actions.length && !status && !localOnly;
+    if (this.solutions.hidden) return;
+    const key = JSON.stringify([item.id, this.lang, actions, status, localOnly, Boolean(this.operationBusy)]);
+    if (this.solutions.dataset.content === key) return;
+    this.solutions.dataset.content = key;
+    this.solutions.querySelector('h3').textContent = en ? 'Solutions' : '解决方案';
+    const options = document.createDocumentFragment();
+    if (status) {
+      const message = document.createElement('span');
+      message.setAttribute('role', 'status');
+      message.textContent = status;
+      options.append(message);
+    }
+    if (localOnly) {
+      const message = document.createElement('span');
+      message.textContent = en ? 'Open Learndl Monitor on the host to handle this warning.' :
+        '请在目标主机本机打开 Learndl Monitor 处理此警告。';
+      options.append(message);
+    }
+    for (const action of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = labels.get(action);
+      button.disabled = Boolean(this.operationBusy);
+      button.onclick = () => this.handleOperation(action);
+      options.append(button);
+    }
+    this.options.replaceChildren(options);
+  }
+
+  showDialog(title, body, confirm) {
+    this.dialog.querySelector('h2').textContent = title;
+    this.dialog.querySelector('pre').textContent = body;
+    const [cancel, accept] = this.dialog.querySelectorAll('button');
+    cancel.textContent = confirm ? (this.lang === 'en' ? 'Cancel' : '取消') : (this.lang === 'en' ? 'Close' : '关闭');
+    accept.hidden = !confirm;
+    accept.textContent = confirm || '';
+    this.dialog.returnValue = '';
+    return new Promise(resolve => {
+      this.dialog.addEventListener('close', () => resolve(this.dialog.returnValue === 'confirm'), {once:true});
+      this.dialog.showModal();
+    });
+  }
+
+  async handleOperation(action) {
+    if (!this.transport || this.operationBusy) return;
+    const en = this.lang === 'en', t = (zh, english) => en ? english : zh;
+    this.operationBusy = true;
+    this.render();
+    try {
+      if (action === 'installation') {
+        const plan = await this.transport('installation', null, this.lang);
+        const details = Object.entries(plan.changes || {}).map(([file, diff]) => file + '\n' + diff);
+        await this.showDialog(t('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'), [
+          plan.host, plan.status?.label?.[en ? 1 : 0], plan.status?.reason, plan.error,
+          ...details, t('在目标服务器终端预览，再通过 sudo 确认延期安装：', 'Preview and authorize deferred installation with sudo in the server terminal:'),
+          plan.preview, plan.defer,
+        ].filter(Boolean).join('\n\n'));
+        return;
+      }
+      const plan = await this.transport('preview', null, this.lang);
+      if (plan.request) {
+        this.submitted = plan.request;
+        this.refreshFeed?.();
+        return;
+      }
+      const title = t('确认本机数据升级', 'Confirm local data upgrade');
+      if (!plan.action) {
+        const detail = {
+          watchdog_not_configured:t('服务器维护通道尚未启用。', 'The server maintenance channel is not configured.'),
+          watchdog_stale:t('服务器维护 worker 状态过期，请检查服务器的维护定时器。', 'The server maintenance worker has not checked in. Check its timer.'),
+        }[plan.blocker] || t('升级状态已变化，请查看最新警告。', 'The upgrade status changed. Check the latest warning.');
+        await this.showDialog(title, detail);
+        this.refreshFeed?.();
+        return;
+      }
+      if (plan.action !== action) {
+        await this.showDialog(title, t('升级状态已变化，请重新查看警告。', 'The upgrade status changed. Review the warning again.'));
+        this.refreshFeed?.();
+        return;
+      }
+      const confirm = plan.action === 'retry' ? t('重试此补丁', 'Retry this patch') : t('确认升级', 'Confirm upgrade');
+      const body = [
+        plan.host, plan.applied + ' → ' + plan.target,
+        t('待处理补丁 ', 'Patches remaining ') + plan.remaining,
+        plan.remaining === 0 && t('本次只更新版本记录。', 'This only updates the recorded data version.'),
+        plan.patch, plan.reason, plan.log,
+        plan.mode === 'watchdog' ? t('由服务器维护 worker 在空闲时执行。', 'The server maintenance worker will run this when idle.')
+          : t('如有任务运行，本机会等到空闲后执行。', 'If work is active, the desktop will wait for an idle window.'),
+      ].filter(Boolean).join('\n');
+      if (await this.showDialog(title, body, confirm)) {
+        this.submitted = await this.transport('submit', plan.id, this.lang);
+        this.refreshFeed?.();
+      }
+    } catch (error) {
+      await this.showDialog(t('无法提交维护操作', 'Maintenance operation unavailable'), error.message);
+    } finally {
+      this.operationBusy = false;
+      this.render();
+    }
+  }
+}
+
+async function monitorUpgradeRequest(path, token, lang, body) {
+  const en = lang === 'en';
+  const headers = {Authorization:'Bearer ' + token};
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {headers, cache:'no-store', signal:AbortSignal.timeout(25000),
+    method:body ? 'POST' : 'GET', body:JSON.stringify(body)});
+  const data = await response.json().catch(() => null);
+  if (response.ok && data && typeof data === 'object' && !Array.isArray(data)) return data;
+  if (response.status === 404 && path.startsWith('/api/upgrade')) {
+    throw Error(en ? 'The running console does not support upgrade requests yet. Restart Learndl Monitor and try again.' :
+      '当前运行的控制台尚不支持升级请求。请重启 Learndl Monitor 控制台后重试。');
+  }
+  if (data?.error) throw Error(data.error);
+  throw Error(en ? `The console returned an unexpected response (HTTP ${response.status}).` :
+    `控制台返回了异常响应（HTTP ${response.status}）。`);
+}
+
+function upgradeTransport(service) {
+  return async (operation, id, lang) => {
+    if (!service) {
+      const path = operation === 'installation' ? '/api/upgrade/installation' : '/api/upgrade';
+      const token = document.querySelector('meta[name="console-token"]').content;
+      return monitorUpgradeRequest(path, token, lang, operation === 'submit' ? {id} : undefined);
+    }
+    const bridge = new URL('/service-restart', location.origin);
+    bridge.port = service.consolePort;
+    return new Promise((resolve, reject) => {
+      const frame = document.createElement('iframe');
+      frame.hidden = true;
+      frame.title = lang === 'en' ? 'Monitor maintenance' : 'Monitor 维护';
+      frame.src = bridge.href;
+      const timeout = setTimeout(() => finish({error:lang === 'en' ?
+        'The console did not respond. Check the warning before submitting again.' : '控制台未响应，请先查看警告状态再重新提交。'}), 32000);
+      function finish(data) {
+        clearTimeout(timeout);
+        window.removeEventListener('message', receive);
+        frame.remove();
+        if (data.error) reject(Error(data.error));
+        else resolve(data.result);
+      }
+      function receive(event) {
+        if (event.origin === bridge.origin && event.source === frame.contentWindow &&
+            event.data?.type === 'monitor-upgrade-result') finish(event.data);
+      }
+      window.addEventListener('message', receive);
+      frame.onload = () => frame.contentWindow.postMessage({
+        type:'monitor-upgrade', operation, id, service:service.service, pid:Number(service.pid), lang,
+      }, bridge.origin);
+      document.body.append(frame);
+    });
+  };
 }
 
 function mountNativeWarnings(root) {
   const bar = new MonitorWarningBar(root);
+  if (document.documentElement.dataset.monitorRole === 'admin' && location.hostname === '127.0.0.1') {
+    const service = document.querySelector('.service-restart')?.dataset;
+    if (service || document.querySelector('meta[name="console-token"]')) bar.transport = upgradeTransport(service);
+  }
+  bar.refreshFeed = () => getWarnings(true);
   let common = null, byTab = new Map(), activeTab = location.pathname;
   let request, pollTimer, nextPoll = 0, refreshQueued = false;
   const render = () => {

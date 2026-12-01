@@ -555,6 +555,7 @@ def _channel_update(root, options):
     from .training_maintenance import publish_request
     from .config import installed_config
     from src.automation import version_patch as version
+    from src.automation import upgrade_requests
     from src.automation.patch_services import PatchServices
     from src.shared.file_ops import atomic_json
 
@@ -572,21 +573,26 @@ def _channel_update(root, options):
             activated = version.activation(installed_config())
             retry_enabled = activated and bool(options.get('enabled')) and options.get('retry_failed_patch_on_update', True)
             checkout_pending = state['phase'] in {'checkout', 'blocked'}
-            needs_reconciliation = checkout_pending or (
-                activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed())
-            )
+            requested = upgrade_requests.pending(root, directory, 'watchdog') if activated else None
+            needs_reconciliation = checkout_pending or bool(requested) or (
+                activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
 
             def migrate(fd):
                 if reason := training_blocker():
                     return {'status': 'deferred', 'reason': reason}
                 try:
+                    def apply(retry):
+                        return version.apply_pending(root, runtime, pass_fds=(fd, *pass_fds()),
+                                                     notify=queue_version_failure, retry=retry)
+
+                    if outcome := upgrade_requests.run_requested(root, directory, 'watchdog', apply):
+                        return outcome
                     deadline = time.monotonic() + options.get('max_seconds', 45)
                     retry = None
                     # An empty ledger can still initialize through apply_pending.
                     if retry_enabled and version.ledger_path(runtime).is_file():
                         retry = _automatic_patch_retry(root, runtime, deadline)
-                    return version.apply_pending(root, runtime, pass_fds=(fd, *pass_fds()),
-                                                 notify=queue_version_failure, retry=retry)
+                    return apply(retry)
                 except Exception as exc:
                     return {'status': 'blocked', 'reason': f'{type(exc).__name__}: {exc}'}
 
@@ -610,11 +616,14 @@ def _channel_update(root, options):
                 try:
                     with permit(exclusive=True, blocking=False, task_class='git'), version.code_lease(directory) as fd:
                         if checkout_pending:
-                            if retry_enabled and state.get('version_verified_head') == state.get('target'):
+                            if (retry_enabled or requested) and state.get('version_verified_head') == state.get('target'):
                                 deadline = time.monotonic() + options.get('max_seconds', 45)
                                 head = _git(root, ['rev-parse', 'HEAD'], deadline)
                                 if head != state['target']:
-                                    if retry := _automatic_patch_retry(root, runtime, deadline, head):
+                                    retry = requested['patch'] if requested and requested['head'] == head else None
+                                    if not retry and retry_enabled:
+                                        retry = _automatic_patch_retry(root, runtime, deadline, head)
+                                    if retry:
                                         version.verify_manual_checkout(root, runtime, retry=retry)
                             result = _admitted_update(root, options, migrate=(lambda: migrate(fd)) if activated else None)
                         else:

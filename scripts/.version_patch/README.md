@@ -116,6 +116,18 @@ def verify(ctx):
 
 Run from the project checkout with the project's Python environment.
 
+Monitor administrators can queue an upgrade from the local warning bar.
+Pages on the same host share the request. The console processes it on a
+desktop, and the installed Git maintenance worker processes it on a managed
+server when the execution leases are available. Review the preview again if
+the checkout changes while the request is waiting. For a failed patch, fix
+the reported cause and confirm **Retry patch** in the warning details.
+Syncthing copies show the target host's last reported status.
+
+Scheduling and Watchdog installation has its own warning and preview.
+Run the displayed `plan --diff` and `defer` commands on the target server
+to review and authorize the installation in the terminal.
+
 - `python -m src.automation.version_patch status` shows versions, pending
   patches, and attempt history. `plan` shows pending work.
 - `python -m src.automation.version_patch apply` runs pending patches under the

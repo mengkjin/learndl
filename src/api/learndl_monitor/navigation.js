@@ -68,6 +68,7 @@ const monitorNavigation = (() => {
     refresh:['刷新','Refresh'],
     resources:['系统资源','System resources'],
     restart:['重启运行中的子服务','Restart running services'],
+    restartConsole:['重启控制台','Restart console'],
   };
   const iconPaths = {
     settings:'<circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.2-1.7 1-2.3-.5-2 3.5L5 11v2l-1.7 1.8 2 3.5 2.3-.5 1.7 1L10 21h4l.7-2.2 1.7-1 2.3.5 2-3.5L19 13v-2l1.7-1.8-2-3.5-2.3.5-1.7-1L14 3z"/>',

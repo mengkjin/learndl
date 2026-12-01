@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 import portalocker
 
 from src.automation import version_patch as version
+from src.automation import upgrade_requests
 from src.automation.scheduling import autofix, calendar_lanes, channels, git_update, priority, runner
 from src.automation.scheduling.autofix_store import Store, initialize
 from src.automation.scheduling import maintenance_gate, worker_bootstrap
@@ -63,6 +64,62 @@ class VersionPatchTest(unittest.TestCase):
         self.runtime = self.root.parent / 'fresh-host' / 'runtime'
         self.scheduling = self.runtime / 'scheduling'
         self.scheduling.mkdir(parents=True)
+
+    def test_monitor_request_deduplicates_and_records_zero_patch_upgrade_after_idle(self):
+        self.release('0.7.2')
+        self.commit()
+        with patch.object(upgrade_requests, 'execution_mode', return_value='desktop'):
+            plan = upgrade_requests.preview(self.root, self.scheduling)
+            self.assertEqual((plan['action'], plan['remaining']), ('upgrade', 0))
+            submit = partial(upgrade_requests.submit, self.root, self.scheduling, plan['id'])
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                rows = list(workers.map(lambda _: submit(), range(4)))
+            self.assertTrue(all(row == rows[0] for row in rows))
+            self.assertEqual(rows[0]['phase'], 'queued')
+            with patch.object(maintenance_gate, 'permit', return_value=nullcontext()), \
+                    patch.object(git_update, 'training_blocker', return_value=None):
+                with version.code_lease(self.scheduling, shared=True):
+                    upgrade_requests.desktop_tick(self.root, self.scheduling)
+                self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'queued')
+                upgrade_requests.desktop_tick(self.root, self.scheduling)
+            self.assertEqual(submit()['phase'], 'success')
+            self.assertTrue(version.status(self.root, self.runtime)['ready'])
+
+    def test_monitor_request_is_cancelled_on_changed_checkout(self):
+        self.release('0.7.2')
+        self.commit()
+        with patch.object(upgrade_requests, 'execution_mode', return_value='desktop'):
+            plan = upgrade_requests.preview(self.root, self.scheduling)
+            upgrade_requests.submit(self.root, self.scheduling, plan['id'])
+            self.commit()
+            execute = Mock()
+            with version.code_lease(self.scheduling):
+                upgrade_requests.run_requested(self.root, self.scheduling, 'desktop', execute)
+            execute.assert_not_called()
+            self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'cancelled')
+            self.assertNotEqual(upgrade_requests.preview(self.root, self.scheduling)['id'], plan['id'])
+
+    def test_monitor_watchdog_retry_uses_existing_worker_even_with_git_fetch_disabled(self):
+        self.release('0.7.2')
+        self.patch_file('0.7.2', '001_retry', """def apply(ctx):
+    if not (ctx.root / 'data' / 'ready').exists():
+        raise ValueError('Waiting for fixture')
+def verify(ctx): return True
+""")
+        self.commit()
+        self.assertEqual(self.apply()['status'], 'blocked')
+        self.write('data/ready', '')
+        self.git_worker(self.control())
+        with patch.object(upgrade_requests, 'execution_mode', return_value='watchdog'), \
+                patch.object(upgrade_requests, 'watchdog_blocker', return_value=None):
+            plan = upgrade_requests.preview(self.root, self.scheduling)
+            self.assertEqual(plan['action'], 'retry')
+            first = upgrade_requests.submit(self.root, self.scheduling, plan['id'])
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': False})['status'], 'ready')
+            second = upgrade_requests.submit(self.root, self.scheduling, plan['id'])
+            self.assertEqual(first['id'], second['id'])
+            self.assertEqual(second['phase'], 'success')
+        self.assertEqual(len(version.status(self.root, self.runtime)['records']), 2)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.root), *args], stderr=subprocess.DEVNULL)
