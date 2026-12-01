@@ -15,6 +15,7 @@ from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Dates, PATH
 from src.proj.core.literals import DataBlockTimeFrame
 from src.res.factor.calculator import FactorCalculator
+from src.res.factor.calculator.snapshot_repair import repair_level_zero
 
 
 migration = load_patch_support('0.7.11', 'factor_datablocks')
@@ -141,6 +142,21 @@ class StoredStockFactorPatchTest(TestCase):
         self.write_source(self.calc, date, [1., 2., 3.], turn_1m__source_key='archive')
         self.assertNotIn('turn_1m__source_key', self.calc.Loads([date], normalize=True))
 
+    def test_legacy_snapshot_rejects_non_string_column_without_writing(self):
+        date = self.dates[-1]
+        name = self.calc.factor_name
+        self.write_source(self.calc, date, [1., 2., 3.], level_0=['field'] * 3)
+        path = self.calc.target_path(date)
+        original = path.read_bytes()
+        frame = pd.read_feather(path)
+        frame[7] = 0
+        # PyArrow stringifies mixed column labels when writing Feather.
+        with patch.object(pd, 'read_feather', return_value=frame):
+            with self.assertRaisesRegex(ValueError, 'unexpected stored factor columns.*7'):
+                repair_level_zero(path, name)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(list(path.parent.glob('*.level_0.bak')), [])
+
     def test_only_normalization_repairs_a_legacy_factor_and_preserves_daily_files(self):
         calc = FactorCalculator.get('turn_3m')
         clean, legacy = self.dates
@@ -150,7 +166,8 @@ class StoredStockFactorPatchTest(TestCase):
         path = calc.target_path(legacy)
         clean_inode = calc.target_path(clean).stat().st_ino
         original = pd.read_feather(path)
-        original.assign(level_0=['some_field', None, 'some_field']).to_feather(path)
+        labels = pd.Series(['some_field', None, 'some_field'], index=original.index)
+        original.assign(level_0=labels).to_feather(path)
         damaged = path.read_bytes()
         self.assertIn('level_0', calc.Load(legacy))
         self.assertIn('level_0', calc.Loads(self.dates))

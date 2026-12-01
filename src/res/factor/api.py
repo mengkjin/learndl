@@ -155,7 +155,7 @@ class FactorTestAPI:
             indent = indent , vb_level = vb_level , **kwargs
         )
         testor.proceed(factor , benchmarks)
-        if test_type != Base.TestType.FACTOR and save_resumable and not resume and testor.resume_path is not None:
+        if not isinstance(testor, FactorPerfTest) and save_resumable and not resume and testor.resume_path is not None:
             # Keep old snapshots out of the calculation. Persist the finished
             # holdings and accounts for the next incremental test.
             for builder in testor.portfolio_group.builders:

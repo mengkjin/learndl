@@ -48,6 +48,27 @@ class UseDailyHistoryTest(unittest.TestCase):
             history.apply(self.ctx)
         self.assertEqual(pd.read_feather(self.port.export_path(20260105)).secid.tolist(), [99])
 
+    def test_multipart_csv_attachment_is_reported_before_install(self):
+        message = EmailMessage()
+        message['Subject'] = 'Learndl [Ubuntu]: Success - Daily Update - 20261123183004'
+        message.set_content('holdings')
+        message.make_mixed()
+        attachment = EmailMessage()
+        attachment.set_content('nested content')
+        attachment.make_mixed()
+        attachment.add_header('Content-Disposition', 'attachment', filename='trading_ports.20261123.csv')
+        message.attach(attachment)
+        outbox = history.PATH.email_outbox
+        outbox.mkdir()
+        (outbox / 'message.eml').write_bytes(message.as_bytes())
+
+        seed = self.port.export_path(20261123)
+        before = seed.read_bytes()
+        with self.assertRaisesRegex(ValueError, r'message\.eml: trading_ports\.20261123\.csv did not decode'):
+            history.apply(self.ctx)
+        self.assertEqual(seed.read_bytes(), before)
+        old._publish.assert_not_called()
+
     def test_seed_from_mail_and_backup_then_chain(self):
         message = EmailMessage()
         message['Subject'] = 'Learndl [Ubuntu]: Success - Daily Update - 20261123183004'

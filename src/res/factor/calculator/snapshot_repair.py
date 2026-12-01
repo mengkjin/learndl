@@ -1,4 +1,6 @@
 """Repair legacy field labels on stock-factor snapshots during batch normalization."""
+from __future__ import annotations
+
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import os
@@ -9,6 +11,8 @@ import pyarrow as pa
 
 from src.proj import Logger
 from src.proj.db.io.snapshot import snapshot_active
+
+__all__ = ['repair_level_zero']
 
 
 def repair_level_zero(path: Path, name: str):
@@ -28,8 +32,8 @@ def repair_level_zero(path: Path, name: str):
         frame = pd.read_feather(source)
         if 'level_0' not in frame:
             return
-        unexpected = [c for c in frame if c not in ('level_0', 'secid', 'date', name)
-                      and not c.startswith(name + '__source_')]
+        unexpected = [column for column in frame if column not in ('level_0', 'secid', 'date', name)
+                      and not (isinstance(column, str) and column.startswith(name + '__source_'))]
         if unexpected or name not in frame or 'secid' not in frame:
             raise ValueError(f'{path}: unexpected stored factor columns {list(frame.columns)}')
         if (not pd.api.types.is_numeric_dtype(frame[name]) or not pd.api.types.is_integer_dtype(frame.secid)

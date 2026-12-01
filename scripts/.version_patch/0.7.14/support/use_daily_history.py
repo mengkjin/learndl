@@ -54,6 +54,8 @@ def mail_rows(needed, cutoff):
                 if not 20260101 <= date <= SEED or (needed is not None and date not in needed):
                     continue
                 payload = attachment.get_payload(decode=True)
+                if not isinstance(payload, bytes):
+                    raise ValueError(f'{path}: {match[0]} did not decode to CSV bytes')
                 frame = pd.read_csv(io.BytesIO(payload), float_precision='round_trip')
                 rows = portfolio_rows(frame, date)
                 if rows.empty:

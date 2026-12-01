@@ -1,9 +1,9 @@
 """Static storage report publication uses isolated shares and no email."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import runpy
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Callable, cast
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -130,32 +130,36 @@ class StorageInsightsExchangeTest(TestCase):
         self.assertNotEqual(metadata(self.target.read_text())['report_id'], scan.report_id)
 
     def test_daily_hook_skips_incomplete_update_and_report_failure_is_contained(self):
-        import ast
-        import sys
-        from unittest.mock import Mock
-        import src.proj
-        source = Path('scripts/1_autorun/0_daily_update.py').read_text()
-        function = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef))
-        function.decorator_list = []
-        namespace = {'SharedSync': SimpleNamespace(sync=Mock())}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), '<daily-update-test>', 'exec'), namespace)
-        main = cast(Callable[[], None], namespace['main'])
-        daily = Mock()
-        updated = Mock(return_value=False)
-        with patch.dict(sys.modules, {'src.api.pkgs.update': SimpleNamespace(UpdateAPI=SimpleNamespace(daily=daily)),
-                                      'src.api.pkgs.data': SimpleNamespace(DataAPI=SimpleNamespace(is_updated=updated))}), \
-             patch.object(src.proj, 'MACHINE', SimpleNamespace(updatable=True)), \
-             patch('src.automation.artifact_exchange.storage_insights.publish_daily_safe') as publisher:
-            main()
-            publisher.assert_not_called()
+        from src.api.pkgs.data import DataAPI
+        from src.api.pkgs.update import UpdateAPI
+        from src.automation.artifact_exchange import production, storage_insights
+        from src.automation.scheduling.config import resolve_entrypoint
+        from src.proj import Logger, MACHINE, PATH
+        from src.proj.util.filesys.shared_sync import SharedSync
+
+        main = runpy.run_path(str(resolve_entrypoint('daily_update')))['main']
+        # Keep the script wrapper while bypassing admission, task recording and mail.
+        with (patch('src.proj.util.functional.parallel.is_main_process', return_value=False),
+              patch.object(SharedSync, 'sync') as shared_sync,
+              patch.object(UpdateAPI, 'daily') as daily,
+              patch.object(DataAPI, 'is_updated', return_value=False) as updated,
+              patch.object(MACHINE, 'updatable', True),
+              patch.object(PATH, 'production', self.root),
+              patch.object(production, 'sync_current_safe') as production_sync,
+              patch.object(storage_insights, 'publish_daily', side_effect=OSError('failed')) as publish,
+              patch.object(Logger, 'error') as error):
+            self.assertEqual(main().outcome, 'success')
+            production_sync.assert_not_called()
+            publish.assert_not_called()
+            error.assert_not_called()
             updated.return_value = True
-            main()
-            publisher.assert_called_once()
-        from src.automation.artifact_exchange.storage_insights import publish_daily_safe
-        with patch('src.automation.artifact_exchange.storage_insights.publish_daily', side_effect=OSError('failed')), \
-             patch.object(src.proj.Logger, 'error') as error:
-            self.assertIsNone(publish_daily_safe(self.root, 0))
+            self.assertEqual(main().outcome, 'success')
+            production_sync.assert_called_once_with()
+            self.assertEqual(publish.call_count, 1)
+            self.assertEqual(publish.call_args.args[0], self.root)
             error.assert_called_once()
+            self.assertEqual(shared_sync.call_count, 2)
+            self.assertEqual(daily.call_count, 2)
 
     def test_forced_manual_report_replaces_today_without_scanning_again(self):
         self.publish()

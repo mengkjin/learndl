@@ -562,10 +562,16 @@ with (patch.object(maintenance_gate, 'ROOT', root), patch.object(maintenance_gat
         with closing(version.connect(self.runtime)) as db, db:
             db.execute("UPDATE attempts SET status='running', error=NULL, finished=NULL")
         from src.api.task_monitor.patch_progress import snapshot
-        self.assertEqual(snapshot(self.root, self.runtime)['status'], 'unconfirmed')
+        progress = snapshot(self.root, self.runtime)
+        if progress is None:
+            self.fail('Missing progress snapshot for unreconciled patch')
+        self.assertEqual(progress['status'], 'unconfirmed')
         self.assertIn('manual retry', self.apply()['reason'])
         self.assertEqual(self.notify.call_args.args[0]['status'], 'interrupted')
-        self.assertEqual(snapshot(self.root, self.runtime)['status'], 'interrupted')
+        progress = snapshot(self.root, self.runtime)
+        if progress is None:
+            self.fail('Missing progress snapshot after patch reconciliation')
+        self.assertEqual(progress['status'], 'interrupted')
 
     def test_version_local_support_is_verified_and_is_not_an_entrypoint(self):
         self.release('0.7.2')
