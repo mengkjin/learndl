@@ -29,7 +29,8 @@ class StorageServiceTest(unittest.TestCase):
             from src.automation.artifact_exchange.storage_insights import embed_metadata, metadata
             remote = root / 'share/persistent/storage_insights/server/latest.html'
             remote.parent.mkdir(parents=True)
-            remote.write_text(embed_metadata(report.read_text(), dict(metadata(report.read_text()), source_host='server')))
+            remote.write_text(embed_metadata(report.read_text(), dict(
+                metadata(report.read_text()), source_host='server', complete=False)))
             servers = []
             ready = threading.Event()
             entered = threading.Event()
@@ -91,7 +92,11 @@ class StorageServiceTest(unittest.TestCase):
                     self.assertFalse(status()['busy'])
                     self.assertEqual(calls, [])
                     self.assertEqual(status()['local_host'], 'laptop')
-                    self.assertEqual(status()['sources'][0]['source_host'], 'server')
+                    source = status()['sources'][0]
+                    self.assertEqual(source['source_host'], 'server')
+                    self.assertEqual(source['warnings']['partial']['id'], 'storage-partial:server')
+                    self.assertEqual(source['warnings']['newer']['id'], 'storage-newer:server')
+                    self.assertEqual(source['warnings']['newer']['fields'][0]['value'], source['finished'])
                     with urlopen(address + '/remote/server', timeout=5) as response:
                         self.assertIn('sandbox allow-scripts', response.headers['Content-Security-Policy'])
                         remote_page = response.read()

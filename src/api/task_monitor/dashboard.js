@@ -174,23 +174,9 @@ function duration(row) {
     .map(n => String(n).padStart(2, '0')).join(':');
 }
 
-function sampleStatus(server) {
-  if (!server?.sampled_at) return 'firstSample';
-  const age = Date.now() / 1000 - server.sampled_at;
-  if (age > 180) return 'delayedSample';
-  return age > 60 ? 'waitingSample' : '';
-}
-
+let taskWarnings = [];
 function showRemoteWarnings() {
-  window.monitorWarnings?.setSpecific(hosts.filter(server => sampleStatus(server) === 'delayedSample')
-    .map(server => ({
-      id: 'remote-snapshot:' + server.id,
-      level: 'warning',
-      title: words.delayedSample,
-      source: [server.name, server.name],
-      fields: [],
-      sampled_at: server.sampled_at,
-    })));
+  window.monitorWarnings?.setSpecific(taskWarnings);
 }
 window.addEventListener('monitor-warnings-ready', showRemoteWarnings);
 
@@ -201,7 +187,7 @@ function renderComputers(localComputer) {
   setOptions($('computer'), choices, computer);
   const messages = hosts.filter(server => ['all', 'remote', server.id].includes(computer))
     .flatMap(server => {
-      const status = sampleStatus(server);
+      const status = server.sample_status;
       return status ? [server.name + ' · ' + t(status)] : [];
     });
   if (computer === 'remote' && !hosts.length) messages.push(t('noHosts'));
@@ -385,7 +371,7 @@ function displayTask(row, group) {
   $('metadata').replaceChildren(...Object.entries(metadata).filter(([,value]) => value != null)
     .flatMap(([key,value]) => [element('dt', t(key)), element('dd', value)]));
   const server = hosts.find(entry => entry.id === host);
-  const sampling = remote && sampleStatus(server);
+  const sampling = remote && (server?.sample_status ?? 'firstSample');
   const sample = $('remote-sample');
   sample.hidden = !remote;
   sample.textContent = remote ? [t('sampled') + ' ' + date(server?.sampled_at),
@@ -496,6 +482,7 @@ async function refresh() {
     if (version !== revision) return;
     const rows = packet.tasks;
     hosts = packet.servers;
+    taskWarnings = packet.warnings ?? [];
     renderComputers(packet.local_computer);
     if (finished) renderFinishedSummary(packet);
     renderHealth(packet.health);

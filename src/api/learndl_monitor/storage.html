@@ -251,7 +251,14 @@ function renderRemoteStatus(info) {
   const shown = loaded?.info;
   const stale = info && shown?.revision !== info.revision;
   el('newReport').hidden = !stale;
-  showReportWarnings(shown, stale ? info : null);
+  const warnings = [];
+  if (shown?.warnings?.partial) warnings.push(shown.warnings.partial);
+  const newer = stale && info.warnings?.newer;
+  if (newer) {
+    const displayed = shown?.warnings?.displayed_finished;
+    warnings.push(displayed ? {...newer, fields:[displayed, ...newer.fields]} : newer);
+  }
+  window.monitorWarnings?.setSpecific(warnings, 'storage-report');
   el('sourceInfo').hidden = !shown;
   if (!shown) return;
   const date = new Date(shown.finished);
@@ -259,34 +266,6 @@ function renderRemoteStatus(info) {
     date.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', {dateStyle: 'medium', timeStyle: 'short'});
   el('sourceInfo').textContent = [t('finished') + ' ' + finished, shown.complete ? '' : t('partial'), stale ? t('outdated') : ''].filter(Boolean).join(' · ');
   el('sourceInfo').title = shown.finished;
-}
-function showReportWarnings(shown, newer) {
-  const entries = [];
-  if (shown?.complete === false) {
-    entries.push({
-      id: 'storage-partial:' + shown.id,
-      level: 'warning',
-      title: ['存储报告为部分统计', 'Storage report contains partial results'],
-      source: [shown.source_host, shown.source_host],
-      fields: [{
-        label: ['当前报告完成时间', 'Current report finished'],
-        value: shown.finished,
-      }],
-    });
-  }
-  if (newer && shown) {
-    entries.push({
-      id: 'storage-newer:' + newer.id,
-      level: 'info',
-      title: ['有新版存储报告可查看', 'A newer storage report is available'],
-      source: [newer.source_host, newer.source_host],
-      fields: [
-        {label: ['当前报告完成时间', 'Current report finished'], value: shown.finished},
-        {label: ['新版报告完成时间', 'New report finished'], value: newer.finished},
-      ],
-    });
-  }
-  window.monitorWarnings?.setSpecific(entries, 'storage-report');
 }
 window.addEventListener?.('monitor-warnings-ready', render);
 

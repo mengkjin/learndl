@@ -1,4 +1,13 @@
 /* Warning presentation shared by the native toolbar and the Streamlit adapter. */
+const warningOperations = new Set(['version_patch', 'installation_preview']);
+
+// Compatibility with warning feeds from service processes that have yet to reload.
+const legacyWarningSolutions = new Map([
+  ['upgrade', {id:'upgrade', label:['升级', 'Upgrade'], operation:'version_patch'}],
+  ['retry', {id:'retry', label:['重试补丁', 'Retry patch'], operation:'version_patch'}],
+  ['installation', {id:'installation', label:['查看安装差异', 'View installation changes'], operation:'installation_preview'}],
+]);
+
 class MonitorWarningBar {
   constructor(root, state = MonitorWarningBar.initialState()) {
     this.root = root;
@@ -108,7 +117,7 @@ class MonitorWarningBar {
     entries ??= [];
     // Advancing sample timestamps never reopens a dismissed message.
     const fingerprints = new Map((knownEntries ?? []).map(item => [
-      item.id, JSON.stringify([item.level, item.title, item.source, item.fields]),
+      item.id, JSON.stringify([item.level, item.title, item.source, item.fields, item.solutions]),
     ]));
     const added = entries.find(item => this.state.fingerprints.get(item.id) !== fingerprints.get(item.id));
     if (added && this.state.closed) {
@@ -191,19 +200,14 @@ class MonitorWarningBar {
   renderSolutions(item) {
     const en = this.lang === 'en';
     const recent = this.submitted;
-    const confirmed = recent && item?.id === 'upgrade:local' && !item.request &&
+    const confirmed = recent && item.id === recent.warningId && !item.request &&
       (item.sampled_at ?? 0) < recent.updated_at ? recent : item?.request;
     const active = ['queued', 'running'].includes(confirmed?.phase);
-    const labels = new Map([
-      ['upgrade', en ? 'Upgrade' : '升级'],
-      ['retry', en ? 'Retry patch' : '重试补丁'],
-      ['installation', en ? 'View installation changes' : '查看安装差异'],
-    ]);
-    // Older service processes can still return a single action.
-    const offered = item.solutions ?? (item.action ? [item.action] : []);
-    const actions = this.transport ? offered.filter(action =>
-      labels.has(action) && !(active && ['upgrade', 'retry'].includes(action))) : [];
-    const localOnly = !this.transport && offered.some(action => labels.has(action));
+    const offered = (item.solutions ?? (item.action ? [item.action] : []))
+      .map(solution => typeof solution === 'string' ? legacyWarningSolutions.get(solution) : solution)
+      .filter(solution => warningOperations.has(solution?.operation));
+    const actions = this.transport ? offered.filter(solution => !(active && solution.operation === 'version_patch')) : [];
+    const localOnly = !this.transport && offered.length > 0;
     const status = active ? (confirmed.phase === 'running' ? (en ? 'Upgrading' : '升级中') :
       (en ? 'Queued' : '已排队')) : '';
     this.solutions.hidden = !actions.length && !status && !localOnly;
@@ -225,12 +229,12 @@ class MonitorWarningBar {
         '请在目标主机本机打开 Learndl Monitor 处理此警告。';
       options.append(message);
     }
-    for (const action of actions) {
+    for (const solution of actions) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = labels.get(action);
+      button.textContent = solution.label[en ? 1 : 0];
       button.disabled = Boolean(this.operationBusy);
-      button.onclick = () => this.handleOperation(action);
+      button.onclick = () => this.handleOperation(solution, item.id);
       options.append(button);
     }
     this.options.replaceChildren(options);
@@ -250,13 +254,13 @@ class MonitorWarningBar {
     });
   }
 
-  async handleOperation(action) {
+  async handleOperation(solution, warningId) {
     if (!this.transport || this.operationBusy) return;
     const en = this.lang === 'en', t = (zh, english) => en ? english : zh;
     this.operationBusy = true;
     this.render();
     try {
-      if (action === 'installation') {
+      if (solution.operation === 'installation_preview') {
         const plan = await this.transport('installation', null, this.lang);
         const details = Object.entries(plan.changes || {}).map(([file, diff]) => file + '\n' + diff);
         await this.showDialog(t('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'), [
@@ -268,7 +272,7 @@ class MonitorWarningBar {
       }
       const plan = await this.transport('preview', null, this.lang);
       if (plan.request) {
-        this.submitted = plan.request;
+        this.submitted = {...plan.request, warningId};
         this.refreshFeed?.();
         return;
       }
@@ -283,7 +287,7 @@ class MonitorWarningBar {
         this.refreshFeed?.();
         return;
       }
-      if (plan.action !== action) {
+      if (plan.action !== solution.id) {
         await this.showDialog(title, t('升级状态已变化，请重新查看警告。', 'The upgrade status changed. Review the warning again.'));
         this.refreshFeed?.();
         return;
@@ -298,7 +302,7 @@ class MonitorWarningBar {
           : t('如有任务运行，本机会等到空闲后执行。', 'If work is active, the desktop will wait for an idle window.'),
       ].filter(Boolean).join('\n');
       if (await this.showDialog(title, body, confirm)) {
-        this.submitted = await this.transport('submit', plan.id, this.lang);
+        this.submitted = {...await this.transport('submit', plan.id, this.lang), warningId};
         this.refreshFeed?.();
       }
     } catch (error) {

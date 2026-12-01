@@ -184,15 +184,20 @@ test('remote report warnings track the displayed partial report and the availabl
   const app = page();
   const feed = [];
   vm.runInContext('window.monitorWarnings = {setSpecific: entries => recordWarnings(entries)}', app.context);
-  app.context.recordWarnings = entries => feed.push(Array.from(entries, entry => entry.id));
+  app.context.recordWarnings = entries => feed.push(Array.from(entries, entry => structuredClone(entry)));
   app.state.sources[0].complete = false;
+  const displayed = {label:['当前报告完成时间','Current report finished'],value:'previous'};
+  app.state.sources[0].warnings = {partial:{id:'storage-partial:server'}, displayed_finished:displayed};
   await settle();
-  assert.deepEqual(feed.at(-1), ['storage-partial:server']);
+  assert.deepEqual(feed.at(-1).map(entry => entry.id), ['storage-partial:server']);
 
   const oldReport = app.element('report').src;
-  app.state.sources[0] = {...app.state.sources[0], complete: true, revision: 'new'};
+  const latest = {label:['新版报告完成时间','New report finished'],value:'latest'};
+  app.state.sources[0] = {...app.state.sources[0], complete: true, revision: 'new',
+    warnings:{newer:{id:'storage-newer:server',fields:[latest]}}};
   await vm.runInContext('refresh()', app.context);
-  assert.deepEqual(feed.at(-1), ['storage-partial:server', 'storage-newer:server']);
+  assert.deepEqual(feed.at(-1).map(entry => entry.id), ['storage-partial:server', 'storage-newer:server']);
+  assert.deepEqual(feed.at(-1)[1].fields, [displayed, latest]);
   assert.equal(app.element('report').src, oldReport);
 
   app.element('newReport').onclick();

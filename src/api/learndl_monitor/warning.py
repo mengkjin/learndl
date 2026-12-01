@@ -1,0 +1,43 @@
+"""Shared warning payload. Keep common builders in warnings.py and service builders with their service."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Literal
+
+Localized = tuple[str, str]
+
+
+def _present_values(items):
+    return {key: value for key, value in items if value is not None}
+
+
+@dataclass(frozen=True)
+class WarningField:
+    label: Localized
+    value: str | int | Localized | None = None
+    timestamp: float | None = None
+
+    def payload(self) -> dict:
+        return asdict(self, dict_factory=_present_values)
+
+
+@dataclass(frozen=True)
+class WarningSolution:
+    id: str
+    label: Localized
+    operation: Literal['version_patch', 'installation_preview']
+
+
+@dataclass
+class MonitorWarning:
+    id: str
+    title: Localized
+    source: Localized = ('本机', 'Local')
+    level: Literal['info', 'warning', 'error'] = 'warning'
+    fields: list[WarningField] = field(default_factory=list)
+    solutions: list[WarningSolution] = field(default_factory=list)
+    sampled_at: float | None = None
+    request: dict | None = None
+
+    def payload(self) -> dict:
+        return asdict(self, dict_factory=_present_values)

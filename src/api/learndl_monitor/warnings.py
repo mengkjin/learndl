@@ -4,8 +4,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import json
 import math
+import subprocess
 from threading import Lock
 import time
+
+from .warning import MonitorWarning, WarningField, WarningSolution
 
 __all__ = ['common_warnings', 'warning_response']
 
@@ -20,11 +23,48 @@ _PATCH_TITLES = {
     'interrupted': ('补丁执行中断', 'Patch interrupted'),
     'unavailable': ('无法读取补丁状态', 'Patch status unavailable'),
 }
+_UPGRADE = WarningSolution('upgrade', ('升级', 'Upgrade'), 'version_patch')
+_RETRY = WarningSolution('retry', ('重试补丁', 'Retry patch'), 'version_patch')
+_INSTALLATION = WarningSolution('installation', ('查看安装差异', 'View installation changes'), 'installation_preview')
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='monitor-warnings')
 _lock = Lock()
 _pending = None
 _last_warnings = None
 _next_read = 0.0
+
+
+def _git_warning(root, now):
+    """Compare committed revisions against the locally known remote-tracking ref."""
+    def git(*args):
+        return subprocess.check_output(
+            ['git', '-C', str(root), *args], stderr=subprocess.DEVNULL, text=True, timeout=1,
+        ).strip()
+
+    try:
+        remote_ref = git('rev-parse', '--symbolic-full-name', '@{upstream}')
+        if not remote_ref.startswith('refs/remotes/'):
+            return None
+        head, upstream = git('rev-parse', 'HEAD', remote_ref).splitlines()
+        if head == upstream:
+            return None
+        ahead, behind = map(int, git('rev-list', '--left-right', '--count', f'{head}...{upstream}').split())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # A checkout may have no upstream, for example on a detached HEAD.
+        return None
+
+    if ahead and behind:
+        title = ('Git 本机与远端分支已分叉', 'Local and upstream Git branches have diverged')
+    elif behind:
+        title = ('Git 本机落后于远端分支', 'Local Git HEAD is behind upstream')
+    else:
+        title = ('Git 本机领先于远端分支', 'Local Git HEAD is ahead of upstream')
+    return MonitorWarning('git:local', title, sampled_at=now, fields=[
+        WarningField(('本机 HEAD', 'Local HEAD'), head[:12]),
+        WarningField(('远端跟踪分支', 'Remote-tracking branch'), remote_ref.removeprefix('refs/remotes/')),
+        WarningField(('远端跟踪提交', 'Remote-tracking commit'), upstream[:12]),
+        WarningField(('本机领先提交数', 'Commits ahead'), ahead),
+        WarningField(('本机落后提交数', 'Commits behind'), behind),
+    ])
 
 
 def _upgrade(identity, host, progress, *, remote, now):
@@ -49,7 +89,7 @@ def _upgrade(identity, host, progress, *, remote, now):
     if remote:
         fields.append((('操作位置', 'Where to act'), ('请在目标主机操作', 'Use Monitor on the target host')))
     elif phase in ('pending', 'partial', 'failed', 'interrupted'):
-        solutions.append('retry' if phase in ('failed', 'interrupted') else 'upgrade')
+        solutions.append(_RETRY if phase in ('failed', 'interrupted') else _UPGRADE)
     elif phase in ('uninitialized', 'unconfirmed', 'unavailable'):
         instructions = {
             'uninitialized': ('先在本机终端核实数据版本，再登记升级基线。', 'Verify the data version and initialize the baseline in the local terminal.'),
@@ -58,16 +98,12 @@ def _upgrade(identity, host, progress, *, remote, now):
             'unavailable': ('在本机终端运行 version_patch status 查看原因。', 'Run version_patch status in the local terminal to inspect the problem.'),
         }
         fields.append((('处理指引', 'Next step'), instructions[phase]))
-    return {
-        'id': f'upgrade:{identity}',
-        'level': 'error' if phase in ('failed', 'interrupted', 'unavailable') else 'warning',
-        'title': title,
-        'source': (host, host) if remote else ('本机', 'Local'),
-        'fields': [{'label': label, 'value': value} for label, value in fields
-                   if type(value) in (str, int, tuple)],
-        'sampled_at': sampled,
-        'solutions': solutions,
-    }
+    return MonitorWarning(
+        f'upgrade:{identity}', title, source=(host, host) if remote else ('本机', 'Local'),
+        level='error' if phase in ('failed', 'interrupted', 'unavailable') else 'warning',
+        fields=[WarningField(label, value) for label, value in fields if type(value) in (str, int, tuple)],
+        sampled_at=sampled, solutions=solutions,
+    )
 
 
 def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
@@ -85,13 +121,14 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
         row = upgrade_requests.read(directory)
         if row.get('target') == progress.get('target') and row.get('phase') in upgrade_requests.ACTIVE | {'failed', 'cancelled'}:
             phase = row['phase']
-            local['request'] = {key: row[key] for key in ('id', 'phase', 'updated_at')}
+            request = {key: row[key] for key in ('id', 'phase', 'updated_at')}
+            local.request = request
             if phase in upgrade_requests.ACTIVE:
-                local['solutions'] = []
+                local.solutions.clear()
                 if progress['status'] == 'running':
-                    local['request']['phase'] = 'running'
+                    request['phase'] = 'running'
                 else:
-                    local['title'] = ('已排队升级', 'Upgrade queued') if phase == 'queued' else ('升级中', 'Upgrading')
+                    local.title = ('已排队升级', 'Upgrade queued') if phase == 'queued' else ('升级中', 'Upgrading')
             reason = row.get('reason')
             if row.get('mode') == 'watchdog' and phase == 'queued':
                 reason = (upgrade_requests.watchdog_blocker(directory) or
@@ -103,10 +140,12 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
                 'execution_mode_changed': ('升级执行端已改变，请重新确认', 'The upgrade worker changed. Review and confirm again.'),
                 'patch_changed': ('补丁状态已改变，请重新核对', 'Patch status changed. Review it again.'),
             }
-            local['fields'].append({'label': ('更新时间', 'Updated'), 'timestamp': row['updated_at']})
+            local.fields.append(WarningField(('更新时间', 'Updated'), timestamp=row['updated_at']))
             if reason:
-                local['fields'].append({'label': ('请求详情', 'Request details'), 'value': localized.get(reason, reason)})
-        result.append(local)
+                local.fields.append(WarningField(('请求详情', 'Request details'), localized.get(reason, reason)))
+        result.append(local.payload())
+    if git_warning := _git_warning(root, now):
+        result.append(git_warning.payload())
     if (directory / 'installed.json').is_file() or (directory / 'installation-check.json').is_file():
         from .upgrades import installation_status
 
@@ -115,14 +154,15 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
         except (OSError, ValueError):
             installation = {'label': ('无法读取安装状态', 'Installation status unavailable'), 'reason': None}
         if installation:
-            fields = [{'label': ('安装状态', 'Installation status'), 'value': installation['label']}]
+            fields = [WarningField(('安装状态', 'Installation status'), installation['label'])]
             if installation.get('expires_at') and installation['phase'] == 'waiting':
-                fields.append({'label': ('授权截止', 'Authorization expires'), 'timestamp': installation['expires_at']})
+                fields.append(WarningField(('授权截止', 'Authorization expires'), timestamp=installation['expires_at']))
             if installation['reason']:
-                fields.append({'label': ('原因', 'Reason'), 'value': installation['reason']})
-            result.append(dict(id='installation:local', level='warning', source=('本机', 'Local'),
-                               title=('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'),
-                               fields=fields, solutions=['installation']))
+                fields.append(WarningField(('原因', 'Reason'), installation['reason']))
+            result.append(MonitorWarning(
+                'installation:local', ('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'),
+                fields=fields, solutions=[_INSTALLATION],
+            ).payload())
     if shared_root is None:
         return result
     local_directory = task_key(source_host) if source_host else None
@@ -136,7 +176,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
         if host == source_host or path.parent.name == local_directory:
             continue
         if warning := _upgrade(path.parent.name, host, progress, remote=True, now=now):
-            result.append(warning)
+            result.append(warning.payload())
     return result
 
 

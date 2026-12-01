@@ -150,7 +150,7 @@ class VersionPatchTest(unittest.TestCase):
             upgrade_requests.desktop_tick(self.root, self.scheduling)
             row = upgrade_requests.read(self.scheduling)
             self.assertEqual((row['phase'], row['reason']), ('cancelled', 'execution_mode_changed'))
-            self.assertIn('upgrade', _collect(self.root, self.runtime)[0]['solutions'])
+            self.assertIn('upgrade', [solution['id'] for solution in _collect(self.root, self.runtime)[0]['solutions']])
             with self.assertRaises(ValueError):
                 upgrade_requests.submit(self.root, self.scheduling, desktop['id'])
             replacement = upgrade_requests.preview(self.root, self.scheduling)

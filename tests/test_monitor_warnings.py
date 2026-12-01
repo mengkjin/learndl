@@ -1,6 +1,7 @@
-"""Read-only warning feed tests with temporary patch snapshots."""
+"""Read-only warning feed tests with temporary patch snapshots and Git refs."""
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,52 @@ from src.api.task_monitor.remote_transport import task_key
 
 
 class MonitorWarningTest(unittest.TestCase):
+    def test_git_warning_compares_head_to_the_configured_remote_tracking_branch(self):
+        def git(directory, *args):
+            return subprocess.check_output(
+                ['git', '-C', str(directory), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', *args],
+                stderr=subprocess.DEVNULL, text=True,
+            ).strip()
+
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            remote = folder / 'remote'
+            remote.mkdir()
+            git(remote, 'init', '-b', 'master')
+            git(remote, 'config', 'receive.denyCurrentBranch', 'updateInstead')
+            git(remote, 'commit', '--allow-empty', '-m', 'Common revision')
+            git(folder, 'clone', '--origin', 'project', str(remote), 'checkout')
+            checkout = folder / 'checkout'
+            runtime = folder / 'runtime'
+
+            def warnings():
+                return _collect(checkout, runtime, now=100)
+
+            (checkout / 'untracked.txt').touch()
+            self.assertEqual(warnings(), [])
+            git(remote, 'commit', '--allow-empty', '-m', 'New upstream commit')
+            git(checkout, 'fetch', 'project', 'refs/heads/master:refs/learndl/watchdog-master')
+            behind, = warnings()
+            self.assertEqual(behind['id'], 'git:local')
+            self.assertEqual(behind['title'][1], 'Local Git HEAD is behind upstream')
+            details = {field['label'][1]: field['value'] for field in behind['fields']}
+            self.assertEqual(details['Remote-tracking branch'], 'project/master')
+            self.assertEqual((details['Commits ahead'], details['Commits behind']), (0, 1))
+            self.assertEqual(details['Local HEAD'], git(checkout, 'rev-parse', 'HEAD')[:12])
+            self.assertEqual(details['Remote-tracking commit'], git(remote, 'rev-parse', 'HEAD')[:12])
+            self.assertFalse(behind.get('solutions'))
+
+            git(checkout, 'commit', '--allow-empty', '-m', 'Divergent local commit')
+            diverged, = warnings()
+            self.assertEqual(diverged['title'][1], 'Local and upstream Git branches have diverged')
+            git(checkout, 'merge', '--no-edit', '@{upstream}')
+            ahead, = warnings()
+            self.assertEqual(ahead['title'][1], 'Local Git HEAD is ahead of upstream')
+            git(checkout, 'push', 'project', 'master')
+            self.assertEqual(warnings(), [])
+            git(checkout, 'switch', '--detach', 'HEAD~1')
+            self.assertEqual(warnings(), [])
+
     def test_patch_failure_interruption_and_retry_remain_visible_until_ready(self):
         phases = [
             ('pending', 'Upgrade pending', ''), ('running', 'Applying patch', ''),
@@ -38,7 +85,10 @@ class MonitorWarningTest(unittest.TestCase):
                     fields = [field for field in local['fields'] if field['label'][1] != 'Next step']
                     self.assertEqual(fields, remote['fields'][:-1])
                     actions = {'pending': ['upgrade'], 'failed': ['retry'], 'interrupted': ['retry']}
-                    self.assertEqual(local['solutions'], actions.get(phase, []))
+                    self.assertEqual([solution['id'] for solution in local['solutions']], actions.get(phase, []))
+                    for solution in local['solutions']:
+                        self.assertEqual(solution['operation'], 'version_patch')
+                        self.assertEqual(solution['label'][1], 'Upgrade' if phase == 'pending' else 'Retry patch')
                     self.assertEqual(remote['solutions'], [])
                     details = {field['label'][1]: field['value'] for field in local['fields']}
                     self.assertEqual(details['Attempt'], 2)

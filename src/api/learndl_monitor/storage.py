@@ -14,11 +14,30 @@ import psutil
 
 from .restart_control import restart_button
 from .page_assets import PAGE_ASSETS, serve_page_asset
+from .warning import MonitorWarning, WarningField
 from .warnings import warning_response
 from .services import STATE, SERVICES
 from .access import role_page
 
 __all__ = ['main']
+
+
+def report_warnings(report):
+    identity = report['id']
+    host = report['source_host']
+    displayed_finished = WarningField(('当前报告完成时间', 'Current report finished'), report.get('finished'))
+    warnings = {'displayed_finished': displayed_finished.payload()}
+    if report.get('complete') is False:
+        warnings['partial'] = MonitorWarning(
+            f'storage-partial:{identity}', ('存储报告为部分统计', 'Storage report contains partial results'),
+            source=(host, host), fields=[displayed_finished],
+        ).payload()
+    warnings['newer'] = MonitorWarning(
+        f'storage-newer:{identity}', ('有新版存储报告可查看', 'A newer storage report is available'),
+        source=(host, host), level='info',
+        fields=[WarningField(('新版报告完成时间', 'New report finished'), report.get('finished'))],
+    ).payload()
+    return warnings
 
 
 def main():
@@ -151,10 +170,11 @@ def main():
                 self.wfile.write(json.dumps(payload).encode())
                 return
             if self.path == '/' + token + '/status':
+                sources = [dict(report, warnings=report_warnings(report)) for report in catalog.refresh()]
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(json.dumps(dict(status, local_host=config.source_host, sources=catalog.refresh())).encode())
+                self.wfile.write(json.dumps(dict(status, local_host=config.source_host, sources=sources)).encode())
                 return
             remote_prefix = '/' + token + '/remote/'
             if self.path.startswith(remote_prefix):

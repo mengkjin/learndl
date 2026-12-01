@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import asdict
 
+from src.api.learndl_monitor.warning import MonitorWarning
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
@@ -25,6 +26,22 @@ ACTIVE = {'starting', 'running'}
 TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
 HISTORY_BYTES = 64 * 1024
 PAGE_SIZE = 50
+
+
+def snapshot_status(server, now):
+    sampled = server['sampled_at']
+    if type(sampled) not in (int, float) or not sampled or (type(sampled) is float and not math.isfinite(sampled)):
+        return 'firstSample'
+    if sampled < now - 180:
+        return 'delayedSample'
+    return 'waitingSample' if sampled < now - 60 else ''
+
+
+def snapshot_warning(server):
+    return MonitorWarning(
+        f"remote-snapshot:{server['id']}", ('采样或同步延迟', 'Sampling or sync delayed'),
+        source=(server['name'], server['name']), sampled_at=server['sampled_at'],
+    )
 
 
 def task_summary(task):
@@ -163,12 +180,18 @@ class TaskCenter:
             return timestamp, row['task_id'], row['host_id']
 
         servers = []
+        warnings = []
+        now = time.time()
         for host in hosts:
             owned = host in own_snapshots
             candidates = [row for row in host['tasks'] if not owned or
                           not known.intersection([row['task_id'], *(part['task_id'] for part in row.get('parts', ()))])]
             if not owned or candidates:
-                servers.append({key: host[key] for key in ('id', 'name', 'sampled_at')})
+                server = {key: host[key] for key in ('id', 'name', 'sampled_at')}
+                server['sample_status'] = snapshot_status(server, now)
+                servers.append(server)
+                if server['sample_status'] == 'delayedSample':
+                    warnings.append(snapshot_warning(server).payload())
             if source not in {'all', 'remote', host['id']}:
                 continue
             for row in candidates:
@@ -190,7 +213,7 @@ class TaskCenter:
                 next_cursor = order(rows[min(len(rows), PAGE_SIZE) - 1])
             rows = rows[:PAGE_SIZE]
         return dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
-                    servers=servers, local_computer=local_host, health=self.health())
+                    servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
 
     def local_task(self, task_id):
         task = self.repository.get_task(task_id)
