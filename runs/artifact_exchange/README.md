@@ -296,7 +296,8 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
   开机通知随原有 systemd 服务发送。若服务运行的是安装到 `/usr/local/bin` 的独立脚本副本，
   服务器更新时用新版 `scripts/_miscellaneous/startup_notifier.py` 替换该副本，保留原服务的权限和环境配置。
 - `ScriptTool` 原有邮件通知默认同步。脚本头部、装饰器或调用参数可以组合
-  `email: false` 和 `mail_sync: true` 生成仅归档通知。实际发送的邮件始终在服务器留档，
+  `email: false` 和 `mail_sync: true` 生成仅归档通知。`Skipped` 结果始终仅归档。
+  实际发送的邮件始终在服务器留档，
   `mail_sync: false` 关闭其 Syncthing 投递。已有档案继续使用原来的接收目录和控制台。
 - 服务器更新后通过 `doctor` 核对 publisher 配置，再确认现有邮件 worker 正常运行。
   检查 watchdog 的 `jobs.email_outbox.stats.mail_archive` 或独立 worker 的

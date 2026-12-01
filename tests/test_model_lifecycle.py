@@ -58,6 +58,24 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
             self.assertEqual(result.outcome, 'skipped')
             self.assertIn('one, two', result.reason)
 
+            def admit_after_wait(*args, on_wait):
+                on_wait(10.)
+                return nullcontext()
+
+            admit.side_effect = admit_after_wait
+            result = ModelTrainer.update_models(production_notice=notify)
+            self.assertEqual(result.outcome, 'skipped')
+            notify.assert_not_called()
+
+            def repaired(*args, on_start):
+                on_start()
+                return True
+
+            repair.side_effect = repaired
+            self.assertEqual(ModelTrainer.update_models(production_notice=notify).outcome, 'success')
+            self.assertEqual([call.args[0] for call in notify.call_args_list], ['waiting', 'training', 'finished'])
+            admit.side_effect = None
+
             repair.side_effect = [True, False]
             result = ModelAPI.update_models()
             self.assertEqual(result.outcome, 'success')

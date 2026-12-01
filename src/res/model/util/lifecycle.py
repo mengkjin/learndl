@@ -623,7 +623,7 @@ class ModelLifecycle:
                 or _digest(current) != request.get('registration_version', _digest(current))):
             raise ValueError('Lifecycle registration changed during repair')
 
-    def repair(self, request: Mapping, run: Callable[..., Any]) -> bool:
+    def repair(self, request: Mapping, run: Callable[..., Any], *, on_start: Callable[[], None] | None = None) -> bool:
         """Update in place and report whether this attempt performed the repair."""
         from .core import ModelPath
         from .config import ModelConfig
@@ -636,6 +636,8 @@ class ModelLifecycle:
             state = self.state
             if state.get('accepted_request') == request['version']:
                 return False
+            if on_start is not None:
+                on_start()
             model = ModelPath(self.base)
             self.save(stage='production', status='updating', update_in_place=True, accepted_request=None)
             try:

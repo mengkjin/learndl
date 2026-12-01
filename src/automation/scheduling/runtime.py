@@ -149,7 +149,7 @@ def pin_crash_logs(store: RunStore, task: TaskItem) -> list[str]:
     return paths
 
 
-def record_script_email(*, success: bool = False, outcome: str | None = None) -> None:
+def record_script_email(*, success: bool) -> None:
     """Receipt after SMTP success, separate from concurrently updated run state."""
     run_id = os.getenv('LEARNDL_MANAGED_RUN')
     if not run_id:
@@ -160,7 +160,7 @@ def record_script_email(*, success: bool = False, outcome: str | None = None) ->
         return
     with store.connect() as connection:
         connection.execute('INSERT OR REPLACE INTO script_mail VALUES (?, ?, ?)',
-                           (run_id, outcome or ('success' if success else 'error'), time.time()))
+                           (run_id, 'success' if success else 'error', time.time()))
 
 
 def idle_exit_needs_email(store: RunStore, run: dict) -> bool:

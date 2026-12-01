@@ -29,13 +29,15 @@ The `production_model_update` task checks registered production models daily at
 00:10 Asia/Shanghai. It shares the `daily_update` execution lock with both daily
 update modes. Requests queue when the lock is occupied. Production training waits
 for current data and reserves fit priority for the entire batch once due models
-are found. It sends batch mail on training-lock contention, acquisition and
-completion. A completed check with no due models records `Skipped` and sends a
-brief result if email is enabled for that run. If data readiness changes after
+are found. It logs contention as it happens and sends the wait and acquisition
+notices once a model update starts. Batch completion has its own summary.
+A completed check with no due models records `Skipped`. If data readiness changes after
 admission, the attempt records `Paused` and the calendar request returns to the queue.
 
 Daily update also records `Skipped` when a scheduled run finds a successful
-record for its target trading date and `forfeit_if_done` is enabled. The prior
+record for its target trading date and `forfeit_if_done` is enabled. A started
+script with a `Skipped` result archives its summary and reason without queuing SMTP,
+even when the launch enables email. The prior
 success record remains available for dependent tasks. A forced daily run bypasses
 this check. To report an explicit result from a `ScriptTool` entrypoint, return
 `ScriptResult.success()`, `ScriptResult.skipped(reason)` or

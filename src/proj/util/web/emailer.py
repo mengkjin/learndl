@@ -427,9 +427,10 @@ class Email(BoundLogger, metaclass=NoInstance):
 
     @classmethod
     def archive_only(cls, title, body, recipient=None, *, attachments=None, project_attachments=False):
+        """Retain a local notification, using the task's archive sync setting."""
         message = cls.message(title, body, recipient, attachments=attachments,
                               project_attachments=project_attachments, local_only=True)
-        return cls.retain_notification(message, override=True, main_task=True, smtp=False)
+        return cls.retain_notification(message, main_task=True, smtp=False)
 
     @classmethod
     def send(cls, title: str, body: str = 'This is test! Hello, World!', recipient: str | None = None, *,

@@ -274,6 +274,35 @@ class MailNotificationTest(unittest.TestCase):
         self.assertEqual(item['metadata']['task_run_id'], 'run-1')
         self.assertEqual(item['metadata']['notification_id'], 'run-1')
 
+    def test_skipped_results_are_archived_without_smtp_even_when_email_is_enabled(self):
+        for name, email, sync in [('daily_update', True, None),
+                                  ('production_model_update', True, False),
+                                  ('nightly_maintenance', False, None)]:
+            task = AutoRunTask(name, email=email, mail_sync=sync)
+            task.status = 'Skipped'
+            task.end_time = datetime.now()
+            task.task_run_id = name
+            task.exit_message = 'No work needed'
+            task.email_sender = Mock()
+            token = CURRENT_TASK.set(task)
+            try:
+                with patch.object(emailer, '_get_email_setting', side_effect=AssertionError('SMTP settings used')):
+                    task.send_email()
+            finally:
+                CURRENT_TASK.reset(token)
+            task.email_sender.assert_not_called()
+
+        records = [json.loads(path.read_text()) for path in self.records()]
+        metadata = {row['task']: row for row in records}
+        self.assertEqual(set(metadata), {'daily_update', 'production_model_update', 'nightly_maintenance'})
+        for record in metadata.values():
+            self.assertEqual((record['status'], record['smtp_status']), ('Skipped', 'disabled'))
+        self.assertFalse(metadata['production_model_update']['sync'])
+        self.assertEqual(self.run_archive_worker()['published'], 2)
+        self.assertEqual({row['metadata']['task'] for row in self.received()}, {'daily_update', 'nightly_maintenance'})
+        self.assertFalse(Email._pending_outbox())
+        self.smtp.assert_not_called()
+
     def test_server_can_archive_project_mail_while_smtp_is_disabled(self):
         with patch('src.proj.env.MACHINE.emailable', False), \
                 patch.object(emailer, '_get_email_setting', side_effect=AssertionError('SMTP settings used')):

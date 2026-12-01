@@ -472,15 +472,16 @@ class AutoRunTask(BoundLogger):
             Proj.debug.start()
 
     def send_email(self):
-        """send email with attachment if in server and email is True"""
+        """Archive skipped results and deliver other results according to task settings."""
         from src.automation.scheduling.runtime import termination_requested
         if termination_requested():
             return
         from src.automation.scheduling.recovery import script_result
         script_result(self.execution_status)
         from src.automation.artifact_exchange.mail_archive import enabled
+        skipped = self.execution_status == 'Skipped'
         archive_only = self.kwargs.get('mail_sync') is not None and enabled(self)
-        if self.email or archive_only:
+        if skipped or self.email or archive_only:
             title = f'{self.execution_status} - {self.task_name.replace("_", " ").title()} - {self.time_str}'
             bodies = [
                 f'Machine : {MACHINE.name}' ,
@@ -489,7 +490,6 @@ class AutoRunTask(BoundLogger):
                 f'Start time : {self.init_time.strftime("%Y-%m-%d %H:%M:%S")}' ,
                 f'End time : {self.end_time.strftime("%Y-%m-%d %H:%M:%S")}' ,
             ]
-            skipped = self.execution_status == 'Skipped'
             if skipped:
                 bodies.append(self.exit_message)
             else:
@@ -513,7 +513,7 @@ class AutoRunTask(BoundLogger):
                 'recipient': self.kwargs.get('email_recipient'), 'attachments': [] if skipped else self.exit_files,
                 'project_attachments': not skipped,
             }
-            if not self.email:
+            if skipped or not self.email:
                 Email.archive_only(title, body, **options)
                 return
             sender = getattr(self, 'email_sender', None)
@@ -528,10 +528,7 @@ class AutoRunTask(BoundLogger):
                 script_event('mail', enabled=True, delivered=bool(sent))
             if sent:
                 from src.automation.scheduling.runtime import record_script_email
-                if skipped:
-                    record_script_email(outcome='skipped')
-                else:
-                    record_script_email(success=self.execution_status == 'Success')
+                record_script_email(success=self.execution_status == 'Success')
 
     @classmethod
     def get_value(cls , key : str) -> Any:

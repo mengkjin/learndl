@@ -110,15 +110,15 @@ class ModelTrainer(BaseTrainer):
                     raise ExceptionGroup('Production model scan failed', failures)
                 return ScriptResult.skipped('No production models are due for training.')
             names = ', '.join(request['name'] for request in requests)
-            reported_wait = False
+            first_wait_message: str | None = None
+            reported_start = False
 
             def on_wait(elapsed):
-                nonlocal reported_wait
+                nonlocal first_wait_message
                 message = f'Waiting for training lock ({elapsed:.0f}s elapsed). Due models: {names}'
                 cls.logger.info(message)
-                if not reported_wait and production_notice is not None:
-                    production_notice('waiting', message)
-                    reported_wait = True
+                if first_wait_message is None:
+                    first_wait_message = message
 
             guard = FitLock.production_guard(on_wait=on_wait) if production_notice else nullcontext(0.)
             admission = (training_scheduler.admit('production', names, on_wait=on_wait) if production_notice
@@ -126,17 +126,26 @@ class ModelTrainer(BaseTrainer):
             with admission as admitted, guard as wait_seconds:
                 wait_seconds += (admitted or {}).get('wait_seconds', 0.)
                 batch_started = monotonic()
+                training_message = f'Acquired training lock after {wait_seconds:.1f}s. Due models: {names}'
                 if production_notice:
-                    message = f'Acquired training lock after {wait_seconds:.1f}s. Due models: {names}'
-                    cls.logger.info(message)
-                    production_notice('training', message)
+                    cls.logger.info(training_message)
+
+                def on_repair_start():
+                    nonlocal reported_start
+                    if production_notice is not None and not reported_start:
+                        reported_start = True
+                        if first_wait_message is not None:
+                            production_notice('waiting', first_wait_message)
+                        production_notice('training', training_message)
+
                 repair_errors = []
                 for request in requests:
                     name = request['name']
                     started = monotonic()
                     cls.logger.info(f'Starting production model {name}')
                     try:
-                        changed = ModelLifecycle(Path(request['base'])).repair(request, cls.GO)
+                        changed = ModelLifecycle(Path(request['base'])).repair(
+                            request, cls.GO, on_start=on_repair_start if production_notice else None)
                     except Exception as exc:
                         exc.add_note(f'Production model {name}')
                         cls.logger.error(f'Update failed for {name}: {exc}')
