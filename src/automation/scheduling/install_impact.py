@@ -6,9 +6,9 @@ __all__ = [
     'COMPATIBILITY_FILE',
     'reviewed_transitions',
     'COMPATIBLE_SOURCE_UPGRADES',
-    'sources',
+    'sources', 'protected_sources', 'safe_parameters',
     'classify',
-    'publish',
+    'publish', 'generation',
 ]
 
 import hashlib
@@ -18,7 +18,39 @@ import re
 
 from src.automation.paths import ROOT
 
-PROTOCOL = 1
+PROTOCOL = 2
+# The remaining scheduling/automation files, including new files, default to
+# protected. These modules contain implementation details behind existing entrypoints.
+BUSINESS_SOURCES = frozenset({
+    'src/automation/console.py',
+    'src/automation/patch_diagnostics.py',
+    'src/automation/scheduling/maintenance_notice.py',
+    'src/automation/scheduling/notification_content.py',
+    'src/automation/scheduling/factor_sequence_progress.py',
+})
+SAFE_IDLE_PARAMETERS = frozenset({
+    'max_gpu_memory_percent', 'recovery_delay_seconds', 'recovery_min_available_memory_percent',
+})
+
+
+def protected_sources(paths):
+    return set(paths) - BUSINESS_SOURCES
+
+
+def safe_parameters(old, new):
+    """List the changed online parameters only when everything else matches."""
+    import copy
+
+    before, after = copy.deepcopy(old or {}), copy.deepcopy(new or {})
+    values = []
+    for config in (before, after):
+        idle = config.get('watchdog', {}).get('jobs', {}).get('idle_worklist', {})
+        values.append({key: idle.pop(key) for key in SAFE_IDLE_PARAMETERS if key in idle})
+    if before != after:
+        return {}
+    return {key: {'old': values[0].get(key), 'new': values[1].get(key)}
+            for key in sorted(values[0].keys() | values[1].keys()) if values[0].get(key) != values[1].get(key)}
+
 # Reviewed transitions only: relative source path -> {(old SHA256, new SHA256)}.
 # Changing a Python file is never implicitly considered a compatible upgrade.
 COMPATIBILITY_FILE = ROOT / 'configs/automation/framework_compatibility.json'
@@ -49,7 +81,7 @@ def sources():
             for path in sorted(files) if path.exists()}
 
 
-def classify(plan, directory):
+def classify(plan, directory, *, repair_copies=False):
     old_path, manifest_path = directory / 'installed.json', directory / 'manifest.json'
     current_sources = sources()
     result = dict(mode='exclusive', groups=None, reasons=[], protocol=PROTOCOL, sources=current_sources)
@@ -61,8 +93,10 @@ def classify(plan, directory):
     manifest = json.loads(manifest_path.read_text())
     if not new or manifest.get('install_protocol') != PROTOCOL:
         return exclusive('Unknown installation protocol; migrate in an idle window')
+    if repair_copies:
+        return exclusive('Installed worker files require repair')
     previous_sources = manifest.get('sources', {})
-    changed = {key for key in previous_sources.keys() | current_sources.keys()
+    changed = {key for key in protected_sources(previous_sources.keys() | current_sources.keys())
                if previous_sources.get(key) != current_sources.get(key)}
     compatible = all((previous_sources.get(key), current_sources.get(key)) in
                      COMPATIBLE_SOURCE_UPGRADES.get(key, set()) for key in changed)
@@ -88,9 +122,12 @@ def classify(plan, directory):
         if old_jobs.get(key, {}).get('enabled') and not new_jobs.get(key, {}).get('enabled'):
             return exclusive('Disabling lifecycle supervision requires draining active tasks')
     for key in old_jobs.keys() | new_jobs.keys():
+        online_fields = {'enabled', 'interval_seconds', 'priority'}
+        if key == 'idle_worklist':
+            online_fields.update(SAFE_IDLE_PARAMETERS)
         a, b = old_jobs.get(key, {}), new_jobs.get(key, {})
-        if {k: v for k, v in a.items() if k not in {'enabled', 'interval_seconds', 'priority'}} != \
-           {k: v for k, v in b.items() if k not in {'enabled', 'interval_seconds', 'priority'}}:
+        if {k: v for k, v in a.items() if k not in online_fields} != \
+           {k: v for k, v in b.items() if k not in online_fields}:
             return exclusive('Maintenance execution policy changed: ' + key)
     groups = set()
     for key, before in old['tasks'].items():
@@ -104,11 +141,14 @@ def classify(plan, directory):
                 reasons=['Reviewed compatible source transitions' if changed else 'Only future scheduling policy changes'])
 
 
+def generation(config):
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
 def publish(directory, config):
     """An immutable snapshot plus one atomic pointer, also readable by old workers."""
     from .installer import atomic_json
-    payload = json.dumps(config, sort_keys=True).encode()
-    digest = hashlib.sha256(payload).hexdigest()
+    digest = generation(config)
     snapshots = directory / 'generations'
     snapshots.mkdir(exist_ok=True)
     target = snapshots / (digest + '.json')

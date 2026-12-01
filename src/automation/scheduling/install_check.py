@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 from contextvars import ContextVar
-import difflib
 import hashlib
 import json
 import os
@@ -22,7 +21,8 @@ from src.automation.paths import ROOT, config_directory
 from src.automation import version_patch
 from . import installer, install_flow, install_request
 from .config import installed_config, load_config, runtime_dir, schedule_slots
-from .install_impact import sources
+from .install_impact import generation, publish, safe_parameters
+from .install_state import render_changes
 from . import retiming_privileged as privileged
 
 __all__ = ['RETIMING', 'privileged_command', 'check', 'authorize']
@@ -79,36 +79,7 @@ def snapshot():
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     actual = {name: (installer.UNIT_DIR / name).read_text() if (installer.UNIT_DIR / name).exists() else ''
               for name in set(plan['units']) | set(manifest.get('units', {}))}
-    changes = {}
-    def compare(name, before, after):
-        if before != after:
-            changes[name] = ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                                       fromfile='installed/' + name, tofile='desired/' + name))
-    compare('installed.json', json.dumps(old, indent=2, sort_keys=True) + '\n',
-            json.dumps(plan['config'], indent=2, sort_keys=True) + '\n')
-    for name in sorted(actual):
-        compare(name, actual[name], plan['units'].get(name, ''))
-        if name.endswith('.timer') and name in plan['units']:
-            state = installer.timer_state(name)
-            if state.get('ActiveState') != 'active' or state.get('UnitFileState') != 'enabled':
-                changes[name + ' state'] = json.dumps(state, sort_keys=True) + ' -> active, enabled'
-    compare('crontab', cron, plan['cron'])
-    desktop = installer.desktop_path()
-    compare('desktop-autostart', desktop.read_text() if desktop.exists() else '', plan['desktop_autostart'] or '')
-    current_sources = sources()
-    for name in sorted(manifest.get('sources', {}).keys() | current_sources.keys()):
-        before, after = manifest.get('sources', {}).get(name), current_sources.get(name)
-        if before != after:
-            changes[name] = f'{before or "absent"} -> {after or "absent"}'
-    # Copies outside the checkout must also match, even when manifest hashes do.
-    from .autofix_store import state_dir
-    for source, target in ((Path(__file__).with_name('worker_bootstrap.py'), state_dir() / 'worker_bootstrap.py'),
-                           (Path(__file__).with_name('autofix_sandbox.py'), state_dir() / 'policy.py')):
-        if not target.exists() or source.read_bytes() != target.read_bytes():
-            changes[str(target)] = 'Installed copy differs from ' + str(source)
-    conflicts = plan['conflicts'] or plan['global_conflicts']
-    if conflicts:
-        changes['configuration-conflicts'] = json.dumps(conflicts, sort_keys=True)
+    changes = render_changes(plan['differences'])
     return location, plan, old, manifest, cron, actual, changes
 
 
@@ -201,6 +172,28 @@ def notify(event, changes, location, *, applied=False):
     installer.atomic_json(path, {'digest': digest, 'event': event, 'notice_id': key, 'checked_at': time.time()})
 
 
+def online_parameters(data):
+    _, plan, old, manifest, cron, actual, changes = data
+    if (plan['impact']['mode'] == 'config' and set(changes) == {'installed.json'}
+            and plan['units'] == manifest.get('units') == actual
+            and plan['cron'] == manifest.get('cron') == cron
+            and plan.get('desktop_autostart') == manifest.get('desktop_autostart')):
+        return safe_parameters(old, plan['config'])
+    return {}
+
+
+def publish_parameters(directory, data, parameters):
+    _, plan, _, _, _, _, _ = data
+    head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True, timeout=10).strip()
+    config = plan['config']
+    target = generation(config)
+    # Record intent before switching the pointer. The pointer identifies which
+    # recorded generation became active even if the worker exits after publish.
+    installer.atomic_json(directory / 'parameter-publications' / f'{time.time_ns()}-{target}.json',
+                          {'head': head, 'generation': target, 'parameters': parameters})
+    publish(directory, config)
+
+
 def check():
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -219,7 +212,9 @@ def check():
                         or pending.get('phase') in install_request.ACTIVE):
                     notify('blocked by installation transaction', changes, location)
                     return
-                if not authorized(data, permission()):
+                parameters = online_parameters(data)
+                grant = None if parameters else permission()
+                if not parameters and not authorized(data, grant):
                     notify('authorization required', changes, location)
                     return
                 if version_patch.needs_migration(ROOT, directory.parent):
@@ -235,7 +230,16 @@ def check():
                 # The existing installer owns publication, catch-up and rollback.
                 with install_flow.admission(plan=plan):
                     fresh = snapshot()
-                    if fresh[-1] != changes or not authorized(fresh, permission()):
+                    if fresh[-1] != changes:
+                        return
+                    if parameters:
+                        if (online_parameters(fresh) != parameters or
+                                install_request.current().get('phase') in install_request.ACTIVE):
+                            return
+                        publish_parameters(directory, fresh, parameters)
+                        clear_episode()
+                        return
+                    if not authorized(fresh, permission()):
                         return
                     approval = {'plan': plan, 'baseline': {'cron': cron}, **location}
                     token = RETIMING.set(True)

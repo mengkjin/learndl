@@ -141,6 +141,10 @@ def deliver(sender) -> bool:
             extra = render(row['waiting_snapshot'])[1]
             from .maintenance_notice import attachment
             files = attachment(row['waiting_snapshot'])
+        if evidence := row.get('verification'):
+            extra += (f'Approved Git HEAD: {evidence["approved_head"]}\n'
+                      f'Effective configuration generation: {evidence["generation"]}\n'
+                      f'Post-install verification: {evidence["result"]}\n')
         try:
             sent = sender(f'Watchdog installation - {row["phase"]}',
                           f'Request: {row["id"]}\nStatus: {row["phase"]}\n{row.get("reason", "")}\n'

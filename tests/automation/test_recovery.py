@@ -104,6 +104,15 @@ class RecoveryTest(unittest.TestCase):
         self.folder.rmdir()
         self.assertTrue(recovery.recovery_plan(self.store, self.parent_run, {}, now=1000)['retry'])
 
+    def test_existing_retry_deadline_survives_parameter_publication(self):
+        attempt = self.parent_run
+        result = recovery.recovery_plan(self.store, attempt, {'recovery_delay_seconds': 900}, now=200)
+        self.assertEqual(result['retry_not_before'], 1000)
+        recovery.record(self.store, attempt['id'], recovery=result)
+        changed = recovery.recovery_plan(self.store, attempt, {'recovery_delay_seconds': 10}, now=200)
+        self.assertFalse(changed['retry'])
+        self.assertEqual(changed['retry_not_before'], 1000)
+
     def test_abnormal_exit_recovers_without_oom_evidence(self):
         recovery.record(self.store, 'parent', service_result='signal')
         for code, boot, expected in [(-9, 'boot', 'unknown_exit'), (None, 'boot', 'unknown_exit'),

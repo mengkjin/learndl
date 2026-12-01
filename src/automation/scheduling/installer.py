@@ -29,7 +29,6 @@ __all__ = [
 ]
 
 import argparse
-import difflib
 import hashlib
 import grp
 import json
@@ -101,7 +100,11 @@ def read_cron() -> str:
 
 
 def timer_state(name: str) -> dict[str, str]:
-    result = subprocess.run(['systemctl', 'show', name, '--property=ActiveState', '--property=UnitFileState'], text=True, capture_output=True)
+    try:
+        result = subprocess.run(['systemctl', 'show', name, '--property=ActiveState', '--property=UnitFileState'],
+                                text=True, capture_output=True, timeout=5)
+    except FileNotFoundError:
+        return {}  # Offline planning can run on a host without systemd.
     return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
 
 
@@ -336,8 +339,20 @@ def build_plan(config: dict, cron: str, root: Path, python: Path, local_timezone
     plan = {'config': config, 'units': units, 'cron': new_cron, 'report': report, 'desktop_autostart': desktop,
             'conflicts': conflicts, 'global_conflicts': global_conflicts,
             'input_hash': hashlib.sha256(cron.encode()).hexdigest()}
+    return inspect_plan(plan, cron, runtime_dir())
+
+
+def inspect_plan(plan, cron, directory):
     from .install_impact import classify
-    plan['impact'] = classify(plan, runtime_dir())
+    from .install_state import control_differences, differences
+
+    manifest_path = directory / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    plan['config']['autofix_initialized'] = True
+    plan['impact'] = classify(plan, directory, repair_copies=bool(control_differences(plan, directory)))
+    plan['differences'] = differences(plan, directory, cron, manifest)
+    for change in plan['differences'].values():
+        change['groups'] = plan['impact']['groups'] if plan['impact']['mode'] == 'exclusive' else []
     return plan
 
 
@@ -539,37 +554,34 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
     for key in plan['conflicts']:
         if not old_config or key not in old_config['tasks']:
             plan['config']['tasks'][key]['enabled'] = False
+    from .install_impact import PROTOCOL, sources
+    from .install_state import control_targets, differences
+    from .autofix_store import state_dir, Store
+    from src.shared.file_ops import atomic_bytes
+
+    targets = control_targets(plan, directory)
     snapshot = {'cron': original_cron, 'manifest': previous, 'config': old_config,
-                'desktop_autostart': actual_desktop}
-    previous['timer_states'] = {name: timer_state(name) for name in previous['units'] if name.endswith('.timer')}
-    files_match = all((UNIT_DIR / name).exists() and (UNIT_DIR / name).read_text() == contents for name, contents in plan['units'].items())
-    timers_match = all(timer_state(name).get('ActiveState') == 'active' and timer_state(name).get('UnitFileState') == 'enabled' for name in plan['units'] if name.endswith('.timer'))
-    policy_matches = True
-    if plan['config'] and plan['config']['watchdog']['jobs'].get('autofix', {}).get('enabled'):
-        from .autofix_store import state_dir, Store
-        control = state_dir(ROOT)
-        if old_config and old_config.get('autofix_initialized'):
-            Store(control)
-        policy_matches = (control / 'policy.py').exists() and (control / 'policy.py').read_bytes() == Path(__file__).with_name('autofix_sandbox.py').read_bytes()
-    if plan['config'] and plan['config'].get('scheduler_version', 1) >= 2:
-        from .autofix_store import state_dir
-        bootstrap = state_dir() / 'worker_bootstrap.py'
-        policy_matches = policy_matches and bootstrap.exists() and bootstrap.read_bytes() == Path(__file__).with_name('worker_bootstrap.py').read_bytes()
-        settings = state_dir() / 'worker-settings.json'
-        policy_matches = policy_matches and settings.exists() and json.loads(settings.read_text()) == {'root': str(ROOT), 'runtime': str(directory)}
-        if old_config and old_config.get('scheduler_version', 1) >= 2:
-            from .priority import read
-            from .autofix_store import Store
-            read(Store(state_dir()))  # Missing authority is never silently reset.
-            if old_config.get('scheduler_version', 1) >= 3:
-                from .channels import read as read_channels
-                read_channels(Store(state_dir()))
+                'desktop_autostart': actual_desktop, 'copies': {
+                    path.name: path.read_bytes().hex() if path.is_file() and not path.is_symlink() else None
+                    for path in (state_dir() / name for name in
+                                 ('worker_bootstrap.py', 'worker-settings.json', 'policy.py'))}}
+    snapshot['timer_states'] = {name: timer_state(name) for name in previous['units'] if name.endswith('.timer')}
+    if old_config and old_config.get('scheduler_version', 1) >= 2:
+        from .priority import read
+        read(Store(state_dir()))
+        if old_config.get('scheduler_version', 1) >= 3:
+            from .channels import read as read_channels
+            read_channels(Store(state_dir()))
     from src.automation.version_patch import activation, initialize as initialize_versions
     if activation(old_config):
         initialize_versions(directory.parent, required=True)
-    if not recovering and policy_matches and files_match and timers_match and actual_desktop == desired_desktop and (plan['units'] == previous['units'] and plan['cron'] == original_cron and plan['config'] == old_config):
+    pending = differences(plan, directory, original_cron, previous)
+    if not recovering and not pending and 'rollback_manifest' not in plan:
         logger.info('Already up to date')
         return
+    if online and any(target in pending for target in map(str, targets)):
+        from .maintenance_gate import MaintenanceBusy
+        raise MaintenanceBusy('Installed worker files changed after planning; preview again')
     # Explicit allow-list: never manipulate an unrelated unit through a manifest.
     names = set(previous['units']) | set(plan['units'])
     if any(not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name) for name in names):
@@ -605,18 +617,15 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
                 initialize_priority(Store(control))
                 from .channels import initialize as initialize_channels
                 initialize_channels(Store(control))
-                bootstrap = Path(__file__).with_name('worker_bootstrap.py')
-                temporary_bootstrap = control / 'worker_bootstrap.tmp'
-                temporary_bootstrap.write_bytes(bootstrap.read_bytes())
-                temporary_bootstrap.replace(control / 'worker_bootstrap.py')
-                atomic_json(control / 'worker-settings.json', {'root': str(ROOT), 'runtime': str(directory)})
-            # Policy is installed explicitly, never replaced by the sandboxed script.
-            source = Path(__file__).with_name('autofix_sandbox.py')
-            policy = control / 'policy.py'
-            temporary = control / 'policy.tmp'
-            temporary.write_bytes(source.read_bytes())
-            temporary.replace(policy)
-            plan['config']['autofix_initialized'] = True
+            if 'rollback_manifest' not in plan:
+                plan['config']['autofix_initialized'] = True
+        for path, target in targets.items():
+            if str(path) not in pending:
+                continue
+            if target is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_bytes(path, bytes.fromhex(target))
         changed = {name for name in names if previous['units'].get(name) != plan['units'].get(name)}
         changed.update(name for name, contents in plan['units'].items() if not (UNIT_DIR / name).exists() or (UNIT_DIR / name).read_text() != contents)
         for name in sorted(changed):
@@ -655,22 +664,28 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
             raise RuntimeError('Crontab changed during installation; transaction preserved for rollback')
         if plan['cron'] != original_cron:
             command(['crontab', '-'], input_text=plan['cron'])
-        if names:
+        if changed:
             command(['sudo', 'systemctl', 'daemon-reload'])
         for name in sorted(plan['units']):
-            from .install_check import RETIMING
-            if RETIMING.get() and name not in changed:
-                continue
-            if name.endswith('.timer'):
+            if name.endswith('.timer') and (name in changed or name + ' state' in pending):
                 restore_state = plan.get('timer_states', {}).get(name)
                 if restore_state is None:
                     command(['sudo', 'systemctl', 'enable', '--now', name])
                 else:
                     command(['sudo', 'systemctl', 'enable' if restore_state.get('UnitFileState') == 'enabled' else 'disable', name])
                     command(['sudo', 'systemctl', 'start' if restore_state.get('ActiveState') == 'active' else 'stop', name])
-        from .install_impact import PROTOCOL, sources
-        atomic_json(manifest_path, {'units': plan['units'], 'cron': plan['cron'], 'desktop_autostart': desired_desktop,
-                                   'install_protocol': PROTOCOL, 'sources': sources()})
+        manifest = plan.get('rollback_manifest', {
+            'units': plan['units'], 'cron': plan['cron'], 'desktop_autostart': desired_desktop,
+            'install_protocol': PROTOCOL, 'sources': sources(),
+        })
+        atomic_json(manifest_path, manifest)
+        actual_manifest = json.loads(manifest_path.read_text())
+        remaining = differences(plan, directory, read_cron(), actual_manifest, retired_units=previous['units'])
+        if actual_manifest != manifest:
+            remaining['manifest.json'] = {'actual': actual_manifest, 'expected': manifest, 'action': 'record_installation'}
+        if remaining:
+            from .install_state import render_changes
+            raise RuntimeError('Installation verification failed: ' + json.dumps(render_changes(remaining)))
         if plan['config']:
             catch_up(directory, plan['config'], plan['units'], cutover, time.time(), plan['cron'])
         atomic_json(directory / 'transaction.json', {'phase': 'complete'})
@@ -723,11 +738,8 @@ def main() -> int:
                           'update_units': sorted(name for name in set(plan['units']) & set(previous['units']) if plan['units'][name] != previous['units'][name]),
                           'cron_changes': plan['cron'] != cron}, indent=2))
         if args.diff:
-            logger.info(''.join(difflib.unified_diff((actual_desktop or '').splitlines(True),
-                      (plan.get('desktop_autostart') or '').splitlines(True), fromfile=str(desktop), tofile='planned autostart')))
-            logger.info(''.join(difflib.unified_diff(cron.splitlines(True), plan['cron'].splitlines(True), fromfile='current crontab', tofile='planned crontab')))
-            for name in sorted(set(previous['units']) | set(plan['units'])):
-                logger.info(''.join(difflib.unified_diff(previous['units'].get(name, '').splitlines(True), plan['units'].get(name, '').splitlines(True), fromfile='current/' + name, tofile='planned/' + name)))
+            from .install_state import render_changes
+            logger.info(json.dumps(render_changes(plan['differences']), indent=2, ensure_ascii=False))
         if args.action == 'status':
             from .priority import status as priority_status
             logger.info(json.dumps({'scheduling_priority': priority_status()}, indent=2, ensure_ascii=False))
@@ -751,9 +763,8 @@ def main() -> int:
             expected = transaction.get('plan', {}).get('cron', manifest.get('cron'))
             if cron not in {backup['cron'], expected}:
                 raise RuntimeError('External cron changed; inspect and resolve before rollback')
-            plan = {'config': backup['config'], 'units': backup['manifest']['units'], 'cron': backup['cron'], 'conflicts': {}, 'global_conflicts': [], 'report': {},
-                    'desktop_autostart': backup.get('desktop_autostart'),
-                    'timer_states': backup['manifest'].get('timer_states', {})}
+            from .install_flow import rollback_plan
+            plan = rollback_plan(backup)
         from . import install_request
         pending_installation = install_request.reconcile()
         repair_id = pending_installation.get('id') if pending_installation.get('phase') == 'repair_required' else None

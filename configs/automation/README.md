@@ -732,8 +732,21 @@ PID 已复用或退出显示 stale，Monitor 不负责修改调度状态。受�
 `plan --diff` 输出 `impact.mode`、原因及通道范围；`config` 表示普通在线配置，
 `compatible` 表示明确审阅过的框架兼容升级，`exclusive` 表示必须排空相关任务。
 `groups: null` 为全局，数组为受影响通道。首次安装及旧安装没有兼容协议记录时需要一次独占窗口。
-源文件 SHA256 的变化默认不兼容；只有 `framework_compatibility.json`（相对源码路径映射到旧/新 SHA256 二元数组列表）明确登记并通过测试的
+受保护源码的 SHA256 变化默认不兼容；只有 `framework_compatibility.json`（相对源码路径映射到旧/新 SHA256 二元数组列表）明确登记并通过测试的
 旧/新哈希对才可兼容发布，不自动信任文件名、版本号相同或“改动很小”。
+
+安装清单协议 2 首次需要一次经授权的迁移。预览和巡检使用相同的
+`differences`，包含实际值、期望值、动作和通道。安装器验证生效配置、unit、
+timer、cron、仓库外 bootstrap、policy 及 worker 设置后才发送成功通知，其中
+包含批准的 Git HEAD 和配置代次。缺失的 policy 可由安装器恢复，Autofix
+执行前仍必须检查实际 policy 文件。回滚保存旧安装清单和原副本。
+业务实现模块的哈希保留作审计。新增或未分类的调度模块仍参与保护性分类。
+
+Git worker 只在没有其他差异且没有进行中的安装或版本补丁时，自动发布
+`idle_worklist` 的 `max_gpu_memory_percent`、`recovery_delay_seconds`
+和 `recovery_min_available_memory_percent`。普通用户写入配置代次，无需 sudo。
+`scheduling/parameter-publications/` 记录旧值、新值、HEAD 和目标代次，
+可用 `installed.json` 确认当前代次。此前已经登记的恢复时间继续沿用。
 
 时间、周期、任务启停、任务优先级和后续启动的超时配置可在线发布。禁用生命周期监督或更换未知执行环境仍需独占。
 任务 `priority` 为整数，默认 0；只在共享同一脚本锁的多个就绪日程请求之间择优，数值越大越优先，不改变独立通道并行。

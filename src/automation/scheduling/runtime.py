@@ -606,45 +606,17 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             if task:
                 attachments.extend(Path(path) for path in task.exit_files or [] if Path(path).is_file())
                 attachments.extend(Path(path) for path in task.get_crash_protector() if Path(path).is_file())
-        production_batch = event['kind'].startswith('production_')
-        label = 'Idle Worklist' if run.get('owner') == 'idle_worklist' else 'Timeout'
-        if promotion:
-            label = 'Model Lifecycle'
-        message = (f'Task: {run["task"]}\nRun: {run["id"]}\nStarted: {run["started_at"]}\n'
-                   f'Limit: {run["timeout_seconds"]} seconds\nElapsed: {time.time() - run["started_at"]:.0f} seconds\n'
-                   f'Phase: {run["phase"]}\n{event["detail"]}\n'
-                   f'Log: {run.get("log_path", "")}\nVersion: {run.get("version", "")}\n'
-                   f'Progress timeout: {run.get("progress_timeout_seconds", "")} seconds')
-        if production_batch:
-            message = f'Run: {run["id"]}\n{event["detail"]}'
-        if reference := run.get('schedule_reference'):
-            message += f'\nSchedule reference: {reference}'
+        from .notification_content import training_event
+        current = run
+        details, recovery = {}, {}
         if run.get('owner') == 'idle_worklist':
             from .recovery import evidence, recovery_plan
             from .idle_worklist import settings
             current = store.get(run['id']) or run
-            if promotion:
-                details = evidence(store, run['id'])
-                if details.get('promotion_candidate'):
-                    message += f'\nAccepted candidate: {details["promotion_candidate"]}'
-                    if details.get('promotion_stage') == 'production':
-                        message += '\nDeploy by explicitly registering this exact model in prediction.'
+            details = evidence(store, run['id'])
             if current.get('phase') not in {'queued', 'starting', 'running', 'deferred'}:
-                message += '\nRecovery: ' + json.dumps(recovery_plan(store, current, settings()), ensure_ascii=False) + '\n'
-                message += 'Exit evidence: ' + json.dumps(evidence(store, run['id']), ensure_ascii=False) + '\n'
-            if run.get('parent_run_id'):
-                message += f'\nAbnormal-exit resume attempt: {run["retry_index"]}; parent: {run["parent_run_id"]}; directory: selected by trainer\n'
-            completion = run.get('completion') or {}
-            message += (f'\nModel directory: {completion.get("model_path", "pending")}\n'
-                        f'Training runs: {completion.get("training_run_ids", [])}\n'
-                        f'Error: {completion.get("error", "")}\n'
-                        f'Rerun mark: {run.get("rerun_mark", "none")}\n')
-            for name, revision in run.get('revisions', {}).items():
-                if isinstance(revision, dict):
-                    message += f'{name} source: {revision.get("path", "")}\n'
-                    message += f'{name} revision: {revision.get("sha256")} git: {revision.get("git_commit")}\n'
-                else:
-                    message += f'{name}: {json.dumps(revision, ensure_ascii=False)}\n'
+                recovery = recovery_plan(store, current, settings())
+        title, message, production_batch = training_event(event, promotion, current, details, recovery)
         # Freeze dynamic elapsed/recovery text on the first attempt. A durable
         # delivery ID must refer to the same payload on every subsequent retry.
         if 'delivery_message' not in event:
@@ -652,8 +624,6 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             with store.connect() as connection:
                 connection.execute('UPDATE events SET body=? WHERE id=?', (json.dumps(event), event_id))
         message = event['delivery_message']
-        title = (f'Production Model Update - {event["kind"].removeprefix("production_")}'
-                 if production_batch else f'Watchdog {label} - {run["task"]} - {event["kind"]}')
         if sender(title, message,
                   attachments=list(dict.fromkeys(attachments)),
                   confirmation_message='Learndl production training' if production_batch else 'Learndl timeout alert',

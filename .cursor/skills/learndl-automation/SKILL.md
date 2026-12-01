@@ -90,12 +90,28 @@ script interface and runbook.
 
 ## Installation and publication
 
-`install_impact.py` classifies configuration publication, explicitly reviewed
-compatible source transitions, and exclusive upgrades. Unknown source/protocol
-changes require an idle window; do not widen the compatibility allow-list merely
-to avoid waiting. Scoped upgrades must preserve old queued execution policies.
-`publication.py` freezes queued configuration and catches elapsed managed slots.
-Preserve the atomic `installed.json` pointer and immutable generations.
+Keep Watchdog focused on process supervision, admission, durable scheduling
+protocols and installed resources. Apply ordinary reporting, mail, model and
+worklist changes in the script or worker's business code. For example, a
+skipped script can archive its outcome before SMTP with the same result and
+receipt interfaces. A missing installed bootstrap or policy needs a verified
+installer repair.
+
+Before changing Watchdog, name the affected host artifact or cross-process
+contract. Review the service command and resources, locks and inherited FDs,
+queue and ledger fields, exit evidence and resume tickets where relevant.
+Cover old/new processes and in-flight requests when changing a contract.
+Keep business modules separate from protected interfaces in
+`install_impact.py`. New or unclassified framework modules are protected by
+default. Keep the review scoped to the affected files and channel.
+
+Use the shared installation diff in `install_state.py` for preview, application
+and post-apply verification. Report required actions and whether the affected
+lanes need to drain. Approved Python-only parameters publish an immutable
+configuration generation with the prior/new values and Git HEAD. Preserve
+queued execution policy and retry deadlines. Use the existing narrowly scoped
+authorization for timers and verify copies, service files and timer state
+before reporting success.
 
 `force` previews managed scopes and stops only approved identities, with bounded
 TERM/KILL escalation. Never kill unknown/manual tasks or remove lock files.
@@ -112,8 +128,9 @@ Tests use temporary ledgers and mocked notifications, never real production IDs.
 Linux isolation/service tests are opt-in; macOS passes do not verify systemd/Bubblewrap.
 
 Use `bash runs/install_schedules.sh plan --host <host> --diff`, then the authorized
-`apply` and `status` workflow. A code pull or watchdog restart does not publish
-configuration or replace the installed bootstrap. Do not initialize a missing
+`apply` and `status` workflow. The Git maintenance worker publishes only designated online parameters
+when they are the entire difference. Use explicit installation for bootstrap
+changes. Do not initialize a missing
 production ledger as a repair shortcut. Keep rollback and old snapshot validation.
 
 This tracked skill is maintained in `.cursor/skills`; synchronize the local

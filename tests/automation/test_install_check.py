@@ -135,6 +135,37 @@ class InstallationCheckTest(unittest.TestCase):
             self.assertEqual(transact.call_count, 2)
             self.assertFalse(check.RETIMING.get())
 
+    def test_safe_idle_parameters_auto_publish_only_without_other_changes(self):
+        from contextlib import nullcontext
+        from src.automation.scheduling.install_impact import generation
+
+        old = {**self.old, 'watchdog': {'jobs': {'idle_worklist': {'max_gpu_memory_percent': 20}}}}
+        new = copy.deepcopy(old)
+        new['watchdog']['jobs']['idle_worklist']['max_gpu_memory_percent'] = 15
+        manifest = {'units': {NAME: TIMER}, 'cron': ''}
+        plan = dict(self.plan, config=new, units=manifest['units'], cron='')
+        changes = {'installed.json': 'GPU threshold changed'}
+        data = (self.location, plan, old, manifest, '', {NAME: TIMER}, changes)
+        with (patch.object(check, 'context', return_value=self.location),
+              patch.object(check, 'snapshot', return_value=data),
+              patch.object(check, 'permission', side_effect=AssertionError('sudo authorization read')),
+              patch.object(check.install_request, 'current', return_value={}),
+              patch.object(check.version_patch, 'code_lease', side_effect=lambda *a, **k: nullcontext()),
+              patch.object(check.version_patch, 'needs_migration', return_value=False),
+              patch.object(check.install_flow, 'admission', side_effect=lambda **k: nullcontext()),
+              patch.object(check.install_flow, 'transact') as transact):
+            check.check()
+            transact.assert_not_called()
+        path = self.directory / 'installed.json'
+        self.assertEqual(json.loads(path.read_text()), new)
+        event, = list((self.directory / 'parameter-publications').glob('*.json'))
+        recorded = json.loads(event.read_text())
+        self.assertEqual(recorded['generation'], generation(new))
+        self.assertTrue(recorded['head'])
+        self.assertEqual(recorded['parameters'], {'max_gpu_memory_percent': {'old': 20, 'new': 15}})
+        changes[NAME] = 'new calendar'
+        self.assertFalse(check.online_parameters(data))
+
     def test_fresh_git_worker_checks_installation_even_when_fetch_is_disabled(self):
         order = []
         for enabled in (False, True):
@@ -154,6 +185,7 @@ class InstallationSnapshotTest(unittest.TestCase):
         import sys
         from src.automation.scheduling import installer
         from src.automation.scheduling.config import load_config
+        from src.automation.scheduling.install_impact import PROTOCOL, sources
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             units, controls = directory / 'units', directory / 'controls'
@@ -177,9 +209,11 @@ class InstallationSnapshotTest(unittest.TestCase):
                 if plan['desktop_autostart']:
                     (directory / 'desktop').write_text(plan['desktop_autostart'])
                 (directory / 'installed.json').write_text(json.dumps(plan['config']))
-                (directory / 'manifest.json').write_text(json.dumps(dict(units=plan['units'], cron=plan['cron'], sources=check.sources())))
+                (directory / 'manifest.json').write_text(json.dumps(dict(units=plan['units'], cron=plan['cron'], sources=sources(),
+                    desktop_autostart=plan['desktop_autostart'], install_protocol=PROTOCOL)))
                 for source, target in [('worker_bootstrap.py', 'worker_bootstrap.py'), ('autofix_sandbox.py', 'policy.py')]:
                     (controls / target).write_bytes(Path(installer.__file__).with_name(source).read_bytes())
+                (controls / 'worker-settings.json').write_text(json.dumps({'root': str(check.ROOT), 'runtime': str(directory)}))
                 self.assertEqual(check.snapshot()[-1], {})
                 (directory / 'business.py').write_text('business change')
                 self.assertEqual(check.snapshot()[-1], {})

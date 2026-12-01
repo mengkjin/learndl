@@ -87,6 +87,19 @@ class OnlineInstallTest(unittest.TestCase):
         with patch.object(impact, 'COMPATIBLE_SOURCE_UPGRADES', {key: {('old', new)}}):
             self.assertEqual(impact.classify(self.plan, self.directory)['mode'], 'compatible')
 
+    def test_business_sources_do_not_trigger_install_and_unknown_sources_are_protected(self):
+        for source in impact.BUSINESS_SOURCES:
+            self.assertIn(source, impact.sources())
+        path = self.directory / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['sources']['src/automation/scheduling/notification_content.py'] = 'old'
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(impact.classify(self.plan, self.directory)['mode'], 'config')
+        with patch.object(impact, 'sources', return_value={
+            **impact.sources(), 'src/automation/scheduling/new_scheduler.py': 'new',
+        }):
+            self.assertEqual(impact.classify(self.plan, self.directory)['mode'], 'exclusive')
+
     def test_hot_publish_does_not_wait_for_research_lifetime(self):
         with (self.control / 'gate.lock').open('r+') as live:
             portalocker.lock(live, portalocker.LOCK_SH)

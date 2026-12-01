@@ -18,7 +18,6 @@ __all__ = [
 
 import argparse
 import copy
-import difflib
 import hashlib
 import json
 import os
@@ -63,12 +62,14 @@ def baseline(root: Path, config_dir: Path, plan: dict) -> dict:
     """Only installation inputs; runtime task history may continue to change."""
     files = set(config_dir.rglob('*.yaml')) | set(Path(__file__).parent.glob('*.py'))
     files.update(Path(__file__).parent.parent.glob('*.py'))
-    from .install_impact import COMPATIBILITY_FILE
+    from .install_impact import COMPATIBILITY_FILE, sources
     files.add(COMPATIBILITY_FILE)
+    files.update(root / path for path in sources())
     files.update(root / path for path in ('src/api/calls/app.py', 'src/api/calls/launcher.py',
                                          'runs/install_schedules.sh'))
     files.update(runtime_dir() / name for name in ('manifest.json', 'installed.json'))
     files.add(install.desktop_path())
+    files.update(state_dir() / name for name in ('worker_bootstrap.py', 'policy.py', 'worker-settings.json'))
     manifest_path = runtime_dir() / 'manifest.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'units': {}}
     names = set(plan['units']) | set(manifest['units']) | {'learndl-watchdog.service', 'learndl-watchdog.timer'}
@@ -81,19 +82,6 @@ def baseline(root: Path, config_dir: Path, plan: dict) -> dict:
 
 def preview(plan: dict, cron: str) -> None:
     logger.info(json.dumps({k: v for k, v in plan.items() if k not in {'config', 'cron', 'units', 'desktop_autostart'}}, indent=2))
-    logger.info(''.join(difflib.unified_diff(cron.splitlines(True), plan['cron'].splitlines(True),
-                                     fromfile='current crontab', tofile='approved crontab')))
-    manifest_path = runtime_dir() / 'manifest.json'
-    previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'units': {}}
-    for name in sorted(set(plan['units']) | set(previous['units'])):
-        path = install.UNIT_DIR / name
-        current = path.read_text() if path.exists() else ''
-        logger.info(''.join(difflib.unified_diff(current.splitlines(True), plan['units'].get(name, '').splitlines(True),
-                                         fromfile='current/' + name, tofile='approved/' + name)))
-    desktop = install.desktop_path()
-    logger.info(''.join(difflib.unified_diff((desktop.read_text() if desktop.exists() else '').splitlines(True),
-                                     (plan.get('desktop_autostart') or '').splitlines(True),
-                                     fromfile=str(desktop), tofile='approved autostart')))
     try:
         check_business_tasks(plan)
     except MaintenanceBusy as exc:
@@ -168,10 +156,13 @@ def admission(request_id: str | None = None, plan: dict | None = None, directory
 
 
 def rollback_plan(backup: dict) -> dict:
-    return {'config': backup['config'], 'units': backup['manifest']['units'], 'cron': backup['cron'],
+    plan = {'config': backup['config'], 'units': backup['manifest']['units'], 'cron': backup['cron'],
             'conflicts': {}, 'global_conflicts': [], 'report': {},
             'desktop_autostart': backup.get('desktop_autostart'),
-            'timer_states': backup['manifest'].get('timer_states', {})}
+            'timer_states': backup.get('timer_states', backup['manifest'].get('timer_states', {}))}
+    if 'copies' in backup:
+        plan.update(rollback_copies=backup['copies'], rollback_manifest=backup['manifest'])
+    return plan
 
 
 def transact(approval: dict) -> None:
@@ -199,6 +190,16 @@ def transact(approval: dict) -> None:
             except Exception as rollback_error:
                 raise RuntimeError(f'Installation rollback failed: {rollback_error}') from rollback_error
         raise
+
+
+def finish_verified(row, approval):
+    from .install_impact import generation
+    from .config import installed_config
+    effective = installed_config()
+    row['verification'] = {'approved_head': approval.get('baseline', {}).get('head'),
+                           'generation': generation(effective) if effective else None,
+                           'result': 'verified'}
+    requests.finish(row, 'success', 'Approved installation completed and verified')
 
 
 def verify(approval: dict) -> None:
@@ -302,7 +303,18 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
     control = state_dir()
     control.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(control.parent / 'initialize.lock'), timeout=10):
+        first_control = not control.exists()
+        if first_control and (runtime_dir() / 'installed.json').exists():
+            from .config import installed_config
+            if (installed_config() or {}).get('autofix_initialized'):
+                raise RuntimeError('Autofix ledger disappeared; restore it instead of reinitializing')
         initialize(control, root)
+        if first_control:
+            # initialize creates just this one installed copy on a clean host.
+            policy = control / 'policy.py'
+            key = str(policy.resolve())
+            if key in snapshot['files'] and snapshot['files'][key] is None:
+                snapshot['files'][key] = hashlib.sha256(policy.read_bytes()).hexdigest()
     identifier = uuid.uuid4().hex
     names = set(plan['units']) | {Path(path).name for path in snapshot['files'] if Path(path).parent == install.UNIT_DIR}
     allowed = {}
@@ -343,7 +355,7 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
                 raise
             else:
                 with requests.lock():
-                    requests.finish(row, 'success', 'Approved installation completed')
+                    finish_verified(row, approval)
         logger.info('Installation completed.')
         return 0
     except MaintenanceBusy as exc:
@@ -390,7 +402,7 @@ def worker(bundle: Path) -> int:
                         requests.finish(row, 'repair_required' if incomplete else 'failed', str(exc))
                 else:
                     with requests.lock():
-                        requests.finish(row, 'success', 'Approved installation completed')
+                        finish_verified(row, approval)
                 break
         except MaintenanceBusy as exc:
             with requests.lock():

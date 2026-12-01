@@ -231,6 +231,9 @@ def execute(store, root, row):
     if not (scope['cgroup'] or '').endswith('/learndl-autofix.service'):
         scope = None
     log = store.directory / 'logs' / (hashlib.sha256(key.encode()).hexdigest() + '.log')
+    policy_path = store.directory / 'policy.py'
+    if not policy_path.is_file() or policy_path.is_symlink():
+        raise RuntimeError(f'Installed Autofix policy missing or unsafe: {policy_path}; repair installation')
     record = store.claim(key, supervisor_created=created, commit=commit(root), scope=scope, log_path=str(log))
     if record is None:
         return
@@ -239,7 +242,7 @@ def execute(store, root, row):
     timed_out = False
     try:
         import importlib.util
-        module_spec = importlib.util.spec_from_file_location('learndl_installed_autofix_policy', store.directory / 'policy.py')
+        module_spec = importlib.util.spec_from_file_location('learndl_installed_autofix_policy', policy_path)
         if module_spec is None or module_spec.loader is None:
             raise ImportError(f'Cannot load installed Autofix policy: {store.directory / "policy.py"}')
         policy = importlib.util.module_from_spec(module_spec)

@@ -262,11 +262,23 @@ class MonitorWarningBar {
     try {
       if (solution.operation === 'installation_preview') {
         const plan = await this.transport('installation', null, this.lang);
-        const details = Object.entries(plan.changes || {}).map(([file, diff]) => file + '\n' + diff);
+        const impact = plan.impact;
+        const waiting = impact?.mode === 'exclusive'
+          ? (impact.groups?.length ? impact.groups.join(', ') : t('全局独占', 'Global exclusive admission'))
+          : t('可在线处理', 'Can apply online');
+        const details = Object.entries(plan.changes || {}).map(([file, diff]) => {
+          const action = plan.differences?.[file]?.action;
+          const label = {
+            publish_config:t('发布配置', 'Publish configuration'), install:t('修复主机安装', 'Repair host installation'),
+            repair_copy:t('修复安装副本', 'Repair installed copy'), verify_protocol:t('验证调度协议', 'Verify scheduling protocol'),
+            record_installation:t('更新安装记录', 'Update installation record'), resolve_conflicts:t('处理冲突', 'Resolve conflicts'),
+          }[action];
+          return [label, file, diff].filter(Boolean).join('\n');
+        });
         await this.showDialog(t('调度与 Watchdog 安装', 'Scheduling and Watchdog installation'), [
           plan.host, plan.status?.label?.[en ? 1 : 0], plan.status?.reason, plan.error,
-          ...details, t('在目标服务器终端预览，再通过 sudo 确认延期安装：', 'Preview and authorize deferred installation with sudo in the server terminal:'),
-          plan.preview, plan.defer,
+          ...(details.length ? [waiting, ...(impact?.reasons || []), ...details, plan.preview, plan.defer]
+            : [plan.error ? plan.preview : t('当前实时预览无待处理差异', 'Live preview found no pending changes')]),
         ].filter(Boolean).join('\n\n'));
         return;
       }

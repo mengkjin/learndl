@@ -142,7 +142,10 @@ def recovery_plan(store: RunStore, run: dict, options: dict, *, now: float | Non
         return dict(result, recovery_status='abnormal-exit recovery disabled')
     if count >= options.get('recovery_max_retries', 3):
         return dict(result, recovery_status='retry limit reached')
-    due = run.get('finished_at', now) + options.get('recovery_delay_seconds', 900)
+    previous = evidence(store, run['id']).get('recovery', {})
+    due = previous.get('retry_not_before')
+    if due is None:
+        due = run.get('finished_at', now) + options.get('recovery_delay_seconds', 900)
     result.update(parent_run_id=run['id'], retry_index=count + 1, retry_not_before=due)
     if now < due:
         return dict(result, recovery_status='cooldown')

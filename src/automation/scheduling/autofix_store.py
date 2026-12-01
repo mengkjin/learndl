@@ -66,7 +66,7 @@ class Store:
     def check(self):
         if self.directory != self.directory.resolve() or not (self.directory / 'logs').is_dir() or (self.directory / 'logs').is_symlink():
             raise RuntimeError('Autofix control directory/logs must be real directories outside the writable project')
-        for name in ('ledger.sqlite', 'identity.json', 'gate.lock', 'admission.lock', 'worker.lock', 'policy.py'):
+        for name in ('ledger.sqlite', 'identity.json', 'gate.lock', 'admission.lock', 'worker.lock'):
             path = self.directory / name
             if not path.is_file() or path.is_symlink():
                 raise RuntimeError(f'Autofix state missing/unsafe: {path}; restore the ledger, do not recreate it')

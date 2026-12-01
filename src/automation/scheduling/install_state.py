@@ -1,0 +1,110 @@
+"""Compare approved installation targets with live host state."""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+from pathlib import Path
+
+from . import installer
+from .install_impact import PROTOCOL, protected_sources, sources
+
+__all__ = ['control_targets', 'control_differences', 'differences', 'render_changes']
+
+
+def control_targets(plan, directory):
+    from .autofix_store import state_dir
+
+    control = state_dir()
+    if 'rollback_copies' in plan:
+        return {control / name: plan['rollback_copies'][name] for name in
+                ('worker_bootstrap.py', 'policy.py', 'worker-settings.json')}
+    config = plan.get('config') or {}
+    targets = {}
+    if config.get('scheduler_version', 1) >= 2:
+        targets[control / 'worker_bootstrap.py'] = Path(__file__).with_name('worker_bootstrap.py').read_bytes().hex()
+        settings = {'root': str(installer.ROOT), 'runtime': str(directory)}
+        targets[control / 'worker-settings.json'] = json.dumps(settings, sort_keys=True).encode().hex()
+    if targets or config.get('watchdog', {}).get('jobs', {}).get('autofix', {}).get('enabled'):
+        targets[control / 'policy.py'] = Path(__file__).with_name('autofix_sandbox.py').read_bytes().hex()
+    return targets
+
+
+def _control_value(path, *, normalize_settings):
+    if path.is_symlink():
+        return 'symlink'
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    if normalize_settings and path.name == 'worker-settings.json':
+        try:
+            content = json.dumps(json.loads(content), sort_keys=True).encode()
+        except (ValueError, UnicodeError):
+            pass
+    return content.hex()
+
+
+def control_differences(plan, directory):
+    return {str(path): (actual, expected) for path, expected in control_targets(plan, directory).items()
+            if (actual := _control_value(path, normalize_settings='rollback_copies' not in plan)) != expected}
+
+
+def _digest(value):
+    if value in (None, 'symlink'):
+        return value
+    return hashlib.sha256(bytes.fromhex(value)).hexdigest()
+
+
+def differences(plan, directory, cron, manifest, *, retired_units=()):
+    """Read-only comparison used by planning, apply and the periodic checker."""
+    changes = {}
+
+    def compare(name, actual, expected, action):
+        if actual != expected:
+            changes[name] = {'actual': actual, 'expected': expected, 'action': action}
+
+    config_path = directory / 'installed.json'
+    installed = json.loads(config_path.read_text()) if config_path.exists() else None
+    compare('installed.json', installed, plan['config'], 'publish_config')
+    compare('crontab', cron, plan['cron'], 'install')
+    desktop = installer.desktop_path()
+    compare('desktop-autostart', desktop.read_text() if desktop.exists() else None,
+            plan.get('desktop_autostart'), 'install')
+    units = plan['units']
+    for name in sorted(set(units) | set(manifest.get('units', {})) | set(retired_units)):
+        path = installer.UNIT_DIR / name
+        compare(name, path.read_text() if path.exists() else None, units.get(name), 'install')
+        if path.exists() and name in units and name.endswith('.timer'):
+            compare(name + ' state', installer.timer_state(name),
+                    plan.get('timer_states', {}).get(name) or {'ActiveState': 'active', 'UnitFileState': 'enabled'}, 'install')
+    for path, (actual, expected) in control_differences(plan, directory).items():
+        compare(path, _digest(actual), _digest(expected), 'repair_copy')
+    if 'rollback_manifest' not in plan:
+        compare('install_protocol', manifest.get('install_protocol'), PROTOCOL, 'verify_protocol')
+        before = manifest.get('sources', {})
+        after = sources()
+        for name in sorted(protected_sources(before.keys() | after.keys())):
+            compare(name, before.get(name), after.get(name), 'verify_protocol')
+        if not any(change['action'] == 'install' for change in changes.values()):
+            compare('manifest.json targets',
+                    {key: manifest.get(key) for key in ('units', 'cron', 'desktop_autostart')},
+                    {'units': units, 'cron': plan['cron'], 'desktop_autostart': plan.get('desktop_autostart')},
+                    'record_installation')
+    conflicts = plan.get('conflicts') or plan.get('global_conflicts')
+    if conflicts:
+        compare('configuration-conflicts', conflicts, None, 'resolve_conflicts')
+    return changes
+
+
+def render_changes(changes):
+    result = {}
+    for name, change in changes.items():
+        before, after = change['actual'], change['expected']
+        if isinstance(before, str) and isinstance(after, str) and ('\n' in before or '\n' in after):
+            result[name] = ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                                       fromfile='installed/' + name, tofile='desired/' + name))
+        else:
+            result[name] = (f'{json.dumps(before, ensure_ascii=False, sort_keys=True)} -> '
+                            f'{json.dumps(after, ensure_ascii=False, sort_keys=True)}')
+    return result

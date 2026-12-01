@@ -376,6 +376,89 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertFalse(list(self.units.glob('*.timer')))
         self.assertTrue(list(self.units.glob('*.learndl-disabled')))
 
+    def test_framework_fingerprint_migration_reconciles_without_system_commands(self):
+        from src.automation.scheduling.install_impact import PROTOCOL
+
+        apply_plan(self.plan(), self.cron, self.state)
+        manifest = self.state / 'manifest.json'
+        document = json.loads(manifest.read_text())
+        document['install_protocol'] = PROTOCOL - 1
+        manifest.write_text(json.dumps(document))
+        plan = self.plan()
+        self.assertEqual(plan['impact']['mode'], 'exclusive')
+        self.assertIn('install_protocol', plan['differences'])
+        self.calls.clear()
+        apply_plan(plan, self.cron, self.state)
+        self.assertEqual(self.plan()['differences'], {})
+        self.assertFalse(any(cmd[0] == 'sudo' for cmd in self.calls))
+
+        document = json.loads(manifest.read_text())
+        name = 'src/automation/scheduling/runtime.py'
+        document['sources'][name] = 'old'
+        manifest.write_text(json.dumps(document))
+        self.assertEqual(self.plan()['differences'][name]['action'], 'verify_protocol')
+        apply_plan(self.plan(), self.cron, self.state)
+        self.assertEqual(self.plan()['differences'], {})
+
+    def test_two_periodic_checks_after_install_have_no_pending_notice(self):
+        from contextlib import nullcontext
+        from src.automation.scheduling import install_check
+
+        apply_plan(self.plan(), self.cron, self.state)
+        location = {'host': 'mengkjin-server', 'config_dir': str(ROOT / 'configs/automation')}
+        with (patch.object(install_check, 'runtime_dir', return_value=self.state),
+              patch.object(install_check, 'context', return_value=location),
+              patch.object(install_check, 'installed_config',
+                           side_effect=lambda: json.loads((self.state / 'installed.json').read_text())),
+              patch.object(install_check.version_patch, 'code_lease', side_effect=lambda *a, **kw: nullcontext()),
+              patch.object(install_check, 'clear_episode') as clear,
+              patch.object(install_check, 'notify') as notify):
+            install_check.check()
+            install_check.check()
+        self.assertEqual(clear.call_count, 2)
+        notify.assert_not_called()
+
+    def test_missing_and_damaged_installed_copies_are_repaired(self):
+        from src.automation.scheduling import install_flow
+
+        apply_plan(self.plan(), self.cron, self.state)
+        control = self.root / 'control'
+        bootstrap = control / 'worker_bootstrap.py'
+        policy = control / 'policy.py'
+        settings = control / 'worker-settings.json'
+        initial = {file: file.read_bytes() for file in (bootstrap, policy, settings)}
+        bootstrap.write_bytes(b'old copy')
+        policy.unlink()
+        old_settings = json.dumps({'root': 'old-root', 'runtime': 'old-runtime'}, indent=2).encode()
+        settings.write_bytes(old_settings)
+        plan = self.plan()
+        self.assertEqual(plan['impact']['mode'], 'exclusive')
+        for file in initial:
+            self.assertEqual(plan['differences'][str(file)]['action'], 'repair_copy')
+        apply_plan(plan, self.cron, self.state)
+        self.assertEqual(self.plan()['differences'], {})
+        self.assertEqual({file: file.read_bytes() for file in initial}, initial)
+
+        # Rollback restores the actual prior copies, including absence.
+        backup = json.loads((self.state / 'rollback.json').read_text())
+        apply_plan(install_flow.rollback_plan(backup), self.cron, self.state)
+        self.assertEqual(bootstrap.read_bytes(), b'old copy')
+        self.assertFalse(policy.exists())
+        self.assertEqual(settings.read_bytes(), old_settings)
+
+    def test_apply_fails_if_timer_stays_disabled(self):
+        apply_plan(self.plan(), self.cron, self.state)
+        timer = 'learndl-watchdog.timer'
+        def state(name):
+            return {'ActiveState': 'inactive', 'UnitFileState': 'disabled'} if name == timer else {
+                'ActiveState': 'active', 'UnitFileState': 'enabled'}
+        with patch('src.automation.scheduling.installer.timer_state', side_effect=state):
+            plan = self.plan()
+            self.assertIn(timer + ' state', plan['differences'])
+            with self.assertRaisesRegex(RuntimeError, 'Installation verification failed'):
+                apply_plan(plan, self.cron, self.state)
+            self.assertNotEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'complete')
+
     def test_online_schedule_change_keeps_live_task_and_installed_bootstrap(self):
         import portalocker
         apply_plan(self.plan(), self.cron, self.state)

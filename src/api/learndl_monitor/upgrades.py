@@ -18,6 +18,8 @@ class _InstallationPreview(TypedDict):
     preview: str
     defer: str
     changes: NotRequired[dict[str, str]]
+    differences: NotRequired[dict]
+    impact: NotRequired[dict]
     error: NotRequired[str]
 
 
@@ -70,7 +72,8 @@ def installation_preview():
     try:
         from src.automation.version_patch import code_lease
         with code_lease(directory, shared=True):
-            result['changes'] = install_check.snapshot()[-1]
+            _, plan, _, _, _, _, changes = install_check.snapshot()
+            result.update(changes=changes, differences=plan['differences'], impact=plan['impact'])
     except Exception as exc:
         result['error'] = str(exc)
     return result

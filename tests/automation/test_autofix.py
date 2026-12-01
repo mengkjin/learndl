@@ -516,6 +516,7 @@ class ScriptContractTests(unittest.TestCase):
 
         class Context:
             kwargs = {}
+            _default_forfeit_if_done = False
             should_forfeit = False
             error_messages = []
             status = 'Starting'
