@@ -26,7 +26,7 @@ class StorageServiceTest(unittest.TestCase):
             root = Path(temporary).resolve()
             (root / 'sample.txt').write_text('test')
             _, report = generate_report(root, root / 'snapshot.html')
-            from src.automation.artifact_exchange.storage_insights import embed_metadata, metadata
+            from src.automation.artifact_exchange.storage_insights import daily_storage_reports, embed_metadata, metadata
             remote = root / 'share/persistent/storage_insights/server/latest.html'
             remote.parent.mkdir(parents=True)
             remote.write_text(embed_metadata(report.read_text(), dict(
@@ -149,6 +149,25 @@ class StorageServiceTest(unittest.TestCase):
                         time.sleep(.02)
                     email.assert_called_once()
                     self.assertEqual(email.call_args.kwargs['attachments'], [report])
+
+                    previous_revision = status()['revision']
+                    (root / 'from-daily-update.txt').write_text('new snapshot')
+                    _, daily = generate_report(root, daily_storage_reports(root) / 'storage_daily.html')
+                    for _ in range(100):
+                        current = status()
+                        if current['snapshot'] == daily.name:
+                            break
+                        time.sleep(.02)
+                    self.assertEqual(current['snapshot'], daily.name)
+                    self.assertGreater(current['revision'], previous_revision)
+                    with urlopen(address + '/snapshot/', timeout=5) as response:
+                        page = response.read()
+                        self.assertIn(b'from-daily-update.txt', page)
+                        self.assertIn(f"/snapshot/{current['revision']}/".encode(), page)
+                    with self.assertRaises(HTTPError) as expired:
+                        urlopen(address + f'/snapshot/{previous_revision}/children?id=1', timeout=5)
+                    self.assertEqual(expired.exception.code, 409)
+                    self.assertEqual(calls, [False, True])
                 finally:
                     release.set()
                     for server in servers:

@@ -1,13 +1,17 @@
 """Static storage report publication uses isolated shares and no email."""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import runpy
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.storage_insights import publish_daily, metadata, ReportCatalog
+from src.automation.artifact_exchange.storage_insights import (
+    ReportCatalog, daily_storage_reports, metadata, publish_daily, refresh_daily_safe,
+)
 from src.proj.util.filesys.storage_report import scan_storage, render_html
 
 
@@ -40,6 +44,62 @@ class StorageInsightsExchangeTest(TestCase):
         self.assertNotEqual(self.target.read_bytes(), before)
         self.assertEqual(list(self.target.parent.iterdir()), [self.target])
         self.assertEqual(list(self.base.rglob('*.sqlite3')), [])
+
+    def test_each_daily_run_keeps_one_matching_local_and_synced_report(self):
+        folder = daily_storage_reports(self.root)
+        ids = []
+        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config), \
+                patch('src.proj.util.filesys.storage_report.scan_storage', wraps=scan_storage) as scans:
+            for _ in range(3):
+                refresh_daily_safe(self.root)
+                report = max(folder.glob('*.html'))
+                info = metadata(report.read_text())
+                with closing(sqlite3.connect(report.with_suffix('.sqlite3'))) as index:
+                    index_id = index.execute("SELECT value FROM metadata WHERE key='report_id'").fetchone()[0]
+                self.assertEqual(index_id, info['report_id'])
+                self.assertEqual(metadata(self.target.read_text())['report_id'], index_id)
+                ids.append(index_id)
+            self.assertEqual(scans.call_count, 3)
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(len(list(folder.glob('*.html'))), 2)
+        self.assertEqual(len(list(folder.glob('*.sqlite3'))), 2)
+        self.assertEqual(list(self.target.parent.iterdir()), [self.target])
+
+    def test_non_publisher_daily_run_still_updates_local_report(self):
+        self.config.role = 'receiver'
+        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config):
+            refresh_daily_safe(self.root)
+        self.assertEqual(len(list(daily_storage_reports(self.root).glob('*.html'))), 1)
+        self.assertFalse(self.target.exists())
+
+    def test_late_publication_does_not_replace_a_newer_scan(self):
+        older = scan_storage(self.root)
+        older.finished = (self.now - timedelta(minutes=1)).isoformat()
+        newer = scan_storage(self.root)
+        newer.finished = self.now.isoformat()
+        older_path = self.base / 'older.html'
+        newer_path = self.base / 'newer.html'
+        older_path.write_text(render_html(older))
+        newer_path.write_text(render_html(newer))
+        self.assertEqual(publish_daily(self.root, 0, config=self.config, force=True, report=newer_path), 'published')
+        outcome = publish_daily(self.root, 0, config=self.config, force=True, report=older_path)
+        self.assertEqual(outcome, 'newer report already published')
+        self.assertEqual(metadata(self.target.read_text())['report_id'], newer.report_id)
+
+    def test_local_scan_failure_preserves_last_good_pair_and_synced_report(self):
+        from src.proj import Logger
+
+        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config):
+            refresh_daily_safe(self.root)
+            before = self.target.read_bytes()
+            folder = daily_storage_reports(self.root)
+            good = set(folder.iterdir())
+            with patch('src.proj.util.filesys.storage_report.generate_report', side_effect=sqlite3.OperationalError('full')), \
+                    patch.object(Logger, 'error') as log:
+                refresh_daily_safe(self.root)
+            log.assert_called_once()
+            self.assertEqual(set(folder.iterdir()), good)
+            self.assertEqual(self.target.read_bytes(), before)
 
     def test_failure_preserves_last_report_then_retries(self):
         self.publish()
@@ -156,7 +216,9 @@ class StorageInsightsExchangeTest(TestCase):
             self.assertEqual(main().outcome, 'success')
             production_sync.assert_called_once_with()
             self.assertEqual(publish.call_count, 1)
-            self.assertEqual(publish.call_args.args[0], self.root)
+            self.assertEqual(publish.call_args.args[0], self.root.resolve())
+            self.assertTrue(publish.call_args.kwargs['force'])
+            self.assertEqual(publish.call_args.kwargs['report'].parent, daily_storage_reports(self.root.resolve()))
             error.assert_called_once()
             self.assertEqual(shared_sync.call_count, 2)
             self.assertEqual(daily.call_count, 2)

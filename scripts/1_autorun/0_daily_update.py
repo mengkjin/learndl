@@ -22,14 +22,13 @@ def main(forfeit_if_done : bool = True , **kwargs):
     from src.api.pkgs.update import UpdateAPI
     SharedSync.sync()
     UpdateAPI.daily()
-    import time
     from src.proj import PATH, MACHINE
     from src.api.pkgs.data import DataAPI
-    from src.automation.artifact_exchange.storage_insights import publish_daily_safe
+    from src.automation.artifact_exchange.storage_insights import refresh_daily_safe
     if MACHINE.updatable and DataAPI.is_updated():
         from src.automation.artifact_exchange.production import sync_current_safe
         sync_current_safe()
-        publish_daily_safe(PATH.production, time.time())
+        refresh_daily_safe(PATH.production)
     return ScriptResult.success()
 
 if __name__ == '__main__':

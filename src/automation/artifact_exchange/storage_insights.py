@@ -15,7 +15,8 @@ import portalocker
 
 from .core import Config, component, sandboxed
 
-__all__ = ['metadata', 'embed_metadata', 'publish_daily', 'publish_daily_safe', 'ReportCatalog']
+__all__ = ['metadata', 'embed_metadata', 'daily_storage_reports', 'refresh_daily_safe',
+           'publish_daily', 'publish_daily_safe', 'ReportCatalog']
 
 
 class _Metadata(HTMLParser):
@@ -61,6 +62,36 @@ def embed_metadata(content, values):
     return content.replace('<style>', tag + '<style>', 1)
 
 
+def daily_storage_reports(root):
+    from src.proj.env.path import storage_reports
+
+    return storage_reports(root) / 'daily'
+
+
+def refresh_daily_safe(root):
+    """Save the local snapshot and publish its HTML from the same scan."""
+    from src.proj import Logger
+    from src.proj.util.filesys.storage_report import generate_report
+
+    if sandboxed():
+        return
+    try:
+        root = Path(root).resolve(strict=True)
+        folder = daily_storage_reports(root)
+        folder.mkdir(parents=True, exist_ok=True)
+        with portalocker.Lock(str(folder / '.daily.lock'), timeout=0):
+            report_path = folder / f'storage_{datetime.now():%Y%m%d_%H%M%S_%f}.html'
+            _, report = generate_report(root, report_path, progress=Logger.stdout)
+            Logger.stdout(f'Storage insights: local report saved to {report}')
+            publish_daily_safe(root, 0, force=True, report=report)
+            # Keep a prior complete pair for recovery and leave manually saved reports intact.
+            for stale in sorted(folder.glob('storage_*.html'), reverse=True)[2:]:
+                stale.unlink(missing_ok=True)
+                stale.with_suffix('.sqlite3').unlink(missing_ok=True)
+    except Exception as exc:
+        Logger.error(f'Storage insights local report failed: {exc}')
+
+
 def publish_daily(root, updated_at, *, config=None, now=None, force=False, report=None):
     from src.proj.env.path import storage_reports
     from src.proj.util.filesys.storage_report import scan_storage, render_html
@@ -75,6 +106,7 @@ def publish_daily(root, updated_at, *, config=None, now=None, force=False, repor
     private.mkdir(parents=True, exist_ok=True)
     try:
         with portalocker.Lock(str(private / 'publish.lock'), timeout=0):
+            current = None
             try:
                 current = metadata(target.read_text(encoding='utf-8'))
                 if not force and current.get('day') == today and current['root'] == str(root) and current.get('source_host') == config.source_host:
@@ -84,8 +116,13 @@ def publish_daily(root, updated_at, *, config=None, now=None, force=False, repor
             content = None
             if report is not None:
                 content = Path(report).read_text(encoding='utf-8')
-                if metadata(content)['root'] != str(root):
+                proposed = metadata(content)
+                if proposed['root'] != str(root):
                     raise ValueError('Storage report root does not match publication root')
+                if (current and current['root'] == str(root) and current.get('source_host') == config.source_host
+                        and datetime.fromisoformat(current['finished']).timestamp() >
+                        datetime.fromisoformat(proposed['finished']).timestamp()):
+                    return 'newer report already published'
             candidates = [] if content is not None else sorted(
                 storage_reports(root).glob('*.html'), key=lambda p: p.stat().st_mtime, reverse=True)
             for candidate_path in candidates:

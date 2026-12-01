@@ -45,19 +45,24 @@ def main():
     from src.proj.env.path import storage_reports
     from src.api.calls.computer import ProjectStorageReport
     from src.proj.util.filesys.storage_browser import StorageReportServer
-    from src.automation.artifact_exchange.storage_insights import ReportCatalog, publish_daily_safe
+    from src.automation.artifact_exchange.storage_insights import ReportCatalog, daily_storage_reports, publish_daily_safe
     from src.automation.artifact_exchange.core import Config
     config = Config.load()
     catalog = ReportCatalog(config.shared_root)
+    root = PATH.production.resolve()
+    daily_folder = daily_storage_reports(root)
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     port = SERVICES['storage']['port']
     origin = f'http://127.0.0.1:{port}'
     lock = threading.Lock()
     active = []
     view_lock = threading.Lock()
+    daily_load = threading.Lock()
     token = secrets.token_urlsafe(32)
     status = {'busy': False, 'error': '', 'snapshot': '', 'progress': [], 'revision': 0}
     reports = []
+    active_order = None
+    daily_stamp = None
     snapshot_style = Path(__file__).with_name('storage_snapshot.css').read_text(encoding='utf-8')
     snapshot_script = Path(__file__).with_name('storage_snapshot.js').read_text(encoding='utf-8')
 
@@ -69,6 +74,69 @@ def main():
     def progress(message):
         status['progress'] = [*status['progress'][-499:], str(message)]
 
+    def activate_report(report, order, *, allow_same=False):
+        nonlocal active_order
+
+        def eligible():
+            return active_order is None or order > active_order or (allow_same and order == active_order)
+
+        with view_lock:
+            if not eligible():
+                return False
+        server = StorageReportServer(report)
+        snapshot_root = server.connection.execute(
+            "SELECT value FROM metadata WHERE key='root'").fetchone()
+        with view_lock:
+            if not snapshot_root or snapshot_root[0] != str(root) or not eligible():
+                server.server_close()
+                return False
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            previous = active[:]
+            active[:] = [server]
+            reports[:] = [report]
+            active_order = order
+            status.update(snapshot=report.name, revision=status['revision'] + 1)
+        for old in previous:
+            old.shutdown()
+            old.server_close()
+        return True
+
+    def report_order(report):
+        return report.stat().st_mtime_ns, report.name
+
+    def load_latest(*folders):
+        candidates = {}
+        for folder in folders:
+            for report in folder.glob('*.html'):
+                try:
+                    candidates[report] = report_order(report)
+                except OSError:
+                    continue
+        for report in sorted(candidates, key=candidates.__getitem__, reverse=True):
+            try:
+                if activate_report(report, candidates[report]):
+                    break
+            except (OSError, ValueError, sqlite3.Error):
+                continue
+
+    def refresh_daily():
+        nonlocal daily_stamp
+        try:
+            stamp = daily_folder.stat().st_mtime_ns
+        except OSError:
+            return
+        if stamp == daily_stamp or not daily_load.acquire(blocking=False):
+            return
+        daily_stamp = stamp
+
+        def load():
+            try:
+                load_latest(daily_folder)
+            finally:
+                daily_load.release()
+
+        threading.Thread(target=load, daemon=True).start()
+
     def scan(email):
         try:
             result = ProjectStorageReport(root=PATH.production, email=email, progress=progress).run()
@@ -77,17 +145,7 @@ def main():
             if email and result['email_sent'] is False:
                 status['error'] = '报告已生成，但邮件发送失败 / Report generated; email delivery failed'
             publish_daily_safe(PATH.production, 0, force=True, report=result['report'])
-            server = StorageReportServer(result['report'])
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            with view_lock:
-                previous = active[:]
-                active[:] = [server]
-                reports[:] = [result['report']]
-                status['snapshot'] = str(result['report'].name)
-                status['revision'] += 1
-            for old in previous:
-                old.shutdown()
-                old.server_close()
+            activate_report(result['report'], report_order(result['report']), allow_same=True)
         except Exception as exc:
             status['error'] = str(exc)
             progress(str(exc))
@@ -124,22 +182,7 @@ def main():
         threading.Thread(target=target, daemon=True).start()
         return True
 
-    for report in sorted(storage_reports(PATH.production).glob('*.html'), key=lambda p: p.stat().st_mtime, reverse=True):
-        try:
-            server = StorageReportServer(report)
-            root = server.connection.execute(
-                "SELECT value FROM metadata WHERE key='root'").fetchone()[0]
-            if root != str(PATH.production.resolve()):
-                server.server_close()
-                continue
-            status['snapshot'] = report.name
-            reports[:] = [report]
-            status['revision'] = 1
-            active.append(server)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            break
-        except (OSError, ValueError, sqlite3.Error):
-            continue
+    load_latest(storage_reports(root), daily_folder)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -170,6 +213,7 @@ def main():
                 self.wfile.write(json.dumps(payload).encode())
                 return
             if self.path == '/' + token + '/status':
+                refresh_daily()
                 sources = [dict(report, warnings=report_warnings(report)) for report in catalog.refresh()]
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
@@ -194,13 +238,20 @@ def main():
                 from urllib.request import urlopen
                 # The embedded document uses its query for presentation. Index queries still reach the browser service.
                 suffix = '' if urlsplit(self.path).path == prefix else self.path[len(prefix):]
+                revision, separator, child_path = suffix.partition('/')
                 with view_lock:
                     snapshot = active[0]
+                    current_revision = str(status['revision'])
+                    if separator and revision.isdecimal():
+                        if revision != current_revision:
+                            self.send_error(409, 'Storage snapshot has changed')
+                            return
+                        suffix = child_path
                     with urlopen(snapshot.url + suffix, timeout=10) as response:
                         content = response.read()
                         content_type = response.headers.get('Content-Type', 'application/json')
                         if response.headers.get_content_type() == 'text/html':
-                            page = content.decode().replace(snapshot.base, prefix)
+                            page = content.decode().replace(snapshot.base, prefix + current_revision + '/')
                             content = embed_snapshot(page)
                 self.send_response(200)
                 self.send_header('Content-Type', content_type)
