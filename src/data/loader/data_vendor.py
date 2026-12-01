@@ -138,6 +138,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     def data_storage_control(self) -> None:
         """Truncate all underlying singleton caches to free memory (call before each parallel job group)."""
         self.TRADE.truncate()
+        self.MKLINE.truncate()
         self.RISK.truncate()
 
         self.INDI.truncate()

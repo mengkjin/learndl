@@ -23,7 +23,9 @@ import pandas as pd
 import polars as pl
 
 from abc import ABC , abstractmethod
+from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
 from copy import deepcopy
 from typing import Any
 
@@ -209,8 +211,13 @@ class _df_collection(ABC):
                 for key in list(self.data_frames):
                     if key not in self.dates:
                         self.data_frames.pop(key)
-                if isinstance(self.long_frame , pd.DataFrame) and self.date_key in self.long_frame.columns:
-                    self.long_frame = self.long_frame[self.long_frame[self.date_key].isin(self.dates)].copy()
+                if isinstance(self.long_frame, pd.DataFrame) and not self.long_frame.empty:
+                    if self.long_frame.index.name == self.date_key:
+                        self.long_frame = self.long_frame.loc[self.long_frame.index.isin(self.dates)].copy()
+                    elif self.date_key in self.long_frame.columns:
+                        self.long_frame = self.long_frame.loc[self.long_frame[self.date_key].isin(self.dates)].copy()
+                if self.last_added_date not in self.dates:
+                    self.last_added_date = self.dates[-1]
 
     def reform_df(self , df : pd.DataFrame | pl.DataFrame , field = None , rename_date_key = None):
         """
@@ -328,9 +335,125 @@ class PLDFCollection(_df_collection):
     ``data_frames``.  Multi-date reads use ``pl.concat`` (vertical) over
     the requested dates. Pandas inputs are converted when added.
     """
-    def __init__(self , max_len : int = -1 , date_key : str | None = None) -> None:
+    def __init__(self, max_len: int = -1, date_key: str | None = None, *,
+                 hard_max_len: int = -1, name='Polars cache') -> None:
         super().__init__(max_len , date_key)
+        if hard_max_len >= 0 and max_len > hard_max_len:
+            raise ValueError('Polars cache retention must fit within its hard date limit')
+        self.hard_max_len = hard_max_len
+        self.name = name
         self.data_frames : dict[int , pl.DataFrame] = {}
+        self._reserved = Counter()
+        self._loading = set()
+        self._loaded = threading.Condition(self._lock)
+
+    @contextmanager
+    def _read_days(self, dates, loader, overwrite):
+        """Reserve the whole request before I/O, including capacity claimed by other readers."""
+        requested = set(dates)
+        with self._lock:
+            if self.hard_max_len >= 0:
+                working = requested | self._reserved.keys()
+                if len(working) > self.hard_max_len:
+                    raise MemoryError(
+                        f'{self.name} hard date limit {self.hard_max_len} exceeded: {len(working)} distinct dates '
+                        f'({len(requested)} requested, {len(self._reserved)} already reserved).'
+                    )
+                # Make room before reading, even for an admissible full-size batch after a warm cache.
+                self._evict_idle(len(working | self.data_frames.keys()) - self.hard_max_len, working)
+            self._reserved.update(requested)
+        try:
+            yield [self._load_day(date, loader, overwrite) for date in dates]
+        finally:
+            with self._lock:
+                for date in requested:
+                    self._reserved[date] -= 1
+                    if not self._reserved[date]:
+                        del self._reserved[date]
+                self._trim_to_retention()
+
+    def _evict_idle(self, count, protected):
+        """Called with the lock held. Release oldest insertions first, including during backwards scans."""
+        if count <= 0:
+            return
+        for day in self.dates:
+            if day not in protected:
+                del self.data_frames[day]
+                count -= 1
+                if count == 0:
+                    break
+        self.dates = list(self.data_frames)
+        if self.last_added_date not in self.data_frames:
+            self.last_added_date = self.dates[-1] if self.dates else -1
+
+    def _trim_to_retention(self):
+        if self.max_len >= 0:
+            self._evict_idle(len(self.data_frames) - self.max_len, self._reserved)
+
+    def truncate(self):
+        with self._lock:
+            self._trim_to_retention()
+
+    def _load_day(self, date, loader, overwrite):
+        with self._loaded:
+            self._loaded.wait_for(lambda: date not in self._loading)
+            if not overwrite and date in self.data_frames:
+                return self.data_frames[date]
+            self._loading.add(date)
+        try:
+            frame = loader(date)
+            with self._lock:
+                if frame is not None:
+                    self._store_day(date, frame)
+                return self.data_frames.get(date)
+        finally:
+            with self._loaded:
+                self._loading.remove(date)
+                self._loaded.notify_all()
+
+    def read_day(self, date, loader, *, overwrite=False):
+        with self._read_days((int(date),), loader, overwrite) as frames:
+            return frames[0]
+
+    def read_many(self, dates, loader, *, overwrite=False, field=None, rename_date_key=None):
+        dates = tuple(map(int, Dates(dates)))
+        if not dates:
+            return pl.DataFrame()
+        with self._read_days(dates, loader, overwrite) as frames:
+            for date, frame in zip(dates, frames):
+                if frame is None:
+                    raise KeyError(date)
+            populated = [frame for frame in frames if not frame.is_empty()]
+            result = pl.concat(populated) if populated else frames[0]
+            return self.reform_df(result, field, rename_date_key)
+
+    def ensure_dates(self, dates, loader, overwrite=False):
+        with self._read_days(tuple(map(int, Dates(dates))), loader, overwrite):
+            pass
+
+    def add(self, date, df):
+        if df is not None:
+            self.read_day(date, lambda _: df)
+
+    def add_one_day(self, date, df):
+        self.read_day(date, lambda _: df, overwrite=True)
+
+    def add_long_frame(self, long_frame: pd.DataFrame):
+        if long_frame.empty:
+            return
+        keys = (long_frame.index.get_level_values(self.date_key) if self.date_key in long_frame.index.names
+                else long_frame[self.date_key])
+        groups = long_frame.groupby(keys, sort=False)
+        self.ensure_dates(keys.unique(), groups.get_group, overwrite=True)
+
+    def retain_dates(self, keep):
+        """Release minute inputs outside the upcoming calculation window."""
+        with self._lock:
+            self.dates = [day for day in self.dates if day in keep]
+            for day in self.data_frames.keys() - keep:
+                del self.data_frames[day]
+            if self.last_added_date not in self.data_frames:
+                self.last_added_date = self.dates[-1] if self.dates else -1
 
     def get(
         self , date : Base.intDate , field = None , 
@@ -345,7 +468,12 @@ class PLDFCollection(_df_collection):
         dates = Dates(dates)
         if dates.empty:
             return pl.DataFrame()
-        return super().gets(dates , field , rename_date_key , copy)
+        # A concurrent batch may legitimately have more dates resident than the retention target.
+        with self._lock:
+            if self.hard_max_len >= 0 and len(dates) > self.hard_max_len:
+                raise MemoryError(f'{self.name} hard date limit {self.hard_max_len} exceeded: {len(dates)} requested')
+            frame = self.reform_df(self.get_multiple_days(dates), field, rename_date_key)
+            return deepcopy(frame) if copy else frame
 
     def get_one_day(self , date : int) -> pl.DataFrame:
         """get a DataFrame with given (1) date , fields and set_index"""
@@ -363,8 +491,11 @@ class PLDFCollection(_df_collection):
         populated = [frame for frame in frames if not frame.is_empty()]
         return pl.concat(populated, how='vertical') if populated else frames[0]
 
-    def add_one_day(self , date : int , df : pd.DataFrame | pl.DataFrame):
+    def _store_day(self , date : int , df : pd.DataFrame | pl.DataFrame):
         pldf = df if isinstance(df, pl.DataFrame) else pl.from_pandas(
             df, include_index=any(df.index.names))
         pldf = pldf.with_columns(pl.repeat(date, pl.len()).alias(self.date_key))
+        if date not in self.data_frames:
+            self.dates.append(date)
+            self.last_added_date = date
         self.data_frames[date] = pldf

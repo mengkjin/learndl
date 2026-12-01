@@ -24,9 +24,12 @@ class MinKLineAccess(DateDataAccess):
     Singleton data access object for intraday minute-bar data.
 
     Stores data as Polars DataFrames (``LOAD_AS_PL = ['min', '5min']``).
-    Caches up to 60 dates (``MAX_LEN = 60``).
+    Each frequency retains 60 dates between reads. Overlapping reads can use up
+    to 1000 distinct dates per process, checked before loading any minute files.
+    Rolling replays release expired dates with the collection's retain_dates().
     """
     MAX_LEN = 60
+    HARD_MAX_LEN = 1000
     DB_SRC = 'trade_ts'
     DB_KEYS = {
         'min' : 'min' , 
@@ -114,8 +117,12 @@ class MinKLineAccess(DateDataAccess):
         
         assert val1 != val2 or lag1 != lag2 , \
             f'val1 and val2 must be different or lag1 and lag2 must be different , got {val1} , {val2} , {lag1} , {lag2}'
-
         df = self.get_kline(date , with_ret = (val1 in ['ret' , 'mkt']) or (val2 in ['ret' , 'mkt']))
+        return self.inday_corr_from_bars(df, val1, val2, lag1, lag2, rename, beta)
+
+    @staticmethod
+    def inday_corr_from_bars(df, val1, val2, lag1=0, lag2=0, rename='value', beta=False):
+        """Reduce one day's bars using the same expression for single and batched factors."""
         if val1 == 'mkt' or val2 == 'mkt':
             mkt = df.group_by('minute').agg(pl.col('ret').mean().alias('mkt'))
             df = df.join(mkt, on='minute')

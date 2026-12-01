@@ -46,6 +46,7 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
         Data types to be cached as Polars frames (``PLDFCollection``) instead of pandas.
     """
     MAX_LEN = -1
+    HARD_MAX_LEN = -1  # Concurrent working set per Polars collection, in distinct dates.
     DATE_KEY = 'date'
     DB_SRC = ''
     DB_KEYS : dict[str , str] = {}
@@ -58,7 +59,8 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
             data_type : DFCollection(self.MAX_LEN , self.DATE_KEY) 
             for data_type in self.DB_KEYS.keys() if data_type not in self.LOAD_AS_PL}
         self.pl_collections : dict[str , PLDFCollection] = {
-            data_type : PLDFCollection(self.MAX_LEN , self.DATE_KEY) 
+            data_type : PLDFCollection(self.MAX_LEN, self.DATE_KEY, hard_max_len=self.HARD_MAX_LEN,
+                                       name=f'{self.DB_SRC}/{self.DB_KEYS[data_type]}')
             for data_type in self.DB_KEYS.keys() if data_type in self.LOAD_AS_PL}
        
     @abstractmethod
@@ -91,7 +93,8 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
     def loads(self , dates : Base.alias.DateType , data_type : str , rename_date_key = None):
         """Bulk-load ``data_type`` for all dates that are not yet cached."""
         # overwrite=True: reload every requested date (double-checked in ``ensure_dates``).
-        self.collections[data_type].ensure_dates(
+        collection = self.pl_collections[data_type] if data_type in self.pl_collections else self.collections[data_type]
+        collection.ensure_dates(
             dates , lambda d: self.data_loader(d , data_type) , overwrite = True)
 
     def get(self , date: Base.intDate , data_type : str , field = None , overwrite = False , rename_date_key = None):
@@ -110,15 +113,17 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
     def get_pl(self , date: Base.intDate , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Polars equivalent of ``get`` — returns a ``pl.DataFrame`` from ``PLDFCollection``."""
         collection = self.pl_collections[data_type]
-        if overwrite or int(date) not in collection:
-            collection.ensure_dates(date , lambda d: self.data_loader(d , data_type) , overwrite = overwrite)
-        return collection.get(date , field , rename_date_key = rename_date_key)
+        frame = collection.read_day(date, lambda d: self.data_loader(d, data_type), overwrite=overwrite)
+        if frame is None:
+            import polars as pl
+            return pl.DataFrame()
+        return collection.reform_df(frame, field, rename_date_key)
 
     def gets_pl(self , dates : Base.intDates , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Polars equivalent of ``gets`` — returns a multi-date ``pl.DataFrame``."""
         collection = self.pl_collections[data_type]
-        collection.ensure_dates(dates , lambda d: self.data_loader(d , data_type) , overwrite = overwrite)
-        return collection.gets(dates , field , rename_date_key = rename_date_key)
+        return collection.read_many(dates, lambda d: self.data_loader(d, data_type), overwrite=overwrite,
+                                    field=field, rename_date_key=rename_date_key)
 
     def pivot_narrow_table(self , df : pd.DataFrame , field : Base.alias.NamesType) -> pd.DataFrame:
         """pivot the dataframe from long to wide"""

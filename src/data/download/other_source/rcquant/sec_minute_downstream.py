@@ -5,7 +5,8 @@ __all__ = [
     'rebuild_minute_consumers',
 ]
 
-from contextlib import contextmanager
+from collections import defaultdict
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from itertools import batched, groupby
 from time import perf_counter
@@ -104,47 +105,94 @@ def _tables(job, revision, start, end):
                 counts['written'] += len(dates)
 
 
+def _factor_values(job, stage, label, factors, start, end):
+    from src.data import DATAVENDOR
+    from src.res.factor.defs.stock.level0.highfreq.hf_correlation import shared_correlation_window
+
+    by_date = defaultdict(list)
+    for factor in factors:
+        for day in factor.target_dates(start=start, end=end, overwrite=True):
+            by_date[int(day)].append(factor)
+
+    summaries = {}
+    try:
+        for month, days in groupby(sorted(by_date), key=lambda d: d // 100):
+            with _month_progress(label, month) as counts:
+                for day in days:
+                    job.guard()
+                    pending = []
+                    for factor in by_date[day]:
+                        item = f'{factor.factor_name}/{day}'
+                        if job.read(stage, item) and DB.path(factor.db_src, factor.db_key, day).is_file():
+                            counts['reused'] += 1
+                        else:
+                            pending.append(factor)
+                    if not pending:
+                        continue
+                    if label == 'minute factors':
+                        # Keep overlapping inputs across consecutive targets without accumulating history.
+                        keep = set(CALENDAR.trailing(day, 20, 'td'))
+                        for collection in DATAVENDOR.MKLINE.pl_collections.values():
+                            collection.retain_dates(keep)
+                    window = nullcontext()
+                    if label == 'minute correlations':
+                        window = shared_correlation_window(summaries, day, pending, job.guard)
+                    with window:
+                        for factor in pending:
+                            job.guard()
+                            data = factor.validate_value(factor(day), day, strict=True)
+                            _save_daily(job, data, factor.db_src, factor.db_key, day)
+                            job.mark(stage, f'{factor.factor_name}/{day}')
+                            counts['written'] += 1
+                    DATAVENDOR.data_storage_control()
+    finally:
+        DATAVENDOR.MKLINE.clear_all()
+
+
+def _factor_stats(job, stage, factor, start, end):
+    name = factor.factor_name
+    stored = factor.stats_stored_dates()
+    for period, dates in factor.stats_target_dates(start, end, overwrite=True).items():
+        present = set(stored[period])
+        # Preserve the existing 40-date keys. A receipt alone cannot restore a missing stats file.
+        batches = batched(map(int, dates), 40)
+        for month, month_batches in groupby(batches, key=lambda batch: batch[-1] // 100):
+            with _month_progress(f'{name} {period} stats', month) as counts:
+                for batch in month_batches:
+                    job.guard()
+                    item = f'{name}/{period}/{batch[0]}-{batch[-1]}'
+                    if job.read(stage, item) and present.issuperset(batch):
+                        counts['reused'] += len(batch)
+                        continue
+                    factor.update_periodic_stats(period, list(batch), overwrite=True,
+                                                 save=partial(_save_frame, job), log_success=False)
+                    job.mark(stage, item)
+                    counts['written'] += len(batch)
+
+
 def _factors(job, revision, start, end):
     from src.res.factor.calculator.factor_calc import (
         FactorCalculator, HfCorrelationFactor, HfLiquidityFactor, HfMomentumFactor, HfVolatilityFactor,
     )
     stage = f'{revision}_factors'
-    updated = []
+    groups = {'minute correlations': [], 'minute factors': [], 'UMR factors': []}
     for factor in FactorCalculator.iter(meta_type='stock', updatable=True):
-        if not (isinstance(factor, (HfCorrelationFactor, HfLiquidityFactor, HfMomentumFactor, HfVolatilityFactor))
-                or factor.file_name.rsplit('/', 1)[-1] in ('momentum_umr_new', 'momentum_umr_raw')):
+        if isinstance(factor, HfCorrelationFactor) and hasattr(factor, 'daily_expression'):
+            groups['minute correlations'].append(factor)
+        elif isinstance(factor, (HfCorrelationFactor, HfLiquidityFactor, HfMomentumFactor, HfVolatilityFactor)):
+            groups['minute factors'].append(factor)
+        elif factor.file_name.rsplit('/', 1)[-1] in ('momentum_umr_new', 'momentum_umr_raw'):
+            groups['UMR factors'].append(factor)
+
+    updated = []
+    for label, factors in groups.items():
+        if not factors:
             continue
-        name = factor.factor_name
-        updated.append(name)
-        days = factor.target_dates(start=start, end=end, overwrite=True)
-        for month, dates in groupby(map(int, days), key=lambda day: day // 100):
-            with _month_progress(name, month) as counts:
-                for day in dates:
-                    job.guard()
-                    item = f'{name}/{day}'
-                    if job.read(stage, item) and DB.path(factor.db_src, factor.db_key, day).is_file():
-                        counts['reused'] += 1
-                        continue
-                    data = factor.validate_value(factor(day), day, strict=True)
-                    _save_daily(job, data, factor.db_src, factor.db_key, day)
-                    job.mark(stage, item)
-                    counts['written'] += 1
-        for period, dates in factor.stats_target_dates(start, end, overwrite=True).items():
-            # Preserve established batch keys on resume.
-            batches = batched(map(int, dates), 40)
-            for month, month_batches in groupby(batches, key=lambda batch: batch[-1] // 100):
-                with _month_progress(f'{name} {period} stats', month) as counts:
-                    for batch in month_batches:
-                        job.guard()
-                        item = f'{name}/{period}/{batch[0]}-{batch[-1]}'
-                        if job.read(stage, item):
-                            counts['reused'] += len(batch)
-                            continue
-                        factor.update_periodic_stats(period, list(batch), overwrite=True,
-                                                     save=partial(_save_frame, job), log_success=False)
-                        job.mark(stage, item)
-                        counts['written'] += len(batch)
-        Logger.stdout(f'Nightly factor replay completed {name}')
+        Logger.info(f'Nightly {label}: replaying {len(factors)} factors by date', vb_level=0)
+        _factor_values(job, stage, label, factors, start, end)
+        for factor in factors:
+            _factor_stats(job, stage, factor, start, end)
+            updated.append(factor.factor_name)
     if not updated:
         raise RuntimeError('Nightly factor registry contains no minute-derived factors')
     return updated
