@@ -39,7 +39,7 @@ def eval_corr_expression(expression : str):
             'beta' : beta}
 
 # Only the nightly worker activates this window. Ordinary factor calls read from MKLINE.
-_daily_summaries = ContextVar('hf_daily_correlations', default=None)
+_daily_summaries: ContextVar[dict[int, dict[str, pl.DataFrame]] | None] = ContextVar('hf_daily_correlations', default=None)
 WINDOW = 20
 
 

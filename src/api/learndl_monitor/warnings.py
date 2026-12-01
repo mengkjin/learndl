@@ -81,7 +81,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
     progress = patch_progress.snapshot(root, runtime)
     local = _upgrade('local', None, progress, remote=False, now=now)
     directory = runtime / 'scheduling'
-    if local:
+    if local and progress is not None:
         row = upgrade_requests.read(directory)
         if row.get('target') == progress.get('target') and row.get('phase') in upgrade_requests.ACTIVE | {'failed', 'cancelled'}:
             phase = row['phase']
@@ -100,6 +100,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
                 'watchdog_not_configured': ('服务器维护通道尚未启用', 'The server maintenance channel is not configured'),
                 'watchdog_stale': ('服务器维护 worker 状态过期', 'The server maintenance worker has not checked in'),
                 'checkout_changed': ('代码修订已改变，请重新确认', 'The checkout changed. Review and confirm again.'),
+                'execution_mode_changed': ('升级执行端已改变，请重新确认', 'The upgrade worker changed. Review and confirm again.'),
                 'patch_changed': ('补丁状态已改变，请重新核对', 'Patch status changed. Review it again.'),
             }
             local['fields'].append({'label': ('更新时间', 'Updated'), 'timestamp': row['updated_at']})

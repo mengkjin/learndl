@@ -365,7 +365,7 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
 
     def update_periodic_stats(
         self , stats_type : Base.lit.FactorStatsPeriod , dates : Base.alias.DateType , 
-        overwrite = False, *, save=None, log_success=True
+        overwrite = False, *, save=None, log_success=True, require_complete=False
     ) -> None:
         """update factor daily or weekly stats"""
         target_dates = self.stats_target_dates()[stats_type]
@@ -380,6 +380,10 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         
         from src.shared.numeric.factor_groups import GROUPING_VERSION
         new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
+        if require_complete:
+            missing = set(dates).difference(new_df['date'])
+            if missing:
+                raise ValueError(f'{self.factor_name} {stats_type} stats missing dates: {sorted(missing)}')
         new_df['grouping_version'] = GROUPING_VERSION
         with output_lock(DB.path(f'factor_stats_{stats_type}', self.db_key)):
             old_df = DB.load(f'factor_stats_{stats_type}', self.db_key, vb_level='never')

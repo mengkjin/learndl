@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any
+from typing import Any, overload
 
 from src.proj import Base , Dates
 
@@ -162,7 +162,7 @@ class _df_collection(ABC):
                 df = deepcopy(df)
         return df
 
-    def add(self , date : Base.intDate , df : pd.DataFrame | None):
+    def add(self , date : Base.intDate , df : pd.DataFrame | pl.DataFrame | None):
         with self._lock:
             if df is not None and date not in self.dates:
                 date = int(date)
@@ -219,6 +219,10 @@ class _df_collection(ABC):
                 if self.last_added_date not in self.dates:
                     self.last_added_date = self.dates[-1]
 
+    @overload
+    def reform_df(self, df: pd.DataFrame, field=None, rename_date_key=None) -> pd.DataFrame: ...
+    @overload
+    def reform_df(self, df: pl.DataFrame, field=None, rename_date_key=None) -> pl.DataFrame: ...
     def reform_df(self , df : pd.DataFrame | pl.DataFrame , field = None , rename_date_key = None):
         """
         reform a DataFrame with given fields and set_index
@@ -420,11 +424,13 @@ class PLDFCollection(_df_collection):
         if not dates:
             return pl.DataFrame()
         with self._read_days(dates, loader, overwrite) as frames:
+            available = []
             for date, frame in zip(dates, frames):
                 if frame is None:
                     raise KeyError(date)
-            populated = [frame for frame in frames if not frame.is_empty()]
-            result = pl.concat(populated) if populated else frames[0]
+                available.append(frame)
+            populated = [frame for frame in available if not frame.is_empty()]
+            result = pl.concat(populated) if populated else available[0]
             return self.reform_df(result, field, rename_date_key)
 
     def ensure_dates(self, dates, loader, overwrite=False):

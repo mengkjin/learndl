@@ -144,7 +144,9 @@ class MinuteFactorReplayTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 pending.result(timeout=5)
         self.assertFalse(cache)
-        self.assertEqual(cache.read_day(c, lambda day: pl.DataFrame({'x': [day]}))['x'].item(), c)
+        frame = cache.read_day(c, lambda day: pl.DataFrame({'x': [day]}))
+        assert frame is not None
+        self.assertEqual(frame['x'].item(), c)
 
     def test_trimming_preserves_a_live_batch_larger_than_retention(self):
         cache = PLDFCollection(1, 'date', hard_max_len=3)
@@ -223,3 +225,30 @@ class MinuteFactorReplayTest(unittest.TestCase):
         replay._factor_stats(self.job, stage, f, *dates)
         replay._factor_stats(self.job, stage, f, *dates)
         self.assertEqual(f.update_periodic_stats.call_count, 1)
+
+    def test_partial_stats_do_not_publish_or_mark_until_the_recomputed_batch_is_complete(self):
+        dates = [20250421, 20250422]
+        factor = hf.inday_mkt_beta()
+        stage = 'revision_factors'
+        item = f'{factor.factor_name}/daily/20250421-20250422'
+        table = self.root / 'daily.feather'
+        old = pd.DataFrame({'date': dates, 'ic': [-1., -2.]})
+        fresh = pd.DataFrame({'date': dates, 'ic': [1., 2.]})
+        old.to_feather(table)
+        with (patch.object(factor, 'stats_target_dates', return_value={'daily': dates}),
+              patch.object(factor, 'stats_stored_dates', return_value={'daily': dates}),
+              patch.object(factor, 'Factor') as calculate,
+              patch.object(replay.DB, 'path', return_value=table),
+              patch.object(replay.DB, 'load', side_effect=lambda *a, **kw: pd.read_feather(table)),
+              patch.object(replay, 'DBPath') as descriptor):
+            descriptor.return_value.path_exact.return_value = table
+            calculate.return_value.daily_stats.side_effect = [fresh.iloc[:1].copy(), fresh]
+            with self.assertRaisesRegex(ValueError, 'missing dates.*20250422'):
+                replay._factor_stats(self.job, stage, factor, *dates)
+            self.assertIsNone(self.job.read(stage, item))
+            pd.testing.assert_frame_equal(pd.read_feather(table), old)
+            replay._factor_stats(self.job, stage, factor, *dates)
+            self.assertTrue(self.job.read(stage, item))
+            self.assertEqual(pd.read_feather(table)['ic'].tolist(), [1., 2.])
+            replay._factor_stats(self.job, stage, factor, *dates)
+            self.assertEqual(calculate.call_count, 2)

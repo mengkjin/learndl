@@ -70,6 +70,7 @@ class VersionPatchTest(unittest.TestCase):
         self.commit()
         with patch.object(upgrade_requests, 'execution_mode', return_value='desktop'):
             plan = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'action' in plan and 'id' in plan
             self.assertEqual((plan['action'], plan['remaining']), ('upgrade', 0))
             submit = partial(upgrade_requests.submit, self.root, self.scheduling, plan['id'])
             with ThreadPoolExecutor(max_workers=4) as workers:
@@ -90,6 +91,7 @@ class VersionPatchTest(unittest.TestCase):
         self.commit()
         with patch.object(upgrade_requests, 'execution_mode', return_value='desktop'):
             plan = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in plan
             upgrade_requests.submit(self.root, self.scheduling, plan['id'])
             self.commit()
             execute = Mock()
@@ -97,7 +99,91 @@ class VersionPatchTest(unittest.TestCase):
                 upgrade_requests.run_requested(self.root, self.scheduling, 'desktop', execute)
             execute.assert_not_called()
             self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'cancelled')
-            self.assertNotEqual(upgrade_requests.preview(self.root, self.scheduling)['id'], plan['id'])
+            new_plan = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in new_plan
+            self.assertNotEqual(new_plan['id'], plan['id'])
+
+    def test_monitor_rejects_non_platform_managed_host_even_with_recent_worker_heartbeat(self):
+        from src.automation.scheduling import config
+        from src.proj import MACHINE
+
+        self.release('0.7.2')
+        self.commit()
+        with (patch.object(MACHINE, 'platform_server', False),
+              patch.object(config, 'installed_config', return_value=None) as installed):
+            desktop = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in desktop
+            installed.return_value = {'scheduler_version': 3, 'version_patch': True}
+            heartbeat = git_update.check_and_update({}, root=self.root)
+            self.assertEqual(heartbeat['status'], 'skipped')
+            (self.scheduling / 'git-channel.json').write_text(json.dumps(dict(heartbeat, checked_at=time.time())))
+            plan = upgrade_requests.preview(self.root, self.scheduling)
+            self.assertEqual(plan.get('blocker'), 'watchdog_host_unsupported')
+            self.assertNotIn('id', plan)
+            with self.assertRaises(ValueError):
+                upgrade_requests.submit(self.root, self.scheduling, desktop['id'])
+            self.assertFalse(upgrade_requests.read(self.scheduling))
+            with patch.object(MACHINE, 'platform_server', True):
+                (self.scheduling / 'git-channel.json').write_text(json.dumps(dict(status='up_to_date', checked_at=time.time())))
+                valid = upgrade_requests.preview(self.root, self.scheduling)
+                assert 'id' in valid
+                upgrade_requests.submit(self.root, self.scheduling, valid['id'])
+            # Existing watchdog requests on a now-ineligible host must also leave the queue.
+            upgrade_requests.desktop_tick(self.root, self.scheduling)
+            self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'cancelled')
+
+    def test_monitor_mode_change_requires_new_confirmation_and_releases_queued_warning(self):
+        from src.api.learndl_monitor.warnings import _collect
+
+        self.release('0.7.2')
+        self.commit()
+        with (patch.object(upgrade_requests, 'execution_mode', return_value='desktop') as mode,
+              patch.object(upgrade_requests, 'watchdog_blocker', return_value=None)):
+            desktop = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in desktop
+            mode.return_value = 'watchdog'
+            with self.assertRaises(ValueError):
+                upgrade_requests.submit(self.root, self.scheduling, desktop['id'])
+            mode.return_value = 'desktop'
+            upgrade_requests.submit(self.root, self.scheduling, desktop['id'])
+            mode.return_value = 'watchdog'
+            upgrade_requests.desktop_tick(self.root, self.scheduling)
+            row = upgrade_requests.read(self.scheduling)
+            self.assertEqual((row['phase'], row['reason']), ('cancelled', 'execution_mode_changed'))
+            self.assertIn('upgrade', _collect(self.root, self.runtime)[0]['solutions'])
+            with self.assertRaises(ValueError):
+                upgrade_requests.submit(self.root, self.scheduling, desktop['id'])
+            replacement = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in replacement
+            self.assertNotEqual(replacement['id'], desktop['id'])
+            queued = upgrade_requests.submit(self.root, self.scheduling, replacement['id'])
+            self.assertEqual((queued['phase'], queued['mode']), ('queued', 'watchdog'))
+            # A change after the worker's pending check must still invalidate its authorization.
+            mode.return_value = 'desktop'
+            execute = Mock()
+            upgrade_requests.run_requested(self.root, self.scheduling, 'watchdog', execute)
+            execute.assert_not_called()
+            self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'cancelled')
+
+    def test_monitor_keeps_running_request_with_original_worker_on_mode_change(self):
+        self.release('0.7.2')
+        self.commit()
+        with patch.object(upgrade_requests, 'execution_mode', return_value='desktop') as mode:
+            plan = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'id' in plan
+            row = upgrade_requests.submit(self.root, self.scheduling, plan['id'])
+            with version.code_lease(self.scheduling) as fd:
+                def execute(retry):
+                    mode.return_value = 'watchdog'
+                    preview = upgrade_requests.preview(self.root, self.scheduling)
+                    self.assertNotIn('id', preview)
+                    self.assertEqual(preview.get('request', {}).get('phase'), 'running')
+                    self.assertIsNone(upgrade_requests.pending(self.root, self.scheduling, 'watchdog'))
+                    return version.apply_pending(self.root, self.runtime, pass_fds=(fd,), notify=self.notify, retry=retry)
+
+                upgrade_requests.run_requested(self.root, self.scheduling, 'desktop', execute)
+            finished = upgrade_requests.read(self.scheduling)
+            self.assertEqual((finished['phase'], finished['id']), ('success', row['id']))
 
     def test_monitor_watchdog_retry_uses_existing_worker_even_with_git_fetch_disabled(self):
         self.release('0.7.2')
@@ -113,6 +199,7 @@ def verify(ctx): return True
         with patch.object(upgrade_requests, 'execution_mode', return_value='watchdog'), \
                 patch.object(upgrade_requests, 'watchdog_blocker', return_value=None):
             plan = upgrade_requests.preview(self.root, self.scheduling)
+            assert 'action' in plan and 'id' in plan
             self.assertEqual(plan['action'], 'retry')
             first = upgrade_requests.submit(self.root, self.scheduling, plan['id'])
             self.assertEqual(git_update._channel_update(self.root, {'enabled': False})['status'], 'ready')

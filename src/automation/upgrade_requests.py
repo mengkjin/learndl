@@ -6,13 +6,34 @@ import json
 from pathlib import Path
 import socket
 import time
+from typing import NotRequired, TypedDict
 
 import portalocker
 
 from src.automation import version_patch as version
 from src.shared.file_ops import atomic_json
 
+__all__ = ['ACTIVE', 'read', 'execution_mode', 'watchdog_blocker', 'preview', 'submit',
+           'pending', 'run_requested', 'desktop_tick']
+
 ACTIVE = {'queued', 'running'}
+
+
+class _UpgradePreview(TypedDict):
+    host: str
+    mode: str
+    applied: str
+    target: str
+    remaining: int
+    head: str
+    patch: str | None
+    log: str | None
+    reason: str | None
+    request: NotRequired[dict]
+    blocker: NotRequired[str | None]
+    action: NotRequired[str]
+    id: NotRequired[str]
+    attempt: NotRequired[str | None]
 
 
 def read(directory: Path, name='monitor-upgrade.json') -> dict:
@@ -41,7 +62,17 @@ def execution_mode():
     from src.automation.scheduling.config import installed_config
     from src.proj import MACHINE
 
-    return 'watchdog' if MACHINE.platform_server or installed_config() else 'desktop'
+    if MACHINE.platform_server:
+        return 'watchdog'
+    return 'unsupported' if installed_config() else 'desktop'
+
+
+def _read_for_mode(directory, mode):
+    """Reconcile queued authorizations under the request lock. A running owner keeps its request."""
+    row = read(directory)
+    if row.get('phase') == 'queued' and row.get('mode') != mode:
+        return _save(directory, row, 'cancelled', 'execution_mode_changed')
+    return row
 
 
 def watchdog_blocker(directory):
@@ -61,42 +92,52 @@ def _preview(root, directory, current, mode):
     status = version.status(root, directory.parent)
     head = _revision(root)
     failure = status['failed']
-    result = dict(host=socket.gethostname(), mode=mode, applied=status['applied'],
-                  target=status['target'], remaining=len(status['pending']), head=head,
-                  patch=failure['patch'] if failure else None,
-                  log=failure['log_path'] if failure else None, reason=failure['error'] if failure else None)
+    result = _UpgradePreview(
+        host=socket.gethostname(), mode=mode, applied=status['applied'], target=status['target'],
+        remaining=len(status['pending']), head=head, patch=failure['patch'] if failure else None,
+        log=failure['log_path'] if failure else None, reason=failure['error'] if failure else None,
+    )
     same_head = current.get('head') == head
     if same_head and current.get('phase') in ACTIVE and not status['ready']:
-        return dict(result, request=current,
-                    blocker=watchdog_blocker(directory) if mode == 'watchdog' and current['phase'] == 'queued' else None)
+        result['request'] = current
+        result['blocker'] = watchdog_blocker(directory) if mode == 'watchdog' and current['phase'] == 'queued' else None
+        return result
     if status['ready'] or not status['baseline'] or (failure and failure['status'] == 'running'):
         return result
+    if mode == 'unsupported':
+        result['blocker'] = 'watchdog_host_unsupported'
+        return result
     if mode == 'watchdog' and (blocker := watchdog_blocker(directory)):
-        return dict(result, blocker=blocker)
+        result['blocker'] = blocker
+        return result
     action = 'retry' if failure else 'upgrade'
-    identity = dict(head=head, target=status['target'], action=action, attempt=failure['id'] if failure else None,
+    identity = dict(head=head, target=status['target'], mode=mode, action=action, attempt=failure['id'] if failure else None,
                     previous=current.get('id') if same_head else None)
     identifier = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    return dict(result, action=action, id=identifier, attempt=identity['attempt'])
+    result.update(action=action, id=identifier, attempt=failure['id'] if failure else None)
+    return result
 
 
 def preview(root, directory):
     with _lock(directory):
-        return _preview(root, directory, read(directory), execution_mode())
+        mode = execution_mode()
+        return _preview(root, directory, _read_for_mode(directory, mode), mode)
 
 
 def submit(root, directory, identifier):
     if not isinstance(identifier, str) or len(identifier) != 64:
         raise ValueError('Invalid upgrade confirmation')
     with _lock(directory):
-        current = read(directory)
-        if current.get('id') == identifier:
+        mode = execution_mode()
+        current = _read_for_mode(directory, mode)
+        if current.get('id') == identifier and current.get('reason') != 'execution_mode_changed':
             return current
-        offered = _preview(root, directory, current, execution_mode())
-        if offered.get('id') != identifier:
+        offered = _preview(root, directory, current, mode)
+        if offered.get('id') != identifier or 'action' not in offered:
             raise ValueError('The upgrade plan changed. Open the warning and review it again.')
         version.committed_catalog(root, offered['head'], offered['target'])
-        row = {key: offered[key] for key in ('id', 'head', 'target', 'mode', 'action', 'attempt', 'patch')}
+        row = dict(id=identifier, head=offered['head'], target=offered['target'], mode=offered['mode'],
+                   action=offered['action'], attempt=offered.get('attempt'), patch=offered['patch'])
         return _save(directory, row, 'queued')
 
 
@@ -108,6 +149,10 @@ def waiting(directory, row, reason):
 
 def pending(root, directory, mode):
     row = read(directory)
+    if row.get('phase') == 'queued' and row.get('mode') != execution_mode():
+        with _lock(directory):
+            _read_for_mode(directory, execution_mode())
+        return None
     if row.get('mode') != mode or row.get('phase') not in ACTIVE:
         return None
     if row['phase'] == 'queued' and _revision(root) != row['head']:
@@ -123,7 +168,7 @@ def run_requested(root, directory, mode, execute):
     if not read(directory):
         return None
     with _lock(directory):
-        row = read(directory)
+        row = _read_for_mode(directory, execution_mode())
         if row.get('phase') not in ACTIVE or row.get('mode') != mode:
             return None
         if _revision(root) != row['head']:

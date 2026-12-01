@@ -165,7 +165,7 @@ def _factor_stats(job, stage, factor, start, end):
                         counts['reused'] += len(batch)
                         continue
                     factor.update_periodic_stats(period, list(batch), overwrite=True,
-                                                 save=partial(_save_frame, job), log_success=False)
+                                                 save=partial(_save_frame, job), log_success=False, require_complete=True)
                     job.mark(stage, item)
                     counts['written'] += len(batch)
 

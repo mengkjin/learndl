@@ -118,9 +118,11 @@ Run from the project checkout with the project's Python environment.
 
 Monitor administrators can queue an upgrade from the local warning bar.
 Pages on the same host share the request. The console processes it on a
-desktop, and the installed Git maintenance worker processes it on a managed
-server when the execution leases are available. Review the preview again if
-the checkout changes while the request is waiting. For a failed patch, fix
+desktop without installed scheduling, and the installed Git maintenance worker
+processes it on the platform server when the execution leases are available.
+On other hosts with installed scheduling, review the patch in the local
+terminal using the commands below. Confirm a fresh preview if the checkout
+or the execution worker changes while the request is waiting. For a failed patch, fix
 the reported cause and confirm **Retry patch** in the warning details.
 Syncthing copies show the target host's last reported status.
 

@@ -276,6 +276,7 @@ class MonitorWarningBar {
       if (!plan.action) {
         const detail = {
           watchdog_not_configured:t('服务器维护通道尚未启用。', 'The server maintenance channel is not configured.'),
+          watchdog_host_unsupported:t('本机已安装调度，但 Git 维护通道只在平台服务器执行升级。请在本机终端核对版本补丁。', 'Scheduling is installed here, but the Git maintenance worker runs upgrades only on the platform server. Review the version patch in the local terminal.'),
           watchdog_stale:t('服务器维护 worker 状态过期，请检查服务器的维护定时器。', 'The server maintenance worker has not checked in. Check its timer.'),
         }[plan.blocker] || t('升级状态已变化，请查看最新警告。', 'The upgrade status changed. Check the latest warning.');
         await this.showDialog(title, detail);

@@ -2,11 +2,24 @@
 from __future__ import annotations
 
 import shlex
+from typing import NotRequired, TypedDict
 
 from src.automation import upgrade_requests as requests
 from src.automation.scheduling.config import runtime_dir
 
 from .services import ROOT
+
+__all__ = ['preview', 'submit', 'installation_status', 'installation_preview', 'start_desktop_worker']
+
+
+class _InstallationPreview(TypedDict):
+    status: dict | None
+    host: str
+    preview: str
+    defer: str
+    changes: NotRequired[dict[str, str]]
+    error: NotRequired[str]
+
 
 _INSTALLATION_PHASES = {
     'registering': ('正在登记安装', 'Registering installation'),
@@ -38,7 +51,7 @@ def installation_status(directory):
     if event in (None, 'current', 'retiming completed') and phase not in install_request.ACTIVE:
         return None
     latest_request = phase in install_request.ACTIVE or row.get('updated_at', 0) >= check.get('checked_at', 0)
-    label = _INSTALLATION_PHASES.get(phase) if latest_request else None
+    label = _INSTALLATION_PHASES.get(phase) if latest_request and phase is not None else None
     return {'label': label or ('安装差异待核对', 'Installation changes to review'),
             'phase': phase, 'reason': row.get('reason'), 'expires_at': row.get('expires_at')}
 
@@ -46,14 +59,14 @@ def installation_status(directory):
 def installation_preview():
     from src.automation.scheduling import install_check
 
-    if requests.execution_mode() != 'watchdog':
+    if requests.execution_mode() == 'desktop':
         raise ValueError('Scheduling installation is available on a managed host.')
     directory = runtime_dir()
     location = install_check.context()
     args = ' --host ' + shlex.quote(location['host']) + ' --config-dir ' + shlex.quote(location['config_dir'])
     command = 'bash runs/install_schedules.sh '
-    result = dict(status=installation_status(directory), host=location['host'],
-                  preview=command + 'plan' + args + ' --diff', defer=command + 'defer' + args)
+    result = _InstallationPreview(status=installation_status(directory), host=location['host'],
+                                  preview=command + 'plan' + args + ' --diff', defer=command + 'defer' + args)
     try:
         from src.automation.version_patch import code_lease
         with code_lease(directory, shared=True):
