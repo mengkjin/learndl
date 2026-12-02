@@ -75,6 +75,36 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual((self.checkout / 'code.py').read_text(), 'VALUE = 2\n')
         self.assertEqual(self.update()['status'], 'up_to_date')
 
+    def test_post_install_fast_forward_is_verified_before_training_admission(self):
+        from src.automation.scheduling import channels, maintenance_gate, priority
+        from src.automation.scheduling.autofix_store import initialize, Store
+
+        control = (self.root / 'control').resolve()
+        initialize(control, self.checkout.resolve())
+        store = Store(control)
+        priority.initialize(store)
+        channels.initialize(store)
+        for module in (channels, priority):
+            self.enterContext(patch.object(module, 'installed_config', return_value={'scheduler_version': 3}))
+        self.enterContext(patch('src.automation.scheduling.autofix_store.state_dir', return_value=control))
+        self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
+        channels.set_install_git_check(store, 'install-1')
+
+        def research():
+            return maintenance_gate.permit(directory=control, task_class='research', blocking=False)
+
+        with self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'post-install Git'), research():
+            self.fail('training started before post-install Git check')
+        options = {'enabled': True}
+        updated = updater.check_and_update(options, root=self.checkout)
+        self.assertEqual((updated['after'], updated['post_install_request_id']), (self.after, 'install-1'))
+        self.assertIsNone(channels.pending_install_git_check(control))
+        with self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'checkout requires verification'), research():
+            self.fail('training started in an unverified checkout')
+        self.assertEqual(updater.check_and_update(options, root=self.checkout)['status'], 'verified')
+        with research():
+            self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.after)
+
     def test_success_mail_is_durable_retried_and_not_repeated(self):
         result = self.update()
         self.assertIn('notification_id', result)

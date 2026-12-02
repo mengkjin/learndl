@@ -1,21 +1,14 @@
-"""Plan and install project schedules without taking ownership of external cron."""
+"""Plan and install project schedules with systemd and operator-managed external triggers."""
 from __future__ import annotations
 
 __all__ = [
-    'BEGIN',
-    'END',
     'PREFIX',
     'UNIT_DIR',
     'desktop_path',
     'desktop_entry',
     'command',
-    'read_cron',
     'timer_state',
-    'external_cron',
-    'field_values',
-    'cron_slots',
     'normalize_args',
-    'cron_coverage',
     'unit_quote',
     'service',
     'protected_service',
@@ -25,6 +18,7 @@ __all__ = [
     'atomic_json',
     'validate_unit',
     'apply_plan',
+    'verify_ledgers',
     'main',
 ]
 
@@ -47,13 +41,11 @@ from zoneinfo import ZoneInfo
 import portalocker
 import psutil
 
-from .config import DAYS, entrypoint_pattern, resolve_entrypoint, load_config, runtime_dir, schedule_slots
+from .config import calendar_line, entrypoint_pattern, resolve_entrypoint, load_config, runtime_dir, schedule_slots
 from src.automation.paths import ROOT, config_directory
 
 from src.automation.console import logger
 
-BEGIN = '# BEGIN LEARNDL MANAGED'
-END = '# END LEARNDL MANAGED'
 PREFIX = 'learndl-schedule-'
 UNIT_DIR = Path('/etc/systemd/system')
 
@@ -92,13 +84,6 @@ def command(argv: list[str], *, input_text: str | None = None) -> str:
     return result.stdout
 
 
-def read_cron() -> str:
-    result = subprocess.run(['crontab', '-l'], text=True, capture_output=True)
-    if result.returncode and 'no crontab for' not in result.stderr.lower():
-        raise RuntimeError(result.stderr)
-    return result.stdout
-
-
 def timer_state(name: str) -> dict[str, str]:
     try:
         result = subprocess.run(['systemctl', 'show', name, '--property=ActiveState', '--property=UnitFileState'],
@@ -108,96 +93,11 @@ def timer_state(name: str) -> dict[str, str]:
     return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
 
 
-def external_cron(text: str) -> str:
-    if text.count(BEGIN) != text.count(END) or text.count(BEGIN) > 1:
-        raise ValueError('Malformed managed crontab block')
-    if BEGIN not in text:
-        return text
-    before, rest = text.split(BEGIN, 1)
-    _, after = rest.split(END, 1)
-    return before + after.removeprefix('\n')
-
-
-def field_values(value: str, maximum: int) -> set[int]:
-    result = set()
-    for term in value.split(','):
-        base, *steps = term.split('/')
-        step = int(steps[0]) if steps else 1
-        if len(steps) > 1 or step <= 0:
-            raise ValueError('Invalid cron step')
-        if base == '*':
-            low, high = 0, maximum
-        elif '-' in base:
-            low, high = map(int, base.split('-'))
-        else:
-            low = high = int(base)
-        if not 0 <= low <= high <= maximum:
-            raise ValueError('Invalid cron field')
-        result.update(range(low, high + 1, step))
-    return result
-
-
-def cron_slots(fields: list[str]) -> set[tuple[int, int]]:
-    minute, hour, dom, month, dow = fields
-    if dom != '*' or month != '*':
-        raise ValueError('Date-specific cron cannot be compared with weekly schedules')
-    return {(day % 7, h * 60 + m) for day in field_values(dow, 7)
-            for h in field_values(hour, 23) for m in field_values(minute, 59)}
-
-
 def normalize_args(args: list[str]) -> list[str]:
     normalized = []
     for arg in args:
         normalized.extend(arg.split('=', 1) if arg.startswith('--') and '=' in arg else [arg])
     return normalized
-
-
-def cron_coverage(text: str, config: dict, root: Path, local_timezone: str) -> tuple[dict, dict, list]:
-    covered: dict[str, set] = {key: set() for key in config['tasks']}
-    conflicts: dict[str, list[str]] = {}
-    extras = []
-    environment = False
-    for line in external_cron(text).splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith('#'):
-            continue
-        if re.match(r'^[A-Za-z_][A-Za-z_0-9]*\s*=', stripped):
-            # Environment can change executable resolution and semantics.
-            # Conservatively refuse equivalence for affected project entries.
-            environment = True
-            continue
-        candidates = [key for key, task in config['tasks'].items()
-                      if f'runs/{task["entrypoint"]}.sh' in line or entrypoint_pattern(task['entrypoint']).search(line)]
-        if not candidates:
-            if str(root) in line and ('task_monitor.watchdog' in line or 'automation.watchdog' in line or 'task_monitor_maintenance' in line or 'scheduling.idle_worklist' in line):
-                extras.append('Existing watchdog cron requires explicit removal before installing its timer: ' + line)
-            continue
-        try:
-            parts = stripped.split(None, 5)
-            if len(parts) != 6:
-                raise ValueError('Unsupported cron syntax')
-            tokens = shlex.split(parts[5])
-            if any(token in {'&&', '||', ';', '|', '&'} or any(c in token for c in ['>', '<', '`', '$', '\n']) for token in tokens):
-                raise ValueError('Complex shell command')
-            if tokens and tokens[0] in {'/bin/bash', '/usr/bin/bash', 'bash', '/bin/sh', 'sh'}:
-                tokens = tokens[1:]
-            matches = []
-            for key in candidates:
-                task = config['tasks'][key]
-                path = root / 'runs' / f'{task["entrypoint"]}.sh'
-                if tokens and tokens[0] == str(path) and normalize_args(tokens[1:]) == task['args']:
-                    matches.append(key)
-            if len(matches) != 1 or environment or config['timezone'] != local_timezone:
-                raise ValueError('Ambiguous command, environment or timezone')
-            key = matches[0]
-            slots = cron_slots(parts[:5])
-            if covered[key] & slots:
-                raise ValueError('Duplicate active cron times')
-            covered[key].update(slots)
-        except (ValueError, IndexError) as exc:
-            for key in candidates:
-                conflicts.setdefault(key, []).append(f'{exc}: {line}')
-    return covered, conflicts, extras
 
 
 def unit_quote(value: str) -> str:
@@ -244,45 +144,36 @@ def next_times(slots: set, timezone: str) -> list[str]:
     return result
 
 
-def build_plan(config: dict, cron: str, root: Path, python: Path, local_timezone: str) -> dict:
+def build_plan(config: dict, root: Path, python: Path) -> dict:
+    # CLI, Git worker and Monitor can enter the same venv through different
+    # launcher names. Keep the venv path in ExecStart (resolve would escape it).
+    canonical = python.with_name('python')
+    if (re.fullmatch(r'python3(?:\.\d+)?', python.name) and canonical.is_file()
+            and python.is_file() and canonical.samefile(python)):
+        python = canonical
     config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True)
     for name in {task['entrypoint'] for task in config['tasks'].values() if task['enabled']}:
         resolve_entrypoint(name, root)
-    coverage, conflicts, global_conflicts = cron_coverage(cron, config, root, local_timezone)
     desired: dict[str, set] = {key: set() for key in config['tasks']}
     for schedule in config['schedules'].values():
         desired[schedule['task']].update(schedule_slots(schedule))
     units = {}
-    cron_lines = []
     report = {}
     for key, task in config['tasks'].items():
         wanted = desired[key] if task['enabled'] else set()
-        missing = wanted - coverage[key]
-        report[key] = {'cron_preserved': len(coverage[key]), 'cron_extra': len(coverage[key] - wanted),
-                       'managed_slots': len(missing), 'backend': task['backend'],
-                       'conflicts': conflicts.get(key, []), 'next': next_times(wanted, config['timezone']),
-                       'timeout_seconds': task['timeout_seconds'], 'legacy_cron_timeout_protected': False}
-        if key in conflicts:
-            continue
-        if task['backend'] == 'cron' and config['timezone'] != local_timezone:
-            report[key]['conflicts'] = ['Cron backend requires server timezone to match configuration']
-            conflicts[key] = report[key]['conflicts']
-            continue
+        managed = wanted if task['backend'] == 'systemd' else set()
+        report[key] = {'managed_slots': len(managed), 'backend': task['backend'],
+                       'next': next_times(managed, config['timezone']), 'timeout_seconds': task['timeout_seconds']}
         if wanted:
             lane = 'learndl-lane-' + key
             units[lane + '.service'] = protected_service(root, python, 'lane', [key])
             units[lane + '.timer'] = ('[Unit]\nDescription=Learndl independent data lane\n[Timer]\n'
                 'OnCalendar=*-*-* *:*:00\nAccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n')
         name = PREFIX + key
-        if missing and task['backend'] == 'systemd':
+        if managed:
             units[name + '.service'] = protected_service(root, python, 'calendar', [key])
-            calendars = '\n'.join(f'OnCalendar={DAYS[day].title()} *-*-* {minute // 60:02}:{minute % 60:02}:00 {config["timezone"]}' for day, minute in sorted(missing))
+            calendars = '\n'.join(calendar_line(day, minute, config['timezone']) for day, minute in sorted(managed))
             units[name + '.timer'] = f'[Unit]\nDescription=Learndl schedule {key}\n[Timer]\n{calendars}\nAccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n'
-        elif missing:
-            from .autofix_store import state_dir
-            invocation = shlex.join([str(python), str(state_dir() / 'worker_bootstrap.py'), 'calendar', key])
-            for day, minute in sorted(missing):
-                cron_lines.append(f'{minute % 60} {minute // 60} * * {day} cd {shlex.quote(str(root))} && {invocation} >> {shlex.quote(str(runtime_dir() / "cron.log"))} 2>&1')
     if config['watchdog']['jobs'].get('autofix', {}).get('enabled'):
         units['learndl-autofix.service'] = protected_service(root, python, 'autofix') + 'RestrictAddressFamilies=AF_INET AF_INET6\n'
         units['learndl-autofix.timer'] = ('[Unit]\nDescription=Learndl autofix and deferred task worker\n[Timer]\n'
@@ -314,10 +205,6 @@ def build_plan(config: dict, cron: str, root: Path, python: Path, local_timezone
         units['learndl-watchdog.timer'] = ('[Unit]\nDescription=Learndl maintenance\n[Timer]\n'
                                           f'OnBootSec=90s\nOnUnitInactiveSec={tick}s\nAccuracySec=1s\n'
                                           '[Install]\nWantedBy=timers.target\n')
-    else:
-        from .autofix_store import state_dir
-        invocation = shlex.join([str(python), str(state_dir() / 'worker_bootstrap.py'), 'watchdog'])
-        cron_lines.append(f'*/{tick // 60} * * * * cd {shlex.quote(str(root))} && {invocation} >> {shlex.quote(str(runtime_dir() / "cron.log"))} 2>&1')
     if config['training_maintenance']:
         if config['default_backend'] == 'systemd':
             units['learndl-idle-worklist.service'] = protected_service(root, python, 'training')
@@ -326,31 +213,22 @@ def build_plan(config: dict, cron: str, root: Path, python: Path, local_timezone
                                           [python, '-m', 'src.automation.scheduling.recovery']) + '\n')
             units['learndl-idle-worklist.timer'] = ('[Unit]\nDescription=Learndl queued idle training\n[Timer]\n'
                 'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
-        else:
-            from .autofix_store import state_dir
-            invocation = shlex.join([str(python), str(state_dir() / 'worker_bootstrap.py'), 'training'])
-            cron_lines.append(f'* * * * * cd {shlex.quote(str(root))} && {invocation} >> {shlex.quote(str(runtime_dir() / "cron.log"))} 2>&1')
-    if any('%' in line for line in cron_lines):
-        raise ValueError('Percent signs in cron paths are unsupported')
-    new_cron = external_cron(cron).rstrip('\n') + '\n'
-    if cron_lines:
-        new_cron += BEGIN + '\n' + '\n'.join(cron_lines) + '\n' + END + '\n'
     desktop = desktop_entry(root, python) if config['watchdog']['jobs'].get('cli_recovery', {}).get('enabled') else None
-    plan = {'config': config, 'units': units, 'cron': new_cron, 'report': report, 'desktop_autostart': desktop,
-            'conflicts': conflicts, 'global_conflicts': global_conflicts,
-            'input_hash': hashlib.sha256(cron.encode()).hexdigest()}
-    return inspect_plan(plan, cron, runtime_dir())
+    plan = {'config': config, 'units': units, 'report': report, 'desktop_autostart': desktop,
+            'conflicts': {}, 'global_conflicts': []}
+    return inspect_plan(plan, runtime_dir())
 
 
-def inspect_plan(plan, cron, directory):
+def inspect_plan(plan, directory):
     from .install_impact import classify
-    from .install_state import control_differences, differences
+    from .install_state import differences
 
     manifest_path = directory / 'manifest.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     plan['config']['autofix_initialized'] = True
-    plan['impact'] = classify(plan, directory, repair_copies=bool(control_differences(plan, directory)))
-    plan['differences'] = differences(plan, directory, cron, manifest)
+    changes = differences(plan, directory, manifest)
+    plan['differences'] = changes
+    plan['impact'] = classify(plan, directory, changes=changes)
     for change in plan['differences'].values():
         change['groups'] = plan['impact']['groups'] if plan['impact']['mode'] == 'exclusive' else []
     return plan
@@ -462,16 +340,33 @@ def validate_unit(name: str, contents: str) -> None:
         raise ValueError('Timer must target its matching project service')
 
 
-def apply_plan(plan: dict, original_cron: str, directory: Path, *, installation_id=None) -> None:
+def _installation_admission(directory, plan=None, installation_id=None):
     from .autofix_store import state_dir
     if state_dir().exists():
         from .install_flow import admission
-        with admission(installation_id, plan, directory, control_dir=state_dir()):
-            return _apply_plan(plan, original_cron, directory)
-    return _apply_plan(plan, original_cron, directory)
+        return admission(installation_id, plan, directory, control_dir=state_dir())
+    return portalocker.Lock(str(directory / 'install.lock'), timeout=0)
 
 
-def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
+def apply_plan(plan: dict, directory: Path) -> None:
+    with _installation_admission(directory, plan):
+        _apply_plan(plan, directory)
+
+
+def verify_ledgers(config, directory):
+    from .autofix_store import Store, state_dir
+    from . import channels, priority
+    from src.automation import version_patch
+    if config and config.get('scheduler_version', 1) >= 2:
+        store = Store(state_dir())
+        priority.read(store)
+        if config['scheduler_version'] >= 3:
+            channels.read(store)
+    if version_patch.activation(config):
+        version_patch.initialize(directory.parent, required=True)
+
+
+def _apply_plan(plan: dict, directory: Path) -> None:
     online = plan.get('impact', {}).get('mode') in {'config', 'compatible'}
     if plan['global_conflicts']:
         raise ValueError('\n'.join(plan['global_conflicts']))
@@ -531,11 +426,6 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
         if not enabled and controls.scheduled() and 'learndl-deferred.service' not in plan['units']:
             raise RuntimeError('Drain deferred calendar tasks before disabling autofix')
     for key in plan['conflicts']:
-        if BEGIN in plan['cron']:
-            before, managed = plan['cron'].split(BEGIN, 1)
-            block, after = managed.split(END, 1)
-            kept = [line for line in block.splitlines() if f'run {key} ' not in line and f'calendar {key} ' not in line]
-            plan['cron'] = before + BEGIN + '\n' + '\n'.join(line for line in kept if line) + '\n' + END + after
         for name in list(plan['units']):
             if name.startswith((PREFIX + key + '.', 'learndl-lane-' + key + '.')):
                 del plan['units'][name]
@@ -544,38 +434,28 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
                 plan['units'][name] = contents
         if old_config and key in old_config['tasks']:
             plan['config']['tasks'][key] = old_config['tasks'][key]
-    if plan['conflicts'] and BEGIN in original_cron:
-        block = original_cron.split(BEGIN, 1)[1].split(END, 1)[0]
-        preserved = [line for line in block.splitlines() if any(f'run {key} ' in line or f'calendar {key} ' in line for key in plan['conflicts'])]
-        if preserved:
-            if BEGIN not in plan['cron']:
-                plan['cron'] += BEGIN + '\n' + END + '\n'
-            plan['cron'] = plan['cron'].replace(END, '\n'.join(preserved) + '\n' + END)
     for key in plan['conflicts']:
         if not old_config or key not in old_config['tasks']:
             plan['config']['tasks'][key]['enabled'] = False
-    from .install_impact import PROTOCOL, sources
+    from .install_impact import PROTOCOL, sources, _service_drift
     from .install_state import control_targets, differences
     from .autofix_store import state_dir, Store
     from src.shared.file_ops import atomic_bytes
 
     targets = control_targets(plan, directory)
-    snapshot = {'cron': original_cron, 'manifest': previous, 'config': old_config,
+    snapshot = {'manifest': {k: v for k, v in previous.items() if k != 'cron'}, 'config': old_config,
                 'desktop_autostart': actual_desktop, 'copies': {
                     path.name: path.read_bytes().hex() if path.is_file() and not path.is_symlink() else None
                     for path in (state_dir() / name for name in
                                  ('worker_bootstrap.py', 'worker-settings.json', 'policy.py'))}}
     snapshot['timer_states'] = {name: timer_state(name) for name in previous['units'] if name.endswith('.timer')}
-    if old_config and old_config.get('scheduler_version', 1) >= 2:
-        from .priority import read
-        read(Store(state_dir()))
-        if old_config.get('scheduler_version', 1) >= 3:
-            from .channels import read as read_channels
-            read_channels(Store(state_dir()))
     from src.automation.version_patch import activation, initialize as initialize_versions
-    if activation(old_config):
-        initialize_versions(directory.parent, required=True)
-    pending = differences(plan, directory, original_cron, previous)
+    verify_ledgers(old_config, directory)
+    pending = differences(plan, directory, previous)
+    if online or plan.get('impact', {}).get('groups') is not None:
+        if name := _service_drift(pending, previous):
+            from .maintenance_gate import MaintenanceBusy
+            raise MaintenanceBusy(f'Installed service {name} changed after planning; preview again')
     if not recovering and not pending and 'rollback_manifest' not in plan:
         logger.info('Already up to date')
         return
@@ -593,9 +473,7 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
             (stage / name).write_text(contents)
         if plan['units']:
             command(['systemd-analyze', 'verify', *[str(stage / name) for name in plan['units']]])
-        if read_cron() != original_cron:
-            raise RuntimeError('Crontab changed during planning; rerun installer')
-        if not recovering:
+        if not recovering and 'rollback_manifest' not in plan:
             atomic_json(directory / 'rollback.json', snapshot)
         import time
         paused_at = time.time()
@@ -653,17 +531,13 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
             from .install_impact import publish
             from .publication import catch_up, cancel_disabled
             cutover = time.time()
-            catch_up(directory, old_config, previous['units'], paused_at, cutover, original_cron)
+            catch_up(directory, old_config, previous['units'], paused_at, cutover)
             publish(directory, plan['config'])
             cancel_disabled(plan['config'])
         from .autofix_store import Store, state_dir
         if state_dir().exists():
             Store(state_dir()).set_enabled(bool(plan['config'] and plan['config'].get('autofix_initialized')
                 and plan['config']['watchdog']['jobs'].get('autofix', {}).get('enabled')))
-        if read_cron() != original_cron:
-            raise RuntimeError('Crontab changed during installation; transaction preserved for rollback')
-        if plan['cron'] != original_cron:
-            command(['crontab', '-'], input_text=plan['cron'])
         if changed:
             command(['sudo', 'systemctl', 'daemon-reload'])
         for name in sorted(plan['units']):
@@ -675,19 +549,19 @@ def _apply_plan(plan: dict, original_cron: str, directory: Path) -> None:
                     command(['sudo', 'systemctl', 'enable' if restore_state.get('UnitFileState') == 'enabled' else 'disable', name])
                     command(['sudo', 'systemctl', 'start' if restore_state.get('ActiveState') == 'active' else 'stop', name])
         manifest = plan.get('rollback_manifest', {
-            'units': plan['units'], 'cron': plan['cron'], 'desktop_autostart': desired_desktop,
+            'units': plan['units'], 'desktop_autostart': desired_desktop,
             'install_protocol': PROTOCOL, 'sources': sources(),
         })
         atomic_json(manifest_path, manifest)
         actual_manifest = json.loads(manifest_path.read_text())
-        remaining = differences(plan, directory, read_cron(), actual_manifest, retired_units=previous['units'])
+        remaining = differences(plan, directory, actual_manifest, retired_units=previous['units'])
         if actual_manifest != manifest:
             remaining['manifest.json'] = {'actual': actual_manifest, 'expected': manifest, 'action': 'record_installation'}
         if remaining:
             from .install_state import render_changes
             raise RuntimeError('Installation verification failed: ' + json.dumps(render_changes(remaining)))
         if plan['config']:
-            catch_up(directory, plan['config'], plan['units'], cutover, time.time(), plan['cron'])
+            catch_up(directory, plan['config'], plan['units'], cutover, time.time())
         atomic_json(directory / 'transaction.json', {'phase': 'complete'})
 
 
@@ -696,9 +570,7 @@ def main() -> int:
     parser.add_argument('action', choices=['plan', 'apply', 'defer', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming'])
     parser.add_argument('--host', default=socket.gethostname().split('.')[0])
     parser.add_argument('--config-dir', type=Path)
-    parser.add_argument('--crontab-file', type=Path, help='Read-only offline planning input')
-    parser.add_argument('--server-timezone', help='Required for offline planning; apply detects actual timezone')
-    parser.add_argument('--diff', action='store_true', help='Show exact cron/unit changes in plan output')
+    parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
     args = parser.parse_args()
     if args.action in {'authorize-retiming', 'revoke-retiming'}:
         from .install_check import authorize
@@ -706,27 +578,20 @@ def main() -> int:
     if args.action in {'apply', 'defer', 'force', 'pending', 'cancel'}:
         from .install_flow import run_interactive
         from . import install_request
-        if args.crontab_file or args.server_timezone:
-            parser.error('Installation uses live server configuration')
         if args.action in {'pending', 'cancel'}:
             logger.info(json.dumps(install_request.cancel() if args.action == 'cancel' else install_request.reconcile(), indent=2))
             return 0
         return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host, config_dir=args.config_dir)
     from src.proj import PATH
     root = Path(PATH.main)
-    if args.crontab_file and args.action != 'plan':
-        parser.error('--crontab-file is only supported for plan')
-    if args.action == 'apply' and args.server_timezone:
-        parser.error('apply detects server timezone; do not override it')
-    cron = args.crontab_file.read_text() if args.crontab_file else read_cron()
-    if args.action != 'rollback':
-        config = load_config(config_directory(args.config_dir, root=root), args.host)
-        timezone = args.server_timezone or command(['timedatectl', 'show', '--property=Timezone', '--value']).strip()
-        plan = build_plan(config, cron, root, Path(sys.executable), timezone)
-    else:
-        plan = {}
     if args.action in {'plan', 'status'}:
-        logger.info(json.dumps({key: value for key, value in plan.items() if key not in {'config', 'units', 'cron', 'desktop_autostart'}}, indent=2))
+        config = load_config(config_directory(args.config_dir, root=root), args.host)
+        plan = build_plan(config, root, Path(sys.executable))
+        if args.action == 'plan' and args.diff:
+            from .install_state import render_preview
+            logger.info(render_preview(plan))
+            return int(bool(plan['conflicts'] or plan['global_conflicts']))
+        logger.info(json.dumps({key: value for key, value in plan.items() if key not in {'config', 'units', 'desktop_autostart'}}, indent=2))
         desktop = desktop_path()
         actual_desktop = desktop.read_text() if desktop.exists() else None
         logger.info(json.dumps({'desktop_autostart': str(desktop),
@@ -735,8 +600,7 @@ def main() -> int:
         previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'units': {}}
         logger.info(json.dumps({'add_units': sorted(set(plan['units']) - set(previous['units'])),
                           'remove_units': sorted(set(previous['units']) - set(plan['units'])),
-                          'update_units': sorted(name for name in set(plan['units']) & set(previous['units']) if plan['units'][name] != previous['units'][name]),
-                          'cron_changes': plan['cron'] != cron}, indent=2))
+                          'update_units': sorted(name for name in set(plan['units']) & set(previous['units']) if plan['units'][name] != previous['units'][name])}, indent=2))
         if args.diff:
             from .install_state import render_changes
             logger.info(json.dumps(render_changes(plan['differences']), indent=2, ensure_ascii=False))
@@ -747,7 +611,7 @@ def main() -> int:
             logger.info(json.dumps({'cli_recovery': load(state_path())}, indent=2))
             directory = runtime_dir()
             manifest = json.loads((directory / 'manifest.json').read_text()) if (directory / 'manifest.json').exists() else {}
-            logger.info(json.dumps({'installed': bool(manifest), 'cron_matches': manifest.get('cron') == cron,
+            logger.info(json.dumps({'installed': bool(manifest),
                               'unit_files_match': all((UNIT_DIR / name).exists() and (UNIT_DIR / name).read_text() == contents for name, contents in manifest.get('units', {}).items()),
                               'timers': {name: timer_state(name) for name in manifest.get('units', {}) if name.endswith('.timer')}}))
         return int(bool(plan['conflicts'] or plan['global_conflicts']))
@@ -755,23 +619,18 @@ def main() -> int:
         raise RuntimeError('Run installation as the ordinary service user on Linux; sudo is used only for unit installation')
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    with portalocker.Lock(str(directory / 'install.lock'), timeout=1):
-        if args.action == 'rollback':
-            backup = json.loads((directory / 'rollback.json').read_text())
-            manifest = json.loads((directory / 'manifest.json').read_text()) if (directory / 'manifest.json').exists() else {}
-            transaction = json.loads((directory / 'transaction.json').read_text()) if (directory / 'transaction.json').exists() else {}
-            expected = transaction.get('plan', {}).get('cron', manifest.get('cron'))
-            if cron not in {backup['cron'], expected}:
-                raise RuntimeError('External cron changed; inspect and resolve before rollback')
-            from .install_flow import rollback_plan
-            plan = rollback_plan(backup)
-        from . import install_request
-        pending_installation = install_request.reconcile()
-        repair_id = pending_installation.get('id') if pending_installation.get('phase') == 'repair_required' else None
-        apply_plan(plan, cron, directory, installation_id=repair_id)
-        if repair_id:
+    from . import install_request
+    from .install_flow import rollback_plan
+    request = install_request.reconcile()
+    repair_id = request.get('id') if request.get('phase') == 'repair_required' else None
+    with _installation_admission(directory, installation_id=repair_id):
+        plan = rollback_plan(json.loads((directory / 'rollback.json').read_text()))
+        _apply_plan(plan, directory)
+        if repair_id and not plan['conflicts']:
             with install_request.lock():
-                install_request.finish(pending_installation, 'failed', 'Installation rolled back explicitly; task admission restored')
+                current = install_request.current()
+                if current.get('id') == repair_id and current.get('phase') == 'repair_required':
+                    install_request.finish(current, 'failed', 'Installation rolled back explicitly; task admission restored')
     if plan['conflicts']:
         logger.info(json.dumps({'deferred_tasks': plan['conflicts']}, indent=2))
         return 1

@@ -77,7 +77,7 @@ class MigrationTest(unittest.TestCase):
 
     def test_new_and_legacy_service_snapshots_validate(self):
         config = load_config(config_directory(), 'mengkjin-server')
-        plan = build_plan(config, '', ROOT, Path(sys.executable), config['timezone'])
+        plan = build_plan(config, ROOT, Path(sys.executable))
         for name, content in plan['units'].items():
             validate_unit(name, content)
             validate_unit(name, content.replace('src.automation.', 'src.api.task_monitor.'))

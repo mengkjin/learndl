@@ -244,7 +244,7 @@ class DirectCallHub(DirectCall):
                 ),
                 option_help={
                     'Deferred Install / Update': 'Install now when idle or queue a request valid for 24 hours when busy.',
-                    'Preview Changes': 'Read-only preview with detailed cron and systemd differences.',
+                    'Preview Changes': 'Show pending Watchdog installation changes.',
                     'View Installation Status': 'Inspect installed schedules and timer status.',
                     'Manual Install / Update': 'Preview, confirm and authenticate; install now or exit if busy.',
                     'Pending Installation Status': 'Show background installation status and reason.',

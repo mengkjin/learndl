@@ -87,12 +87,11 @@ class InstallationTest(unittest.TestCase):
 
     def interactive(self, *, deferred=False, busy=False, accepted=True, failed=False):
         from src.proj import PATH
-        plan: dict[str, Any] = dict(units={}, cron='', conflicts={}, global_conflicts=[], config={}, report={})
+        plan: dict[str, Any] = dict(units={}, differences={'installed.json': {}}, conflicts={}, global_conflicts=[], config={}, report={})
         snapshot: dict[str, Any] = dict(files={}, cron='', timezone='UTC')
         helper = Path(flow.__file__).with_name('install_privileged.py').resolve()
         snapshot['files'][str(helper)] = flow.hashlib.sha256(helper.read_bytes()).hexdigest()
         patches = [patch.object(flow.sys, 'platform', 'linux'), patch.object(flow.os, 'getuid', return_value=1000),
-                   patch.object(flow.install, 'read_cron', return_value=''),
                    patch.object(flow.install, 'command', return_value='UTC'), patch.object(flow, 'load_config', return_value={}),
                    patch.object(flow.install, 'build_plan', return_value=plan), patch.object(flow, 'preview'),
                    patch.object(flow, 'baseline', return_value=snapshot), patch('builtins.input', return_value='y' if accepted else 'n'),
@@ -106,13 +105,32 @@ class InstallationTest(unittest.TestCase):
         register = self.enterContext(patch.object(flow, 'register'))
         return transaction, register
 
+    def test_current_install_returns_before_sudo_or_registration(self):
+        transaction, register = self.interactive()
+        self.enterContext(patch.object(flow.install, 'build_plan', return_value={
+            'config': {}, 'differences': {}, 'conflicts': {}, 'global_conflicts': []}))
+        for deferred in (False, True):
+            self.assertEqual(flow.run_interactive(deferred=deferred, host='test'), 0)
+        flow.subprocess.run.assert_not_called()
+        transaction.assert_not_called()
+        register.assert_not_called()
+        self.assertFalse(requests.current())
+        flow.runtime_dir().mkdir()
+        (flow.runtime_dir() / 'transaction.json').write_text('{"phase":"prepared"}')
+        with self.assertRaisesRegex(ValueError, 'rollback'):
+            flow.run_interactive(deferred=True, host='test')
+
     def test_idle_modes_use_same_transaction_no_background(self):
+        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
+        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value={
+            'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}))
         for deferred in (False, True):
             with self.subTest(deferred=deferred):
                 transaction, register = self.interactive(deferred=deferred)
                 self.assertEqual(flow.run_interactive(deferred=deferred, host='test'), 0)
                 transaction.assert_called_once()
                 register.assert_not_called()
+                self.assertEqual(pending_install_git_check(self.control), requests.current()['id'])
 
     def test_busy_manual_exits_and_deferred_registers(self):
         transaction, register = self.interactive(busy=True)
@@ -121,6 +139,15 @@ class InstallationTest(unittest.TestCase):
         self.assertEqual(flow.run_interactive(deferred=True, host='test'), 0)
         register.assert_called_once()
         transaction.assert_not_called()
+
+    def test_install_disabling_git_releases_previous_handoff(self):
+        from src.automation.scheduling.channels import set_install_git_check
+        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
+        set_install_git_check(Store(self.control), 'previous-install')
+        with patch('src.automation.scheduling.config.installed_config', return_value={
+                'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': False}}}}):
+            flow.finish_verified(self.row, {})
+        self.assertIsNone(pending_install_git_check(self.control))
 
     def test_rejected_confirmation_does_not_authorize_or_install(self):
         transaction, register = self.interactive(accepted=False)
@@ -151,6 +178,9 @@ class InstallationTest(unittest.TestCase):
         self.assertEqual((self.root / 'learndl-watchdog.timer').read_text(), 'approved')
 
     def test_background_worker_uses_frozen_plan_then_finishes(self):
+        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
+        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value={
+            'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}))
         bundle = self.root / 'bundle'
         bundle.mkdir()
         (bundle / 'approval.json').write_text(json.dumps(dict(id=self.row['id'], plan={})))
@@ -161,6 +191,7 @@ class InstallationTest(unittest.TestCase):
             self.assertEqual(flow.worker(bundle), 0)
         transaction.assert_called_once()
         self.assertEqual(requests.current()['phase'], 'success')
+        self.assertEqual(pending_install_git_check(self.control), self.row['id'])
 
     def test_background_changed_inputs_cancel_without_installing(self):
         bundle = self.root / 'bundle'
@@ -186,21 +217,20 @@ class InstallationTest(unittest.TestCase):
         directory.mkdir()
         backup = dict(config={}, cron='old cron', manifest={'units': {}}, desktop_autostart=None)
         (directory / 'rollback.json').write_text(json.dumps(backup))
-        def apply(plan, cron, directory):
+        def apply(plan, directory):
             (directory / 'transaction.json').write_text(json.dumps({'phase': 'paused'}))
             raise RuntimeError('install failed')
         approval = dict(plan={'conflicts': {}}, baseline={'cron': 'old cron'})
         with patch.object(flow.install, '_apply_plan', side_effect=[None]) as execute:
-            def apply_once(plan, cron, directory):
+            def apply_once(plan, directory):
                 if execute.call_count == 1:
-                    return apply(plan, cron, directory)
+                    return apply(plan, directory)
                 (directory / 'transaction.json').write_text(json.dumps({'phase': 'complete'}))
             execute.side_effect = apply_once
-            with patch.object(flow.install, 'read_cron', return_value='new cron'):
-                with self.assertRaisesRegex(RuntimeError, 'install failed'):
-                    flow.transact(approval)
+            with self.assertRaisesRegex(RuntimeError, 'install failed'):
+                flow.transact(approval)
             self.assertEqual(execute.call_count, 2)
-            self.assertEqual(execute.call_args.args[0]['cron'], 'old cron')
+            self.assertNotIn('cron', execute.call_args.args[0])
 
     def test_authentication_failure_never_queues(self):
         _, register = self.interactive()
@@ -229,7 +259,7 @@ class InstallationTest(unittest.TestCase):
         from src.automation.scheduling.config import load_config
         from src.proj import PATH
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
-        plan = flow.install.build_plan(config, '', PATH.main, Path(sys.executable), config['timezone'])
+        plan = flow.install.build_plan(config, PATH.main, Path(sys.executable))
         identifier = 'b' * 32
         approval = dict(id=identifier, uid=1000, unit=f'learndl-install-{identifier}.service',
                         allowed_units={name: [contents] for name, contents in plan['units'].items()})

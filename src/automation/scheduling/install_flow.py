@@ -76,12 +76,12 @@ def baseline(root: Path, config_dir: Path, plan: dict) -> dict:
     files.update(install.UNIT_DIR / name for name in names)
     head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=10)
     return {'head': head.stdout.strip() if head.returncode == 0 else None, 'files': {str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
-                      for path in sorted(files)}, 'cron': install.read_cron(),
-            'timezone': install.command(['timedatectl', 'show', '--property=Timezone', '--value']).strip()}
+                      for path in sorted(files)}}
 
 
-def preview(plan: dict, cron: str) -> None:
-    logger.info(json.dumps({k: v for k, v in plan.items() if k not in {'config', 'cron', 'units', 'desktop_autostart'}}, indent=2))
+def preview(plan: dict) -> None:
+    from .install_state import render_preview
+    logger.info(render_preview(plan))
     try:
         check_business_tasks(plan)
     except MaintenanceBusy as exc:
@@ -156,12 +156,13 @@ def admission(request_id: str | None = None, plan: dict | None = None, directory
 
 
 def rollback_plan(backup: dict) -> dict:
-    plan = {'config': backup['config'], 'units': backup['manifest']['units'], 'cron': backup['cron'],
+    plan = {'config': backup['config'], 'units': backup['manifest']['units'],
             'conflicts': {}, 'global_conflicts': [], 'report': {},
+            'rollback_manifest': {k: v for k, v in backup['manifest'].items() if k != 'cron'},
             'desktop_autostart': backup.get('desktop_autostart'),
             'timer_states': backup.get('timer_states', backup['manifest'].get('timer_states', {}))}
     if 'copies' in backup:
-        plan.update(rollback_copies=backup['copies'], rollback_manifest=backup['manifest'])
+        plan['rollback_copies'] = backup['copies']
     return plan
 
 
@@ -172,7 +173,7 @@ def transact(approval: dict) -> None:
     before = transaction_path.read_bytes() if transaction_path.exists() else None
     try:
         plan = copy.deepcopy(approval['plan'])
-        install._apply_plan(plan, approval['baseline']['cron'], directory)
+        install._apply_plan(plan, directory)
         if plan['conflicts']:
             raise RuntimeError(f'Installation conflicts: {plan["conflicts"]}')
         (directory / 'automatic-retiming-failure.json').unlink(missing_ok=True)
@@ -186,7 +187,7 @@ def transact(approval: dict) -> None:
             try:
                 rollback = rollback_plan(backup)
                 rollback['impact'] = approval['plan'].get('impact', {})
-                install._apply_plan(rollback, install.read_cron(), directory)
+                install._apply_plan(rollback, directory)
             except Exception as rollback_error:
                 raise RuntimeError(f'Installation rollback failed: {rollback_error}') from rollback_error
         raise
@@ -196,6 +197,12 @@ def finish_verified(row, approval):
     from .install_impact import generation
     from .config import installed_config
     effective = installed_config()
+    if effective and effective.get('scheduler_version', 1) >= 3:
+        from .autofix_store import Store
+        from .channels import set_install_git_check
+        # Publish before installation releases admission so a queued trainer cannot slip in.
+        enabled = effective['watchdog']['jobs'].get('git_auto_update', {}).get('enabled')
+        set_install_git_check(Store(state_dir()), row['id'] if enabled else None)
     row['verification'] = {'approved_head': approval.get('baseline', {}).get('head'),
                            'generation': generation(effective) if effective else None,
                            'result': 'verified'}
@@ -271,19 +278,22 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         return 1
     root = PATH.main
     config_dir = config_directory(config_dir, root=root)
-    cron = install.read_cron()
-    timezone = install.command(['timedatectl', 'show', '--property=Timezone', '--value']).strip()
-    plan = install.build_plan(load_config(config_dir, host), cron, root, Path(sys.executable), timezone)
+    plan = install.build_plan(load_config(config_dir, host), root, Path(sys.executable))
+    if not plan['differences'] and not (plan['conflicts'] or plan['global_conflicts']):
+        transaction = runtime_dir() / 'transaction.json'
+        if transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete':
+            raise ValueError('An unfinished installation transaction requires explicit rollback first')
+        install.verify_ledgers(plan['config'], runtime_dir())
+        logger.info('Already up to date. No installation required.')
+        return 0
     snapshot = baseline(root, config_dir, plan)
     helper_path = Path(__file__).with_name('install_privileged.py').resolve()
     helper_source = helper_path.read_bytes().decode('utf-8')
     if hashlib.sha256(helper_source.encode()).hexdigest() != snapshot['files'].get(str(helper_path)):
         raise ValueError('Privilege helper changed during planning; preview again')
-    if snapshot['cron'] != cron or snapshot['timezone'] != timezone:
-        raise ValueError('Server configuration changed during planning; preview again')
     from .force_install import targets
     force_targets = targets(plan) if force else []
-    preview(plan, cron)
+    preview(plan)
     if force:
         logger.info('Approved scopes to stop (TERM, then KILL after 30 seconds):')
         logger.info(json.dumps(force_targets, indent=2))

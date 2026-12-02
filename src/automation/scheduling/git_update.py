@@ -550,6 +550,7 @@ def _failed_patch_for_remote_check(root, runtime, state, deadline):
 def _channel_update(root, options):
     """Reconcile data and check for a fast-forward or a repair for a failed patch."""
     from . import channels, priority
+    from .worker_bootstrap import pending_install_git_check
     from .autofix_store import Store, state_dir
     from .maintenance_gate import permit, MaintenanceBusy, pass_fds
     from .training_maintenance import publish_request
@@ -568,6 +569,8 @@ def _channel_update(root, options):
     confirmed_patch = False
     confirmed_git = False
     with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+        installation_id = pending_install_git_check(store.directory)
+        checked_repository = False
         try:
             state = priority.read(store)
             activated = version.activation(installed_config())
@@ -642,6 +645,7 @@ def _channel_update(root, options):
             if not options.get('enabled'):
                 result = {'status': 'disabled'}
                 return result
+            checked_repository = True
             deadline = time.monotonic() + options.get('max_seconds', 45)
             if reason := repository_blocker(root, deadline):
                 result = dict(result, git_update={'status': 'deferred', 'reason': reason}) if result else {
@@ -693,6 +697,10 @@ def _channel_update(root, options):
             if (not keep_reservation and not result.get('checkout_attempted')
                     and priority.read(store)['phase'] not in {'checkout', 'blocked'}):
                 channels.release(store, 'git')
+            if installation_id:
+                result['post_install_request_id'] = installation_id
+                if result.get('status') == 'disabled' or (checked_repository and not keep_reservation):
+                    channels.finish_install_git_check(store, installation_id)
             atomic_json(directory / 'git-channel.json', dict(result, checked_at=time.time()))
 
 

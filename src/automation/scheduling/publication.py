@@ -13,7 +13,7 @@ import json
 from zoneinfo import ZoneInfo
 
 from .autofix_store import Store, state_dir
-from .config import schedule_slots
+from .config import calendar_line, schedule_slots
 
 
 def freeze(store, key, task, config):
@@ -39,26 +39,24 @@ def cancel_disabled(config):
             observation(store, key, status='cancelled', reason='task disabled by configuration publication')
 
 
-def catch_up(directory, config, units, start, end, cron=''):
+def catch_up(directory, config, units, start, end):
     """Only elapsed managed calendar triggers; never backfill earlier schedule slots."""
     if not config or config.get('scheduler_version', 1) < 3 or not state_dir().exists():
         return
     store = Store(state_dir())
-    from .installer import cron_coverage, BEGIN, END
-    from src.automation.paths import ROOT
-    coverage, _, _ = cron_coverage(cron, config, ROOT, config['timezone'])
-    managed_cron = cron.split(BEGIN, 1)[1].split(END, 1)[0] if BEGIN in cron else ''
     from .runtime import RunStore, members
     runs = RunStore(directory / 'runs.sqlite').active()
     from .calendar_lanes import observation
+    # Older systemd timers can contain only some of the configured time slots.
+    timers = {key: set(contents.splitlines()) for key, contents in units.items() if key.endswith('.timer')}
     for slot in range(int(start // 60) + 1, int(end // 60) + 1):
         local = datetime.fromtimestamp(slot * 60, ZoneInfo(config['timezone']))
         point = ((local.weekday() + 1) % 7, local.hour * 60 + local.minute)
         for schedule in config['schedules'].values():
             task = schedule['task']
             if (not config['tasks'][task]['enabled'] or
-                    (f'learndl-schedule-{task}.timer' not in units and f'calendar {task} ' not in managed_cron) or
-                    point not in schedule_slots(schedule) or point in coverage.get(task, set())):
+                    calendar_line(*point, config['timezone']) not in timers.get(f'learndl-schedule-{task}.timer', ()) or
+                    point not in schedule_slots(schedule)):
                 continue
             task_config = config['tasks'][task]
             request_slot = int(local.replace(hour=21, minute=1, second=0).timestamp() // 60) if task_config.get('window') == 'rcquant_evening' else slot

@@ -9,7 +9,7 @@ from pathlib import Path
 from . import installer
 from .install_impact import PROTOCOL, protected_sources, sources
 
-__all__ = ['control_targets', 'control_differences', 'differences', 'render_changes']
+__all__ = ['control_targets', 'control_differences', 'differences', 'render_changes', 'render_preview']
 
 
 def control_targets(plan, directory):
@@ -56,7 +56,7 @@ def _digest(value):
     return hashlib.sha256(bytes.fromhex(value)).hexdigest()
 
 
-def differences(plan, directory, cron, manifest, *, retired_units=()):
+def differences(plan, directory, manifest, *, retired_units=()):
     """Read-only comparison used by planning, apply and the periodic checker."""
     changes = {}
 
@@ -67,7 +67,6 @@ def differences(plan, directory, cron, manifest, *, retired_units=()):
     config_path = directory / 'installed.json'
     installed = json.loads(config_path.read_text()) if config_path.exists() else None
     compare('installed.json', installed, plan['config'], 'publish_config')
-    compare('crontab', cron, plan['cron'], 'install')
     desktop = installer.desktop_path()
     compare('desktop-autostart', desktop.read_text() if desktop.exists() else None,
             plan.get('desktop_autostart'), 'install')
@@ -87,9 +86,9 @@ def differences(plan, directory, cron, manifest, *, retired_units=()):
         for name in sorted(protected_sources(before.keys() | after.keys())):
             compare(name, before.get(name), after.get(name), 'verify_protocol')
         if not any(change['action'] == 'install' for change in changes.values()):
-            compare('manifest.json targets',
-                    {key: manifest.get(key) for key in ('units', 'cron', 'desktop_autostart')},
-                    {'units': units, 'cron': plan['cron'], 'desktop_autostart': plan.get('desktop_autostart')},
+            for name in sorted(set(manifest.get('units', {})) | set(units)):
+                compare('manifest: ' + name, manifest.get('units', {}).get(name), units.get(name), 'record_installation')
+            compare('manifest: desktop-autostart', manifest.get('desktop_autostart'), plan.get('desktop_autostart'),
                     'record_installation')
     conflicts = plan.get('conflicts') or plan.get('global_conflicts')
     if conflicts:
@@ -97,14 +96,30 @@ def differences(plan, directory, cron, manifest, *, retired_units=()):
     return changes
 
 
+def _render_change(name, before, after):
+    if isinstance(before, str) and isinstance(after, str) and ('\n' in before or '\n' in after):
+        return ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                            fromfile='installed/' + name, tofile='desired/' + name))
+    return (f'{json.dumps(before, ensure_ascii=False, sort_keys=True)} -> '
+            f'{json.dumps(after, ensure_ascii=False, sort_keys=True)}')
+
+
 def render_changes(changes):
-    result = {}
+    return {name: _render_change(name, change['actual'], change['expected']) for name, change in changes.items()}
+
+
+def render_preview(plan):
+    changes = plan['differences']
+    if not changes:
+        return 'Already up to date. No installation changes.'
+    impact = plan['impact']
+    scope = 'all' if impact['groups'] is None else ', '.join(impact['groups']) or 'none'
+    lines = [f"Pending installation changes: {len(changes)}",
+             f"Impact: {impact['mode']} (drain: {scope})", *impact['reasons']]
     for name, change in changes.items():
         before, after = change['actual'], change['expected']
-        if isinstance(before, str) and isinstance(after, str) and ('\n' in before or '\n' in after):
-            result[name] = ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                                       fromfile='installed/' + name, tofile='desired/' + name))
-        else:
-            result[name] = (f'{json.dumps(before, ensure_ascii=False, sort_keys=True)} -> '
-                            f'{json.dumps(after, ensure_ascii=False, sort_keys=True)}')
-    return result
+        if isinstance(before, dict) and isinstance(after, dict):
+            before, after = (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
+                             for value in (before, after))
+        lines.extend(('', f"{name} [{change['action']}]", _render_change(name, before, after).rstrip()))
+    return '\n'.join(lines)

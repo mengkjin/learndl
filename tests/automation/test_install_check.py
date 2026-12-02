@@ -59,7 +59,7 @@ class InstallationCheckTest(unittest.TestCase):
                          conflicts={}, global_conflicts=[], impact={'mode': 'config', 'groups': []})
         self.manifest = dict(units={NAME: TIMER}, cron='')
         self.changes = {'installed.json': 'times changed', NAME: '12 -> 13'}
-        self.data = (self.location, self.plan, self.old, self.manifest, '', {NAME: TIMER}, self.changes)
+        self.data = (self.location, self.plan, self.old, self.manifest, {NAME: TIMER}, self.changes)
 
     def test_only_times_on_an_existing_enabled_task_are_authorized(self):
         self.assertTrue(check.authorized(self.data, self.grant))
@@ -85,8 +85,12 @@ class InstallationCheckTest(unittest.TestCase):
 
     def test_mail_is_durable_deduplicated_and_reappearing_drift_is_new_episode(self):
         with patch.object(check, 'installed_config', return_value=self.old):
-            check.notify('authorization required', self.changes, self.location)
-            check.notify('authorization required', self.changes, self.location)
+            check.notify('authorization required', self.changes, self.location, checked_at=10)
+            path = self.directory / 'installation-check.json'
+            first_notice = json.loads(path.read_text())['notice_id']
+            check.notify('authorization required', self.changes, self.location, checked_at=20)
+            latest = json.loads(path.read_text())
+            self.assertEqual((latest['checked_at'], latest['notice_id']), (20, first_notice))
             sender = Mock(side_effect=[False, True, True])
             self.assertFalse(git_update.deliver_update_emails(sender, notice_id=None))
             self.assertTrue(git_update.deliver_update_emails(sender))
@@ -145,7 +149,7 @@ class InstallationCheckTest(unittest.TestCase):
         manifest = {'units': {NAME: TIMER}, 'cron': ''}
         plan = dict(self.plan, config=new, units=manifest['units'], cron='')
         changes = {'installed.json': 'GPU threshold changed'}
-        data = (self.location, plan, old, manifest, '', {NAME: TIMER}, changes)
+        data = (self.location, plan, old, manifest, {NAME: TIMER}, changes)
         with (patch.object(check, 'context', return_value=self.location),
               patch.object(check, 'snapshot', return_value=data),
               patch.object(check, 'permission', side_effect=AssertionError('sudo authorization read')),
@@ -161,10 +165,25 @@ class InstallationCheckTest(unittest.TestCase):
         event, = list((self.directory / 'parameter-publications').glob('*.json'))
         recorded = json.loads(event.read_text())
         self.assertEqual(recorded['generation'], generation(new))
+        self.assertEqual(recorded['status'], 'verified')
         self.assertTrue(recorded['head'])
         self.assertEqual(recorded['parameters'], {'max_gpu_memory_percent': {'old': 20, 'new': 15}})
         changes[NAME] = 'new calendar'
         self.assertFalse(check.online_parameters(data))
+
+    def test_corrupt_existing_generation_preserves_active_pointer_and_records_failure(self):
+        from src.automation.scheduling.install_impact import generation, publish
+
+        previous = publish(self.directory, self.old)
+        snapshot = self.directory / 'generations' / (generation(self.new) + '.json')
+        snapshot.write_text(json.dumps(self.old))
+        with self.assertRaisesRegex(RuntimeError, 'failed verification'):
+            check.publish_parameters(self.directory, self.data, {})
+        pointer = self.directory / 'installed.json'
+        self.assertEqual(pointer.resolve().stem, previous)
+        self.assertEqual(json.loads(pointer.read_text()), self.old)
+        event, = (self.directory / 'parameter-publications').glob('*.json')
+        self.assertEqual(json.loads(event.read_text())['status'], 'failed')
 
     def test_fresh_git_worker_checks_installation_even_when_fetch_is_disabled(self):
         order = []
@@ -199,17 +218,16 @@ class InstallationSnapshotTest(unittest.TestCase):
                   patch.object(installer, 'UNIT_DIR', units),
                   patch.object(installer, 'desktop_path', return_value=directory / 'desktop'),
                   patch.object(installer, 'command', return_value='UTC'),
-                  patch.object(installer, 'read_cron', return_value='\n'),
                   patch.object(installer, 'timer_state', return_value=dict(ActiveState='active', UnitFileState='enabled')),
                   patch('src.automation.scheduling.autofix_store.state_dir', return_value=controls),
                   patch.object(check, 'installed_config', side_effect=lambda: json.loads((directory / 'installed.json').read_text()))):
-                plan = installer.build_plan(load_config(config_dir, location['host']), '', check.ROOT, Path(sys.executable), 'UTC')
+                plan = installer.build_plan(load_config(config_dir, location['host']), check.ROOT, Path(sys.executable))
                 for name, content in plan['units'].items():
                     (units / name).write_text(content)
                 if plan['desktop_autostart']:
                     (directory / 'desktop').write_text(plan['desktop_autostart'])
                 (directory / 'installed.json').write_text(json.dumps(plan['config']))
-                (directory / 'manifest.json').write_text(json.dumps(dict(units=plan['units'], cron=plan['cron'], sources=sources(),
+                (directory / 'manifest.json').write_text(json.dumps(dict(units=plan['units'], cron='legacy user-owned entries', sources=sources(),
                     desktop_autostart=plan['desktop_autostart'], install_protocol=PROTOCOL)))
                 for source, target in [('worker_bootstrap.py', 'worker_bootstrap.py'), ('autofix_sandbox.py', 'policy.py')]:
                     (controls / target).write_bytes(Path(installer.__file__).with_name(source).read_bytes())
