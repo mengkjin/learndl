@@ -98,6 +98,11 @@ def _mail_is_outbound(row):
         return False
 
 
+def _mail_annotation_id(row):
+    # The trash entry uses a temporary id. Keep annotations tied to the original mail.
+    return sha256(str(row['original']).encode()).hexdigest() if row.get('trashed') else row['id']
+
+
 class Library:
     def __init__(self, kind, config=None, state=STATE):
         self.kind = kind
@@ -253,6 +258,7 @@ class Library:
     def listing(self, run='', *, catalog=None):
         rows = []
         for row in (self.rows() if catalog is None else catalog).values():
+        annotations = self._mail_annotations() if self.kind == 'mail_archive' else {}
             if row['type'] == 'metadata_index':
                 continue
             if run:
@@ -271,6 +277,8 @@ class Library:
             if row['type'] == 'mail':
                 public['mail_type'] = _mail_type(row['metadata'])
                 public['outbound'] = _mail_is_outbound(row)
+                annotation = annotations.get(_mail_annotation_id(row), {})
+                public.update(hidden=annotation.get('hidden', False), flagged=annotation.get('flagged', False))
                 public['mail_parts'] = [{'body.txt': 'body', 'message.eml': 'original'}.get(
                     path.name, '') if path.parent == row['path'] / 'mail' else '' for _, path in files]
             if row.get('type') == 'mail' and not row.get('trashed'):
@@ -425,6 +433,30 @@ class Library:
         finally:
             book.close()
 
+    def _mail_annotations(self):
+        try:
+            return read_json(self.state / 'annotations.json')
+        except FileNotFoundError:
+            return {}
+
+    def set_mail_annotation(self, key, field, value):
+        if (self.kind != 'mail_archive' or not isinstance(key, str)
+                or field not in ('hidden', 'flagged') or type(value) is not bool):
+            raise ValueError('Expected a mail id, an annotation field, and a boolean value')
+        with portalocker.Lock(str(self.state / 'operations.lock'), timeout=2):
+            row = self.available_row(key)
+            annotation_id = _mail_annotation_id(row)
+            annotations = self._mail_annotations()
+            annotation = annotations.setdefault(annotation_id, {})
+            if value:
+                annotation[field] = True
+            else:
+                annotation.pop(field, None)
+            if not annotation:
+                del annotations[annotation_id]
+            atomic_json(self.state / 'annotations.json', annotations)
+        return {'id': key, field: value}
+
     def manage(self, action, keys):
         with portalocker.Lock(str(self.state / 'operations.lock'), timeout=2):
             catalog = self.rows()
@@ -453,6 +485,10 @@ class Library:
         if row.get('trashed'):
             if action == 'purge':
                 shutil.rmtree(path.parent)
+                if self.kind == 'mail_archive':
+                    annotations = self._mail_annotations()
+                    if annotations.pop(_mail_annotation_id(row), None) is not None:
+                        atomic_json(self.state / 'annotations.json', annotations)
                 return
             if action != 'restore':
                 raise ValueError('Choose restore or permanently delete')

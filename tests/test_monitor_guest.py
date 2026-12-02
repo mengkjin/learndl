@@ -132,6 +132,13 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual(mail('/')[0], 200)
         self.assertEqual(mail('/manage')[0], 403)
         self.assertEqual(mail('/manage', guest=False)[0], 200)
+        for field in ('hidden', 'flagged'):
+            change = {'action': 'set_mail_annotation', 'id': 'test', 'field': field, 'value': True}
+            catalog.set_mail_annotation.return_value = {'id': 'test', field: True}
+            self.assertEqual(mail('/api/action', change)[0], 200)
+            self.assertEqual(model('/api/action', change)[0], 403)
+        self.assertEqual(catalog.set_mail_annotation.call_args_list,
+                         [call('test', 'hidden', True), call('test', 'flagged', True)])
         actions = ('archive', 'unarchive', 'delete', 'restore', 'purge')
         for action in actions:
             self.assertEqual(mail('/api/action', {'action': action, 'ids': ['test']})[0], 403)

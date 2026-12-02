@@ -278,6 +278,18 @@ class ExchangeTest(unittest.TestCase):
         listed, = library.listing()
         self.assertEqual(listed['mail_type'], 'daily')
         self.assertTrue(listed['outbound'])
+        self.assertFalse(listed['hidden'])
+        self.assertFalse(listed['flagged'])
+        key = row['id']
+        library.set_mail_annotation(key, 'hidden', True)
+        library.set_mail_annotation(key, 'flagged', True)
+        library.set_mail_annotation(key, 'hidden', True)
+        with self.assertRaises(ValueError):
+            library.set_mail_annotation(key, 'hidden', 'false')
+        with self.assertRaises(ValueError):
+            library.set_mail_annotation(key, 'archived', True)
+        with self.assertRaises(KeyError):
+            library.set_mail_annotation('nonexistent', 'hidden', True)
         self.assertEqual(library.mail_headers(row)['From'], 'automation@example.test')
         self.assertEqual(library.mail_headers(row)['To'], 'research@example.test')
         with patch('src.api.learndl_monitor.artifact_library.open_local') as opener:
@@ -288,12 +300,21 @@ class ExchangeTest(unittest.TestCase):
             opener.assert_called_once()
         self.assertTrue(library.manage('archive', [row['id']])[0]['ok'])
         self.assertTrue(library.listing()[0]['archived'])
+        self.assertTrue(library.listing()[0]['hidden'])
         self.assertTrue(library.manage('delete', [row['id']])[0]['ok'])
         trashed, = library.listing()
         self.assertTrue(trashed['trashed'])
         self.assertTrue(trashed['outbound'])
+        self.assertTrue(trashed['flagged'])
         self.assertTrue(library.manage('restore', [trashed['id']])[0]['ok'])
-        self.assertEqual(library.listing()[0]['label'], 'Daily run')
+        library = Library('mail_archive', self.rec, self.root / 'library')
+        restored, = library.listing()
+        self.assertEqual(restored['label'], 'Daily run')
+        self.assertTrue(restored['hidden'])
+        self.assertTrue(restored['flagged'])
+        library.set_mail_annotation(key, 'hidden', False)
+        self.assertFalse(library.listing()[0]['hidden'])
+        self.assertTrue(library.listing()[0]['flagged'])
 
         internal = EmailMessage()
         internal['Subject'] = 'Internal run'
@@ -305,6 +326,10 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(len(receive(self.rec)), 1)
         self.assertEqual({row['label']: row['outbound'] for row in library.listing()},
                          {'Daily run': True, 'Internal run': False})
+        self.assertTrue(library.manage('delete', [key])[0]['ok'])
+        trash_key = next(row['id'] for row in library.listing() if row.get('trashed'))
+        self.assertTrue(library.manage('purge', [trash_key])[0]['ok'])
+        self.assertNotIn(key, library._mail_annotations())
 
     def test_disabled_mail_override_keeps_archive_private(self):
         from types import SimpleNamespace

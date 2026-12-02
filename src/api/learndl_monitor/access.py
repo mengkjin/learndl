@@ -40,7 +40,7 @@ def permits_guest_action(service, path, data):
     if path != '/api/action':
         return False
     if service == 'mail_archive':
-        return action in ('open_attachment', 'folder')
+        return action in ('open_attachment', 'folder', 'set_mail_annotation')
     if service == 'model_preview':
         return action in ('start', 'stop', 'open_file', 'folder', 'model_folder')
     return service == 'experiments' and action in ('start', 'stop', 'stop_all', 'limit', 'email')

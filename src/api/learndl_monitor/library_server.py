@@ -163,6 +163,8 @@ def main(kind, *, state=STATE):
                     if not isinstance(ids, list) or len(ids) > 500 or not all(isinstance(i, str) for i in ids):
                         raise ValueError('Select up to 500 items')
                     return self.reply(catalog.manage(action, ids))
+                if action == 'set_mail_annotation' and kind == 'mail_archive':
+                    return self.reply(catalog.set_mail_annotation(data['id'], data['field'], data['value']))
                 if action == 'model_folder' and kind == 'model_preview':
                     path = catalog.model_folder(data['id'], data.get('build'))
                     return self.reply({'folder': open_folder(path) if data.get('open_locally') is True else str(path)})
