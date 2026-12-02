@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 import unittest
@@ -153,10 +154,11 @@ class DashboardTest(unittest.TestCase):
         attempts = []
         for index in range(6):
             start = now - 60 + index * 3
-            task_id = '4_train/2_schedule_model.py@' + str(int(start))
+            script = ('2_schedule_model.py', '7_schedule_model.py', 'schedule_model.py')[index % 3]
+            task_id = f'4_train/{script}@{int(start)}'
             log = self.root / f'attempt-{index}.md'
             log.write_text(f' --&gt; Model Name : astgnn_15m\n --&gt; Resuming : {index in {1, 2, 4}}\n')
-            attempts.append(dict(task_id=task_id, script='2_schedule_model.py', log=str(log),
+            attempts.append(dict(task_id=task_id, script=script, log=str(log),
                                  start_time=start, end_time=start + 1,
                                  status='paused' if index < 4 else 'complete'))
         # A fresh run also paused, so the later resume has two possible predecessors.
@@ -173,6 +175,24 @@ class DashboardTest(unittest.TestCase):
         self.publisher.tick([], now=now + 8 * 86400)
         self.center.training = TrainingTitles(self.center.training.path)
         self.assertEqual(self.center.training.titles('test server')[attempts[1]['task_id']], 'astgnn_15m - 2')
+
+    def test_local_training_titles_accept_number_changes_and_reject_similar_names(self):
+        db = self.root / 'attempts.sqlite'
+        end = time.time()
+        names = ['4_train/2_schedule_model.py', r'4_train\17_schedule_model.py', 'schedule_model.py',
+                 '.7_schedule_model.py', '7_schedule_model_extra.py']
+        _create_database(db, [(str(i), name, '', end - 1, 'complete', 'script', None, end - 1, end, 0, None, None)
+                              for i, name in enumerate(names)])
+        log = self.root / 'attempt.md'
+        log.write_text('Model Name : example_model\nResuming : False\n')
+        with sqlite3.connect(db) as connection:
+            connection.executemany('INSERT INTO task_exit_files(task_id, file_path) VALUES (?, ?)',
+                                   [(str(i), str(log)) for i in range(len(names))])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        query = dict(view='combined', computer='local', script='example_model')
+        page = self.get_json('/api/finished', query=query)
+        self.assertEqual({row['task_id']: row['display_name'] for row in page['tasks']},
+                         {str(i): 'example_model' for i in range(3)})
 
     def test_category_counts_and_pagination_cover_all_filtered_tasks(self):
         end = time.time()

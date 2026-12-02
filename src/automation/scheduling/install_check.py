@@ -48,7 +48,7 @@ def permission():
 def privileged_command(argv):
     request = {'argv': argv}
     if argv[:2] == ['sudo', 'install']:
-        request['content'] = Path(argv[-2]).read_text()
+        request['content'] = Path(argv[-2]).read_bytes().decode('utf-8')
     helper = permission_directory() / 'helper.py'
     result = subprocess.run(['sudo', '-n', '/usr/bin/python3', '-I', str(helper)],
                             input=json.dumps(request), text=True, capture_output=True, timeout=130)

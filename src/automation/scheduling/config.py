@@ -5,6 +5,7 @@ __all__ = [
     'ENTRYPOINTS',
     'EntrypointError',
     'entrypoint_pattern',
+    'entrypoint_filename_pattern',
     'resolve_entrypoint',
     'DAYS',
     'calendar_line',
@@ -60,12 +61,18 @@ class EntrypointError(ValueError):
     """A registered scheduling script could not be uniquely located."""
 
 
+def entrypoint_filename_pattern(entrypoint: str) -> str:
+    """Filename expression shared by script discovery and historical task records."""
+    _, name = _entrypoint_location(entrypoint)
+    hidden = r'\.?' if name in _ALLOW_HIDDEN else ''
+    return rf'{hidden}(?:[0-9]+_)?{re.escape(name)}\.py'
+
+
 def entrypoint_pattern(entrypoint: str, root: Path = Path()) -> re.Pattern[str]:
     """Also recognizes old numeric prefixes in the argv of live processes."""
-    folder, name = _entrypoint_location(entrypoint)
-    hidden = r'\.?' if name in _ALLOW_HIDDEN else ''
+    folder, _ = _entrypoint_location(entrypoint)
     directory = re.escape((root / folder).as_posix())
-    return re.compile(rf'{directory}/{hidden}(?:[0-9]+_)?{re.escape(name)}\.py')
+    return re.compile(rf'{directory}/{entrypoint_filename_pattern(entrypoint)}')
 
 
 def resolve_entrypoint(entrypoint: str, root: Path = ROOT) -> Path:

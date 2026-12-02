@@ -73,7 +73,7 @@ def differences(plan, directory, manifest, *, retired_units=()):
     units = plan['units']
     for name in sorted(set(units) | set(manifest.get('units', {})) | set(retired_units)):
         path = installer.UNIT_DIR / name
-        compare(name, path.read_text() if path.exists() else None, units.get(name), 'install')
+        compare(name, path.read_bytes().decode('utf-8') if path.exists() else None, units.get(name), 'install')
         if path.exists() and name in units and name.endswith('.timer'):
             compare(name + ' state', installer.timer_state(name),
                     plan.get('timer_states', {}).get(name) or {'ActiveState': 'active', 'UnitFileState': 'enabled'}, 'install')

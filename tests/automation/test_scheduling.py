@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -483,6 +484,49 @@ class InstallerTransactionTest(unittest.TestCase):
                 apply_plan(repair, self.state)
         apply_plan(repair, self.state)
         self.assertEqual(unit.read_text(), expected)
+
+    def test_failed_deferred_install_restores_live_units_and_prior_manifest(self):
+        from src.automation.scheduling import install_flow, install_privileged, installer
+
+        apply_plan(self.plan(), self.state)
+        manifest = json.loads((self.state / 'manifest.json').read_text())
+        service_name = 'learndl-watchdog.service'
+        service_file = self.units / service_name
+        live = '# locally tuned\r\n' + service_file.read_text()
+        service_file.write_bytes(live.encode())
+        missing_timer = self.units / 'learndl-deferred.timer'
+        missing_timer.unlink()
+        self.config['watchdog']['tick_seconds'] = 1800
+        plan = self.plan()
+        desired = plan['units'][service_name]
+        self.assertEqual(len({manifest['units'][service_name], live, desired}), 3)
+        approval = {'id': 'regression', 'expires_at': time.time() + 600,
+                    'allowed_units': {service_name: [live, desired]}}
+        installs = []
+
+        def command(argv, **kwargs):
+            if argv[:2] == ['sudo', 'install'] and argv[-1] == str(service_file):
+                content = Path(argv[-2]).read_bytes().decode()
+                install_privileged.execute({'argv': argv, 'content': content}, approval)
+                installs.append(content)
+            elif argv[:3] == ['sudo', 'systemctl', 'daemon-reload'] and installs == [desired]:
+                raise RuntimeError('simulated activation failure')
+            else:
+                return self.execute(argv, **kwargs)
+
+        with (patch.object(install_flow, 'runtime_dir', return_value=self.state),
+              patch.object(install_privileged, 'UNITS', self.units),
+              patch.object(installer, 'command', side_effect=command),
+              self.assertRaisesRegex(RuntimeError, '^simulated activation failure$')):
+            install_flow.transact({'plan': plan})
+        self.assertEqual(installs, [desired, live])
+        self.assertEqual(service_file.read_bytes(), live.encode())
+        self.assertFalse(missing_timer.exists())
+        self.assertEqual(json.loads((self.state / 'manifest.json').read_text()), manifest)
+        self.assertEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'complete')
+        backup = json.loads((self.state / 'rollback.json').read_text())
+        del backup['unit_files']
+        self.assertEqual(install_flow.rollback_plan(backup)['units'], manifest['units'])
 
     def test_cli_rollback_releases_repair_only_after_restore_and_ignores_legacy_cron(self):
         from src.automation.scheduling import installer, install_request

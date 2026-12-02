@@ -12,12 +12,14 @@ import sqlite3
 from pathlib import Path
 import psutil
 
+from src.automation.scheduling.config import entrypoint_filename_pattern
+
 PHASES = {'queued':'starting', 'starting':'starting', 'running':'running',
           'terminating':'running', 'finalizing':'running', 'complete':'complete',
           'success':'complete', 'error':'error', 'failed':'error', 'timed_out':'error',
           'unknown':'error', 'killed':'killed', 'cancelled':'killed', 'skipped':'skipped', 'paused':'paused'}
 SCHEDULE_LOG_PREFIX_BYTES = 8192
-_SCHEDULE_SCRIPT = re.compile(r'4_train/(?:[0-9]+_)?schedule_model\.py@[0-9]+')
+_SCHEDULE_SCRIPT = re.compile(rf'4_train/{entrypoint_filename_pattern("schedule_model")}@[0-9]+')
 _SCHEDULE_CAPTURE = re.compile(
     rb'CrashProtectorCatcher (?:>>|&gt;&gt;) task_id="(' + _SCHEDULE_SCRIPT.pattern.encode('ascii') + rb')", Capturing Start'
 )

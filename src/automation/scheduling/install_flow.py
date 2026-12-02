@@ -47,7 +47,7 @@ from src.automation.console import logger
 def broker_command(argv: list[str]) -> str:
     request: dict = {'argv': argv}
     if argv[:2] == ['sudo', 'install']:
-        request['content'] = Path(argv[-2]).read_text()
+        request['content'] = Path(argv[-2]).read_bytes().decode('utf-8')
     with socket.socket(socket.AF_UNIX) as client:
         client.connect(os.environ['LEARNDL_INSTALL_BROKER'])
         client.settimeout(130)
@@ -156,7 +156,7 @@ def admission(request_id: str | None = None, plan: dict | None = None, directory
 
 
 def rollback_plan(backup: dict) -> dict:
-    plan = {'config': backup['config'], 'units': backup['manifest']['units'],
+    plan = {'config': backup['config'], 'units': backup.get('unit_files', backup['manifest']['units']),
             'conflicts': {}, 'global_conflicts': [], 'report': {},
             'rollback_manifest': {k: v for k, v in backup['manifest'].items() if k != 'cron'},
             'desktop_autostart': backup.get('desktop_autostart'),

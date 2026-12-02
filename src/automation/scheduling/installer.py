@@ -381,6 +381,9 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         raise ValueError('\n'.join(plan['global_conflicts']))
     manifest_path = directory / 'manifest.json'
     previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'units': {}}
+    prior_manifest = {k: v for k, v in previous.items() if k != 'cron'}
+    # Adoption and interrupted installs augment the working unit set only.
+    previous = dict(previous, units=dict(previous['units']))
     transaction_path = directory / 'transaction.json'
     transaction = json.loads(transaction_path.read_text()) if transaction_path.exists() else {}
     recovering = transaction.get('phase') not in {None, 'complete'}
@@ -452,12 +455,11 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     from src.shared.file_ops import atomic_bytes
 
     targets = control_targets(plan, directory)
-    snapshot = {'manifest': {k: v for k, v in previous.items() if k != 'cron'}, 'config': old_config,
+    snapshot = {'manifest': prior_manifest, 'config': old_config,
                 'desktop_autostart': actual_desktop, 'copies': {
                     path.name: path.read_bytes().hex() if path.is_file() and not path.is_symlink() else None
                     for path in (state_dir() / name for name in
                                  ('worker_bootstrap.py', 'worker-settings.json', 'policy.py'))}}
-    snapshot['timer_states'] = {name: timer_state(name) for name in previous['units'] if name.endswith('.timer')}
     from src.automation.version_patch import activation, initialize as initialize_versions
     verify_ledgers(old_config, directory)
     pending = differences(plan, directory, previous)
@@ -483,6 +485,10 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         if plan['units']:
             command(['systemd-analyze', 'verify', *[str(stage / name) for name in plan['units']]])
         if not recovering and 'rollback_manifest' not in plan:
+            live_units = {name: path.read_bytes().decode('utf-8') for name in sorted(names)
+                          if (path := UNIT_DIR / name).exists()}
+            snapshot['unit_files'] = live_units
+            snapshot['timer_states'] = {name: timer_state(name) for name in live_units if name.endswith('.timer')}
             atomic_json(directory / 'rollback.json', snapshot)
         import time
         paused_at = time.time()
@@ -514,7 +520,8 @@ def _apply_plan(plan: dict, directory: Path) -> None:
             else:
                 atomic_bytes(path, bytes.fromhex(target))
         changed = {name for name in names if previous['units'].get(name) != plan['units'].get(name)}
-        changed.update(name for name, contents in plan['units'].items() if not (UNIT_DIR / name).exists() or (UNIT_DIR / name).read_text() != contents)
+        changed.update(name for name, contents in plan['units'].items()
+                       if not (UNIT_DIR / name).exists() or (UNIT_DIR / name).read_bytes() != contents.encode('utf-8'))
         for name in sorted(changed):
             if name.endswith('.timer') and (UNIT_DIR / name).exists():
                 command(['sudo', 'systemctl', 'disable', '--now', name])

@@ -13,6 +13,7 @@ import psutil
 
 from src.proj import PATH
 from src.api.task_monitor.output import parse_live_output
+from src.api.task_monitor.training_titles import is_schedule_script
 from src.api.util.backend.task import TaskDatabase
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
@@ -283,15 +284,15 @@ class TaskMonitorRepository:
                        (json.dumps(sorted(scripts)),)) if scripts else ()
         return (task_ids & managed_ids) | {task_id for (task_id,) in matches}
 
-    def scheduled_attempts(self, script_name):
+    def scheduled_attempts(self):
         """Fetch candidate training attempts across the local history."""
         if not self.db_path.is_file():
             return ()
         try:
             with self._connect() as connection:
+                connection.create_function('is_schedule_script', 1, is_schedule_script, deterministic=True)
                 records = connection.execute(
-                    f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_script_name(script) = ?',
-                    (script_name,),
+                    f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE is_schedule_script(script)',
                 ).fetchall()
         except sqlite3.Error:
             return ()

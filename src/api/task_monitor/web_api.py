@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 from dataclasses import asdict, replace
+from functools import cached_property
 
 from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning
@@ -108,12 +109,15 @@ class TaskCenter:
         self.local_host = local_host
         self.remote_cache = RemoteCache()
         self.remote_lock = threading.Lock()
-        self.training = None
         self.training_lock = threading.Lock()
         self.resource_lock = threading.Lock()
         self.resources = None
         self.confirmations = {}
         self.confirmation_lock = threading.Lock()
+
+    @cached_property
+    def training(self) -> training_titles.TrainingTitles:
+        return training_titles.TrainingTitles(self.repository.runtime_dir / 'task-training-titles.json')
 
     def health(self):
         jobs = {'task_lifecycle': 180, 'task_monitor_cache': 1800, 'task_timeouts': 180}
@@ -172,14 +176,11 @@ class TaskCenter:
             end_from = cutoff if end_from is None else max(cutoff, end_from)
         filters = TaskFilters(params.get('script', '').strip(), start, (end_from, end_before))
         keywords, category = category_request(params)
-        categorized = keywords is not None
-        if categorized:
+        if keywords is not None:
             filters = replace(filters, keywords=keywords)
 
         with self.training_lock:
-            if self.training is None:
-                self.training = training_titles.TrainingTitles(self.repository.runtime_dir / 'task-training-titles.json')
-            local_attempts = self.repository.scheduled_attempts(training_titles.SCRIPT)
+            local_attempts = self.repository.scheduled_attempts()
             hosts = self.remote_list(index_training=True, local_attempt_ids={task.task_id for task in local_attempts})
             local_host = self.local_host or socket.gethostname()
             local_id = task_key(local_host)
@@ -198,8 +199,8 @@ class TaskCenter:
         local_filters = replace(filters, display_names=local_names)
         local_statuses = statuses if finished else {'running'}
         counts = dict.fromkeys(sorted(TERMINAL), 0)
-        category_counts = [0] * (len(keywords) + 1) if categorized else None
-        if categorized and include_local:
+        category_counts = [0] * (len(keywords) + 1) if keywords is not None else None
+        if category_counts is not None and include_local:
             category_counts = self.repository.category_counts(local_statuses, local_filters, grouped=grouped)
 
         def order(row):
@@ -235,15 +236,15 @@ class TaskCenter:
                 if finished:
                     counts[logical] += 1
                 summary = dict(row, computer=host['name'], host_id=host['id'], display_name=names.get(task_id))
-                if categorized:
+                if category_counts is not None:
                     index = host_filters.category_of(task_id, row['script'], parts)
                     category_counts[index] += 1
                     summary['category'] = index
                 remote_rows.append(summary)
 
-        if categorized and category is None:
+        if category_counts is not None and category is None:
             category = next((index for index, count in enumerate(category_counts) if count), -1)
-        rows = [row for row in remote_rows if (not categorized or row['category'] == category)
+        rows = [row for row in remote_rows if (category_counts is None or row['category'] == category)
                 and (cursor is None or order(row) < cursor)]
         more_local = False
         local_total = 0
@@ -274,10 +275,10 @@ class TaskCenter:
             if len(rows) > PAGE_SIZE or more_local:
                 next_cursor = order(rows[min(len(rows), PAGE_SIZE) - 1])
             rows = rows[:PAGE_SIZE]
-        total = sum(category_counts) if categorized else local_total + len(remote_rows)
+        total = sum(category_counts) if category_counts is not None else local_total + len(remote_rows)
         result = dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
                       servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
-        if categorized:
+        if category_counts is not None:
             result.update(categories=category_counts, active_category=category)
         return result
 
@@ -386,10 +387,12 @@ class TaskCenter:
                         hidden.update(part['task_id'] for part in parts)
                         parents.update((part['task_id'], parent['task_id']) for part in parts)
                 if index_training:
-                    owned = identity == task_key(self.local_host) or packet['host'] == self.local_host
+                    owned = self.local_host is not None and (
+                        identity == task_key(self.local_host) or packet['host'] == self.local_host
+                    )
                     for task in tasks:
                         task_id = task['task_id']
-                        if task['script'].replace('\\', '/').rsplit('/', 1)[-1] != training_titles.SCRIPT:
+                        if not training_titles.is_schedule_script(task['script']):
                             continue
                         if owned and task_id in local_attempt_ids:
                             continue

@@ -867,7 +867,7 @@ class ExchangeTest(unittest.TestCase):
                     capture_open[0] = False
                 owner = SimpleNamespace(_artifact_results=[], _artifacts=[ArtifactSpec(self.source)],
                     task_name='order-test', init_time=datetime.now(), execution_status='Success',
-                    should_forfeit=False, func_return=None, error_messages=[], execution_success=True,
+                    should_forfeit=False, func_return=None, result=None, error_messages=[], execution_success=True,
                     source='test', task_recorder=Mock(), status='Success',
                     catchers=SimpleNamespace(exit=close),
                     logger=SimpleNamespace(note=log, warning=log, error=log,

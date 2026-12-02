@@ -3,20 +3,27 @@ from __future__ import annotations
 
 import html
 import json
-import logging
 import re
 import time
 from collections import defaultdict
 
+from src.automation.scheduling.config import entrypoint_filename_pattern
 from src.shared.file_ops import atomic_json
 
-SCRIPT = '2_schedule_model.py'
+__all__ = ['is_schedule_script', 'HEAD_BYTES', 'TAIL_BYTES', 'read_local_evidence', 'TrainingTitles']
+
+_SCRIPT = re.compile(entrypoint_filename_pattern('schedule_model'))
 HEAD_BYTES = 32 * 1024
 TAIL_BYTES = 16 * 1024
 _PAUSED = re.compile(r'Paused after [^\r\n]+?\. Resume ID: ([0-9a-f]{32})\b', re.I)
 _MODEL = re.compile(r'\bModel Name\s*:\s*([\w.-]+)(?=\s|$)')
 _SCHEDULE = re.compile(r'Using schedule name ["\']([^"\'\r\n]+)["\'] to load config')
 _RESUMING = re.compile(r'\bResuming\s*:\s*(True|False)\b')
+
+
+def is_schedule_script(script: str | None) -> bool:
+    filename = (script or '').replace('\\', '/').rsplit('/', 1)[-1]
+    return _SCRIPT.fullmatch(filename) is not None
 
 
 def _plain(text):
@@ -102,8 +109,9 @@ class TrainingTitles:
         if self.dirty:
             try:
                 atomic_json(self.path, {'version': 1, 'hosts': self.attempts})
-            except OSError:
-                logging.getLogger(__name__).warning('Could not persist training titles at %s', self.path)
+            except OSError as exc:
+                from src.proj.log import Logger
+                Logger.warning(f'Could not persist training titles at {self.path}: {exc}')
             else:
                 self.dirty = False
         now = time.monotonic()
