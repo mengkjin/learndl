@@ -108,6 +108,7 @@ def _tables(job, revision, start, end):
 def _factor_values(job, stage, label, factors, start, end):
     from src.data import DATAVENDOR
     from src.res.factor.defs.stock.level0.highfreq.hf_correlation import shared_correlation_window
+    from src.res.factor.defs.stock.level1.behavior._umr_inputs import shared_umr_inputs
 
     by_date = defaultdict(list)
     for factor in factors:
@@ -137,6 +138,8 @@ def _factor_values(job, stage, label, factors, start, end):
                     window = nullcontext()
                     if label == 'minute correlations':
                         window = shared_correlation_window(summaries, day, pending, job.guard)
+                    elif label == 'UMR factors':
+                        window = shared_umr_inputs(day, (factor.factor_name for factor in pending))
                     with window:
                         for factor in pending:
                             job.guard()

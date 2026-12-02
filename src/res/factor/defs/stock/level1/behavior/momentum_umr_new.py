@@ -3,77 +3,45 @@ Momentum UMR new factors for stock level1
 """
 from __future__ import annotations
 import pandas as pd
-import numpy as np
-
-from threading import Lock
-from src.proj import CALENDAR , DB , Const
-from src.data import DATAVENDOR
 from src.res.factor.calculator import MomentumFactor
 
-from src.shared.numeric.transform import time_weight , lm_resid
+from src.shared.numeric.transform import lm_resid
 from src.shared.numeric.linalg import symmetric_orth_np
+
+from ._umr_inputs import RISK_FIELDS, rolling_risk, umr_inputs
 
 __all__ = ['umr_new_1m' , 'umr_new_3m' , 'umr_new_6m' , 'umr_new_12m']
 
 
-_cached_data = {}
-_cached_lock = Lock()
+def calc_umr_new(date: int, n_months: int, risk_window: int = 10):
+    inputs = umr_inputs(date, n_months, risk_window, adjust_events=True)
+    exc_rets, wgt = inputs.returns(n_months)
+    n_days = len(exc_rets)
+    p_neg_rets = ((exc_rets < 0).sum(axis=0) / n_days).rename('p_neg_rets')
+    common_x = inputs.risk_exposures.reindex(exc_rets.columns).join(p_neg_rets)
 
-def get_market_event_dates(events = ['high_level_switch' , 'platform_breakout' , 'selloff_rebound']):
-    if 'market_event_dates' in _cached_data:
-        return _cached_data['market_event_dates']
-    with _cached_lock:
-        if 'market_event_dates' not in _cached_data:
-            market_events = [DB.load('market_factor' , event).query(f'{event} == 1')['date'].to_numpy() for event in events]
-            market_event_dates = np.unique(np.concatenate(market_events)) if market_events else np.array([] , dtype = int)
-            _cached_data['market_event_dates'] = market_event_dates
-    return _cached_data['market_event_dates']  
+    risk_start = inputs.risk_start(n_months, risk_window, True)
+    disclosure = inputs.disclosure_dates
+    special_dates = (disclosure.loc[disclosure['date'].gt(risk_start) & disclosure['date'].le(inputs.end)]
+                     .assign(value=1).pivot_table('value', 'date', 'secid'))
+    market_events = inputs.market_event_dates
 
-def calc_umr_new(date , n_months : int , risk_window : int = 10):
-    risk_type_list = ['true_range' , 'turnover' , 'large_buy_pdev' , 'small_buy_pct' ,
-        'sqrt_avg_size' , 'open_close_pct' , 'ret_volatility' , 'ret_skewness']
-    start , end = DATAVENDOR.CALENDAR.td_start_end(date , n_months , 'm')
+    umrs: dict[str, pd.Series] = {}
+    for risk_type in RISK_FIELDS:
+        risks = inputs.risks(risk_type, risk_start)
+        event_mask = special_dates.reindex_like(risks).notna()
+        event_mask.loc[event_mask.index.isin(market_events)] = True
+        risks = risks.mask(event_mask, rolling_risk(risks, risk_window, minimum=True))
 
-    rets = DATAVENDOR.TRADE.get_returns(start , end , mask = True)
-    mkt_ret = DATAVENDOR.TRADE.get_market_return(start , end)
-    exc_rets = rets - mkt_ret.values
-
-    n_days = exc_rets.shape[0]
-    p_neg_rets = ((exc_rets < 0).sum(axis = 0) / n_days).rename('p_neg_rets')
-
-    wgt = time_weight(n_days , int(n_days / 2)).reshape(-1,1)
-
-    trailing_qe = CALENDAR.qe_trailing(date , 5)
-    disclosure_dates = DATAVENDOR.FINA.gets(trailing_qe , 'disclosure').reset_index(drop = True).\
-        filter(items = ['secid' , 'actual_date']).sort_values(['secid' , 'actual_date']).\
-            reset_index(drop = True).rename(columns = {'actual_date' : 'date'}).dropna()
-    disclosure_dates['date'] = disclosure_dates['date'].astype(int)
-
-    market_event_dates = get_market_event_dates()
-
-    mv_indus = DATAVENDOR.RISK.get_exp(date , ['secid' , 'size'] + Const.Factor.RISK.indus).\
-        reset_index(drop = True).set_index('secid').reindex(rets.columns)
-    commom_x = mv_indus.join(p_neg_rets)
-
-    risk_start_date = max(DATAVENDOR.CALENDAR.td(start , -2 * risk_window + 1) , DB.min_date('exposure' , 'daily_risk'))
-    umrs : dict[str , pd.Series] = {}
-    for risk_type in risk_type_list:
-        risks = DATAVENDOR.EXPO.get_risks(risk_start_date , end , field = risk_type , pivot = True)
-        special_dates = disclosure_dates.query('date > @risk_start_date & date <= @end').\
-            assign(value = 1).pivot_table('value' , 'date' , 'secid').reindex_like(risks)
-        special_dates.loc[special_dates.index.isin(market_event_dates)] = 1.
-
-        _min_risk = risks.rolling(risk_window).min()
-        risks = risks.where(special_dates.isna() , _min_risk)
-
+        # Keep the pandas mean for the strict < 0 test used by the regression.
         _avg_risk = risks.rolling(risk_window).mean().tail(n_days)
         exc_risk = _avg_risk - risks.tail(n_days)
         exc_risk = exc_risk.dropna(how = 'all')
 
         p_neg_risk = ((exc_risk < 0).sum(axis = 0) / n_days).rename('p_neg_risk')
-        x = commom_x.join(p_neg_risk)
+        x = common_x.join(p_neg_risk)
 
-        umr = (exc_rets.tail(exc_risk.shape[0]) * wgt[-exc_risk.shape[0]:] * exc_risk).sum(axis = 0).reindex(rets.columns)
+        umr = (exc_rets.tail(exc_risk.shape[0]) * wgt[-exc_risk.shape[0]:] * exc_risk).sum(axis = 0).reindex(exc_rets.columns)
 
         umr_resid = lm_resid(umr , x , normalize = True)
         umrs[risk_type] = umr_resid

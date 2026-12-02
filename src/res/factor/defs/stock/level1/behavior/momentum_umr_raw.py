@@ -3,34 +3,26 @@ Momentum UMR raw factors for stock level1
 """
 from __future__ import annotations
 import pandas as pd
-from src.proj import DB
-from src.data import DATAVENDOR
 from src.res.factor.calculator import MomentumFactor
 
-from src.shared.numeric.transform import time_weight , lm_resid
+from src.shared.numeric.transform import lm_resid
+
+from ._umr_inputs import RISK_FIELDS, rolling_risk, umr_inputs
 
 __all__ = ['umr_raw_1m' , 'umr_raw_3m' , 'umr_raw_6m' , 'umr_raw_12m']
 
-def calc_umr_raw(date , n_months : int , risk_window : int = 10):
-    risk_type_list = ['true_range' , 'turnover' , 'large_buy_pdev' , 'small_buy_pct' ,
-        'sqrt_avg_size' , 'open_close_pct' , 'ret_volatility' , 'ret_skewness']
-    start , end = DATAVENDOR.CALENDAR.td_start_end(date , n_months , 'm')
-
-    rets = DATAVENDOR.TRADE.get_returns(start , end , mask = True)
-    mkt_ret = DATAVENDOR.TRADE.get_market_return(start , end)
-    exc_rets = rets - mkt_ret.values
-
-    n_days = exc_rets.shape[0]
-    wgt = time_weight(n_days , int(n_days / 2)).reshape(-1,1)
-
-    risk_start_date = max(DATAVENDOR.CALENDAR.td(start , -risk_window + 1) , DB.min_date('exposure' , 'daily_risk'))
-    umrs : dict[str , pd.Series] = {}
-    for risk_type in risk_type_list:
-        risks = DATAVENDOR.EXPO.get_risks(risk_start_date , end , field = risk_type , pivot = True)
-        avg_risk = risks.rolling(risk_window).mean().tail(n_days)
+def calc_umr_raw(date: int, n_months: int, risk_window: int = 10):
+    inputs = umr_inputs(date, n_months, risk_window, adjust_events=False)
+    exc_rets, wgt = inputs.returns(n_months)
+    n_days = len(exc_rets)
+    risk_start = inputs.risk_start(n_months, risk_window, False)
+    umrs: dict[str, pd.Series] = {}
+    for risk_type in RISK_FIELDS:
+        risks = inputs.risks(risk_type, risk_start)
+        avg_risk = rolling_risk(risks, risk_window).tail(n_days)
         exc_risk = avg_risk - risks.tail(n_days)
         exc_risk = exc_risk.dropna(how = 'all')
-        umr = (exc_rets.tail(exc_risk.shape[0]) * wgt[-exc_risk.shape[0]:] * exc_risk).sum(axis = 0).reindex(rets.columns)
+        umr = (exc_rets.tail(exc_risk.shape[0]) * wgt[-exc_risk.shape[0]:] * exc_risk).sum(axis = 0).reindex(exc_rets.columns)
         
         umr_resid = lm_resid(umr , None , normalize = True)
         umrs[risk_type] = umr_resid

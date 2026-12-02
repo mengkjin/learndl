@@ -7,6 +7,9 @@ import polars as pl
 
 from abc import ABC , abstractmethod
 from datetime import datetime
+from functools import partial
+from itertools import groupby
+from time import monotonic
 from typing import Any  , TypedDict
 from collections.abc import Generator
 
@@ -294,7 +297,7 @@ class BaseUpdateJobList(Base.BoundLogger):
             self.regenerate_jobs()
         self.sort_jobs()
         start_time = datetime.now()
-        parallel(self.jobs_dict(failed_only=False) , method=multithreading , timeout=timeout , indent=self.indent + 1)
+        self._run_jobs(self.jobs_dict(failed_only=False), multithreading, timeout)
         remaining_timeout = (timeout - (datetime.now() - start_time).total_seconds() / 3600) if timeout > 0 else 0
         report = self.build_report()
         self.logger.success(f'Stock Factor Update of {self.name} : {report["ok"]} / {report["total"]}')
@@ -302,13 +305,52 @@ class BaseUpdateJobList(Base.BoundLogger):
         if failed_jobs and timeout > 0 and remaining_timeout > 0:
             self.logger.alert1(f'Failed Stock Factors: {list(failed_jobs.keys())}')
             self.logger.stdout('Auto Retry Failed Stock Factors...')
-            parallel(failed_jobs , method=multithreading , timeout=remaining_timeout , indent=self.indent + 1)
+            self._run_jobs(failed_jobs, multithreading, remaining_timeout)
             report = self.build_report()
             if [job for job in failed_jobs.values() if not job.done]:
                 self.logger.alert1(f'Failed Stock Factors Again: {list(failed_jobs.keys())}')
             else:
                 self.logger.success(f'All {len(failed_jobs)} Failed Stock Factors are Processed Successfully!')
         return report
+
+    def _run_jobs(self, jobs: dict[BaseUpdateJob, BaseUpdateJob], multithreading: bool, timeout: float) -> None:
+        from src.res.factor.defs.stock.level1.behavior._umr_inputs import UMR_FACTORS, shared_umr_inputs
+
+        def is_umr(job: BaseUpdateJob) -> bool:
+            return isinstance(job, UpdateJobDate) and job.factor_name in UMR_FACTORS
+
+        indent = self.indent + 1
+        if not any(map(is_umr, jobs)):
+            parallel(jobs, method=multithreading, timeout=timeout, indent=indent)
+            return
+
+        deadline = monotonic() + timeout * 3600 if timeout > 0 else None
+
+        def time_left() -> float:
+            return (deadline - monotonic()) / 3600 if deadline is not None else timeout
+
+        def run_day(date: int, day_jobs: list[BaseUpdateJob]) -> None:
+            remaining = time_left()
+            if deadline is not None and remaining <= 0:
+                return
+            with shared_umr_inputs(date, (job.factor_name for job in day_jobs if is_umr(job))):
+                parallel(day_jobs, method=False, timeout=remaining, indent=indent)
+
+        for date, batch in groupby(jobs, key=lambda job: job.date if isinstance(job, UpdateJobDate) else None):
+            remaining = time_left()
+            if deadline is not None and remaining <= 0:
+                break
+            day_jobs = list(batch)
+            if date is None:
+                parallel(day_jobs, method=multithreading, timeout=remaining, indent=indent)
+            elif multithreading:
+                umr_jobs = [job for job in day_jobs if is_umr(job)]
+                calls = [job for job in day_jobs if not is_umr(job)]
+                # Bind the context inside the thread that runs all UMRs for this date.
+                parallel([*calls, partial(run_day, date, umr_jobs)] if umr_jobs else calls,
+                         method=True, timeout=remaining, indent=indent)
+            else:
+                run_day(date, day_jobs)
 
     @classmethod
     def merge_jobs(cls , job_lists : list[BaseUpdateJobList] , name : str = 'merged_jobs' , **kwargs) -> BaseUpdateJobList:
