@@ -23,7 +23,9 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         from src.api.pkgs.data import DataAPI
         from src.proj import MACHINE
 
-        script = PATH.scpt / '1_autorun' / '6_production_model_update.py'
+        from src.automation.scheduling.config import resolve_entrypoint
+
+        script = resolve_entrypoint('production_model_update')
         main = runpy.run_path(str(script))['main'].__wrapped__
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(MACHINE, 'updatable', True),
               patch.object(DataAPI, 'is_updated', return_value=False),

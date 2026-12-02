@@ -66,14 +66,15 @@ def execute(request, store):
     from src.proj.util.script import FitLock
     from src.proj.util.cli.script_session import as_script_main
     from src.shared.dynamic_import import dynamic_modules
+    from .config import resolve_entrypoint
     from .recovery import record
     if FitLock.is_held():
         return 75
     # Keep the shared slot occupied across all validation subprocesses. Each trainer
     # owns its normal exclusive NN lock; holding that lock here would deadlock it.
+    script = resolve_entrypoint('factor_sequence_verify')
     guard = FitLock.guard()
     guard.__enter__()
-    script = PATH.scpt / '4_train' / '.6_factor_sequence_verify.py'
     previous = sys.argv
     try:
         sys.argv = [str(script)]

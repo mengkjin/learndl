@@ -2,18 +2,26 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
-from src.proj import MACHINE, PATH, Logger
+from pathlib import Path
+from src.automation.scheduling.config import resolve_entrypoint
+from src.proj import MACHINE, Logger
 from src.proj.util.cli.script_session import as_script_main
 from .worklists import load as load_worklists, reference_for
 
 __all__ = ['ScheduleWorklist']
+
+class _ScheduleScript:
+    """Resolve the entrypoint on access, including from a long-running CLI."""
+    def __get__(self, instance, owner) -> Path:
+        return resolve_entrypoint('schedule_model')
+
 
 class ScheduleWorklist:
     """Carry out training of a predefined schedule model list."""
     def __init__(self, **kwargs):
         self.kwargs = kwargs
     max_test_schedules = 3
-    SCHEDULE_SCRIPT = PATH.scpt.joinpath('4_train' , '2_schedule_model.py')
+    SCHEDULE_SCRIPT = _ScheduleScript()
     @classmethod
     def get_schedules(cls) -> list[str]:
         from src.res.model.workflow.worklist_state import WorklistState
@@ -51,11 +59,12 @@ class ScheduleWorklist:
     def get_description(cls , **kwargs) -> str:
         return 'Carry out training of the configured schedule work list and requested schedules.'
     @classmethod
-    def _load_schedule_main(cls) -> Callable[..., Any]:
+    def _load_schedule_main(cls, script: Path | None = None) -> Callable[..., Any]:
         from src.shared.dynamic_import import dynamic_modules
-        for module in dynamic_modules(cls.SCHEDULE_SCRIPT):
+        script = script or cls.SCHEDULE_SCRIPT
+        for module in dynamic_modules(script):
             return module.main
-        raise FileNotFoundError(f'Schedule model script not found: {cls.SCHEDULE_SCRIPT}')
+        raise FileNotFoundError(f'Schedule model script not found: {script}')
     @classmethod
     def _release_gpu_memory(cls , task: Any | None = None) -> None:
         """Drop retained training refs and return unused CUDA memory to the driver.
@@ -144,8 +153,9 @@ class ScheduleWorklist:
             schedules = schedules[:self.max_test_schedules]
         Logger.critical(f'Training schedule model list {", ".join(schedules)} started')
         failed = []
-        with as_script_main(self.SCHEDULE_SCRIPT):
-            main = self._load_schedule_main()
+        script = self.SCHEDULE_SCRIPT
+        with as_script_main(script):
+            main = self._load_schedule_main(script)
             for index, schedule_name in enumerate(schedules):
                 entry = WorklistState.options(worklist, schedule_name)
                 resume, force = entry['resume'], entry['force']

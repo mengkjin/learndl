@@ -255,7 +255,8 @@ class RecoveryTests(unittest.TestCase):
             report = {
                 "dataset": str(root / "data"),
                 "data_version": "v",
-                "code": {"model.py": file_digest(root / "model.py")},
+                "code": {"model.py": file_digest(root / "model.py"),
+                         "scripts/4_train/.123_factor_sequence_verify.py": "old-wrapper"},
             }
             write_json(source / "suite.json", report)
             write_json(source / "walk_forward.json", {"folds": [{"test": [1]}]})

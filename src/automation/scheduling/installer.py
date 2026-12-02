@@ -154,6 +154,15 @@ def build_plan(config: dict, root: Path, python: Path) -> dict:
     config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True)
     for name in {task['entrypoint'] for task in config['tasks'].values() if task['enabled']}:
         resolve_entrypoint(name, root)
+    # Maintenance continuations may resume either standard training entrypoint.
+    research_entries = ['train_model', 'schedule_model']
+    jobs = config['watchdog']['jobs']
+    if jobs.get('idle_worklist', {}).get('enabled'):
+        research_entries.append('factor_sequence_verify')
+    if jobs.get('rl_experiment', {}).get('enabled'):
+        research_entries.extend(('train_rl_experiment', 'resume_rl_experiment'))
+    for name in research_entries:
+        resolve_entrypoint(name, root)
     desired: dict[str, set] = {key: set() for key in config['tasks']}
     for schedule in config['schedules'].values():
         desired[schedule['task']].update(schedule_slots(schedule))

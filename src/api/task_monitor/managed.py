@@ -17,9 +17,9 @@ PHASES = {'queued':'starting', 'starting':'starting', 'running':'running',
           'success':'complete', 'error':'error', 'failed':'error', 'timed_out':'error',
           'unknown':'error', 'killed':'killed', 'cancelled':'killed', 'skipped':'skipped', 'paused':'paused'}
 SCHEDULE_LOG_PREFIX_BYTES = 8192
-_SCHEDULE_SCRIPT = re.compile(r'4_train/2_schedule_model\.py@\d+')
+_SCHEDULE_SCRIPT = re.compile(r'4_train/(?:[0-9]+_)?schedule_model\.py@[0-9]+')
 _SCHEDULE_CAPTURE = re.compile(
-    rb'CrashProtectorCatcher (?:>>|&gt;&gt;) task_id="(4_train/2_schedule_model\.py@\d+)", Capturing Start'
+    rb'CrashProtectorCatcher (?:>>|&gt;&gt;) task_id="(' + _SCHEDULE_SCRIPT.pattern.encode('ascii') + rb')", Capturing Start'
 )
 
 

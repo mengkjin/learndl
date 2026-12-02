@@ -13,7 +13,7 @@ import time
 import uuid
 
 from src.shared.file_ops import atomic_json
-from .config import installed_config, runtime_dir
+from .config import installed_config, resolve_entrypoint, runtime_dir
 
 __all__ = [
     'TASK', 'ENTRIES', 'TrainingPaused', 'available', 'publish_request', 'maintenance_request',
@@ -23,7 +23,7 @@ __all__ = [
 ]
 
 TASK = 'maintenance_resume'
-ENTRIES = {'model': '1_train_model.py', 'schedule': '2_schedule_model.py'}
+ENTRIES = {'model': 'train_model', 'schedule': 'schedule_model'}
 _entry: ContextVar[str | None] = ContextVar('maintenance_training_entry', default=None)
 _worklist: ContextVar[dict | None] = ContextVar('maintenance_training_worklist', default=None)
 _resume: ContextVar[dict | None] = ContextVar('maintenance_training_resume', default=None)
@@ -388,7 +388,7 @@ def execute(request):
         sys.argv = [str(ScheduleWorklist.SCHEDULE_SCRIPT)]
         return ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
     with continuation(ticket):
-        script = ROOT / 'scripts' / '4_train' / ENTRIES[ticket['entry']]
+        script = resolve_entrypoint(ENTRIES[ticket['entry']], ROOT)
         sys.argv = [str(script)]
         with as_script_main(script):
             main = next(iter(dynamic_modules(script))).main

@@ -20,6 +20,7 @@ import portalocker
 import yaml
 
 from src.automation.scheduling import idle_worklist as idle, rl_experiment as rl, runtime
+from src.automation.scheduling.config import resolve_entrypoint
 from src.automation.scheduling.recovery import evidence, recovery_plan
 from src.proj import PATH
 from src.proj.util.script import FitLock, FitLockNN
@@ -269,7 +270,7 @@ class RLSchedulingTest(unittest.TestCase):
         request = require_rl(self.store) | dict(id='argv-test', owner=idle.OWNER, phase='running')
         self.store.put(request)
         worker_args = ['idle_worklist.py', '_child', request['id']]
-        script = PATH.scpt / '4_train' / '.3_train_rl_experiment.py'
+        script = resolve_entrypoint('train_rl_experiment')
         for fail in (False, True):
             with self.subTest(fail=fail):
                 def main(**kwargs):
@@ -397,7 +398,7 @@ class RLSchedulingTest(unittest.TestCase):
         from src.shared.dynamic_import import dynamic_modules
         from src.res.rl_experimental.data import make_synthetic_panel
         from src.res.rl_experimental import experiment
-        script = PATH.scpt / '4_train' / '.3_train_rl_experiment.py'
+        script = resolve_entrypoint('train_rl_experiment')
         snapshot = self.root / 'snapshot'
         snapshot.mkdir()
         for name in ('manifest.json', 'quality_report.json'):

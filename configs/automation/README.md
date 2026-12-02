@@ -23,6 +23,15 @@ For example, `weekly_update.py` and `12_weekly_update.py` each serve the
 installation preview and task launch report missing or ambiguous matches.
 The manual RCQuant backfill also accepts its existing dot-prefixed filename.
 
+Training workers and the CLI use the same matching rule in `scripts/4_train/`
+for `schedule_model`, `train_model`, `train_rl_experiment`, `resume_rl_experiment`
+and `factor_sequence_verify`. The last three also accept a leading dot. Keep
+exactly one match, including across visible and hidden variants. Installation
+preview checks the scripts used by the configured workers. Launch and checkpoint
+resume resolve the current filename. Renumbering a script leaves the installed
+service, queue identity and prior task logs intact. Explicit Autofix declarations
+continue to use the exact script path authorized for that request.
+
 ## Overnight production training
 
 The `production_model_update` task checks registered production models daily at

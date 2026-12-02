@@ -65,11 +65,13 @@ def train(
     recipient=None,
     resume_suite=None,
 ):
+    from src.automation.scheduling.config import resolve_entrypoint
     from src.proj import PATH, CALENDAR, Save
     from src.proj.util.cli.script_session import as_script_main
     from src.shared.dynamic_import import dynamic_modules
     from src.res.model.util.schedule_resume import find_schedule_runs
 
+    script = resolve_entrypoint("schedule_model")
     suite_folder = Path(suite_folder)
     plan = json.loads((suite_folder / "walk_forward.json").read_text())
     folds = [
@@ -131,7 +133,6 @@ def train(
         "schedule_sha256": file_digest(schedule),
     }
     write_json(folder / "run.json", result)
-    script = PATH.scpt / "4_train/2_schedule_model.py"
     started = time.perf_counter()
     previous = sys.argv
     try:

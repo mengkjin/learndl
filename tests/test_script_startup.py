@@ -10,8 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from src.automation.scheduling.config import resolve_entrypoint
+
 ROOT = Path(__file__).resolve().parents[1]
-TRAIN_SCRIPT = ROOT / 'scripts/4_train/1_train_model.py'
+TRAIN_SCRIPT = resolve_entrypoint('train_model', ROOT)
 
 
 class ScriptStartupTests(unittest.TestCase):
@@ -131,7 +133,7 @@ OptionsDefinition.available_linear_schedules()
         with patch('src.api.util.backend.ScriptRunner.from_key', return_value=runner), \
              patch('src.proj.util.cli.script_params.prompt_script_kwargs', return_value=AskFlag('exit')), \
              patch('src.shared.dynamic_import.dynamic_modules') as load:
-            run_script_interactive('4_train/1_train_model.py')
+            run_script_interactive(str(TRAIN_SCRIPT.relative_to(ROOT / 'scripts')))
         load.assert_not_called()
 
     def test_confirm_loads_and_calls_script(self):
@@ -143,7 +145,7 @@ OptionsDefinition.available_linear_schedules()
         with patch('src.api.util.backend.ScriptRunner.from_key', return_value=runner), \
              patch('src.proj.util.cli.script_params.prompt_script_kwargs', return_value=flag), \
              patch('src.shared.dynamic_import.dynamic_modules', return_value=[SimpleNamespace(main=main)]) as load:
-            run_script_interactive('4_train/1_train_model.py')
+            run_script_interactive(str(TRAIN_SCRIPT.relative_to(ROOT / 'scripts')))
         load.assert_called_once_with(TRAIN_SCRIPT)
         main.assert_called_once_with(short_test=True)
 

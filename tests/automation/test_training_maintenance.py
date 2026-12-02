@@ -7,6 +7,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+import json
 import os
 import subprocess
 import sys
@@ -29,6 +30,39 @@ class TrainingMaintenanceTest(TestCase):
         self.installation = self.enterContext(patch(
             'src.automation.scheduling.install_request.current', return_value={}))
         self.enterContext(patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': '', 'LEARNDL_AUTOFIX_ID': ''}))
+
+    def test_paused_training_reopens_the_renumbered_entrypoint(self):
+        from src.automation.scheduling.config import resolve_entrypoint
+        from src.res.model.workflow.execution import ScheduleWorklist
+
+        scripts = self.root / 'scripts/4_train'
+        scripts.mkdir(parents=True)
+        tickets = self.root / 'maintenance-resumes'
+        tickets.mkdir()
+        self.enterContext(patch('src.automation.paths.ROOT', self.root))
+        self.enterContext(patch('src.res.model.workflow.execution.resolve_entrypoint',
+                                side_effect=lambda name: resolve_entrypoint(name, self.root)))
+        self.enterContext(patch.object(sys, 'argv', []))
+        for kind, name in [('model', 'train_model'), ('schedule', 'schedule_model')]:
+            with self.subTest(kind=kind):
+                old = scripts / f'2_{name}.py'
+                old.write_text("from pathlib import Path\nfrom types import SimpleNamespace\n"
+                               "def main(**kwargs):\n"
+                               "    Path(__file__).with_suffix('.called').write_text(str(kwargs))\n"
+                               "    return SimpleNamespace(success=True, execution_success=True)\n")
+                if kind == 'schedule':
+                    self.assertEqual(ScheduleWorklist.SCHEDULE_SCRIPT, old)
+                ticket = dict(entry=kind, worklist=None, email=False, short_test=False,
+                              schedule_name='example', model_path=str(self.root / 'saved-model'))
+                (tickets / f'{kind}.json').write_text(json.dumps(ticket))
+                renamed = old.rename(scripts / f'093_{name}.py')
+                maintenance.execute({'id': kind})
+                self.assertEqual(sys.argv, [str(renamed)])
+                options = renamed.with_suffix('.called').read_text()
+                if kind == 'schedule':
+                    self.assertEqual(ScheduleWorklist.SCHEDULE_SCRIPT, renamed)
+                    self.assertEqual(ScheduleWorklist._load_schedule_main().__code__.co_filename, str(renamed))
+                    self.assertIn(ticket['model_path'], options)
 
     def test_verified_request_and_scoped_authorized_install(self):
         self.assertIsNone(maintenance.maintenance_request('research'))

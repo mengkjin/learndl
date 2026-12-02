@@ -62,7 +62,7 @@ class DirectCallHub(DirectCall):
         return {
             'Git Pull': 'Clear local changes, pull the latest code, then restart this hub.',
             'Train Schedule Model': (
-                'Train a schedule model (scripts/4_train/2_schedule_model.py). '
+                'Train a schedule model (schedule_model in scripts/4_train). '
                 'Pick schedule_name, resume, short_test, and optional date range.'
             ),
             'Learndl Monitor': 'Open or reuse the background service console; child services start only on request.',

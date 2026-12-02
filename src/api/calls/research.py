@@ -18,7 +18,6 @@ class CarryOutScheduleWorkList(ScheduleWorklist, DirectCall):
 class ScheduleModel(DirectCall):
     """Train a single schedule model."""
     category = 'Research'
-    SCHEDULE_SCRIPT = CarryOutScheduleWorkList.SCHEDULE_SCRIPT
 
     def run(self) -> None:
         from src.proj import Options
@@ -30,12 +29,13 @@ class ScheduleModel(DirectCall):
             Logger.note('No schedule configs found.')
             return
 
-        with as_script_main(self.SCHEDULE_SCRIPT):
+        script = CarryOutScheduleWorkList.SCHEDULE_SCRIPT
+        with as_script_main(script):
             main = None
-            schema = ScriptParamSchema.from_source(self.SCHEDULE_SCRIPT)
+            schema = ScriptParamSchema.from_source(script)
             if schema is None:
-                main = CarryOutScheduleWorkList._load_schedule_main()
-                schema = ScriptParamSchema.from_script(self.SCHEDULE_SCRIPT, main=main)
+                main = CarryOutScheduleWorkList._load_schedule_main(script)
+                schema = ScriptParamSchema.from_script(script, main=main)
             for loop in AskFor.LoopTillExit(message = 'Do you want to train another schedule model?'):
                 flag_schedule = AskFor.Options(
                     schedules , confirm = False , multiple = False , allow_back = False ,
@@ -71,7 +71,7 @@ class ScheduleModel(DirectCall):
                 kwargs = flag_kwargs.result
                 Logger.note(f'Training schedule [{schedule_name}] with {kwargs}')
                 if main is None:
-                    main = CarryOutScheduleWorkList._load_schedule_main()
+                    main = CarryOutScheduleWorkList._load_schedule_main(script)
                 from src.automation.scheduling.training_maintenance import TrainingPaused
                 if isinstance(CarryOutScheduleWorkList._train_one_schedule(main, **kwargs), TrainingPaused):
                     return

@@ -46,7 +46,10 @@ class NightlyTest(unittest.TestCase):
         from src.api.util.backend.script import ScriptRunner
         from src.automation.scheduling import runner
 
-        entry = ScriptRunner.from_key('1_autorun/1_nightly_maintenance.py')
+        from src.automation.scheduling.config import resolve_entrypoint
+
+        script = resolve_entrypoint('nightly_maintenance')
+        entry = ScriptRunner.from_key(f'{script.parent.name}/{script.name}')
         with (patch.object(runner, 'supervise_nightly_script', side_effect=SystemExit(75)) as supervise,
               patch.object(nightly_maintenance, 'run') as work,
               self.assertRaises(SystemExit) as stopped):

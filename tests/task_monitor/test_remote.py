@@ -66,6 +66,17 @@ class RemotePublicationTest(unittest.TestCase):
         center.remote_cache.clear_task(self.publisher.shared, script_id)
         self.assertIn(wrapper_id, {row['task_id'] for row in center.remote_list()[0]['tasks']})
 
+    def test_schedule_log_links_follow_exact_historical_run_id_across_renames(self):
+        from src.api.task_monitor.managed import schedule_log_links
+        wrapper = dict(task_id='managed:scheduler:run', cmd='watchdog / idle_worklist / scheduler')
+        for script in ('2_schedule_model', '019_schedule_model', 'schedule_model', '19_schedule_model_backup'):
+            with self.subTest(script=script):
+                key = f'4_train/{script}.py@123'
+                log = f'CrashProtectorCatcher >> task_id="{key}", Capturing Start'.encode()
+                tasks = [wrapper, dict(task_id=key), dict(task_id='4_train/schedule_model.py@124')]
+                expected = {} if script.endswith('_backup') else {wrapper['task_id']: [key]}
+                self.assertEqual(schedule_log_links(tasks, lambda _: log), expected)
+
     def test_sealed_volumes_are_immutable_and_restart_resumes(self):
         self.log.write_bytes(b'a' * (CHUNK_BYTES + 13))
         task = self.tick()

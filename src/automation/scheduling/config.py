@@ -42,26 +42,41 @@ _ENTRYPOINT_NAMES = {
 }
 
 
+# Research scripts are resolved by the workers, outside the calendar task registry.
+_TRAINING = Path('scripts/4_train')
+_TRAINING_NAMES = {'train_model', 'schedule_model', 'train_rl_experiment',
+                   'resume_rl_experiment', 'factor_sequence_verify'}
+_ALLOW_HIDDEN = {'rcquant_sec_backfill', 'train_rl_experiment',
+                 'resume_rl_experiment', 'factor_sequence_verify'}
+
+
+def _entrypoint_location(entrypoint: str) -> tuple[Path, str]:
+    if entrypoint in _TRAINING_NAMES:
+        return _TRAINING, entrypoint
+    return _AUTORUN, _ENTRYPOINT_NAMES[entrypoint]
+
+
 class EntrypointError(ValueError):
     """A registered scheduling script could not be uniquely located."""
 
 
 def entrypoint_pattern(entrypoint: str, root: Path = Path()) -> re.Pattern[str]:
     """Also recognizes old numeric prefixes in the argv of live processes."""
-    name = _ENTRYPOINT_NAMES[entrypoint]
-    hidden = r'\.?' if name == 'rcquant_sec_backfill' else ''
-    directory = re.escape(str(root / _AUTORUN))
+    folder, name = _entrypoint_location(entrypoint)
+    hidden = r'\.?' if name in _ALLOW_HIDDEN else ''
+    directory = re.escape((root / folder).as_posix())
     return re.compile(rf'{directory}/{hidden}(?:[0-9]+_)?{re.escape(name)}\.py')
 
 
 def resolve_entrypoint(entrypoint: str, root: Path = ROOT) -> Path:
-    directory = root / _AUTORUN
+    folder, name = _entrypoint_location(entrypoint)
+    directory = root / folder
     pattern = entrypoint_pattern(entrypoint, root)
     matches = sorted(path for path in directory.glob('*.py')
-                     if pattern.fullmatch(str(path)) and path.is_file())
+                     if pattern.fullmatch(path.as_posix()) and path.is_file())
     if not matches:
         raise EntrypointError(f'Missing script for {entrypoint!r} in {directory} '
-                              f'(expected {_ENTRYPOINT_NAMES[entrypoint]}.py with optional numeric prefix)')
+                              f'(expected {name}.py with optional numeric prefix)')
     if len(matches) > 1:
         raise EntrypointError(f'Ambiguous script for {entrypoint!r} in {directory}: '
                               + ', '.join(path.name for path in matches))

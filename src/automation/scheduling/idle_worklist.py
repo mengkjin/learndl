@@ -497,8 +497,8 @@ def _run_child(run_id: str) -> int:
             raise
     from src.res.model.workflow.execution import ScheduleWorklist
     from src.res.model.workflow.worklist_state import AutomaticDeferred
-    sys.argv = [str(ScheduleWorklist.SCHEDULE_SCRIPT)]
     try:
+        sys.argv = [str(ScheduleWorklist.SCHEDULE_SCRIPT)]
         paused = ScheduleWorklist(only_schedule=request['task'], automatic=True,
                                   expected_version=request['version'],
                                   recovery_run_id=run_id if request.get('parent_run_id') else None).run()

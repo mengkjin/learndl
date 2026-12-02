@@ -69,6 +69,39 @@ class ScheduleConfigTest(unittest.TestCase):
             with self.assertRaisesRegex(EntrypointError, 'Missing script for .weekly_update'):
                 resolve_entrypoint('weekly_update', root)
 
+    def test_training_script_numbers_do_not_change_installed_units(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / 'scripts'
+            training = scripts / '4_train'
+            training.mkdir(parents=True)
+            (scripts / '1_autorun').symlink_to(ROOT / 'scripts/1_autorun')
+            names = ('schedule_model', 'train_model', 'train_rl_experiment',
+                     'resume_rl_experiment', 'factor_sequence_verify')
+            for name in names:
+                (training / resolve_entrypoint(name).name).touch()
+            before = build_plan(self.config, root, Path(sys.executable))
+            for name in names:
+                with self.subTest(name=name):
+                    script = resolve_entrypoint(name, root)
+                    prefix = '.' if script.name.startswith('.') else ''
+                    for number in ('091_', ''):
+                        script = script.rename(training / f'{prefix}{number}{name}.py')
+                        self.assertEqual(resolve_entrypoint(name, root), script)
+            after = build_plan(self.config, root, Path(sys.executable))
+            self.assertEqual(before['units'], after['units'])
+            self.assertEqual(before['config'], after['config'])
+            for name in names:
+                with self.subTest(name=name):
+                    duplicate = training / f'22_{name}.py'
+                    duplicate.touch()
+                    with self.assertRaisesRegex(EntrypointError, f'Ambiguous script for .{name}'):
+                        build_plan(self.config, root, Path(sys.executable))
+                    duplicate.unlink()
+            (training / 'schedule_model.py').rename(training / 'schedule_model_backup.py')
+            with self.assertRaisesRegex(EntrypointError, 'Missing script for .schedule_model'):
+                build_plan(self.config, root, Path(sys.executable))
+
     def test_installer_rejects_a_missing_registered_script(self):
         with tempfile.TemporaryDirectory() as temp:
             config = dict(self.config, tasks={'weekly_update': self.config['tasks']['weekly_update']})
