@@ -2,11 +2,103 @@
 from __future__ import annotations
 from collections import defaultdict
 from contextlib import suppress
+from datetime import datetime
+from html import unescape
+from pathlib import PurePosixPath
+import re
 
 from src.automation.artifact_exchange.model_metadata import read_inventory
+from src.shared.file_ops import real_tree
 from src.shared.model_provenance import PROPERTY_FILE, read_properties
 
-__all__ = ['describe_models']
+__all__ = ['describe_models', 'describe_html_logs', 'html_log_run']
+
+HTML_LOG = re.compile(r'([0-9a-f]{32})(?:\.legacy-[0-9a-f]{64})?\.html')
+HTML_TITLE = re.compile(r'<title\b[^>]*>(.*?)</title>', re.IGNORECASE | re.DOTALL)
+PHASE_LOGS = {f'{folder}/{phase}.md': phase for folder in ('logs', 'run_logs') for phase in ('train', 'test')}
+
+
+def html_log_run(relative):
+    path = PurePosixPath(relative)
+    if path.parent.as_posix() in ('logs/html', 'run_logs/html', 'html'):
+        match = HTML_LOG.fullmatch(path.name)
+        if match:
+            return match[1]
+    return ''
+
+
+def _phase_runs(path, phase):
+    runs = {}
+    info = {}
+    with real_tree(path).open(encoding='utf-8', errors='replace') as stream:
+        for line in stream:
+            if line.startswith('## '):
+                info = {}
+                parts = line[3:].strip().split(' · ')
+                if len(parts) != 4 or not re.fullmatch(r'[0-9a-f]{32}', parts[3]):
+                    continue
+                at, operation, _, run = parts
+                try:
+                    started = datetime.fromisoformat(at)
+                except ValueError:
+                    continue
+                if started.tzinfo is None:
+                    continue
+                info = {'started': started, 'resume': operation == 'resume_train', 'status': ''}
+                runs[run] = info
+            elif info:
+                if phase == 'train' and line.startswith('- In Stage [fit],') and 'resuming ' in line:
+                    info['resume'] = True
+                if line.rstrip() == f'- {phase} completed':
+                    info['status'] = 'completed'
+                elif line.startswith(f'- {phase} failed ('):
+                    info['status'] = 'paused' if line.startswith(f'- {phase} failed (TrainingPaused)') else 'failed'
+    return runs
+
+
+def describe_html_logs(rows):
+    """Label captures from the matching phase headers, including earlier runs in the same delivery."""
+    captures, phase_logs = defaultdict(list), defaultdict(list)
+    for row in rows:
+        if row.get('trashed') or not row.get('model_root'):
+            continue
+        relative = row.get('relative', '')
+        if run := html_log_run(relative):
+            captures[row['model_root']].append((row, run))
+        elif phase := PHASE_LOGS.get(relative):
+            phase_logs[row['model_root']].append((phase, row['path']))
+
+    result = {}
+    for root, files in captures.items():
+        runs = defaultdict(dict)
+        for phase, path in phase_logs[root]:
+            with suppress(OSError, ValueError):
+                for run, info in _phase_runs(path, phase).items():
+                    runs[run][phase] = info
+        training = sorted((run for run in runs if 'train' in runs[run]),
+                          key=lambda run: (runs[run]['train']['started'], run))
+        segments = {run: i for i, run in enumerate(training, 1)}
+        for row, run in files:
+            phases = runs.get(run)
+            if not phases:
+                title = ''
+                with suppress(OSError, ValueError):
+                    with real_tree(row['path']).open(encoding='utf-8', errors='replace') as stream:
+                        match = HTML_TITLE.search(stream.read(8192))
+                    if match:
+                        title = ' '.join(unescape(match[1]).split())[:160]
+                result[row['id']] = {'title': title, 'short_id': run[:8]}
+                continue
+            train = phases.get('train', {})
+            statuses = {info['status'] for info in phases.values()}
+            status = next((key for key in ('failed', 'paused') if key in statuses), '')
+            if statuses == {'completed'}:
+                status = 'completed'
+            result[row['id']] = {'training': bool(train), 'resume': train.get('resume', False),
+                                 'testing': 'test' in phases, 'segment': segments.get(run),
+                                 'started_at': min(info['started'] for info in phases.values()).isoformat(),
+                                 'status': status}
+    return result
 
 
 def versions(rows):

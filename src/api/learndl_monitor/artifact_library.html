@@ -228,6 +228,8 @@ const terms={
  confirmFolder:['在运行本服务的电脑打开文件夹？选择取消可查看路径。','Open the folder on the computer running this service? Choose Cancel to display its path.'],
  configurations:['配置','Configuration'], logs:['日志','Logs'], results:['结果文件','Result files'],
  history:['旧配置与日志批次','Legacy configuration and log batch'], build:['模型版本','Model build'], latest:['最新','Latest'],
+ htmlRun:['运行日志','Run log'], htmlTraining:['训练','Training'],
+ htmlResumeTraining:['恢复训练','Resumed training'], htmlTesting:['测试','Testing'],
  backfill:['历史补投','Historical backfill'], incomplete:['部分文件尚未到达','Some files have yet to arrive'],
  clear:['清空选择','Clear selection'], selectPage:['全选当前页','Select all on this page'],
  select:['选择','Select'], restore:['恢复','Restore'], purge:['彻底删除','Permanently delete'],
@@ -958,7 +960,8 @@ function renderModels(records,query){
   const builds=all.filter(build=>{
    const candidates=files.filter(r=>(r.build||'')===build.build);
    return (!build.hidden||filters.get('hidden')==='1'&&build.build===activeBuild)&&Boolean(build.physically_archived)===($('view').value==='archived')&&modelMatches(build)&&
-    matchesText([build.name,build.source_name,model.host,build.build,build.stage,build.module,...candidates.map(r=>r.relative)],query);
+    matchesText([build.name,build.source_name,model.host,build.build,build.stage,build.module,
+      ...candidates.flatMap(r=>r.html_log?[r.relative,modelFileLabel(r)]:[r.relative])],query);
   });
   if(!builds.length)continue;
   if(order!=='original')builds.sort(newestFirst);
@@ -1042,6 +1045,10 @@ function renderModels(records,query){
  for(const key of ['configurations','logs','results','TensorBoard','Optuna']){
   const items=shown.filter(r=>sectionOf(r)===key);
   if(!items.length)continue;
+  if(key==='logs')items.sort((a,b)=>{
+   if(!a.html_log||!b.html_log)return Number(Boolean(a.html_log))-Number(Boolean(b.html_log));
+   return (Date.parse(b.html_log.started_at)||0)-(Date.parse(a.html_log.started_at)||0);
+  });
   const section=element('details');section.dataset.section=key;
   section.append(localized(element('summary'),()=>t(key)+' · '+items.length),...items.map(modelFileRow));files.append(section);
  }
@@ -1073,6 +1080,16 @@ function resetModelPreview(){
  if(blobURL){URL.revokeObjectURL(blobURL);blobURL='';}
  $('model-file-detail').replaceChildren(label('h2','filePreview'),label('p','selectFile'));
 }
+function modelFileLabel(r){
+ const log=r.html_log;
+ if(!log)return r.label;
+ if(!log.started_at)return log.title||t('htmlRun');
+ const phases=[];
+ if(log.training)phases.push(t(log.resume?'htmlResumeTraining':'htmlTraining'));
+ if(log.testing)phases.push(t('htmlTesting'));
+ const segment=log.segment?tr('第 '+log.segment+' 段','Segment '+log.segment):'';
+ return [segment,phases.join(' + ')].filter(Boolean).join(' · ');
+}
 function modelFileRow(r){
  const line=element('div');
  if(['tensorboard','optuna'].includes(r.type)){
@@ -1093,9 +1110,15 @@ function modelFileRow(r){
   actions.append(start,stop,status);
   line.append(element('span',r.label),actions);return line;
  }
- const b=button(r.label,()=>modelFileDetails(r));
+ const b=button(()=>modelFileLabel(r),()=>modelFileDetails(r));
  b.className='item';b.dataset.file=r.id;b.setAttribute('aria-current',String(active===r.id));
- if(r.relative&&r.relative!==r.label)b.append(element('small',r.relative));
+ if(r.html_log){
+  const log=r.html_log;
+  b.title=r.relative||r.label;
+  b.append(localized(element('small'),()=>log.started_at
+   ?[formatDate(log.started_at),log.status&&t(log.status)].filter(Boolean).join(' · ')
+   :log.short_id));
+ }else if(r.relative&&r.relative!==r.label)b.append(element('small',r.relative));
  line.append(b);return line;
 }
 async function modelFileDetails(r){
@@ -1108,7 +1131,9 @@ async function modelFileDetails(r){
   if(!confirm(t('confirmFile')))return;
   await api('/api/action',{action:'open_file',id:r.id});
  }));
- header.append(element('h2',r.label),actions);pane.replaceChildren(header,preview);
+ const title=localized(element('h2'),()=>modelFileLabel(r));
+ if(r.html_log)title.title=r.relative||r.label;
+ header.append(title,actions);pane.replaceChildren(header,preview);
  if(r.type==='process_log')await chapters(r,0);
  else if(/\.(md|txt|html|pdf|xlsx|json|jsonl|ya?ml|log|toml)$/i.test(r.label))await file(r,0,r.label);
  else localized(preview,()=>t('noPreview'));

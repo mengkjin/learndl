@@ -22,6 +22,7 @@ from src.automation.artifact_exchange.model_builds import archived_builds
 from src.shared.model_provenance import LOG_PHASES, PROPERTY_FILE, model_id, read_properties
 from src.automation.artifact_exchange.model_metadata import BACKFILL_TASK, INVENTORY
 from .experiments import Instances
+from .model_catalog import describe_html_logs, html_log_run
 from .services import ROOT, STATE
 
 
@@ -130,6 +131,8 @@ class Library:
 
         def add(path, label, **data):
             key = sha256(str(path).encode()).hexdigest()
+            if run := html_log_run(data.get('relative', '')):
+                data['run'] = run
             catalog[key] = dict(id=key, path=path, label=label, archived=key in marks, **data)
 
         if self.kind == 'mail_archive':
@@ -257,8 +260,10 @@ class Library:
 
     def listing(self, run='', *, catalog=None):
         rows = []
-        for row in (self.rows() if catalog is None else catalog).values():
         annotations = self._mail_annotations() if self.kind == 'mail_archive' else {}
+        records = (self.rows() if catalog is None else catalog).values()
+        html_logs = describe_html_logs(records) if self.kind == 'model_preview' else {}
+        for row in records:
             if row['type'] == 'metadata_index':
                 continue
             if run:
@@ -270,6 +275,8 @@ class Library:
                     continue
             public = {k: v for k, v in row.items()
                       if k not in ('path', 'files', 'lock', 'original', 'model_root', 'sha', 'runs')}
+            if row['id'] in html_logs:
+                public['html_log'] = html_logs[row['id']]
             if row.get('model'):
                 public['model_id'] = self.model_id(row)
             files = row.get('files', [])

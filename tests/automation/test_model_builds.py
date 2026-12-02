@@ -36,6 +36,44 @@ class ModelBuildTest(unittest.TestCase):
     def transfer(self, record):
         return self.pub.inbox / record['route'] / record['filename']
 
+    def test_html_captures_identify_each_training_segment_in_one_delivery(self):
+        from src.proj import PATH
+
+        first, resumed, older = ('a' * 32, 'b' * 32, 'c' * 32)
+        with patch.object(PATH, 'lc_machine', self.root / 'machine'):
+            build = build_identity(self.base)
+        logs = self.base / 'logs'
+        (logs / 'html').mkdir()
+        (logs / 'train.md').write_text(
+            f"## 2026-11-30T13:00:00+00:00 · schedule · {build['name']} · {first}\n"
+            "- train failed (TrainingPaused): Paused\n"
+            f"## 2026-12-01T13:00:00+00:00 · schedule · {build['name']} · {resumed}\n"
+            "- In Stage [fit], resuming 4 models, 1 to go!\n"
+            "- train completed\n")
+        (logs / 'test.md').write_text(
+            f"## 2026-12-01T14:00:00+00:00 · schedule · {build['name']} · {resumed}\n"
+            "- test completed\n")
+        captures = [f'logs/html/{run}.html' for run in (first, resumed, older)]
+        for name in captures:
+            (self.base / name).write_text('<title>Scheduled &amp; archived run</title>')
+        self.publish(resumed, ['logs/train.md', 'logs/test.md', *captures], build)
+        self.assertEqual(receive(self.rec)[0]['status'], 'received')
+
+        library = Library('model_preview', self.rec, self.root / 'monitor')
+        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+            files = library.model_listing()['files']
+            labels = {row['run']: row['html_log'] for row in files if 'html_log' in row}
+            self.assertEqual(labels[first], {'training': True, 'resume': False, 'testing': False,
+                                            'segment': 1, 'started_at': '2026-11-30T13:00:00+00:00',
+                                            'status': 'paused'})
+            self.assertEqual(labels[resumed], {'training': True, 'resume': True, 'testing': True,
+                                              'segment': 2, 'started_at': '2026-12-01T13:00:00+00:00',
+                                              'status': 'completed'})
+            self.assertEqual(labels[older], {'title': 'Scheduled & archived run', 'short_id': older[:8]})
+            self.assertEqual({row['label'] for row in library.listing(first)}, {first + '.html', 'train.md'})
+            self.assertEqual({row['label'] for row in library.listing(resumed)},
+                             {resumed + '.html', 'train.md', 'test.md'})
+
     def test_model_preview_moves_only_selected_build_and_routes_new_deliveries(self):
         from src.res.model.workflow.model_management import inventory, manage
         from src.proj import PATH
