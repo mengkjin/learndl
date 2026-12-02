@@ -62,7 +62,7 @@ def create_server(port=8502, *, center=None):
             self.send_header('Referrer-Policy', 'same-origin')
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             f"connect-src 'self'; img-src data:; frame-src 'self' {restart_source}; base-uri 'none'; frame-ancestors 'none'")
+                             f"connect-src 'self'; img-src 'self' data:; frame-src 'self' {restart_source}; base-uri 'none'; frame-ancestors 'none'")
 
         def reply(self, value, status=200, mime='application/json'):
             data = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()

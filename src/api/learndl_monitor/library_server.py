@@ -58,7 +58,7 @@ def main(kind, *, state=STATE):
                              referrer='same-origin' if html else 'no-referrer')
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                             f"connect-src 'self'; img-src data: blob:; frame-src blob: {restart_source}; base-uri 'none'; frame-ancestors 'none'")
+                             f"connect-src 'self'; img-src 'self' data: blob:; frame-src blob: {restart_source}; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(output)
 

@@ -7,12 +7,14 @@ Provides :func:`page_setup` as the main entry point called from
 on the configured ``navigation_position``.
 """
 from __future__ import annotations
+from io import BytesIO
 import streamlit as st
 import streamlit_antd_components as sac
 from typing import Literal , TypeAlias
 
 from src.proj import Const
 from src.api.interactive.util.session_control import SC 
+from src.api.learndl_monitor.page_assets import monitor_favicon
 
 __all__ = [
     'page_config' , 'top_navigation' , 'custom_sidebar_navigation' , 'page_setup' ,
@@ -29,7 +31,7 @@ def page_config() -> None:
     """
     st.set_page_config(
         page_title = Const.Pref.interactive.get('page_title' , 'Learndl'),
-        page_icon=":material/rocket_launch:",
+        page_icon=BytesIO(monitor_favicon()),
         layout= 'wide' , # 'centered',
         initial_sidebar_state="expanded"
     )

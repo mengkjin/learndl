@@ -21,3 +21,5 @@ uv run --frozen python -m src.api.learndl_monitor
 ```
 
 The local console in `src/api/learndl_monitor/` starts or reuses its detached service and publishes the browser URL. The task dashboard under `src/api/task_monitor/` provides its own launch and web API. Operational service configuration is documented at `configs/automation/README.md` and `runs/scheduling/README.md`.
+
+The console and its native and Streamlit services use the same tab icon, derived from `PATH.template / 'img' / 'icon.png'`.

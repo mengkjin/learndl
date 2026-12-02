@@ -1,11 +1,16 @@
-"""Shared browser assets for the native monitor pages."""
+"""Shared browser assets and tab icon for Learndl Monitor services."""
 from __future__ import annotations
 
+from functools import cache
+from http.server import BaseHTTPRequestHandler
+from io import BytesIO
 from pathlib import Path
 
-__all__ = ['PAGE_ASSETS', 'serve_page_asset']
+__all__ = ['PAGE_ASSETS', 'monitor_favicon', 'serve_page_asset']
 
+_FAVICON_PATH = '/monitor-favicon.png'
 PAGE_ASSETS = {
+    _FAVICON_PATH: ('icon.png', 'image/png'),
     '/monitor-service-restart.js': ('service_restart.js', 'text/javascript'),
     '/monitor-navigation.js': ('navigation.js', 'text/javascript'),
     '/monitor-panel-resize.js': ('panel_resize.js', 'text/javascript'),
@@ -14,11 +19,28 @@ PAGE_ASSETS = {
 }
 
 
-def serve_page_asset(handler, path):
+@cache
+def monitor_favicon() -> bytes:
+    """Encode the existing Learndl icon at browser-tab size."""
+    from PIL import Image
+    from src.proj.env.path import PATH
+
+    size = 64
+    with Image.open(PATH.template / 'img' / PAGE_ASSETS[_FAVICON_PATH][0]) as source:
+        source.thumbnail((size, size), Image.Resampling.LANCZOS)
+        icon = Image.new('RGBA', (size, size))
+        icon.paste(source, ((size - source.width) // 2, (size - source.height) // 2))
+    with BytesIO() as output:
+        icon.save(output, format='PNG', optimize=True)
+        return output.getvalue()
+
+
+def serve_page_asset(handler: BaseHTTPRequestHandler, path: str) -> None:
     filename, mime = PAGE_ASSETS[path]
-    content = Path(__file__).with_name(filename).read_bytes()
+    favicon = path == _FAVICON_PATH
+    content = monitor_favicon() if favicon else Path(__file__).with_name(filename).read_bytes()
     handler.send_response(200)
-    handler.send_header('Content-Type', mime + '; charset=utf-8')
+    handler.send_header('Content-Type', mime if favicon else mime + '; charset=utf-8')
     handler.send_header('Content-Length', str(len(content)))
     handler.send_header('Cache-Control', 'no-store')
     handler.end_headers()

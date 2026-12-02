@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from io import BytesIO
 import json
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+
+from src.api.learndl_monitor.page_assets import monitor_favicon
 
 __all__ = ['main', 'calculate']
 
@@ -27,7 +30,7 @@ def main():
     from src.api.learndl_monitor.streamlit_language import page_toolbar, text as t
     from src.api.learndl_monitor.streamlit_warnings import show_warnings
 
-    st.set_page_config(page_title='Model Compare', layout='wide')
+    st.set_page_config(page_title='Model Compare', page_icon=BytesIO(monitor_favicon()), layout='wide')
 
     def comparison_settings():
         config = asdict(CompareConfig())
