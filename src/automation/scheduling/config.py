@@ -7,6 +7,7 @@ __all__ = [
     'entrypoint_pattern',
     'resolve_entrypoint',
     'DAYS',
+    'calendar_line',
     'JOB_NAMES',
     'IDENTIFIER',
     'runtime_dir',
@@ -46,7 +47,7 @@ class EntrypointError(ValueError):
 
 
 def entrypoint_pattern(entrypoint: str, root: Path = Path()) -> re.Pattern[str]:
-    """Also recognizes old numbers in cron and the argv of live processes."""
+    """Also recognizes old numeric prefixes in the argv of live processes."""
     name = _ENTRYPOINT_NAMES[entrypoint]
     hidden = r'\.?' if name == 'rcquant_sec_backfill' else ''
     directory = re.escape(str(root / _AUTORUN))
@@ -84,6 +85,10 @@ ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
 JOB_NAMES = {'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
+
+
+def calendar_line(day: int, minute: int, timezone: str) -> str:
+    return f'OnCalendar={DAYS[day].title()} *-*-* {minute // 60:02}:{minute % 60:02}:00 {timezone}'
 
 
 def runtime_dir() -> Path:

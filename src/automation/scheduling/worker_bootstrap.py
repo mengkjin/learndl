@@ -6,6 +6,8 @@ bootstrap and its settings are copied by the explicit scheduling installer.
 from __future__ import annotations
 
 __all__ = [
+    'INSTALL_GIT_CHECK',
+    'pending_install_git_check',
     'code_pending',
     'wait_for_code',
     'main',
@@ -18,6 +20,20 @@ import runpy
 import sqlite3
 import sys
 import time
+
+
+INSTALL_GIT_CHECK = 'post_install_git_check'
+
+
+def pending_install_git_check(directory):
+    """Return the install ID that has first use of the next idle training slot."""
+    with sqlite3.connect((directory / 'ledger.sqlite').as_uri() + '?mode=ro', uri=True) as db:
+        row = db.execute('SELECT value FROM metadata WHERE key=?', (INSTALL_GIT_CHECK,)).fetchone()
+    if row:
+        check = json.loads(row[0])
+        if check['requested_at'] <= time.time() < check['expires_at']:
+            return check['installation_id']
+    return None
 
 
 def code_pending(directory, *, ignore_reservation=False, allow_verified_checkout=False):
@@ -48,6 +64,8 @@ def code_pending(directory, *, ignore_reservation=False, allow_verified_checkout
 
 def wait_for_code(directory, kind):
     try:
+        if kind == 'training' and pending_install_git_check(directory):
+            return True
         installation_path = directory.parent / 'installation/current.json'
         if installation_path.exists():
             installation = json.loads(installation_path.read_text())

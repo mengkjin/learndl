@@ -25,7 +25,7 @@ import psutil
 
 from src.automation.scheduling.config import EntrypointError, duration, load_config, resolve_entrypoint, schedule_slots
 from src.automation import version_patch
-from src.automation.scheduling.installer import apply_plan, build_plan, command, cron_coverage, external_cron, service, validate_unit
+from src.automation.scheduling.installer import apply_plan, build_plan, command, service, validate_unit
 from src.automation.scheduling.maintenance_gate import MaintenanceBusy
 from src.automation.scheduling.runtime import RunStore, inspect_timeouts, members
 from src.automation.watchdog import default_jobs
@@ -73,12 +73,10 @@ class ScheduleConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             config = dict(self.config, tasks={'weekly_update': self.config['tasks']['weekly_update']})
             with self.assertRaisesRegex(EntrypointError, 'Missing script for .weekly_update'):
-                build_plan(config, '', Path(temp), Path(sys.executable), 'Asia/Shanghai')
-        old = f'0 6 * * 6 python {ROOT}/scripts/1_autorun/327_weekly_update.py'
-        self.assertIn('weekly_update', cron_coverage(old, self.config, ROOT, 'Asia/Shanghai')[1])
+                build_plan(config, Path(temp), Path(sys.executable))
 
     def test_nightly_maintenance_replaces_the_independent_nine_pm_timer(self):
-        plan = build_plan(self.config, '', ROOT, Path(sys.executable), 'Asia/Shanghai')
+        plan = build_plan(self.config, ROOT, Path(sys.executable))
         task = 'nightly_maintenance'
         self.assertEqual(plan['units'][f'learndl-schedule-{task}.timer'].count('21:00:00 Asia/Shanghai'), 7)
         self.assertEqual(self.config['tasks'][task]['channel'], 'independent')
@@ -87,7 +85,7 @@ class ScheduleConfigTest(unittest.TestCase):
         self.assertNotIn('learndl-schedule-rcquant_sec_none.timer', plan['units'])
 
     def test_production_update_is_installed_at_midnight_plus_ten(self):
-        plan = build_plan(self.config, '', ROOT, Path(sys.executable), 'Asia/Shanghai')
+        plan = build_plan(self.config, ROOT, Path(sys.executable))
         task = 'production_model_update'
         timer = plan['units'][f'learndl-schedule-{task}.timer']
         self.assertEqual(timer.count('00:10:00 Asia/Shanghai'), 7)
@@ -103,50 +101,20 @@ class ScheduleConfigTest(unittest.TestCase):
         for backend in ('systemd', 'cron'):
             config = copy.deepcopy(self.config)
             config['tasks']['rcquant_sec_backfill']['backend'] = backend
-            plan = build_plan(config, '', ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
+            plan = build_plan(config, ROOT, Path('/venv/bin/python'))
             self.assertEqual(plan['report']['rcquant_sec_backfill']['managed_slots'], 0)
             self.assertFalse(any('rcquant_sec_backfill' in unit for unit in plan['units']))
-            self.assertNotIn('rcquant_sec_backfill', plan['cron'])
+            self.assertNotIn('cron', plan)
 
-    def test_partial_cron_comment_and_restore(self):
-        line = f'30 18 * * * /bin/bash {ROOT}/runs/daily_update.sh\n'
-        plan = build_plan(self.config, line, ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
-        self.assertEqual(plan['report']['daily_update']['cron_preserved'], 7)
-        self.assertEqual(plan['report']['daily_update']['managed_slots'], 28)
-        self.assertNotIn('18:30:00', plan['units']['learndl-schedule-daily_update.timer'])
-        commented = build_plan(self.config, '# ' + line, ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
-        self.assertEqual(commented['report']['daily_update']['managed_slots'], 35)
-        self.assertIn('18:30:00', commented['units']['learndl-schedule-daily_update.timer'])
-
-    def test_force_arguments_and_multiple_times(self):
-        lines = f'30 18,20 * * * /bin/bash {ROOT}/runs/daily_update.sh\n0 8 * * * /bin/bash {ROOT}/runs/daily_update.sh --forfeit_if_done=False\n'
-        coverage, conflicts, _ = cron_coverage(lines, self.config, ROOT, 'Asia/Shanghai')
-        self.assertFalse(conflicts)
-        self.assertEqual(len(coverage['daily_update']), 14)
-        self.assertEqual(len(coverage['daily_update_force']), 7)
-
-    def test_external_cron_preserved_and_ambiguous_project_blocked(self):
-        line = '0 20 * * * /home/user/bin/check_onedrive.sh\n'
-        plan = build_plan(self.config, line, ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
-        self.assertTrue(plan['cron'].startswith(line))
-        self.assertFalse(plan['conflicts'])
-        bad = f'0 8 * * * /bin/bash {ROOT}/runs/daily_update.sh && touch /tmp/test\n'
-        self.assertTrue(build_plan(self.config, bad, ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')['conflicts'])
-
-    def test_duplicate_and_timezone_conflicts(self):
-        line = f'30 18 * * * /bin/bash {ROOT}/runs/daily_update.sh\n'
-        self.assertTrue(cron_coverage(line * 2, self.config, ROOT, 'Asia/Shanghai')[1])
-        self.assertTrue(cron_coverage(line, self.config, ROOT, 'UTC')[1])
-
-    def test_managed_cron_does_not_cover_itself(self):
-        config = copy.deepcopy(self.config)
-        config['default_backend'] = 'cron'
-        for task in config['tasks'].values():
-            task['backend'] = 'cron'
-        plan = build_plan(config, '# external\n', ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
-        repeated = build_plan(config, plan['cron'], ROOT, Path('/venv/bin/python'), 'Asia/Shanghai')
-        self.assertEqual(plan['cron'], repeated['cron'])
-        self.assertEqual(external_cron(plan['cron']), '# external\n')
+    def test_calendar_ownership_follows_backend(self):
+        plan = build_plan(self.config, ROOT, Path(sys.executable))
+        self.assertEqual(plan['report']['daily_update']['managed_slots'], 35)
+        self.assertIn('18:30:00', plan['units']['learndl-schedule-daily_update.timer'])
+        self.config['tasks']['daily_update']['backend'] = 'cron'
+        plan = build_plan(self.config, ROOT, Path(sys.executable))
+        self.assertEqual(plan['report']['daily_update']['managed_slots'], 0)
+        self.assertNotIn('learndl-schedule-daily_update.timer', plan['units'])
+        self.assertNotIn('cron', plan)
 
     def test_invalid_calendar(self):
         for schedule in ({'times': ['25:00']}, {'every_minutes': 0}, {'every_minutes': 7}):
@@ -313,9 +281,8 @@ class InstallerTransactionTest(unittest.TestCase):
         self.units.mkdir()
         self.state = self.root / 'state'
         self.state.mkdir()
-        self.cron = '# unrelated\n0 20 * * * /home/user/bin/check_onedrive.sh\n'
         self.calls = []
-        for name, value in [('UNIT_DIR', self.units), ('read_cron', lambda: self.cron), ('command', self.execute),
+        for name, value in [('UNIT_DIR', self.units), ('command', self.execute),
                             ('desktop_path', lambda: self.root / 'autostart/learndl.desktop')]:
             patcher = patch('src.automation.scheduling.installer.' + name, value)
             patcher.start()
@@ -341,13 +308,11 @@ class InstallerTransactionTest(unittest.TestCase):
             shutil.copyfile(argv[-2], argv[-1])
         elif argv[:2] == ['sudo', 'mv']:
             Path(argv[-2]).rename(argv[-1])
-        elif argv == ['crontab', '-']:
-            assert isinstance(input_text, str)
-            self.cron = input_text
+        self.assertNotEqual(argv[0], 'crontab')
         return ''
 
     def plan(self):
-        return build_plan(copy.deepcopy(self.config), self.cron, ROOT, Path(sys.executable), 'Asia/Shanghai')
+        return build_plan(copy.deepcopy(self.config), ROOT, Path(sys.executable))
 
     def test_installation_does_not_race_active_maintenance_worker(self):
         import portalocker
@@ -356,21 +321,19 @@ class InstallerTransactionTest(unittest.TestCase):
         initialize(control, ROOT)
         with portalocker.Lock(str(control / 'worker.lock'), mode='r+', timeout=0):
             with self.assertRaises((portalocker.LockException, MaintenanceBusy)):
-                apply_plan(self.plan(), self.cron, self.state)
+                apply_plan(self.plan(), self.state)
         self.assertEqual(self.calls, [])
 
     def test_apply_idempotence_and_first_install_rollback(self):
-        original = self.cron
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         self.assertTrue((self.root / 'autostart/learndl.desktop').exists())
         count = len(self.calls)
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         self.assertEqual(len(self.calls), count)
         backup = json.loads((self.state / 'rollback.json').read_text())
         rollback = {'config': backup['config'], 'units': backup['manifest']['units'],
-                    'cron': backup['cron'], 'conflicts': {}, 'global_conflicts': [], 'report': {}}
-        apply_plan(rollback, self.cron, self.state)
-        self.assertEqual(self.cron, original)
+                    'conflicts': {}, 'global_conflicts': [], 'report': {}}
+        apply_plan(rollback, self.state)
         self.assertFalse((self.state / 'installed.json').exists())
         self.assertFalse((self.root / 'autostart/learndl.desktop').exists())
         self.assertFalse(list(self.units.glob('*.timer')))
@@ -379,7 +342,7 @@ class InstallerTransactionTest(unittest.TestCase):
     def test_framework_fingerprint_migration_reconciles_without_system_commands(self):
         from src.automation.scheduling.install_impact import PROTOCOL
 
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         manifest = self.state / 'manifest.json'
         document = json.loads(manifest.read_text())
         document['install_protocol'] = PROTOCOL - 1
@@ -388,7 +351,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(plan['impact']['mode'], 'exclusive')
         self.assertIn('install_protocol', plan['differences'])
         self.calls.clear()
-        apply_plan(plan, self.cron, self.state)
+        apply_plan(plan, self.state)
         self.assertEqual(self.plan()['differences'], {})
         self.assertFalse(any(cmd[0] == 'sudo' for cmd in self.calls))
 
@@ -397,14 +360,42 @@ class InstallerTransactionTest(unittest.TestCase):
         document['sources'][name] = 'old'
         manifest.write_text(json.dumps(document))
         self.assertEqual(self.plan()['differences'][name]['action'], 'verify_protocol')
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         self.assertEqual(self.plan()['differences'], {})
+
+    def test_cli_preview_changes_shows_only_drift_and_does_not_apply(self):
+        from src.automation.scheduling import installer
+
+        apply_plan(self.plan(), self.state)
+        self.calls.clear()
+        with (patch.object(sys, 'argv', ['installer', 'plan', '--host', 'mengkjin-server', '--diff']),
+              patch.object(installer.logger, 'info') as output):
+            self.assertEqual(installer.main(), 0)
+            output.assert_called_once_with('Already up to date. No installation changes.')
+            output.reset_mock()
+            unit = self.units / 'learndl-watchdog.service'
+            original = unit.read_text()
+            unit.write_text(original.replace('TimeoutStopSec=30s', 'TimeoutStopSec=45s'))
+            self.assertEqual(installer.main(), 0)
+            output.assert_called_once()
+            message = output.call_args.args[0]
+            self.assertIn('Pending installation changes: 1', message)
+            self.assertIn('learndl-watchdog.service [install]', message)
+            self.assertIn('-TimeoutStopSec=45s', message)
+            self.assertIn('+TimeoutStopSec=30s', message)
+            self.assertNotIn('learndl-watchdog.timer', message)
+            self.assertNotIn('sources', message)
+            self.assertNotIn('report', message)
+            self.assertIn('TimeoutStopSec=45s', unit.read_text())
+        self.assertEqual(self.calls, [])
 
     def test_two_periodic_checks_after_install_have_no_pending_notice(self):
         from contextlib import nullcontext
         from src.automation.scheduling import install_check
 
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
+        manifest = self.state / 'manifest.json'
+        manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), cron='private legacy commands')))
         location = {'host': 'mengkjin-server', 'config_dir': str(ROOT / 'configs/automation')}
         with (patch.object(install_check, 'runtime_dir', return_value=self.state),
               patch.object(install_check, 'context', return_value=location),
@@ -418,10 +409,90 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(clear.call_count, 2)
         notify.assert_not_called()
 
+    def test_monitor_and_cli_aliases_produce_the_same_verified_plan(self):
+        env_bin = self.root / 'venv/bin'
+        env_bin.mkdir(parents=True)
+        python = env_bin / 'python'
+        python.symlink_to(sys.executable)
+        alias = env_bin / 'python3'
+        alias.symlink_to(python.name)
+        cli = build_plan(self.config, ROOT, python)
+        apply_plan(cli, self.state)
+        monitor = build_plan(self.config, ROOT, alias)
+        self.assertEqual(monitor['differences'], {})
+        self.assertEqual(monitor['units'], cli['units'])
+        self.assertIn(str(python), monitor['desktop_autostart'])
+        alias.unlink()
+        alias.touch()
+        distinct = build_plan(self.config, ROOT, alias)
+        self.assertIn('learndl-watchdog.service', distinct['differences'])
+        self.assertIn('desktop-autostart', distinct['differences'])
+
+    def test_live_service_drift_requires_exclusive_admission_even_after_preview(self):
+        from src.automation.scheduling import installer
+        apply_plan(self.plan(), self.state)
+        name = 'learndl-git-update.service'
+        unit = self.units / name
+        expected = unit.read_text()
+        online_plan = self.plan()
+        self.assertEqual(online_plan['impact']['mode'], 'config')
+        unit.write_text(expected.replace('ExecStart=', 'ExecStart=/different-command '))
+        self.calls.clear()
+        with self.assertRaisesRegex(MaintenanceBusy, 'changed after planning'):
+            apply_plan(online_plan, self.state)
+        self.assertEqual(self.calls, [])
+        repair = self.plan()
+        self.assertEqual(repair['impact']['mode'], 'exclusive')
+        self.assertIsNone(repair['differences'][name]['groups'])
+        with (self.root / 'control/gate.lock').open('r+') as reader:
+            installer.portalocker.lock(reader, installer.portalocker.LOCK_SH)
+            with self.assertRaises(MaintenanceBusy):
+                apply_plan(repair, self.state)
+        apply_plan(repair, self.state)
+        self.assertEqual(unit.read_text(), expected)
+
+    def test_cli_rollback_releases_repair_only_after_restore_and_ignores_legacy_cron(self):
+        from src.automation.scheduling import installer, install_request
+        import portalocker
+        fake_cron = self.root / 'crontab'
+        marker = self.root / 'cron-accessed'
+        fake_cron.write_text('#!/bin/sh\ntouch "$CRON_PROBE"\nexit 1\n')
+        fake_cron.chmod(0o755)
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
+                                     CRON_PROBE=str(marker)))
+        apply_plan(self.plan(), self.state)
+        backup_path = self.state / 'rollback.json'
+        backup = json.loads(backup_path.read_text())
+        backup['cron'] = backup['manifest']['cron'] = 'historical private command'
+        backup_path.write_text(json.dumps(backup))
+        self.enterContext(patch.object(install_request, 'directory', return_value=self.root / 'requests'))
+        install_request.save({'phase': 'repair_required', 'id': 'repair'})
+        self.enterContext(patch.object(sys, 'argv', ['installer', 'rollback']))
+        self.enterContext(patch.object(sys, 'platform', 'linux'))
+        self.enterContext(patch.object(os, 'getuid', return_value=1000))
+        with portalocker.Lock(str(self.state / 'install.lock'), timeout=0):
+            with self.assertRaises(MaintenanceBusy):
+                installer.main()
+        self.assertEqual(install_request.current()['phase'], 'repair_required')
+        def interrupt_restore(argv, **kwargs):
+            if argv[:3] == ['sudo', 'systemctl', 'daemon-reload']:
+                raise RuntimeError('restore failed')
+            return self.execute(argv, **kwargs)
+        with patch.object(installer, 'command', side_effect=interrupt_restore):
+            with self.assertRaisesRegex(RuntimeError, 'restore failed'):
+                installer.main()
+        self.assertEqual(install_request.current()['phase'], 'repair_required')
+        self.assertEqual(json.loads(backup_path.read_text()), backup)
+        self.assertEqual(installer.main(), 0)
+        self.assertEqual(install_request.current()['phase'], 'failed')
+        self.assertFalse((self.state / 'installed.json').exists())
+        self.assertNotIn('cron', json.loads((self.state / 'manifest.json').read_text()))
+        self.assertFalse(marker.exists())
+
     def test_missing_and_damaged_installed_copies_are_repaired(self):
         from src.automation.scheduling import install_flow
 
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         control = self.root / 'control'
         bootstrap = control / 'worker_bootstrap.py'
         policy = control / 'policy.py'
@@ -435,19 +506,19 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(plan['impact']['mode'], 'exclusive')
         for file in initial:
             self.assertEqual(plan['differences'][str(file)]['action'], 'repair_copy')
-        apply_plan(plan, self.cron, self.state)
+        apply_plan(plan, self.state)
         self.assertEqual(self.plan()['differences'], {})
         self.assertEqual({file: file.read_bytes() for file in initial}, initial)
 
         # Rollback restores the actual prior copies, including absence.
         backup = json.loads((self.state / 'rollback.json').read_text())
-        apply_plan(install_flow.rollback_plan(backup), self.cron, self.state)
+        apply_plan(install_flow.rollback_plan(backup), self.state)
         self.assertEqual(bootstrap.read_bytes(), b'old copy')
         self.assertFalse(policy.exists())
         self.assertEqual(settings.read_bytes(), old_settings)
 
     def test_apply_fails_if_timer_stays_disabled(self):
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         timer = 'learndl-watchdog.timer'
         def state(name):
             return {'ActiveState': 'inactive', 'UnitFileState': 'disabled'} if name == timer else {
@@ -456,12 +527,12 @@ class InstallerTransactionTest(unittest.TestCase):
             plan = self.plan()
             self.assertIn(timer + ' state', plan['differences'])
             with self.assertRaisesRegex(RuntimeError, 'Installation verification failed'):
-                apply_plan(plan, self.cron, self.state)
+                apply_plan(plan, self.state)
             self.assertNotEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'complete')
 
     def test_online_schedule_change_keeps_live_task_and_installed_bootstrap(self):
         import portalocker
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         bootstrap = self.root / 'control/worker_bootstrap.py'
         original = (bootstrap.read_bytes(), bootstrap.stat().st_mtime_ns)
         self.config['schedules']['daily_update']['times'] = ['22:17']
@@ -469,7 +540,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(plan['impact']['mode'], 'config')
         with (self.root / 'control/gate.lock').open('r+') as running:
             portalocker.lock(running, portalocker.LOCK_SH)
-            apply_plan(plan, self.cron, self.state)
+            apply_plan(plan, self.state)
         self.assertEqual((bootstrap.read_bytes(), bootstrap.stat().st_mtime_ns), original)
         self.assertEqual(json.loads((self.state/'installed.json').read_text())['schedules']['daily_update']['times'], ['22:17'])
         self.assertTrue((self.state/'installed.json').is_symlink())
@@ -478,12 +549,12 @@ class InstallerTransactionTest(unittest.TestCase):
         self.config['schedules']['rcquant_sec_backfill'] = {
             'task': 'rcquant_sec_backfill', 'days': 'daily', 'times': ['21:01'],
         }
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         timers = ['learndl-schedule-rcquant_sec_backfill.timer', 'learndl-lane-rcquant_sec_backfill.timer']
         for name in timers:
             self.assertTrue((self.units / name).exists())
         del self.config['schedules']['rcquant_sec_backfill']
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         for name in timers:
             self.assertFalse((self.units / name).exists())
             self.assertTrue((self.units / (name + '.learndl-disabled')).exists())
@@ -498,17 +569,17 @@ class InstallerTransactionTest(unittest.TestCase):
                            for name, content in legacy['units'].items()}
         legacy['desktop_autostart'] = legacy['desktop_autostart'].replace(
             'src/automation/cli_recovery.py', 'src/api/task_monitor/cli_recovery.py')
-        apply_plan(copy.deepcopy(legacy), self.cron, self.state)
+        apply_plan(copy.deepcopy(legacy), self.state)
         store = Store(self.root/'control')
         item = {'id': 'finished-before-move', 'script': 'scripts/repair.py', 'params': {}}
         store.register([item], 'old')
         store.update(item['id'], attempted=True, phase='success')
         store.enqueue('daily_update', 100)
         inode = (store.directory/'gate.lock').stat().st_ino
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         saved = json.loads((self.state/'rollback.json').read_text())
         self.assertEqual(saved['manifest']['units'], legacy['units'])
-        apply_plan(copy.deepcopy(legacy), self.cron, self.state)
+        apply_plan(copy.deepcopy(legacy), self.state)
         finished = store.get(item['id'])
         if not isinstance(finished, dict):
             raise AssertionError('missing finished fix')
@@ -519,7 +590,6 @@ class InstallerTransactionTest(unittest.TestCase):
             self.assertEqual((self.units/name).read_text(), content)
 
     def test_partial_install_resume_preserves_original_backup(self):
-        original = self.cron
         execute = self.execute
         failed = False
 
@@ -532,19 +602,11 @@ class InstallerTransactionTest(unittest.TestCase):
 
         with patch('src.automation.scheduling.installer.command', side_effect=fail_once):
             with self.assertRaisesRegex(RuntimeError, 'interruption'):
-                apply_plan(self.plan(), self.cron, self.state)
+                apply_plan(self.plan(), self.state)
         self.assertEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'paused')
-        apply_plan(self.plan(), self.cron, self.state)
+        apply_plan(self.plan(), self.state)
         self.assertEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'complete')
-        self.assertEqual(json.loads((self.state / 'rollback.json').read_text())['cron'], original)
-
-    def test_changed_cron_aborts_before_mutation(self):
-        plan = self.plan()
-        original = self.cron
-        self.cron += '# concurrently edited\n'
-        with self.assertRaisesRegex(RuntimeError, 'changed'):
-            apply_plan(plan, original, self.state)
-        self.assertFalse(list(self.units.iterdir()))
+        self.assertIsNone(json.loads((self.state / 'rollback.json').read_text())['config'])
 
     def test_rollback_after_desktop_written_but_activation_failed(self):
         execute = self.execute
@@ -554,13 +616,13 @@ class InstallerTransactionTest(unittest.TestCase):
             return execute(argv, **kwargs)
         with patch('src.automation.scheduling.installer.command', side_effect=fail_activate):
             with self.assertRaisesRegex(RuntimeError, 'activation interrupted'):
-                apply_plan(self.plan(), self.cron, self.state)
+                apply_plan(self.plan(), self.state)
         self.assertTrue((self.root / 'autostart/learndl.desktop').exists())
         backup = json.loads((self.state / 'rollback.json').read_text())
         rollback = {'config': backup['config'], 'units': backup['manifest']['units'],
-                    'cron': backup['cron'], 'conflicts': {}, 'global_conflicts': [], 'report': {},
+                    'conflicts': {}, 'global_conflicts': [], 'report': {},
                     'desktop_autostart': backup.get('desktop_autostart')}
-        apply_plan(rollback, self.cron, self.state)
+        apply_plan(rollback, self.state)
         self.assertFalse((self.root / 'autostart/learndl.desktop').exists())
 
 

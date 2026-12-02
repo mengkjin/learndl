@@ -710,7 +710,7 @@ class FitOccupancyTest(unittest.TestCase):
 
     def test_installer_creates_independent_unbounded_worker_unit(self):
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
-        plan = build_plan(config, '', PATH.main, Path(sys.executable), 'Asia/Shanghai')
+        plan = build_plan(config, PATH.main, Path(sys.executable))
         worker = plan['units']['learndl-idle-worklist.service']
         validate_unit('learndl-idle-worklist.service', worker)
         self.assertNotIn('MemoryMax', worker)

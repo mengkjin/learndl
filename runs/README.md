@@ -277,7 +277,7 @@ esac
 
 ### Learndl Monitor / Watchdog 后台维护
 
-监控页只读任务数据库；任务状态收敛、异常日志缓存、缓存清理和受管任务超时保护均由 watchdog 调度。请按 [统一调度安装说明](scheduling/README.md) 使用 `install_schedules.sh plan/apply`，配置文件支持保留有效旧 cron 并补充缺失计划。旧 cron 直接启动的任务不自动获得超时保护；新 runner 的日更默认 12 小时、周更 72 小时。不要为同一维护项另加独立 cron。
+监控页只读任务数据库。Watchdog 负责任务状态收敛、异常日志缓存、缓存清理和受管任务超时保护。使用 `install_schedules.sh plan/apply` 发布 YAML 中的 systemd 日程。系统 crontab 由操作者单独管理，包括核对与这些日程重叠的触发时间。通过 runner 启动的日更默认限时 12 小时，周更默认限时 72 小时。参见[统一调度安装说明](../configs/automation/README.md)。
 
 ## 计算机配置系统详解
 

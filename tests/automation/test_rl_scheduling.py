@@ -374,7 +374,7 @@ class RLSchedulingTest(unittest.TestCase):
         config = load_config(root / 'configs/automation', 'mengkjin-server')
         config['watchdog']['jobs']['idle_worklist']['enabled'] = False
         (self.root / 'scripts').symlink_to(root / 'scripts', target_is_directory=True)
-        plan = build_plan(config, root=self.root, python=Path(sys.executable), cron='', local_timezone='Asia/Shanghai')
+        plan = build_plan(config, root=self.root, python=Path(sys.executable))
         self.assertIn('learndl-idle-worklist.service', plan['units'])
         validate_unit('learndl-idle-worklist.service', plan['units']['learndl-idle-worklist.service'])
 

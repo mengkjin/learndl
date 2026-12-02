@@ -81,7 +81,15 @@ def sources():
             for path in sorted(files) if path.exists()}
 
 
-def classify(plan, directory, *, repair_copies=False):
+def _service_drift(changes, manifest):
+    for name, change in changes.items():
+        if (name.endswith('.service') and change['action'] == 'install'
+                and change['actual'] != manifest.get('units', {}).get(name)):
+            return name
+    return None
+
+
+def classify(plan, directory, *, changes=None):
     old_path, manifest_path = directory / 'installed.json', directory / 'manifest.json'
     current_sources = sources()
     result = dict(mode='exclusive', groups=None, reasons=[], protocol=PROTOCOL, sources=current_sources)
@@ -93,8 +101,11 @@ def classify(plan, directory, *, repair_copies=False):
     manifest = json.loads(manifest_path.read_text())
     if not new or manifest.get('install_protocol') != PROTOCOL:
         return exclusive('Unknown installation protocol; migrate in an idle window')
-    if repair_copies:
+    changes = changes or {}
+    if any(change['action'] == 'repair_copy' for change in changes.values()):
         return exclusive('Installed worker files require repair')
+    if name := _service_drift(changes, manifest):
+        return exclusive('Installed service requires repair: ' + name)
     previous_sources = manifest.get('sources', {})
     changed = {key for key in protected_sources(previous_sources.keys() | current_sources.keys())
                if previous_sources.get(key) != current_sources.get(key)}
@@ -152,10 +163,16 @@ def publish(directory, config):
     snapshots = directory / 'generations'
     snapshots.mkdir(exist_ok=True)
     target = snapshots / (digest + '.json')
+    if target.is_symlink():
+        raise RuntimeError(f'Configuration generation must be a regular file: {target}')
     if not target.exists():
         atomic_json(target, config)
+    if not target.is_file() or generation(json.loads(target.read_text())) != digest:
+        raise RuntimeError(f'Configuration generation failed verification: {target}')
     pointer = directory / 'installed.next'
     pointer.unlink(missing_ok=True)
     pointer.symlink_to(Path('generations') / target.name)
     pointer.replace(directory / 'installed.json')
+    if generation(json.loads((directory / 'installed.json').read_text())) != digest:
+        raise RuntimeError(f'Active configuration does not match generation {digest}')
     return digest

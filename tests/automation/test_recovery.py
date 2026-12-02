@@ -157,7 +157,7 @@ class RecoveryTest(unittest.TestCase):
         script = (PATH.runs / 'install_schedules.sh').read_text()
         self.assertIn('-m src.automation.scheduling.installer', script)
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
-        plan = build_plan(config, '', PATH.main, Path(sys.executable), config['timezone'])
+        plan = build_plan(config, PATH.main, Path(sys.executable))
         self.assertTrue(plan['config']['watchdog']['jobs']['idle_worklist']['recovery_enabled'])
         self.assertIn('ExecStopPost=', plan['units']['learndl-idle-worklist.service'])
 
@@ -277,7 +277,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_installer_stop_observer_is_fixed_and_old_units_remain_valid(self):
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
-        plan = build_plan(config, '', PATH.main, Path(sys.executable), local_timezone=config['timezone'])
+        plan = build_plan(config, PATH.main, Path(sys.executable))
         name = 'learndl-idle-worklist.service'
         unit = plan['units'][name]
         self.assertIn('ExecStopPost=', unit)

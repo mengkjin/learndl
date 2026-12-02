@@ -51,7 +51,7 @@ class OnlineInstallTest(unittest.TestCase):
             config=dict(self.config, tasks=self.plan_tasks, schedules=self.plan_schedules,
                         watchdog={'units': [], 'tick_seconds': 60,
                                   'jobs': {'task_timeouts': self.plan_timeout_job}}),
-            units={'learndl-schedule-daily.timer': 'timer'},
+            units={'learndl-schedule-daily.timer': 'OnCalendar=Thu *-*-* 00:11:00 UTC\nOnCalendar=Thu *-*-* 00:12:00 UTC'},
             impact={'mode': 'config', 'groups': []},
         )
         (self.directory / 'installed.json').write_text(json.dumps(self.config))
@@ -138,6 +138,11 @@ class OnlineInstallTest(unittest.TestCase):
         self.assertEqual(self.store.scheduled(), [])
         with self.store.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM scheduled WHERE state='cancelled'").fetchone()[0], 1)
+
+    def test_installation_catches_up_only_slots_in_the_old_managed_timer(self):
+        units = {'learndl-schedule-daily.timer': 'OnCalendar=Thu *-*-* 00:11:00 UTC'}
+        publication.catch_up(self.directory, self.config, units, 600.5, 720)
+        self.assertEqual(self.store.scheduled(), [('daily:11', 'daily')])
 
     def test_waiting_installation_does_not_reserve_business(self):
         row = dict(id='request', phase='waiting', created_at=time.time(), expires_at=time.time()+100,

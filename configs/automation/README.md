@@ -184,8 +184,7 @@ bash runs/install_schedules.sh rollback --host mengkjin-server
 ```
 
 `runs/install_watchdog.sh` remains a compatibility entrypoint to this installer.
-Its old `--remove-legacy-cron` option no longer deletes cron lines. Comment those
-lines yourself and inspect a plan before applying.
+The retired `--remove-legacy-cron` option directs operators to manage their own crontab.
 
 ## Removed shared-folder command queue
 
@@ -238,41 +237,27 @@ overrides:
     backend: cron
 ```
 
-The shipped host timezone is `Asia/Shanghai`; verify the server timezone before
-installation. Apply detects it with timedatectl. Cron cannot silently emulate a
-different timezone. For offline planning only:
+## Calendar ownership
 
-```bash
-bash runs/install_schedules.sh plan --host mengkjin-server \
-  --crontab-file /path/to/exported-crontab.txt --server-timezone Asia/Shanghai
-```
+Systemd timers use the full YAML schedule and its explicit timezone (the shipped host uses
+`Asia/Shanghai`). Preview them locally with `bash runs/install_schedules.sh plan --host mengkjin-server --diff`.
 
-## Cron coexistence
+The operator owns the system crontab. Installation, drift checks, retiming and rollback
+work independently of its contents. Entries left by an older installer, including a
+`BEGIN LEARNDL MANAGED` block, remain under operator control. When switching to full
+systemd schedules, review any overlapping cron triggers yourself to avoid duplicate runs.
 
-Uncommented legacy cron for the exact script/arguments takes priority. The
-installer subtracts its time slots and installs only missing times. Comments
-do not count as coverage. Consequently commenting an old cron line and applying
-moves those times to the configured backend. Restoring that line and applying
-removes the corresponding managed times again. Extra legacy times remain active.
-
-Only the `BEGIN LEARNDL MANAGED` block is rewritten. Non-project jobs, including
-OneDrive checks, are not owned or changed. Unsupported date expressions, command
-wrappers, ambiguous argument/environment/timezone combinations and duplicates
-defer affected tasks. Supported legacy wrappers are the project's absolute bash
-script paths, optionally preceded by bash/sh. Direct Python commands are reported
-as ambiguous for explicit review. Existing standalone watchdog/old maintenance
-cron must be commented out before installing the watchdog trigger.
-
-Manual cron edits can create duplicates until the next apply. A shared execution
-lock prevents overlap but does not promise exactly-once execution of two sequential
-triggers. Calendar tasks do not use a durable business queue; idle worklist training uses the separate queue described below.
+A task with `backend: cron` expects an external calendar trigger managed by the operator.
+Use the installed worker bootstrap with `calendar <task-id>` to register its slot for the
+existing execution lane. With `default_backend: cron`, the operator also supplies the
+`watchdog` and `training` triggers.
 
 ## Supervision and timeouts
 
 Only commands launched through the installed runner have timeout protection.
 Existing direct cron and direct manual script invocations are not retroactively
 supervised. `runner run <task-id>` can be used manually after installation and is
-supervised just like a generated cron entry.
+supervised by the same runner as an installed timer.
 
 Daily update and forced daily update have a 12-hour limit; weekly update has a
 72-hour limit. Time starts after obtaining the execution lock and covers the
@@ -300,15 +285,14 @@ and recording success.
 
 Installed JSON snapshots, run/event SQLite data, transaction journal and rollback
 backup live under the machine's `PATH.runtime/scheduling`. Plan changes no system
-configuration. Apply checks crontab again before writing, stages/verifies units,
+configuration. Apply stages and verifies units,
 pauses affected timers and preserves running business processes. A running legacy
 script can defer conversion until it exits. Repeated apply is idempotent.
 
 If installation fails, inspect `transaction.json`; rerun apply to reconcile the
-partial installation, or rollback. Rollback refuses to overwrite externally edited
-cron. Removed units are moved to `.learndl-disabled` backups, not deleted. Running
-work is not undone by rollback. A cron edit simultaneous with `crontab -` cannot
-be made atomic; avoid editing cron during apply.
+partial installation, or run rollback. Rollback obtains the installation lock once and
+holds exclusive admission through restoration and verification. Removed units are moved
+to `.learndl-disabled` backups. Historical snapshots can be restored without accessing cron.
 
 Pulling Git changes does not publish schedule settings: apply publishes them.
 It **can** change script code in a live working directory. Use reviewed deployment
@@ -343,7 +327,7 @@ training. OS process exit (including SIGKILL) releases the lock without cleanup.
 Watchdog queues at most one schedule, in worklist order. A separate
 `learndl-idle-worklist.service`/timer consumes that request and starts a fresh
 Python process for exactly one schedule. It has its own cgroup and no watchdog
-1 GB memory cap. The cron backend has a separate minutely worker trigger. The
+1 GB memory cap. With external cron scheduling, the operator supplies the minutely worker trigger. The
 worker rechecks fit locks, GPU memory and configuration before launch. Completion
 does not immediately start another schedule: the next 15-minute poll decides.
 Manual training arriving after launch does not interrupt the automatic task;
@@ -692,10 +676,15 @@ Autofix 顶层可设置 `blocking: none | research | research_and_data`，默认
 Git 由独立 `learndl-git-update.service` 检查，fetch 无需等待业务任务。
 确认有可应用的新版本才登记维护请求；等待时日程、研究和辅助任务继续运行。
 同时具备执行条件时优先安装、其次 Git、再其次阻塞型 autofix；未就绪请求不拦截其他可执行工作。
-等待上限和冷却同上；代码切换必须取得独占代码锁，独立任务也参与保护。
+启用自动 Git 更新时，直接安装或延迟安装验证成功后，下一轮自动训练先让 Git worker 检查远端。
+本地已是最新、工作树有修改、历史分叉或网络检查失败时，自动训练可在下一次轮询启动。
+存在可快进的提交时，Git 优先尝试更新；若其他使用者占锁或 Git worker 未能运行，
+这次安装给 Git 的优先窗口从安装完成起最多 3 分钟。已开始的代码切换仍须由新进程核验。
+此窗口只影响自动研究 worker 的新启动，日历任务、手动训练和已运行的训练按原有规则执行。
+Git 请求等待满一小时会发提醒并继续重试；代码切换必须取得独占代码锁，独立任务也参与保护。
 新进程核验切换结果后开放任务；失败核验不会因等待超时而自动放行。
 watchdog 在 Git 等待期间继续检查任务生命周期，避免已结束的进程记录阻塞维护；实际代码切换时同样遵守代码读锁。
-v3 Git 检查结果位于 `PATH.runtime/scheduling/git-channel.json`，失败由独立 Git 服务返回非零退出码。
+v3 Git 检查结果位于 `PATH.runtime/scheduling/git-channel.json`，安装后优先检查会附上 `post_install_request_id`。失败由独立 Git 服务返回非零退出码。
 普通终端 `git pull` 不遵守项目代码锁，由操作者判断风险。已导入的 Python 对象通常继续执行旧代码；
 后续动态导入、子进程、新读取的配置可能混用新版本。涉及接口/锁协议/共享数据格式不兼容，或同步升级依赖和迁移数据时，
 应等待受影响任务退出。仅文档或无关模块变动通常风险较低；`--ff-only` 不保证运行期间代码版本一致。
@@ -729,7 +718,8 @@ PID 已复用或退出显示 stale，Monitor 不负责修改调度状态。受�
 
 ## 在线发布与安装分级
 
-`plan --diff` 输出 `impact.mode`、原因及通道范围；`config` 表示普通在线配置，
+CLI 的 `Preview Changes` 执行只读的 `plan --diff`。差异为空时只显示一行“Already up to date”。
+有差异时列出待变更项、原因及需要排空的通道。`config` 表示普通在线配置，
 `compatible` 表示明确审阅过的框架兼容升级，`exclusive` 表示必须排空相关任务。
 `groups: null` 为全局，数组为受影响通道。首次安装及旧安装没有兼容协议记录时需要一次独占窗口。
 受保护源码的 SHA256 变化默认不兼容；只有 `framework_compatibility.json`（相对源码路径映射到旧/新 SHA256 二元数组列表）明确登记并通过测试的
@@ -737,8 +727,8 @@ PID 已复用或退出显示 stale，Monitor 不负责修改调度状态。受�
 
 安装清单协议 2 首次需要一次经授权的迁移。预览和巡检使用相同的
 `differences`，包含实际值、期望值、动作和通道。安装器验证生效配置、unit、
-timer、cron、仓库外 bootstrap、policy 及 worker 设置后才发送成功通知，其中
-包含批准的 Git HEAD 和配置代次。缺失的 policy 可由安装器恢复，Autofix
+timer、仓库外 bootstrap、policy 及 worker 设置后才发送成功通知，其中
+包含批准的 Git HEAD 和配置代次。已安装服务文件的执行入口发生漂移时，修复需全局独占。缺失的 policy 可由安装器恢复，Autofix
 执行前仍必须检查实际 policy 文件。回滚保存旧安装清单和原副本。
 业务实现模块的哈希保留作审计。新增或未分类的调度模块仍参与保护性分类。
 
@@ -746,7 +736,7 @@ Git worker 只在没有其他差异且没有进行中的安装或版本补丁时
 `idle_worklist` 的 `max_gpu_memory_percent`、`recovery_delay_seconds`
 和 `recovery_min_available_memory_percent`。普通用户写入配置代次，无需 sudo。
 `scheduling/parameter-publications/` 记录旧值、新值、HEAD 和目标代次，
-可用 `installed.json` 确认当前代次。此前已经登记的恢复时间继续沿用。
+发布前校验快照内容，切换后回读生效配置；审计状态为 pending、verified 或 failed。此前已经登记的恢复时间继续沿用。
 
 时间、周期、任务启停、任务优先级和后续启动的超时配置可在线发布。禁用生命周期监督或更换未知执行环境仍需独占。
 任务 `priority` 为整数，默认 0；只在共享同一脚本锁的多个就绪日程请求之间择优，数值越大越优先，不改变独立通道并行。
@@ -968,8 +958,7 @@ Older installations use the installed host and the standard configuration direct
 until their next installation records the exact location.
 
 The check compares effective host configuration, installed framework source hashes,
-bootstrap/policy copies, live unit contents and timer state, desktop autostart and
-managed cron. Plain business source changes that require no publication are silent.
+bootstrap/policy copies, live unit contents, timer state and desktop autostart. Plain business source changes that require no publication are silent.
 Installation drift produces one durable email per observed difference episode,
 with file/configuration differences and the exact preview and deferred-installation
 commands. Unrelated commits do not repeat the notice. SMTP failures retry through
@@ -990,8 +979,7 @@ It installs a root-owned standalone helper and a narrowly scoped sudoers rule un
 The helper is invoked with the system Python and accepts bounded JSON on stdin.
 It verifies the authorizing UID, pinned service hashes and timer structure. Its
 privileged writes can change only `OnCalendar` lines of approved business timers
-in the existing timezone. Cron retiming changes the managed block through the
-ordinary user's crontab. There is one permission record per service UID.
+in the existing timezone. The operator schedules external cron entries separately. There is one permission record per service UID.
 
 Only weekdays, times and frequency on existing schedules for authorized tasks may
 change automatically. The entire effective change must qualify. New/removed tasks

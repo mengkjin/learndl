@@ -12,6 +12,19 @@ from src.api.task_monitor.remote_transport import task_key
 
 
 class MonitorWarningTest(unittest.TestCase):
+    def test_verified_install_supersedes_only_older_installation_drift(self):
+        from src.api.learndl_monitor.upgrades import installation_status
+        row = dict(phase='success', updated_at=20, reason='Installation verified', verification={'result': 'verified'})
+        with TemporaryDirectory() as temporary, patch('src.automation.scheduling.install_request.current', return_value=row):
+            directory = Path(temporary)
+            path = directory / 'installation-check.json'
+            path.write_text(json.dumps({'event': 'authorization required', 'checked_at': 10}))
+            self.assertIsNone(installation_status(directory))
+            path.write_text(json.dumps({'event': 'authorization required', 'checked_at': 30}))
+            warning = installation_status(directory)
+            self.assertIsNotNone(warning)
+            self.assertEqual(warning and warning['reason'], 'authorization required')
+
     def test_git_warning_compares_head_to_the_configured_remote_tracking_branch(self):
         def git(directory, *args):
             return subprocess.check_output(

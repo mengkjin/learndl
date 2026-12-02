@@ -180,6 +180,25 @@ class ChannelsTest(unittest.TestCase):
         priority.write(self.store, {'phase': 'checkout', 'target': 'new', 'last_completed': 0})
         self.assertTrue(worker_bootstrap.wait_for_code(self.control, 'watchdog'))
 
+    def test_verified_install_yields_only_automatic_training_and_has_a_fixed_deadline(self):
+        from src.automation.scheduling import worker_bootstrap as bootstrap
+        with patch.object(channels.time, 'time', return_value=100):
+            channels.set_install_git_check(self.store, 'first')
+            channels.set_install_git_check(self.store, 'second')
+            channels.finish_install_git_check(self.store, 'first')
+            self.assertEqual(bootstrap.pending_install_git_check(self.control), 'second')
+            self.assertTrue(bootstrap.wait_for_code(self.control, 'training'))
+            with self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'post-install Git'):
+                with self.permit('research'):
+                    self.fail('queued training was admitted')
+            for kind in ('manual', 'data', 'git'):
+                with self.permit(kind):
+                    pass
+        with patch.object(channels.time, 'time', return_value=280):
+            self.assertFalse(bootstrap.wait_for_code(self.control, 'training'))
+            with self.permit('research'):
+                pass
+
     def test_all_code_users_block_git_including_independent(self):
         with self.permit('independent'):
             with (self.control/'gate.lock').open('r+') as stream:
@@ -357,6 +376,7 @@ class ChannelsTest(unittest.TestCase):
         from src.automation.scheduling import git_update
         def git(root, args, deadline, **kwargs):
             return 'same' if args[0] == 'rev-parse' else ''
+        channels.set_install_git_check(self.store, 'installation')
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
              patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
@@ -364,8 +384,24 @@ class ChannelsTest(unittest.TestCase):
              patch.object(maintenance_gate, 'permit', side_effect=AssertionError('must not reserve')):
             result = git_update._channel_update(self.root, {'enabled': True})
         self.assertEqual(result['status'], 'up_to_date')
+        self.assertIsNone(channels.pending_install_git_check(self.control))
         self.assertEqual(channels.read(self.store)['phase'], 'idle')
         self.assertFalse((self.base / 'training-git-request.json').exists())
+
+    def test_post_install_dirty_diverged_and_network_error_release_training(self):
+        from src.automation.scheduling import git_update
+
+        for dirty, failure, status in [('dirty tree', None, 'deferred'),
+                                       (None, git_update.GitUpdateError('fetch timeout'), 'error'),
+                                       (None, None, 'deferred')]:
+            with (self.subTest(dirty=dirty, failure=failure),
+                  patch.object(git_update, 'runtime_dir', return_value=self.base),
+                  patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control),
+                  patch.object(git_update, 'repository_blocker', return_value=dirty),
+                  patch.object(git_update, '_git', side_effect=failure or ['local', '', 'remote', 'other'])):
+                channels.set_install_git_check(self.store, 'installation')
+                self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], status)
+                self.assertIsNone(channels.pending_install_git_check(self.control))
 
     def test_available_git_target_waits_for_real_code_reader(self):
         from src.automation.scheduling import git_update
@@ -387,6 +423,7 @@ class ChannelsTest(unittest.TestCase):
              patch.object(git_update, '_git', side_effect=git), \
              patch.object(git_update, '_admitted_update') as update, \
              (self.control/'gate.lock').open('r+') as stream:
+            channels.set_install_git_check(self.store, 'installation')
             portalocker.lock(stream, portalocker.LOCK_SH)
             marker = self.base / 'training-git-request.json'
             for new, stop in [('0.7.3', True), ('0.7.2', False), ('0.7.1', False), (None, False)]:
@@ -397,6 +434,7 @@ class ChannelsTest(unittest.TestCase):
                         versions['new'] = new
                     result = git_update._channel_update(self.root, {'enabled': True})
                     self.assertEqual(result['status'], 'deferred')
+                    self.assertEqual(channels.pending_install_git_check(self.control), 'installation')
                     self.assertEqual(marker.exists(), stop)
                     if stop:
                         self.assertIn('"id": "new"', marker.read_text())

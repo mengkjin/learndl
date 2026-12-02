@@ -105,7 +105,7 @@ class PriorityTests(unittest.TestCase):
              patch.object(runner, 'runtime_dir', return_value=self.directory), \
              patch.object(runner.version_patch, 'admission_reason', return_value=None), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.directory), \
-             patch.object(runner, '_run', return_value=0) as execute, \
+             patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as execute, \
              patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': '123'}):
             priority.write(self.store, {'phase': 'idle', 'last_completed': 0})
             runner.run('daily_update')
@@ -222,7 +222,7 @@ class PriorityTests(unittest.TestCase):
         from src.automation.scheduling.installer import build_plan, validate_unit
         from src.proj import PATH
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
-        plan = build_plan(config, '', PATH.main, Path(sys.executable), config['timezone'])
+        plan = build_plan(config, PATH.main, Path(sys.executable))
         self.assertEqual(plan['config']['scheduler_version'], 3)
         for name in auxiliary.NAMES:
             unit = 'learndl-aux-' + name.replace('_', '-') + '.service'

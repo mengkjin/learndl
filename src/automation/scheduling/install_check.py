@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 from contextvars import ContextVar
+from functools import partial
 import hashlib
 import json
 import os
@@ -68,10 +69,7 @@ def context():
 def snapshot():
     directory = runtime_dir()
     location = context()
-    cron = installer.read_cron()
-    timezone = installer.command(['timedatectl', 'show', '--property=Timezone', '--value']).strip()
-    plan = installer.build_plan(load_config(Path(location['config_dir']), location['host']),
-                                cron, ROOT, Path(sys.executable), timezone)
+    plan = installer.build_plan(load_config(Path(location['config_dir']), location['host']), ROOT, Path(sys.executable))
     old = installed_config()
     if old and old.get('autofix_initialized'):
         plan['config']['autofix_initialized'] = True
@@ -80,7 +78,7 @@ def snapshot():
     actual = {name: (installer.UNIT_DIR / name).read_text() if (installer.UNIT_DIR / name).exists() else ''
               for name in set(plan['units']) | set(manifest.get('units', {}))}
     changes = render_changes(plan['differences'])
-    return location, plan, old, manifest, cron, actual, changes
+    return location, plan, old, manifest, actual, changes
 
 
 def retiming_tasks(old, new):
@@ -110,9 +108,12 @@ def retiming_tasks(old, new):
 
 
 def authorized(snapshot_data, grant):
-    location, plan, old, manifest, cron, actual, changes = snapshot_data
+    location, plan, old, manifest, actual, changes = snapshot_data
     tasks = retiming_tasks(old, plan['config'])
     if not grant or not tasks or not tasks.issubset(grant['tasks']):
+        return False
+    timers = {'learndl-schedule-' + task + '.timer' for task in tasks}
+    if not timers.issubset(grant['timers']) or not timers.issubset(plan['units']):
         return False
     if any(old['tasks'][task] != grant.get('task_definitions', {}).get(task) for task in tasks):
         return False
@@ -120,12 +121,12 @@ def authorized(snapshot_data, grant):
         return False
     if plan['impact']['mode'] != 'config' or plan['conflicts'] or plan['global_conflicts']:
         return False
-    if set(plan['units']) != set(manifest['units']) or actual != manifest['units'] or cron != manifest['cron']:
+    if set(plan['units']) != set(manifest['units']) or actual != manifest['units']:
         return False
-    permitted = {'installed.json', 'crontab'} | {'learndl-schedule-' + task + '.timer' for task in tasks}
+    permitted = {'installed.json'} | timers
     if not set(changes).issubset(permitted):
         return False
-    for name in set(changes) - {'installed.json', 'crontab'}:
+    for name in set(changes) - {'installed.json'}:
         if name not in grant['timers'] or privileged.envelope(plan['units'][name]) != grant['timers'][name]['envelope']:
             return False
     return True
@@ -139,7 +140,7 @@ def clear_episode():
     installer.atomic_json(runtime_dir() / 'installation-check.json', {'event': 'current'})
 
 
-def notify(event, changes, location, *, applied=False):
+def notify(event, changes, location, *, applied=False, checked_at=None):
     """One outbox entry per observed episode, irrespective of unrelated Git commits."""
     from .git_update import _mail_store
     directory = runtime_dir()
@@ -161,48 +162,59 @@ def notify(event, changes, location, *, applied=False):
             body += '\nRestore the saved installation after inspection:\n' + command + 'rollback' + host
     key = 'installation-check-' + uuid.uuid4().hex
     data = {'kind': 'installation_check', 'subject': f'Watchdog installation - {event} - {location["host"]}', 'body': body}
+    observation = {'digest': digest, 'event': event, 'checked_at': time.time() if checked_at is None else checked_at}
     with _mail_store().connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS installation_check_state (id INTEGER PRIMARY KEY, digest TEXT)')
         db.execute('BEGIN IMMEDIATE')
         previous = db.execute('SELECT digest FROM installation_check_state WHERE id=1').fetchone()
         if previous and previous[0] == digest:
-            return
-        db.execute('INSERT OR REPLACE INTO installation_check_state VALUES (1, ?)', (digest,))
-        db.execute('INSERT INTO git_update_mail(id,data) VALUES (?,?)', (key, json.dumps(data)))
-    installer.atomic_json(path, {'digest': digest, 'event': event, 'notice_id': key, 'checked_at': time.time()})
+            last = json.loads(path.read_text()) if path.exists() else {}
+            if last.get('digest') == digest and last.get('notice_id'):
+                observation['notice_id'] = last['notice_id']
+        else:
+            db.execute('INSERT OR REPLACE INTO installation_check_state VALUES (1, ?)', (digest,))
+            db.execute('INSERT INTO git_update_mail(id,data) VALUES (?,?)', (key, json.dumps(data)))
+            observation['notice_id'] = key
+    installer.atomic_json(path, observation)
 
 
 def online_parameters(data):
-    _, plan, old, manifest, cron, actual, changes = data
+    _, plan, old, manifest, actual, changes = data
     if (plan['impact']['mode'] == 'config' and set(changes) == {'installed.json'}
             and plan['units'] == manifest.get('units') == actual
-            and plan['cron'] == manifest.get('cron') == cron
             and plan.get('desktop_autostart') == manifest.get('desktop_autostart')):
         return safe_parameters(old, plan['config'])
     return {}
 
 
 def publish_parameters(directory, data, parameters):
-    _, plan, _, _, _, _, _ = data
+    _, plan, _, _, _, _ = data
     head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True, timeout=10).strip()
     config = plan['config']
     target = generation(config)
     # Record intent before switching the pointer. The pointer identifies which
     # recorded generation became active even if the worker exits after publish.
-    installer.atomic_json(directory / 'parameter-publications' / f'{time.time_ns()}-{target}.json',
-                          {'head': head, 'generation': target, 'parameters': parameters})
-    publish(directory, config)
+    path = directory / 'parameter-publications' / f'{time.time_ns()}-{target}.json'
+    record = {'head': head, 'generation': target, 'parameters': parameters}
+    installer.atomic_json(path, dict(record, status='pending'))
+    try:
+        publish(directory, config)
+    except Exception as exc:
+        installer.atomic_json(path, dict(record, status='failed', error=str(exc)))
+        raise
+    installer.atomic_json(path, dict(record, status='verified'))
 
 
 def check():
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(directory / 'installation-check.lock'), timeout=0):
+        report = partial(notify, checked_at=time.time())
         location = context()
         try:
             with version_patch.code_lease(directory, shared=True):
                 data = snapshot()
-                location, plan, old, manifest, cron, actual, changes = data
+                location, plan, old, manifest, actual, changes = data
                 if not changes:
                     clear_episode()
                     return
@@ -210,21 +222,21 @@ def check():
                 pending = install_request.current()
                 if ((transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete')
                         or pending.get('phase') in install_request.ACTIVE):
-                    notify('blocked by installation transaction', changes, location)
+                    report('blocked by installation transaction', changes, location)
                     return
                 parameters = online_parameters(data)
                 grant = None if parameters else permission()
                 if not parameters and not authorized(data, grant):
-                    notify('authorization required', changes, location)
+                    report('authorization required', changes, location)
                     return
                 if version_patch.needs_migration(ROOT, directory.parent):
-                    notify('blocked by version patch', changes, location)
+                    report('blocked by version patch', changes, location)
                     return
                 fingerprint = hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
                 failure_path = directory / 'automatic-retiming-failure.json'
                 failure = json.loads(failure_path.read_text()) if failure_path.exists() else {}
                 if failure.get('fingerprint') == fingerprint:
-                    notify('automatic retiming failed; manual recovery required',
+                    report('automatic retiming failed; manual recovery required',
                            dict(changes, error=failure['error']), location)
                     return
                 # The existing installer owns publication, catch-up and rollback.
@@ -241,23 +253,23 @@ def check():
                         return
                     if not authorized(fresh, permission()):
                         return
-                    approval = {'plan': plan, 'baseline': {'cron': cron}, **location}
+                    approval = {'plan': plan, **location}
                     token = RETIMING.set(True)
                     try:
                         install_flow.transact(approval)
                     except Exception as exc:
                         error = f'{type(exc).__name__}: {exc}'
                         installer.atomic_json(failure_path, {'fingerprint': fingerprint, 'error': error})
-                        notify('automatic retiming failed; manual recovery required', dict(changes, error=error), location)
+                        report('automatic retiming failed; manual recovery required', dict(changes, error=error), location)
                         return
                     finally:
                         RETIMING.reset(token)
-                notify('retiming completed', changes, location, applied=True)
+                report('retiming completed', changes, location, applied=True)
         except (version_patch.CodeBusy, portalocker.exceptions.LockException, install_flow.MaintenanceBusy):
             return
         except Exception as exc:
             logger.error('Installation check failed: %s', exc)
-            notify('check or retiming failed', {'error': f'{type(exc).__name__}: {exc}'}, location)
+            report('check or retiming failed', {'error': f'{type(exc).__name__}: {exc}'}, location)
 
 
 def authorize(action, host, config_dir):
@@ -269,17 +281,16 @@ def authorize(action, host, config_dir):
     with install_flow.admission(plan={'impact': {'mode': 'config', 'groups': []}}):
         if action == 'authorize':
             data = snapshot()
-            _, plan, old, manifest, cron, actual, changes = data
+            _, plan, old, manifest, actual, changes = data
             if changes or context() != location:
                 raise ValueError('Complete an installation for this host/config directory before authorizing retiming')
             payload['timezone'] = old['timezone']
             for task, config in old['tasks'].items():
-                if config['enabled'] and any(row['task'] == task for row in old['schedules'].values()):
+                name = 'learndl-schedule-' + task + '.timer'
+                if config['enabled'] and name in actual:
                     payload['tasks'].append(task)
                     payload['task_definitions'][task] = config
-                    name = 'learndl-schedule-' + task + '.timer'
-                    if name in actual:
-                        payload['timers'][name] = {'envelope': privileged.envelope(actual[name])}
+                    payload['timers'][name] = {'envelope': privileged.envelope(actual[name])}
         logger.info(json.dumps(payload, indent=2))
         if input('Authorize these retiming permissions? [y/N] ').strip().lower() not in {'y', 'yes'}:
             return 0

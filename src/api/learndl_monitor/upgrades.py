@@ -53,9 +53,14 @@ def installation_status(directory):
     if event in (None, 'current', 'retiming completed') and phase not in install_request.ACTIVE:
         return None
     latest_request = phase in install_request.ACTIVE or row.get('updated_at', 0) >= check.get('checked_at', 0)
+    if (phase == 'success' and row.get('verification', {}).get('result') == 'verified'
+            and event in {'authorization required', 'blocked by installation transaction'}
+            and check.get('checked_at') and latest_request):
+        return None
     label = _INSTALLATION_PHASES.get(phase) if latest_request and phase is not None else None
     return {'label': label or ('安装差异待核对', 'Installation changes to review'),
-            'phase': phase, 'reason': row.get('reason'), 'expires_at': row.get('expires_at')}
+            'phase': phase if latest_request else None, 'reason': row.get('reason') if latest_request else event,
+            'expires_at': row.get('expires_at') if latest_request else None}
 
 
 def installation_preview():
@@ -72,7 +77,7 @@ def installation_preview():
     try:
         from src.automation.version_patch import code_lease
         with code_lease(directory, shared=True):
-            _, plan, _, _, _, _, changes = install_check.snapshot()
+            _, plan, _, _, _, changes = install_check.snapshot()
             result.update(changes=changes, differences=plan['differences'], impact=plan['impact'])
     except Exception as exc:
         result['error'] = str(exc)

@@ -24,6 +24,8 @@ __all__ = [
     'group_for',
     'leases',
     'preferred_maintenance',
+    'set_install_git_check',
+    'finish_install_git_check',
 ]
 
 from contextlib import ExitStack, contextmanager
@@ -33,6 +35,7 @@ import time
 import portalocker
 
 from .config import installed_config
+from .worker_bootstrap import INSTALL_GIT_CHECK, pending_install_git_check
 
 KEY = 'channel_maintenance'
 WAIT_SECONDS = 3600
@@ -48,6 +51,24 @@ def enabled():
 def initialize(store):
     with store.connect() as db:
         db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)', (KEY, json.dumps({'phase': 'idle'})))
+
+
+def set_install_git_check(store, installation_id):
+    # Allow a one-minute timer tick, a bounded fetch and a retry after contention.
+    with store.connect() as db:
+        if installation_id is None:
+            db.execute('DELETE FROM metadata WHERE key=?', (INSTALL_GIT_CHECK,))
+            return
+        now = time.time()
+        request = dict(installation_id=installation_id, requested_at=now, expires_at=now + 180)
+        db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', (INSTALL_GIT_CHECK, json.dumps(request)))
+
+
+def finish_install_git_check(store, installation_id):
+    # A slow probe that started before a second install cannot acknowledge that install.
+    with store.connect() as db:
+        db.execute("DELETE FROM metadata WHERE key=? AND json_extract(value, '$.installation_id')=?",
+                   (INSTALL_GIT_CHECK, installation_id))
 
 
 def read(store):
@@ -197,6 +218,8 @@ def leases(store, task_class, exclusive_groups=None):
 
 def preferred_maintenance(store, task_class):
     """Called under admission.lock before taking leases; probes never retain locks."""
+    if task_class == 'research' and pending_install_git_check(store.directory):
+        return 'Waiting for the post-install Git check before starting automatic training'
     if task_class != 'git' and not task_class.startswith('autofix:'):
         return None
     from . import install_request
