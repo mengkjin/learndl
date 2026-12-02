@@ -202,6 +202,12 @@ LaunchAgent 为 `com.learndl.artifact-exchange`，固定当前解释器、项目
 
 接收日志：`.local_resources/artifact_exchange/receiver.log`，每份 2 MB，保留三份旧日志。上次结果在 `last_receive.json`，长期成功回执在 `received/`。
 
+同一接收器处理 Task Center 的到期日志。研究、邮件和生产投递使用 `artifact_exchange/` 包，
+存储日报原地读取 `persistent/storage_insights/`，远程任务输出从 `runtime/` 压缩至
+`results/external/task_center/<来源主机>/`，接收索引留在私有状态目录。任务接收和清理状态分别记录为
+`task_archived` 和 `task_released`。部署顺序和保留规则见
+[Task Center 的远程任务同步](../../configs/automation/README.md#task-center-的远程任务同步)。
+
 ## 6. 研究脚本接口与邮件行为
 
 ```python

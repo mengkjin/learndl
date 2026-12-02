@@ -922,7 +922,8 @@ its migration manifest together in the same commit.
 共享目录为 `runtime/<SHA256(source_host)>/`，主机 `heartbeat.json` 每轮更新，
 `index.json` 只在任务列表或状态变化时更新。各任务的 `manifest.json` 单独描述日志代次和字节范围。
 新版协议为 v2，本机读端同时支持 v1；切换发布器时直接承接 v1 卷和偏移，保留原字节。
-升级应先更新本机读端，再更新服务器发布器及安装配置。
+永久归档升级先更新 Mac 接收端，再更新服务器发布端。已有采样 timer 和接收 LaunchAgent 直接使用新版代码。
+接收端会提前归档旧版发布器仍留在共享目录中的已完成任务。
 
 日志文件附 UTC 时间标签和字节范围，发布后只创建、删除。
 每轮没有新增字节就不创建日志文件。保留最近三个原始小片，较老的连续原始片达到
@@ -936,8 +937,15 @@ its migration manifest together in the same commit.
 批间检查代码维护请求，每次服务运行最多补传约 20 秒，再交由下一次定时触发继续。
 日志轮换、截断无法恢复的区间会显示缺失提示并使用新代次。
 脚本退出前把运行日志原子移至私有 `remote_monitor/pending/`，与运行日志应位于同一文件系统。
-移交失败保留原文件。任务结束后进入「已完成」，最终输出发布完成后保留 7 天再清理。
-升级时，尚未清理的日志会按最初的发布完成时间延长到 7 天。
+移交失败保留原文件。任务结束后进入「已完成」，最终输出发布完成满 7 天后，
+Mac 的五分钟接收任务将分片和清单验证后写成 ZIP，并在私有 SQLite 索引中登记。
+收到归档回执后，服务器撤下共享索引并释放暂存，Mac 再清理对应的共享任务目录。
+Mac 离线或分片未齐时，服务器继续保留日志。已有的一台 Mac 接收机负责永久归档。
+日志默认保存于 `results/external/task_center/<来源主机>/`，接收索引位于
+`.local_resources/artifact_exchange/remote_monitor/archive.sqlite3`。可在「已完成」选择「全部」
+或通过日期筛选打开。部署前已从共享目录消失的日志不在此归档范围。
+如仍需发布端直接到期删除，可在发布端 artifact exchange 配置中显式设置
+`"task_log_cleanup": "publisher_expiry"`。默认值为 `"receiver_archive"`。
 
 本机任务中心通过 Learndl Monitor 控制台启动，也可使用
 `uv run --frozen python -m src.api.task_monitor.launch --open`。
@@ -949,7 +957,7 @@ its migration manifest together in the same commit.
 `Reload logs` 清除当前任务缓存，服务重启后按需重建。
 远程任务分别显示上次采样和最近输出时间。主机心跳超过 60 秒显示等待新快照，
 超过 3 分钟显示采样或同步延迟。采样器错误记录在 `scheduling/auxiliary/remote_monitor.json`。
-两端离线超过完成后保留窗口可能错过远程日志。
+已归档任务可以继续查看原有代次和日志范围。
 
 任务中心通过 Monitor 警告栏显示本机和已同步服务器的补丁进度，包括等待、执行、待核对和部分完成。补丁失败或中断时可展开查看尝试次数和账本记录的原因，重试完成、数据版本就绪后清除该主机的警告。
 补丁持有独占代码锁期间，由执行器每 15 秒更新同一共享主机目录的 `version-patch.json`。

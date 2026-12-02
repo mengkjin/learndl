@@ -9,8 +9,8 @@ import time
 import portalocker
 
 from src.automation import version_patch
+from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.console import logger
-from src.shared.file_ops import atomic_json
 
 __all__ = ['FILENAME', 'snapshot', 'publish', 'publisher']
 
@@ -76,10 +76,10 @@ def publish(root, runtime, config):
     from .remote_transport import task_key
 
     try:
-        path = config.shared_root / 'runtime' / task_key(config.source_host) / FILENAME
+        path = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host) / FILENAME
         progress = snapshot(root, runtime)
         if progress is not None:
-            atomic_json(path, dict(host=config.source_host, **progress))
+            RUNTIME_STATE.publish_json(path, dict(host=config.source_host, **progress))
         elif path.exists():
             path.unlink()
     except Exception as exc:

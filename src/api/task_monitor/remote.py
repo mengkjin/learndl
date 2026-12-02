@@ -93,7 +93,8 @@ def publish_once() -> int:
     private.mkdir(parents=True, exist_ok=True)
     try:
         with portalocker.Lock(str(private / 'publish.lock'), timeout=0):
-            publisher = Publisher(config.shared_root, config.state, config.source_host)
+            publisher = Publisher(config.shared_root, config.state, config.source_host,
+                                  cleanup=config.task_log_cleanup)
             state_path = private / 'state.json'
             state = json.loads(state_path.read_text()) if state_path.exists() else {'tasks': {}}
             finalized = {identity for identity, record in state['tasks'].items() if record.get('expires_at')}

@@ -4,8 +4,10 @@ from __future__ import annotations
 import codecs
 import json
 from collections import OrderedDict
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
+from zipfile import BadZipFile, ZipFile
 
 from .remote import CHUNK_BYTES, task_key
 
@@ -22,6 +24,16 @@ class _Segment(TypedDict):
     file: str
 
 
+def volume_segments(task):
+    if task.get('segments') is not None:
+        return task['segments']
+    return [_Segment(generation=history['generation'], start=offset,
+                     end=min(offset + CHUNK_BYTES, history['offset']),
+                     file=f"{history['generation']}-{offset // CHUNK_BYTES:08d}.bin")
+            for history in [*task.get('previous', ()), task]
+            for offset in range(0, history['offset'], CHUNK_BYTES)]
+
+
 class RemoteCache:
     def __init__(self, max_bytes=64 * 1024 * 1024):
         self.max_bytes = max_bytes
@@ -30,18 +42,22 @@ class RemoteCache:
         self.documents = {}
         self.rendered = OrderedDict()
 
-    def document(self, path):
+    def document(self, path, *, member=None):
         try:
             stat = path.stat()
             token = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
             previous = self.documents.get(str(path))
             if previous is None or previous[0] != token:
-                value = json.loads(path.read_text())
+                if member is None:
+                    value = json.loads(path.read_text())
+                else:
+                    with ZipFile(path) as archive:
+                        value = json.loads(archive.read(member))
                 if not isinstance(value, dict):
                     raise ValueError('Invalid remote monitor document')
                 self.documents[str(path)] = (token, value)
             return self.documents[str(path)][1]
-        except (OSError, ValueError):
+        except (OSError, ValueError, BadZipFile, KeyError):
             previous = self.documents.get(str(path))
             return previous[1] if previous else None
 
@@ -78,7 +94,8 @@ class RemoteCache:
         for identity in list(self.rendered):
             if identity[:2] == prefix:
                 self.total -= len(self.rendered.pop(identity).encode('utf-8'))
-        self.documents.pop(str(root / 'tasks' / task_key(task_id) / 'manifest.json'), None)
+        document = root if root.suffix == '.zip' else root / 'tasks' / task_key(task_id) / 'manifest.json'
+        self.documents.pop(str(document), None)
 
     def prune(self, root, task_ids):
         for identity in list(self.ranges):
@@ -94,15 +111,15 @@ class RemoteCache:
                 del self.documents[name]
 
     def read(self, root, task, start, end):
+        with ExitStack() as resources:
+            return self._read(root, task, start, end, resources)
+
+    def _read(self, root, task, start, end, resources):
         identity = (str(root), task['task_id'], task['generation'])
         position = start
         parts = []
-        segments: list[_Segment] | None = task.get('segments')
-        if segments is None:
-            segments = [_Segment(generation=task['generation'], start=offset,
-                                 end=min(offset + CHUNK_BYTES, task['offset']),
-                                 file=f"{task['generation']}-{offset // CHUNK_BYTES:08d}.bin")
-                        for offset in range(0, task['offset'], CHUNK_BYTES)]
+        segments = volume_segments(task)
+        archive = None
         while position < end:
             cached = next((key for key in self.ranges if key[:3] == identity and key[3] <= position < key[4]), None)
             if cached is not None:
@@ -121,12 +138,17 @@ class RemoteCache:
                 filename = segment['file']
                 if Path(filename).name != filename:
                     raise ValueError('Invalid remote log filename')
-                path = root / 'tasks' / task_key(task['task_id']) / filename
                 try:
-                    with path.open('rb') as stream:
+                    if root.suffix == '.zip':
+                        if archive is None:
+                            archive = resources.enter_context(ZipFile(root))
+                        source = archive.open(filename)
+                    else:
+                        source = (root / 'tasks' / task_key(task['task_id']) / filename).open('rb')
+                    with source as stream:
                         stream.seek(position - segment['start'])
                         data = stream.read(stop - position)
-                except OSError:
+                except (OSError, BadZipFile, KeyError):
                     return None
                 if len(data) != stop - position:
                     return None

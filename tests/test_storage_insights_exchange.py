@@ -1,6 +1,7 @@
 """Static storage report publication uses isolated shares and no email."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import runpy
 import sqlite3
@@ -19,7 +20,7 @@ class StorageInsightsExchangeTest(TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve()
         self.root = self.base / 'project'
         self.root.mkdir()
         (self.root / 'data.txt').write_text('test')
@@ -109,12 +110,12 @@ class StorageInsightsExchangeTest(TestCase):
             with self.assertRaises(OSError):
                 self.publish(tomorrow)
         self.assertEqual(self.target.read_bytes(), before)
-        original = Path.replace
+        original = os.replace
         def fail_replace(path, destination):
             if Path(destination) == self.target:
                 raise OSError('publish interrupted')
             return original(path, destination)
-        with patch.object(Path, 'replace', fail_replace):
+        with patch('src.shared.file_ops.os.replace', fail_replace):
             with self.assertRaises(OSError):
                 self.publish(tomorrow)
         self.assertEqual(self.target.read_bytes(), before)

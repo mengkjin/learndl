@@ -505,10 +505,10 @@ function displayTask(row, group) {
   $('metadata').replaceChildren(...Object.entries(metadata).filter(([,value]) => value != null)
     .flatMap(([key,value]) => [element('dt', t(key)), element('dd', value)]));
   const server = hosts.find(entry => entry.id === host);
-  const sampling = remote && (server?.sample_status ?? 'firstSample');
+  const sampling = remote && !row.archived && (server?.sample_status ?? 'firstSample');
   const sample = $('remote-sample');
   sample.hidden = !remote;
-  sample.textContent = remote ? [t('sampled') + ' ' + date(server?.sampled_at),
+  sample.textContent = remote ? [!row.archived && t('sampled') + ' ' + date(server?.sampled_at),
     t('lastOutput') + ' ' + date(row.output_at), sampling && t(sampling)].filter(Boolean).join(' · ') : '';
   $('command').textContent = row.cmd || '';
   $('command').hidden = !row.cmd;

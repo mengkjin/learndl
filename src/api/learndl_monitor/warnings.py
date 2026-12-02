@@ -8,6 +8,7 @@ import subprocess
 from threading import Lock
 import time
 
+from src.automation.artifact_exchange.share import RUNTIME_STATE
 from .warning import MonitorWarning, WarningField, WarningSolution
 
 __all__ = ['common_warnings', 'warning_response']
@@ -166,7 +167,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
     if shared_root is None:
         return result
     local_directory = task_key(source_host) if source_host else None
-    for path in sorted((shared_root / 'runtime').glob('*/' + patch_progress.FILENAME)):
+    for path in sorted(RUNTIME_STATE.root(shared_root).glob('*/' + patch_progress.FILENAME)):
         try:
             progress = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):

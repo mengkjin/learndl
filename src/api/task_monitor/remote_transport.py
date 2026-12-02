@@ -9,13 +9,15 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.automation.artifact_exchange.share import EXPIRING_TASK_LOGS, RUNTIME_STATE, TASK_LOGS
 from src.shared.file_ops import atomic_json
 
-__all__ = ['CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'task_key', 'Publisher']
+__all__ = ['CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'task_key', 'handoff_path', 'Publisher']
 
 CHUNK_BYTES = 256 * 1024
 ROUND_BYTES = 4 * 1024 * 1024
-RETENTION = 7 * 24 * 3600
+assert TASK_LOGS.retention is not None
+RETENTION = TASK_LOGS.retention
 _LEGACY_RETENTION = 24 * 3600
 _HIDDEN_RETENTION = 24 * 3600
 
@@ -24,24 +26,26 @@ def task_key(task_id: str) -> str:
     return hashlib.sha256(task_id.encode()).hexdigest()
 
 
+def handoff_path(identity, phase):
+    return Path('handoff') / f'{identity}.{phase}.json'
+
+
 class Publisher:
-    def __init__(self, shared: Path, private: Path, host: str):
-        self.shared = shared / 'runtime' / task_key(host)
+    def __init__(self, shared: Path, private: Path, host: str, *, cleanup=TASK_LOGS.cleanup):
+        self.shared = TASK_LOGS.root(shared) / task_key(host)
         self.private = private / 'remote_monitor'
         self.host = host
+        self.route = {route.cleanup: route for route in (TASK_LOGS, EXPIRING_TASK_LOGS)}[cleanup]
 
     def _finish(self, journal):
         for operation in journal['writes']:
             target = self.shared / operation['target']
             source = self.private / operation['source']
-            target.parent.mkdir(parents=True, exist_ok=True)
             if operation['immutable'] and target.exists():
                 if target.read_bytes() != source.read_bytes():
                     raise ValueError('Immutable log range has conflicting contents')
                 continue
-            temporary = target.with_suffix('.tmp')
-            shutil.copyfile(source, temporary)
-            temporary.replace(target)
+            RUNTIME_STATE.publish_bytes(target, source.read_bytes())
         atomic_json(self.private / 'state.json', journal['state'])
         for name in journal['delete']:
             path = self.shared / name
@@ -49,6 +53,8 @@ class Publisher:
                 shutil.rmtree(path)
             else:
                 path.unlink(missing_ok=True)
+        for name in journal.get('expired', []):
+            EXPIRING_TASK_LOGS.remove(self.shared / name, after='publisher_expiry')
         for name in journal['pending_delete']:
             (self.private / 'pending' / name).unlink(missing_ok=True)
         (self.private / 'journal.json').unlink()
@@ -66,7 +72,9 @@ class Publisher:
         staging.mkdir()
         state_path = self.private / 'state.json'
         state = json.loads(state_path.read_text()) if state_path.exists() else {'tasks': {}, 'cursor': 0}
-        writes, deleted, pending_delete = [], [], []
+        writes, deleted, expired, pending_delete, releases = [], [], [], [], []
+        retired = {key: until for key, until in state.get('retired', {}).items() if now < until}
+        state['retired'] = retired
         self._staged = {}
 
         def stage(target, data, immutable=False):
@@ -84,8 +92,12 @@ class Publisher:
                 published[str(target)] = digest
 
         for task in tasks:
-            record = state['tasks'].setdefault(task_key(task['task_id']), {'offset': 0, 'generation': 0})
-            record['task'] = task
+            identity = task_key(task['task_id'])
+            if identity in retired:
+                continue
+            record = state['tasks'].setdefault(identity, {'offset': 0, 'generation': 0})
+            if 'expires_at' not in record:
+                record['task'] = task
             record.pop('hidden_since', None)
         for task_id in hidden:
             if (record := state['tasks'].get(task_key(task_id))) is not None:
@@ -102,19 +114,36 @@ class Publisher:
             task = record['task']
             directory = Path('tasks') / identity
             expires_at = record.get('expires_at')
-            if expires_at is not None and 'finalized_at' not in record:
+            legacy_expiry = expires_at is not None and 'finalized_at' not in record
+            if legacy_expiry and expires_at is not None:
                 # Existing logs retain their original publication time on upgrade.
                 record['finalized_at'] = expires_at - _LEGACY_RETENTION
                 record['expires_at'] = record['finalized_at'] + RETENTION
             hidden_since = record.get('hidden_since')
-            if (record.get('expires_at', float('inf')) <= now
-                    or hidden_since is not None and hidden_since + _HIDDEN_RETENTION <= now):
-                deleted.append(str(directory))
+            due = record.get('expires_at', float('inf')) <= now
+            hidden_expired = expires_at is None and hidden_since is not None and hidden_since + _HIDDEN_RETENTION <= now
+            receipt = None
+            manifest = directory / 'manifest.json'
+            if due and self.route.cleanup == 'receiver_archive' and record.get('cleanup') == self.route.cleanup:
+                expected = state.get('metadata', {}).get(str(manifest))
+                if expected:
+                    document = TASK_LOGS.document(self.shared / handoff_path(identity, 'received'))
+                    if document == {'manifest_sha256': expected}:
+                        receipt = document
+            if receipt or hidden_expired or (due and self.route.cleanup == 'publisher_expiry'):
+                if receipt:
+                    releases.append((handoff_path(identity, 'released'), receipt))
+                elif hidden_expired:
+                    deleted.append(str(directory))
+                else:
+                    expired.append(str(directory))
                 pending_delete.extend([identity + '.md', identity + '.json'])
                 del state['tasks'][identity]
-                state.get('metadata', {}).pop(str(directory / 'manifest.json'), None)
+                state.get('metadata', {}).pop(str(manifest), None)
+                if not hidden_expired:
+                    retired[identity] = now + 120  # Covers collector overlap and repeated backlog ticks.
                 continue
-            if hidden_since is not None:
+            if hidden_since is not None and expires_at is None:
                 # Retain its output briefly in case a distinct scheduler phase returns.
                 continue
             # Adopt v1 volumes as immutable historical ranges, including its partial last volume.
@@ -128,10 +157,12 @@ class Publisher:
                             file=f"{history['generation']}-{start // CHUNK_BYTES:08d}.bin"))
                 record.pop('preview', None)
                 record.pop('preview_mtime', None)
-            pending = self.private / 'pending' / (identity + '.md')
-            source = pending if pending.exists() else Path(task['log']) if task.get('log') else None
             active = task['status'] in ('starting', 'running')
-            if source and not record.get('expires_at') and source.is_file():
+            source = None
+            if expires_at is None:
+                pending = self.private / 'pending' / (identity + '.md')
+                source = pending if pending.exists() else Path(task['log']) if task.get('log') else None
+            if source and source.is_file():
                 with source.open('rb') as stream:
                     stat = os.fstat(stream.fileno())
                     source_identity = [stat.st_dev, stat.st_ino]
@@ -165,24 +196,34 @@ class Publisher:
                 record.update(finalized_at=now, expires_at=now + RETENTION)
             if not record.get('expires_at') or finalizing:
                 self._compact(record, directory, stage, deleted)
-            summary = dict(task, key=identity, generation=record['generation'], offset=record['offset'],
+            summary = dict(task)
+            summary.update(key=identity, generation=record['generation'], offset=record['offset'],
                            size=record.get('size', 0), complete=record.get('complete', False),
                            output_at=record.get('output_at'), gap=record.get('gap', False),
                            previous=record.get('previous', []), expires_at=record.get('expires_at'),
                            segments=record['segments'], version=2)
             summary.pop('log', None)
-            metadata(directory / 'manifest.json', summary)
+            cleanup = self.route.cleanup if record.get('expires_at') is not None else None
+            if cleanup:
+                summary['cleanup'] = cleanup
+            if (expires_at is None or legacy_expiry or cleanup != record.get('cleanup')
+                    or str(manifest) not in state.get('metadata', {})):
+                metadata(manifest, summary)
+                record['cleanup'] = cleanup
             summaries.append(summary)
         summaries.sort(key=lambda task: task['key'])
         index_tasks = [{name: value for name, value in task.items() if name in
-                       {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive', 'linked_ids'}}
+                       {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive',
+                        'linked_ids', 'expires_at', 'cleanup'}}
                        for task in summaries]
         metadata(Path('index.json'), dict(version=2, host=self.host, tasks=index_tasks))
+        for path, receipt in releases:
+            stage(path, json.dumps(receipt).encode())
         metadata(Path('heartbeat.json'), dict(sampled_at=now))
         state['cursor'] += 1
         state['collected_at'] = now
         state['run_links'] = True
-        journal = dict(state=state, writes=writes, delete=deleted, pending_delete=pending_delete)
+        journal = dict(state=state, writes=writes, delete=deleted, expired=expired, pending_delete=pending_delete)
         atomic_json(journal_path, journal)
         self._finish(journal)
         return dict(version=2, host=self.host, sampled_at=now, tasks=summaries)

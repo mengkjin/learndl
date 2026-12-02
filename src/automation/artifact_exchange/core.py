@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
+from .share import PACKAGES, TASK_LOGS
 
 __all__ = [
     'MAX_BYTES',
@@ -93,6 +94,7 @@ class Config:
     max_files: int = MAX_FILES
     source_host: str = field(default_factory=socket.gethostname)
     production_root: Path | None = None
+    task_log_cleanup: str = TASK_LOGS.cleanup
 
     def __post_init__(self):
         paths = ('shared_root', 'state', 'results')
@@ -105,6 +107,8 @@ class Config:
             setattr(self, name, real_tree(p))
         if self.role not in ('publisher', 'receiver') or self.max_bytes <= 0 or self.max_files <= 0:
             raise ValueError('Invalid role or limits')
+        if self.task_log_cleanup not in ('receiver_archive', 'publisher_expiry'):
+            raise ValueError('Invalid task log cleanup policy')
         for p in (self.state, self.results, self.production_root):
             if p is None:
                 continue
@@ -123,7 +127,7 @@ class Config:
 
     @property
     def inbox(self):
-        return self.shared_root / 'artifact_exchange'
+        return PACKAGES.root(self.shared_root)
 
     @property
     def production(self):
@@ -473,8 +477,7 @@ def _send(record, ledger, config) -> dict[str, Any]:
     if record['status'] == 'published':
         (ledger.parent / 'package.zip').unlink(missing_ok=True)
         return record
-    if not (config.shared_root / '.stfolder').exists():
-        raise ValueError('Syncthing folder marker missing; configure shared root first')
+    PACKAGES.require_share(config.shared_root)
     archive = ledger.parent / 'package.zip'
     if digest(archive) != record['sha256']:
         raise ValueError('Spool checksum mismatch')
@@ -486,16 +489,7 @@ def _send(record, ledger, config) -> dict[str, Any]:
         _copy(archive, staging)
         if target.exists() and digest(target) != record['sha256']:
             raise ValueError('Publication conflict')
-        for attempt in range(3):
-            try:
-                real_tree(target.parent).mkdir(parents=True, exist_ok=True)
-                os.replace(staging, target)
-                break
-            except FileNotFoundError:
-                # Synced empty-directory deletion may race with publication.
-                if attempt == 2 or not staging.exists():
-                    raise
-        fsync_dir(target.parent)
+        PACKAGES.install(staging, target)
     record['status'] = 'published'
     atomic_json(ledger, record)
     archive.unlink(missing_ok=True)
@@ -782,8 +776,7 @@ def _receive(archive, config):
 def _finish_receive(archive, archive_hash, manifest, target):
     if digest(archive) != archive_hash:
         raise ValueError('Package changed before cleanup')
-    archive.unlink()
-    fsync_dir(archive.parent)
+    PACKAGES.remove(archive, after='on_receive')
     return {'status': 'received', 'id': manifest['id'], 'target': str(target)}
 
 
@@ -822,8 +815,7 @@ def receive(config):
         return []
     output = []
     with locked(config, 'receive'):
-        if not (config.shared_root / '.stfolder').exists():
-            raise ValueError('Syncthing folder marker missing')
+        PACKAGES.require_share(config.shared_root)
         real_tree(config.inbox)
         for p in sorted(config.inbox.rglob('*.transfer.zip')):
             try:
@@ -831,5 +823,7 @@ def receive(config):
             except Exception as exc:
                 output.append({'status': 'failed', 'file': str(p), 'error': str(exc)})
         output.extend(_prune_empty_routes(config))
+        from src.api.task_monitor.remote_archive import receive_task_logs
+        output.extend(receive_task_logs(config))
         atomic_json(config.state / 'last_receive.json', output)
     return output

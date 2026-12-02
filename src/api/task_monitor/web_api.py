@@ -13,6 +13,7 @@ from functools import cached_property
 
 from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning
+from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
@@ -20,6 +21,7 @@ from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
 from .output import OutputCache, format_live_output, parse_live_output
 from . import patch_progress
 from .remote import CHUNK_BYTES, task_key
+from .remote_archive import MANIFEST, TaskArchive
 from .remote_reader import RemoteCache
 from .resources import sample_resources
 
@@ -103,10 +105,11 @@ def date_bounds(params, field):
 
 
 class TaskCenter:
-    def __init__(self, repository=None, shared_root=None, *, local_host=None):
+    def __init__(self, repository=None, shared_root=None, *, local_host=None, archive=None):
         self.repository = repository if repository is not None else TaskMonitorRepository()
         self.shared_root = shared_root
         self.local_host = local_host
+        self.archive = archive
         self.remote_cache = RemoteCache()
         self.remote_lock = threading.Lock()
         self.training_lock = threading.Lock()
@@ -181,7 +184,8 @@ class TaskCenter:
 
         with self.training_lock:
             local_attempts = self.repository.scheduled_attempts()
-            hosts = self.remote_list(index_training=True, local_attempt_ids={task.task_id for task in local_attempts})
+            hosts = self.remote_list(index_training=True, include_archive=finished,
+                                     local_attempt_ids={task.task_id for task in local_attempts})
             local_host = self.local_host or socket.gethostname()
             local_id = task_key(local_host)
             own_snapshots = [host for host in hosts if host['id'] == local_id or host['name'] == local_host]
@@ -217,7 +221,7 @@ class TaskCenter:
                           not known.intersection([row['task_id'], *(part['task_id'] for part in row.get('parts', ()))])]
             if not owned or candidates:
                 server = {key: host[key] for key in ('id', 'name', 'sampled_at')}
-                server['sample_status'] = snapshot_status(server, now)
+                server['sample_status'] = snapshot_status(server, now) if host['live'] else ''
                 servers.append(server)
                 if server['sample_status'] == 'delayedSample':
                     warnings.append(snapshot_warning(server).payload())
@@ -340,8 +344,10 @@ class TaskCenter:
                 if config is None:
                     return {}
                 self.shared_root = config.shared_root
+                if self.archive is None:
+                    self.archive = TaskArchive(config)
         hosts = {}
-        directories = self.shared_root / 'runtime'
+        directories = RUNTIME_STATE.root(self.shared_root)
         for root in sorted({path.parent for name in ('index.json', patch_progress.FILENAME)
                             for path in directories.glob('*/' + name)}):
             packet = self.remote_cache.document(root / 'index.json')
@@ -353,15 +359,28 @@ class TaskCenter:
                     hosts[root.name] = (root, dict(version=2, host=progress['host'], tasks=[]))
         return hosts
 
-    def remote_list(self, *, index_training=False, local_attempt_ids=()):
+    def remote_list(self, *, index_training=False, include_archive=False, local_attempt_ids=()):
         with self.remote_lock:
             hosts = []
-            for identity, (root, packet) in self.remote_hosts().items():
-                tasks = packet['tasks']
-                self.remote_cache.prune(root, {task['task_id'] for task in tasks})
+            snapshots = self.remote_hosts()
+            archived = {}
+            if include_archive and self.archive is not None:
+                for entry in self.archive.entries():
+                    host, entries = archived.setdefault(task_key(entry.host), (entry.host, {}))
+                    entries[entry.task['task_id']] = entry.task
+            for identity in sorted(snapshots.keys() | archived.keys()):
+                host, history = archived.get(identity, (None, {}))
+                root, packet = snapshots.get(identity, (None, {'host': host, 'tasks': [], 'version': 2}))
+                current = {task['task_id']: task for task in packet['tasks']}
+                if root is not None:
+                    self.remote_cache.prune(root, set(current))
+                tasks = {**history, **current}.values()
+
                 def log_prefix(task, limit):
+                    if task['task_id'] not in current:
+                        return b''  # Archived links were extracted at reception.
                     if packet['version'] == 2:
-                        task = self.remote_cache.document(root / 'tasks' / task_key(task['task_id']) / 'manifest.json')
+                        task = self.remote_cache.document(root / 'tasks' / task_key(task['task_id']) / MANIFEST)
                     if not task or not task.get('offset'):
                         return b''
                     return self.remote_cache.read(root, task, 0, min(limit, task['offset'])) or b''
@@ -378,7 +397,8 @@ class TaskCenter:
                 for row in tasks:
                     if not row['task_id'].startswith('managed:scheduler:'):
                         continue
-                    ids = row.get('linked_ids') or fallback.get(row['task_id'], ())
+                    ids = (row.get('linked_ids') or history.get(row['task_id'], {}).get('linked_ids')
+                           or fallback.get(row['task_id'], ()))
                     parts = [summaries[key] for key in ids if key in summaries and not key.startswith('managed:')]
                     if parts:
                         parent = summaries[row['task_id']]
@@ -396,11 +416,18 @@ class TaskCenter:
                             continue
                         if owned and task_id in local_attempt_ids:
                             continue
+                        evidence = history.get(task_id, {}).get('training_evidence')
+                        if evidence is not None and summaries[task_id]['status'] in TERMINAL:
+                            self.training.observe(packet['host'], summaries[task_id], parents.get(task_id),
+                                                  evidence=evidence)
+                            continue
+                        if task_id not in current:
+                            continue
 
                         def read(paused):
                             manifest = task
                             if packet['version'] == 2:
-                                manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / 'manifest.json')
+                                manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / MANIFEST)
                             if not manifest or not (end := manifest.get('offset')):
                                 return '', ''
                             head = self.remote_cache.text(root, manifest, 0, min(end, training_titles.HEAD_BYTES))
@@ -408,27 +435,33 @@ class TaskCenter:
                             return head, tail
 
                         self.training.observe(packet['host'], summaries[task_id], parents.get(task_id), read)
-                heartbeat = self.remote_cache.document(root / 'heartbeat.json') if packet['version'] == 2 else packet
-                path = root / patch_progress.FILENAME
-                progress = self.remote_cache.document(path) if path.is_file() else None
+                heartbeat = self.remote_cache.document(root / 'heartbeat.json') if root and packet['version'] == 2 else packet
+                progress = self.remote_cache.document(root / patch_progress.FILENAME) if root else None
                 hosts.append(dict(id=identity, name=packet['host'], sampled_at=(heartbeat or {}).get('sampled_at'),
-                                  tasks=[row for key, row in summaries.items() if key not in hidden], version_patch=progress))
+                                  live=root is not None, tasks=[row for key, row in summaries.items() if key not in hidden],
+                                  version_patch=progress))
             return hosts
 
     def remote_task(self, host, task_id):
         associated = self.remote_hosts().get(host)
-        if associated is None:
-            raise LookupError('Server snapshot no longer available')
-        root, packet = associated
-        task = next((row for row in packet['tasks'] if row['task_id'] == task_id), None)
-        if task is None:
-            raise LookupError('Remote task no longer available')
-        if packet['version'] == 2:
-            manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / 'manifest.json')
-            if not manifest:
-                return root, task, True
-            task = {**manifest, **task}
-        return root, task, False
+        if associated is not None:
+            root, packet = associated
+            task = next((row for row in packet['tasks'] if row['task_id'] == task_id), None)
+            if task is not None:
+                if packet['version'] == 1:
+                    return root, task, False
+                manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / MANIFEST)
+                if manifest:
+                    return root, {**manifest, **task}, False
+        entry = self.archive.find(host, task_id) if self.archive is not None else None
+        if entry:
+            manifest = self.remote_cache.document(entry.path, member=MANIFEST)
+            if manifest:
+                return entry.path, {**manifest, 'archived': True}, False
+            raise LookupError('Archived task output is unavailable')
+        if associated is not None and task is not None:
+            return root, task, True
+        raise LookupError('Remote task no longer available')
 
     def remote_detail(self, params):
         with self.remote_lock:

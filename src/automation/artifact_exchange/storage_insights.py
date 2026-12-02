@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import re
-import tempfile
 from datetime import datetime
 from threading import Lock
 from html.parser import HTMLParser
@@ -14,6 +12,7 @@ from pathlib import Path
 import portalocker
 
 from .core import Config, component, sandboxed
+from .share import STORAGE_REPORTS
 
 __all__ = ['metadata', 'embed_metadata', 'daily_storage_reports', 'refresh_daily_safe',
            'publish_daily', 'publish_daily_safe', 'ReportCatalog']
@@ -101,7 +100,7 @@ def publish_daily(root, updated_at, *, config=None, now=None, force=False, repor
     root = Path(root).resolve(strict=True)
     now = now or datetime.now().astimezone()
     today = now.date().isoformat()
-    target = config.shared_root / 'persistent' / 'storage_insights' / component(config.source_host) / 'latest.html'
+    target = STORAGE_REPORTS.root(config.shared_root) / component(config.source_host) / 'latest.html'
     private = config.state / 'storage_insights'
     private.mkdir(parents=True, exist_ok=True)
     try:
@@ -140,19 +139,7 @@ def publish_daily(root, updated_at, *, config=None, now=None, force=False, repor
             content = embed_metadata(content, info)
             content = content.replace('<h1>Project Storage Report</h1>',
                                       '<h1>Project Storage Report</h1><p>Source: ' + html.escape(config.source_host) + '</p>', 1)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent,
-                                                 prefix='.storage-', suffix='.tmp', delete=False) as output:
-                    temporary = Path(output.name)
-                    output.write(content)
-                    output.flush()
-                    os.fsync(output.fileno())
-                temporary.replace(target)
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
+            STORAGE_REPORTS.publish_bytes(target, content.encode('utf-8'))
             return 'published'
     except portalocker.LockException:
         return 'publication in progress'
@@ -170,7 +157,7 @@ def publish_daily_safe(root, updated_at, *, force=False, report=None):
 class ReportCatalog:
     """Cache metadata and HTML by local replacement identity, retaining the last good report."""
     def __init__(self, shared_root):
-        self.root = Path(shared_root) / 'persistent' / 'storage_insights'
+        self.root = STORAGE_REPORTS.root(shared_root)
         self.entries = {}
         self.lock = Lock()
 

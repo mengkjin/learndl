@@ -13,9 +13,9 @@ class RemotePublicationTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.log = self.root / 'source.md'
-        self.publisher = Publisher(self.root / 'shared', self.root / 'private', 'server')
+        self.publisher = Publisher(self.root / 'shared', self.root / 'private', 'server', cleanup='publisher_expiry')
         self.task = dict(task_id='run-1', script='train.py', status='running', log=str(self.log))
 
     def tick(self, now=100):
@@ -122,7 +122,7 @@ class RemotePublicationTest(unittest.TestCase):
         state_path.write_text(json.dumps(state))
         segment = self.publisher.shared / 'tasks' / task['key'] / task['segments'][0]['file']
         original_mtime = segment.stat().st_mtime_ns
-        self.publisher = Publisher(self.root / 'shared', self.root / 'private', 'server')
+        self.publisher = Publisher(self.root / 'shared', self.root / 'private', 'server', cleanup='publisher_expiry')
 
         upgraded, = self.publisher.tick([], now=100 + one_day)['tasks']
         self.assertEqual(upgraded['expires_at'], 100 + 7 * one_day)
@@ -387,7 +387,8 @@ class RemotePublicationTest(unittest.TestCase):
         self.tick()
         with self.log.open('ab') as output:
             output.write(b'z' * (ROUND_BYTES + 1024))
-        config = SimpleNamespace(state=self.root / 'private', shared_root=self.root / 'shared', source_host='server')
+        config = SimpleNamespace(state=self.root / 'private', shared_root=self.root / 'shared', source_host='server',
+                                 task_log_cleanup='receiver_archive')
         repository = SimpleNamespace(runtime_dir=self.root / 'runtime')
         with patch('src.api.task_monitor.remote.settings', return_value=(config, True)), \
              patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository), \

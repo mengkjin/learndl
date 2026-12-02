@@ -10,7 +10,7 @@ from collections import defaultdict
 from src.automation.scheduling.config import entrypoint_filename_pattern
 from src.shared.file_ops import atomic_json
 
-__all__ = ['is_schedule_script', 'HEAD_BYTES', 'TAIL_BYTES', 'read_local_evidence', 'TrainingTitles']
+__all__ = ['is_schedule_script', 'HEAD_BYTES', 'TAIL_BYTES', 'read_local_evidence', 'log_evidence', 'TrainingTitles']
 
 _SCRIPT = re.compile(entrypoint_filename_pattern('schedule_model'))
 HEAD_BYTES = 32 * 1024
@@ -49,6 +49,19 @@ def read_local_evidence(paths, *, paused):
     return '', ''
 
 
+def log_evidence(head, tail):
+    head = _plain(head)
+    names = set(_MODEL.findall(head))
+    schedule = _SCHEDULE.search(head)
+    resume = _RESUMING.search(head)
+    pause = _PAUSED.search(_plain(tail) or head) or _PAUSED.search(head)
+    model = next(iter(names)) if len(names) == 1 else None
+    if not names and schedule:
+        model = schedule[1].rsplit('/', 1)[-1]
+    return dict(model=model, confirmed_model=len(names) == 1, resuming=resume[1] == 'True' if resume else None,
+                resume_ticket=pause[1].lower() if pause else None)
+
+
 class TrainingTitles:
     def __init__(self, path):
         self.path = path
@@ -62,7 +75,7 @@ class TrainingTitles:
         except (OSError, ValueError, TypeError, KeyError):
             self.attempts = {}
 
-    def observe(self, host, row, scheduler, read):
+    def observe(self, host, row, scheduler, read=None, *, evidence=None):
         """Record bounded log evidence. A missing synced range can be retried."""
         task_id = row['task_id']
         key = (host, task_id)
@@ -79,21 +92,17 @@ class TrainingTitles:
         complete = confirmed_model and resuming is not None and (not paused or ticket)
         waiting = retry and retry[0] == status and retry[1] > now
         if not complete and not waiting:
-            head, tail = read(paused)
-            head = _plain(head)
-            names = set(_MODEL.findall(head))
-            schedule = _SCHEDULE.search(head)
-            resume = _RESUMING.search(head)
-            pause = _PAUSED.search(_plain(tail) or head) or _PAUSED.search(head)
-            if len(names) == 1:
-                model = next(iter(names))
-                confirmed_model = True
-            elif not model and not names and schedule:
-                model = schedule[1].rsplit('/', 1)[-1]
-            if resume:
-                resuming = resume[1] == 'True'
-            if paused and pause:
-                ticket = pause[1].lower()
+            if evidence is None:
+                if read is None:
+                    raise TypeError('Training titles require evidence or a log reader')
+                evidence = log_evidence(*read(paused))
+            if evidence['confirmed_model'] or not model:
+                model = evidence['model'] or model
+                confirmed_model = evidence['confirmed_model'] or confirmed_model
+            if evidence['resuming'] is not None:
+                resuming = evidence['resuming']
+            if paused and evidence['resume_ticket']:
+                ticket = evidence['resume_ticket']
             self.retry[key] = status, now + 15
         if not model:
             return
