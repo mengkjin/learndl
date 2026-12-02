@@ -123,9 +123,14 @@ def main():
                 self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
                 self.end_headers()
                 page = Path(__file__).with_name('index.html').read_text()
-                syncthing_access = ('role="link" aria-disabled="true"' if is_guest(self.headers) else
+                guest = is_guest(self.headers)
+                syncthing_access = ('role="link" aria-disabled="true"' if guest else
                                     'href="http://127.0.0.1:8384/" target="_blank" rel="noopener noreferrer"')
+                catalog = {'services': [dict(service, id=key, state='checking') for key, service in SERVICES.items()
+                                        if not guest or key in GUEST_SERVICES],
+                           'preferences': preferences.read()}
                 page = role_page(page, self.headers).replace('__CONSOLE_TOKEN__', token)
+                page = page.replace('__CONSOLE_CATALOG__', json.dumps(catalog).replace('<', '\\u003c'), 1)
                 self.wfile.write(page.replace('__SYNCTHING_ACCESS__', syncthing_access).encode())
                 return
             if not self.authorized():
@@ -134,7 +139,7 @@ def main():
             guest = is_guest(self.headers)
             if self.path == '/api/services':
                 self.reply({'application': 'learndl-monitor',
-                            'services': [manager.snapshot(key) for key in SERVICES if not guest or key in GUEST_SERVICES],
+                            'services': manager.snapshots(key for key in SERVICES if not guest or key in GUEST_SERVICES),
                             'preferences': preferences.read(), 'instance': instance,
                             'restart_batch': manager.restart_status()})
             elif path in ('/api/upgrade', '/api/upgrade/installation'):

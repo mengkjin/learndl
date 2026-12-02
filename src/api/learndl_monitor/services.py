@@ -45,32 +45,45 @@ class Manager:
         self.children: dict[str, subprocess.Popen] = {}
 
     def discover(self, key):
-        entry = SERVICES[key]['entry']
-        matches = []
+        return self._discover((key,))[key]
+
+    def _discover(self, keys):
+        entries = {key: SERVICES[key]['entry'] for key in keys}
+        matches = {key: [] for key in entries}
+        username = psutil.Process().username()
         for process in psutil.process_iter(['pid', 'create_time', 'cmdline', 'username']):
             try:
                 args = process.info['cmdline'] or []
-                if process.info['username'] != psutil.Process().username():
+                if process.info['username'] != username:
                     continue
-                if key in MODULE_SERVICES:
-                    valid = '-m' in args and entry in args and Path(process.cwd()).resolve() == ROOT
-                else:
-                    valid = any(Path(arg).name == 'streamlit' for arg in args) and 'run' in args and any(
-                        (Path(arg) if Path(arg).is_absolute() else Path(process.cwd()) / arg).resolve() == ROOT / entry
-                        for arg in args if arg.endswith('.py'))
-                if not valid and key == 'tasks':
-                    # Discover a pre-upgrade Streamlit instance so console Restart can replace it.
-                    valid = ('run' in args and any(Path(arg).name == 'streamlit' for arg in args)
-                             and any((Path(process.cwd()) / arg).resolve() == ROOT / 'src/api/task_monitor/launch.py'
-                                     for arg in args if arg.endswith('.py')))
-                if valid and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
-                    matches.append(process)
+                found = [key for key, entry in entries.items()
+                         if key in MODULE_SERVICES and '-m' in args and entry in args]
+                if found and Path(process.cwd()).resolve() != ROOT:
+                    found = []
+                if 'run' in args and any(Path(arg).name == 'streamlit' for arg in args):
+                    scripts = [Path(arg) for arg in args if arg.endswith('.py')]
+                    paths = {(path if path.is_absolute() else Path(process.cwd()) / path).resolve() for path in scripts}
+                    for key, entry in entries.items():
+                        if key not in MODULE_SERVICES and ROOT / entry in paths:
+                            found.append(key)
+                    # Discover a pre-upgrade Task Center so Restart can replace it.
+                    if 'tasks' in entries and 'tasks' not in found and ROOT / 'src/api/task_monitor/launch.py' in paths:
+                        found.append('tasks')
+                if found and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    for key in found:
+                        matches[key].append(process)
             except (psutil.Error, OSError, ValueError):
                 continue
-        return sorted(matches, key=lambda p: (p.info['create_time'], p.pid))
+        for processes in matches.values():
+            processes.sort(key=lambda p: (p.info['create_time'], p.pid))
+        return matches
 
-    def snapshot(self, key):
-        processes = self.discover(key)
+    def snapshots(self, keys):
+        return [self.snapshot(key, processes=processes) for key, processes in self._discover(keys).items()]
+
+    def snapshot(self, key, *, processes=None):
+        if processes is None:
+            processes = self.discover(key)
         process = processes[0] if processes else None
         result = dict(SERVICES[key], id=key, state=self.status[key] or ('running' if process else 'stopped'),
                       error=self.errors[key], pid=process.pid if process else None, created=process.info['create_time'] if process else None, count=len(processes), url='', source='', uptime=0)

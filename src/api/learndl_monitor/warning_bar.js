@@ -388,6 +388,7 @@ function mountNativeWarnings(root) {
   bar.refreshFeed = () => getWarnings(true);
   let common = null, byTab = new Map(), activeTab = location.pathname;
   let request, pollTimer, nextPoll = 0, refreshQueued = false;
+  let polling = false;
   const render = () => {
     // A known service warning can be shown while the common feed is loading.
     const specific = byTab.get(activeTab) ?? [];
@@ -396,10 +397,10 @@ function mountNativeWarnings(root) {
   };
   const schedule = () => {
     clearTimeout(pollTimer);
-    if (!document.hidden && !request) pollTimer = setTimeout(getWarnings, Math.max(0, nextPoll - Date.now()));
+    if (polling && !document.hidden && !request) pollTimer = setTimeout(getWarnings, Math.max(0, nextPoll - Date.now()));
   };
   const getWarnings = async (manual = false) => {
-    if (document.hidden) return;
+    if (!polling || document.hidden) return;
     if (request) {
       if (manual === true) refreshQueued = true;
       return;
@@ -483,7 +484,13 @@ function mountNativeWarnings(root) {
   }, true);
   document.addEventListener('visibilitychange', schedule);
   bar.start();
-  requestAnimationFrame(() => requestAnimationFrame(schedule));
+  const startPolling = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+    polling = true;
+    schedule();
+  }));
+  if (root.hasAttribute('data-warning-after-services') && root.dataset.servicesReady !== 'true') {
+    root.addEventListener('monitor-console-services-ready', startPolling, {once:true});
+  } else startPolling();
   window.dispatchEvent(new Event('monitor-warnings-ready'));
 }
 

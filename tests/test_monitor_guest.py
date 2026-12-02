@@ -90,6 +90,14 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'}, guest=False)[0], 202)
         guest_page = request('/')[1]
         admin_page = request('/', guest=False)[1]
+        def catalog(page):
+            return json.loads(page.split(b'id="console-catalog">', 1)[1].split(b'</script>', 1)[0])
+
+        guest_catalog, admin_catalog = catalog(guest_page), catalog(admin_page)
+        self.assertNotIn('research', {row['id'] for row in guest_catalog['services']})
+        self.assertIn('research', {row['id'] for row in admin_catalog['services']})
+        self.assertTrue(all(row['state'] == 'checking' for row in admin_catalog['services']))
+        manager.return_value.snapshots.assert_not_called()
         self.assertIn(b'data-monitor-role="guest"', guest_page)
         self.assertIn(b'data-monitor-role="admin"', admin_page)
         self.assertIn(b'id="syncthing-link" role="link" aria-disabled="true"', guest_page)

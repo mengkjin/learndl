@@ -33,6 +33,14 @@ class MonitorTests(unittest.TestCase):
             self.assertTrue(all(self.manager.snapshot(key)['state'] == 'stopped' for key in services.SERVICES))
             start.assert_not_called()
 
+    def test_console_status_scans_processes_once_for_all_services(self):
+        keys = ('tasks', 'storage', 'compare')
+        with patch.object(services.psutil, 'process_iter', return_value=[]) as processes:
+            rows = self.manager.snapshots(keys)
+        processes.assert_called_once()
+        self.assertEqual([row['id'] for row in rows], list(keys))
+        self.assertTrue(all(row['state'] == 'stopped' for row in rows))
+
     def test_duplicate_start_is_rejected(self):
         with patch.object(self.manager, 'discover', return_value=[MagicMock()]), \
                 patch.object(services.threading, 'Thread', ImmediateThread), patch.object(self.manager, 'start') as start:
