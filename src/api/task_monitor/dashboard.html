@@ -25,12 +25,27 @@
           <select id="language"><option value="zh">中文</option><option value="en">English</option></select>
         </label>
         <label class="monitor-field">
+          <span data-label="listView">任务列表视图</span>
+          <select id="list-view">
+            <option value="flat" data-label="flatList">单一列表</option>
+            <option value="category" data-label="categoryList">按类别</option>
+          </select>
+        </label>
+        <label class="monitor-field">
           <span data-label="outputStyle">输出样式</span>
           <select id="style">
             <option value="colored" data-label="colored">彩色文本</option>
             <option value="text" data-label="plain">纯文本</option>
           </select>
         </label>
+        <details id="category-settings">
+          <summary data-label="categoryKeywords">分类关键词</summary>
+          <ol id="category-keywords"></ol>
+          <form id="add-keyword" class="actions">
+            <input id="new-keyword" type="text" maxlength="64" required aria-label="关键词">
+            <button type="submit" data-label="addKeyword">添加</button>
+          </form>
+        </details>
         <div class="terminal-size-setting">
           <div class="actions">
             <label for="terminal-size" data-label="terminalSize">终端字号</label>
@@ -51,7 +66,8 @@
 </nav>
 <p id="error" class="error" role="alert" hidden></p>
 <main>
-  <section id="task-filters" class="strip">
+  <details id="task-filters" class="strip">
+    <summary data-label="filters">筛选</summary>
     <div class="actions filter-controls">
       <label for="computer" data-label="origin">来源</label>
       <select id="computer"><option value="all" data-label="allComputers">全部计算机</option></select>
@@ -67,8 +83,7 @@
         </select>
       </div>
     </div>
-    <details id="filters" hidden>
-      <summary data-label="filters">状态与日期</summary>
+    <div id="filters" hidden>
       <div class="actions filter-controls">
         <label class="inline"><input type="checkbox" name="status" value="complete" checked> <span data-label="complete">完成</span></label>
         <label class="inline"><input type="checkbox" name="status" value="skipped" checked> <span data-label="skipped">已跳过</span></label>
@@ -88,25 +103,29 @@
           <label><span data-label="dateTo">到</span> <input type="date" data-bound="before"></label>
         </fieldset>
       </div>
-    </details>
+    </div>
     <p id="counts" class="muted" hidden></p>
-    <p id="sample" class="muted" hidden></p>
-  </section>
+  </details>
+  <p id="sample" class="muted" hidden></p>
   <div id="workspace" class="workspace">
     <aside id="sidebar" class="panel">
-      <button id="sidebar-toggle" class="monitor-sidebar-toggle" type="button" aria-controls="task-list"><span data-label="taskList">任务列表</span></button>
-      <div id="task-list">
-      <span id="queue-title" class="muted"></span>
-      <div class="toolbar">
+      <div class="task-list-header">
+        <button id="sidebar-toggle" class="monitor-sidebar-toggle" type="button" aria-controls="task-list"><span data-label="taskList">任务列表</span></button>
         <button id="follow-task" data-label="followTask">跟随最新任务</button>
       </div>
-      <div id="cards" aria-label="Tasks"></div>
-      <div id="finished-pagination" class="actions pagination" hidden>
-        <button id="prev-page" data-label="previous">上一页</button>
-        <span id="page-info" class="muted"></span>
-        <button id="next-page" data-label="next">下一页</button>
-      </div>
-      <div id="task-list-height" class="monitor-resize-height" aria-label="调整任务列表高度"></div>
+      <div id="task-list">
+        <span id="queue-title" class="muted"></span>
+        <div id="category-list">
+          <div id="task-cards">
+            <div id="cards" tabindex="0" role="region" aria-label="Tasks"></div>
+            <div id="finished-pagination" class="actions pagination" hidden>
+              <button id="prev-page" data-label="previous">上一页</button>
+              <span id="page-info" class="muted"></span>
+              <button id="next-page" data-label="next">下一页</button>
+            </div>
+          </div>
+        </div>
+        <div id="task-list-height" class="monitor-resize-height" aria-label="调整任务列表高度"></div>
       </div>
     </aside>
     <div id="task-list-width" class="monitor-resize-width" aria-label="调整任务列表宽度"></div>

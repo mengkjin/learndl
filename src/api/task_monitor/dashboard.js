@@ -6,13 +6,21 @@ const mode = location.pathname === '/finished' ? 'finished' : 'running';
 const finished = mode === 'finished';
 const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
+const viewKey = 'learndl-tasks-list-view';
+const keywordsKey = 'learndl-tasks-category-keywords';
+const defaultKeywords = ['schedule_mode', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update'];
+const maxKeywords = 32;
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
+  listView: ['任务列表视图', 'Task list view'], flatList: ['单一列表', 'Single list'],
+  categoryList: ['按类别', 'By category'], categoryKeywords: ['分类关键词', 'Category keywords'],
+  keyword: ['关键词', 'Keyword'], addKeyword: ['添加', 'Add'], removeKeyword: ['移除', 'Remove'],
+  moveUp: ['上移', 'Move up'], moveDown: ['下移', 'Move down'], other: ['其他', 'Other'],
   outputStyle: ['输出样式', 'Output Style'], colored: ['彩色文本', 'Colored text'],
   terminalSize: ['终端字号', 'Terminal font size'],
   plain: ['纯文本', 'Text only'],
   running: ['运行中', 'Running'], finished: ['已完成', 'Finished'],
-  filters: ['状态与日期', 'Status and dates'], taskList: ['任务列表', 'Task list'],
+  filters: ['筛选', 'Filters'], taskList: ['任务列表', 'Task list'],
   computer: ['计算机', 'Computer'], allComputers: ['全部计算机', 'All computers'],
   allRemote: ['全部远程', 'All remote computers'], local: ['本机', 'Local'],
   computerUnavailable: ['所选计算机暂不可用', 'Selected computer unavailable'],
@@ -70,6 +78,11 @@ const words = {
 let lang = monitorNavigation.language();
 let style = (localStorage.getItem(styleKey) ?? localStorage.getItem('learndl-tasks-finished-style'))
   === 'text' ? 'text' : 'colored';
+let categorized = localStorage.getItem(viewKey) === 'category';
+let keywords = readKeywords();
+let openCategory = null;
+let selectedGroup = null;
+const categoryPages = new Map();
 let hosts = [];
 let computer = new URLSearchParams(location.search).get('computer') || 'all';
 let host = '';
@@ -92,6 +105,7 @@ let confirmation = null;
 let revision = 0;
 let manualRequests = 0;
 let listSignature = '';
+let categorySignature = '';
 let scriptFilterTimer;
 const pinned = new Map();
 
@@ -104,6 +118,7 @@ const taskStatus = row => {
 const taskKey = row => JSON.stringify([row.host_id, row.task_id]);
 const computerLabel = row => row.host_id === 'local' ? row.computer + ' (' + t('local') + ')' : row.computer;
 const nameOf = path => path.split(/[\\/]/).at(-1);
+const displayName = row => row.display_name || nameOf(row.script);
 const date = value => value ? new Date(value * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US') : '—';
 const terminal = $('terminal');
 const viewport = terminal.querySelector('.live-output');
@@ -115,6 +130,59 @@ function element(tag, text, className) {
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function readKeywords() {
+  try {
+    const words = JSON.parse(localStorage.getItem(keywordsKey));
+    if (Array.isArray(words) && words.length <= maxKeywords &&
+        words.every(word => typeof word === 'string' && word.trim() && word.trim().length <= 64)) {
+      const distinct = new Map(words.map(word => [word.trim().toLowerCase(), word.trim()]));
+      return [...distinct.values()];
+    }
+  } catch {}
+  return [...defaultKeywords];
+}
+
+function categoryLabel(index) {
+  return keywords[index] ?? t('other');
+}
+
+function visiblePages() {
+  if (!categorized || openCategory === null || openCategory === -1) return cursorStack;
+  if (!categoryPages.has(openCategory)) categoryPages.set(openCategory, [null]);
+  return categoryPages.get(openCategory);
+}
+
+function renderKeywords() {
+  $('category-keywords').replaceChildren(...keywords.map((keyword, index) => {
+    const item = element('li');
+    item.append(element('span', keyword));
+    for (const [glyph, label, offset] of [['↑', 'moveUp', -1], ['↓', 'moveDown', 1], ['×', 'removeKeyword', 0]]) {
+      const button = element('button', glyph);
+      button.type = 'button';
+      button.title = t(label) + ' ' + keyword;
+      button.setAttribute('aria-label', button.title);
+      const destination = index + offset;
+      button.disabled = destination < 0 || destination >= keywords.length;
+      button.onclick = event => {
+        // Rebuilding the list detaches this button before the toolbar's outside-click listener.
+        event.stopPropagation();
+        keywords.splice(index, 1);
+        if (offset) keywords.splice(destination, 0, keyword);
+        saveKeywords();
+      };
+      item.append(button);
+    }
+    return item;
+  }));
+  $('add-keyword').hidden = keywords.length >= maxKeywords;
+}
+
+function saveKeywords() {
+  localStorage.setItem(keywordsKey, JSON.stringify(keywords));
+  renderKeywords();
+  applyFilters();
 }
 
 async function request(path, options = {}) {
@@ -145,6 +213,8 @@ function labels() {
   $('preview').title = t('report');
   document.title = t('title');
   document.querySelectorAll('[data-label]').forEach(node => {node.textContent = t(node.dataset.label);});
+  $('new-keyword').setAttribute('aria-label', t('keyword'));
+  renderKeywords();
   $('language').value = lang;
   $('style').value = style;
 }
@@ -227,18 +297,38 @@ function renderHealth(health) {
   footer.hidden = false;
 }
 
-function renderCards(rows, active, pinKey) {
+function categoryCardsMinimum() {
+  const cards = $('cards');
+  const first = cards.firstElementChild;
+  if (!cards.closest('.task-category') || !first?.matches('.card')) return 0;
+  const last = cards.children[Math.min(3, cards.childElementCount) - 1];
+  return Math.ceil(last.getBoundingClientRect().bottom - first.getBoundingClientRect().top);
+}
+
+function updateCardsMinimum() {
+  $('cards').style.setProperty('--task-cards-min-height', categoryCardsMinimum() + 'px');
+}
+
+const categoryCardResize = new ResizeObserver(updateCardsMinimum);
+
+function renderCards(packet, active, pinKey) {
+  const rows = packet.tasks;
+  const categories = categorized ? packet.categories : null;
   const title = finished ? 'finished' : 'running';
-  const queued = title === 'running' ? rows.filter(row => row.phase === 'queued').length : 0;
-  $('queue-title').textContent = t(title) + ' (' + (rows.length - queued) + ')'
+  const queued = !categories && !finished ? rows.filter(row => row.phase === 'queued').length : 0;
+  const count = categories ? packet.total : rows.length - queued;
+  $('queue-title').textContent = t(title) + ' (' + count + ')'
     + (queued ? ' · ' + t('queued') + ' (' + queued + ')' : '');
   $('follow-task').disabled = !pinned.has(pinKey);
-  const signature = JSON.stringify([lang, pinKey, active, rows]);
+  const signature = JSON.stringify([lang, pinKey, active, rows, categories, categories && keywords]);
   if (signature === listSignature) return;
   listSignature = signature;
+  const list = $('category-list');
+  const pane = $('task-cards');
   const cards = $('cards');
   const scroll = cards.scrollTop;
-  cards.replaceChildren(...rows.map(row => {
+  const focusedCategory = document.activeElement?.dataset.category;
+  const buttons = rows.map(row => {
     const button = element('button', undefined, 'card');
     button.title = row.script;
     button.dataset.taskId = row.task_id;
@@ -255,23 +345,63 @@ function renderCards(rows, active, pinKey) {
       summary.append(computerLabel(row));
     }
     summary.append(' · ' + secondary.join(' · '));
-    button.append(element('strong', nameOf(row.script)), summary);
+    button.append(element('strong', displayName(row)), summary);
     button.onclick = () => {
       if (finished) selectedFinished = key;
       else pinned.set(pinKey, key);
       updateNow();
     };
     return button;
-  }));
+  });
+  cards.replaceChildren(...buttons);
+  pane.hidden = Boolean(categories && !categories[openCategory]);
+  $('task-list-height').hidden = Boolean(categories && !rows.length);
+  const layout = categories ? JSON.stringify([lang, keywords, categories, openCategory]) : '';
+  if (categories) {
+    if (!pane.hidden && !rows.length) cards.append(element('div', t('noFinished'), 'category-empty muted'));
+    if (layout !== categorySignature) {
+      list.replaceChildren(...categories.flatMap((count, index) => {
+        if (!count) return [];
+        const category = element('section', undefined, 'task-category');
+        const toggle = element('button', undefined, 'category-toggle');
+        const expanded = index === openCategory;
+        toggle.dataset.category = index;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        const body = element('div');
+        body.id = 'task-category-' + index;
+        body.hidden = !expanded;
+        toggle.setAttribute('aria-controls', body.id);
+        toggle.append(element('span', (expanded ? '▾ ' : '▸ ') + categoryLabel(index)), element('span', String(count), 'muted'));
+        toggle.onclick = () => {
+          openCategory = expanded ? -1 : index;
+          changeFinishedPage();
+        };
+        if (expanded) body.append(pane);
+        category.append(toggle, body);
+        return [category];
+      }));
+      if (pane.hidden) list.append(pane);
+      if (focusedCategory !== undefined) list.querySelector(`[data-category="${focusedCategory}"]`)?.focus({preventScroll: true});
+    }
+  } else {
+    if (pane.parentElement !== list || categorySignature) list.replaceChildren(pane);
+  }
+  categorySignature = layout;
+  categoryCardResize.disconnect();
+  updateCardsMinimum();
+  if (categories) buttons.slice(0, 3).forEach(button => categoryCardResize.observe(button));
   cards.scrollTop = scroll;
 }
 
 function renderFinishedSummary(packet) {
   const {counts, total, next_cursor} = packet;
+  const pages = visiblePages();
   nextCursor = next_cursor;
-  $('prev-page').disabled = cursorStack.length < 2;
+  $('finished-pagination').hidden = categorized && !(packet.categories?.[openCategory] > 0);
+  $('prev-page').disabled = pages.length < 2;
   $('next-page').disabled = !nextCursor;
-  $('page-info').textContent = `${cursorStack.length} · ${total} ${t('results')}`;
+  const count = categorized ? packet.categories?.[openCategory] ?? 0 : total;
+  $('page-info').textContent = `${pages.length} · ${count} ${t('results')}`;
   $('counts').textContent = Object.entries(counts).map(([name, count]) => labelStatus(name) + ' ' + count).join(' · ');
 }
 
@@ -281,6 +411,10 @@ function listQuery() {
     computer,
     script: $('script-filter').value.trim(),
   };
+  if (categorized) {
+    query.keywords = JSON.stringify(keywords);
+    if (openCategory !== null) query.category = openCategory;
+  }
   if (!finished) return query;
   query.statuses = [...document.querySelectorAll('[name=status]:checked')].map(node => node.value).join(',');
   query.window = $('window').value;
@@ -296,7 +430,7 @@ function listQuery() {
       query[range.dataset.dateRange + '_before'] = day.getTime() / 1000;
     }
   }
-  const cursor = cursorStack.at(-1);
+  const cursor = visiblePages().at(-1);
   if (cursor) [query.cursor_time, query.cursor_id, query.cursor_host] = cursor;
   return query;
 }
@@ -359,7 +493,7 @@ function choosePart(row) {
 function displayTask(row, group) {
   $('empty').hidden = true;
   $('task').hidden = false;
-  $('script').textContent = nameOf(group.script);
+  $('script').textContent = displayName(group);
   $('task-status').textContent = [computerLabel(group), taskStatus(group), date(group.start_time), duration(group)].join(' · ');
   const metadata = {
     computer: computerLabel(group), status: taskStatus(row), script: row.script, taskId: row.task_id, startTime: date(row.start_time),
@@ -481,17 +615,19 @@ async function refresh() {
     const packet = await request('/api/' + mode, {query: listQuery()});
     if (version !== revision) return;
     const rows = packet.tasks;
+    if (categorized && packet.active_category >= 0) openCategory = packet.active_category;
     hosts = packet.servers;
     taskWarnings = packet.warnings ?? [];
     renderComputers(packet.local_computer);
     if (finished) renderFinishedSummary(packet);
     renderHealth(packet.health);
-    const pinKey = computer;
+    const pinKey = categorized ? JSON.stringify([computer, openCategory]) : computer;
     if (!rows.some(row => taskKey(row) === pinned.get(pinKey))) pinned.delete(pinKey);
     if (finished && !rows.some(row => taskKey(row) === selectedFinished)) selectedFinished = null;
     const active = finished ? selectedFinished : pinned.get(pinKey) || (rows.length ? taskKey(rows[0]) : null);
-    renderCards(rows, active, pinKey);
+    renderCards(packet, active, pinKey);
     const group = rows.find(row => taskKey(row) === active);
+    selectedGroup = group;
     const part = choosePart(group);
     remote = Boolean(group && group.host_id !== 'local');
     host = remote ? group.host_id : '';
@@ -499,7 +635,7 @@ async function refresh() {
     if (!group) {
       $('task').hidden = true;
       $('empty').hidden = false;
-      $('empty').textContent = t(finished ? rows.length ? 'selectFinished' : 'noFinished' : 'empty');
+      $('empty').textContent = t(packet.total ? 'selectFinished' : finished ? 'noFinished' : 'empty');
       return;
     }
     const row = await request(remote ? '/api/remote/task' : '/api/task', {query: {host, task: part}});
@@ -558,8 +694,32 @@ sizeInput.oninput = () => {
   localStorage.setItem(sizeKey, sizeInput.value);
 };
 $('follow-task').onclick = () => {
-  pinned.delete(computer);
+  pinned.delete(categorized ? JSON.stringify([computer, openCategory]) : computer);
   updateNow();
+};
+$('list-view').onchange = event => {
+  categorized = event.target.value === 'category';
+  localStorage.setItem(viewKey, event.target.value);
+  cursorStack = [null];
+  if (categorized && selectedGroup) {
+    const names = [displayName(selectedGroup), nameOf(selectedGroup.script),
+      ...(selectedGroup.parts || []).map(part => nameOf(part.script))].map(name => name.toLowerCase());
+    const index = keywords.findIndex(word => names.some(name => name.includes(word.toLowerCase())));
+    openCategory = index < 0 ? keywords.length : index;
+    if (!finished) pinned.set(JSON.stringify([computer, openCategory]), taskKey(selectedGroup));
+  } else {
+    openCategory = null;
+  }
+  updateNow();
+};
+$('add-keyword').onsubmit = event => {
+  event.preventDefault();
+  const input = $('new-keyword');
+  const keyword = input.value.trim();
+  if (!keyword || keywords.length >= maxKeywords || keywords.some(word => word.toLowerCase() === keyword.toLowerCase())) return;
+  keywords.push(keyword);
+  input.value = '';
+  saveKeywords();
 };
 $('style').onchange = event => {
   style = event.target.value;
@@ -613,6 +773,8 @@ function changeFinishedPage() {
 function applyFilters() {
   clearTimeout(scriptFilterTimer);
   cursorStack = [null];
+  categoryPages.clear();
+  openCategory = null;
   changeFinishedPage();
 }
 
@@ -623,14 +785,15 @@ $('script-filter').oninput = () => {
   scriptFilterTimer = setTimeout(applyFilters, 250);
 };
 $('prev-page').onclick = () => {
-  if (cursorStack.length > 1) {
-    cursorStack.pop();
+  const pages = visiblePages();
+  if (pages.length > 1) {
+    pages.pop();
     changeFinishedPage();
   }
 };
 $('next-page').onclick = () => {
   if (nextCursor) {
-    cursorStack.push(nextCursor);
+    visiblePages().push(nextCursor);
     changeFinishedPage();
   }
 };
@@ -693,9 +856,10 @@ const updateSidebarLabel = bindSidebarToggle(workspace, $('sidebar-toggle'), 'le
 bindPanelResize($('task-list-width'), $('sidebar'), {axis:'x', owner:workspace, property:'--sidebar-width',
   key:'learndl-tasks-list-width', min:168, max:() => Math.max(168, Math.floor(workspace.clientWidth * .55))});
 bindPanelResize($('task-list-height'), $('cards'), {axis:'y', property:'--sidebar-list-height',
-  key:'learndl-tasks-list-height', min:72, max:() => Math.max(72, Math.floor(innerHeight * .78))});
+  key:'learndl-tasks-list-height', min:() => Math.max(72, categoryCardsMinimum()), max:() => Math.floor(innerHeight * .78)});
 
 labels();
+$('list-view').value = categorized ? 'category' : 'flat';
 const savedSize = Number(localStorage.getItem(sizeKey));
 if (Number.isInteger(savedSize) && savedSize >= Number(sizeInput.min) && savedSize <= Number(sizeInput.max)) {
   sizeInput.value = savedSize;

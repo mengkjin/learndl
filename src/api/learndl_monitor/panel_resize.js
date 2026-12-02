@@ -8,13 +8,16 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
   const listen = (element, event, callback) => element.addEventListener(event, callback, {signal:listeners.signal});
   let drag;
 
+  const minimum = typeof min === 'function' ? min : () => min;
+  const maximum = lower => Math.max(lower, max());
   const saved = () => Number(localStorage.getItem(key)) || null;
   const write = size => {
-    const value = size == null ? null : Math.round(Math.max(min, Math.min(max(), size)));
+    const lower = minimum(), upper = maximum(lower);
+    const value = size == null ? null : Math.round(Math.max(lower, Math.min(upper, size)));
     if (value == null) owner.style.removeProperty(property);
     else owner.style.setProperty(property, value + 'px');
-    handle.setAttribute('aria-valuemin', min);
-    handle.setAttribute('aria-valuemax', max());
+    handle.setAttribute('aria-valuemin', lower);
+    handle.setAttribute('aria-valuemax', upper);
     handle.setAttribute('aria-valuenow', value ?? Math.round(panel.getBoundingClientRect()[dimension]));
     return value;
   };
@@ -44,7 +47,8 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
     if (![smaller, larger, 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const current = panel.getBoundingClientRect()[dimension];
-    const target = {[smaller]:current - 16, [larger]:current + 16, Home:min, End:max()}[event.key];
+    const lower = minimum();
+    const target = {[smaller]:current - 16, [larger]:current + 16, Home:lower, End:maximum(lower)}[event.key];
     localStorage.setItem(key, write(target));
   });
   listen(handle, 'dblclick', () => {
@@ -52,6 +56,9 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
     restore();
   });
   listen(handle, 'focus', () => {
+    const lower = minimum();
+    handle.setAttribute('aria-valuemin', lower);
+    handle.setAttribute('aria-valuemax', maximum(lower));
     handle.setAttribute('aria-valuenow', Math.round(panel.getBoundingClientRect()[dimension]));
   });
   listen(window, 'resize', () => { if (!drag) restore(); });

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import math
 import secrets
 import socket
 import threading
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
+from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
@@ -26,6 +28,32 @@ ACTIVE = {'starting', 'running'}
 TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
 HISTORY_BYTES = 64 * 1024
 PAGE_SIZE = 50
+MAX_KEYWORDS = 32
+
+
+def category_request(params):
+    if 'keywords' not in params:
+        return None, None
+    keywords = json.loads(params['keywords'])
+    if not isinstance(keywords, list) or len(keywords) > MAX_KEYWORDS or any(
+            not isinstance(word, str) or not word.strip() or len(word.strip()) > 64 for word in keywords):
+        raise ValueError('Invalid task category keywords')
+    keywords = tuple(word.strip().casefold() for word in keywords)
+    if len(set(keywords)) != len(keywords):
+        raise ValueError('Duplicate task category keywords')
+    category = int(params['category']) if 'category' in params else None
+    if category is not None and not -1 <= category <= len(keywords):
+        raise ValueError('Invalid task category')
+    return keywords, category
+
+
+def group_display_names(names, groups):
+    names = dict(names)
+    for task_id, parts in groups:
+        matches = {names[part['task_id']] for part in parts if part['task_id'] in names and part['task_id'] != task_id}
+        if len(matches) == 1:
+            names[task_id] = matches.pop()
+    return names
 
 
 def snapshot_status(server, now):
@@ -80,6 +108,8 @@ class TaskCenter:
         self.local_host = local_host
         self.remote_cache = RemoteCache()
         self.remote_lock = threading.Lock()
+        self.training = None
+        self.training_lock = threading.Lock()
         self.resource_lock = threading.Lock()
         self.resources = None
         self.confirmations = {}
@@ -141,39 +171,36 @@ class TaskCenter:
             cutoff = time.time() - seconds
             end_from = cutoff if end_from is None else max(cutoff, end_from)
         filters = TaskFilters(params.get('script', '').strip(), start, (end_from, end_before))
+        keywords, category = category_request(params)
+        categorized = keywords is not None
+        if categorized:
+            filters = replace(filters, keywords=keywords)
 
-        hosts = self.remote_list()
-        local_host = self.local_host or socket.gethostname()
-        local_id = task_key(local_host)
-        own_snapshots = [host for host in hosts if host['id'] == local_id or host['name'] == local_host]
-        include_local = source in {'all', 'local'}
-        grouped = self.repository._grouped_runs() if include_local or own_snapshots else None
+        with self.training_lock:
+            if self.training is None:
+                self.training = training_titles.TrainingTitles(self.repository.runtime_dir / 'task-training-titles.json')
+            local_attempts = self.repository.scheduled_attempts(training_titles.SCRIPT)
+            hosts = self.remote_list(index_training=True, local_attempt_ids={task.task_id for task in local_attempts})
+            local_host = self.local_host or socket.gethostname()
+            local_id = task_key(local_host)
+            own_snapshots = [host for host in hosts if host['id'] == local_id or host['name'] == local_host]
+            include_local = source in {'all', 'local'}
+            grouped = self.repository._grouped_runs() if include_local or own_snapshots or local_attempts else None
+            local_names = self.local_training_names(local_host, local_attempts, grouped)
+            remote_names = {host['id']: group_display_names(
+                self.training.titles(host['name']),
+                ((row['task_id'], row.get('parts', ())) for row in host['tasks']),
+            ) for host in hosts}
+            self.training.save()
         own_tasks = {part['task_id'] for host in own_snapshots for row in host['tasks']
                      for part in (row, *row.get('parts', ()))}
         known = self.repository.known_task_ids(own_tasks, grouped=grouped) if own_tasks else set()
+        local_filters = replace(filters, display_names=local_names)
+        local_statuses = statuses if finished else {'running'}
         counts = dict.fromkeys(sorted(TERMINAL), 0)
-        rows = []
-        more_local = False
-        total = 0
-        if include_local:
-            local_cursor = cursor[:2] if cursor else None
-            while True:
-                page = self.repository.list_tasks(
-                    statuses=statuses if finished else {'running'}, window='history',
-                    cursor=local_cursor, limit=PAGE_SIZE, filters=filters, by_end=finished,
-                    include_cursor=bool(cursor and 'local' < cursor[2]), grouped=grouped,
-                )
-                rows.extend(dict(task_summary(task), parts=task.parts, computer=local_host, host_id='local')
-                            for task in page.tasks)
-                if finished or not page.next_cursor:
-                    break
-                local_cursor = page.next_cursor
-            total = page.total
-            more_local = page.next_cursor is not None
-            if finished:
-                counts.update(self.repository.status_counts(statuses=statuses, window='history',
-                                                            filters=filters, grouped=grouped))
-                counts.pop('running', None)
+        category_counts = [0] * (len(keywords) + 1) if categorized else None
+        if categorized and include_local:
+            category_counts = self.repository.category_counts(local_statuses, local_filters, grouped=grouped)
 
         def order(row):
             timestamp = row.get('end_time' if finished else 'start_time') or 0
@@ -181,6 +208,7 @@ class TaskCenter:
 
         servers = []
         warnings = []
+        remote_rows = []
         now = time.time()
         for host in hosts:
             owned = host in own_snapshots
@@ -194,26 +222,78 @@ class TaskCenter:
                     warnings.append(snapshot_warning(server).payload())
             if source not in {'all', 'remote', host['id']}:
                 continue
+            names = remote_names[host['id']]
+            host_filters = replace(filters, display_names=names)
             for row in candidates:
                 logical = row['status']
+                task_id = row['task_id']
+                parts = row.get('parts', ())
                 accepted = logical in statuses if finished else logical in ACTIVE or logical == 'stale'
-                if not accepted or not filters.matches_summary(row['script'], row.get('parts', ()),
-                                                                row['start_time'], row['end_time']):
+                if not accepted or not host_filters.matches_summary(row['script'], parts, row['start_time'],
+                                                                     row['end_time'], task_id):
                     continue
-                total += 1
                 if finished:
                     counts[logical] += 1
-                summary = dict(row, computer=host['name'], host_id=host['id'])
-                if cursor is None or order(summary) < cursor:
-                    rows.append(summary)
+                summary = dict(row, computer=host['name'], host_id=host['id'], display_name=names.get(task_id))
+                if categorized:
+                    index = host_filters.category_of(task_id, row['script'], parts)
+                    category_counts[index] += 1
+                    summary['category'] = index
+                remote_rows.append(summary)
+
+        if categorized and category is None:
+            category = next((index for index, count in enumerate(category_counts) if count), -1)
+        rows = [row for row in remote_rows if (not categorized or row['category'] == category)
+                and (cursor is None or order(row) < cursor)]
+        more_local = False
+        local_total = 0
+        if include_local and category != -1:
+            page_filters = replace(local_filters, category=category)
+            local_cursor = cursor[:2] if cursor else None
+            while True:
+                page = self.repository.list_tasks(
+                    statuses=local_statuses, window='history', cursor=local_cursor, limit=PAGE_SIZE,
+                    filters=page_filters, by_end=finished, include_cursor=bool(cursor and 'local' < cursor[2]),
+                    grouped=grouped,
+                )
+                rows.extend(dict(task_summary(task), parts=task.parts, computer=local_host, host_id='local',
+                                 display_name=local_names.get(task.task_id)) for task in page.tasks)
+                if finished or not page.next_cursor:
+                    break
+                local_cursor = page.next_cursor
+            local_total = page.total
+            more_local = page.next_cursor is not None
+        if include_local and finished:
+            for status, count in self.repository.status_counts(
+                    statuses=statuses, window='history', filters=local_filters, grouped=grouped).items():
+                if status in counts:
+                    counts[status] += count
         rows.sort(key=order, reverse=True)
         next_cursor = None
         if finished and rows:
             if len(rows) > PAGE_SIZE or more_local:
                 next_cursor = order(rows[min(len(rows), PAGE_SIZE) - 1])
             rows = rows[:PAGE_SIZE]
-        return dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
-                    servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
+        total = sum(category_counts) if categorized else local_total + len(remote_rows)
+        result = dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
+                      servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
+        if categorized:
+            result.update(categories=category_counts, active_category=category)
+        return result
+
+    def local_training_names(self, host, attempts, grouped):
+        if not grouped or not attempts:
+            return self.training.titles(host)
+        groups, _ = grouped
+        parents = {part['task_id']: task.task_id for task in groups for part in task.parts
+                   if task.task_id.startswith('managed:scheduler:') and part['task_id'] != task.task_id}
+        for task in attempts:
+            def read(paused):
+                detail = self.repository.get_task(task.task_id)
+                return training_titles.read_local_evidence(output_sources(detail), paused=paused) if detail else ('', '')
+
+            self.training.observe(host, task_summary(task), parents.get(task.task_id), read)
+        return group_display_names(self.training.titles(host), ((task.task_id, task.parts) for task in groups))
 
     def local_task(self, task_id):
         task = self.repository.get_task(task_id)
@@ -272,7 +352,7 @@ class TaskCenter:
                     hosts[root.name] = (root, dict(version=2, host=progress['host'], tasks=[]))
         return hosts
 
-    def remote_list(self):
+    def remote_list(self, *, index_training=False, local_attempt_ids=()):
         with self.remote_lock:
             hosts = []
             for identity, (root, packet) in self.remote_hosts().items():
@@ -293,6 +373,7 @@ class TaskCenter:
                              end_time=row.get('end_time'), phase=row.get('phase'), pid_alive=row.get('pid_alive'))
                              for row in tasks}
                 hidden = set()
+                parents = {}
                 for row in tasks:
                     if not row['task_id'].startswith('managed:scheduler:'):
                         continue
@@ -303,6 +384,27 @@ class TaskCenter:
                         parent['parts'] = [dict(parent), *parts]
                         parent['status'] = group_status(parent['status'], parts)
                         hidden.update(part['task_id'] for part in parts)
+                        parents.update((part['task_id'], parent['task_id']) for part in parts)
+                if index_training:
+                    owned = identity == task_key(self.local_host) or packet['host'] == self.local_host
+                    for task in tasks:
+                        task_id = task['task_id']
+                        if task['script'].replace('\\', '/').rsplit('/', 1)[-1] != training_titles.SCRIPT:
+                            continue
+                        if owned and task_id in local_attempt_ids:
+                            continue
+
+                        def read(paused):
+                            manifest = task
+                            if packet['version'] == 2:
+                                manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / 'manifest.json')
+                            if not manifest or not (end := manifest.get('offset')):
+                                return '', ''
+                            head = self.remote_cache.text(root, manifest, 0, min(end, training_titles.HEAD_BYTES))
+                            tail = self.remote_cache.text(root, manifest, max(0, end - training_titles.TAIL_BYTES), end) if paused else ''
+                            return head, tail
+
+                        self.training.observe(packet['host'], summaries[task_id], parents.get(task_id), read)
                 heartbeat = self.remote_cache.document(root / 'heartbeat.json') if packet['version'] == 2 else packet
                 path = root / patch_progress.FILENAME
                 progress = self.remote_cache.document(path) if path.is_file() else None

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypeAlias
 
@@ -106,13 +106,26 @@ class TaskFilters:
     script: str = ''
     started: tuple[float | None, float | None] = (None, None)
     ended: tuple[float | None, float | None] = (None, None)
+    display_names: dict[str, str] = field(default_factory=dict)
+    keywords: tuple[str, ...] = ()
+    category: int | None = None
 
     def matches(self, task: TaskSnapshot) -> bool:
-        return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time)
+        return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time, task.task_id)
 
-    def matches_summary(self, script, parts, start, end) -> bool:
-        if self.script and not any(self.script.casefold() in _script_name(name)
-                                   for name in (script, *(part['script'] for part in parts))):
+    def names(self, task_id, script, parts):
+        return (_script_name(self.display_names.get(task_id)), _script_name(script),
+                *(_script_name(part['script']) for part in parts))
+
+    def category_of(self, task_id, script, parts=()):
+        names = self.names(task_id, script, parts)
+        return next((index for index, keyword in enumerate(self.keywords)
+                     if any(keyword in name for name in names)), len(self.keywords))
+
+    def matches_summary(self, script, parts, start, end, task_id=None) -> bool:
+        if self.script and not any(self.script.casefold() in name for name in self.names(task_id, script, parts)):
+            return False
+        if self.category is not None and self.category_of(task_id, script, parts) != self.category:
             return False
         for value, (lower, upper) in ((start, self.started), (end, self.ended)):
             if lower is not None and (value is None or value < lower):
@@ -123,8 +136,17 @@ class TaskFilters:
 
     def add_sql_conditions(self, where: list[str], params: list[object]) -> None:
         if self.script:
-            where.append('instr(task_script_name(script), ?) > 0')
-            params.append(self.script.casefold())
+            search = self.script.casefold()
+            named = [task_id for task_id, name in self.display_names.items() if search in _script_name(name)]
+            if named:
+                where.append('(instr(task_script_name(script), ?) > 0 OR task_id IN (SELECT value FROM json_each(?)))')
+                params.extend((search, json.dumps(named)))
+            else:
+                where.append('instr(task_script_name(script), ?) > 0')
+                params.append(search)
+        if self.category is not None:
+            where.append('task_list_category(task_id, script) = ?')
+            params.append(self.category)
         for column, (lower, upper) in (
             ('COALESCE(NULLIF(start_time, 0), create_time)', self.started), ('end_time', self.ended),
         ):
@@ -134,6 +156,9 @@ class TaskFilters:
             if upper is not None:
                 where.append(f'{column} < ?')
                 params.append(upper)
+
+    def bind_category(self, connection):
+        connection.create_function('task_list_category', 2, self.category_of, deterministic=True)
 
 
 @dataclass(frozen=True)
@@ -258,6 +283,45 @@ class TaskMonitorRepository:
                        (json.dumps(sorted(scripts)),)) if scripts else ()
         return (task_ids & managed_ids) | {task_id for (task_id,) in matches}
 
+    def scheduled_attempts(self, script_name):
+        """Fetch candidate training attempts across the local history."""
+        if not self.db_path.is_file():
+            return ()
+        try:
+            with self._connect() as connection:
+                records = connection.execute(
+                    f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_script_name(script) = ?',
+                    (script_name,),
+                ).fetchall()
+        except sqlite3.Error:
+            return ()
+        return tuple(self._snapshot(record) for record in records)
+
+    def category_counts(self, statuses, filters, *, grouped):
+        """Count categories before applying a page cursor or category selection."""
+        runs, hidden = grouped
+        counts = [0] * (len(filters.keywords) + 1)
+        for task in runs:
+            if ('running' if task.is_active else task.status) in statuses and filters.matches(task):
+                counts[filters.category_of(task.task_id, task.script, task.parts)] += 1
+        database_statuses = self._database_statuses(statuses)
+        if not database_statuses or not self.db_path.is_file():
+            return counts
+        where, params = self._script_conditions(database_statuses, hidden)
+        filters.add_sql_conditions(where, params)
+        try:
+            with self._connect() as connection:
+                filters.bind_category(connection)
+                rows = connection.execute(
+                    f'SELECT task_list_category(task_id, script) AS category, COUNT(*) FROM task_records '
+                    f'WHERE {" AND ".join(where)} GROUP BY category', params,
+                ).fetchall()
+        except sqlite3.Error:
+            return counts
+        for category, count in rows:
+            counts[category] += count
+        return counts
+
     def list_tasks(self, *, statuses=None, window: TimeWindow = 'last_day', cursor=None, limit=50,
                    now=None, filters: TaskFilters = TaskFilters(), by_end=False, include_cursor=False, grouped=None):
         """Merge script rows and managed groups with one stable pagination cursor."""
@@ -322,6 +386,8 @@ class TaskMonitorRepository:
         count_query = f"SELECT COUNT(*) FROM task_records WHERE {' AND '.join(count_where)}"
         try:
             with self._connect() as connection:
+                if filters.category is not None:
+                    filters.bind_category(connection)
                 total = int(connection.execute(count_query, count_params).fetchone()[0])
                 records = connection.execute(query, (*params, limit + 1)).fetchall()
         except sqlite3.Error:
@@ -383,6 +449,8 @@ class TaskMonitorRepository:
         filters.add_sql_conditions(where, params)
         try:
             with self._connect() as connection:
+                if filters.category is not None:
+                    filters.bind_category(connection)
                 rows = connection.execute(
                     f"SELECT {MONITOR_STATUS} AS monitor_status, COUNT(*) AS count FROM task_records WHERE {' AND '.join(where)} GROUP BY monitor_status",
                     params,

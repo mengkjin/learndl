@@ -41,6 +41,7 @@ class DashboardTest(unittest.TestCase):
         self.finished = self.snapshot('old', 'complete', self.report)
         repo = Mock()
         repo.runtime_dir = self.root / 'runtime'
+        repo.scheduled_attempts.return_value = ()
         repo.get_task.side_effect = {'run': self.running, 'old': self.finished}.get
         repo.list_tasks.side_effect = lambda **params: TaskPage(
             (self.running,) if params['statuses'] == {'running'} else (self.finished,) if params['statuses'] else (),
@@ -144,6 +145,144 @@ class DashboardTest(unittest.TestCase):
                 query.update(zip(('cursor_time', 'cursor_id', 'cursor_host'), page['next_cursor']))
         self.assertEqual(seen, [('run', 'local'), ('run', self.host), ('older', 'local'), ('long', 'local')])
         self.assertIsNone(page['next_cursor'])
+
+    def test_training_titles_resolve_before_filtering_and_survive_expiry(self):
+        from src.api.task_monitor.training_titles import TrainingTitles
+
+        now = time.time()
+        attempts = []
+        for index in range(6):
+            start = now - 60 + index * 3
+            task_id = '4_train/2_schedule_model.py@' + str(int(start))
+            log = self.root / f'attempt-{index}.md'
+            log.write_text(f' --&gt; Model Name : astgnn_15m\n --&gt; Resuming : {index in {1, 2, 4}}\n')
+            attempts.append(dict(task_id=task_id, script='2_schedule_model.py', log=str(log),
+                                 start_time=start, end_time=start + 1,
+                                 status='paused' if index < 4 else 'complete'))
+        # A fresh run also paused, so the later resume has two possible predecessors.
+        self.publisher.tick(attempts)
+        query = dict(view='combined', computer=self.host, script='astgnn_15m')
+        page = self.get_json('/api/finished', query=query)
+        titles = {row['task_id']: row['display_name'] for row in page['tasks']}
+        self.assertEqual([titles[row['task_id']] for row in attempts],
+                         ['astgnn_15m - 1', 'astgnn_15m - 2', 'astgnn_15m',
+                          'astgnn_15m', 'astgnn_15m', 'astgnn_15m'])
+        page = self.get_json('/api/finished', query=dict(query, started_from=attempts[1]['start_time'],
+                                                         started_before=attempts[2]['start_time']))
+        self.assertIn('astgnn_15m - 2', [row['display_name'] for row in page['tasks']])
+        self.publisher.tick([], now=now + 8 * 86400)
+        self.center.training = TrainingTitles(self.center.training.path)
+        self.assertEqual(self.center.training.titles('test server')[attempts[1]['task_id']], 'astgnn_15m - 2')
+
+    def test_category_counts_and_pagination_cover_all_filtered_tasks(self):
+        end = time.time()
+        db = self.root / 'categories.sqlite'
+        _create_database(db, [
+            (str(index), script, '', end - 1, 'complete', 'script', None, end - 1, end, 0, None, None)
+            for index, script in enumerate(['daily_update.py'] * 51 + ['weekly_daily_update.py', 'misc.py'])
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        query = dict(view='combined', keywords=json.dumps(['weekly', 'DAILY_UPDATE']))
+        page = self.get_json('/api/finished', query=query)
+        self.assertEqual(page['categories'], [1, 51, 1])
+        self.assertEqual(page['active_category'], 0)
+        self.assertEqual(page['tasks'][0]['script'], 'weekly_daily_update.py')
+        page = self.get_json('/api/finished', query=dict(query, category=1))
+        self.assertEqual(len(page['tasks']), 50)
+        cursor = dict(zip(('cursor_time', 'cursor_id', 'cursor_host'), page['next_cursor']))
+        second = self.get_json('/api/finished', query=dict(query, category=1, **cursor))
+        self.assertEqual(len(second['tasks']), 1)
+        self.assertNotIn(second['tasks'][0]['task_id'], {row['task_id'] for row in page['tasks']})
+        self.assertEqual(second['categories'], [1, 51, 1])
+        collapsed = self.get_json('/api/finished', query=dict(query, category=-1))
+        self.assertEqual(collapsed['tasks'], [])
+        self.assertEqual(collapsed['total'], 53)
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_categories_keep_pages_and_share_settings(self):
+        end = time.time()
+        db = self.root / 'category-browser.sqlite'
+        _create_database(db, [
+            (str(index), script, '', end - 2, 'complete', 'script', None, end - 2, end, 0, None, None)
+            for index, script in enumerate(['1_daily_update.py'] * 51 + ['weekly_update.py'])
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.goto(self.base + '/finished?lang=en')
+            page.locator('#settings > summary').click()
+            page.locator('#list-view').select_option('category')
+            daily = page.locator('.category-toggle').filter(has_text='daily_update')
+            weekly = page.locator('.category-toggle').filter(has_text='weekly_update')
+            headers = page.locator('.category-toggle')
+            expect(headers).to_have_count(2)
+            expect(headers.filter(has_text='production_model_update')).to_have_count(0)
+            expect(daily).to_have_attribute('aria-expanded', 'true')
+            expect(page.locator('.card')).to_have_count(50)
+            scroll = page.locator('.task-category:has(> [aria-expanded=true]) #cards')
+            expect(scroll).to_have_css('overflow-y', 'auto')
+            expect(page.locator('#category-list')).to_have_css('overflow-y', 'visible')
+            before = headers.evaluate_all('(els) => els.map(el => el.getBoundingClientRect().top)')
+            self.assertGreater(scroll.evaluate('(el) => { el.scrollTop = el.scrollHeight; return el.scrollTop; }'), 0)
+            self.assertEqual(headers.evaluate_all('(els) => els.map(el => el.getBoundingClientRect().top)'), before)
+            resize = page.locator('#task-list > #category-list + #task-list-height')
+            resize.press('Home')
+            resize.press('ArrowUp')
+            minimum = scroll.evaluate('''el => {
+                el.scrollTop = 0;
+                return Math.ceil(el.children[2].getBoundingClientRect().bottom
+                    - el.children[0].getBoundingClientRect().top);
+            }''')
+            expect(scroll).to_have_css('height', f'{minimum}px')
+            expect(resize).to_have_attribute('aria-valuemin', str(minimum))
+            resize.scroll_into_view_if_needed()
+            handle = resize.bounding_box()
+            last_header = headers.last.bounding_box()
+            assert handle and last_header
+            self.assertGreaterEqual(handle['y'], last_header['y'] + last_header['height'])
+            x, y = handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y + 24)
+            page.mouse.up()
+            expect(scroll).to_have_css('height', f'{minimum + 24}px')
+            page.locator('#next-page').click()
+            expect(page.locator('.card')).to_have_count(1)
+            weekly.click()
+            expect(daily).to_have_attribute('aria-expanded', 'false')
+            expect(weekly).to_have_attribute('aria-expanded', 'true')
+            daily.click()
+            expect(page.locator('#page-info')).to_contain_text('2 · 51')
+            daily.click()
+            expect(page.locator('.card')).to_have_count(0)
+            page.locator('#refresh-page').click()
+            expect(page.locator('.category-toggle[aria-expanded=true]')).to_have_count(0)
+            expect(headers).to_have_count(2)
+            expect(page.locator('#finished-pagination')).to_be_hidden()
+            page.locator('#task-filters > summary').click()
+            search = page.locator('#script-filter')
+            search.fill('daily')
+            expect(headers).to_have_count(1)
+            expect(weekly).to_have_count(0)
+            search.fill('')
+            expect(headers).to_have_count(2)
+            expect(weekly).to_be_visible()
+
+            page.locator('#settings > summary').click()
+            page.locator('#category-settings summary').click()
+            page.locator('#new-keyword').fill('1_daily')
+            page.get_by_role('button', name='Add', exact=True).click()
+            page.get_by_role('button', name='Remove daily_update', exact=True).click()
+            expect(page.locator('.category-toggle').get_by_text('1_daily', exact=False)).to_be_visible()
+            page.get_by_role('button', name='Remove 1_daily', exact=True).click()
+            expect(headers.filter(has_text='Other')).to_contain_text('51')
+            page.locator('nav a[href="/"]').click()
+            page.locator('#settings > summary').click()
+            expect(page.locator('#list-view')).to_have_value('category')
+            page.locator('#category-settings summary').click()
+            expect(page.get_by_role('button', name='Remove daily_update', exact=True)).to_have_count(0)
+            browser.close()
 
     def test_report_preview_and_download_are_task_scoped(self):
         query = {'task': 'old', 'source': 0}
@@ -363,7 +502,15 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.card[data-host-id="' + self.host + '"]')).to_contain_text('test server')
             expect(page.locator('.output')).to_contain_text('Remote output')
             expect(page.locator('#stop-task')).to_be_hidden()
+            filters_toggle = page.locator('#task-filters > summary')
+            expect(page.locator('#computer')).to_be_hidden()
+            filters_toggle.click()
+            expect(page.locator('#computer')).to_be_visible()
+            filters_toggle.click()
+            expect(page.locator('#computer')).to_be_hidden()
             page.locator('.card[data-host-id="local"]').click()
+            follow = page.locator('.task-list-header > #sidebar-toggle + #follow-task')
+            expect(follow).to_be_enabled()
             expect(page.locator('.output span')).to_have_text('Running output')
             width = page.get_by_role('separator', name='Resize task list width')
             height = page.get_by_role('separator', name='Resize task list height')
@@ -382,9 +529,11 @@ class DashboardTest(unittest.TestCase):
             self.assertLess(sidebar_width(), 50)
             expect(width).to_be_hidden()
             expect(height).to_be_hidden()
+            expect(follow).to_be_hidden()
             page.locator('#sidebar-toggle').click()
+            expect(follow).to_be_visible()
             expect(page.locator('#cards')).to_have_css('height', '88px')
-            page.locator('#settings summary').click()
+            page.locator('#settings > summary').click()
             restart = page.get_by_role('button', name='Restart service')
             expect(restart).to_have_attribute('data-service', 'tasks')
             page.once('dialog', lambda dialog: dialog.dismiss())
@@ -402,7 +551,7 @@ class DashboardTest(unittest.TestCase):
             expect(phone.locator('.live-output')).to_be_visible()
             phone.locator('#sidebar-toggle').click()
             expect(phone.locator('.card').first).to_be_visible()
-            phone.locator('#settings summary').click()
+            phone.locator('#settings > summary').click()
             settings_panel = phone.locator('#settings .monitor-panel').bounding_box()
             assert settings_panel is not None
             self.assertGreaterEqual(settings_panel['x'], 0)
@@ -411,7 +560,7 @@ class DashboardTest(unittest.TestCase):
             phone.locator('#terminal-size').fill('10')
             expect(phone.locator('.live-output')).to_have_css('font-size', '10px')
             phone.reload()
-            phone.locator('#settings summary').click()
+            phone.locator('#settings > summary').click()
             expect(phone.locator('#terminal-size')).to_have_value('10')
             expect(slider).to_have_value('18')
             phone.close()
@@ -466,7 +615,7 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.output')).to_contain_text('Remote output')
             viewport = page.locator('.live-output')
             expect(viewport).to_have_css('font-size', '18px')
-            page.locator('#settings summary').click()
+            page.locator('#settings > summary').click()
             slider.fill('20')
             self.assertTrue(viewport.evaluate('(node) => node.scrollHeight - node.clientHeight - node.scrollTop <= 2'))
             viewport.evaluate('(node) => { node.scrollTop = 100; }')
@@ -476,7 +625,7 @@ class DashboardTest(unittest.TestCase):
             anchor = viewport.evaluate(first_visible)
             slider.fill('18')
             self.assertEqual(viewport.evaluate(first_visible), anchor)
-            page.locator('#settings summary').click()
+            page.locator('#settings > summary').click()
             with self.remote_log.open('ab') as stream:
                 stream.write(b'New remote output\n')
             self.publisher.tick([self.remote_task])
@@ -484,7 +633,7 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.output')).to_contain_text('New remote output')
             page.locator('#earlier').click()
             expect(page.locator('.output')).to_contain_text('earlier remote log')
-            page.locator('#settings summary').click()
+            page.locator('#settings > summary').click()
             page.locator('#style').select_option('colored')
             expect(page.locator('.output span')).to_have_text('Remote output')
             self.publisher.tick([dict(self.remote_task, pid_alive=False)])
@@ -516,6 +665,7 @@ class DashboardTest(unittest.TestCase):
             repository.list_tasks.side_effect = finished_page
             page.locator('nav a[href="/finished"]').click()
             expect(page.locator('#window')).to_have_value('last_week')
+            expect(page.locator('#window')).to_be_hidden()
             card = page.locator('#sidebar').get_by_role('button', name='old.py')
             card.click()
             expect(card).to_have_attribute('aria-pressed', 'true')
@@ -533,7 +683,8 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('#task')).to_be_hidden()
             page.locator('#prev-page').click()
             expect(card).to_be_visible()
-            page.locator('#filters summary').click()
+            filters_toggle.click()
+            expect(page.locator('#window')).to_be_visible()
             page.locator('#window').select_option('history')
             script = page.locator('#script-filter')
             script.fill('OLDER.PY')
