@@ -5,27 +5,27 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import polars as pl
 
-from datetime import datetime , timedelta
+from collections import defaultdict
+from time import monotonic
 from functools import cached_property
 from typing import Any
 from collections.abc import Generator
 
 from src.proj import CALENDAR , Const , Base
-from src.proj.util.functional.parallel import parallel
+from src.proj.util.functional.parallel import parallel, parallel_method
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 from src.data import DATAVENDOR
 
 from .factor_calc import FactorCalculator , WeightedPoolingCalculator
+from .factor_families import factor_family, group_factor_families
+from .family_timings import ExecutionMode, FamilyTimings, TimingEstimates
 from .update_jobs import (
-    BaseUpdateJobList , UpdateJobDate , UpdateJobAll , UpdateJobStats ,
+    BaseUpdateJob, BaseUpdateJobList, JobChunkReport, UpdateJobDate, UpdateJobAll, UpdateJobStats,
     run_job_chunk_payload ,
 )
 
 __all__ = ['StockFactorUpdater' , 'MarketFactorUpdater' , 'AffiliateFactorUpdater' , 'PoolingFactorUpdater' , 'FactorStatsUpdater']
-
-CATCH_ERRORS : tuple[type[Exception],...] = (ValueError , TypeError , pl.exceptions.ColumnNotFoundError)
 
 MAX_PROCESS_NUM : int = Const.Factor.UPDATE.get(f'update_groups_multiprocessing/max_workers')
 MIN_PROCESS_NUM : int = Const.Factor.UPDATE.get(f'update_groups_multiprocessing/min_workers')
@@ -178,25 +178,28 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         default behavior is to collect jobs first to find all FactorCalculators then update one by one
         timeout : timeout for processing jobs in hours , if <= 0 , no timeout
         """
-        self.collect_jobs(start , end , all , selected_factors , overwrite)
-        self.before_process_jobs(start , end , all , selected_factors , overwrite)
+        started = monotonic()
+        self.collect_jobs(start, end, all, selected_factors, overwrite)
+        if self.update_type == 'stock':
+            self.logger.stdout(f'Stock factor task discovery took {monotonic() - started:.2f}s', idt=1, vb=1)
+        self.before_process_jobs(start, end, all, selected_factors, overwrite)
 
-        timeout_time = datetime.now() + timedelta(hours=timeout) if timeout > 0 else None
-        for level , level_jobs in self.leveled_jobs():
-            remaining_timeout = -1 if timeout_time is None else (timeout_time - datetime.now()).total_seconds() / 3600
-            self.process_level_jobs(level , level_jobs , timeout = remaining_timeout)
-            if timeout_time and datetime.now() >= timeout_time:
+        deadline = monotonic() + timeout * 3600 if timeout > 0 else None
+        for level, level_jobs in self.leveled_jobs():
+            remaining = (deadline - monotonic()) / 3600 if deadline is not None else -1
+            if deadline is not None and remaining <= 0:
                 break
-        
+            self.process_level_jobs(level, level_jobs, timeout=remaining)
+
         flag = self.after_process_jobs()
         return flag
 
-    def leveled_jobs(self) -> Generator[tuple[int , BaseUpdateJobList]]:
+    def leveled_jobs(self) -> Generator[tuple[str, BaseUpdateJobList]]:
         """group jobs by level"""
         for level in self.jobs.levels():
             yield level , self.jobs.filter_jobs(level = level)
     
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
+    def grouped_jobs(self , level : str , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
         """
         group jobs by specified rules of a given level
         eg. for stock factor updater, level = 'level1' , factor_name = 'factor1'
@@ -207,40 +210,47 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         raise NotImplementedError(f'grouped_jobs is not implemented for {self.name}')
 
     def process_level_jobs(self ,
-        level : int , level_jobs : BaseUpdateJobList , 
+        level : str , level_jobs : BaseUpdateJobList ,
         timeout : float = -1 , **kwargs
     ) -> None:
         self.logger.stdout(f'Updating level {level} : ' + (f'{len(level_jobs)} factors' if len(level_jobs) > 8 else str(level_jobs)) , idt = 2 , vb = 2)
         assert not self.groups_multiprocessing or not self.jobs_multithreading , 'groups_multiprocessing and multithreading cannot be used together'
-        group_kwargs = {
-            'multithreading' : self.jobs_multithreading ,
-            'indent' : self.indent + 3 ,
-            'vb_level' : self.vb_level + 4 ,
-            'timeout' : timeout ,
-        }
-        group_jobs = self.grouped_jobs(level , level_jobs , **group_kwargs)
-        if self.groups_multiprocessing:
-            # Strip calculators before pickling; worker rebuilds from specs and returns a report.
-            for chunk in group_jobs.values():
-                chunk.degenerate_jobs()
-            process_inputs = {name: (run_job_chunk_payload , [chunk.to_payload()]) for name , chunk in group_jobs.items()}
+        deadline = monotonic() + timeout * 3600 if timeout > 0 else None
+
+        def time_left() -> float:
+            return (deadline - monotonic()) / 3600 if deadline is not None else -1
+
+        group_jobs = self.grouped_jobs(level, level_jobs, multithreading=self.jobs_multithreading,
+                                       indent=self.indent + 3, vb_level=self.vb_level + 4)
+        results: dict[str, JobChunkReport] = {}
+        if self.groups_multiprocessing and parallel_method('process', len(group_jobs)) == 2:
+            # Payloads carry job specs, so calculators and shared inputs stay in their own process.
             DATAVENDOR.data_storage_control()
-            results = parallel(
-                process_inputs , method = 'process' , timeout = timeout , 
-                indent = self.indent + 2 , capture_mp_output = True ,
-            )
-            for name , report in results.items():
-                group_jobs[name].apply_report(report)
-            level_jobs.regenerate_jobs()
+            remaining = time_left()
+            if deadline is None or remaining > 0:
+                process_inputs = {name: (run_job_chunk_payload, [chunk.to_payload(deadline=deadline)])
+                                  for name, chunk in group_jobs.items()}
+                results = parallel(process_inputs, method='process', timeout=remaining,
+                                   indent=self.indent + 2, capture_mp_output=True)
+                for name, report in results.items():
+                    group_jobs[name].apply_report(report)
         else:
-            timeout_time = datetime.now() + timedelta(hours=timeout) if timeout > 0 else None
-            for chunk in group_jobs.values():
-                self.logger.stdout(f'Updating {chunk.name} : ' + (f'{len(chunk)} factors' if len(chunk) > 10 else str(chunk)) , idt = 3 , vb = 4)
-                remaining_timeout = -1 if timeout_time is None else (timeout_time - datetime.now()).total_seconds() / 3600
-                chunk.process(timeout = remaining_timeout)
-                if timeout_time and datetime.now() >= timeout_time:
+            for name, chunk in group_jobs.items():
+                remaining = time_left()
+                if deadline is not None and remaining <= 0:
                     break
-    
+                results[name] = chunk.process(deadline=deadline)
+
+        if self.update_type == 'stock' and results:
+            FamilyTimings().record([sample for report in results.values() for sample in report['timings']])
+            slowest = max(results, key=lambda name: results[name]['elapsed_seconds'])
+            for name, report in results.items():
+                estimate = group_jobs[name].estimated_seconds
+                actual = report['elapsed_seconds']
+                self.logger.stdout(f'{name}: estimated work {estimate:.2f}s, elapsed {actual:.2f}s',
+                                   idt=3, vb=1)
+            self.logger.stdout(f'Stock level {level} slowest chunk: {slowest}', idt=2, vb=1)
+
     def eval_coverage(self , selected_factors : Base.alias.NamesType = None , **kwargs) -> pd.DataFrame:
         """
         update update jobs for all factors between start and end date
@@ -276,80 +286,70 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         agg.to_excel('factor_coverage_agg.xlsx' , sheet_name='coverage_agg_stats')
         return df
 
-def _split_one_jobs(jobs : BaseUpdateJobList , num_chunks : int = MIN_PROCESS_NUM , **kwargs) -> list[BaseUpdateJobList]:
-    """split one job list into multiple job lists"""
-    jobs_per_chunk = int(np.ceil(len(jobs) / num_chunks))
-    start = 0
-    chunks = []
-    for i in range(num_chunks):
-        chunk_name = f'index={i+1}/{num_chunks}'
-        chunk_jobs = BaseUpdateJobList(chunk_name , jobs.jobs[start:start+jobs_per_chunk] , **kwargs)
-        chunks.append(chunk_jobs)
-        start += jobs_per_chunk
-    return chunks
-
-def _split_multiple_jobs(all_jobs : dict[tuple , BaseUpdateJobList] , num_chunks : int = MAX_PROCESS_NUM , chunk_step_ratio : float = 0.9 , **kwargs) -> dict[tuple[tuple , tuple] , BaseUpdateJobList]:
-    assert len(all_jobs) > 1 , f'all_jobs must be a dictionary with at least 2 keys, {len(all_jobs)} keys found'
-    num_jobs = len(all_jobs)
-    num_chunks = min(len(all_jobs) , num_chunks)
-    chunk_ratios = np.power(chunk_step_ratio , np.arange(num_chunks))
-    chunk_ratios /= chunk_ratios.sum()
-    chunk_job_nums = (np.array(chunk_ratios) * num_jobs).astype(int)
-    while sum(chunk_job_nums) < num_jobs:
-        chunk_job_nums += 1
-    while sum(chunk_job_nums) >= num_jobs + num_chunks:
-        chunk_job_nums -= 1
-    i = -1
-    while sum(chunk_job_nums) > num_jobs:
-        chunk_job_nums[i] -= 1
-        i -= 1
-    ret = {}
-    start = 0
-    all_jobs_keys = list(all_jobs.keys())
-    all_jobs_values = list(all_jobs.values())
-    for i , chunk_job_num in enumerate(chunk_job_nums):
-        keys = all_jobs_keys[start:start+chunk_job_num]
-        values = all_jobs_values[start:start+chunk_job_num]
-        if chunk_job_num == 0:
-            continue
-        else:
-            chunk_keys= keys[0] , keys[-1]
-        chunk_jobs = BaseUpdateJobList.merge_jobs(values).with_name(f'chunk{i+1}/{num_chunks}').with_kwargs(**kwargs)
-        ret[chunk_keys] = chunk_jobs
-        start += chunk_job_num
-    return ret
-
 class StockFactorUpdater(BaseFactorUpdater):
-    """manager of factor update jobs"""
+    """Schedule single-date updates using family timings within each stock factor level."""
     update_type = 'stock'
 
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
-        """group jobs by level and date"""
-        date_jobs = level_jobs.split_by(split_keys = ['date'])
-        dates = np.unique([date for (date,) in date_jobs.keys()]).astype(int)
-        assert len(date_jobs) == len(dates) , f'date_jobs and dates are not the same length, {len(date_jobs)} != {len(dates)}'
-        ret = {}
-        if dates.size == 1:
-            (date , ) , jobs = list(date_jobs.items())[0]
-            chunks = _split_one_jobs(jobs , MIN_PROCESS_NUM , **kwargs)
-            for chunk in chunks:
-                chunk_name = f'{self.name}(level={level},date={date},{chunk.name})'
-                ret[chunk_name] = chunk
-        elif dates.size > 1:
-            chunks = _split_multiple_jobs(date_jobs , MAX_PROCESS_NUM , **kwargs)
-            for ((date_start,) , (date_end,)) , chunk_jobs in chunks.items():
-                if date_start == date_end:
-                    chunk_datestr = str(date_start)
+    def grouped_jobs(self, level: str, level_jobs: BaseUpdateJobList, **kwargs) -> dict[str, BaseUpdateJobList]:
+        by_date: dict[int, list[BaseUpdateJob]] = defaultdict(list)
+        for job in level_jobs:
+            assert isinstance(job, UpdateJobDate)
+            by_date[int(job.date)].append(job)
+        if not by_date:
+            return {}
+
+        days = {date: group_factor_families(by_date[date], lambda job: job.factor_name) for date in sorted(by_date)}
+        multiple_dates = len(days) > 1
+        unit_count = len(days) if multiple_dates else len(next(iter(days.values())))
+        limit = min(unit_count, max(1, MAX_PROCESS_NUM if multiple_dates else MIN_PROCESS_NUM))
+        use_processes = self.groups_multiprocessing and parallel_method('process', limit) == 2
+        chunk_count = limit if use_processes else 1
+
+        singleton_fingerprints = {
+            family.fingerprint
+            for name, calc in FactorCalculator.registry.items()
+            if calc.meta_type == 'stock' and calc.level == level
+            if len((family := factor_family(name)).members) == 1
+        }
+        history = FamilyTimings()
+        estimates: dict[ExecutionMode, TimingEstimates] = {}
+        units: list[tuple[float, int, str, list[BaseUpdateJob]]] = []
+        for date, families in days.items():
+            mode: ExecutionMode = 'serial'
+            if use_processes:
+                mode = 'process'
+            elif parallel_method(self.jobs_multithreading, len(families)) == 1:
+                mode = 'thread'
+            if mode not in estimates:
+                estimates[mode] = history.estimates(level, mode, singleton_fingerprints)
+            means, fallback = estimates[mode]
+            day_seconds = 0.0
+            for family, jobs in families.items():
+                members = tuple(sorted(job.factor_name for job in jobs))
+                seconds = means.get((family.fingerprint, members), fallback * len(jobs))
+                if multiple_dates:
+                    day_seconds += seconds
                 else:
-                    chunk_datestr = f'{date_start}-{date_end}'
-                chunk_name = f'{self.name}(level={level},date={chunk_datestr})'
-                ret[chunk_name] = chunk_jobs
-        return ret
+                    units.append((seconds, date, family.name, jobs))
+            if multiple_dates:
+                units.append((day_seconds, date, '', by_date[date]))
+
+        chunks = [BaseUpdateJobList(f'{self.name}(level={level},chunk={i + 1}/{chunk_count})', **kwargs)
+                  for i in range(chunk_count)]
+        if 'thread' in estimates:
+            chunks[0].thread_estimates = estimates['thread']
+        for seconds, _, _, jobs in sorted(units, key=lambda unit: (-unit[0], unit[1], unit[2])):
+            chunk = min(chunks, key=lambda item: (item.estimated_seconds, len(item)))
+            chunk.extend(jobs)
+            chunk.estimated_seconds += seconds
+        return {chunk.name: chunk for chunk in chunks}
+
+
 class MarketFactorUpdater(BaseFactorUpdater):
     """manager of market factor update jobs"""
     update_type = 'market'
 
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
+    def grouped_jobs(self , level : str , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
         """group jobs by level and date"""
         ret = {}
         for job in level_jobs:
@@ -361,7 +361,7 @@ class PoolingFactorUpdater(BaseFactorUpdater):
     """manager of pooling factor update jobs"""
     update_type = 'pooling'
 
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
+    def grouped_jobs(self , level : str , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
         """group jobs by level and factor_name"""
         ret = {}
         for job in level_jobs:
@@ -373,7 +373,7 @@ class AffiliateFactorUpdater(BaseFactorUpdater):
     """manager of affiliate factor update jobs"""
     update_type = 'affiliate'
 
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
+    def grouped_jobs(self , level : str , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
         """group jobs by level and factor_name"""
         ret = {}
         for job in level_jobs:
@@ -395,7 +395,7 @@ class FactorStatsUpdater(BaseFactorUpdater):
         """factor stats update does not support multithreading, always return True for jobs_multithreading"""
         return True
 
-    def grouped_jobs(self , level : int , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
+    def grouped_jobs(self , level : str , level_jobs : BaseUpdateJobList , **kwargs) -> dict[str , BaseUpdateJobList]:
         """group jobs by level and date"""
         assert not self.groups_multiprocessing , 'factor stats update does not support multiprocessing'
         year_jobs = level_jobs.split_by(split_keys = ['year'])

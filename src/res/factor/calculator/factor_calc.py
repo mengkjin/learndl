@@ -246,9 +246,12 @@ class _FactorCalculatorMeta(Base.SingletonABC):
     def import_definitions(cls):
         if cls.definition_imported:
             return
+        from .factor_families import validate_factor_families
+
         for path in sorted(PATH.fac_def.rglob('*.py')):
             module_name = '.'.join(PATH.relative(path).with_suffix('').parts)
             import_module(module_name)
+        validate_factor_families(cls.registry)
         cls.definition_imported = True
         
 class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):

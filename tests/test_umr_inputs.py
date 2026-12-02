@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 import weakref
 from functools import partial
+from threading import get_ident
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -50,6 +51,7 @@ class UmrInputsTest(unittest.TestCase):
             with self.subTest(threaded=threaded):
                 previous: list[weakref.ReferenceType[umr._UmrInputs]] = []
                 calls: list[tuple[int, str]] = []
+                threads: list[int] = []
 
                 def update(name: str, date: int, **kwargs) -> bool:
                     if name == 'other':
@@ -61,12 +63,14 @@ class UmrInputsTest(unittest.TestCase):
                     self.assertIs(active, umr.umr_inputs(date, 1, 10, adjust_events=name == 'umr_new_1m'))
                     if previous and calls[-1][0] == date:
                         self.assertIs(active, previous[-1]())
+                        self.assertEqual(get_ident(), threads[-1])
                     else:
                         self.assertTrue(all(ref() is None for ref in previous))
                         previous.append(weakref.ref(active))
                     job = (date, name)
                     done = job in calls or job != (dates[0], 'umr_new_1m')
                     calls.append(job)
+                    threads.append(get_ident())
                     return done
 
                 calculators = [
@@ -80,3 +84,8 @@ class UmrInputsTest(unittest.TestCase):
                 first, second = dates
                 self.assertEqual([date for date, _ in calls], [first, first, second, second, first])
                 self.assertTrue(all(ref() is None for ref in previous))
+                timings = [sample for sample in report['timings'] if sample.key.family == umr.UMR_FAMILY.fingerprint]
+                self.assertEqual([sample.key.members for sample in timings],
+                                 [('umr_new_1m', 'umr_raw_1m'), ('umr_new_1m',)])
+                self.assertEqual([sample.key.mode for sample in timings],
+                                 ['thread' if threaded else 'serial', 'serial'])

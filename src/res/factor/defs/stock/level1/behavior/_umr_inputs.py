@@ -13,9 +13,10 @@ import polars as pl
 
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB, Const
+from src.res.factor.calculator.factor_families import FactorFamily, register_factor_family
 from src.shared.numeric.transform import time_weight
 
-__all__ = ['UMR_FACTORS', 'RISK_FIELDS', 'shared_umr_inputs', 'umr_inputs', 'rolling_risk']
+__all__ = ['UMR_FAMILY', 'UMR_FACTORS', 'RISK_FIELDS', 'shared_umr_inputs', 'umr_inputs', 'rolling_risk']
 
 RISK_FIELDS = (
     'true_range', 'turnover', 'large_buy_pdev', 'small_buy_pct',
@@ -106,6 +107,9 @@ def shared_umr_inputs(date: int, factor_names: Iterable[str]) -> Iterator[None]:
         yield
     finally:
         _current_inputs.reset(token)
+
+
+UMR_FAMILY = register_factor_family(FactorFamily('umr', tuple(UMR_FACTORS), prepare=shared_umr_inputs))
 
 
 def umr_inputs(date: int, months: int, risk_window: int, *, adjust_events: bool) -> _UmrInputs:

@@ -7,7 +7,12 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 - `calculator/factor_calc.py` implements `FactorCalculator` and its registry. Follow a sibling definition under `defs/` for the appropriate stock, market, affiliate or pooling calculator and implement `calc_factor(self, date)`. The base machinery wraps and validates results.
 - `FactorCalculator.get(factor_name)` resolves a registered calculator. `Eval(date)` evaluates the calculator for inspection. `Load(date)` and `Loads(dates)` read published values. Keep a dry calculation separate from publication.
 - `calculator/updater.py` owns batch updates. `FactorAPI` exposes distinct market, stock, affiliate, pooling and statistics updates. The [daily update](../workflows/daily_update.md) documents their dependency order.
-- Stock updates and RCQuant night replay share UMR risk and return inputs within each worker's current target date. The worker builds inputs on demand for the factors assigned to that date and releases the scope before advancing or retrying. UMR new uses the pandas rolling mean for the regression's strict negative-risk count.
+
+## Stock factor worker allocation
+
+- Register related stock calculators with `FactorFamily` next to their definitions. Members must belong to the same level. A family can open a shared input context for the requested members of one target date. Each family runs in one process and one thread per attempt. UMR registers its eight calculators and shares risk and return inputs. RCQuant night replay uses the same context and saves its existing per-factor checkpoints.
+- The updater finishes each level before the next. It assigns whole families on a single date and whole dates when several dates are pending. It starts with the longest estimated unit and assigns it to the lightest worker. `configs/preference/factor.yaml` controls the configured single-date and multiple-date process limits. A sole chunk runs in the current process.
+- Local `factor_family_timings.sqlite3` under `PATH.app_db` keeps the last five successful stock-update durations for each family definition, member subset and execution mode. An undeclared factor gets its own single-member family. Bump a family's `timing_version` when changing its computational cost substantially. Member changes automatically start a new timing history. Daily logs report task discovery time and estimated and actual work by chunk.
 
 ## Analysis and portfolio inputs
 

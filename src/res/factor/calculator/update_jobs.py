@@ -6,18 +6,19 @@ import numpy as np
 import polars as pl
 
 from abc import ABC , abstractmethod
-from datetime import datetime
 from functools import partial
 from itertools import groupby
-from time import monotonic
-from typing import Any  , TypedDict
+from time import monotonic, time_ns
+from typing import Any, NotRequired, TypedDict
 from collections.abc import Generator
 
 from src.proj import Base , Logger , Dates
-from src.proj.util.functional.parallel import parallel
+from src.proj.util.functional.parallel import parallel, parallel_method
 from src.data import DATAVENDOR
 
 from .factor_calc import FactorCalculator
+from .factor_families import FactorFamily, group_factor_families
+from .family_timings import ExecutionMode, TimingEstimates, TimingKey, TimingSample
 
 __all__ = [
     'UpdateJobDate' , 'UpdateJobAll' , 'UpdateJobStats' ,
@@ -39,12 +40,15 @@ class JobChunkReport(TypedDict):
     results: list[JobResultEntry]
     ok: int
     total: int
+    timings: list[TimingSample]
+    elapsed_seconds: float
 
 class JobChunkPayload(TypedDict):
     name: str
     specs: list[dict[str, Any]]
     multithreading: bool
     timeout: float
+    deadline: NotRequired[float | None]
 
 class BaseUpdateJob(ABC):
     """base job class"""
@@ -133,6 +137,7 @@ def run_job_chunk_payload(payload: JobChunkPayload) -> JobChunkReport:
     """
     from src.proj.util.catcher import MPOutputCatcher
 
+    started = monotonic()
     jobs = [_job_from_spec(s) for s in payload['specs']]
     chunk = BaseUpdateJobList(
         payload['name'] , jobs ,
@@ -140,9 +145,11 @@ def run_job_chunk_payload(payload: JobChunkPayload) -> JobChunkReport:
         timeout=payload['timeout'],
     )
     try:
-        return chunk.process(in_worker=True)
+        report = chunk.process(in_worker=True, deadline=payload.get('deadline'))
     finally:
         MPOutputCatcher.export_current_task(payload['name'])
+    report['elapsed_seconds'] = monotonic() - started
+    return report
 
 
 class BaseUpdateJobList(Base.BoundLogger):
@@ -154,6 +161,8 @@ class BaseUpdateJobList(Base.BoundLogger):
         self.jobs : list[BaseUpdateJob] = jobs or []
         self.multithreading = multithreading
         self.timeout = timeout
+        self.estimated_seconds = 0.0
+        self.thread_estimates: TimingEstimates | None = None
 
     def __len__(self) -> int:
         return len(self.jobs)
@@ -239,13 +248,14 @@ class BaseUpdateJobList(Base.BoundLogger):
         for job in self.jobs:
             job.regenerate()
 
-    def to_payload(self) -> JobChunkPayload:
+    def to_payload(self, *, deadline: float | None = None) -> JobChunkPayload:
         """Serializable payload for :func:`run_job_chunk_payload` (no calculator objects)."""
         return JobChunkPayload(
             name=self.name ,
             specs=[job.to_spec() for job in self.jobs] ,
             multithreading=self.multithreading ,
             timeout=self.timeout ,
+            deadline=deadline,
         )
 
     def apply_report(self , report: JobChunkReport | None) -> None:
@@ -260,7 +270,7 @@ class BaseUpdateJobList(Base.BoundLogger):
             if job.report_key() in by_key:
                 job.done = bool(by_key[job.report_key()])
 
-    def build_report(self) -> JobChunkReport:
+    def build_report(self, timings: list[TimingSample], elapsed_seconds: float) -> JobChunkReport:
         results: list[JobResultEntry] = []
         for job in self.jobs:
             entry: JobResultEntry = {
@@ -277,10 +287,12 @@ class BaseUpdateJobList(Base.BoundLogger):
             entry['stats_type'] = spec.get('stats_type')
             results.append(entry)
         ok = sum(1 for r in results if r['done'])
-        return JobChunkReport(name=self.name , results=results , ok=ok , total=len(results))
+        return JobChunkReport(name=self.name, results=results, ok=ok, total=len(results),
+                              timings=timings, elapsed_seconds=elapsed_seconds)
 
     def process(self , * , multithreading : bool | None = None ,
-                timeout : float | None = None , in_worker : bool = False) -> JobChunkReport:
+                timeout : float | None = None , in_worker : bool = False ,
+                deadline: float | None = None) -> JobChunkReport:
         """
         Run all jobs in this chunk (in-process). Returns a report for parent merge.
 
@@ -290,72 +302,88 @@ class BaseUpdateJobList(Base.BoundLogger):
         multithreading = self.multithreading if multithreading is None else multithreading
         timeout = self.timeout if timeout is None else timeout
 
+        started = monotonic()
         DATAVENDOR.data_storage_control()
         self.logger.stdout(f'Updating {self.name} : ' + (f'{len(self)} factors' if len(self) > 10 else str(self.jobs)))
 
         if not in_worker:
             self.regenerate_jobs()
         self.sort_jobs()
-        start_time = datetime.now()
-        self._run_jobs(self.jobs_dict(failed_only=False), multithreading, timeout)
-        remaining_timeout = (timeout - (datetime.now() - start_time).total_seconds() / 3600) if timeout > 0 else 0
-        report = self.build_report()
-        self.logger.success(f'Stock Factor Update of {self.name} : {report["ok"]} / {report["total"]}')
+        if deadline is None and timeout > 0:
+            deadline = monotonic() + timeout * 3600
+        mode: ExecutionMode = 'process' if in_worker else 'serial'
+        timings = self._run_jobs(self.jobs_dict(failed_only=False), multithreading, deadline, mode)
+        self.logger.success(f'Stock Factor Update of {self.name} : {sum(job.done for job in self.jobs)} / {len(self)}')
         failed_jobs = self.jobs_dict(failed_only=True)
-        if failed_jobs and timeout > 0 and remaining_timeout > 0:
+        if failed_jobs and deadline is not None and monotonic() < deadline:
             self.logger.alert1(f'Failed Stock Factors: {list(failed_jobs.keys())}')
             self.logger.stdout('Auto Retry Failed Stock Factors...')
-            self._run_jobs(failed_jobs, multithreading, remaining_timeout)
-            report = self.build_report()
-            if [job for job in failed_jobs.values() if not job.done]:
+            timings.extend(self._run_jobs(failed_jobs, multithreading, deadline, mode))
+            if any(not job.done for job in failed_jobs):
                 self.logger.alert1(f'Failed Stock Factors Again: {list(failed_jobs.keys())}')
             else:
                 self.logger.success(f'All {len(failed_jobs)} Failed Stock Factors are Processed Successfully!')
-        return report
+        return self.build_report(timings, monotonic() - started)
 
-    def _run_jobs(self, jobs: dict[BaseUpdateJob, BaseUpdateJob], multithreading: bool, timeout: float) -> None:
-        from src.res.factor.defs.stock.level1.behavior._umr_inputs import UMR_FACTORS, shared_umr_inputs
-
-        def is_umr(job: BaseUpdateJob) -> bool:
-            return isinstance(job, UpdateJobDate) and job.factor_name in UMR_FACTORS
-
+    def _run_jobs(
+        self, jobs: dict[BaseUpdateJob, BaseUpdateJob], multithreading: bool,
+        deadline: float | None, mode: ExecutionMode,
+    ) -> list[TimingSample]:
         indent = self.indent + 1
-        if not any(map(is_umr, jobs)):
-            parallel(jobs, method=multithreading, timeout=timeout, indent=indent)
-            return
-
-        deadline = monotonic() + timeout * 3600 if timeout > 0 else None
 
         def time_left() -> float:
-            return (deadline - monotonic()) / 3600 if deadline is not None else timeout
+            return (deadline - monotonic()) / 3600 if deadline is not None else -1
 
-        def run_day(date: int, day_jobs: list[BaseUpdateJob]) -> None:
+        if not any(isinstance(job, UpdateJobDate) for job in jobs):
+            remaining = time_left()
+            if deadline is None or remaining > 0:
+                parallel(jobs, method=multithreading, timeout=remaining, indent=indent)
+            return []
+
+        def run_family(
+            level: str, date: int, family: FactorFamily, members: list[BaseUpdateJob], actual_mode: ExecutionMode,
+        ) -> TimingSample | None:
+            if deadline is not None and monotonic() >= deadline:
+                return None
+            names = tuple(job.factor_name for job in members)
+            started = monotonic()
+            with family.context(date, names):
+                for job in members:
+                    if deadline is not None and monotonic() >= deadline:
+                        break
+                    job()
+            ended = monotonic()
+            if all(job.done for job in members) and (deadline is None or ended < deadline):
+                return TimingSample(TimingKey.for_family(level, actual_mode, family, names), ended - started, time_ns())
+            return None
+
+        timings = []
+        for key, batch in groupby(jobs, key=lambda job: (job.level, job.date) if isinstance(job, UpdateJobDate) else None):
             remaining = time_left()
             if deadline is not None and remaining <= 0:
-                return
-            with shared_umr_inputs(date, (job.factor_name for job in day_jobs if is_umr(job))):
-                parallel(day_jobs, method=False, timeout=remaining, indent=indent)
-
-        for date, batch in groupby(jobs, key=lambda job: job.date if isinstance(job, UpdateJobDate) else None):
-            remaining = time_left()
-            if deadline is not None and remaining <= 0:
+                self.logger.alert1(f'Timeout reached while updating {self.name}')
                 break
-            day_jobs = list(batch)
-            if date is None:
-                parallel(day_jobs, method=multithreading, timeout=remaining, indent=indent)
-            elif multithreading:
-                umr_jobs = [job for job in day_jobs if is_umr(job)]
-                calls = [job for job in day_jobs if not is_umr(job)]
-                # Bind the context inside the thread that runs all UMRs for this date.
-                parallel([*calls, partial(run_day, date, umr_jobs)] if umr_jobs else calls,
-                         method=True, timeout=remaining, indent=indent)
-            else:
-                run_day(date, day_jobs)
+            if key is None:
+                parallel(list(batch), method=multithreading, timeout=remaining, indent=indent)
+                continue
+            level, date = key
+            families = group_factor_families(batch, lambda job: job.factor_name)
+            actual_mode = 'thread' if parallel_method(multithreading, len(families)) == 1 else mode
+            ordered = list(families.items())
+            if actual_mode == 'thread' and self.thread_estimates is not None:
+                estimates, fallback = self.thread_estimates
 
-    @classmethod
-    def merge_jobs(cls , job_lists : list[BaseUpdateJobList] , name : str = 'merged_jobs' , **kwargs) -> BaseUpdateJobList:
-        jobs = [job for job_list in job_lists for job in job_list.jobs]
-        return BaseUpdateJobList(name , jobs , **kwargs)
+                def priority(item: tuple[FactorFamily, list[BaseUpdateJob]]) -> tuple[float, str]:
+                    family, members = item
+                    names = tuple(sorted(job.factor_name for job in members))
+                    return -estimates.get((family.fingerprint, names), fallback * len(members)), family.name
+
+                ordered.sort(key=priority)
+            calls = [partial(run_family, level, int(date), family, members, actual_mode)
+                     for family, members in ordered]
+            results = parallel(calls, method=multithreading, timeout=remaining, indent=indent)
+            timings.extend(sample for sample in results.values() if sample is not None)
+        return timings
 
 class UpdateJobDate(BaseUpdateJob):
     def __init__(self , calc : FactorCalculator , date : int , overwrite : bool = False , * , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 2):

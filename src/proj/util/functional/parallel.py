@@ -11,7 +11,7 @@ from contextvars import ContextVar
 
 from src.proj import MACHINE , Logger
 
-__all__ = ['parallel' , 'is_main_process', 'serial_execution']
+__all__ = ['parallel' , 'is_main_process', 'serial_execution', 'parallel_method']
 
 T = TypeVar('T')
 FuncCallInput : TypeAlias = (
@@ -60,9 +60,7 @@ def parallel(
         Dict filled by successful ``try_call`` executions.
     """
     result , func_calls = _FuncCall.from_func_calls(inputs , ignore_error = ignore_error , **kwargs)
-    method = _get_method(method if len(func_calls) > 1 else 0 , max_workers)
-    if _serial_execution.get():
-        method = 0
+    method = parallel_method(method, len(func_calls), max_workers)
     
     if method == 0:
         timeout_time = datetime.now() + timedelta(hours=timeout) if timeout > 0 else None
@@ -118,6 +116,11 @@ def _get_method(method : int | bool | ParallelMethodType , max_workers : int = M
         return ['forloop' , 'thread' , 'process'].index(method)
     else:
         raise ValueError(f'method should be int or str , but got {type(method)}')
+
+def parallel_method(method: int | bool | ParallelMethodType, count: int, max_workers: int = MAX_WORKERS) -> int:
+    """Return the effective executor for a given batch in this context."""
+    method = _get_method(method if count > 1 else 0, max_workers)
+    return 0 if _serial_execution.get() else method
 
 class _FuncCall:
     """Wraps one callable spec with optional result capture and error policy."""

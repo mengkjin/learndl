@@ -17,6 +17,7 @@ from src.data.download.other_source.rcquant import sec_minute_downstream as repl
 from src.data.download.other_source.rcquant.sec_none_migration import EveningEnded, Migration
 from src.data.util import DFCollection, PLDFCollection
 from src.res.factor.defs.stock.level0.highfreq import hf_correlation as hf
+from src.res.factor.defs.stock.level1.behavior import _umr_inputs as umr
 
 
 class MinuteFactorReplayTest(unittest.TestCase):
@@ -184,21 +185,26 @@ class MinuteFactorReplayTest(unittest.TestCase):
 
     def test_interrupted_date_batch_reuses_only_published_pairs(self):
         days = [20250421, 20250422]
+        first, second = 'umr_raw_1m', 'umr_new_1m'
         factors = []
-        for name in ('first', 'second'):
+        for name in (first, second):
             f = Mock(factor_name=name, db_src='stock_factor', db_key=name)
             f.target_dates.return_value = days
             factors.append(f)
         stage = 'old_revision_factors'
-        self.job.mark(stage, f'first/{days[0]}')
-        (self.root / f'first.{days[0]}').touch()
-        self.job.mark(stage, f'second/{days[0]}')  # Receipt survived, file did not.
+        self.job.mark(stage, f'{first}/{days[0]}')
+        (self.root / f'{first}.{days[0]}').touch()
+        self.job.mark(stage, f'{second}/{days[0]}')  # Receipt survived, file did not.
         written = []
+        requested = []
 
         def path(src, key, day):
             return self.root / f'{key}.{day}'
 
         def save(job, df, src, key, day):
+            inputs = umr._current_inputs.get()
+            assert inputs is not None and inputs.date == day
+            requested.append(inputs.requests)
             if len(written) == 2 and interrupt:
                 raise EveningEnded()
             path(src, key, day).touch()
@@ -209,11 +215,14 @@ class MinuteFactorReplayTest(unittest.TestCase):
               patch.object(DATAVENDOR, 'data_storage_control'), patch.object(DATAVENDOR.MKLINE, 'clear_all')):
             with self.assertRaises(EveningEnded):
                 replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
-            self.assertIsNone(self.job.read(stage, f'second/{days[1]}'))
+            self.assertIsNone(umr._current_inputs.get())
+            self.assertIsNone(self.job.read(stage, f'{second}/{days[1]}'))
             interrupt = False
             replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
             replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
-        self.assertEqual(written, [('second', days[0]), ('first', days[1]), ('second', days[1])])
+        self.assertEqual(written, [(second, days[0]), (first, days[1]), (second, days[1])])
+        both = {umr.UMR_FACTORS[first], umr.UMR_FACTORS[second]}
+        self.assertEqual(requested, [{umr.UMR_FACTORS[second]}, both, both, {umr.UMR_FACTORS[second]}])
 
     def test_stats_reuse_requires_dates_in_the_stored_table(self):
         dates = [20250421, 20250422]

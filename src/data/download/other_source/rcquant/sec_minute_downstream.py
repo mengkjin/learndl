@@ -107,8 +107,8 @@ def _tables(job, revision, start, end):
 
 def _factor_values(job, stage, label, factors, start, end):
     from src.data import DATAVENDOR
+    from src.res.factor.calculator.factor_families import group_factor_families
     from src.res.factor.defs.stock.level0.highfreq.hf_correlation import shared_correlation_window
-    from src.res.factor.defs.stock.level1.behavior._umr_inputs import shared_umr_inputs
 
     by_date = defaultdict(list)
     for factor in factors:
@@ -138,15 +138,15 @@ def _factor_values(job, stage, label, factors, start, end):
                     window = nullcontext()
                     if label == 'minute correlations':
                         window = shared_correlation_window(summaries, day, pending, job.guard)
-                    elif label == 'UMR factors':
-                        window = shared_umr_inputs(day, (factor.factor_name for factor in pending))
                     with window:
-                        for factor in pending:
-                            job.guard()
-                            data = factor.validate_value(factor(day), day, strict=True)
-                            _save_daily(job, data, factor.db_src, factor.db_key, day)
-                            job.mark(stage, f'{factor.factor_name}/{day}')
-                            counts['written'] += 1
+                        for family, members in group_factor_families(pending, lambda factor: factor.factor_name).items():
+                            with family.context(day, tuple(factor.factor_name for factor in members)):
+                                for factor in members:
+                                    job.guard()
+                                    data = factor.validate_value(factor(day), day, strict=True)
+                                    _save_daily(job, data, factor.db_src, factor.db_key, day)
+                                    job.mark(stage, f'{factor.factor_name}/{day}')
+                                    counts['written'] += 1
                     DATAVENDOR.data_storage_control()
     finally:
         DATAVENDOR.MKLINE.clear_all()
@@ -177,15 +177,17 @@ def _factors(job, revision, start, end):
     from src.res.factor.calculator.factor_calc import (
         FactorCalculator, HfCorrelationFactor, HfLiquidityFactor, HfMomentumFactor, HfVolatilityFactor,
     )
+    from src.res.factor.defs.stock.level1.behavior._umr_inputs import UMR_FAMILY
     stage = f'{revision}_factors'
-    groups = {'minute correlations': [], 'minute factors': [], 'UMR factors': []}
+    umr_label = f'{UMR_FAMILY.name.upper()} factors'
+    groups = {'minute correlations': [], 'minute factors': [], umr_label: []}
     for factor in FactorCalculator.iter(meta_type='stock', updatable=True):
         if isinstance(factor, HfCorrelationFactor) and hasattr(factor, 'daily_expression'):
             groups['minute correlations'].append(factor)
         elif isinstance(factor, (HfCorrelationFactor, HfLiquidityFactor, HfMomentumFactor, HfVolatilityFactor)):
             groups['minute factors'].append(factor)
-        elif factor.file_name.rsplit('/', 1)[-1] in ('momentum_umr_new', 'momentum_umr_raw'):
-            groups['UMR factors'].append(factor)
+        elif factor.factor_name in UMR_FAMILY.members:
+            groups[umr_label].append(factor)
 
     updated = []
     for label, factors in groups.items():
