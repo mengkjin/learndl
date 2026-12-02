@@ -12,7 +12,7 @@
 #       required : True
 #   target :
 #       type : str
-#       desc : "changed mode: comma-separated changed file paths (e.g. src/data/handler.py,src/data/block.py); doc mode: path to context doc (e.g. context/modules/data_pipeline.md)"
+#       desc : "changed mode: comma-separated changed file paths (e.g. src/data/handler.py,src/data/block.py); doc mode: path to context doc (e.g. doc/modules/data_pipeline.md)"
 #       required : False
 #   since_commit :
 #       type : str
@@ -21,30 +21,18 @@
 #       required : False
 
 
-"""
-Modes:
-  # Source-driven: which docs need refreshing based on changed files?
-  python scripts/update_context.py --changed src/data/handler.py src/data/block.py
+"""List project documents that need review after source changes.
 
-  # Git-driven: auto-detect changed files since last doc update
-  python scripts/update_context.py --since-commit abc1234
+Run from the repository root with the project environment. For example::
 
-  # Correction-driven: force-refresh one specific doc
-  python scripts/update_context.py --doc context/modules/data_pipeline.md
+    uv run --frozen python scripts/0_check/.2_update_context.py --mode changed --target src/data/loader/trade_data.py
+    uv run --frozen python scripts/0_check/.2_update_context.py --mode git --since_commit HEAD~1
+    uv run --frozen python scripts/0_check/.2_update_context.py --mode doc --target doc/modules/data_pipeline.md
+    uv run --frozen python scripts/0_check/.2_update_context.py --mode stale
+    uv run --frozen python scripts/0_check/.2_update_context.py --mode all
 
-  # Scan for flagged corrections in all docs
-  python scripts/update_context.py --stale
-
-  # Refresh everything
-  python scripts/update_context.py --all
-
-
-The correction flagging workflow is now:
-  1. During a session, if you (or Claude) notice a wrong API in a doc, add <!-- STALE: what's wrong --> inline
-   in the markdown
-  2. Run scripts/0_check/2_update_context.py --mode stale (or via the app's dropdown) to get a brief of
-  everything that needs fixing
-  3. Claude reads the brief and re-explores the relevant sources to rewrite the flagged sections
+Add an inline `<!-- STALE: reason -->` to flag a section for review. The script
+reports source paths and markers for the maintainer to review.
 """
 
 from __future__ import annotations
@@ -60,7 +48,7 @@ from src.proj import Logger
 from src.proj.util.script import ScriptTool
 
 ROOT = Path(__file__).resolve().parents[2]      # project root
-INDEX_PATH = ROOT / '.context' / '_index.yaml'
+INDEX_PATH = ROOT / 'doc' / '_index.yaml'
 STALE_RE = re.compile(r'<!--\s*STALE\s*:\s*(.*?)\s*-->', re.IGNORECASE)
 
 # ---------------------------------------------------------------------------
@@ -69,7 +57,12 @@ STALE_RE = re.compile(r'<!--\s*STALE\s*:\s*(.*?)\s*-->', re.IGNORECASE)
 
 def load_index() -> list[dict[str, Any]]:
     with open(INDEX_PATH , encoding='utf-8') as f:
-        return yaml.safe_load(f) or []
+        index = yaml.safe_load(f) or []
+    for entry in index:
+        doc_path = ROOT / entry['doc']
+        if not doc_path.is_file():
+            raise FileNotFoundError(f'{INDEX_PATH}: missing indexed document {doc_path}')
+    return index
 
 def files_to_affected_docs(changed: list[str], index: list[dict]) -> list[tuple[dict, list[str]]]:
     """Return (entry, matched_files) for each doc whose sources: overlap the changed list."""
@@ -78,7 +71,7 @@ def files_to_affected_docs(changed: list[str], index: list[dict]) -> list[tuple[
         sources = [s.rstrip('/') for s in entry.get('sources', [])]
         matched = [
             cf for cf in changed
-            if any(cf == s or cf.startswith(s + '/') or s in cf for s in sources)
+            if any(cf == s or cf.startswith(s + '/') for s in sources)
         ]
         if matched:
             results.append((entry, matched))
@@ -87,12 +80,9 @@ def files_to_affected_docs(changed: list[str], index: list[dict]) -> list[tuple[
 def scan_stale(doc_path: Path) -> list[tuple[int, str]]:
     """Return (line_number, reason) for every <!-- STALE: ... --> marker in a doc."""
     markers = []
-    try:
-        for i, line in enumerate(doc_path.read_text(encoding='utf-8').splitlines(), 1):
-            for m in STALE_RE.finditer(line):
-                markers.append((i, m.group(1).strip()))
-    except Exception:
-        pass
+    for line_number, line in enumerate(doc_path.read_text(encoding='utf-8').splitlines(), 1):
+        for match in STALE_RE.finditer(line):
+            markers.append((line_number, match.group(1).strip()))
     return markers
 
 def print_brief(entry: dict, reason: str,
@@ -182,7 +172,7 @@ def main(mode: str | None = None,
         Logger.stdout(f'\n=== Context Update Brief  ·  mode: doc ===')
         if not matching:
             Logger.stdout(f'WARNING: {target} not found in _index.yaml — outputting partial brief.')
-            stale = scan_stale(ROOT / target)
+            stale = scan_stale(ROOT / target_norm)
             Logger.stdout(f'DOC    : {target}')
             Logger.stdout(f'REASON : Forced refresh requested')
             if stale:
@@ -190,7 +180,7 @@ def main(mode: str | None = None,
                 for lineno, note in stale:
                     Logger.stdout(f'  - line {lineno}: {note}')
             Logger.stdout(f'ACTION : Re-explore source code and rewrite {target}.')
-            Logger.stdout(f'         Consider adding this doc to .context/_index.yaml.')
+            Logger.stdout(f'         Consider adding this doc to doc/_index.yaml.')
             return
         for entry in matching:
             print_brief(entry, 'forced refresh requested',

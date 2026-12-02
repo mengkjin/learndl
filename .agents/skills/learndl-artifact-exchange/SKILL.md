@@ -1,0 +1,68 @@
+---
+name: learndl-artifact-exchange
+description: >-
+  Integrate Syncthing artifact delivery when creating or changing learndl research
+  scripts, model training or analysis outputs; troubleshoot publication, local
+  archival and experiment-panel sources. Excludes autofix sandbox changes.
+---
+
+# Research artifacts and local archival
+
+Follow the [project logging convention](../learndl-base-modules/SKILL.md#project-logging-convention):
+use `Logger.stdout` or an existing Logger for script status and diagnostics, never
+direct `print`. Preserve machine-readable CLI results and lightweight bootstrap imports.
+
+Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
+Implementation: `src/automation/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
+
+## Producer contract
+
+- Choose a stable research `category`, an explicit `experiment` identity, and a unique `run_id`.
+  Model training uses the full model name, not just architecture or a filename.
+- Register pure analysis directories with `ArtifactSpec`. With no `members`, all ordinary
+  files are copied, regardless of extension. Use `destination` only for a batch-relative directory.
+  Never register a whole model root, raw dataset, checkpoint tree or weight-containing bundle.
+- A batch groups all roles of one category/experiment/run. Reports go into `results/`,
+  TensorBoard into `tensorboard/*.zip`, SQLite backup snapshots into `optuna/*.zip`.
+  Custom research categories are supported; do not make reports/tensorboard/optuna top-level types.
+- Use an existing `AutoRunTask.register_artifact(spec)` for normal task completion; use
+  `research.publish_safe(...)` for independent scripts and completed failure diagnostics.
+  Flush asynchronous saves and close writers before publication. Never infer completion from file age.
+- Model trainers already use `research.model_run` inside their lifecycle lock. Extend that
+  collector rather than publishing again from each report callback. It freezes the complete
+  model `rslt()` directory and captured Optuna/TensorBoard artifacts while the model lock is held.
+  Inside AutoRunTask, these are prepared private snapshots, not yet shared packages.
+- AutoRunTask publishes all prepared/registered batches before HTML/Markdown catchers close,
+  logs per-package outcomes through its logger, then sends mail. Internal research mail must
+  use `research.defer_mail` and select attachments only after publication; do not send early.
+  Standalone scripts without a task retain immediate delivery. Never defer source copying
+  when a later model invocation may overwrite the same directory.
+- Preserve original research errors and SMTP behavior when delivery fails. Successful package
+  handoff removes only the associated analysis attachments, retaining logs/execution reports.
+  Do not rewrite historical mail queues. In autofix contexts skip external delivery entirely.
+
+## Receiver and source contract
+
+Syncthing shares `$HOME/workspace/Syncthing`; this feature consumes only completed packages
+under its `artifact_exchange/` child. Ordinary files placed there are not ready notifications:
+manual materials must also use the publish CLI. Keep state and temporary files outside the share.
+
+Write local research and operational output under `results/custom/<purpose>/` on all machines.
+Use `PATH.rslt_custom` or `src.proj.env.path.custom_results(project_root)` for project results.
+Preserve the dedicated test, trade, factor and gp roots.
+Archive ordinary batches under `results/external/<category>/<source_host>/<experiment>/<batch>/`.
+Publish model_training via `artifact_exchange/models/<experiment>/`; logical categories in manifests
+remain stable. The receiver merges model updates into `external/models/<source_host>/<experiment>/<build>/`
+and indexes them in `build.json`. Cumulative phase logs are `logs/train.md` and `logs/test.md`. Use the configured
+stable source_host, not a fresh Wi-Fi-dependent hostname. Server originals remain; only a checked,
+committed package with durable receipt is removed. Existing protocol v1 packets and legacy panel
+ZIPs remain supported. Do not move historical directories when adding a new research producer.
+
+The experiment panel advertises only TensorBoard/Optuna payloads identified by committed
+source.json manifests or model build indexes; a report ZIP is not an experiment. Reuse the importer and shared capacity limits.
+
+## Verification
+
+Test a mixed-role round trip, source retention, shared-package removal, two hosts with the same
+experiment, disabled/autofix behavior and publication failure. For panel changes verify both old
+and new ZIP discovery/import. Use temporary paths and mocked notifications, never send test email.

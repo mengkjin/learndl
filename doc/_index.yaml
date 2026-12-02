@@ -1,0 +1,129 @@
+# Repository-relative documents and the source paths that govern their content.
+# Directories match at a path boundary. A document can have multiple sources.
+- doc: doc/README.md
+  sources:
+    - scripts/0_check/.2_update_context.py
+    - doc/_index.yaml
+
+- doc: doc/overview.md
+  sources:
+    - src/__version__.py
+    - cli.py
+    - src/api/pkgs/update.py
+    - src/proj/env/path.py
+
+- doc: doc/modules/project_infra.md
+  sources:
+    - src/proj/
+    - src/shared/numeric/
+    - src/shared/resource/
+    - configs/preference/
+
+- doc: doc/modules/shell_opener.md
+  sources:
+    - src/proj/util/shell/
+    - src/api/interactive/util/quick_calls/
+    - configs/preference/shell.yaml
+
+- doc: doc/modules/data_pipeline.md
+  sources:
+    - src/data/
+    - src/api/pkgs/data.py
+    - src/res/model/util/data/module_data.py
+
+- doc: doc/modules/factor_engine.md
+  sources:
+    - src/res/factor/
+    - src/api/pkgs/factor.py
+    - configs/algo/opt_portfolio/
+    - scripts/3_factor/
+
+- doc: doc/modules/nn_models.md
+  sources:
+    - src/res/algo/nn/
+    - src/res/model/model_module/
+    - src/res/model/util/
+    - src/res/model/callback/
+    - src/res/model/analytic/compare/README.md
+    - src/api/pkgs/model.py
+    - src/proj/env/schedules.py
+    - configs/algo/nn/
+    - configs/model/
+    - configs/strategy/MODEL_LIFECYCLE.md
+
+- doc: doc/modules/boost_models.md
+  sources:
+    - src/res/algo/boost/
+    - src/api/pkgs/model.py
+    - configs/algo/boost/
+
+- doc: doc/modules/gp_strategy.md
+  sources:
+    - src/res/gp/
+    - configs/algo/gp/
+
+- doc: doc/modules/trading.md
+  sources:
+    - src/res/trading/
+    - src/api/pkgs/trading.py
+    - src/api/pkgs/summary.py
+    - configs/strategy/trading_port.yaml
+
+- doc: doc/modules/api_layer.md
+  sources:
+    - src/api/pkgs/
+    - src/api/calls/
+    - src/api/util/
+    - cli.py
+
+- doc: doc/modules/interactive_app.md
+  sources:
+    - src/api/interactive/
+    - src/api/learndl_monitor/
+    - src/api/task_monitor/
+    - src/api/util/backend/
+    - src/api/calls/app.py
+    - cli.py
+    - runs/launch.sh
+    - runs/launch.bat
+
+- doc: doc/workflows/daily_update.md
+  sources:
+    - scripts/1_autorun/
+    - scripts/2_data/0_train_data.py
+    - scripts/3_factor/.0_update_factors.py
+    - src/api/pkgs/update.py
+    - src/api/pkgs/data.py
+    - src/data/update/
+    - src/data/util/prices/
+    - src/data/maintenance/
+    - src/data/download/tushare/
+
+- doc: doc/workflows/training_run.md
+  sources:
+    - scripts/2_data/0_train_data.py
+    - scripts/4_train/
+    - src/api/pkgs/model.py
+    - src/proj/env/schedules.py
+    - src/res/model/workflow/
+    - src/res/model/analytic/compare/README.md
+    - src/res/rl_experimental/README.md
+    - configs/schedule/current/
+    - configs/schedule/linear/
+    - configs/schedule/worklists/
+    - configs/strategy/MODEL_LIFECYCLE.md
+
+- doc: doc/workflows/strategy_dev.md
+  sources:
+    - src/res/factor/calculator/
+    - src/api/pkgs/factor.py
+    - src/api/pkgs/model.py
+    - src/api/pkgs/trading.py
+    - configs/strategy/trading_port.yaml
+
+- doc: doc/references/dongfang_ms_l2_chars.md
+  sources:
+    - src/data/download/sellside/from_sql.py
+    - src/data/update/custom/min_chars/
+    - scripts/2_data/.4_backfill_min_chars.py
+    - scripts/2_data/.5_recalc_min_chars_tag.py

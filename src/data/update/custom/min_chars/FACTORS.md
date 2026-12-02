@@ -1,7 +1,7 @@
 # min_chars 因子说明
 
 分钟线重构特征，按依赖分三层写出。列级清单见同目录 [`factors.csv`](factors.csv)（一行一个已实现列）。  
-东方原表词典：仓库 `.context/references/dongfang_ms_l2_chars.md`。
+东方原表词典：仓库 `doc/references/dongfang_ms_l2_chars.md`。
 
 命名：无 `inday_` 前缀。同日列用语义名（`ret_std` 而非 `rvol`）；滚动加窗口后缀（`_ma20` / `_std20` / `_cv20` / `_sum20` / `_max5`）；池化分钟矩用 `_pool_`。
 

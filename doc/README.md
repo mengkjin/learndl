@@ -1,0 +1,28 @@
+# learndl 文档
+
+从 [系统总览](overview.md) 了解数据、研究、交易与自动化之间的关系。可在 Git、编辑器，或将 `doc/` 作为 vault 在 Obsidian 中阅读。
+
+## 模块
+
+- [项目基础设施](modules/project_infra.md)与 [终端启动](modules/shell_opener.md)
+- [数据管线](modules/data_pipeline.md)与 [因子引擎](modules/factor_engine.md)
+- [神经网络](modules/nn_models.md)、[Boosting 模型](modules/boost_models.md)与 [遗传规划](modules/gp_strategy.md)
+- [交易与组合](modules/trading.md)
+- [API 层](modules/api_layer.md)与 [交互应用](modules/interactive_app.md)
+
+## 工作流与参考
+
+- [每日更新](workflows/daily_update.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
+- [东方分钟与 L2 字段字典](references/dongfang_ms_l2_chars.md)与 [RCQuant 数据接入说明](references/rcquant_readme.md)
+- [样本覆盖率改造计划](archive/plans/coverage_verify_config_49cccbb6.plan.md)与 [双分支依赖升级计划](archive/plans/双分支依赖升级.plan.md)记录历史方案。
+
+## 维护
+
+`doc/_index.yaml` 记录文档与源码的对应关系。修改行为时同步更新受影响的文档，保留与主题相关的包内 README 路径。对待查的描述在原处写入 `<!-- STALE: reason -->`。
+
+从仓库根运行维护脚本，查看受影响的文档和待查标记。
+
+```bash
+uv run --frozen python scripts/0_check/.2_update_context.py --mode changed --target src/data/loader/trade_data.py
+uv run --frozen python scripts/0_check/.2_update_context.py --mode stale
+```

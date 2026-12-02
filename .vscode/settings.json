@@ -16,7 +16,6 @@
         ".logs/": true,
         ".resources/": false,
         ".local_resources/": true,
-        ".context/": true,
         ".gitignore": true,
         ".cursorignore": true,
     },

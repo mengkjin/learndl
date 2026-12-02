@@ -1,0 +1,16 @@
+# Training Run Workflow
+
+1. Check that source tables and required factors are ready for the intended date range. Use `scripts/2_data/0_train_data.py` when the training blocks need to be prepared.
+2. Choose a schedule from `configs/schedule/current/` or `configs/schedule/linear/`. The project can also discover machine-shared schedules. Inspect its inputs, date window, evaluation settings and lifecycle before starting.
+3. Train by schedule name using the schedule script. This example starts a fresh run with stage 0, which fits and tests. Choose stage 1 for fit only or 2 for test only.
+
+```bash
+uv run --frozen python scripts/4_train/2_schedule_model.py --schedule_name NAME --resume false --stage 0
+```
+
+The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
+
+4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
+5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
+
+[Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning has separate configuration and recovery instructions in `src/res/rl_experimental/README.md`.

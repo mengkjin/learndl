@@ -17,7 +17,8 @@ __old_version__/
 /.local_resources
 /.secret
 /.logs
-/.agents
+/.agents/*
+!/.agents/skills/
 /data
 /models
 /results/*
@@ -204,3 +205,7 @@ cython_debug/
 
 # ruff cache
 .ruff_cache/
+
+# Local Obsidian window state
+/doc/.obsidian/workspace.json
+/doc/.obsidian/workspace-mobile.json

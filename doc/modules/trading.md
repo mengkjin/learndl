@@ -1,0 +1,17 @@
+# Trading and Portfolio Evaluation
+
+Portfolio definitions live in `configs/strategy/trading_port.yaml`. The `trading_ports` mapping configures tracking and the `backtest_ports` mapping configures simulation. Follow an existing entry of the same type for signal references, universe, rebalance frequency, benchmark and portfolio constraints.
+
+## Public operations
+
+`src.api.pkgs.TradingAPI` provides these entry points.
+
+- `available_ports(backtest=True)` lists configured backtest names. Use `backtest=False` for tracking names.
+- `backtest(port_name_starter, start=..., end=...)` runs analysis for matching backtest configurations. `analyze(port_name, start=..., end=...)` analyzes a named portfolio.
+- `backtest_rebuild(port_name)` rebuilds a named backtest. `update()` updates tracking and runs the backtest manager according to the current project settings.
+
+## Implementation and evaluation
+
+`src/res/trading/trading_port.py` defines `TradingPort`, `TrackingPort` and `BacktestPort`. They resolve portfolio and result directories and account, data and plot paths. The tracking and backtest managers in the same package orchestrate updates. Portfolio and account summaries are maintained by `SummaryAPI.update()`.
+
+Check the configured signal, point-in-time availability, returns benchmark, costs, suspension handling and actual rebalance dates before comparing account curves. See the [strategy workflow](../workflows/strategy_dev.md) for the research sequence.

@@ -1,0 +1,23 @@
+# Interactive Applications
+
+Run the Streamlit pipeline manager from the repository root.
+
+```bash
+uv run --frozen streamlit run src/api/interactive/launch.py
+```
+
+The platform-specific launchers are `runs/launch.sh` and `runs/launch.bat`. The terminal menu uses `uv run --frozen python cli.py` and dispatches through `DirectCallHub`.
+
+## Streamlit pipeline manager
+
+`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/util/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. A leading dot or underscore keeps an entry out of the normal script selector.
+
+The backend under `src/api/util/backend/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
+
+## Learndl Monitor
+
+```bash
+uv run --frozen python -m src.api.learndl_monitor
+```
+
+The local console in `src/api/learndl_monitor/` starts or reuses its detached service and publishes the browser URL. The task dashboard under `src/api/task_monitor/` provides its own launch and web API. Operational service configuration is documented at `configs/automation/README.md` and `runs/scheduling/README.md`.

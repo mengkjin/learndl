@@ -5,3 +5,100 @@
 - 本项目新建或更新可视化报告时，默认交付一个可独立打开的 HTML 文件。用户所说的 “Canvas 报告” 也采用此格式。用户明确指定其他交付格式时，按其要求执行。
 - 将报告保存到 `results/custom/<主题>/<报告名>.html`。把图表、数据、样式和必要的交互脚本内嵌在文件里，使其复制到其他目录后仍能用普通浏览器离线打开，无需 Cursor、React 运行环境、本地服务或 CDN。
 - 交付前，在浏览器中离线打开单独复制的 HTML，检查主要图表、明细交互及窄屏布局。聊天回复中给出报告链接，并将关键图表作为图片直接展示。
+
+## 项目入口
+
+项目技能统一维护在 `.agents/skills/`。通过 `src.api.pkgs` 的 DataAPI、FactorAPI、ModelAPI 和 TradingAPI 使用相应业务接口。模型、因子和组合参数由 `configs/` 管理。
+
+## Logging
+Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directly.
+
+## Python module declarations
+- Apply these requirements when creating or editing `src/**/*.py`, including test modules under `src/`.
+- Add a module-level docstring describing the module's purpose. It must be the first Python statement; shebangs, encoding declarations, and comments may precede it.
+- Add `from __future__ import annotations` immediately after the module docstring, before ordinary imports and other statements.
+- Define an explicit module-level `__all__` listing the intended public functions, classes, constants, type aliases, and intentional re-exports. Keep it synchronized with API changes; use `__all__ = []` for modules with no public API.
+- Preserve symbols required by existing star-import consumers. Compatibility modules that replace themselves in `sys.modules` must preserve the target module's identity and exports.
+- Follow the existing `CheckCodeIssues` exemptions: `__init__.py` and `__version__.py` are exempt from all three presence checks; `src/shared/numeric/**`, `src/proj/core/literals.py`, and `src/proj/core/alias.py` are additionally exempt from the `__all__` presence check.
+- Verify these declarations using the three presence checks in `src/api/calls/source_code.py` (`CheckCodeIssues`), in addition to Ruff and Pyright. Fix reported omissions in changed modules before completing the work.
+
+## Path conventions
+- **Never hardcode paths.** Use `PATH.xxx` from `src.proj.env.path`.
+- Resolve machine-specific data locations through project configuration.
+
+## Data and factors
+- Correctness first; re-verify when changing data paths or transforms.
+- Prefer vectorization and torch/polars when it clearly pays off; otherwise pandas.
+- Data access: use `DateDataAccess` singletons (`TRADE`, `BS`, `MKLINE`, …) or `DataAPI`.
+- Raw data I/O: use the `DB` table facade or `Load` and `Save` from `src.proj.db`.
+- Factors: follow patterns under `src.res.factor` — choose the appropriate `FactorCalculator` subclass and implement `calc_factor(self, date: int)`. The metaclass registers concrete calculators.
+- Respect existing cleaning choices: forward-fill → winsorize → industry neutralize → z-score.
+- Point-in-time discipline for fundamental data: use `BS.qtr()` / `BS.ttm()`, never period-end raw values.
+
+## Model training
+- Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
+- Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.
+- New architectures: subclass `BaseNNModel` in `src/res/algo/nn/`, implement `forward(batch: BatchInput)` — auto-registered by class name.
+
+## Backtesting and strategies
+- Model all trading costs: commission, slippage, stamp duty, suspension limits.
+- No lookahead: only information available at decision time.
+
+## Script conventions
+Every numbered pipeline script exposed to the interactive app must have a YAML header block (lines starting with `#`, terminated by a blank line) that is parseable by `ScriptHeader.read_from_file()`:
+```python
+# coding: utf-8
+# author: ...
+# date: YYYY-MM-DD
+# description: Short title
+# content: Longer description
+# email: True | False
+# mode: shell | os
+# parameters:
+#   param_name:
+#       type: str | int | float | bool | [opt1, opt2] | Options.available_xxx()
+#       desc: explanation
+#       required: True | False
+#       default: value
+```
+Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and email.
+
+## Interactive app
+- Start: `uv run --frozen streamlit run src/api/interactive/launch.py`
+- Scripts visible to the app: numbered folders only (files/dirs starting with `.` or `_` are hidden).
+- `Options.available_xxx()` methods provide dynamic dropdowns from the `options_cache.json`.
+
+## Context library
+Full module documentation is in `doc/`. Start with `doc/README.md` and read the relevant module documentation.
+When a doc is found to be wrong, add `<!-- STALE: reason -->` inline and run:
+```bash
+uv run --frozen python scripts/0_check/.2_update_context.py --mode stale
+```
+
+## Data fetching policy
+Ask the human before any new external scrape or introducing a new data provider.
+
+## Repository hygiene
+Do not suggest committing paths under `.local_resources/` or `.secret/` to git.
+
+## Post-edit checks (substantive code changes)
+
+Starting with v0.7.11, every version bump must ship a release entry at the top
+of the repository's `CHANGELOG.md` in the same release change. Use a
+`## v<version>` heading matching `src/__version__.py` and describe the actual
+changes since the preceding release, including migrations and operator actions
+when applicable. Retain prior entries. Release review runs
+`python -m unittest tests.automation.test_version_patch.ReleaseNotesTest`.
+```bash
+.venv/bin/ruff check src scripts
+.venv/bin/pyright --pythonpath .venv/bin/python src scripts
+```
+
+
+### Python checks and diagnostic boundaries
+
+- Run Ruff with the full project configuration and Pyright with the project interpreter. Check changed tests explicitly because the main Pyright include list covers source and scripts.
+- Give `ContextVar` its actual value type, including `None` when appropriate. Use `TypedDict` for fixed mixed-type records, and match signatures to the containers and literals passed by callers.
+- Narrow optional values before using them, including paths and operands. Fix the type at its source instead of adding broad `Any`, blanket ignores or weaker lint settings.
+- Put each statement on its own line and use indented control-flow blocks (`E701/E702`). Remove imports when their callers disappear.
+- Keep one production implementation. Benchmark drivers and profiling hooks belong in diagnostic tools, and reference implementations belong in tests. Removing a diagnostic also requires checking its scripts, scheduled entry points, imports and tests.
