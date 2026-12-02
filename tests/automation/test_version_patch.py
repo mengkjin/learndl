@@ -337,6 +337,7 @@ def verify(ctx):
     def test_monitor_publishes_while_exclusive_then_reports_failure_and_retry(self):
         from src.api.task_monitor import patch_progress
         from src.api.task_monitor.remote import task_key
+        from src.automation.artifact_exchange import share
         from src.shared.file_ops import atomic_json
 
         self.release('0.7.2')
@@ -365,7 +366,7 @@ def verify(ctx): return False
                     (attempt_dir / 'backup' / 'heartbeat-seen').touch()
 
         with patch.dict(os.environ, LEARNDL_ARTIFACT_CONFIG=str(config)), \
-             patch.object(version, 'MONITOR_INTERVAL', .1), patch.object(patch_progress, 'atomic_json', side_effect=write):
+             patch.object(version, 'MONITOR_INTERVAL', .1), patch.object(share, 'atomic_json', side_effect=write):
             self.assertEqual(self.apply()['status'], 'blocked')
             self.assertGreaterEqual(len(pulses), 2)
             self.assertGreater(pulses[1]['sampled_at'], pulses[0]['sampled_at'])

@@ -39,19 +39,17 @@ def retain_log(path: Path, task_id: str) -> bool:
 
 
 def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) -> list[dict]:
-    """Read scripts changed within the retention window, plus all active scripts."""
+    """Read recent or active tasks and refresh tasks still awaiting publication or release."""
     from .core import MONITOR_STATUS
     tasks = []
     since = now - RETENTION if since is None else since
     if repository.db_path.exists():
         with repository._connect() as db:
-            records = db.execute(f"SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE status IN ('starting','running') OR end_time >= ?", (since,)).fetchall()
-            found = {row['task_id'] for row in records}
-            for task_id in pending_ids:
-                if task_id not in found:
-                    row = db.execute(f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id=?', (task_id,)).fetchone()
-                    if row is not None:
-                        records.append(row)
+            records = db.execute(
+                f"SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records "
+                "WHERE status IN ('starting','running') OR end_time >= ? OR task_id IN (SELECT value FROM json_each(?))",
+                (since, json.dumps([key for key in pending_ids if not key.startswith('managed:')])),
+            ).fetchall()
         from dataclasses import replace
         captures = {path.name.partition('.')[2].removesuffix('.md'): path
                     for path in (repository.runtime_dir / 'crash_protector').glob('*.md')}
@@ -65,11 +63,7 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
             tasks.append(replace(task, crash_log=log))
     # Ship both records so either log can be opened independently.
     hidden = set() if hidden is None else hidden
-    tasks.extend(repository._managed_tasks(detail=True, since=since, hidden=hidden))
-    found = {task.task_id for task in tasks}
-    for task_id in set(pending_ids) - found - hidden:
-        if task_id.startswith('managed:'):
-            tasks.extend(repository._managed_tasks(detail=True, task_id=task_id, since=0, hidden=hidden))
+    tasks.extend(repository._managed_tasks(detail=True, since=since, hidden=hidden, tracked_ids=pending_ids))
     result = []
     for task in tasks:
         log = task.crash_log or (task.exit_files[0] if task.exit_files else None)
@@ -97,11 +91,8 @@ def publish_once() -> int:
                                   cleanup=config.task_log_cleanup)
             state_path = private / 'state.json'
             state = json.loads(state_path.read_text()) if state_path.exists() else {'tasks': {}}
-            finalized = {identity for identity, record in state['tasks'].items() if record.get('expires_at')}
-            pending_ids = [json.loads(path.read_text())['task_id'] for path in (private / 'pending').glob('*.json')
-                           if path.stem not in finalized]
-            pending_ids.extend(record['task']['task_id'] for identity, record in state['tasks'].items()
-                               if identity not in finalized)
+            pending_ids = {json.loads(path.read_text())['task_id'] for path in (private / 'pending').glob('*.json')}
+            pending_ids.update(record['task']['task_id'] for record in state['tasks'].values())
             repository = TaskMonitorRepository()
             heartbeat = repository.runtime_dir / 'scheduling/auxiliary/remote_monitor.json'
             health = json.loads(heartbeat.read_text()) if heartbeat.exists() else {}
@@ -113,7 +104,7 @@ def publish_once() -> int:
                 hidden = set()
                 collected_at = state.get('collected_at') if state.get('run_links') else None
                 since = collected_at if isinstance(collected_at, (int, float)) else sampled_at - RETENTION
-                tasks = collect(repository, now=sampled_at, pending_ids=set(pending_ids),
+                tasks = collect(repository, now=sampled_at, pending_ids=pending_ids,
                                 since=since - 60, hidden=hidden)
                 limits = {}
                 deadline = time.monotonic() + 20

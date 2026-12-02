@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,13 +92,18 @@ class Publisher:
                 stage(target, data)
                 published[str(target)] = digest
 
+        revised_tasks = set()
         for task in tasks:
             identity = task_key(task['task_id'])
             if identity in retired:
                 continue
             record = state['tasks'].setdefault(identity, {'offset': 0, 'generation': 0})
-            if 'expires_at' not in record:
-                record['task'] = task
+            if 'expires_at' in record:
+                # The log path can disappear or move to the spool without changing its published contents.
+                before, after = ({k: v for k, v in row.items() if k != 'log'} for row in (record['task'], task))
+                if json.dumps(before, sort_keys=True) != json.dumps(after, sort_keys=True):
+                    revised_tasks.add(identity)
+            record['task'] = task
             record.pop('hidden_since', None)
         for task_id in hidden:
             if (record := state['tasks'].get(task_key(task_id))) is not None:
@@ -113,7 +119,15 @@ class Publisher:
             record = state['tasks'][identity]
             task = record['task']
             directory = Path('tasks') / identity
+            pending = self.private / 'pending' / (identity + '.md')
+            source = pending if pending.exists() else Path(task['log']) if task.get('log') else None
             expires_at = record.get('expires_at')
+            was_finalized = expires_at is not None
+            if expires_at is not None and (identity in revised_tasks or self._has_new_output(record, source)):
+                # Invalidate the old receipt before considering release. Re-finalize when all new bytes are sent.
+                del record['expires_at']
+                record.pop('finalized_at', None)
+                expires_at = None
             legacy_expiry = expires_at is not None and 'finalized_at' not in record
             if legacy_expiry and expires_at is not None:
                 # Existing logs retain their original publication time on upgrade.
@@ -158,14 +172,12 @@ class Publisher:
                 record.pop('preview', None)
                 record.pop('preview_mtime', None)
             active = task['status'] in ('starting', 'running')
-            source = None
-            if expires_at is None:
-                pending = self.private / 'pending' / (identity + '.md')
-                source = pending if pending.exists() else Path(task['log']) if task.get('log') else None
-            if source and source.is_file():
+            if expires_at is None and source and source.is_file():
                 with source.open('rb') as stream:
                     stat = os.fstat(stream.fileno())
                     source_identity = [stat.st_dev, stat.st_ino]
+                    if not record.get('identity') and not record['offset'] and not record.get('previous'):
+                        record['gap'] = False
                     if record.get('identity') not in (None, source_identity) or stat.st_size < record['offset']:
                         record.setdefault('previous', []).append(dict(generation=record['generation'], offset=record['offset']))
                         record.update(generation=record['generation'] + 1, offset=0, gap=True)
@@ -190,7 +202,9 @@ class Publisher:
                         available -= len(data)
                     record.update(size=stat.st_size, complete=record['offset'] == stat.st_size)
             elif not active and not record.get('expires_at'):
-                record.update(complete=True, gap=True)
+                if not was_finalized or not record.get('identity'):
+                    record.update(gap=True, size=record['offset'])
+                record['complete'] = True
             finalizing = not active and record.get('complete') and 'expires_at' not in record
             if finalizing:
                 record.update(finalized_at=now, expires_at=now + RETENTION)
@@ -227,6 +241,18 @@ class Publisher:
         atomic_json(journal_path, journal)
         self._finish(journal)
         return dict(version=2, host=self.host, sampled_at=now, tasks=summaries)
+
+    @staticmethod
+    def _has_new_output(record, source):
+        if source is None:
+            return False
+        try:
+            info = source.stat()
+        except FileNotFoundError:
+            return False
+        return stat.S_ISREG(info.st_mode) and (
+            record.get('identity') != [info.st_dev, info.st_ino] or record['offset'] != info.st_size
+        )
 
     def _compact(self, record, directory, stage, deleted):
         segments = record['segments']

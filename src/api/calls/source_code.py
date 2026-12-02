@@ -239,8 +239,11 @@ class CheckCodeIssues(DirectCall):
     category = 'Codes'
     @staticmethod
     def _skip_path(path : Path , exempt_paths : list[Path] , exempt_names : list[str]) -> bool:
-        if not path.is_file() or path.name in exempt_names or any(path.is_relative_to(exempt_path) for exempt_path in exempt_paths):
+        if not path.is_file() or path.name in exempt_names:
             return True
+        if exempt_paths:
+            resolved = path.resolve()
+            return any(resolved.is_relative_to(exempt_path) for exempt_path in exempt_paths)
         return False
     @classmethod
     def _check_future_annotations_existence(cls ,path : Path) -> bool:

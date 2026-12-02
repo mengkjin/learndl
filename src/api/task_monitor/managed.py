@@ -67,7 +67,7 @@ def rows(path, query, parameters=(), *, strict=False):
         return []
 
 
-def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None):
+def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None, tracked_ids=()):
     from .core import MONITOR_STATUS, TaskSnapshot
     scheduler = repository.runtime_dir/'scheduling/runs.sqlite'
     links = {}
@@ -80,8 +80,8 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
     result = []
     for kind, path, query in sources:
         parameters = ()
+        prefix = f'managed:{kind}:'
         if task_id is not None:
-            prefix = f'managed:{kind}:'
             if not task_id.startswith(prefix):
                 continue
             if kind == 'scheduler':
@@ -89,7 +89,8 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                 parameters = (task_id.removeprefix(prefix),)
         elif since is not None:
             query += " WHERE json_extract(data, '$.phase') IN ('queued','starting','running','terminating','finalizing') OR COALESCE(json_extract(data, '$.finished_at'),0)>=?"
-            parameters = (since,)
+            query += " OR id IN (SELECT value FROM json_each(?))"
+            parameters = (since, json.dumps([key.removeprefix(prefix) for key in tracked_ids if key.startswith(prefix)]))
         for (raw,) in rows(path, query, parameters, strict=since is not None):
             try:
                 doc = json.loads(raw)

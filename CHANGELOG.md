@@ -2,6 +2,16 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.21
+
+- 远程任务的最终日志在共享目录保留七天。默认模式下，接收端验证日志分段后，将 ZIP 存入 `results/external/task_center/` 并更新私有 SQLite 索引。发布端确认回执后才交由接收端清理共享副本。任务中心可继续查看已归档任务的历史输出、训练名称和续训次数。显式配置 `task_log_cleanup: publisher_expiry` 可沿用发布端到期清理。[归档与配置说明](runs/artifact_exchange/README.md)
+- DirectCall 的 Watchdog Manager 支持定时暂停自动任务，默认 10 分钟，从首次暂停起最长 240 分钟。手动恢复或到期后，日历队列按调度窗口与任务依赖补跑。暂停期间已启动的任务继续运行，监控和邮件保留服务。[调度说明](configs/automation/README.md)
+- 远程日志在共享副本释放前接纳更正的任务终态与迟到的输出。新版清单发布后重新计算七天保留期，清理只接受与新版清单匹配的回执。Watchdog 暂停到期时仅保留截止前已入队的请求，到期后登记的请求按原重叠策略处理。
+- 存储报告按文件系统分别显示项目占用、可用空间和容量，扫描时去重绑定挂载的重复目录。Linux 主机按 fstab 检查 `data/Interim` 的预期来源，标记缺失、来源异常及扫描期间的挂载变化。
+- ASTGNN 重试清单保留 `astgnn_mincr`，从检查点续训，重跑标记更新为 2。FactorSeq V5 的重跑标记更新为 5。[ASTGNN 清单](configs/schedule/worklists/astgnn.yaml) · [FactorSeq V5 清单](configs/schedule/worklists/factorseq_v5.yaml)
+- 项目文档集中到 `doc/`，技能移至 `.agents/skills/`。根目录的 `launch.py` 已移除，研究工作台入口为 `uv run --frozen streamlit run src/api/interactive/launch.py`。代码声明检查对相对路径和绝对路径均沿用 `src/shared/numeric/` 的 `__all__` 豁免，并补齐 RCQuant 历史行情模块的公开导出。本版没有新增数据迁移脚本。
+- 部署时先更新日志接收端，再更新发布端。核对接收记录中的 `task_archived`、`task_released` 以及任务中心的历史输出；在 Linux 主机的下一份存储报告中核对 `data/Interim` 的挂载来源。[投递规则](runs/artifact_exchange/README.md)
+
 ## v0.7.20
 
 - Watchdog 安装预览、定期巡检和安装后的核验共用一份差异清单，覆盖配置、服务文件、定时器状态和已安装的 worker 副本。回滚分别恢复安装前实际存在的 systemd 单元文件和旧安装清单，兼容旧格式快照。新启动的 worker 会加载常规业务代码更新，指定的闲时训练参数可在线发布，已排定的恢复时间沿用原值。启用 Git 自动更新的 v3 调度在安装完成后为 Git 检查预留最长 180 秒，期间暂缓启动新的自动训练。[安装与巡检说明](configs/automation/README.md)

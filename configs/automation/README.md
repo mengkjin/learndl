@@ -53,8 +53,8 @@ bash runs/install_schedules.sh resume-tasks
 Watchdog 的监控、邮件和定时登记继续运行。定时业务、闲时训练、续训、自动 Git 更新、
 版本补丁和 Autofix 的执行等待恢复。手动批准的安装仍按原安装流程执行。
 
-恢复后，现有 worker 在下一轮调度中处理仍符合条件的任务。暂停时积压的定时请求保留各自的
-时段和队列身份，按原优先级执行。已关闭的夜间维护、RCQuant 时段仍会过期。工作清单
+恢复后，现有 worker 在下一轮调度中处理仍符合条件的任务。暂停截止前已入队的定时请求保留各自的
+时段和队列身份，按原优先级执行。截止后入队的请求按原重叠策略处理。已关闭的夜间维护、RCQuant 时段仍会过期。工作清单
 和 RL 在恢复后重新检查当前配置与完成记录。
 
 ## Overnight production training
@@ -965,6 +965,8 @@ its migration manifest together in the same commit.
 移交失败保留原文件。任务结束后进入「已完成」，最终输出发布完成满 7 天后，
 Mac 的五分钟接收任务将分片和清单验证后写成 ZIP，并在私有 SQLite 索引中登记。
 收到归档回执后，服务器撤下共享索引并释放暂存，Mac 再清理对应的共享任务目录。
+释放前发现终态更正或输出补齐时，服务器发布新版清单，保留期从新版发布完成时开始计算。
+服务器只接受与当前清单匹配的回执。
 Mac 离线或分片未齐时，服务器继续保留日志。已有的一台 Mac 接收机负责永久归档。
 日志默认保存于 `results/external/task_center/<来源主机>/`，接收索引位于
 `.local_resources/artifact_exchange/remote_monitor/archive.sqlite3`。可在「已完成」选择「全部」

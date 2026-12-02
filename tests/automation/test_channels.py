@@ -306,7 +306,8 @@ class ChannelsTest(unittest.TestCase):
 
         task = 'weekly_update'
         self.config['tasks'][task]['overlap'] = 'skip'
-        self.store.enqueue(task, 100)
+        with patch.object(time, 'time', return_value=999):
+            self.store.enqueue(task, 100)
         with (patch.object(task_pause, 'time', return_value=1000) as clock,
               patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
               patch.object(maintenance_gate, 'state_dir', return_value=self.control),
@@ -325,6 +326,34 @@ class ChannelsTest(unittest.TestCase):
                          ['weekly_update:100', 'weekly_update:100'])
         self.assertEqual(self.store.scheduled(), [])
 
+    def test_first_slot_at_pause_deadline_uses_overlap_policy(self):
+        from src.automation.scheduling import task_pause
+
+        task = 'weekly_update'
+        self.config['tasks'][task]['overlap'] = 'skip'
+        self.runs.put({'id': 'live', 'phase': 'starting', 'lock_group': task})
+        for start, resume in ((6000, 'timer'), (7200, 'bootstrap'), (8400, 'manual')):
+            with (self.subTest(resume=resume),
+                  patch.object(time, 'time', return_value=start) as clock,
+                  patch.object(task_pause, 'time', side_effect=clock)):
+                task_pause.control('pause-tasks', self.control, minutes=1)
+                clock.return_value = start + 59
+                during = start // 60
+                self.store.enqueue(task, during)
+                clock.return_value += 1
+                after = during + 1
+                if resume != 'timer':
+                    self.store.enqueue(task, after)  # The bootstrap persists before register acquires the code lease.
+                with patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': str(after)}):
+                    if resume == 'manual':
+                        task_pause.control('resume-tasks', self.control)
+                    calendar_lanes.register(task)
+                self.assertEqual(task_pause.replay_slots(self.store), {f'{task}:{during}'})
+                with self.store.connect(readonly=True) as db:
+                    state, = db.execute('SELECT state FROM scheduled WHERE id=?', (f'{task}:{after}',)).fetchone()
+                self.assertEqual(state, 'skipped_overlap')
+                self.store.schedule_state(f'{task}:{during}', 'complete')
+
     def test_legacy_marker_expires_and_resume_race_keeps_calendar_slots(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -333,7 +362,8 @@ class ChannelsTest(unittest.TestCase):
         marker = self.control / 'automatic-tasks.paused'
         marker.touch()
         os.utime(marker, (1000, 1000))
-        self.store.enqueue('weekly_update', 100)
+        with patch.object(time, 'time', return_value=1001):
+            self.store.enqueue('weekly_update', 100)
         deadline = 1000 + 240 * 60
         with patch.object(task_pause, 'time', return_value=deadline - 1) as clock:
             self.assertTrue(task_pause.paused(self.control))

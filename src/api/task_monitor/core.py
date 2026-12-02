@@ -259,9 +259,9 @@ class TaskMonitorRepository:
             pid_alive=_pid_alive(pid) if status in ACTIVE_STATUSES else None,
         )
 
-    def _managed_tasks(self, *, detail=False, task_id=None, since=None, hidden=None):
+    def _managed_tasks(self, *, detail=False, task_id=None, since=None, hidden=None, tracked_ids=()):
         from .managed import snapshots
-        return snapshots(self, detail=detail, task_id=task_id, since=since, hidden=hidden)
+        return snapshots(self, detail=detail, task_id=task_id, since=since, hidden=hidden, tracked_ids=tracked_ids)
 
     def _grouped_runs(self):
         from .managed import group_status

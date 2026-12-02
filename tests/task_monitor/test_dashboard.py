@@ -33,7 +33,7 @@ class DashboardTest(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.log = self.root / 'run.log'
         self.log.write_text('<span style="color: red">Running output</span>\n')
         self.report = self.root / 'report.html'

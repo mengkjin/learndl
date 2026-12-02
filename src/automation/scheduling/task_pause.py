@@ -49,15 +49,15 @@ def _read(marker: Path) -> _Pause | None:
     raise ValueError('Invalid Watchdog pause state. Use Manual Resume to reopen admission.')
 
 
-def _resume(directory: Path, marker: Path) -> None:
-    """Called under admission.lock. Preserve queued slots before reopening admission."""
+def _resume(directory: Path, marker: Path, cutoff: float) -> None:
+    """Preserve requests queued before the cutoff while holding admission.lock."""
     if not marker.exists():
         return
     with Store(directory).connect() as db:
         db.execute("""
             INSERT OR IGNORE INTO metadata (key, value)
-            SELECT 'operator-replay:' || id, 'true' FROM scheduled WHERE state = 'queued'
-        """)
+            SELECT 'operator-replay:' || id, 'true' FROM scheduled WHERE state = 'queued' AND created < ?
+        """, (cutoff,))
     marker.unlink()
 
 
@@ -65,7 +65,7 @@ def _current(directory: Path, now: float) -> _Pause | None:
     marker = directory / _MARKER
     state = _read(marker)
     if state and now >= state['expires_at']:
-        _resume(directory, marker)
+        _resume(directory, marker, state['expires_at'])
         return None
     return state
 
@@ -102,9 +102,13 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
     store = Store(directory)
     marker = directory / _MARKER
     with portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=10):
-        if action == 'resume-tasks':
-            _resume(directory, marker)
         now = time()
+        if action == 'resume-tasks':
+            try:
+                state = _read(marker)
+            except ValueError:
+                state = None  # Manual Resume also recovers malformed pause markers.
+            _resume(directory, marker, min(now, state['expires_at']) if state else now)
         state = _current(directory, now)
         if action == 'pause-tasks':
             started_at = state['started_at'] if state else now

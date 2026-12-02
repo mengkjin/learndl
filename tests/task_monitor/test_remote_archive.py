@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from src.api.task_monitor.core import TaskMonitorRepository
+from src.api.task_monitor.remote import publish_once
 from src.api.task_monitor.remote_archive import TaskArchive
 from src.api.task_monitor.remote_transport import Publisher, RETENTION, handoff_path, task_key
 from src.api.task_monitor.web_api import TaskCenter
 from src.automation.artifact_exchange.core import Config, receive
 from src.shared.file_ops import atomic_json
+from tests.task_monitor.test_core import _create_database
 
 __all__ = []
 
@@ -149,6 +153,63 @@ class TaskArchiveTest(unittest.TestCase):
         self.assertEqual(self.receive_at(121), [])
         self.assertEqual(publisher.tick([], now=120 + RETENTION)['tasks'], [])
         self.assertFalse(self.directory.exists())
+
+    def test_late_completion_and_output_require_a_new_archive_receipt(self):
+        database = self.root / 'tasks.sqlite'
+        runtime = self.root / 'runtime'
+        _create_database(database, [('run', 'train.py', 'python train.py', 100, 'error', 'bash',
+                                     None, 100, 120, 1, None, None)])
+        repository = TaskMonitorRepository(database, runtime)
+        publisher_config = Config(True, 'publisher', self.share, self.publisher.private.parent,
+                                  self.config.results, source_host=self.server)
+
+        def publish_at(now):
+            with (patch('src.api.task_monitor.remote.settings', return_value=(publisher_config, True)),
+                  patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository),
+                  patch('src.api.task_monitor.patch_progress.publish'),
+                  patch('src.api.task_monitor.remote.time.time', return_value=now)):
+                self.assertEqual(publish_once(), 0)
+
+        publish_at(120)
+        due = 120 + RETENTION
+        self.assertEqual(self.receive_at(due)[0]['status'], 'task_archived')
+        old_receipt = json.loads(self.receipt.read_text())
+        # The correction retains the old end_time, outside the incremental sample.
+        self.publisher.tick([], now=due - 1)
+        self.log.write_text('late final output\n')
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE task_records SET status='complete', exit_code=0 WHERE task_id='run'")
+            db.execute("INSERT INTO task_exit_files (task_id, file_path) VALUES ('run', ?)", (str(self.log),))
+
+        publish_at(due + 1)
+        self.assertTrue(self.directory.exists())
+        self.assertFalse(self.release.exists())
+        self.assertEqual(self.receive_at(due + 1), [])
+        self.assertEqual(json.loads(self.receipt.read_text()), old_receipt)
+
+        # Output appended to the same file must also invalidate the earlier manifest.
+        with self.log.open('a') as stream:
+            stream.write('last line\n')
+        publish_at(due + 2)
+        revised_due = due + 2 + RETENTION
+        self.assertEqual(self.receive_at(revised_due - 1), [])
+        publish_at(revised_due)
+        self.assertFalse(self.release.exists())
+        self.assertEqual(self.receive_at(revised_due)[0]['status'], 'task_archived')
+        self.assertNotEqual(json.loads(self.receipt.read_text()), old_receipt)
+        publish_at(revised_due + 1)
+        self.assertEqual(self.receive_at(revised_due + 1)[0]['status'], 'task_released')
+        self.assertFalse(self.directory.exists())
+        center = TaskCenter(repository, self.share, local_host='mac', archive=self.archive)
+        args = dict(host=task_key(self.server), task='run')
+        self.assertEqual(center.remote_detail(args)['status'], 'complete')
+        self.assertEqual(center.remote_output(args, 'text')['content'], self.log.read_text().rstrip())
+        entry, = self.archive.entries()
+        with ZipFile(entry.path) as archive:
+            manifest = json.loads(archive.read('manifest.json'))
+            self.assertFalse(manifest['gap'])
+            self.assertEqual(b''.join(archive.read(part['file']) for part in manifest['segments']),
+                             self.log.read_bytes())
 
     def test_finished_filters_and_grouping_use_archived_metadata_without_opening_zips(self):
         parent_id = 'managed:scheduler:restart'
