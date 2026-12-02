@@ -83,8 +83,6 @@ def display_depth(parts: tuple[str, ...]) -> int:
     """Depth relative to the scan root; unknown project categories retain two levels."""
     if parts and parts[0] == 'data':
         if parts[:3] == RCQUANT:
-            if len(parts) >= 5 and parts[4].startswith(('.', '~')):
-                return 5
             return 4
         if parts[:4] == MINIBATCH_RUNS or parts[:3] == DATABLOCK:
             return 5
@@ -190,7 +188,10 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
                         node.date_end = max(node.date_end or child.date_end, child.date_end)
                     node.complete = node.complete and child.complete
                     node.has_children = True
-                    if retain and (child.is_dir or not directories_only):
+                    # Include special directories under every displayed parent, even at the depth limit.
+                    # An extra row carries its full subtree totals without embedding deeper rows.
+                    special_dir = visible and child.is_dir and name.startswith(('.', '~'))
+                    if special_dir or (retain and (child.is_dir or not directories_only)):
                         node.children.append(child)
                     else:
                         node.own += child.size

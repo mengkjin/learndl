@@ -399,17 +399,33 @@ class StorageReportTest(unittest.TestCase):
                 thread.join(timeout=3)
 
     def test_hidden_entries_remain_in_snapshot_and_totals(self):
-        for path in ('.hidden/a', '~backup/a', 'normal/.file', 'normal/~file', 'normal/visible'):
+        for path in ('.hidden/a', '~backup/a', 'normal/.file', 'normal/~file', 'normal/visible',
+                     'normal/group/.cache/file', 'normal/group/~archive/file',
+                     'normal/group/ordinary/.nested/file',
+                     'data/DataBase/DB_trade_ts/5min/.state/file'):
             self.file(path)
         scan, report = generate_report(self.root, self.root / 'report.html')
         nodes = self.nodes(scan.node)
         self.assertIn('.hidden', nodes)
         self.assertIn('normal/~file', nodes)
+        for path in ('normal/group/.cache', 'normal/group/~archive', 'data/DataBase/DB_trade_ts/5min/.state'):
+            self.assertIn(path, nodes)
+            self.assertEqual(nodes[path].file_count, 1)
+            size = sum((self.root / path / name).stat().st_blocks * 512 for name in ('', 'file'))
+            self.assertEqual(nodes[path].size, size)
+            self.assertFalse(nodes[path].children)
+        self.assertNotIn('normal/group/ordinary', nodes)
+        self.assertEqual(scan.node.file_count, 9)
         self.assertEqual(scan.node.size, scan.node.own + sum(n.size for n in scan.node.children))
         page = report.read_text()
         self.assertIn('id="hide-special" type="checkbox" checked', page)
+        self.assertIn('data-path="normal/group/.cache"', page)
+        self.assertIn('data-path="normal/group/~archive"', page)
         self.assertIn('applySearch();', page)
         self.assertNotIn('AbortSignal.timeout', page)
+        with StorageReportServer(report) as server:
+            ordinary = server.connection.execute("SELECT node_id FROM nodes WHERE path='normal/group/ordinary'").fetchone()[0]
+            self.assertIn('data-path="normal/group/ordinary/.nested"', server.children(ordinary)['html'])
 
     def test_browse_cli_stops_and_closes_service(self):
         _, report = self.snapshot()
