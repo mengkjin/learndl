@@ -3,6 +3,10 @@
   const words = {
     title: ['存储报告', 'Storage report'], source: ['来源', 'Source'], root: ['扫描目录', 'Scan root'],
     usage: ['项目占用', 'Project usage'], free: ['磁盘可用', 'Disk free'], total: ['磁盘容量', 'Disk capacity'],
+    filesystems: ['文件系统', 'Filesystems'], missing: ['预期的绑定挂载缺失', 'Expected bind mount missing'],
+    'wrong-source': ['绑定挂载来源不符', 'Unexpected bind source'],
+    unverified: ['无法核实挂载信息', 'Mount information unavailable'],
+    changed: ['扫描期间挂载发生变化', 'Mount changed during scan'],
     entries: ['扫描条目', 'Entries scanned'], complete: ['扫描完整', 'Complete'], incomplete: ['部分统计', 'Partial scan'],
     started: ['开始', 'Started'], finished: ['完成', 'Finished'], notes: ['统计口径', 'How storage is measured'],
     explanation: [
@@ -87,11 +91,14 @@
   labeledValue('root', field('Root'), details);
   labeledValue('started', started, details);
   labeledValue('finished', finished, details);
+  const filesystems = header.querySelector('#filesystems');
+  for (const term of filesystems?.querySelectorAll('[data-term]') || []) bind(term, term.dataset.term);
   const notes = element('details', 'report-notes');
   const explanation = lines.find(line => line.startsWith('Sizes use allocated disk blocks')) || '';
   notes.append(bind(element('summary'), 'notes'));
   if (explanation) notes.append(bind(element('p'), 'explanation', value => {
     if (!value) return explanation;
+    if (filesystems) value = value.replace('磁盘可用空间仅指扫描根目录所在文件系统。', '可用空间按文件系统分别列出。');
     return explanation.includes('RCQuant year totals') ? value + ' RCQuant 年度汇总仅统计数据集直属的带日期文件，其余内容计入数据集总量。' : value;
   }));
   const browse = document.getElementById('browse-status');
@@ -123,7 +130,7 @@
     const button = document.getElementById(id);
     if (button) treeActions.append(bind(button, id));
   }
-  header.replaceChildren(heading, metrics, details, notes, filters);
+  header.replaceChildren(heading, metrics, ...(filesystems ? [filesystems] : []), details, notes, filters);
   const columns = element('div', 'tree-head');
   for (const key of ['item', 'size', 'share']) columns.append(bind(element('span'), key));
   tree.prepend(columns);

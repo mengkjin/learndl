@@ -3,6 +3,7 @@ from __future__ import annotations
 
 __all__ = [
     'StorageNode',
+    'FilesystemUsage',
     'StorageScan',
     'display_depth',
     'format_size',
@@ -25,6 +26,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Any
+
+from .storage_mounts import expected_interim, filesystem_label, linux_mounts, mount_warning
 
 
 RCQUANT = ('data', 'Miscellaneous', 'Rcquant')
@@ -63,6 +66,15 @@ class StorageNode:
     date_end: str | None = None
     years: dict[str, YearSummary] | None = None
     has_unlisted_children: bool = False
+    filesystem: str | None = None
+
+
+@dataclass
+class FilesystemUsage:
+    label: str
+    total: int
+    free: int
+    project: int = 0
 
 
 @dataclass
@@ -77,6 +89,9 @@ class StorageScan:
     errors: list[str]
     error_count: int
     report_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    filesystems: dict[int, FilesystemUsage] = field(default_factory=dict)
+    interim_warning: str = ''
+    interim_source: str = ''
 
 
 def display_depth(parts: tuple[str, ...]) -> int:
@@ -126,6 +141,25 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
         if len(errors) < 100:
             errors.append(f'{node.path}: {exc}')
 
+    filesystems: dict[int, FilesystemUsage] = {}
+    directories: set[tuple[int, int]] = set()
+    interim = root / 'data/Interim'
+    mounts = {}
+    expected = None
+    initial_warning = ''
+    try:
+        mounts = linux_mounts()
+        expected = expected_interim(interim)
+        initial_warning = mount_warning(interim, expected, mounts.get(interim))
+    except OSError:
+        initial_warning = 'unverified'
+
+    def filesystem(path: Path, device: int) -> FilesystemUsage:
+        if device not in filesystems:
+            usage = shutil.disk_usage(path)
+            filesystems[device] = FilesystemUsage(filesystem_label(path, device, mounts), usage.total, usage.free)
+        return filesystems[device]
+
     def walk(path: Path, parts: tuple[str, ...], visible: bool, parent_id: int | None = None) -> StorageNode:
         nonlocal entries, last_progress
         node = StorageNode('/'.join(parts) or '.', file_count=0)
@@ -152,6 +186,15 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
             key = (info.st_dev, info.st_ino)
             if stat.S_ISLNK(info.st_mode):
                 node.target = os.readlink(path)
+            fs = filesystems.get(info.st_dev) or filesystem(path, info.st_dev)
+            if parts == ('data', 'Interim'):
+                node.filesystem = fs.label
+            if is_dir and key in directories:
+                if on_node:
+                    on_node(node, parent_id)
+                return node
+            if is_dir:
+                directories.add(key)
             if not is_dir and info.st_nlink > 1:
                 if key in seen:
                     if on_node:
@@ -159,6 +202,7 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
                     return node
                 seen.add(key)
             node.size = node.own = info.st_blocks * 512
+            fs.project += node.own
             if is_dir:
                 if visible and len(parts) == 4 and parts[:3] == RCQUANT and not parts[-1].startswith(('.', '~')):
                     node.years = {}
@@ -203,11 +247,25 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
         return node
 
     node = walk(root, (), True)
+    warning = initial_warning
+    try:
+        current = linux_mounts().get(interim)
+        final_warning = mount_warning(interim, expected, current)
+        if current != mounts.get(interim) or (initial_warning != 'unverified' and final_warning != initial_warning):
+            warning = 'changed'
+            node.complete = False
+        # Show separate capacity budgets even if the expected bind is missing.
+        for context in (Path('/'), expected):
+            if context is not None and context.exists():
+                filesystem(context, context.stat().st_dev)
+    except OSError:
+        warning = warning or 'unverified'
     disk = shutil.disk_usage(root)
     if progress:
         progress(f'Scan complete: {entries:,} entries, {format_size(node.size)}, {error_count} errors')
     return StorageScan(root, node, started, datetime.now().astimezone().isoformat(timespec='seconds'),
-                       entries, disk.total, disk.free, errors, error_count)
+                       entries, disk.total, disk.free, errors, error_count,
+                       filesystems=filesystems, interim_warning=warning, interim_source=str(expected or ''))
 
 
 def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
@@ -217,6 +275,8 @@ def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
     label = escape(node.path.rsplit('/', 1)[-1])
     warning = '' if node.complete else ' <strong>Incomplete</strong>'
     link = f' → {escape(node.target)}' if node.target is not None else ''
+    if node.filesystem:
+        link += f' <span class="fs-owner">{escape(node.filesystem)}</span>'
     children = ''.join(render_node(child, node.size, depth + 1)
                        for child in sorted(node.children, key=lambda child: (-child.size, child.path)))
     button = ('<button class="load-next" type="button" hidden>Load next level</button>'
@@ -253,6 +313,19 @@ def render_html(scan: StorageScan) -> str:
                            report_id=scan.report_id, complete=scan.node.complete, error_count=scan.error_count)
     metadata_tag = '<script id="storage-metadata" type="application/json">' + json.dumps(report_metadata).replace('<', '\\u003c') + '</script>'
 
+    fs_lines = []
+    for fs in scan.filesystems.values():
+        fs_lines.append(f'<li><b>{escape(fs.label)}</b> · <span data-term="usage">Project usage</span> {format_size(fs.project)}'
+                        f' · <span data-term="free">Available</span> {format_size(fs.free)}'
+                        f' · <span data-term="total">Capacity</span> {format_size(fs.total)}</li>')
+    storage = '<section id="filesystems"><b data-term="filesystems">Filesystems</b><ul>' + ''.join(fs_lines) + '</ul>'
+    warnings = {'missing': 'Expected bind mount missing', 'wrong-source': 'Unexpected bind source',
+                'unverified': 'Mount information unavailable', 'changed': 'Mount changed during scan'}
+    if scan.interim_warning:
+        code = escape(scan.interim_warning)
+        storage += (f'<p class="mount-warning"><strong data-term="{code}">{warnings[scan.interim_warning]}</strong>'
+                    f' · data/Interim {escape(scan.interim_source)}</p>')
+    storage += '</section>'
     errors = ''.join(f'<li>{escape(error)}</li>' for error in scan.errors)
     return '''<!doctype html><html lang="en"><meta charset="utf-8">''' + metadata_tag + '''
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Project Storage Report</title>
@@ -267,17 +340,19 @@ summary b,.entry-row b{white-space:nowrap}summary small,.entry-row>small{width:6
 .description{display:block;color:#667085;font-size:12px;margin-top:4px}
 .load-next{font:inherit;font-size:12px;padding:3px 7px;margin:0 0 0 10px}strong{color:#b54708}input,select,button{padding:9px;margin:5px}
 input[type="search"]{min-width:240px}li{overflow-wrap:anywhere}[hidden]{display:none!important}
+#filesystems{overflow-wrap:anywhere}#filesystems ul{margin:5px 0;padding-left:20px}.fs-owner{font-size:12px;color:#667085}
+@media(max-width:600px){body{padding:0 8px}header,.tree{padding:12px}.children{margin-left:8px}summary,.entry-row{gap:5px}input[type="search"]{min-width:0;max-width:100%}}
 </style><header><h1>Project Storage Report</h1>''' + f'''
 <meta name="storage-report-id" content="{scan.report_id}">
 <p>Root: {escape(str(scan.root))}</p>
 <p>Project usage: <b>{format_size(scan.node.size)}</b> · Status: {'Complete' if scan.node.complete else 'Incomplete'} · Scanned entries: {scan.entries:,}</p>
-<p>Root filesystem: total {format_size(scan.disk_total)} · Free {format_size(scan.disk_free)}</p>
+{storage}
 <p>Started: {escape(scan.started)} · Finished: {escape(scan.finished)}</p>
 <p>Sizes use allocated disk blocks, including directories themselves. Do not add parent and child totals together. Symbolic links are not followed; hard links are counted only at the first path in stable traversal order.
 Totals include all deeper contents. File counts include regular file paths (including each hard link), excluding directories and symbolic links.
 Date ranges use valid YYYYMMDD dates at the end of file stems, including deeper contents; undated files are ignored. Incomplete rows may have partial counts and date ranges.
 RCQuant year totals group only directly contained dated files; other contents remain in the dataset total.
-Files may change during the scan. Mounted directories on other filesystems are included; free space refers only to the root filesystem.</p>
+Files may change during the scan. Mounted directories on other filesystems are included; available space is shown separately for each filesystem.</p>
 <p id="browse-status">Static report: choose local browsing when starting Project Storage Report to explore deeper files and folders. Attachments do not connect to a local service.</p>
 <label>Search loaded paths <input id="search" type="search" placeholder="e.g. DataBase or gru"></label>
 <label>Sort siblings <select id="sort"><option value="size">Size (largest first)</option><option value="name">Path name</option></select></label>

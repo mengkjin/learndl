@@ -11,6 +11,7 @@ import json
 import socket
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.proj.util.filesys.storage_report import scan_storage, render_html, write_report, generate_report
@@ -68,6 +69,56 @@ class StorageReportTest(unittest.TestCase):
         self.assertEqual(scan.node.size, expected)
         for node in nodes.values():
             self.assertEqual(node.size, node.own + sum(child.size for child in node.children))
+
+    def test_interim_capacity_and_bind_status_in_snapshot(self):
+        from src.proj.util.filesys.storage_mounts import Mount
+        from src.proj.util.filesys import storage_report
+        self.file('data/Interim/fit.pt')
+        self.file('models/weights.pt')
+        root = self.root.resolve()
+        interim = root / 'data/Interim'
+        root_dev = root.stat().st_dev
+        other_dev = root_dev + 1000
+        mounts = {root: Mount(root_dev, root, '/', '/dev/project', '10'),
+                  interim: Mount(other_dev, interim, '/Interim', '/dev/system', '11'),
+                  Path('/home'): Mount(other_dev, Path('/home'), '/', '/dev/system', '12')}
+        original = Path.lstat
+
+        def lstat(path):
+            info = original(path)
+            if path.is_relative_to(interim):
+                return SimpleNamespace(st_dev=other_dev, st_ino=info.st_ino, st_mode=info.st_mode,
+                                       st_nlink=info.st_nlink, st_blocks=info.st_blocks)
+            return info
+
+        with patch.object(Path, 'lstat', lstat), patch.object(storage_report, 'linux_mounts', return_value=mounts), \
+                patch.object(storage_report, 'expected_interim', return_value=interim):
+            scan = scan_storage(root)
+        self.assertEqual(scan.interim_warning, '')
+        self.assertEqual(scan.filesystems[other_dev].project, self.nodes(scan.node)['data/Interim'].size)
+        self.assertEqual(scan.node.size, sum(fs.project for fs in scan.filesystems.values()))
+        self.assertIn('<span class="fs-owner">/dev/system · /home</span>', render_html(scan))
+
+        with patch.object(storage_report, 'expected_interim', return_value=root / 'models'), \
+                patch.object(storage_report, 'linux_mounts', return_value={}):
+            self.assertIn('Expected bind mount missing', render_html(scan_storage(root)))
+        with patch.object(storage_report, 'expected_interim', return_value=root / 'models'), \
+                patch.object(storage_report, 'linux_mounts', return_value=mounts):
+            self.assertEqual(scan_storage(root).interim_warning, 'wrong-source')
+        with patch.object(storage_report, 'linux_mounts', side_effect=[mounts, {}]):
+            changed = scan_storage(root)
+        self.assertFalse(changed.node.complete)
+        self.assertEqual(changed.interim_warning, 'changed')
+
+    def test_linux_mount_table_and_fstab_decode_paths(self):
+        from src.proj.util.filesys.storage_mounts import expected_interim, linux_mounts
+        target = Path('/project space/data/Interim')
+        fstab = self.file('fstab', br'/home/cache /project\040space/data/Interim none bind 0 0')
+        table = self.file('mountinfo', br'31 24 8:4 /cache /project\040space/data/Interim rw - ext4 /dev/disk rw')
+        with patch('sys.platform', 'linux'):
+            self.assertEqual(expected_interim(target, fstab), Path('/home/cache'))
+            self.assertIsNone(expected_interim(Path('/another/data/Interim'), fstab))
+            self.assertEqual(linux_mounts(table)[target].root, '/cache')
 
     def test_rcquant_year_rows_cover_only_direct_dated_files_and_keep_local_drilldown(self):
         dataset = 'data/Miscellaneous/Rcquant/secmin'
