@@ -68,8 +68,14 @@ Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and emai
 - Scripts visible to the app: numbered folders only (files/dirs starting with `.` or `_` are hidden).
 - `Options.available_xxx()` methods provide dynamic dropdowns from the `options_cache.json`.
 
-## Context library
-Full module documentation is in `doc/`. Start with `doc/README.md` and read the relevant module documentation.
+## 项目文档维护
+
+从 `doc/README.md` 进入项目总览、模块说明和工作流。每次版本升级、跨模块重构或重要接口、配置、运行流程变更后，必须在交付前完成文档复核。
+
+- 根据实际变更和 `doc/_index.yaml` 找到受影响的说明，逐项对照当前源码、配置和测试，核实模块职责、使用入口、命令示例与操作步骤。将必要修订与实现一同交付。
+- 开发约定或专项操作步骤发生变化时，同步修订本文件及 `.agents/skills/` 中对应的指引。包内 README 已详细说明的内容，在项目文档中引用其路径。
+- 文档迁移、改名或对应源码调整时，同步维护导航、引用和索引。交付前检查改动涉及的路径和链接；复核后内容仍准确的，保留原文。
+
 When a doc is found to be wrong, add `<!-- STALE: reason -->` inline and run:
 ```bash
 uv run --frozen python scripts/0_check/.2_update_context.py --mode stale
