@@ -387,6 +387,9 @@ def worker():
             if reconcile(store):
                 return worker_observation(store, 'waiting', 'An earlier autofix still has an active or uncertain process scope')
             from . import channels
+            from .task_pause import PAUSE_REASON, paused
+            if paused(store.directory):
+                return worker_observation(store, 'waiting', PAUSE_REASON)
             if channels.enabled():
                 return _channel_worker(store)
             # Deferred calendar tasks are dispatched before maintenance work.
@@ -399,7 +402,7 @@ def worker():
                 (store.directory / 'pending').unlink(missing_ok=True)
                 return worker_observation(store, 'idle', 'No eligible unattempted IDs; inspect task history for conflicts or terminal outcomes')
             (store.directory / 'pending').touch()
-            with (permit(exclusive=True, blocking=False, task_class='autofix'),
+            with (permit(exclusive=True, blocking=False, task_class='autofix', automatic=True),
                   version_patch.business_lease(runtime_dir())):
                 blocker = training_blocker() or recorded_task_blocker()
                 if blocker:
@@ -444,7 +447,7 @@ def _channel_worker(store):
     if groups and not channels.reserve(store, owner, groups):
         return worker_observation(store, 'waiting', 'Maintenance admission occupied or cooling down')
     try:
-        with permit(blocking=False, task_class=owner), version_patch.business_lease(runtime_dir()):
+        with permit(blocking=False, task_class=owner, automatic=True), version_patch.business_lease(runtime_dir()):
             if groups:
                 channels.running(store, owner)
             execute(store, ROOT, row)

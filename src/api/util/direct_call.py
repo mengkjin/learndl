@@ -30,6 +30,7 @@ def _camel_to_snake(name : str) -> str:
 class DirectCall(ABC):
     """Basic direct call for the project."""
     category : str = 'Basic'
+    pane_workspace: str | None = 'DirectCall'
     def __init__(self , **kwargs):
         self.kwargs = kwargs
     @property
@@ -91,7 +92,7 @@ class DirectCall(ABC):
             ['uv', 'run', '--frozen', 'python', '-c', script],
             done_action=done_action,
             title=cls.__name__,
-            as_from_workspace='DirectCall',
+            as_from_workspace=cls.pane_workspace,
             new_on='pane' if not vertical else 'pane_vertical',
         )
 

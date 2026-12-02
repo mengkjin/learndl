@@ -26,6 +26,7 @@ from .config import EntrypointError, require_installed_config, runtime_dir
 from .nightly_window import NIGHTLY_ENTRYPOINTS, load_window
 from .autofix_store import Store, state_dir
 from .runtime import RunStore, members
+from .task_pause import PAUSE_REASON, paused, replay_slots
 
 
 def observation(store, key, **fields):
@@ -62,8 +63,14 @@ def register(task_id):
         freeze(store, key, task_id, config)
         if (key, task_id) not in store.scheduled():
             return 0
-        current = active(task)
         observation(store, key, enqueued_at=time.time(), channel=task['channel'])
+        if paused(store.directory, admission_locked=True):
+            observation(store, key, status='waiting', reason=PAUSE_REASON)
+            return 0
+        replay = replay_slots(store)
+        if key in replay:
+            return 0
+        current = active(task)
         if task.get('overlap') == 'wait':
             if current:
                 observation(store, key, status='waiting', reason='execution lock occupied', blocked_by=current['id'])
@@ -73,7 +80,7 @@ def register(task_id):
             observation(store, key, status='skipped_overlap', blocked_by=current['id'])
         else:
             for older, name in store.scheduled():
-                if name == task_id and older != key and int(older.rsplit(':', 1)[1]) < slot:
+                if name == task_id and older != key and older not in replay and int(older.rsplit(':', 1)[1]) < slot:
                     store.schedule_state(older, 'superseded')
                     observation(store, older, status='superseded', replaced_by=key)
     return 0
@@ -119,6 +126,20 @@ def preferred_request(store, key, task_id, config):
     return min(ready)[2] if ready else key
 
 
+def _finish_before_launch(store, key, status, **details):
+    """Serialize terminal queue decisions with pause/resume and new timer slots."""
+    with portalocker.Lock(str(store.directory / 'admission.lock'), mode='r+', timeout=10):
+        if not any(queued_key == key for queued_key, _ in store.scheduled()):
+            return
+        if paused(store.directory, admission_locked=True):
+            observation(store, key, status='waiting', reason=PAUSE_REASON)
+        elif status == 'skipped_overlap' and key in replay_slots(store):
+            observation(store, key, status='waiting', reason='execution lock occupied', **details)
+        else:
+            store.schedule_state(key, status)
+            observation(store, key, status=status, **details)
+
+
 def worker(task_id):
     from .maintenance_gate import permit, MaintenanceBusy
     from .runner import _run
@@ -131,6 +152,9 @@ def worker(task_id):
             for key, name in store.scheduled():
                 if name != task_id:
                     continue
+                if paused(store.directory):
+                    observation(store, key, status='waiting', reason=PAUSE_REASON)
+                    break
                 from .publication import queued_config
                 current_config = require_installed_config()
                 if not current_config['tasks'].get(task_id, {}).get('enabled'):
@@ -141,12 +165,14 @@ def worker(task_id):
                 task = config['tasks'][task_id]
                 # The current admission policy also protects requests frozen
                 # before the production lane was installed.
-                wait_for_overlap = current_config['tasks'][task_id].get('overlap') == 'wait'
+                wait_for_overlap = (current_config['tasks'][task_id].get('overlap') == 'wait'
+                                    or key in replay_slots(store))
                 status, reason = eligibility(task_id, key, config)
                 if status != 'ready':
                     if status == 'expired':
-                        store.schedule_state(key, status)
-                    observation(store, key, status=status, reason=reason)
+                        _finish_before_launch(store, key, status, reason=reason)
+                    else:
+                        observation(store, key, status=status, reason=reason)
                     continue
                 preferred = preferred_request(store, key, task_id, current_config)
                 if preferred != key:
@@ -161,16 +187,16 @@ def worker(task_id):
                     if wait_for_overlap:
                         observation(store, key, status='waiting', reason='execution lock occupied', blocked_by=current['id'])
                     else:
-                        store.schedule_state(key, 'skipped_overlap')
-                        observation(store, key, status='skipped_overlap', blocked_by=current['id'])
+                        _finish_before_launch(store, key, 'skipped_overlap', blocked_by=current['id'])
                     continue
                 try:
-                    with permit(blocking=False, task_class=task['channel']):
+                    with permit(blocking=False, task_class=task['channel'], automatic=True):
                         # Resolve overlap atomically at the underlying script lock too.
                         # Publication may cancel a queue while admission is being acquired.
                         with portalocker.Lock(str(store.directory / 'admission.lock'), mode='r+', timeout=0):
                             if (key, task_id) not in store.scheduled():
                                 continue
+                            wait_for_overlap = wait_for_overlap or key in replay_slots(store)
                             store.schedule_state(key, 'starting')
                         observation(store, key, status='starting', started_at=time.time(),
                                     delay_seconds=time.time() - int(key.rsplit(':', 1)[1]) * 60)

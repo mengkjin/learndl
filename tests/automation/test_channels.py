@@ -208,6 +208,163 @@ class ChannelsTest(unittest.TestCase):
         with self.permit('independent'):
             pass
 
+    def test_operator_pause_blocks_only_new_automatic_admission(self):
+        from src.automation.scheduling.task_pause import control
+
+        def automatic(kind):
+            return maintenance_gate.permit(task_class=kind, directory=self.control,
+                                           blocking=False, automatic=True)
+
+        with automatic('data'):
+            status = control('pause-tasks', self.control)
+            self.assertIn('PAUSED', status)
+            self.assertIn('busy', status)
+        self.assertIn('idle', control('task-pause-status', self.control))
+        for kind in ('research', 'data', 'independent', 'git', 'autofix:fix'):
+            with self.subTest(kind=kind), self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'paused by operator'):
+                with automatic(kind):
+                    self.fail('Automatic work launched during pause')
+        for kind in ('manual', 'independent', 'git'):
+            with self.permit(kind):
+                pass
+        self.assertIn('OPEN', control('resume-tasks', self.control))
+        with automatic('research'):
+            pass
+
+    def test_paused_workers_leave_research_queue_and_git_untouched(self):
+        from src.automation.scheduling import git_update, idle_worklist, task_pause
+        from src.proj import MACHINE
+
+        task_pause.control('pause-tasks', self.control)
+        with (patch.object(task_pause, 'state_dir', return_value=self.control),
+              patch.object(MACHINE, 'platform_server', True),
+              patch.object(idle_worklist.version_patch, 'business_lease') as code,
+              patch.object(git_update, '_channel_update') as update):
+            self.assertEqual(idle_worklist.worker(), 0)
+            self.assertEqual(idle_worklist.dispatch({}), {'idle_worklist': task_pause.PAUSE_REASON})
+            self.assertEqual(git_update.check_and_update({})['status'], 'deferred')
+            code.assert_not_called()
+            update.assert_not_called()
+
+    def test_operator_pause_preserves_distinct_slots_and_replays_each_once(self):
+        from src.automation.scheduling.task_pause import control
+
+        task = 'weekly_update'
+        self.config['tasks'][task]['overlap'] = 'skip'
+
+        def register(slot):
+            with patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': str(slot)}):
+                calendar_lanes.register(task)
+
+        register(100)
+        control('pause-tasks', self.control)
+        control('pause-tasks', self.control)
+        for slot in (101, 101, 102):
+            register(slot)
+        # The bootstrap can queue a slot before the launcher reaches register.
+        self.store.enqueue(task, 103)
+        with (patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
+              patch.object(maintenance_gate, 'state_dir', return_value=self.control),
+              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')) as ready,
+              patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as launch):
+            calendar_lanes.worker(task)
+            ready.assert_not_called()
+            launch.assert_not_called()
+            control('resume-tasks', self.control)
+            control('resume-tasks', self.control)
+            register(104)
+            with patch.object(calendar_lanes, 'active', return_value={'id': 'earlier'}):
+                calendar_lanes.worker(task)
+            for _ in range(6):
+                calendar_lanes.worker(task)
+        self.assertEqual([call.kwargs['request_id'] for call in launch.call_args_list],
+                         [f'{task}:{slot}' for slot in range(100, 105)])
+        self.assertEqual(self.store.scheduled(), [])
+
+    def test_pause_deadline_survives_reopen_and_caps_the_first_pause(self):
+        from src.automation.scheduling import task_pause
+
+        control = task_pause.control
+        with patch.object(task_pause, 'time', return_value=1000) as clock:
+            self.assertIn('10 minutes remaining', control('pause-tasks', self.control))
+            clock.return_value += 9 * 60
+            self.assertIn('60 minutes remaining', control('pause-tasks', self.control, minutes=60))
+            clock.return_value = 1000 + 65 * 60
+            self.assertTrue(task_pause.paused(self.control))
+            self.assertIn('175 minutes remaining', control('pause-tasks', self.control, minutes=175))
+            for minutes in (176, 241, 0, -1, True):
+                with self.assertRaises(ValueError):
+                    control('pause-tasks', self.control, minutes=minutes)
+            self.assertIn('175 minutes remaining', control('task-pause-status', self.control))
+            clock.return_value = 1000 + 240 * 60
+            self.assertFalse(task_pause.paused(self.control))
+            self.assertIn('240 minutes remaining', control('pause-tasks', self.control, minutes=240))
+
+    def test_calendar_worker_replays_expired_pause_without_operator(self):
+        from src.automation.scheduling import task_pause
+
+        task = 'weekly_update'
+        self.config['tasks'][task]['overlap'] = 'skip'
+        self.store.enqueue(task, 100)
+        with (patch.object(task_pause, 'time', return_value=1000) as clock,
+              patch.object(calendar_lanes, 'runtime_dir', return_value=self.base),
+              patch.object(maintenance_gate, 'state_dir', return_value=self.control),
+              patch.object(runner.version_patch, 'admission_reason', return_value=None),
+              patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')),
+              patch.object(runner, '_run', side_effect=[runner.CalendarExit(76), runner.CalendarExit(0)]) as launch):
+            task_pause.control('pause-tasks', self.control, minutes=1)
+            calendar_lanes.worker(task)
+            launch.assert_not_called()
+            clock.return_value = 1060
+            calendar_lanes.worker(task)
+            self.assertEqual(self.store.scheduled(), [('weekly_update:100', task)])
+            calendar_lanes.worker(task)
+            calendar_lanes.worker(task)
+        self.assertEqual([invocation.kwargs['request_id'] for invocation in launch.call_args_list],
+                         ['weekly_update:100', 'weekly_update:100'])
+        self.assertEqual(self.store.scheduled(), [])
+
+    def test_legacy_marker_expires_and_resume_race_keeps_calendar_slots(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from src.automation.scheduling import task_pause
+
+        marker = self.control / 'automatic-tasks.paused'
+        marker.touch()
+        os.utime(marker, (1000, 1000))
+        self.store.enqueue('weekly_update', 100)
+        deadline = 1000 + 240 * 60
+        with patch.object(task_pause, 'time', return_value=deadline - 1) as clock:
+            self.assertTrue(task_pause.paused(self.control))
+            clock.return_value = deadline
+            barrier = Barrier(2)
+
+            def expire_at_admission():
+                barrier.wait(timeout=5)
+                with maintenance_gate.permit(task_class='research', directory=self.control,
+                                             automatic=True, blocking=False):
+                    pass
+
+            def manual_resume():
+                barrier.wait(timeout=5)
+                return task_pause.control('resume-tasks', self.control)
+
+            # The nonblocking admission worker may lose the lock to Manual Resume.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                expiring = pool.submit(expire_at_admission)
+                resuming = pool.submit(manual_resume)
+                try:
+                    expiring.result(timeout=15)
+                except maintenance_gate.MaintenanceBusy:
+                    pass
+                self.assertIn('OPEN', resuming.result(timeout=15))
+            self.assertEqual(task_pause.replay_slots(self.store), {'weekly_update:100'})
+            self.assertFalse(task_pause.paused(self.control))
+        with patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': '101'}):
+            calendar_lanes.register('weekly_update')
+        self.assertEqual(len(self.store.scheduled()), 2)
+
     def test_calendar_registration_dedup_and_overlap(self):
         self.runs.put({'id': 'live', 'phase': 'starting', 'lock_group': 'daily_update'})
         with patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': '100'}):

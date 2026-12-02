@@ -211,6 +211,9 @@ def _defer_retired_requests(store: RunStore) -> None:
 
 
 def dispatch(options: dict, store: RunStore | None = None) -> dict:
+    from .task_pause import PAUSE_REASON, paused
+    if paused():
+        return {'idle_worklist': PAUSE_REASON}
     try:
         with version_patch.business_lease(runtime_dir()):
             return _dispatch(options, store or RunStore())
@@ -358,6 +361,9 @@ def worker() -> int:
     from .maintenance_gate import MaintenanceBusy, permit
     from . import training_maintenance as maintenance
     from . import model_lifecycle, training_scheduler as scheduler
+    from .task_pause import paused
+    if paused():
+        return 0
     try:
         with (version_patch.business_lease(runtime_dir()) as code_fd,
               ScriptLock('idle_worklist_worker', timeout=1, wait_time=2), ExitStack() as leases):
@@ -415,7 +421,7 @@ def worker() -> int:
                 # Claim only after final priority admission; retain that lease
                 # through _launch, including descendants and final writes.
                 try:
-                    leases.enter_context(permit(blocking=False, task_class='research'))
+                    leases.enter_context(permit(blocking=False, task_class='research', automatic=True))
                 except MaintenanceBusy as exc:
                     request.update(phase='queued', blocked_by=str(exc))
                     store.put(request)

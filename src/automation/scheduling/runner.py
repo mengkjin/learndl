@@ -61,7 +61,7 @@ def run(task_id: str, *, deferred: bool = False) -> int:
             except portalocker.LockException:
                 pass
     try:
-        with permit(blocking=False, priority=deferred), version_patch.business_lease(runtime_dir()) as code_fd:
+        with permit(blocking=False, priority=deferred, automatic=True), version_patch.business_lease(runtime_dir()) as code_fd:
             return _run(task_id, code_fd=code_fd, retry_busy=deferred).code
     except (MaintenanceBusy, version_patch.CodeBusy) as exc:
         logger.info('Calendar task %s waiting: %s', task_id, exc)
@@ -76,7 +76,7 @@ def run_deferred(store) -> None:
     from .maintenance_gate import MaintenanceBusy, permit
     for key, task in store.scheduled():
         try:
-            with (permit(blocking=False, priority=True, task_class='calendar'),
+            with (permit(blocking=False, priority=True, task_class='calendar', automatic=True),
                   version_patch.business_lease(runtime_dir()) as code_fd):
                 store.schedule_state(key, 'starting')
                 try:

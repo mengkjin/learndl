@@ -582,12 +582,23 @@ def _apply_plan(plan: dict, directory: Path) -> None:
 
 
 def main() -> int:
+    from .task_pause import DEFAULT_MINUTES, MAX_MINUTES
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming'])
+    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming', 'pause-tasks', 'resume-tasks', 'task-pause-status'])
     parser.add_argument('--host', default=socket.gethostname().split('.')[0])
     parser.add_argument('--config-dir', type=Path)
     parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
+    parser.add_argument('--minutes', type=int, help=f'Pause duration in minutes (1 to {MAX_MINUTES})')
     args = parser.parse_args()
+    if args.minutes is not None and args.action != 'pause-tasks':
+        parser.error('--minutes is only valid with pause-tasks')
+    if args.action in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
+        from src.proj.log import Logger
+        from .task_pause import control
+        minutes = DEFAULT_MINUTES if args.minutes is None else args.minutes
+        Logger.stdout(control(args.action, minutes=minutes), vb_level=0)
+        return 0
     if args.action in {'authorize-retiming', 'revoke-retiming'}:
         from .install_check import authorize
         return authorize('authorize' if args.action == 'authorize-retiming' else 'revoke', args.host, args.config_dir)

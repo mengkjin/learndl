@@ -11,7 +11,7 @@ from src.proj import MACHINE
 from src.api.util.direct_call import DirectCall
 
 __all__ = ['LaunchLearndlMonitor', 'LaunchApp', 'LaunchTaskMonitor', 'ManageTaskSchedules',
-           'ManageTrainingScheduler', 'KillAndRebootApp']
+           'WatchdogManager', 'ManageTrainingScheduler', 'KillAndRebootApp']
 
 class LaunchLearndlMonitor(DirectCall):
     """Open or reuse the background console without starting any child services."""
@@ -65,15 +65,98 @@ class ManageTaskSchedules(DirectCall):
         from src.proj import PATH, Logger
 
         action = self.kwargs.get('action', 'plan')
-        if action not in {'plan', 'status', 'apply', 'defer', 'force', 'pending', 'cancel', 'rollback'}:
+        if action not in {'plan', 'status', 'apply', 'defer', 'force', 'pending', 'cancel', 'rollback',
+                          'pause-tasks', 'resume-tasks', 'task-pause-status'}:
             raise ValueError(f'Unknown scheduling operation: {action}')
         command = ['bash', str(PATH.runs / 'install_schedules.sh'), action]
         if action == 'plan':
             command.append('--diff')
-        # Inherit the pane's terminal so sudo can prompt and output stays visible.
+        if action == 'pause-tasks' and 'minutes' in self.kwargs:
+            command.extend(['--minutes', str(self.kwargs['minutes'])])
+        # Inherit the terminal for sudo prompts and installer output.
         result = subprocess.run(command, cwd=PATH.main, check=False)
         if result.returncode:
             Logger.error(f'Scheduling operation [{action}] exited with code {result.returncode}; see output above.')
+
+
+class WatchdogManager(DirectCall):
+    """Manage Watchdog installation and pause automatic task starts."""
+
+    category = 'App'
+    pane_workspace = None
+
+    def run(self) -> None:
+        from src.proj.util.cli import AskFor
+
+        actions = {
+            'Deferred Install / Update': 'defer',
+            'Pausing': 'pausing',
+            'Preview Changes': 'plan',
+            'View Installation Status': 'status',
+            'Manual Install / Update': 'apply',
+            'Pending Installation Status': 'pending',
+            'Cancel Pending Installation': 'cancel',
+            'Roll Back Last Installation': 'rollback',
+        }
+        help_by_action = {
+            'Deferred Install / Update': 'Install now when idle or queue a request valid for 24 hours.',
+            'Pausing': 'Pause new automatic task starts and view the scheduled resume time.',
+            'Preview Changes': 'Show pending Watchdog installation changes.',
+            'View Installation Status': 'Inspect installed schedules and timer status.',
+            'Manual Install / Update': 'Preview, confirm and authenticate. The installer exits if busy.',
+            'Pending Installation Status': 'Show background installation status and reason.',
+            'Cancel Pending Installation': 'Cancel a waiting installation request.',
+            'Roll Back Last Installation': 'Restore the previous installation.',
+        }
+        while True:
+            selection = AskFor.Options(list(actions), confirm=False, use_checkbox=True, title='Watchdog Manager',
+                                       help_description='Installation manages schedules and may request sudo.',
+                                       option_help=help_by_action)
+            if not selection.valid or selection.result not in actions:
+                return
+            action = actions[selection.result]
+            if action == 'pausing':
+                self._pausing()
+            else:
+                ManageTaskSchedules(action=action).run()
+
+    def _pausing(self) -> None:
+        from src.automation.scheduling.autofix_store import state_dir
+        from src.automation.scheduling.task_pause import MAX_MINUTES
+        from src.proj.log import Logger
+        from src.proj.util.cli import AskFor
+
+        if not state_dir().is_dir():
+            Logger.note('Pausing is available on the host where Watchdog is installed. '
+                        'This checkout has no local Watchdog control state.')
+            return
+
+        presets = {'Pause for 10 minutes': 10, 'Pause for 60 minutes': 60}
+        while True:
+            ManageTaskSchedules(action='task-pause-status').run()
+            selection = AskFor.Options([*presets, 'Pause for longer', 'Manual Resume'],
+                                       confirm=False, use_checkbox=True, title='Pausing')
+            if not selection.valid or selection.result is None:
+                return
+            choice = selection.result
+            if choice == 'Manual Resume':
+                ManageTaskSchedules(action='resume-tasks').run()
+                continue
+            if choice == 'Pause for longer':
+                value = AskFor.String(title=f'Pause duration in minutes (1 to {MAX_MINUTES})')
+                if not value.valid or value.result is None:
+                    continue
+                try:
+                    minutes = int(value.result)
+                except ValueError:
+                    Logger.error(f'Pause duration must be an integer from 1 to {MAX_MINUTES} minutes.')
+                    continue
+            else:
+                minutes = presets[choice]
+            if not 1 <= minutes <= MAX_MINUTES:
+                Logger.error(f'Pause duration must be an integer from 1 to {MAX_MINUTES} minutes.')
+                continue
+            ManageTaskSchedules(action='pause-tasks', minutes=minutes).run()
 
 
 class ManageTrainingScheduler(DirectCall):

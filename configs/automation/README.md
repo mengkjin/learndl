@@ -32,6 +32,31 @@ resume resolve the current filename. Renumbering a script leaves the installed
 service, queue identity and prior task logs intact. Explicit Autofix declarations
 continue to use the exact script path authorized for that request.
 
+## 临时暂停 Watchdog 自动任务
+
+在服务器 CLI Hub 选择 **Non-Research Operations → Watchdog Manager**，管理器会在当前终端工作区的分屏打开。
+暂停操作需要在已安装 Watchdog 的主机和项目副本中执行。
+第二项 **Pausing** 显示当前状态和预计恢复时间，可暂停 10 分钟、60 分钟、自定义分钟数，或手动恢复。
+自定义范围为 1 至 240 分钟。同一轮暂停从首次暂停起最多持续 240 分钟，超限时保留原截止时间。
+截止时间在本机保存，关闭 CLI 或重启服务器后依然有效。到期后的下一次调度会恢复自动准入。
+
+也可在服务器项目目录运行以下命令。省略 `--minutes` 时默认暂停 10 分钟。
+
+```bash
+bash runs/install_schedules.sh pause-tasks --minutes 60
+bash runs/install_schedules.sh task-pause-status
+bash runs/install_schedules.sh resume-tasks
+```
+
+暂停后，已经获得准入的作业继续执行。处理存档前，检查状态为 `PAUSED` 且共享执行锁为
+`idle`，并确认你手动启动的其他工具已经结束。手动 CLI 始终按原有锁和权限运行。
+Watchdog 的监控、邮件和定时登记继续运行。定时业务、闲时训练、续训、自动 Git 更新、
+版本补丁和 Autofix 的执行等待恢复。手动批准的安装仍按原安装流程执行。
+
+恢复后，现有 worker 在下一轮调度中处理仍符合条件的任务。暂停时积压的定时请求保留各自的
+时段和队列身份，按原优先级执行。已关闭的夜间维护、RCQuant 时段仍会过期。工作清单
+和 RL 在恢复后重新检查当前配置与完成记录。
+
 ## Overnight production training
 
 The `production_model_update` task checks registered production models daily at

@@ -132,7 +132,7 @@ def pending(directory):
 
 @contextmanager
 def permit(*, exclusive=False, blocking=True, directory=None, priority=False, installation_id=None,
-           task_class=None, exclusive_groups=None, code=False):
+           task_class=None, exclusive_groups=None, code=False, automatic=False):
     code_guard = _script_code_lease if code else nullcontext
     if _depth.get():
         if exclusive and _kind.get() != 'exclusive':
@@ -177,6 +177,9 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
         while True:
             try:
                 with portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=0):
+                    from .task_pause import PAUSE_REASON, paused
+                    if automatic and paused(directory, admission_locked=True):
+                        raise MaintenanceBusy(PAUSE_REASON)
                     from .install_request import reconcile
                     installation = reconcile()
                     if installation.get('phase') in {'draining', 'installing', 'repair_required'} and installation.get('id') != installation_id and (

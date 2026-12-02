@@ -5,35 +5,65 @@ __all__ = [
     'SchedulingMenuTest',
 ]
 import unittest
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, call, patch
 
-from src.api.calls.app import ManageTaskSchedules
+from src.api.calls.app import ManageTaskSchedules, WatchdogManager
 from src.api.calls.launcher import DirectCallHub, _TOP_LEVEL_LABELS
 from src.api.calls.source_code import GitClearPull
 from src.api.util.direct_call import ProcessReload
+from src.proj.util.cli.ask import AskFlag
 
 
 class SchedulingMenuTest(unittest.TestCase):
-    def test_menu_starts_with_deferred_install_and_cancel_does_nothing(self):
-        with patch('src.proj.util.cli.AskFor.Options', return_value=MagicMock(valid=False)) as prompt, \
-             patch.object(ManageTaskSchedules, 'spawn_in_pane') as spawn:
-            DirectCallHub()._dispatch_top_level('Watchdog / Schedule Management')
-        options = prompt.call_args.args[0]
-        self.assertEqual(options[0], 'Deferred Install / Update')
-        self.assertNotIn('Force Install / Stop Approved Tasks', options)
-        self.assertTrue(prompt.call_args.kwargs['use_checkbox'])
-        spawn.assert_not_called()
-
-    def test_explicit_selection_dispatches_only_selected_action(self):
+    def test_menu_order_and_installation_actions(self):
         for label, action in [('Preview Changes', 'plan'), ('Manual Install / Update', 'apply'),
                               ('Deferred Install / Update', 'defer'), ('Pending Installation Status', 'pending'),
                               ('Cancel Pending Installation', 'cancel'),
                               ('View Installation Status', 'status'), ('Roll Back Last Installation', 'rollback')]:
             with self.subTest(action=action), \
-                 patch('src.proj.util.cli.AskFor.Options', return_value=MagicMock(valid=True, result=label)), \
-                 patch.object(ManageTaskSchedules, 'spawn_in_pane') as spawn:
-                DirectCallHub()._dispatch_top_level('Watchdog / Schedule Management')
-                spawn.assert_called_once_with(action=action)
+                 patch('src.proj.util.cli.AskFor.Options',
+                       side_effect=[AskFlag('valid').set_result([label]), AskFlag('exit')]) as prompt, \
+                 patch('src.api.calls.app.ManageTaskSchedules') as schedules:
+                WatchdogManager().run()
+                self.assertEqual(prompt.call_args.args[0][:2], ['Deferred Install / Update', 'Pausing'])
+                schedules.assert_called_once_with(action=action)
+                schedules.return_value.run.assert_called_once_with()
+
+    def test_pause_submenu_runs_only_explicit_valid_choices(self):
+        choices = ['Pausing'] + ['Pause for 10 minutes', 'Pause for 60 minutes'] + ['Pause for longer'] * 8
+        choices.append('Manual Resume')
+        selections = [AskFlag('valid').set_result([choice]) for choice in choices] + [AskFlag('exit')] * 2
+        values = [AskFlag('valid').set_result([value])
+                  for value in ('240', '241', '0', '-1', '2.5', '', 'text')] + [AskFlag('exit')]
+        with (TemporaryDirectory() as directory,
+              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory)),
+              patch('src.proj.util.cli.AskFor.Options', side_effect=selections) as menu,
+              patch('src.proj.util.cli.AskFor.String', side_effect=values),
+              patch('src.proj.log.Logger.error') as error,
+              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+            WatchdogManager().run()
+        self.assertEqual(menu.call_args_list[1].args[0],
+                         ['Pause for 10 minutes', 'Pause for 60 minutes', 'Pause for longer', 'Manual Resume'])
+        self.assertEqual([invocation for invocation in schedules.call_args_list
+                          if invocation.kwargs['action'] != 'task-pause-status'],
+                         [call(action='pause-tasks', minutes=10), call(action='pause-tasks', minutes=60),
+                          call(action='pause-tasks', minutes=240), call(action='resume-tasks')])
+        self.assertEqual(error.call_count, 6)
+
+    def test_pausing_without_local_watchdog_returns_to_manager(self):
+        selections = [AskFlag('valid').set_result(['Pausing']), AskFlag('exit')]
+        with (TemporaryDirectory() as directory,
+              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory) / 'missing'),
+              patch('src.proj.util.cli.AskFor.Options', side_effect=selections) as menu,
+              patch('src.proj.log.Logger.note') as notice,
+              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+            WatchdogManager().run()
+        self.assertEqual([invocation.kwargs['title'] for invocation in menu.call_args_list],
+                         ['Watchdog Manager', 'Watchdog Manager'])
+        schedules.assert_not_called()
+        self.assertIn('host where Watchdog is installed', notice.call_args.args[0])
 
     def test_git_pull_restarts_only_after_success(self):
         hub = DirectCallHub()
@@ -48,18 +78,39 @@ class SchedulingMenuTest(unittest.TestCase):
     def test_operations_are_grouped_in_non_research_menu(self):
         labels = [label for label, _, _ in DirectCallHub._source_code_entries()]
         self.assertEqual(labels, [
-            'Watchdog / Schedule Management', 'Training Scheduler Mode', 'Test Code', 'Project AutoFix',
+            'Watchdog Manager', 'Training Scheduler Mode', 'Test Code', 'Project AutoFix',
             'Check Code Issues', 'Preview Project File',
         ])
         self.assertEqual(_TOP_LEVEL_LABELS, (
             'Git Pull', 'Learndl Monitor', 'Run Pipeline Script',
             'Train Schedule Model', 'Non-Research Operations', 'Research Operations',
         ))
-        with patch.object(DirectCallHub, '_pick_direct_call', return_value=ManageTaskSchedules), \
-             patch('src.proj.util.cli.AskFor.Options', return_value=MagicMock(valid=True, result='View Installation Status')), \
-             patch.object(ManageTaskSchedules, 'spawn_in_pane') as spawn:
+        with (patch.object(DirectCallHub, '_pick_direct_call', return_value=WatchdogManager),
+              patch('src.proj.util.cli.AskFor.Options') as prompt,
+              patch('src.proj.util.shell.Shell.open') as window):
             DirectCallHub()._dispatch_top_level('Non-Research Operations')
-            spawn.assert_called_once_with(action='status')
+            prompt.assert_not_called()
+            window.assert_called_once()
+            self.assertEqual(window.call_args.kwargs['new_on'], 'pane')
+            self.assertIsNone(window.call_args.kwargs['as_from_workspace'])
+            self.assertEqual(window.call_args.kwargs['title'], 'WatchdogManager')
+            self.assertIn('WatchdogManager', window.call_args.args[0][-1])
+
+    def test_pause_duration_reaches_installer(self):
+        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
+            ManageTaskSchedules(action='pause-tasks', minutes=60).run()
+        self.assertEqual(execute.call_args.args[0][-3:], ['pause-tasks', '--minutes', '60'])
+
+    def test_installer_pause_duration_defaults_and_overrides(self):
+        from src.automation.scheduling import installer, task_pause
+
+        for options, minutes in [([], 10), (['--minutes', '240'], 240)]:
+            with (self.subTest(options=options),
+                  patch('sys.argv', ['installer', 'pause-tasks', *options]),
+                  patch.object(task_pause, 'control', return_value='PAUSED') as control,
+                  patch('src.proj.log.Logger.stdout')):
+                self.assertEqual(installer.main(), 0)
+                control.assert_called_once_with('pause-tasks', minutes=minutes)
 
     def test_direct_call_defaults_to_read_only_preview(self):
         with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:

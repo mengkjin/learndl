@@ -73,15 +73,15 @@ class DirectCallHub(DirectCall):
 
     @classmethod
     def _source_code_entries(cls) -> list[tuple[str, Type[DirectCall], str]]:
-        from src.api.calls.app import ManageTaskSchedules, ManageTrainingScheduler
+        from src.api.calls.app import ManageTrainingScheduler, WatchdogManager
         from src.api.calls.files import ProjectAutoFix
         from src.api.calls.preview import PreviewProjectFile
         from src.api.calls.source_code import CheckCodeIssues
         from src.api.calls.test import TestCode
 
         return [
-            ('Watchdog / Schedule Management', ManageTaskSchedules,
-             'Manage watchdog installation, pending requests and rollback.'),
+            ('Watchdog Manager', WatchdogManager,
+             'Manage Watchdog installation and timed pausing in a split pane.'),
             ('Training Scheduler Mode', ManageTrainingScheduler,
              'Inspect training requests or switch training priority policy on this host.'),
             ('Test Code', TestCode,
@@ -222,58 +222,18 @@ class DirectCallHub(DirectCall):
             LaunchLearndlMonitor().run()
             return
 
-        if choice == 'Watchdog / Schedule Management':
-            from src.api.calls.app import ManageTaskSchedules
-            from src.proj.util.cli import AskFor
-
-            actions = {
-                'Deferred Install / Update': 'defer',
-                'Preview Changes': 'plan',
-                'View Installation Status': 'status',
-                'Manual Install / Update': 'apply',
-                'Pending Installation Status': 'pending',
-                'Cancel Pending Installation': 'cancel',
-                'Roll Back Last Installation': 'rollback',
-            }
-            flag = AskFor.Options(
-                list(actions), confirm=False, multiple=False, use_checkbox=True,
-                title='Watchdog / Schedule Management — choose an operation',
-                help_description=(
-                    'Installation also manages project schedules and may request sudo. '
-                    'Select Back to return without running anything.'
-                ),
-                option_help={
-                    'Deferred Install / Update': 'Install now when idle or queue a request valid for 24 hours when busy.',
-                    'Preview Changes': 'Show pending Watchdog installation changes.',
-                    'View Installation Status': 'Inspect installed schedules and timer status.',
-                    'Manual Install / Update': 'Preview, confirm and authenticate; install now or exit if busy.',
-                    'Pending Installation Status': 'Show background installation status and reason.',
-                    'Cancel Pending Installation': 'Cancel a waiting installation and reopen task admission.',
-                    'Roll Back Last Installation': 'Restore the previous installation; running business work is not undone.',
-                },
-            )
-            if flag.valid and flag.result in actions:
-                ManageTaskSchedules.spawn_in_pane(action=actions[flag.result])
-            return
-
         if choice == 'Non-Research Operations':
             selected_cls = self._pick_direct_call(
                 self._source_code_entries(),
                 title='Which non-research operation to launch?',
                 help_description=(
-                    'Each choice spawns a DirectCall in a split pane. '
-                    'Select « Back (q) » in the menu to return to the hub. '
-                    'Watchdog management opens an operation menu with deferred installation first.'
+                    'Watchdog Manager opens a split pane in the current workspace. '
+                    'Select « Back (q) » in the menu to return to the hub.'
                 ),
             )
             if selected_cls is not None:
-                from src.api.calls.app import ManageTaskSchedules
-
-                if selected_cls is ManageTaskSchedules:
-                    self._dispatch_top_level('Watchdog / Schedule Management')
-                else:
-                    Logger.note(f'Spawning [{selected_cls.__name__}] in new pane')
-                    selected_cls.spawn_in_pane()
+                Logger.note(f'Spawning [{selected_cls.__name__}] in new pane')
+                selected_cls.spawn_in_pane()
             return
 
         if choice == 'Research Operations':

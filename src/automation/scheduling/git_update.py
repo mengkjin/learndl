@@ -346,6 +346,9 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     root = root or PATH.main
     if not MACHINE.platform_server:
         return {'status': 'skipped', 'reason': 'server only'}
+    from .task_pause import PAUSE_REASON, paused
+    if paused():
+        return {'status': 'deferred', 'reason': PAUSE_REASON}
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
     from .maintenance_gate import MaintenanceBusy, permit
@@ -353,7 +356,7 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     if channels.enabled():
         return _channel_update(root, options)
     try:
-        with permit(exclusive=True, blocking=False, task_class='git'):
+        with permit(exclusive=True, blocking=False, task_class='git', automatic=True):
             from . import priority
             if priority.enabled():
                 from .autofix_store import Store, state_dir
@@ -617,7 +620,7 @@ def _channel_update(root, options):
                     return None
 
                 try:
-                    with permit(exclusive=True, blocking=False, task_class='git'), version.code_lease(directory) as fd:
+                    with permit(exclusive=True, blocking=False, task_class='git', automatic=True), version.code_lease(directory) as fd:
                         if checkout_pending:
                             if (retry_enabled or requested) and state.get('version_verified_head') == state.get('target'):
                                 deadline = time.monotonic() + options.get('max_seconds', 45)
@@ -672,7 +675,7 @@ def _channel_update(root, options):
             if not channels.reserve(store, 'git', channels.GROUPS):
                 result = dict(result, status='deferred', reason='maintenance occupied or cooling down')
                 return result
-            with permit(exclusive=True, blocking=False, task_class='git'), version.code_lease(directory):
+            with permit(exclusive=True, blocking=False, task_class='git', automatic=True), version.code_lease(directory):
                 if reason := training_blocker():
                     result = dict(result, status='deferred', reason=reason)
                     return result
@@ -710,6 +713,9 @@ def main():
     from src.shared.file_ops import atomic_json
     config = installed_config() or {}
     if not channels.enabled():
+        return 0
+    from .task_pause import paused
+    if paused():
         return 0
     options = config['watchdog']['jobs'].get('git_auto_update', {})
     # Inspect the current checkout in this fresh process before any Git mutation.
