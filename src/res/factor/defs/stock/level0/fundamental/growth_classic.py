@@ -4,6 +4,7 @@ Classic growth factors for stock level0
 
 from __future__ import annotations
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import mask_unresolved_latest
 from src.res.factor.calculator import GrowthFactor
 
 
@@ -27,10 +28,12 @@ __all__ = [
 ]
 
 def get_yoy_latest(expression : str , date : int):
-    return DATAVENDOR.get_fin_yoy(expression , date , 4).dropna().groupby('secid').last().iloc[:,0]
+    history = DATAVENDOR.get_fin_yoy(expression, date, 4)
+    return mask_unresolved_latest(history.groupby('secid').last().iloc[:, 0], history)
 
 def get_qoq_latest(expression : str , date : int):
-    return DATAVENDOR.get_fin_qoq(expression , date , 4).dropna().groupby('secid').last().iloc[:,0]
+    history = DATAVENDOR.get_fin_qoq(expression, date, 4)
+    return mask_unresolved_latest(history.groupby('secid').last().iloc[:, 0], history)
 
 class ta_yoy(GrowthFactor):
     init_date = 20110101

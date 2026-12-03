@@ -105,6 +105,18 @@ is exiting. If the run is active at 21:00,
 the calendar records the slot as skipped. If it has finished, the timer runs
 normally and checks the saved progress.
 
+The `factor_formula_repair` handler runs after `rcquant_minutes` so minute
+inputs can be repaired first. When RCQuant consumes the current window, formula
+repair resumes in a later window. The handler creates its manifest from
+published factor dates and processes formula changes before dependent values,
+existing statistics and existing fit and predict factor DataBlocks. Prior
+values are kept beside the originals in `.stock_factor_formulas_v1_backup`.
+The manifest and receipts live in
+`.local_resources/<machine>/stock_factor_formulas_v1/progress.sqlite`.
+The existing cutoff and disk reserve apply. Subsequent runs reuse verified
+work and invalidate dependent receipts if a published input is replaced while
+the repair is in progress.
+
 From 2026-11-25, the server's `daily_update` archives the dated RQData stock
 universe and that day's `get_ex_factor` and `get_split` events before the
 RCQuant minute download. It publishes the three files in

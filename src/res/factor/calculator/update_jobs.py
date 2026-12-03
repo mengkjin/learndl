@@ -15,6 +15,7 @@ from collections.abc import Generator
 from src.proj import Base , Logger , Dates
 from src.proj.util.functional.parallel import parallel, parallel_method
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import financial_observation_cache
 
 from .factor_calc import FactorCalculator
 from .factor_families import FactorFamily, group_factor_families
@@ -347,7 +348,7 @@ class BaseUpdateJobList(Base.BoundLogger):
                 return None
             names = tuple(job.factor_name for job in members)
             started = monotonic()
-            with family.context(date, names):
+            with financial_observation_cache(), family.context(date, names):
                 for job in members:
                     if deadline is not None and monotonic() >= deadline:
                         break
@@ -381,7 +382,8 @@ class BaseUpdateJobList(Base.BoundLogger):
                 ordered.sort(key=priority)
             calls = [partial(run_family, level, int(date), family, members, actual_mode)
                      for family, members in ordered]
-            results = parallel(calls, method=multithreading, timeout=remaining, indent=indent)
+            with financial_observation_cache():
+                results = parallel(calls, method=multithreading, timeout=remaining, indent=indent)
             timings.extend(sample for sample in results.values() if sample is not None)
         return timings
 

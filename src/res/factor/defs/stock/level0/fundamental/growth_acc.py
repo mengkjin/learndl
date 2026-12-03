@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import mask_unresolved_latest
 from src.res.factor.calculator import GrowthFactor
 
 
@@ -20,22 +21,28 @@ __all__ = [
 def calc_acce(data : pd.DataFrame | pd.Series):
     if isinstance(data , pd.Series): 
         data = data.to_frame()
-    delta1 = (data - data.groupby('secid').shift(4)) / data.groupby('secid').shift(4).abs()
-    delta2 = (data.groupby('secid').shift(1) - data.groupby('secid').shift(5)) / data.groupby('secid').shift(5).abs()
+    group = data.groupby('secid')
+    prior = group.shift(4)
+    shifted_prior = group.shift(5)
+    delta1 = (data - prior) / prior.abs().where(prior.ne(0))
+    delta2 = (group.shift(1) - shifted_prior) / shifted_prior.abs().where(shifted_prior.ne(0))
     effective = data.groupby('secid').size() > 6
     df = (delta1 - delta2).groupby('secid').last().where(effective , np.nan).iloc[:,0]
-    return df
+    return mask_unresolved_latest(df, data)
 
 def calc_accv(data : pd.DataFrame | pd.Series):
     if isinstance(data , pd.Series): 
         data = data.to_frame()
     data1 = data.groupby('secid').tail(8)
     data2 = data.groupby('secid').shift(1).groupby('secid').tail(8)
-    delta1 = (data1 - data1.groupby('secid').shift(4)) / data1.groupby('secid').std()
-    delta2 = (data2 - data2.groupby('secid').shift(4)) / data2.groupby('secid').std()
+    group1 = data1.groupby('secid')
+    group2 = data2.groupby('secid')
+    scale1, scale2 = group1.std(), group2.std()
+    delta1 = (data1 - group1.shift(4)) / scale1.where(scale1.gt(0) & group1.max().gt(group1.min()))
+    delta2 = (data2 - group2.shift(4)) / scale2.where(scale2.gt(0) & group2.max().gt(group2.min()))
     effective = data.groupby('secid').size() > 6
     df = (delta1 - delta2).groupby('secid').last().where(effective , np.nan).iloc[:,0]
-    return df
+    return mask_unresolved_latest(df, data)
 
 def get_acce(expression : str , date : int):
     data = DATAVENDOR.get_fin_hist(expression , date , 10)

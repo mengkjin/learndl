@@ -2,10 +2,12 @@
 High frequency momentum factors for stock level0
 """
 from __future__ import annotations
+import numpy as np
 import pandas as pd
 import polars as pl
 
 from src.data import DATAVENDOR
+from src.shared.numeric.ratios import positive_ratio
 from src.res.factor.calculator import HfMomentumFactor
 
 from src.shared.numeric.transform import lm_resid
@@ -17,9 +19,16 @@ __all__ = [
     'mom_high_volcv' ,  'mom_high_pstd' ,
 ]
 
+_MIN_PM_RESIDUAL = 1e-6
+
+
 def neutral_resid_pl(df : pl.DataFrame , x : str , y : str , over = 'secid'):
+    valid = pl.col(x).is_finite() & pl.col(y).is_finite()
+    df = df.with_columns(pl.when(valid).then(pl.col(x)).alias(x),
+                         pl.when(valid).then(pl.col(y)).alias(y))
+    scale = pl.col(x).std()
     df = df.with_columns(
-        (pl.corr(x , y) * pl.col(y).std() / pl.col(x).std()).over(over).alias('beta')
+        pl.when(scale > 0).then(pl.cov(x, y) / scale.pow(2)).over(over).alias('beta')
     ).with_columns(
         (pl.col(y) - pl.col('beta') * pl.col(x)).alias('resid')
     ).with_columns(
@@ -29,47 +38,78 @@ def neutral_resid_pl(df : pl.DataFrame , x : str , y : str , over = 'secid'):
     )
     return df
 
+def _half_day_market(bars: pl.DataFrame) -> pl.DataFrame:
+    # Reduce minutes in a fixed security order, then compound in time order.
+    ordered = bars.select('time_flag', 'minute', 'secid', 'ret').sort(['minute', 'secid'])
+    minute = ordered['minute'].to_numpy()
+    half = ordered['time_flag'].to_numpy()
+    ret = ordered['ret'].cast(pl.Float64).to_numpy()
+    if not len(ret):
+        return pl.DataFrame(schema={'time_flag': bars.schema['time_flag'], 'mkt': pl.Float64})
+    starts = np.r_[0, np.flatnonzero(np.diff(minute)) + 1]
+    finite = np.isfinite(ret)
+    total = np.add.reduceat(np.where(finite, ret, 0), starts)
+    counts = np.add.reduceat(finite.astype(int), starts)
+    means = np.divide(total, counts, out=np.full(len(starts), np.nan), where=counts > 0)
+    market = []
+    for flag in (0, 1):
+        values = means[(half[starts] == flag) & (counts > 0)]
+        market.append(np.prod(1 + values) - 1 if len(values) else None)
+    return pl.DataFrame({'time_flag': [0, 1], 'mkt': market},
+                        schema={'time_flag': bars.schema['time_flag'], 'mkt': pl.Float64})
+
+
+def _apm_signal(halves: pl.DataFrame) -> pd.Series:
+    halves = neutral_resid_pl(halves.sort(['secid', 'date', 'time_flag']), 'mkt', 'ret', 'secid')
+    paired = halves.filter(pl.col('time_flag') == 0).join(
+        halves.filter(pl.col('time_flag') == 1), on=['secid', 'date'], how='inner'
+    ).sort(['secid', 'date'])
+    pm = pl.col('resid_right')
+    delta = pl.col('delta')
+    return (paired.with_columns(pl.when(pm.is_finite() & (pm.abs() >= _MIN_PM_RESIDUAL))
+                                .then(pl.col('resid') / pm).alias('delta'))
+            .group_by('secid', maintain_order=True)
+            .agg(pl.when((delta.count() >= 2) & (delta.std() > 0))
+                 .then(delta.mean() / delta.std() / delta.count().sqrt()).alias('apm'))
+            .to_pandas().set_index('secid')['apm'])
+
+
+def _apm_residual(apm: pd.Series, momentum: pd.Series) -> pd.Series:
+    apm = apm.reindex(momentum.index)
+    valid = np.isfinite(apm) & np.isfinite(momentum)
+    if valid.sum() <= 2 or momentum[valid].nunique() < 2:
+        return pd.Series(np.nan, index=momentum.index)
+    return lm_resid(apm.where(valid), momentum.where(valid))
+
+
 class inday_amap_orig(HfMomentumFactor):
     init_date = 20110101
     description = '20日APM因子,上下午超额收益比的标准化均值,剔除市场与20日动量'
 
     def calc_factor(self, date: int):
-        dates = DATAVENDOR.CALENDAR.trailing(date , 20 , 'td')
-        mom20 = DATAVENDOR.TRADE.get_returns(min(dates) , date , return_type = 'close' , pivot = False , mask = False)
-        mom20 = (mom20 + 1).groupby('secid')['pctchange'].prod() - 1
+        dates = DATAVENDOR.CALENDAR.trailing(date, 20, 'td')
+        quotes = DATAVENDOR.TRADE.get_returns(min(dates), date, return_type='close', pivot=False, mask=False)
+        momentum = (quotes + 1).groupby('secid')['pctchange'].prod(min_count=1) - 1
 
-        def ampm(date : int):
-            df = DATAVENDOR.MKLINE.get_kline(date , with_ret = True)
-            min_thres = 120. if max(df['minute']) > 200. else 24.
-            df = df.with_columns(
-                (pl.when(pl.col('minute') < min_thres).then(0).otherwise(1)).alias('time_flag')
-            )
-            mkt = df.group_by(['time_flag' , 'minute']).agg(
-                pl.col('ret').mean().alias('mkt')
-            ).group_by('time_flag').agg(
-                ((pl.col('mkt') + 1).product() - 1).alias('mkt')
-            )
+        def ampm(day: int) -> pl.DataFrame:
+            bars = DATAVENDOR.MKLINE.get_kline(day)
+            if bars.is_empty():
+                return pl.DataFrame(schema={'secid': pl.Int64, 'time_flag': pl.Int32, 'date': pl.Int32,
+                                            'ret': pl.Float64, 'mkt': pl.Float64})
+            cutoff = 120 if max(bars['minute']) > 200 else 24
+            bars = DATAVENDOR.MKLINE.reform_mkline(bars.sort(['secid', 'minute']), with_ret=True)
+            bars = bars.with_columns((pl.col('minute') >= cutoff).cast(pl.Int32).alias('time_flag'))
+            market = _half_day_market(bars)
+            ret = pl.col('ret').cast(pl.Float64)
+            return (bars.group_by(['time_flag', 'secid'], maintain_order=True)
+                    .agg(pl.when(ret.is_finite().any()).then(
+                        (1 + ret.filter(ret.is_finite())).product() - 1).alias('ret'))
+                    .with_columns(pl.lit(day).alias('date')).join(market, on='time_flag'))
 
-            df = df.group_by(['time_flag' , 'secid']).agg(
-                ((pl.col('ret') + 1).product() - 1).alias('ret')
-            ).with_columns(
-                pl.lit(date).alias('date')
-            ).join(mkt , on = ['time_flag'] , how = 'inner')
-            return df
+        halves = pl.concat([ampm(day) for day in dates], how='vertical_relaxed')
+        return _apm_residual(_apm_signal(halves), momentum)
 
-        apm = pl.concat([ampm(date) for date in dates])
-        apm = neutral_resid_pl(apm , 'ret' , 'mkt' , 'secid')
-        apm = apm.filter(pl.col('time_flag') == 0).join(
-            apm.filter(pl.col('time_flag') == 1) , on = ['secid' , 'date'] , how = 'inner'
-        ).with_columns(
-            (pl.col('resid') / pl.col('resid_right')).alias('delta')
-        ).group_by('secid').agg(
-            (pl.col('delta').mean() / pl.col('delta').std() / pl.col('delta').count().sqrt()).alias('apm') 
-        ).to_pandas().set_index('secid')['apm'].reindex(mom20.index)
-        apm = lm_resid(mom20 , apm)
-        return apm
 
-    
 class inday_conf_persist(HfMomentumFactor):
     init_date = 20110101
     description = '20日过度自信因子,极端下跌与极端上涨分钟时刻中位数之差,均值排名减波动排名'
@@ -131,9 +171,9 @@ class inday_regain_conf_persist(HfMomentumFactor):
             ).join(ret , on = 'secid' , how = 'inner')
             return df.select('secid' , 'date' , 'ret' , 'conf_persist')
         
-        rcp = pl.concat([conf_persist(date) for date in dates])
+        rcp = pl.concat([conf_persist(date) for date in dates]).sort(['secid', 'date'])
         rcp = neutral_resid_pl(rcp , 'ret' , 'conf_persist' , 'date')
-        rcp = rcp.group_by('secid').agg(
+        rcp = rcp.group_by('secid', maintain_order=True).agg(
             pl.col('resid').mean().alias('rcp_mean') ,
             pl.col('resid').std().alias('rcp_std') ,
         ).with_columns(
@@ -195,7 +235,7 @@ class inday_trend_avg(HfMomentumFactor):
         def price_trend(date : int):
             df = DATAVENDOR.MKLINE.get_kline(date)
             df = df.group_by('secid').agg(
-                (pl.corr('vwap' , 'minute') * pl.col('vwap').std() / pl.col('minute').std()).alias('trend')
+                (positive_ratio(pl.corr('vwap', 'minute') * pl.col('vwap').std(), pl.col('minute').std())).alias('trend')
             )
             return df.select('secid' , 'trend')
 
@@ -218,7 +258,7 @@ class inday_trend_std(HfMomentumFactor):
         def price_trend(date : int):
             df = DATAVENDOR.MKLINE.get_kline(date)
             df = df.group_by('secid').agg(
-                (pl.corr('vwap' , 'minute') * pl.col('vwap').std() / pl.col('minute').std()).alias('trend')
+                (positive_ratio(pl.corr('vwap', 'minute') * pl.col('vwap').std(), pl.col('minute').std())).alias('trend')
             )
             return df.select('secid' , 'trend')
         
@@ -253,7 +293,7 @@ class inday_vwap_diff_hlvol(HfMomentumFactor):
             (pl.col('vwap_h') - pl.col('vwap_l')).alias('vwap_diff') ,
             ((pl.col('vwap_h') + pl.col('vwap_l')) / 2).alias('vwap_avg') ,
         ).with_columns(
-            (pl.col('vwap_diff') / pl.col('vwap_avg')).alias('vwap_diff_pct')
+            (positive_ratio(pl.col('vwap_diff'), pl.col('vwap_avg'))).alias('vwap_diff_pct')
         )
         return df.to_pandas().set_index('secid')['vwap_diff_pct']
     
@@ -266,7 +306,7 @@ class mom_high_volcv(HfMomentumFactor):
         def vol_z(date : int):
             df = DATAVENDOR.MKLINE.get_kline(date)
             df = df.group_by('secid').agg(
-                (pl.col('volume').std() / pl.col('volume').mean()).alias('vol_z') ,
+                (positive_ratio(pl.col('volume').std(), pl.col('volume').mean())).alias('vol_z') ,
                 pl.lit(date).alias('date')
             )
             return df.select('secid' , 'date' , 'vol_z')

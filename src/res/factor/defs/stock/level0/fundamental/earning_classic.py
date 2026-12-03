@@ -6,6 +6,7 @@ from __future__ import annotations
 import polars as pl
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import mask_unresolved_latest
 from src.res.factor.calculator import EarningFactor
 
 
@@ -28,7 +29,9 @@ __all__ = [
 def get_hist_zscore(expression : str , date : int):
     data = DATAVENDOR.get_fin_hist(expression , date , 12).iloc[:,0]
     grp = data.groupby('secid')
-    return (grp.last() - grp.mean()) / grp.std()
+    scale = grp.std()
+    zscore = (grp.last() - grp.mean()) / scale.where(scale.gt(0) & grp.max().gt(grp.min()))
+    return mask_unresolved_latest(zscore, data)
 
 def get_hist_zscore_polars(expression : str , date : int):
     data = DATAVENDOR.get_fin_hist(expression , date , 12).iloc[:,0]
@@ -47,7 +50,7 @@ class npro_core_ratio(EarningFactor):
         subtracts = [DATAVENDOR.get_fin_latest(expr , date).reindex(gp.index).fillna(0) 
                     for expr in ['is@biz_tax_surchg@ttm' , 'is@sell_exp@ttm' , 'is@admin_exp@ttm' , 'is@fin_exp@ttm' , 'is@rd_exp@ttm']]
         core = gp - sum(subtracts)
-        return core / npro
+        return core / npro.where(npro.ne(0))
     
 class gp_margin_qtr(EarningFactor):
     init_date = 20110101

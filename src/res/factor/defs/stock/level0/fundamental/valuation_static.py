@@ -2,11 +2,13 @@
 Static valuation factors for the project
 """
 from __future__ import annotations
+import numpy as np
 import pandas as pd
 
 from typing import Literal , TypeAlias
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import FinData, QtrMethod, financial_observation_cache
 from src.res.factor.calculator import ValueFactor
 
 __all__ = [
@@ -42,6 +44,8 @@ def calc_valuation(
         else:
             numerator = numerator.reindex(index = union_index).ffill().reindex_like(denominator)
     ratio = numerator / denominator
+    if isinstance(ratio, (pd.Series, pd.DataFrame)):
+        ratio = ratio.where(np.isfinite(ratio))
     if isinstance(ratio , pd.DataFrame):
         if pct: 
             ratio = ratio.rank(pct=True)
@@ -56,10 +60,10 @@ def calc_valuation(
     
 def get_ev(date: int):
     mv = DATAVENDOR.TRADE.get_val(date , ['secid','total_mv']).set_index(['secid'])['total_mv'].sort_index()
-    liab = DATAVENDOR.BS.acc_latest('total_liab' , date).reindex_like(mv).fillna(0)
-    debt = DATAVENDOR.BS.acc_latest('bond_payable' , date).reindex_like(mv).fillna(0)
-    cash = DATAVENDOR.BS.acc_latest('money_cap' , date).reindex_like(mv).fillna(0)
-    indus = DATAVENDOR.INFO.get_indus(date).iloc[:,0].reindex(mv)
+    liab = DATAVENDOR.BS.acc_latest('total_liab' , date).reindex(mv.index, fill_value=0)
+    debt = DATAVENDOR.BS.acc_latest('bond_payable' , date).reindex(mv.index, fill_value=0)
+    cash = DATAVENDOR.BS.acc_latest('money_cap' , date).reindex(mv.index, fill_value=0)
+    indus = DATAVENDOR.INFO.get_indus(date)['indus'].reindex(mv.index)
     added = debt.where(indus == 'bank' , liab - cash)
     ev = mv + added
     return ev
@@ -69,21 +73,12 @@ def get_ev_hist(date: int , n_year : int = 1 , date_step : int = 1):
     mv   = DATAVENDOR.TRADE.get_specific_data(
         start , end , 'val' , 'total_mv' , prev = False , pivot = True , date_step = date_step
     )
-    liab = DATAVENDOR.BS.acc('total_liab'   , date , n_year * 4 + 1 , pivot = True)
-    debt = DATAVENDOR.BS.acc('bond_payable' , date , n_year * 4 + 1 , pivot = True)
-    cash = DATAVENDOR.BS.acc('money_cap'    , date , n_year * 4 + 1 , pivot = True)
-    
-    union_index = mv.index.union(debt.index).sort_values()
-    liab = liab.reindex(index = union_index).ffill().reindex_like(mv).fillna(0)
-    debt = debt.reindex(index = union_index).ffill().reindex_like(mv).fillna(0)
-    cash = cash.reindex(index = union_index).ffill().reindex_like(mv).fillna(0)
-
-    indus = DATAVENDOR.INFO.get_indus(date).iloc[:,0].reindex(mv.columns)
-    added = debt
-    added.loc[: , indus == 'bank'] = (liab - cash).loc[: , indus == 'bank']
-
-    ev = mv + added
-    return ev
+    with financial_observation_cache():
+        liab, debt, cash = (FinData.latest_panel(f'bs@{field}@acc', mv.index, absent=0).reindex(
+            columns=mv.columns, fill_value=0) for field in ('total_liab', 'bond_payable', 'money_cap'))
+    bank = pd.DataFrame([DATAVENDOR.INFO.get_indus(int(day))['indus'].eq('bank')
+                         for day in mv.index], index=mv.index).reindex(columns=mv.columns).eq(True)
+    return mv + debt.where(bank, liab - cash)
 
 def get_denominator(denominator : DenominatorType , date : int):
     if denominator == 'mv':
@@ -96,22 +91,17 @@ def get_denominator(denominator : DenominatorType , date : int):
         raise KeyError(denominator)
     return v
 
-def get_denominator_hist(denominator : DenominatorType , date : int , n_year = 1 , date_step = 1):
-    if denominator == 'mv':
-        start , end = DATAVENDOR.CALENDAR.td_start_end(date , n_year , 'y')
-        v = DATAVENDOR.TRADE.get_specific_data(
-            start , end , 'val' , 'total_mv' , prev = False , pivot = True , date_step = date_step
-        )
-    elif denominator == 'cp':
-        start , end = DATAVENDOR.CALENDAR.td_start_end(date , n_year , 'y')
-        v = DATAVENDOR.TRADE.get_specific_data(
-            start , end , 'trd' , 'close' , prev = False , pivot = True , date_step = date_step
-        )
-    elif denominator == 'ev':
-        v = get_ev_hist(date , n_year , date_step)
+def get_denominator_hist(denominator: DenominatorType, date: int, n_year: int, date_step: int):
+    start, end = DATAVENDOR.CALENDAR.td_start_end(date, n_year, 'y')
+    if denominator == 'ev':
+        values = get_ev_hist(date, n_year, date_step)
     else:
-        raise KeyError(denominator)
-    return v
+        table, field = {'mv': ('val', 'total_mv'), 'cp': ('trd', 'close')}[denominator]
+        values = DATAVENDOR.TRADE.get_specific_data(
+            start, end, table, field, prev=False, pivot=True, date_step=date_step)
+    dates = DATAVENDOR.CALENDAR.range(start, end, 'td')[::-date_step][::-1]
+    return values.reindex(dates)
+
 
 def valuation_latest(numerator : str , denominator , date : int , qtr_method = 'diff'):
     kwargs = {'qtr_method' : qtr_method} if numerator.startswith('indi') else {}
@@ -119,17 +109,22 @@ def valuation_latest(numerator : str , denominator , date : int , qtr_method = '
     den = get_denominator(denominator , date)
     return calc_valuation(num , den , pct = False)
 
-def valuation_rank1y(numerator : str , denominator , date : int , qtr_method = 'diff'):
-    kwargs = {'qtr_method' : qtr_method} if numerator.startswith('indi') else {}
-    num = DATAVENDOR.get_fin_hist(numerator , date , 5 , pivot = True ,**kwargs)
-    den = get_denominator_hist(denominator , date , 1 , 1)
-    return calc_valuation(num , den , pct = True)
+def _valuation_panel(numerator: str, denominator: DenominatorType, date: int,
+                     years: int, step: int, qtr_method: QtrMethod = 'diff') -> pd.DataFrame:
+    with financial_observation_cache():
+        den = get_denominator_hist(denominator, date, years, step)
+        num = FinData.latest_panel(numerator, den.index, qtr_method)
+    ratio = num / den
+    return ratio.where(np.isfinite(ratio)).rename_axis(columns='secid')
 
-def valuation_rank3y(numerator : str , denominator , date : int , qtr_method = 'diff'):
-    kwargs = {'qtr_method' : qtr_method} if numerator.startswith('indi') else {}
-    num = DATAVENDOR.get_fin_hist(numerator , date , 13 , pivot = True ,**kwargs)
-    den = get_denominator_hist(denominator , date , 3 , 21)
-    return calc_valuation(num , den , pct = True)
+
+def valuation_rank1y(numerator: str, denominator: DenominatorType, date: int, qtr_method: QtrMethod = 'diff'):
+    return _valuation_panel(numerator, denominator, date, 1, 1, qtr_method).rank(pct=True).iloc[-1]
+
+
+def valuation_rank3y(numerator: str, denominator: DenominatorType, date: int, qtr_method: QtrMethod = 'diff'):
+    return _valuation_panel(numerator, denominator, date, 3, 21, qtr_method).rank(pct=True).iloc[-1]
+
 
 class btop(ValueFactor):
     init_date = 20110101

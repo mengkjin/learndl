@@ -100,15 +100,17 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
     def get(self , date: Base.intDate , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Return the cached DataFrame for a single ``date``, loading from DB if missing."""
         collection = self.collections[data_type]
-        if overwrite or int(date) not in collection:
-            collection.ensure_dates(date , lambda d: self.data_loader(d , data_type) , overwrite = overwrite)
-        return collection.get(date , field , rename_date_key = rename_date_key)
+        with collection.reserve_dates(date):
+            if overwrite or int(date) not in collection:
+                collection.ensure_dates(date, lambda d: self.data_loader(d, data_type), overwrite=overwrite)
+            return collection.get(date, field, rename_date_key=rename_date_key)
 
     def gets(self , dates : Base.intDates , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Return a multi-date DataFrame for ``data_type``, loading any missing dates from DB."""
         collection = self.collections[data_type]
-        collection.ensure_dates(dates , lambda d: self.data_loader(d , data_type) , overwrite = overwrite)
-        return collection.gets(dates , field , rename_date_key = rename_date_key)
+        with collection.reserve_dates(dates):
+            collection.ensure_dates(dates, lambda d: self.data_loader(d, data_type), overwrite=overwrite)
+            return collection.gets(dates, field, rename_date_key=rename_date_key)
     
     def get_pl(self , date: Base.intDate , data_type : str , field = None , overwrite = False , rename_date_key = None):
         """Polars equivalent of ``get`` — returns a ``pl.DataFrame`` from ``PLDFCollection``."""
@@ -159,11 +161,21 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
         drop_old : bool
             Truncate the cache after retrieval to free memory.
         date_step : int
-            Stride for the trading-day range (1 = every day).
+            Stride for the trading-day range, anchored at its final trading day.
         """
-        dates = Dates(start , end).slice(step = date_step).offset(-1 if prev else 0 , type = 'td')
+        if date_step < 1:
+            raise ValueError('date_step must be positive')
+        observation_dates = Dates(start, end)
+        observation_dates = Dates(observation_dates.dates[::-date_step])
+        dates = observation_dates.offset(-1 if prev else 0, type='td', inplace=False)
         remain_field = (['secid'] + Base.ensure_name_list(field , [])) if field else None
         df = self.gets(dates , data_type , remain_field , rename_date_key = 'date')
+        if df.empty:
+            if pivot:
+                return pd.DataFrame(index=pd.Index(observation_dates.dates, name='date'),
+                                    columns=pd.Index([], name='secid'))
+            return pd.DataFrame(columns=remain_field or []).assign(date=pd.Series(dtype=int),
+                secid=pd.Series(dtype=int)).set_index(['date', 'secid'])
         if prev: 
             df = df.reset_index(drop = False)
             df['date'] = CALENDAR.offset(df['date'] , 1 , 'td')
@@ -174,6 +186,8 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
             df = INFO.mask_list_dt(df)
         if pivot: 
             df = self.pivot_narrow_table(df , field)
+            if date_step > 1:
+                df = df.reindex(observation_dates.dates)
         if drop_old: 
             self.truncate(data_type)
         

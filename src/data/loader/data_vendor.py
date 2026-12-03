@@ -22,7 +22,7 @@ from typing import Literal , TypeAlias
 from src.proj import CALENDAR , Proj , DB , Const , Base , Dates
 from src.data.util import DataBlock , INFO
 
-from .financial_data import BS , IS , CF , INDI , FINA , FinData , DiffMethod
+from .financial_data import BS , IS , CF , INDI , FINA , FinData , DiffMethod, financial_change
 from .analyst import ANALYST
 from .min_kline import MKLINE
 from .model_data import RISK
@@ -488,29 +488,13 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     def get_fin_qoq(self , expression : str , date : int , lastn : int , method : DiffMethod = 'pct' , **kwargs) -> pd.DataFrame:
         """Compute quarter-on-quarter changes for a FinData expression."""
         data = FinData(expression , **kwargs).get_hist(date = date , lastn = lastn + 2)
-        full_index = pd.MultiIndex.from_product([data.index.get_level_values('secid').unique() ,
-                                                 data.index.get_level_values('end_date').unique()])
-        df_yoy = data.reindex(full_index)
-        df_yoy_base = df_yoy.groupby('secid').shift(1)
-        df_yoy = (df_yoy - df_yoy_base) 
-        if method == 'pct':
-            df_yoy = df_yoy / df_yoy_base.abs()
+        change = financial_change(data, 1, method).reindex(data.index).where(data.notna())
+        return change.groupby('secid').tail(lastn)
 
-        df_yoy = df_yoy.reindex(data.index).where(~data.isna() , np.nan).replace([np.inf , -np.inf] , np.nan)
-        return df_yoy.groupby('secid').tail(lastn)
-    
     def get_fin_yoy(self , expression : str , date : int , lastn : int , method : DiffMethod = 'pct' , **kwargs) -> pd.DataFrame:
         """Compute year-on-year changes (4-quarter lag) for a FinData expression."""
-        data = FinData(expression , **kwargs).get_hist(date = date , lastn = lastn + 5)
-        full_index = pd.MultiIndex.from_product([data.index.get_level_values('secid').unique() ,
-                                                 data.index.get_level_values('end_date').unique()])
-        df_yoy = data.reindex(full_index)
-        df_yoy_base = df_yoy.groupby('secid').shift(4)
-        df_yoy = (df_yoy - df_yoy_base) 
-        if method == 'pct':
-            df_yoy = df_yoy / df_yoy_base.abs()
+        data = FinData(expression, **kwargs).get_hist(date=date, lastn=lastn + 5)
+        change = financial_change(data, 4, method).reindex(data.index).where(data.notna())
+        return change.groupby('secid').tail(lastn)
 
-        df_yoy = df_yoy.reindex(data.index).where(~data.isna() , np.nan).replace([np.inf , -np.inf] , np.nan)
-        return df_yoy.groupby('secid').tail(lastn)
-    
 DATAVENDOR = DataVendor()

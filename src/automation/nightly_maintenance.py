@@ -28,6 +28,13 @@ HISTORY_COMPLETE = 'history complete'
 HISTORY_NOTICE_DEFERRED = 'history notice deferred'
 
 
+def _disk_reserve_gib() -> int:
+    reserve = yaml.safe_load((PATH.main / 'configs/automation/nightly.yaml').read_text()).get('disk_reserve_gib', 50)
+    if type(reserve) is not int or reserve < 0:
+        raise ValueError('nightly disk_reserve_gib must be a nonnegative integer')
+    return reserve
+
+
 def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
     from src.data.download.other_source.rcquant import bar_min
     from src.data.download.other_source.rcquant.initializer import QuotaExceeded
@@ -36,9 +43,7 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
     from src.data.download.other_source.rcquant.sec_storage_recovery import recover_storage, transcode_periods
     from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, disk_full
 
-    reserve = yaml.safe_load((PATH.main / 'configs/automation/nightly.yaml').read_text()).get('disk_reserve_gib', 50)
-    if type(reserve) is not int or reserve < 0:
-        raise ValueError('nightly disk_reserve_gib must be a nonnegative integer')
+    reserve = _disk_reserve_gib()
 
     root = bar_min.RQ_PATH
     state = root / '.sec_none_migration'
@@ -119,7 +124,13 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
             raise
 
 
-HANDLERS = {'rcquant_minutes': rcquant_minutes}
+def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
+    from src.automation.nightly_factor_repair import factor_formula_repair
+
+    return factor_formula_repair(guard, slot, _disk_reserve_gib())
+
+
+HANDLERS = {'rcquant_minutes': rcquant_minutes, 'factor_formula_repair': _factor_formula_repair}
 
 
 def run():

@@ -8,6 +8,13 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 - `FactorCalculator.get(factor_name)` resolves a registered calculator. `Eval(date)` evaluates the calculator for inspection. `Load(date)` and `Loads(dates)` read published values. Keep a dry calculation separate from publication.
 - `calculator/updater.py` owns batch updates. `FactorAPI` exposes distinct market, stock, affiliate, pooling and statistics updates. The [daily update](../workflows/daily_update.md) documents their dependency order.
 
+## Point-in-time inputs and undefined ratios
+
+- Financial snapshots select the latest actual disclosure on or before the observation date for each security and reporting period. Income, balance sheet and cash flow use `f_ann_date`. Financial indicators use `ann_date`. The numeric `update_flag` breaks ties within an announcement day. Dated security identity and a prior filing for the same period can resolve remaining conflicts. If the requested field still disagrees, the reader logs the conflict and keeps it missing through interpolation and dependent transforms.
+- Multi-date reads return the requested dates. Historical valuation samples from the factor date backwards in trading sessions. Three-year valuation and dividend factors use intervals of 21 sessions. A factor with a prior-session quote shifts the selected dates before reading. The valuation series uses the financial snapshot and industry available on each observation date. Daily and historical EV use debt for banks and liabilities less cash for other companies, added to market capitalization.
+- APM regresses individual half-session returns on market returns, then regresses the 20-session APM on 20-session momentum. Afternoon residuals below `1e-6` in magnitude are excluded before aggregation. Ratios with zero volume, zero volatility or unidentifiable scale are excluded before they enter downstream means, ranks or regressions. Valid signed financial denominators retain their units and sign.
+- The [nightly maintenance](../../configs/automation/README.md#installation-and-maintenance) repairs the affected historical formulas, their dependent stock factors and production factor DataBlocks. It records value, statistics and block progress and preserves the prior files.
+
 ## Stock factor worker allocation
 
 - Register related stock calculators with `FactorFamily` next to their definitions. Members must belong to the same level. A family can open a shared input context for the requested members of one target date. Each family runs in one process and one thread per attempt. UMR registers its eight calculators and shares risk and return inputs. RCQuant night replay uses the same context and saves its existing per-factor checkpoints.

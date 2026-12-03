@@ -4,3 +4,4 @@ grace_minutes: 10
 disk_reserve_gib: 50
 tasks:
   - rcquant_minutes
+  - factor_formula_repair

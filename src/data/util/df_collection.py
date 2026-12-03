@@ -195,7 +195,7 @@ class _df_collection(ABC):
             else:
                 df0 = self.long_frame.loc[~self.long_frame.index.isin(long_frame.index)]
                 self.long_frame = pd.concat([df0 , long_frame])
-            self.long_frame = self.long_frame.sort_index()
+            self.long_frame = self.long_frame.sort_index(kind='stable')
             for d in pd.Index(self.long_frame.index).astype(np.int64).unique():
                 d = int(d)
                 if d not in self.dates:
@@ -203,21 +203,26 @@ class _df_collection(ABC):
                     self.last_added_date = d
                 self.data_frames.pop(d , None)
 
-    def truncate(self):
+    def _truncate(self, protected=()):
         """truncate the df collection to the max_len , reorder the dates"""
+        if len(self) > self.max_len > 0:
+            keep = set(sorted(self.dates)[-self.max_len:]).union(protected).intersection(self.dates)
+            if len(keep) >= len(self.dates):
+                return
+            self.dates = sorted(keep)
+            for key in self.data_frames.keys() - keep:
+                del self.data_frames[key]
+            if isinstance(self.long_frame, pd.DataFrame) and not self.long_frame.empty:
+                if self.long_frame.index.name == self.date_key:
+                    self.long_frame = self.long_frame.loc[self.long_frame.index.isin(keep)].copy()
+                elif self.date_key in self.long_frame.columns:
+                    self.long_frame = self.long_frame.loc[self.long_frame[self.date_key].isin(keep)].copy()
+            if self.last_added_date not in self.dates:
+                self.last_added_date = self.dates[-1]
+
+    def truncate(self):
         with self._lock:
-            if len(self) > self.max_len > 0:
-                self.dates = sorted(self.dates)[-self.max_len:]
-                for key in list(self.data_frames):
-                    if key not in self.dates:
-                        self.data_frames.pop(key)
-                if isinstance(self.long_frame, pd.DataFrame) and not self.long_frame.empty:
-                    if self.long_frame.index.name == self.date_key:
-                        self.long_frame = self.long_frame.loc[self.long_frame.index.isin(self.dates)].copy()
-                    elif self.date_key in self.long_frame.columns:
-                        self.long_frame = self.long_frame.loc[self.long_frame[self.date_key].isin(self.dates)].copy()
-                if self.last_added_date not in self.dates:
-                    self.last_added_date = self.dates[-1]
+            self._truncate()
 
     @overload
     def reform_df(self, df: pd.DataFrame, field=None, rename_date_key=None) -> pd.DataFrame: ...
@@ -252,9 +257,9 @@ class _df_collection(ABC):
         with self._lock:
             if not self.dates:
                 return []
-            if isinstance(self.long_frame , pd.DataFrame) and not self.long_frame.empty:
+            if isinstance(self.long_frame, pd.DataFrame) and len(self.long_frame.columns):
                 return self.long_frame.columns.tolist()
-            columns = self.data_frames[self.dates[0]].columns
+            columns = next(iter(self.data_frames.values())).columns if self.data_frames else []
             return columns if isinstance(columns , list) else columns.tolist()
 
 class DFCollection(_df_collection):
@@ -271,6 +276,26 @@ class DFCollection(_df_collection):
         super().__init__(max_len , date_key)
         self.data_frames : dict[int , pd.DataFrame] = {}
         self.long_frame : pd.DataFrame = pd.DataFrame()
+        self._reserved: Counter[int] = Counter()
+
+    @contextmanager
+    def reserve_dates(self, dates: Base.alias.DateType):
+        """Keep an in-flight read's dates resident between loading and slicing."""
+        requested = set(map(int, Dates(dates)))
+        with self._lock:
+            self._reserved.update(requested)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._reserved.subtract(requested)
+                for day in requested:
+                    if self._reserved[day] == 0:
+                        del self._reserved[day]
+
+    def truncate(self):
+        with self._lock:
+            self._truncate(self._reserved)
 
     def get(self , date : Base.intDate , field = None , rename_date_key : str | None = 'date') -> pd.DataFrame | Any:
         return super().get(date , field , rename_date_key)
@@ -305,8 +330,10 @@ class DFCollection(_df_collection):
         if dates.empty:
             return pd.DataFrame(columns = self.columns())
         self.to_long_frame()
-        df = self.long_frame.loc[dates.min:dates.max,:] # .reset_index(drop = False)
-        return df
+        df = self.long_frame.loc[dates.min:dates.max]
+        if df.index.unique().isin(dates.dates).all():
+            return df
+        return df.loc[df.index.isin(dates.dates)]
 
     def to_long_frame(self):
         """
@@ -324,11 +351,13 @@ class DFCollection(_df_collection):
             return
 
         df0 = self.long_frame.loc[~self.long_frame.index.isin(dates_to_do)]
-        dfs : list[pd.DataFrame] = [df0] + [df for df in self.data_frames.values() if df is not None and not df.empty]
-        dfs = [df for df in dfs if df is not None and not df.empty]
+        frames = [df0, *self.data_frames.values()]
+        dfs = [df for df in frames if not df.empty]
+        if not dfs:
+            dfs = frames[1:]
         with warnings.catch_warnings():
             warnings.simplefilter(action='ignore', category=FutureWarning)
-            self.long_frame = pd.concat(dfs).sort_index()
+            self.long_frame = pd.concat(dfs).sort_index(kind='stable')
         self.data_frames.clear()
 
 class PLDFCollection(_df_collection):

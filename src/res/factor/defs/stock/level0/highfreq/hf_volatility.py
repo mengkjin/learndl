@@ -9,6 +9,7 @@ from typing import Literal , TypeAlias
 from collections.abc import Callable
 
 from src.data import DATAVENDOR
+from src.shared.numeric.ratios import positive_ratio
 from src.res.factor.calculator import HfVolatilityFactor
 
 __all__ = [
@@ -31,7 +32,7 @@ def trailing(date , func : Callable[[int] , pl.DataFrame] , agg : AggType , wind
     elif agg == 'std':
         df = grp.agg(pl.col('value').std().alias('value'))
     elif agg == 'cv':
-        df = grp.agg((pl.col('value').std() / pl.col('value').mean()).alias('value'))
+        df = grp.agg((positive_ratio(pl.col('value').std(), pl.col('value').mean())).alias('value'))
     elif agg == 'max':
         df = grp.agg(pl.col('value').max().alias('value'))
     else:
@@ -66,7 +67,7 @@ class inday_maxdd(HfVolatilityFactor):
                 pl.when(pl.col('minute') == 0).then(pl.col('open')).otherwise(
                     pl.col('high').cum_max().shift(1)).over('secid').alias('cum_high') ,
             ).with_columns(
-                (1 - pl.col('low') / pl.col('cum_high')).alias('max_dd')
+                (1 - positive_ratio(pl.col('low'), pl.col('cum_high'))).alias('max_dd')
             ).group_by('secid').agg(
                 pl.col('max_dd').max().alias('value')
             )
@@ -164,7 +165,7 @@ class inday_vardown_1min(HfVolatilityFactor):
                 pl.col('ret').std().alias('std') ,
                 pl.col('ret_down').std().alias('std_down') ,
             ).with_columns(
-                (pl.col('std_down') / pl.col('std')).alias('value') ,
+                (positive_ratio(pl.col('std_down'), pl.col('std'))).alias('value') ,
             )
             return df
         return trailing(date , vardown , 'avg' , 20)
@@ -182,7 +183,7 @@ class vardown_intra5min(HfVolatilityFactor):
                 pl.col('ret').std().alias('std') ,
                 pl.col('ret_down').std().alias('std_down') ,
             ).with_columns(
-                (pl.col('std_down') / pl.col('std')).alias('value') ,
+                (positive_ratio(pl.col('std_down'), pl.col('std'))).alias('value') ,
             )
             return df
         return trailing(date , vardown , 'avg' , 20)
@@ -195,7 +196,7 @@ class inday_vol_std_1min(HfVolatilityFactor):
         def std(date : int):
             df = DATAVENDOR.MKLINE.get_1min(date)
             df = df.group_by('secid').agg(
-                (pl.col('volume').std() / pl.col('volume').mean()).alias('value') ,
+                (positive_ratio(pl.col('volume').std(), pl.col('volume').mean())).alias('value') ,
             )
             return df
         return trailing(date , std , 'avg' , 20)
@@ -208,7 +209,7 @@ class inday_vol_std_5min(HfVolatilityFactor):
         def std(date : int):
             df = DATAVENDOR.MKLINE.get_5min(date)
             df = df.group_by('secid').agg(
-                (pl.col('volume').std() / pl.col('volume').mean()).alias('value') ,
+                (positive_ratio(pl.col('volume').std(), pl.col('volume').mean())).alias('value') ,
             )
             return df
         return trailing(date , std , 'avg' , 20)

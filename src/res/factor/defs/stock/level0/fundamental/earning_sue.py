@@ -7,6 +7,8 @@ import statsmodels.api as sm
 import polars as pl
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import mask_unresolved_latest
+from src.shared.numeric.ratios import positive_ratio
 from src.res.factor.calculator import EarningFactor
 
 
@@ -22,11 +24,15 @@ __all__ = [
 def sue(expression: str , date: int , **kwargs):
     data = DATAVENDOR.get_fin_hist(expression , date , 8 , pivot = False ,**kwargs).iloc[:,0]
     grp = data.groupby('secid')
-    return (grp.last() - grp.mean()) / grp.std()
+    scale = grp.std()
+    zscore = (grp.last() - grp.mean()) / scale.where(scale.gt(0) & grp.max().gt(grp.min()))
+    return mask_unresolved_latest(zscore, data)
 
 def sue_reg(expression: str , date: int , n_last : int = 8 , **kwargs):
     def _last_resid(args) -> float:
         y = args[0].to_numpy()
+        if len(y) < 2:
+            return np.nan
         x = np.arange(1, len(y) + 1)
         try:
             return sm.OLS(y, sm.add_constant(x)).fit().resid[-1]
@@ -36,16 +42,16 @@ def sue_reg(expression: str , date: int , n_last : int = 8 , **kwargs):
     y_var = DATAVENDOR.get_fin_hist(expression , date , n_last , pivot = False ,**kwargs).iloc[:,0]
     y_name = str(y_var.name)
     df = pl.from_pandas(y_var.to_frame() , include_index=True)
-    df = df.with_columns([
-        ((pl.col(y_name) - pl.col(y_name).mean().over('secid')) / pl.col(y_name).std().over('secid')).alias(y_name),
-    ]).with_columns(
-        pl.when(pl.col(y_name).is_infinite()).then(0).otherwise(pl.col(y_name)).alias(y_name),
-    ).drop_nulls()
+    value = pl.col(y_name)
+    scale = value.std().over('secid')
+    varied = (value.max() > value.min()).over('secid')
+    df = df.with_columns(pl.when(varied).then(
+        positive_ratio(value - value.mean().over('secid'), scale)).alias(y_name)).drop_nulls(y_name)
 
     df = df.sort(['secid','end_date']).group_by('secid', maintain_order=True).\
         agg(pl.map_groups(exprs=[y_name], function=_last_resid, return_dtype=pl.Float64 , returns_scalar=True)).\
             to_pandas().set_index('secid').iloc[:,0]
-    return df
+    return mask_unresolved_latest(df, y_var)
 
 class sue_gp(EarningFactor):
     init_date = 20110101

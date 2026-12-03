@@ -9,6 +9,7 @@ from typing import Literal , TypeAlias
 from collections.abc import Callable
 
 from src.data import DATAVENDOR
+from src.shared.numeric.ratios import positive_ratio
 from src.res.factor.calculator import HfLiquidityFactor
 
 __all__ = [
@@ -31,7 +32,7 @@ def trailing(date , func : Callable[[int] , pl.DataFrame] , agg : AggType , wind
     elif agg == 'std':
         df = grp.agg(pl.col('value').std().alias('value'))
     elif agg == 'cv':
-        df = grp.agg((pl.col('value').std() / pl.col('value').mean()).alias('value'))
+        df = grp.agg((positive_ratio(pl.col('value').std(), pl.col('value').mean())).alias('value'))
     elif agg == 'max':
         df = grp.agg(pl.col('value').max().alias('value'))
     else:
@@ -49,10 +50,10 @@ class inday_smart_money(HfLiquidityFactor):
             seg_vol = df.with_columns(
                 pl.col('close').pct_change().shift(-1).rank(method = 'ordinal').over('secid').alias('next_ret')
             ).with_columns(
-                (pl.col('next_ret') / pl.col('next_ret').max() >= 0.9).over('secid').alias('smart_money')
+                (positive_ratio(pl.col('next_ret'), pl.col('next_ret').max()) >= 0.9).over('secid').alias('smart_money')
             ).filter(pl.col('smart_money') == 1).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -67,10 +68,10 @@ class inday_stupid_money(HfLiquidityFactor):
             seg_vol = df.with_columns(
                 pl.col('close').pct_change().shift(-1).rank(method = 'ordinal').over('secid').alias('next_ret')
             ).with_columns(
-                (pl.col('next_ret') / pl.col('next_ret').max() <= 0.1).over('secid').alias('stupid_money')
+                (positive_ratio(pl.col('next_ret'), pl.col('next_ret').max()) <= 0.1).over('secid').alias('stupid_money')
             ).filter(pl.col('stupid_money') == 1).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -92,7 +93,7 @@ class inday_vol_coefvar(HfLiquidityFactor):
     def calc_factor(self, date: int):
         def inday_cv(date : int):
             df = DATAVENDOR.MKLINE.get_kline(date)
-            df = df.group_by('secid').agg((pl.std('volume') / pl.mean('volume')).alias('value'))
+            df = df.group_by('secid').agg((positive_ratio(pl.std('volume'), pl.mean('volume'))).alias('value'))
             return df
         return trailing(date , inday_cv , 'avg' , 20)
     
@@ -107,7 +108,7 @@ class inday_vol_end15min(HfLiquidityFactor):
             day_vol = df.group_by('secid').agg(pl.sum('volume').alias('day_value'))
             seg_vol = df.filter(pl.col('minute') >= min_thres).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -122,7 +123,7 @@ class inday_vol_st5min(HfLiquidityFactor):
             day_vol = df.group_by('secid').agg(pl.sum('volume').alias('day_value'))
             seg_vol = df.filter(pl.col('minute') < min_thres).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -138,7 +139,7 @@ class inday_volpct_phigh(HfLiquidityFactor):
                 (pl.col('volume').rank(method = 'ordinal') / pl.col('volume').count() >= 0.9).over('secid').alias('flag')
             ).filter(pl.col('flag') == 1).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -154,7 +155,7 @@ class inday_volpct_plow(HfLiquidityFactor):
                 (pl.col('volume').rank(method = 'ordinal') / pl.col('volume').count() <= 0.1).over('secid').alias('flag')
             ).filter(pl.col('flag') == 1).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -169,10 +170,10 @@ class inday_volpct_devhigh(HfLiquidityFactor):
             seg_vol = df.with_columns(
                 pl.col('close').diff().abs().over('secid').alias('vol_dev')
             ).with_columns(
-                (pl.col('vol_dev') / pl.col('vol_dev').max() >= 0.9).over('secid').alias('flag')
+                (positive_ratio(pl.col('vol_dev'), pl.col('vol_dev').max()) >= 0.9).over('secid').alias('flag')
             ).filter(pl.col('flag') == 1).group_by('secid').agg(pl.sum('volume').alias('seg_value'))
             df = day_vol.join(seg_vol , on = ['secid'] , how = 'left').with_columns(
-                (pl.col('seg_value') / pl.col('day_value')).alias('value'))
+                (positive_ratio(pl.col('seg_value'), pl.col('day_value'))).alias('value'))
             return df.select(['secid' , 'value'])
         return trailing(date , inday_pct , 'avg' , 20)
     
@@ -201,4 +202,4 @@ class vol_high_std(HfLiquidityFactor):
         all_v = df.groupby('secid')['volume'].sum()
         assert isinstance(hvol_v , pd.Series) , f'hvol_v must be a pandas series, but got {type(hvol_v)}'
         assert isinstance(all_v , pd.Series) , f'all_v must be a pandas series, but got {type(all_v)}'
-        return hvol_v / all_v
+        return hvol_v / all_v.where(all_v.gt(0))

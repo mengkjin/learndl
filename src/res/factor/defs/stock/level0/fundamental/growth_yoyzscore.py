@@ -3,6 +3,7 @@ Growth YOY Z-score factors for stock level0
 """
 from __future__ import annotations
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import mask_unresolved_latest
 from src.res.factor.calculator import GrowthFactor
 
 
@@ -16,7 +17,9 @@ __all__ = [
 def get_yoy_zscore(expression : str , date : int , n_last : int = 20 , **kwargs):
     df = DATAVENDOR.get_fin_hist(expression , date , n_last , pivot = False , **kwargs).iloc[:,0]
     grp = df.groupby('secid')
-    return (grp.last() - grp.mean()) / grp.std()
+    scale = grp.std()
+    zscore = (grp.last() - grp.mean()) / scale.where(scale.gt(0) & grp.max().gt(grp.min()))
+    return mask_unresolved_latest(zscore, df)
 
 class eps_yoy_zscore(GrowthFactor):
     init_date = 20110101
