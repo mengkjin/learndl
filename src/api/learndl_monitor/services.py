@@ -8,12 +8,12 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 from urllib.parse import urlsplit
 
 import psutil
 
-__all__ = ['ROOT', 'STATE', 'SERVICES', 'Manager']
+__all__ = ['ROOT', 'STATE', 'SERVICES', 'Manager', 'open_loopback']
 ROOT = Path(__file__).resolve().parents[3]
 STATE = ROOT / '.local_resources' / 'learndl_monitor'
 SERVICES = {
@@ -27,6 +27,9 @@ SERVICES = {
 }
 MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', 'model_preview')
 HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', 'model_preview')
+
+# Local health and control requests must bypass desktop and environment proxies.
+open_loopback = build_opener(ProxyHandler({})).open
 
 for _key, _definition in SERVICES.items():
     _definition['port'] = int(os.environ.get(f'LEARNDL_{_key.upper()}_PORT', str(_definition['port'])))
@@ -122,7 +125,7 @@ class Manager:
                             port = int(args[i + 1])
                         elif arg.startswith('--server.port='):
                             port = int(arg.split('=', 1)[1])
-                    with urlopen(f'http://127.0.0.1:{port}/_stcore/health', timeout=1):
+                    with open_loopback(f'http://127.0.0.1:{port}/_stcore/health', timeout=1):
                         ports = [port]
                 if ports and key != 'storage':
                     for port in ports:
@@ -130,7 +133,7 @@ class Manager:
                             path = '/health' if key in HEALTH_SERVICES else '/_stcore/health'
                             if key == 'tasks' and SERVICES[key]['entry'] not in process.cmdline():
                                 path = '/_stcore/health'
-                            with urlopen(f'http://127.0.0.1:{port}{path}', timeout=1):
+                            with open_loopback(f'http://127.0.0.1:{port}{path}', timeout=1):
                                 result['port'] = port
                                 result['url'] = f'http://127.0.0.1:{port}'
                                 break
@@ -140,7 +143,7 @@ class Manager:
                     record = json.loads((STATE / 'storage.json').read_text())
                     if record['pid'] == process.pid and record['created'] == process.create_time():
                         result['url'] = record['url']
-                        with urlopen(record['url'] + '/status', timeout=1) as response:
+                        with open_loopback(record['url'] + '/status', timeout=1) as response:
                             storage_status = json.load(response)
                         result['snapshot'] = storage_status.get('snapshot', '')
                         if storage_status['busy']:
@@ -234,8 +237,7 @@ class Manager:
                             raise ValueError('Service identity changed; refresh and try again')
                     if action == 'scan':
                         record = json.loads((STATE / 'storage.json').read_text())
-                        from urllib.request import Request
-                        with urlopen(Request(record['control'], data=b'{}', method='POST'), timeout=5):
+                        with open_loopback(Request(record['control'], data=b'{}', method='POST'), timeout=5):
                             pass
                     else:
                         restart_port = None
@@ -305,7 +307,7 @@ class Manager:
             address = self.snapshot(key)['url']
             if address:
                 try:
-                    with urlopen(address if key == 'storage' else address + ('/health' if key in HEALTH_SERVICES else '/_stcore/health'), timeout=1) as response:
+                    with open_loopback(address if key == 'storage' else address + ('/health' if key in HEALTH_SERVICES else '/_stcore/health'), timeout=1) as response:
                         if response.status == 200:
                             return
                 except OSError:

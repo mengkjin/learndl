@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -23,7 +23,7 @@ from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_acti
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warnings import warning_response
 from . import upgrades
-from .services import ROOT, STATE, Manager, SERVICES
+from .services import ROOT, STATE, Manager, SERVICES, open_loopback
 
 __all__ = ['main']
 
@@ -43,7 +43,7 @@ def main():
             existing = None
             try:
                 existing = json.loads(record.read_text())
-                with urlopen(Request(existing['url'] + '/api/services', headers={'Authorization': 'Bearer ' + existing['token'], 'Origin': existing['url']}), timeout=2) as response:
+                with open_loopback(Request(existing['url'] + '/api/services', headers={'Authorization': 'Bearer ' + existing['token'], 'Origin': existing['url']}), timeout=2) as response:
                     assert json.load(response)['application'] == 'learndl-monitor'
             except (OSError, ValueError, AssertionError, KeyError):
                 existing = None

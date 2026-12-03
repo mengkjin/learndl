@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.request import ProxyHandler, build_opener
 
 from src.api.learndl_monitor import services
 
@@ -40,6 +43,31 @@ class MonitorTests(unittest.TestCase):
         processes.assert_called_once()
         self.assertEqual([row['id'] for row in rows], list(keys))
         self.assertTrue(all(row['state'] == 'stopped' for row in rows))
+
+    def test_service_health_check_bypasses_cached_proxy(self):
+        class HealthHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response_only(200 if self.path == '/health' else 404)
+                self.end_headers()
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), HealthHandler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                port = server.server_port
+                address = f'http://127.0.0.1:{port}'
+                process = MagicMock(pid=123, info={'create_time': 100})
+                process.net_connections.return_value = []
+                process.cmdline.return_value = ['python', '-m', services.SERVICES['tasks']['entry'],
+                                                  '--port', str(port)]
+                opener = build_opener(ProxyHandler({'http': address}))
+                with patch('urllib.request._opener', opener), patch('urllib.request.proxy_bypass', return_value=False):
+                    row = self.manager.snapshot('tasks', processes=[process])
+            finally:
+                server.shutdown()
+                worker.join()
+
+        self.assertEqual((row['state'], row['url']), ('running', address))
 
     def test_duplicate_start_is_rejected(self):
         with patch.object(self.manager, 'discover', return_value=[MagicMock()]), \
