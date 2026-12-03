@@ -1,13 +1,20 @@
 """ASTGNN factor shape and training regression tests on synthetic CPU inputs."""
 from itertools import product
-from types import SimpleNamespace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import io
+import pandas as pd
 import numpy as np
 import unittest
 
 import torch
 
+from src.data import DataBlock
+from src.data.preprocess import PrePros
+from src.res.algo import AlgoModule
+from src.res.model.callback.specific.astgnn import AstgnnStandardizedReturnDiagnostics
+from src.res.model.workflow import worklists
 from src.res.algo.nn.model.gnn import Astgnn, AstgnnLegacy, _AsymmetricStockGraph
 from src.res.algo.nn.api import get_nn_module
 from src.res.model.util.config import ModelConfig
@@ -56,7 +63,7 @@ class AstgnnTest(unittest.TestCase):
                     self.assertEqual(factors['pred_beta'], 0)
 
                 losses = model.loss(pred, torch.randn(batch, 2), **factors)
-                total = sum(losses.values())
+                total = torch.stack(list(losses.values())).sum()
                 self.assertTrue(torch.isfinite(total).item())
                 total.backward()
                 for name, parameter in model.named_parameters():
@@ -64,12 +71,13 @@ class AstgnnTest(unittest.TestCase):
                         # Output-only option: the specified fit objective is alpha-only.
                         self.assertIsNone(parameter.grad, name)
                         continue
-                    self.assertIsNotNone(parameter.grad, name)
+                    assert parameter.grad is not None, name
                     self.assertTrue(torch.isfinite(parameter.grad).all().item(), name)
 
-                before = model.beta_net[1].value.weight.detach().clone()
+                value_weight = model.get_parameter('beta_net.1.value.weight')
+                before = value_weight.detach().clone()
                 torch.optim.Adam(model.parameters(), lr=1e-3).step()
-                self.assertFalse(torch.equal(before, model.beta_net[1].value.weight))
+                self.assertFalse(torch.equal(before, value_weight))
                 model.eval()
                 with torch.no_grad():
                     prediction, _ = model(inputs)
@@ -120,7 +128,7 @@ class AstgnnGraphTest(unittest.TestCase):
                            hidden_as_factors=normalized, pred_batchnorm=pred_bn)
             pred, factors = model(torch.randn(1, 1, 3))
             torch.testing.assert_close(factors['betas'], factors['betas_peer'])
-            loss = sum(model.loss(pred, torch.randn(1, 2), **factors).values())
+            loss = torch.stack(list(model.loss(pred, torch.randn(1, 2), **factors).values())).sum()
             self.assertTrue(torch.isfinite(loss))
             loss.backward()
             for p in model.parameters():
@@ -162,6 +170,7 @@ class AstgnnLossTest(unittest.TestCase):
                     if zero_label:
                         self.assertEqual(r2.item(), 0.)
                     (r2 + corr).backward()
+                    assert h.grad is not None
                     self.assertTrue(torch.isfinite(h.grad).all())
 
     def test_correlations_and_turnover(self):
@@ -188,7 +197,7 @@ class AstgnnLossTest(unittest.TestCase):
         for fit_loss in ('ccc', 'pearson'):
             net = Astgnn(3, alpha_num=3, beta_num=2, fit_loss=fit_loss)
             pred, outputs = net(torch.randn(12, 4, 3))
-            loss = sum(net.loss(pred, labels, **outputs).values())
+            loss = torch.stack(list(net.loss(pred, labels, **outputs).values())).sum()
             loss.backward()
             self.assertTrue(torch.isfinite(loss))
 
@@ -200,12 +209,12 @@ class AstgnnLossTest(unittest.TestCase):
         fn = LossFunction({'ccc': {}}, self.model)
         actual = fn.losses(data, dataset='train')
         self.assertEqual(set(actual), {'mse', 'rsquare', 'corr', 'turnover'})
-        sum(actual.values()).backward()
-        self.assertIsNotNone(self.model.beta_net[1].query.weight.grad)
+        torch.stack(list(actual.values())).sum().backward()
+        self.assertIsNotNone(self.model.get_parameter('beta_net.1.query.weight').grad)
 
 
 class AstgnnConfigTest(unittest.TestCase):
-    def config(self, schedule='astgnn_day', **override):
+    def config(self, schedule='astgnn_day', override=None):
         return ModelConfig(schedule_name=schedule, override=override, short_test=False,
                            stage=1, resume=0, selection=0, vb_level='never')
 
@@ -213,13 +222,13 @@ class AstgnnConfigTest(unittest.TestCase):
         with patch('builtins.input', side_effect=AssertionError('No prompts')):
             for path in ('day', '15m', 'mincr'):
                 config = self.config(f'astgnn_{path}')
-                self.assertEqual(config.labels, ['rtn_lag1_5', 'rtn_lag1_20'])
-                self.assertEqual(config.label_normalization, 'raw')
+                self.assertEqual(config.labels, ['y_raw5@rtn_lag1_5' if path == 'day' else 'rtn_lag1_5', 'rtn_lag1_20'])
+                self.assertEqual(config.label_normalization, 'standardize_first' if path == 'day' else 'raw')
                 self.assertEqual(config.skip_horizon, 22)
                 self.assertEqual(config.sample_method, 'sequential')
                 self.assertEqual(config.algo_config.params[0]['fit_loss'], 'mse')
                 self.assertFalse(config.algo_config.params[0]['pred_batchnorm'])
-            config = self.config(**{'model.labels': ['rtn_lag1_10', 'rtn_lag1_5']})
+            config = self.config(override={'model.labels': ['rtn_lag1_10', 'rtn_lag1_5']})
             self.assertEqual(config.labels, ['rtn_lag1_10', 'rtn_lag1_5'])
 
     def test_invalid_sampling_horizon_and_normalization(self):
@@ -231,12 +240,11 @@ class AstgnnConfigTest(unittest.TestCase):
             ({'train.label_normalization': 'other'}, 'normalization'),
         ):
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, message):
-                self.config(**override)
+                self.config(override=override)
 
     def test_both_label_preparation_stages_and_standard_default(self):
         labels = torch.tensor([[[.01, .03], [.07, .02]], [[.02, -.01], [.04, -.02]], [[-.03, .05], [.01, .09]]])
-        config = SimpleNamespace(label_normalization='raw', weight_scheme=lambda *a: 'equal')
-        operator = DataOperator(config)
+        operator = DataOperator(self.config(override={'train.label_normalization': 'raw'}))
         first, _ = operator.standardize_y(labels, no_weight=True)
         effective = torch.tensor([[True, True], [True, False], [True, True]])
         second, _ = operator.standardize_y(first, effective[:, 1:], torch.tensor([1]))
@@ -244,10 +252,111 @@ class AstgnnConfigTest(unittest.TestCase):
         torch.testing.assert_close(second[:, 0][effective[:, 1]], labels[:, 1][effective[:, 1]])
         self.assertTrue(torch.isnan(second[1, 0]).all())
         torch.testing.assert_close(labels[1, 1], torch.tensor([.04, -.02]))
-        del config.label_normalization
+        operator = DataOperator(self.config('gru_day_new'))
         standardized, _ = operator.standardize_y(labels)
         torch.testing.assert_close(standardized.mean(0), torch.zeros(2, 2), atol=1e-6, rtol=0)
         self.assertFalse(torch.allclose(standardized, labels))
+
+
+class AstgnnStandardizedReturnTest(unittest.TestCase):
+    def test_initial_date_lookup_before_first_dump(self):
+        with TemporaryDirectory() as folder:
+            with patch.object(DataBlock, 'path_preprocess', return_value=Path(folder) / 'Y_raw5.mmap'):
+                self.assertIsNone(DataBlock.min_data_date('y_raw5', 'fit'))
+
+    def test_standardize_fit_target_on_effective_cross_section(self):
+        date = np.array([20240102])
+        secid = np.arange(5)
+        returns = torch.tensor([-.08, .02, .75, float('nan'), float('inf')])
+        block = DataBlock(returns.reshape(5, 1, 1, 1), secid, date, np.array(['rtn_lag1_5']))
+        observed = PrePros.get_processor('y_raw5', 'fit', vb_level='never').process_blocks({'returns': block})
+        joint = torch.arange(5.).reshape(5, 1, 1)
+        panels = torch.cat((observed.values.squeeze(2), joint), dim=-1)
+        cfg = ModelConfig(schedule_name='astgnn_day', stage=1, resume=0, selection=0, vb_level='never')
+        op = DataOperator(cfg)
+        first, _ = op.standardize_y(panels)
+        torch.testing.assert_close(first[:3, 0, 0].square().mean(), torch.tensor(1.), atol=1e-5, rtol=0)
+        torch.testing.assert_close(first[:, :, 1:], joint)
+        self.assertTrue(torch.isnan(first[3:, 0, 0]).all())
+        with patch('src.data.loader.RISK.get_res', side_effect=AssertionError('Missing returns must stay missing')):
+            filled = op.fill_y_zero_no_trade(first, date, secid, cfg.labels)
+        effective = torch.tensor([[True], [True], [False], [True], [True]])
+        selected, _ = op.standardize_y(filled, effective, torch.tensor([0]))
+        torch.testing.assert_close(selected[:2, 0, 0], torch.tensor([-1., 1.]), atol=1e-5, rtol=0)
+        self.assertTrue(torch.isnan(selected[2:, 0, 0]).all())
+        torch.testing.assert_close(selected[effective][:, 1], panels[effective][:, 1])
+        degenerate = torch.tensor([[[.02], [.02], [torch.nan]], [[.02], [torch.nan], [torch.nan]]])
+        result, _ = op.standardize_y(degenerate)
+        expected = torch.where(torch.isfinite(degenerate), 0., torch.nan)
+        torch.testing.assert_close(result, expected, equal_nan=True)
+
+    def test_worklist_and_losses(self):
+        from src.res.model.callback.specific import get_specific_cbs
+
+        merged, _, errors = worklists.load()
+        self.assertFalse(errors)
+        variants = ['alpha_only', 'no_graph', 'full']
+        names = [f'astgnn_day_z5_{variant}' for variant in variants]
+        sources = merged['_sources']
+        self.assertEqual([name for name in sources if name.startswith('astgnn')], names)
+        inputs = [torch.randn(32, 5, d) for d in (4, 3)]
+        returns = .03 * torch.randn(32, 2)
+        for name, variant in zip(names, variants, strict=True):
+            with self.subTest(variant=variant):
+                self.assertEqual(sources[name]['options'], sources[names[0]]['options'])
+                cfg = ModelConfig(schedule_name=name, stage=0, resume=0, selection=0,
+                                  short_test=False, vb_level='never')
+                self.assertEqual(cfg.labels, ['y_raw5@rtn_lag1_5', 'rtn_lag1_20'])
+                self.assertEqual((cfg.random_seed, cfg.window, cfg.max_epoch), (42, 2400, 200))
+                self.assertEqual((cfg.beg_date, cfg.end_date), (20170103, 20261112))
+                self.assertEqual(cfg.Param['train.dataloader.purge_horizon'], 21)
+                self.assertIn(AstgnnStandardizedReturnDiagnostics, get_specific_cbs(cfg))
+                params = dict(cfg.algo_config.params[0], input_dim=[4, 3], alpha_num=3, beta_num=2)
+                self.assertEqual(params['variant'], variant)
+                net = AlgoModule.get_nn('astgnn', params)
+                assert isinstance(net, Astgnn)
+                net.train()
+                pred, factors = net(inputs)
+                labels, _ = DataOperator(cfg).standardize_y(returns[:, None, :])
+                labels = labels[:, 0, :]
+                zero_fit = net.loss(pred, labels, **(factors | {'pred_alpha': torch.zeros_like(pred)}))
+                torch.testing.assert_close(zero_fit['mse'], torch.tensor(1.), atol=2e-4, rtol=0)
+                losses = net.loss(pred, labels, **factors)
+                expected = {'mse'} if variant == 'alpha_only' else {'mse', 'rsquare', 'corr', 'turnover'}
+                self.assertEqual(set(losses), expected)
+                torch.testing.assert_close(losses['mse'], (pred - labels[:, :1]).square().mean())
+                torch.stack(list(losses.values())).sum().backward()
+                for p in net.parameters():
+                    assert p.grad is not None
+                    self.assertTrue(torch.isfinite(p.grad).all())
+                if variant == 'alpha_only':
+                    self.assertFalse(any(k.startswith('beta') for k in net.state_dict()))
+                if variant == 'no_graph':
+                    net.eval()
+                    _, original = net(inputs)
+                    changed = [x.clone() for x in inputs]
+                    changed[0][1:] += 10
+                    _, altered = net(changed)
+                    for key in ['betas', 'betas_peer']:
+                        torch.testing.assert_close(original[key][0], altered[key][0])
+
+    def test_matched_daily_scores(self):
+        frame = pd.DataFrame({
+            'model_num': 0, 'model_date': 20231229, 'submodel': 'best',
+            'date': [20240102] * 4 + [20240103] * 2,
+            'pred': [-.5, .5, .5, 1., 0., 0.],
+            'label': [-1., 1., 1., -1., 0., 0.],
+            'rtn_lag1_10': [.9, .1, .1, np.nan, .2, .3],
+        })
+        scores = AstgnnStandardizedReturnDiagnostics.daily_scores(frame)
+        first = scores.iloc[0]
+        self.assertEqual(first['stocks'], 3)
+        self.assertAlmostEqual(first['rankic_5d'], 1.)
+        self.assertAlmostEqual(first['rankic_10d'], -1.)
+        self.assertAlmostEqual(first['mse_z5'], .25)
+        self.assertAlmostEqual(first['zero_mse_z5'], 1.)
+        self.assertAlmostEqual(first['mse_skill_z5'], .75)
+        self.assertTrue(np.isnan(scores.iloc[1]['mse_skill_z5']))
 
 
 class AstgnnCheckpointTest(unittest.TestCase):

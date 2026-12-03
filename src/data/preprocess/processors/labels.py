@@ -3,6 +3,7 @@ from __future__ import annotations
 
 __all__ = [
     'PrePro_y',
+    'PrePro_y_raw5',
     'PrePro_y_lag0',
     'PrePro_y_open',
     'PrePro_y_vwap',
@@ -81,3 +82,18 @@ class PrePro_y_vwap(_ReturnLabelPreProcessor):
     """5/10/20-day VWAP-to-VWAP returns, always from T+1 to T+1+n."""
     LABEL_KEYS = ('ret10_vwap', 'ret20_vwap', 'ret5_vwap')
     NEUTRALIZE_EXCLUDE_SUFFIXES = ()
+
+
+class PrePro_y_raw5(TradePreProcessor):
+    """T+1 to T+6 close return in database units, without cross-sectional transforms."""
+
+    ExtentionOverlay = 6
+
+    def block_loaders(self, **kwargs) -> dict[str, BlockLoader]:
+        return {'returns': BlockLoader('labels_ts', 'ret5_lag', self.final_feat(), **kwargs)}
+
+    def final_feat(self) -> list[str]:
+        return ['rtn_lag1_5']
+
+    def process(self, blocks: dict[str, DataBlock]) -> DataBlock:
+        return blocks['returns']

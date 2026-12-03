@@ -297,7 +297,7 @@ class Astgnn(AstgnnLegacy):
         beta_num: int = 10, hidden_as_factors: bool = True,
         pred_batchnorm: bool = False, loss_fit_weight: float = 1.,
         loss_rsquare_weight: float = 1., loss_turnover_lamb: float = 1.,
-        **kwargs,
+        variant: str = 'full', **kwargs,
     ):
         if alpha_num < 1 or beta_num < 1:
             raise ValueError('alpha_num and beta_num must be positive')
@@ -305,12 +305,23 @@ class Astgnn(AstgnnLegacy):
             input_dim=input_dim, hidden_dim=hidden_dim, alpha_num=alpha_num,
             beta_num=beta_num, hidden_as_factors=False, **kwargs,
         )
-        self.beta_net = nn.Sequential(
-            nn.Linear(hidden_dim, beta_num), _AsymmetricStockGraph(beta_num),
-        )
+        if variant not in ('alpha_only', 'no_graph', 'full'):
+            raise ValueError(f'Unknown ASTGNN variant: {variant}')
+        self.variant = variant
+        if variant == 'alpha_only' and (self.beta_into_pred or self.ab_split_input):
+            raise ValueError('alpha_only requires the shared encoder and alpha-only prediction')
+        self.beta_net = nn.Sequential()
+        if variant != 'alpha_only':
+            self.beta_net.append(nn.Linear(hidden_dim, beta_num))
+            if variant == 'full':
+                self.beta_net.append(_AsymmetricStockGraph(beta_num))
+            else:
+                # Preserve the graph head's post-residual readout on the local X.
+                self.beta_net.append(nn.Linear(beta_num, beta_num))
         if hidden_as_factors:
             self.alpha_net.append(_SingletonBatchNorm1d(alpha_num))
-            self.beta_net.append(_SingletonBatchNorm1d(beta_num))
+            if variant != 'alpha_only':
+                self.beta_net.append(_SingletonBatchNorm1d(beta_num))
         self.pred_batchnorm = _SingletonBatchNorm1d(1) if pred_batchnorm else nn.Identity()
         self.loss_fit_weight = loss_fit_weight
         self.loss_rsquare_weight = loss_rsquare_weight
@@ -320,26 +331,41 @@ class Astgnn(AstgnnLegacy):
             if not 0 <= value < float('inf'):
                 raise ValueError(f'{name} must be finite and nonnegative')
 
+    def _heads(self, h_alpha: Tensor, h_beta: Tensor, h_beta_0: Tensor):
+        if self.variant == 'alpha_only':
+            alphas = self.alpha_net(h_alpha)
+            pred_alpha = self.alpha_map_out(alphas)
+            return self.pred_batchnorm(pred_alpha), {'alphas': alphas, 'pred_alpha': pred_alpha}
+        return super()._heads(h_alpha, h_beta, h_beta_0)
+
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        if prefix + 'beta_net.0.weight' in state_dict and prefix + 'beta_net.1.query.weight' not in state_dict:
+        if (self.variant == 'full' and prefix + 'beta_net.0.weight' in state_dict
+                and prefix + 'beta_net.1.query.weight' not in state_dict):
             error_msgs.append(
                 'Graph-free ASTGNN weights cannot load into the full astgnn. '
-                'The graph-free model is retired. '
-                'Retrain astgnn; no automatic weight migration is performed.'
+                'Use the matching no_graph schedule for ablation weights. '
+                'The original graph-free model is retired.'
             )
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    def loss(self, pred: Tensor, label: Tensor, alphas: Tensor, betas: Tensor,
-             betas_peer: Tensor, pred_alpha: Tensor,
+    def loss(self, pred: Tensor, label: Tensor, alphas: Tensor,
+             betas: Tensor | None = None, betas_peer: Tensor | None = None,
+             pred_alpha: Tensor | None = None,
              weight: Tensor | None = None, **kwargs) -> dict[str, Tensor]:
         if label.ndim != 2 or label.shape != (len(alphas), 2):
             raise ValueError(f'ASTGNN requires two return label columns, got {label.shape}')
+        if pred_alpha is None:
+            raise ValueError('ASTGNN fitting requires pred_alpha from the forward pass')
         fit = self.fit_criterion(pred_alpha, label[:, :1], weight=_fit_weight(weight))
+        fit = self.loss_fit_weight * (fit if isinstance(fit, Tensor) else fit[self.fit_loss])
+        if self.variant == 'alpha_only':
+            return {self.fit_loss: fit}
+        assert betas is not None and betas_peer is not None
         factors = torch.cat((alphas, betas), dim=-1)
         return {
-            self.fit_loss: self.loss_fit_weight * fit if isinstance(fit, Tensor) else self.loss_fit_weight * fit[self.fit_loss],
+            self.fit_loss: fit,
             'rsquare': self.loss_rsquare_weight * self.rsquare_loss(factors, label[:, 1]),
             'corr': self.loss_corr_lamb * self.corr_loss(factors),
             'turnover': self.loss_turnover_lamb * self.turnover_loss(betas, betas_peer),

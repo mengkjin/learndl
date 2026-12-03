@@ -327,8 +327,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('input.final.types must not be empty')
 
         # check sample_method is set correctly
-        if self.label_normalization not in ('raw', 'standardize'):
-            raise ValueError('train.label_normalization must be raw or standardize')
+        if self.label_normalization not in ('raw', 'standardize', 'standardize_first'):
+            raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
         if self.model_module == 'astgnn':
             self.check_astgnn_config()
         nn_category = AlgoModule.nn_category(self.model_module)

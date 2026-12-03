@@ -4,11 +4,11 @@ model:
   submodels     : [best] # subset of ['best' , 'swalast' , 'swabest'] , but for boost , only use best
 
   # labels specification ------------------------------------------------------------
-  # rtn : raw return | std : standardized return | res : risk model residual
-  # Column 0: alpha fit return; column 1: joint alpha/beta explanation return.
+  # Column 0: observed 5-day close return, standardized on the effective daily universe.
+  # Column 1: processed 20-day return for joint alpha/beta explanation.
   # Horizons can change here; keep skip_horizon > max(lag + days).
   labels: 
-    - rtn_lag1_5
+    - y_raw5@rtn_lag1_5
     - rtn_lag1_20
 
 
@@ -19,7 +19,7 @@ input:  # input specification --------------------------------------------------
   sequence.steps: {day: 1 , style: 1}
 
 train:
-  label_normalization: raw
+  label_normalization: standardize_first
   skip_horizon: 22
   dataloader.sample_method: sequential
   criterion.weight:

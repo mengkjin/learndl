@@ -815,6 +815,8 @@ class DataBlock:
         """Return the minimum date stored in the preprocess dump for ``key`` / ``type``."""
         try:
             path = cls.path_preprocess(key , frame)
+            if not path.exists():
+                return None
             if path.suffix == '.mmap':
                 return min(Load.mmap(path , values=False , index=True)['index']['date'])
             elif path.suffix == '.pt':

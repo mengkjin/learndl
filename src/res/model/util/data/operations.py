@@ -83,11 +83,21 @@ class DataOperator:
         self , y : torch.Tensor , effective : torch.Tensor | None = None , index1 : torch.Tensor | None = None , no_weight = False) -> tuple[torch.Tensor , torch.Tensor | None]:
         """Prepare labels at both loading stages, preserving raw returns when requested."""
         y = y[:,index1].clone() if index1 is not None else y.clone()
-        if effective is not None: 
-            y.nan_to_num_(0)[~effective] = torch.nan
         normalization = getattr(self.config, 'label_normalization', 'standardize')
+        if effective is not None:
+            if normalization == 'standardize':
+                y.nan_to_num_(0)
+            y[~effective] = torch.nan
         if normalization == 'standardize':
             y = standardize(y , dim=0)
+        elif normalization == 'standardize_first':
+            # Stocks are axis 0. Preserve missing observations and the joint-return target.
+            first = y[..., 0]
+            first.masked_fill_(~torch.isfinite(first), torch.nan)
+            if first.numel():
+                # Subtract an observed value so a constant date centers to exactly zero.
+                origin = first.nan_to_num(nan=torch.inf).amin(dim=0)
+                y[..., 0] = standardize(first - origin, dim=0)
         elif normalization != 'raw':
             raise ValueError(f'Invalid label normalization: {normalization}')
         weight_scheme = self.config.weight_scheme(self.stage , no_weight)
@@ -201,6 +211,9 @@ class DataOperator:
         res_univ_cache : dict[int , np.ndarray] = {}
 
         for li , name in enumerate(label_names):
+            if LabelSpec.parse(name).source == 'y_raw5':
+                # An absent observed close-to-close return must not become a zero target.
+                continue
             parsed = self.parse_label_horizon(name)
             if parsed is None:
                 continue

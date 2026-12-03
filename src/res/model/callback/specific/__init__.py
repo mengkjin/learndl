@@ -1,6 +1,8 @@
-from typing import Type
+"""Model-specific training callbacks."""
+from __future__ import annotations
 
-from src.proj import Logger
+__all__ = ['get_specific_cbs']
+
 from src.res.model.util import ModelConfig, BaseCallBack
 
 def get_specific_cbs(config : ModelConfig) -> list[type[BaseCallBack]]:
@@ -26,5 +28,9 @@ def get_specific_cbs(config : ModelConfig) -> list[type[BaseCallBack]]:
     if special.get('moe') or module_name == 'moe_gru':
         from src.res.model.callback.specific.moe import SpecificCB_MOE
         cbs.append(SpecificCB_MOE)
+
+    if module_name == 'astgnn' and special.get('astgnn_z5'):
+        from .astgnn import AstgnnStandardizedReturnDiagnostics
+        cbs.append(AstgnnStandardizedReturnDiagnostics)
 
     return cbs

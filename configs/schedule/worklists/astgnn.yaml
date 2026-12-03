@@ -1,10 +1,2 @@
-# astgnn_day and astgnn_15m completed this worklist and are omitted from the retry.
-fit:
-  - astgnn/astgnn_mincr
-
-mode: sparse
-stage: 0
-short_test: false
-resume: true
-force: false
-rerun_mark: 2
+# Retired intraday retry queue. Daily comparisons use astgnn_day_z5.yaml.
+fit: []

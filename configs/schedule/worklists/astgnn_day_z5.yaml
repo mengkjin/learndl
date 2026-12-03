@@ -1,0 +1,13 @@
+fit:
+  - astgnn/astgnn_day_z5_alpha_only
+  - astgnn/astgnn_day_z5_no_graph
+  - astgnn/astgnn_day_z5_full
+
+mode: sparse
+lifecycle:
+  step: 2
+stage: 0
+short_test: false
+resume: false
+force: false
+rerun_mark: 1

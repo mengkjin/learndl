@@ -22,6 +22,7 @@ model.window.nn: 2400
 model.window.boost: 240
 
 model.special.dsize: False
+model.special.astgnn_z5: False
 model.special.vae: False
 model.special.tra: False
 model.special.moe: False
@@ -55,7 +56,7 @@ input.verify.x.autofill:
   vol_other: forward
 
 train.dataloader.sample_method: sequential
-train.label_normalization: standardize
+train.label_normalization: standardize # standardize all columns, standardize_first, or raw
 train.swa.epochs: 5
 train.swa.lr_ratio: 0.05
 train.dataloader.shuffle_option: epoch
