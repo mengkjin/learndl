@@ -1,5 +1,5 @@
 /* Warning presentation shared by the native toolbar and the Streamlit adapter. */
-const warningOperations = new Set(['version_patch', 'installation_preview']);
+const warningOperations = new Set(['version_patch', 'installation_preview', 'restart_dependency', 'rescan_storage']);
 
 // Compatibility with warning feeds from service processes that have yet to reload.
 const legacyWarningSolutions = new Map([
@@ -15,6 +15,7 @@ class MonitorWarningBar {
     this.ready = false;
     this.state = state;
     this.lang = 'zh';
+    this.localOperations = new Map();
 
     root.innerHTML = `
       <section class="monitor-warning" aria-label="警告">
@@ -206,8 +207,10 @@ class MonitorWarningBar {
     const offered = (item.solutions ?? (item.action ? [item.action] : []))
       .map(solution => typeof solution === 'string' ? legacyWarningSolutions.get(solution) : solution)
       .filter(solution => warningOperations.has(solution?.operation));
-    const actions = this.transport ? offered.filter(solution => !(active && solution.operation === 'version_patch')) : [];
-    const localOnly = !this.transport && offered.length > 0;
+    const canRun = solution => this.localOperations.has(solution.operation)
+      || (this.transport && ['version_patch', 'installation_preview'].includes(solution.operation));
+    const actions = offered.filter(solution => canRun(solution) && !(active && solution.operation === 'version_patch'));
+    const localOnly = offered.some(solution => !canRun(solution));
     const status = active ? (confirmed.phase === 'running' ? (en ? 'Upgrading' : '升级中') :
       (en ? 'Queued' : '已排队')) : '';
     this.solutions.hidden = !actions.length && !status && !localOnly;
@@ -255,6 +258,21 @@ class MonitorWarningBar {
   }
 
   async handleOperation(solution, warningId) {
+    const operation = this.localOperations.get(solution.operation);
+    if (operation && !this.operationBusy) {
+      this.operationBusy = true;
+      this.render();
+      try {
+        await operation(solution.target);
+        this.refreshFeed?.();
+      } catch (error) {
+        await this.showDialog(this.lang === 'en' ? 'Operation failed' : '操作失败', error.message);
+      } finally {
+        this.operationBusy = false;
+        this.render();
+      }
+      return;
+    }
     if (!this.transport || this.operationBusy) return;
     const en = this.lang === 'en', t = (zh, english) => en ? english : zh;
     this.operationBusy = true;
@@ -470,6 +488,10 @@ function mountNativeWarnings(root) {
     });
   }
   window.monitorWarnings = {
+    registerAction(name, callback) {
+      bar.localOperations.set(name, callback);
+      bar.render();
+    },
     setSpecific(entries, tab = location.pathname) {
       activeTab = tab;
       byTab.set(tab, entries);

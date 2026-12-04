@@ -2,11 +2,18 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Literal
+from typing import Literal, TypedDict
 
-__all__ = ['Localized', 'WarningField', 'WarningSolution', 'MonitorWarning']
+__all__ = ['Localized', 'RestartTarget', 'WarningField', 'WarningSolution', 'MonitorWarning']
 
 Localized = tuple[str, str]
+
+
+class RestartTarget(TypedDict, total=False):
+    id: str
+    kind: str
+    pid: int
+    created: float
 
 
 def _present_values(items):
@@ -27,7 +34,8 @@ class WarningField:
 class WarningSolution:
     id: str
     label: Localized
-    operation: Literal['version_patch', 'installation_preview']
+    operation: Literal['version_patch', 'installation_preview', 'restart_dependency']
+    target: RestartTarget | None = None
 
 
 @dataclass

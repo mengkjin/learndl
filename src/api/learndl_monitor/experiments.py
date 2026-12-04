@@ -7,22 +7,27 @@ import re
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import portalocker
 import psutil
 
-from src.api.learndl_monitor.restart_control import restart_button
+from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
+from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
+from src.api.learndl_monitor.service_code import dashboard_code, project_code
+from src.api.learndl_monitor.warning import Localized, MonitorWarning, RestartTarget, WarningField, WarningSolution
 from src.api.learndl_monitor.warnings import warning_response
-from src.api.learndl_monitor.services import ROOT, STATE, SERVICES
-from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
+from src.api.learndl_monitor.services import ARCHIVE_SERVICES, MODEL_SERVICES, ROOT, STATE, SERVICES, Manager, open_loopback, stop_processes
+from src.api.learndl_monitor.access import ADMIN_REQUIRED, ROLE_HEADER, is_guest, permits_guest_action, project_origin, role_page
 
 __all__ = ['Instances', 'main', 'argument', 'KINDS']
 KINDS = {'tensorboard': ('tensorboard.main', 6006), 'optuna': ('optuna_dashboard', 8080)}
@@ -164,7 +169,8 @@ class Instances:
 
             with portalocker.Lock(str(self.state / 'email.lock'), timeout=0):
                 row = next((r for r in self.discover() if r['pid'] == data.get('pid')
-                            and r['created'] == data.get('created') and r['kind'] == data.get('kind')), None)
+                            and r['created'] == data.get('created') and r['kind'] == data.get('kind')
+                            and (not guest or r['origin'] == 'managed')), None)
                 if row is None:
                     raise ValueError('Instance identity changed; refresh and retry')
                 if not row['source']:
@@ -194,6 +200,7 @@ class Instances:
             temporary.replace(self.state / 'limits.json')
             return {'limits': limits}
         rows = self.discover()
+        permitted = [row for row in rows if not guest or row['origin'] == 'managed']
         if action == 'stop_all':
             targets = data.get('targets')
             if not isinstance(targets, list):
@@ -201,31 +208,26 @@ class Instances:
             failures = []
             for target in targets:
                 try:
-                    self._act({'action': 'stop', 'kind': kind, 'pid': target['pid'], 'created': target['created']})
+                    self._act({'action': 'stop', 'kind': kind, 'pid': target['pid'], 'created': target['created']}, guest=guest)
                 except (ValueError, KeyError, TypeError, OSError, RuntimeError, psutil.Error) as exc:
                     failures.append(str(exc))
             if failures:
                 raise RuntimeError('; '.join(failures))
             return {'stopped': len(targets)}
-        if action == 'stop':
-            row = next((r for r in rows if r['pid'] == data.get('pid') and r['created'] == data.get('created') and r['kind'] == kind), None)
+        if action in ('stop', 'restart'):
+            row = next((r for r in permitted if r['pid'] == data.get('pid') and r['created'] == data.get('created')
+                        and r['kind'] == kind), None)
             if row is None:
                 raise ValueError('Instance identity changed; refresh and retry')
+            source = row.get('archive_source') or row.get('source')
+            if action == 'restart' and not source:
+                raise ValueError('Instance data source is unavailable')
             process = psutil.Process(row['pid'])
             if process.create_time() != row['created']:
                 raise ValueError('Process identity changed')
-            targets = process.children(recursive=True) + [process]
-            for target in targets:
-                try:
-                    target.terminate()
-                except psutil.NoSuchProcess:
-                    pass
-            _, alive = psutil.wait_procs(targets, timeout=5)
-            for target in alive:
-                target.kill()
-            _, alive = psutil.wait_procs(alive, timeout=3)
-            if alive:
-                raise RuntimeError('Instance did not stop')
+            stop_processes(process.children(recursive=True) + [process])
+            if action == 'restart':
+                return self._act({'action': 'start', 'kind': kind, 'source': source}, guest=guest)
             return {'stopped': True}
         if action != 'start':
             raise ValueError('Unknown operation')
@@ -283,7 +285,10 @@ class Instances:
             try:
                 with urlopen(f'http://127.0.0.1:{port}', timeout=.5) as response:
                     if response.status == 200:
-                        return {'pid': child.pid, 'url': f'http://127.0.0.1:{port}'}
+                        address = f'http://127.0.0.1:{port}'
+                        return {'pid': child.pid, 'url': address,
+                                'instance': {key: record[key] for key in ('pid', 'created', 'kind', 'source', 'archive_source')}
+                                | {'url': address}}
             except OSError:
                 pass
             time.sleep(.5)
@@ -401,10 +406,15 @@ class Instances:
 
 
 def main():
+    from src.api.learndl_monitor.library_server import library_markup
+
     manager = Instances()
+    preview_services = Manager()
     token = secrets.token_urlsafe(32)
     port = SERVICES['experiments']['port']
     origin = f'http://127.0.0.1:{port}'
+    archive_process = psutil.Process()
+    archive_started = archive_process.create_time()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -418,18 +428,130 @@ def main():
             self.send_response(status)
             self.send_header('Content-Type', 'text/html; charset=utf-8' if html else 'application/json')
             self.send_header('Cache-Control', 'no-store')
-            self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
+            archive = urlsplit(project_origin(self.headers, 'experiments'))
+            frame_host = f'{archive.scheme}://{archive.hostname}:*'
+            self.send_header('Content-Security-Policy',
+                             "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                             "connect-src 'self'; img-src 'self' data: blob:; worker-src 'self'; "
+                             f"frame-ancestors 'none'; base-uri 'none'; frame-src 'self' blob: {frame_host} {restart_frame_source()}")
             self.send_header('Referrer-Policy', 'no-referrer')
             self.end_headers()
             self.wfile.write(payload)
 
+        def model_request(self, view, api_path, body=None, *, timeout: float = 150):
+            record = json.loads((manager.state.parent / f'{MODEL_SERVICES[view]}.control.json').read_text())
+            port = int(record['port'])
+            if not 1 <= port <= 65535:
+                raise ValueError('Invalid worker port')
+            process = psutil.Process(record['pid'])
+            if process.create_time() != record['created'] or process.status() == psutil.STATUS_ZOMBIE:
+                raise ValueError('Model worker has exited')
+            worker = f'http://127.0.0.1:{port}'
+            headers = {'Origin': worker, 'Authorization': 'Bearer ' + record['token']}
+            if is_guest(self.headers):
+                headers[ROLE_HEADER] = 'guest'
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+            return open_loopback(Request(worker + api_path, data=body, headers=headers), timeout=timeout)
+
+        def storage_request(self, endpoint, body=None, *, timeout: float = 10):
+            record = json.loads((manager.state.parent / 'storage.json').read_text())
+            process = psutil.Process(record['pid'])
+            address = urlsplit(record['url'])
+            if (process.create_time() != record['created'] or process.status() == psutil.STATUS_ZOMBIE
+                    or address.scheme != 'http' or address.hostname != '127.0.0.1'
+                    or not re.fullmatch(r'/[A-Za-z0-9_-]{43}', address.path)):
+                raise ValueError('Storage service registration expired')
+            headers = {'Origin': f'{address.scheme}://{address.netloc}', 'Content-Type': 'application/json'}
+            return open_loopback(Request(record['url'] + '/' + endpoint, data=body, headers=headers), timeout=timeout)
+
+        def storage_api(self, endpoint, body=None):
+            try:
+                with self.storage_request(endpoint, body) as response:
+                    return self.reply(json.load(response) if body is None else {'accepted': True}, response.status)
+            except HTTPError as exc:
+                with exc:
+                    return self.reply({'error': str(exc.reason)}, exc.code)
+            except (OSError, ValueError, KeyError, TypeError, psutil.Error):
+                return self.reply({'error': 'Storage Insights is unavailable'}, 503)
+
+        def proxy_model(self, view, api_path, body=None):
+            if view == 'manage' and is_guest(self.headers):
+                return self.reply({'error': ADMIN_REQUIRED}, 403)
+            try:
+                response = self.model_request(view, api_path, body)
+            except HTTPError as exc:
+                response = exc
+            except (OSError, ValueError, KeyError, TypeError, psutil.Error):
+                return self.reply({'error': 'Model service unavailable. Open the tab or start its service.'}, 503)
+            try:
+                with response:
+                    self.send_response(response.code)
+                    for name in ('Content-Type', 'Content-Length', 'Content-Disposition', 'Content-Security-Policy'):
+                        if response.headers.get(name):
+                            self.send_header(name, response.headers[name])
+                    self.send_header('X-Content-Type-Options', 'nosniff')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    shutil.copyfileobj(response, self.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def archive_warnings(self):
+            warnings, code = warning_response()
+            common = warnings.get('warnings')
+            entries: list[dict] = list(common) if isinstance(common, list) else []
+
+            def add(identity: str, name: Localized, files: list[str], target: RestartTarget) -> None:
+                if files:
+                    fields = [WarningField(('变更文件', 'Changed files'), ', '.join(files[:5]))]
+                    if 'pid' in target:
+                        fields.insert(0, WarningField(('PID', 'PID'), target['pid']))
+                    title = (f'{name[0]}的代码已更新，需要重启', f'{name[1]} code changed. Restart required.')
+                    solution = WarningSolution('restart', ('重启此服务', 'Restart this service'),
+                                               'restart_dependency', target)
+                    entries.append(MonitorWarning('reload-' + identity, title, fields=fields,
+                                                  solutions=[solution]).payload())
+
+            add('archive', ('项目档案', 'Project Archive'), project_code(archive_started), {'id': 'experiments'})
+            guest = is_guest(self.headers)
+            services = {key: value for key, value in ARCHIVE_SERVICES.items() if key != 'manage' or not guest}
+            for row in preview_services.snapshots(services.values()):
+                if row['state'] != 'running':
+                    continue
+                service = row['id']
+                view = next(key for key, value in services.items() if value == service)
+                try:
+                    probe = (self.storage_request('restart-needed', timeout=.75) if view == 'storage'
+                             else self.model_request(view, '/api/restart-needed', timeout=.75))
+                    with probe as response:
+                        files = json.load(response)['files']
+                except (OSError, ValueError, KeyError, TypeError, psutil.Error):
+                    continue
+                add(service, (row['zh'], row['en']), files,
+                    {'id': service, 'pid': row['pid'], 'created': row['created']})
+            for row in manager.discover():
+                if row['origin'] != 'managed' or not row['source'] or row['status'] != 'running':
+                    continue
+                kind = row['kind']
+                label = 'TensorBoard' if kind == 'tensorboard' else 'Optuna'
+                add(str(row['pid']), (label, label), dashboard_code(kind, row['created']),
+                    {'kind': kind, 'pid': row['pid'], 'created': row['created']})
+            return ({'warnings': entries}, 200) if entries else (warnings, code)
+
         def do_GET(self):
+            url = urlsplit(self.path)
+            path = url.path
             if not self.local():
                 self.reply({'error': 'Forbidden'}, 403)
             elif self.path in PAGE_ASSETS:
                 serve_page_asset(self, self.path)
-            elif urlsplit(self.path).path == '/':
-                page = Path(__file__).with_name('experiments.html').read_text().replace('__TOKEN__', token)
+            elif path.startswith('/pdfjs-5.7.284/'):
+                serve_pdf_asset(self, path.removeprefix('/pdfjs-5.7.284/'))
+            elif path in ('/', '/instances') or path.removeprefix('/') in ARCHIVE_SERVICES:
+                page = library_markup(Path(__file__).with_name('experiments.html').read_text())
+                page = page.replace('__STORAGE__', Path(__file__).with_name('storage.html').read_text())
+                page = page.replace('__TOKEN__', token).replace('__MAIL_ORIGIN__', project_origin(self.headers, 'mail_archive'))
                 page = page.replace('__RESTART_BUTTON__', restart_button('experiments'))
                 self.reply(role_page(page, self.headers), html=True)
             elif self.path == '/health':
@@ -437,17 +559,32 @@ def main():
             elif self.headers.get('Authorization') != 'Bearer ' + token:
                 self.reply({'error': 'Refresh the page to reconnect'}, 403)
             elif self.path == '/api/warnings':
-                self.reply(*warning_response())
+                self.reply(*self.archive_warnings())
             elif self.path == '/api/status':
                 instances = manager.discover()
                 if is_guest(self.headers):
                     instances = [instance for instance in instances if instance['origin'] == 'managed']
-                self.reply({'instances': instances, 'limits': manager.settings()})
+                self.reply({'instances': instances, 'limits': manager.settings(),
+                            'model_services': preview_services.snapshots(
+                                service for view, service in ARCHIVE_SERVICES.items()
+                                if view != 'manage' or not is_guest(self.headers))})
+            elif path.startswith('/api/model/'):
+                view, _, name = path.removeprefix('/api/model/').partition('/')
+                allowed = {'preview': {'models', 'preview-html', 'chapters', 'file', 'spreadsheet', 'model-management'},
+                           'manage': {'model-management'}}
+                if name not in allowed.get(view, ()):
+                    return self.reply({'error': 'Not found'}, 404)
+                return self.proxy_model(view, '/api/' + name + ('?' + url.query if url.query else ''))
+            elif self.path == '/api/storage/status':
+                return self.storage_api('status')
             elif self.path == '/api/sources':
                 self.reply(manager.sources())
             elif self.path.startswith('/api/log/'):
                 try:
                     pid = int(self.path.rsplit('/', 1)[1])
+                    if is_guest(self.headers) and not any(row['pid'] == pid and row['origin'] == 'managed'
+                                                          for row in manager.discover()):
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
                     record = json.loads((manager.state / f'{pid}.json').read_text())
                     with Path(record['log']).open('rb') as stream:
                         stream.seek(max(0, Path(record['log']).stat().st_size - 16000))
@@ -458,19 +595,42 @@ def main():
                 self.reply({'error': 'Not found'}, 404)
 
         def do_POST(self):
-            if not self.local() or self.path != '/api/action' or self.headers.get('Authorization') != 'Bearer ' + token:
+            model_actions = {f'/api/model/{view}/action': view for view in MODEL_SERVICES}
+            if (not self.local() or self.path not in ('/api/action', '/api/storage/scan', '/api/storage/email', *model_actions)
+                    or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size < 8192:
+                if not 0 < size <= 64 * 1024:
                     raise ValueError('Invalid request size')
-                data = json.loads(self.rfile.read(size))
+                body = self.rfile.read(size)
+                data = json.loads(body)
                 if not isinstance(data, dict):
                     raise ValueError('Expected object')
                 guest = is_guest(self.headers)
+                if self.path in ('/api/storage/scan', '/api/storage/email'):
+                    return self.storage_api(self.path.rsplit('/', 1)[1], body)
+                if self.path in model_actions:
+                    return self.proxy_model(model_actions[self.path], '/api/action', body)
                 if guest and not permits_guest_action('experiments', self.path, data):
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
+                if data.get('action') == 'model_service':
+                    view = data.get('view')
+                    if view not in ARCHIVE_SERVICES:
+                        raise ValueError('Unknown model service')
+                    if guest and view == 'manage':
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    service = ARCHIVE_SERVICES[view]
+                    operation = data.get('operation')
+                    if operation not in ('start', 'restart', 'stop'):
+                        raise ValueError('Unknown model service operation')
+                    current = preview_services.snapshot(service)
+                    if operation != 'start' or current['state'] not in ('running', 'starting', 'scanning'):
+                        preview_services.submit(service, operation, data.get('pid'), data.get('created'))
+                    return self.reply({'service': preview_services.snapshot(service)})
+                if data.get('action') == 'start_model':
+                    return self.proxy_model('preview', '/api/action', json.dumps({**data, 'action': 'start'}).encode())
                 if guest and data.get('action') == 'start':
                     kind, source = data.get('kind'), data.get('source')
                     if (not isinstance(kind, str) or not isinstance(source, str)

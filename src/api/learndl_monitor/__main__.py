@@ -23,7 +23,7 @@ from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_acti
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warnings import warning_response
 from . import upgrades
-from .services import ROOT, STATE, Manager, SERVICES, open_loopback
+from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager, SERVICES, open_loopback
 
 __all__ = ['main']
 
@@ -127,7 +127,7 @@ def main():
                 syncthing_access = ('role="link" aria-disabled="true"' if guest else
                                     'href="http://127.0.0.1:8384/" target="_blank" rel="noopener noreferrer"')
                 catalog = {'services': [dict(service, id=key, state='checking') for key, service in SERVICES.items()
-                                        if not guest or key in GUEST_SERVICES],
+                                        if key not in ARCHIVE_SERVICES.values() and (not guest or key in GUEST_SERVICES)],
                            'preferences': preferences.read()}
                 page = role_page(page, self.headers).replace('__CONSOLE_TOKEN__', token)
                 page = page.replace('__CONSOLE_CATALOG__', json.dumps(catalog).replace('<', '\\u003c'), 1)
@@ -138,8 +138,10 @@ def main():
                 return
             guest = is_guest(self.headers)
             if self.path == '/api/services':
+                rows = manager.snapshots(key for key in SERVICES
+                                         if key not in ARCHIVE_SERVICES.values() and (not guest or key in GUEST_SERVICES))
                 self.reply({'application': 'learndl-monitor',
-                            'services': manager.snapshots(key for key in SERVICES if not guest or key in GUEST_SERVICES),
+                            'services': rows,
                             'preferences': preferences.read(), 'instance': instance,
                             'restart_batch': manager.restart_status()})
             elif path in ('/api/upgrade', '/api/upgrade/installation'):

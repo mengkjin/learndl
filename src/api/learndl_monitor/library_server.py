@@ -8,30 +8,42 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+from tempfile import NamedTemporaryFile
 from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import BadZipFile
 
-from .artifact_library import LOCAL_DATA_TYPES, Library, open_folder, open_local
-from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
+import psutil
+
+from .artifact_library import Library, open_folder, open_local
+from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 from .mail_html import static_mail_html
 from .restart_control import restart_button, restart_frame_source
 from .page_assets import PAGE_ASSETS, serve_page_asset
+from .pdf_preview import serve_pdf_asset
 from .warnings import warning_response
-from .services import SERVICES, STATE
+from .services import MODEL_SERVICES, SERVICES, STATE
+from .service_code import project_code
 
 
-__all__ = ['main']
+__all__ = ['main', 'library_markup']
+
+
+def library_markup(page):
+    """Fill common catalog layout fragments in the mail and project shells."""
+    return (page.replace('__LISTING__', Path(__file__).with_name('artifact_listing.html').read_text())
+            .replace('__MANAGEMENT__', Path(__file__).with_name('artifact_management.html').read_text()))
 
 
 def main(kind, *, state=STATE):
     port = SERVICES[kind]['port']
     origin = f'http://127.0.0.1:{port}'
     token = secrets.token_urlsafe(32)
-    catalog = Library(kind, state=state)
+    model_worker = kind in MODEL_SERVICES.values()
+    management = kind == 'model_management'
+    created = psutil.Process().create_time() if model_worker else 0
+    catalog = Library('model_preview' if model_worker else kind, state=state)
     title = SERVICES[kind]['zh']
     other_kind = 'model_preview' if kind == 'mail_archive' else 'mail_archive'
-    other = SERVICES[other_kind]['port']
-
     restart_source = restart_frame_source(state)
 
     class Handler(BaseHTTPRequestHandler):
@@ -52,13 +64,14 @@ def main(kind, *, state=STATE):
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', referrer)
 
-        def reply(self, value, status=200, html=False):
+        def reply(self, value, status=200, html=False, *, ancestor="'none'"):
             output = (value if html else json.dumps(value, ensure_ascii=False)).encode()
             self.headers_for(status, 'text/html; charset=utf-8' if html else 'application/json', len(output),
                              referrer='same-origin' if html else 'no-referrer')
             self.send_header('Content-Security-Policy',
                              "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                             f"connect-src 'self'; img-src 'self' data: blob:; frame-src blob: {restart_source}; base-uri 'none'; frame-ancestors 'none'")
+                             f"connect-src 'self'; img-src 'self' data: blob:; worker-src 'self'; "
+                             f"frame-src 'self' blob: {restart_source}; base-uri 'none'; frame-ancestors {ancestor}")
             self.end_headers()
             self.wfile.write(output)
 
@@ -66,22 +79,28 @@ def main(kind, *, state=STATE):
             url = urlsplit(self.path)
             if not self.local():
                 return self.reply({'error': 'Forbidden'}, 403)
-            if is_guest(self.headers) and (url.path == '/manage' or
-                                           kind == 'model_preview' and url.path == '/api/model-management'):
+            if is_guest(self.headers) and (management or url.path in ('/manage', '/api/model-management')):
                 return self.reply({'error': ADMIN_REQUIRED}, 403)
             if url.path in PAGE_ASSETS:
                 return serve_page_asset(self, url.path)
+            pdf_member = url.path.removeprefix('/pdfjs-5.7.284/')
+            if kind == 'model_preview' and pdf_member != url.path:
+                return serve_pdf_asset(self, pdf_member)
             if url.path == '/health':
                 return self.reply({'ok': True})
-            if url.path == '/' and kind == 'model_preview':
+            archive = project_origin(self.headers, 'experiments')
+            if model_worker and url.path in ('/', '/preview', '/manage'):
                 self.send_response(302)
-                self.send_header('Location', '/preview' + ('?' + url.query if url.query else ''))
+                self.send_header('Location', archive + ('/manage' if management or url.path == '/manage' else '/preview')
+                                 + ('?' + url.query if url.query else ''))
                 self.end_headers()
                 return
-            if url.path in ('/', '/manage') or kind == 'model_preview' and url.path == '/preview':
-                page = Path(__file__).with_name('artifact_library.html').read_text()
+            if kind == 'mail_archive' and url.path in ('/', '/manage'):
+                page = library_markup(Path(__file__).with_name('artifact_library.html').read_text())
+                other = project_origin(self.headers, 'experiments' if kind == 'mail_archive' else other_kind)
+                other_path = '/preview' if kind == 'mail_archive' else '/'
                 return self.reply(role_page(page, self.headers).replace('__TOKEN__', token).replace('__TITLE__', title)
-                                  .replace('__KIND__', kind).replace('__OTHER__', str(other))
+                                  .replace('__KIND__', kind).replace('__OTHER__', other + other_path)
                                   .replace('__RESTART_BUTTON__', restart_button(kind, state=state)), html=True)
             if not self.authorized():
                 return self.reply({'error': 'Forbidden'}, 403)
@@ -96,23 +115,26 @@ def main(kind, *, state=STATE):
                     return self.reply(catalog.listing(param('run')))
                 if url.path == '/api/mail-headers' and kind == 'mail_archive':
                     return self.reply(catalog.mail_headers(catalog.available_row(param('id'))))
-                if url.path == '/api/mail-html' and kind == 'mail_archive':
+                if (url.path, kind) in (('/api/mail-html', 'mail_archive'), ('/api/preview-html', 'model_preview')):
                     path, _, mime = catalog.file(catalog.available_row(param('id')), int(param('index')))
                     if mime != 'text/html':
-                        raise ValueError('Select an HTML mail attachment')
+                        raise ValueError('Select an HTML file')
                     limit = 16 * 1024 * 1024
                     with path.open('rb') as stream:
                         source = stream.read(limit + 1)
                     if len(source) > limit:
-                        raise ValueError('HTML attachment exceeds the 16 MiB browser preview limit')
-                    return self.reply({'html': static_mail_html(source.decode('utf-8-sig', errors='replace'))})
+                        raise ValueError('HTML file exceeds the 16 MiB browser preview limit')
+                    content = source.decode('utf-8-sig', errors='replace')
+                    return self.reply({'html': static_mail_html(content) if content.strip() else ''})
                 if url.path == '/api/models' and kind == 'model_preview':
                     return self.reply(catalog.model_listing(param('run')))
-                if url.path == '/api/model-management' and kind == 'model_preview':
+                if url.path == '/api/model-management' and model_worker:
                     from src.res.model.workflow.model_management import MOVE_JOURNAL, inventory
 
                     return self.reply({'records': list(inventory(catalog.management_context()).values()),
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
+                if url.path == '/api/restart-needed' and model_worker:
+                    return self.reply({'files': project_code(created)})
                 if url.path == '/api/chapters':
                     row = catalog.available_row(param('id'))
                     return self.reply(catalog.chapters(row, max(0, int(param('page', '0'))), param('run')))
@@ -148,12 +170,15 @@ def main(kind, *, state=STATE):
                 if guest and not permits_guest_action(kind, self.path, data):
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
                 action = data['action']
-                if action in ('history_models', 'undo_models') and kind == 'model_preview':
+                if management and action not in ('history_models', 'undo_models', 'plan_models', 'apply_models'):
+                    return self.reply({'error': 'Unknown model management operation'}, 400)
+                if action in ('history_models', 'undo_models') and management:
                     from src.res.model.workflow.model_management import operation_history, undo_latest
 
                     return self.reply(operation_history(catalog.management_context()) if action == 'history_models'
                                       else undo_latest(catalog.management_context(), apply=data.get('apply') is True, expected=data.get('operation_id')))
-                if action in ('plan_models', 'apply_models') and kind == 'model_preview':
+                if action in ('plan_models', 'apply_models') and (management or
+                        kind == 'model_preview' and data.get('operation') == 'hide'):
                     from src.res.model.workflow.model_management import manage
 
                     return self.reply(manage(catalog.management_context(), data['operation'], data['items'],
@@ -169,12 +194,12 @@ def main(kind, *, state=STATE):
                     path = catalog.model_folder(data['id'], data.get('build'))
                     return self.reply({'folder': open_folder(path) if data.get('open_locally') is True else str(path)})
                 row = catalog.available_row(data['id'])
+                if action == 'start' and kind == 'model_preview' and data.get('kind', row['type']) != row['type']:
+                    raise ValueError('Select a model experiment of the requested type')
                 if action == 'open_attachment' and kind == 'mail_archive':
                     return self.reply({'file': catalog.open_mail_attachment(row, int(data['index']))})
                 if action == 'open_file' and kind == 'model_preview':
                     path, _, _ = catalog.file(row, 0)
-                    if guest and path.suffix.lower() not in LOCAL_DATA_TYPES | {'.html', '.htm'}:
-                        return self.reply({'error': 'This file type cannot be opened on the host by a guest.'}, 403)
                     return self.reply({'file': open_local(path)})
                 if action == 'folder':
                     if row.get('trashed'):
@@ -187,4 +212,9 @@ def main(kind, *, state=STATE):
                 self.reply({'error': str(exc)}, 409)
 
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
+        if model_worker:
+            process = psutil.Process()
+            with NamedTemporaryFile(mode='w', dir=state, delete=False) as record:
+                json.dump({'port': port, 'token': token, 'pid': process.pid, 'created': created}, record)
+            Path(record.name).replace(state / f'{kind}.control.json')
         server.serve_forever()

@@ -2,9 +2,10 @@
 <html lang="zh" data-monitor-role="__MONITOR_ROLE__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>实验面板</title>
+<title>项目档案</title>
 <link rel="icon" type="image/png" href="/monitor-favicon.png">
 <link rel="stylesheet" href="/monitor-toolbar.css">
+<link rel="stylesheet" href="/monitor-artifact-library.css">
 <script defer src="/monitor-warnings.js"></script>
 <style>
 :root {color-scheme:dark;font:15px/1.55 system-ui;background:#10161e;color:#dce8ee}
@@ -15,231 +16,354 @@ nav {margin:18px 0 14px;border-bottom:1px solid #344355}
 input,select,button {font:inherit;background:#202c3a;color:inherit;border:1px solid #425468;border-radius:6px;padding:5px 10px}
 nav button {background:transparent;border:0;border-radius:0;border-bottom:2px solid transparent}
 nav button[aria-selected=true] {color:#8de2d3;border-color:#55ccb9}
-[role=tabpanel] {background:#17212c;border:1px solid #344355;border-radius:10px;padding:14px}
-select.path {flex:1 1 15rem;min-width:0;max-width:100%}
+.instance-group {background:#17212c;border:1px solid #344355;border-radius:10px;padding:14px}
 button,summary {cursor:pointer} button:disabled {opacity:.45}
-.instance,.instance-list {border-top:1px solid #344355;margin-top:14px;padding-top:10px}
+.instance {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px 12px;padding:8px 0;border-top:1px solid #344355}
+.instance details {min-width:0;margin:0;border:0}
+.instance summary {padding:0;list-style:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(5em,auto) minmax(6em,auto);align-items:center;gap:8px;min-height:30px}
+.instance summary::-webkit-details-marker {display:none}
+.instance summary strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.instance summary strong::before {content:'▸';margin-inline-end:.45em;color:#a6b8cc}
+.instance details[open] summary strong::before {content:'▾'}
+.instance details[open] summary small {visibility:hidden}
+.instance dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;margin:6px 0 4px 16px;font-size:13px}
+.instance dt {color:#a6b8cc}
+.instance dd {margin:0;overflow-wrap:anywhere}
+.instance-actions {display:flex;align-items:center;min-height:30px;gap:5px;white-space:nowrap}
+.instance-actions button {font-size:13px;padding:3px 7px}
+.instance-group-heading,.instance-bulk {justify-content:space-between;margin-bottom:8px}
+@media(max-width:650px){
+  .instance {column-gap:6px}
+  .instance summary {display:flex;align-content:start;flex-wrap:wrap;gap:0 8px}
+  .instance summary strong {flex-basis:100%;line-height:30px}
+  .instance summary small {font-size:12px}
+  .instance details[open] summary small {display:none}
+  .instance-actions button {padding:3px 5px}
+}
 .row strong {flex:1;min-width:min(180px,100%);overflow-wrap:anywhere}
 small {color:#a6b8cc} pre {white-space:pre-wrap;overflow-wrap:anywhere} #error {color:#ffb6a6}
 #error:empty {display:none} input.limit {width:5em}
-@media(max-width:760px){body{margin:20px auto;padding:0 12px}.controls .path{flex-basis:100%}}
+body {max-width:1640px;margin:16px auto}
+.archive-title {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.archive-links {display:flex;gap:6px;flex-wrap:wrap}
+.archive-links a {padding:3px 6px;text-decoration:none;color:#a8cbd8}
+.archive-links a:is(:hover,:focus-visible) {color:#8de2d3;text-decoration:underline}
+.archive-links a[aria-disabled=true] {color:#78899a;text-decoration:none}
+.archive-links small {align-self:center}
+#archive-tabs {flex-wrap:nowrap;overflow-x:auto;margin:12px 0}
+#archive-tabs > span {display:flex;align-items:center;flex:none}
+#archive-tabs [role=tab] {white-space:nowrap}
+#archive-tabs .experiment-tab {max-width:220px}
+#archive-tabs .experiment-tab [role=tab] {display:flex;gap:6px;min-width:0;overflow:hidden}
+.experiment-tab-name {display:block;min-width:0;overflow:hidden}
+.experiment-tab-name > span {display:block;width:max-content}
+@keyframes archive-title-pan {
+  0%,15% {transform:translateX(0)}
+  85%,100% {transform:translateX(var(--pan-end))}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .experiment-tab-name.overflows > span {animation:archive-title-pan var(--pan-duration) ease-in-out infinite alternate}
+}
+#archive-tab-tooltip {position:fixed;z-index:101;pointer-events:none;max-width:min(34rem,calc(100vw - 16px));padding:5px 9px;border:1px solid #526578;border-radius:5px;background:#202c3a;color:#e2e8f0;overflow-wrap:anywhere;font-size:13px}
+#archive-tabs .experiment-tab .close-tab {flex:none}
+#archive-tabs .close-tab {border:0;padding:2px 6px}
+.archive-frame {width:100%;height:calc(100dvh - 126px);min-height:340px;border:1px solid #344355;border-radius:8px;background:#10161e}
+.archive-frame[hidden] {display:none}
+.archive-connector {padding:18px;border:1px solid #344355;border-radius:8px}
+.instance-group {margin:12px 0}
+.instance-group h2 {font-size:17px;margin:0}
+#archive-pages [role=tabpanel] {min-width:0}
+@media(max-width:760px){body{margin:12px auto;padding:0 8px}#archive-tabs .experiment-tab{max-width:min(160px,42vw)}.archive-frame{height:calc(100dvh - 170px)}}
 </style>
-<header class="monitor-header"><h1 id="title">实验面板</h1><div class="monitor-toolbar">
+<header class="monitor-header">
+  <div class="archive-title"><h1 id="title">项目档案</h1><div class="archive-links" id="archive-links"></div></div>
+  <div class="monitor-toolbar">
     <details id="settings" class="monitor-menu"><summary class="monitor-icon" data-monitor-icon="settings" aria-label="设置"></summary>
     <div class="monitor-panel" id="settings-panel">
+      <strong id="settings-display"></strong>
       <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
+<label class="monitor-field"><span id="layout-label"></span>
+  <select id="archive-layout"><option value="below"></option><option value="right"></option></select>
+</label>
+<hr><strong id="settings-instances"></strong>
 <div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>
 <div class="monitor-field"><label for="optuna-limit">Optuna · <span data-key="limit"></span></label><div class="row"><input id="optuna-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="optuna-save"></button></div></div>
+      <hr><strong id="settings-service"></strong>
       __RESTART_BUTTON__
     </div>
   </details>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
 <div id="monitor-warning-root" data-token="__TOKEN__" hidden></div>
-<nav role="tablist" id="tabs" aria-label="实验类型">
-  <button id="tensorboard-tab" role="tab" aria-selected="true" aria-controls="tensorboard">TensorBoard</button>
-  <button id="optuna-tab" role="tab" aria-selected="false" aria-controls="optuna" tabindex="-1">Optuna</button>
-</nav>
-<p id="error" role="alert"></p>
-<main id="main"></main>
-<template id="panel">
-  <section role="tabpanel">
-    <div class="controls">
-      <select class="path"></select><button data-key="start"></button><button data-key="stopAll"></button>
+<nav role="tablist" id="archive-tabs"></nav>
+<div id="archive-tab-tooltip" role="tooltip" hidden></div>
+<div id="archive-pages"></div>
+<section id="archive-instances" role="tabpanel">
+  <p id="error" role="alert"></p>
+  <div class="row instance-bulk">
+    <div class="row">
+      <button type="button" id="open-all" data-key="openAll"></button>
+      <button type="button" id="stop-all" data-key="stopAll"></button>
     </div>
-    <details class="instance-list" open><summary></summary><div class="instances"></div></details>
+  </div>
+  <div id="instance-groups"></div>
+</section>
+<template id="panel">
+  <section class="instance-group">
+    <div class="row instance-group-heading">
+      <h2></h2>
+      <div class="row"><button type="button" data-key="openAll"></button><button type="button" data-key="stopAll"></button></div>
+    </div>
+    <div class="instances"></div>
   </section>
+</template>
+<template id="model-preview-template">
+  __LISTING__
+</template>
+<template id="model-management-template">
+  __MANAGEMENT__
 </template>
 <script src="/monitor-service-restart.js"></script>
 <script src="/monitor-navigation.js"></script>
+<script src="/monitor-panel-resize.js"></script>
+<script src="/monitor-artifact-library.js"></script>
+<template id="storage-template">__STORAGE__</template>
+<script src="/monitor-storage-view.js"></script>
+<script src="/monitor-project-archive.js"></script>
 <script>
 const token = '__TOKEN__', kinds = ['tensorboard', 'optuna'];
 const $ = id => document.getElementById(id);
+const modelGroups = {model_preview:'preview', model_management:'manage', storage:'storage'};
+const groupNames = {
+  model_preview:['模型预览','Model Preview'], model_management:['模型管理','Model Management'],
+  storage:['存储洞察','Storage Insights'], tensorboard:['TensorBoard','TensorBoard'], optuna:['Optuna','Optuna'],
+};
+const guest = document.documentElement.dataset.monitorRole === 'guest';
+const groups = Object.keys(groupNames).filter(key => key !== 'model_management' || !guest);
 const panels = {};
-let lang = monitorNavigation.language(), active = 'tensorboard';
-let busy = false, refreshing = false, status, sourceGroups;
+let lang = monitorNavigation.language();
+let busy = false, refreshing = false, status;
+const archive = createProjectArchive({api, language:() => lang, token, mailOrigin:'__MAIL_ORIGIN__/'});
 const t = (zh, en) => lang === 'zh' ? zh : en;
-const words = {start:['启动','Start'], limit:['实例上限','Instance limit'],
-  save:['保存','Save'], stopAll:['全部关闭','Stop all']};
+const words = {limit:['实例上限','Instance limit'],
+  save:['保存','Save'], openAll:['全部打开','Open all'], stopAll:['全部关闭','Stop all']};
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('learndl-experiments') : null;
 async function api(path, body) {
   const response = await fetch('/api/' + path, {method:body ? 'POST' : 'GET',
     headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
     body:body ? JSON.stringify(body) : undefined, cache:'no-store'});
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error);
-  return data;
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw Error(data?.error || 'HTTP ' + response.status);
+  }
+  return response.json();
 }
 function node(tag, text) {
   const element = document.createElement(tag);
   element.textContent = text;
   return element;
 }
-function selectTab(next) {
-  active = next;
-  for (const kind of kinds) {
-    const selected = kind === active, tab = $(kind + '-tab');
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-    panels[kind].hidden = !selected;
-  }
-}
-function setup(kind) {
+function setupGroup(key) {
   const panel = $('panel').content.firstElementChild.cloneNode(true);
-  panels[kind] = panel;
-  panel.id = kind;
-  panel.setAttribute('aria-labelledby', kind + '-tab');
-  $('main').append(panel);
-  const tab = $(kind + '-tab');
-  tab.onclick = () => selectTab(kind);
-  tab.onkeydown = event => {
-    if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home' ? kinds[0] : event.key === 'End' ? kinds[1] : kinds.find(k => k !== kind);
-    selectTab(next);
-    $(next + '-tab').focus();
-  };
-  const source = panel.querySelector('.path');
-  panel.querySelector('[data-key=start]').onclick = () => {
-    if (source.value) act({action:'start', kind, source:source.value});
-    else $('error').textContent = t('请先选择数据源','Select a data source first');
-  };
-  $(kind + '-limit').oninput = event => { event.target.dataset.edited = 'true'; };
-  $(kind + '-save').onclick = () => act({action:'limit', kind, value:Number($(kind + '-limit').value)});
-  panel.querySelector('[data-key=stopAll]').onclick = () => act({action:'stop_all', kind,
-    targets:status.instances.filter(r => r.kind === kind).map(r => ({pid:r.pid, created:r.created}))});
+  panels[key] = panel;
+  panel.id = key + '-instances';
+  $('instance-groups').append(panel);
+  panel.querySelector('[data-key=openAll]').onclick = () => openRows(groupRows(key));
+  panel.querySelector('[data-key=stopAll]').onclick = () => stopRows(groupRows(key));
 }
-function renderSources() {
-  for (const kind of kinds) {
-    const list = panels[kind].querySelector('.path'), selected = list.value;
-    const placeholder = new Option(t('请选择数据源','Select a data source'), '', true, true);
-    placeholder.disabled = true;
-    list.replaceChildren(placeholder);
-    for (const group of sourceGroups?.[kind] || []) {
-      const options = document.createElement('optgroup');
-      options.label = group[lang] || group.en;
-      if (!group.items.length) {
-        const empty = new Option(t('暂无结果','No results'));
-        empty.disabled = true;
-        options.append(empty);
-      }
-      for (const source of group.items) {
-        const option = new Option(source.label, source.path);
-        option.title = source.path;
-        options.append(option);
-      }
-      list.append(options);
-    }
-    if ([...list.options].some(o => o.value === selected)) list.value = selected;
-  }
+function groupRows(key) {
+  if (!status) return [];
+  return modelGroups[key] ? status.model_services.filter(row => row.id === key)
+    : status.instances.filter(row => row.kind === key);
 }
-async function sources() {
-  try { sourceGroups = await api('sources'); renderSources(); }
-  catch (e) { $('error').textContent = e.message; }
+const allRows = () => groups.flatMap(groupRows);
+const modelView = row => modelGroups[row.id];
+const rowName = row => modelView(row) ? t(...groupNames[row.id]) : experimentName(row);
+const labelsByState = {
+  running:['运行中','Running'], starting:['启动中','Starting'], restarting:['重启中','Restarting'],
+  scanning:['扫描中','Scanning'], stopping:['关闭中','Stopping'], stopped:['已停止','Stopped'], unavailable:['未就绪','Not ready'],
+  'not ready':['未就绪','Not ready'],
+};
+const rowState = row => row.state || row.status;
+const running = row => ['running','scanning'].includes(rowState(row)) && Boolean(row.url);
+const controllable = row => row.pid && row.controllable !== false
+  && !['starting','restarting','stopping'].includes(rowState(row));
+
+function openRow(row, select) {
+  if (modelView(row)) archive.openModel(modelView(row), {select});
+  else archive.openInstance(row, {select});
 }
-async function act(data) {
+function openRows(rows) {
+  for (const row of rows.filter(running)) openRow(row, false);
+}
+async function runAction(work) {
   if (busy) return;
-  if (data.action === 'stop_all' && !confirm(t('确认关闭此类型的全部实例（包含外部实例）？','Stop all instances of this type (including external)?') + ' (' + data.targets.length + ')')) return;
-  if (data.action === 'stop' && !confirm(t('确认关闭实例 PID ','Stop instance PID ') + data.pid + '?')) return;
-  let popup;
-  if (data.action === 'start') {
-    popup = window.open('', '_blank');
-    if (popup) { popup.opener = null; popup.document.body.textContent = t('正在启动…','Starting…'); }
-  }
   busy = true;
   renderStatus();
-  if (data.action === 'email') $('error').textContent = t('正在打包并发送邮件…','Packaging and sending email…');
+  $('error').textContent = '';
   try {
-    const result = await api('action', data), url = result.url || result.instance?.url;
-    if (data.action === 'limit') {
-      status.limits = result.limits;
-      delete $(data.kind + '-limit').dataset.edited;
-    }
-    if (data.action === 'start' && !url) throw Error(t('实例尚未就绪，请稍后点击打开。','Instance not ready yet. Use Open when ready.'));
-    if (data.action === 'start') await monitorNavigation.waitForRoute(url, lang);
-    if (popup && !popup.closed) popup.location.replace(monitorNavigation.address(url));
-    $('error').textContent = data.action === 'start' && !popup ? t('浏览器阻止了新窗口，请点击打开。','Popup blocked. Click Open.') : '';
-    if (data.action === 'email') $('error').textContent = result.mail_status === 'sent' ? t('邮件已发送。','Email sent.') :
-      t('邮件已交由项目队列重试，请勿重复发送。','Delivery pending. The mail queue will retry.');
+    await work();
     channel?.postMessage('changed');
-  } catch (e) {
-    if (popup && !popup.closed) popup.close();
-    $('error').textContent = e.message;
-  } finally { busy = false; renderStatus(); await refresh(); }
+  } catch (error) {
+    $('error').textContent = error.message;
+  } finally {
+    busy = false;
+    renderStatus();
+    await refresh();
+  }
+}
+async function stopRows(rows) {
+  const targets = rows.filter(controllable);
+  const title = t('确认关闭以下实例？','Stop the following instances?');
+  const names = targets.map(row => rowName(row) + ' · PID ' + row.pid);
+  if (!targets.length || !confirm([title, ...names].join('\n'))) return;
+  await runAction(async () => {
+    const failures = [];
+    const stop = async (name, action) => {
+      try { await action(); }
+      catch (error) { failures.push(name + ' · ' + error.message); }
+    };
+    for (const row of targets.filter(modelView)) {
+      await stop(rowName(row), () => archive.operateModel(modelView(row), 'stop', {wait:true, target:row}));
+    }
+    for (const kind of kinds) {
+      const selected = targets.filter(row => row.kind === kind).map(({pid, created}) => ({pid, created}));
+      if (selected.length) await stop(kind, () => api('action', {action:'stop_all', kind, targets:selected}));
+    }
+    if (failures.length) throw Error(failures.join('\n'));
+  });
+}
+async function restartRow(row) {
+  if (modelView(row)) return archive.operateModel(modelView(row), 'restart', {wait:true, target:row});
+  archive.restartMessage(row);
+  try {
+    const result = await api('action', {action:'restart', kind:row.kind, pid:row.pid, created:row.created});
+    archive.reconnect(row, result.instance);
+  } catch (error) {
+    archive.restartMessage(row, error.message);
+    throw error;
+  }
 }
 function instanceRow(row, expanded) {
-  const item = document.createElement('div'), top = document.createElement('div');
-  item.className = 'instance'; top.className = 'row';
-  top.append(node('strong', row.display_source || row.source || t('外部实例','External instance')),
-    node('small', row.status === 'running' ? t('运行中','Running') : t('未就绪','Not ready')));
-  const url = row.url && monitorNavigation.address(row.url);
-  const open = node('button', t('打开','Open'));
-  open.disabled = !url;
-  open.onclick = () => monitorNavigation.open(url, lang).catch(error => { $('error').textContent = error.message; });
-  const action = name => act({action:name, kind:row.kind, pid:row.pid, created:row.created});
-  const email = node('button', t('发送邮件','Send email'));
-  email.title = t('将此实例的日志或数据库发送到项目默认邮箱','Email this instance’s logs or database to the project default recipient');
-  email.disabled = busy || !row.source; email.onclick = () => action('email');
-  const stop = node('button', t('关闭','Stop'));
-  stop.disabled = busy || !row.controllable; stop.onclick = () => action('stop');
-  top.append(open, email, stop);
-  const details = document.createElement('details');
-  details.dataset.pid = row.pid; details.open = expanded.has(String(row.pid));
-  const origin = row.origin === 'managed' ? t('面板启动','Managed') : t('外部发现','External');
-  const date = new Date(row.created * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US');
-  details.append(node('summary', t('详情','Details')), node('pre', ['PID ' + row.pid + ' · ' + origin, date, url, row.ssh, row.error].filter(Boolean).join('\n')));
-  const logs = node('button', t('日志','Logs'));
-  logs.onclick = async () => { try { alert((await api('log/' + row.pid)).log); } catch (e) { alert(e.message); } };
-  details.append(logs); item.append(top, details); return item;
+  const name = rowName(row), state = t(...(labelsByState[rowState(row)] || ['正在检查','Checking']));
+  const item = document.createElement('div'), details = document.createElement('details');
+  const summary = document.createElement('summary'), facts = document.createElement('dl');
+  const actions = document.createElement('div');
+  item.className = 'instance'; actions.className = 'instance-actions';
+  details.dataset.instance = row.id || row.pid + ':' + row.created;
+  details.open = expanded.has(details.dataset.instance);
+  const heading = node('strong', name);
+  heading.title = name;
+  const pid = row.pid ? 'PID ' + row.pid : '—';
+  summary.append(heading, node('small', state), node('small', pid));
+  const date = row.created ? new Date(row.created * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US') : '';
+  const source = row.source === 'managed' || row.source === 'external' ? row.source : row.origin;
+  const owner = source === 'managed' ? t('档案启动','Managed') : source === 'external' ? t('外部发现','External') : '';
+  const fields = [
+    [t('状态','Status'), state], ['PID', row.pid], [t('启动时间','Started'), date],
+    [t('来源','Origin'), owner], [t('路径','Path'), row.archive_source || row.display_source || (!modelView(row) && row.source)],
+    [t('地址','Address'), row.url && (modelView(row) ? new URL('/' + modelView(row), location.href).href : monitorNavigation.address(row.url))], [t('错误','Error'), row.error],
+  ];
+  for (const [label, value] of fields) {
+    if (value) facts.append(node('dt', label), node('dd', value));
+  }
+  const control = (label, handler, enabled = true) => {
+    const button = node('button', label);
+    button.type = 'button';
+    button.disabled = busy || !enabled;
+    button.onclick = handler;
+    return button;
+  };
+  details.append(summary, facts);
+  if (!modelView(row) && row.source) {
+    const email = control(t('发送邮件','Send email'), () => runAction(async () => {
+      const result = await api('action', {action:'email', kind:row.kind, pid:row.pid, created:row.created});
+      $('error').textContent = result.mail_status === 'sent' ? t('邮件已发送。','Email sent.')
+        : t('邮件已交由项目队列重试。','The mail queue will retry delivery.');
+    }));
+    details.append(email);
+  }
+  actions.append(
+    control(t('打开','Open'), () => openRow(row, true), running(row) || Boolean(modelView(row) && rowState(row) === 'stopped')),
+    control(t('重启','Restart'), () => runAction(() => restartRow(row)), controllable(row) && Boolean(modelView(row) || row.source)),
+    control(t('关闭','Stop'), () => stopRows([row]), controllable(row)),
+  );
+  item.append(details, actions);
+  return item;
 }
 function renderStatus() {
   for (const kind of kinds) {
-    const panel = panels[kind], rows = status?.instances.filter(row => row.kind === kind) || [];
     const limit = status?.limits[kind], input = $(kind + '-limit');
     input.disabled = $(kind + '-save').disabled = busy || limit === undefined;
     if (limit !== undefined && !input.dataset.edited) input.value = limit;
-    panel.querySelectorAll('.controls button').forEach(button => button.disabled = busy);
-    panel.querySelector('[data-key=start]').disabled = busy || limit === undefined || rows.length >= limit;
-    panel.querySelector('[data-key=stopAll]').disabled = busy || !rows.length;
-    panel.querySelector('.instance-list > summary').textContent = t('实例列表','Instance list') + (status ? ' (' + rows.length + '/' + limit + ')' : '');
+  }
+  $('open-all').disabled = busy || !allRows().some(running);
+  $('stop-all').disabled = busy || !allRows().some(controllable);
+  for (const key of groups) {
+    const panel = panels[key], rows = groupRows(key);
+    panel.querySelector('[data-key=openAll]').disabled = busy || !rows.some(running);
+    panel.querySelector('[data-key=stopAll]').disabled = busy || !rows.some(controllable);
+    const limit = status?.limits[key];
+    panel.querySelector('h2').textContent = t(...groupNames[key]) + (limit === undefined ? '' : ' · ' + rows.length + ' / ' + limit);
     const list = panel.querySelector('.instances');
-    const signature = JSON.stringify([lang, busy, rows]);
+    const signature = JSON.stringify([lang, busy, rows.map(({uptime, ...row}) => row)]);
     if (list.dataset.signature === signature) continue;
-    const expanded = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.pid));
-    list.replaceChildren(...rows.map(row => instanceRow(row, expanded)));
+    const expanded = new Set([...list.querySelectorAll('details[open]')].map(details => details.dataset.instance));
+    const content = rows.map(row => instanceRow(row, expanded));
+    if (!rows.length && status) content.push(node('p', t('暂无运行实例','No running instances')));
+    list.replaceChildren(...content);
     list.dataset.signature = signature;
   }
 }
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
-  try { status = await api('status'); renderStatus(); }
+  try { status = await api('status'); renderStatus(); archive.update(status); }
   catch (e) { $('error').textContent = e.message; }
   finally { refreshing = false; }
 }
 function labels() {
   monitorNavigation.apply(lang);
-  document.title = $('title').textContent = t('实验面板','Experiment Dashboards');
-  $('tabs').setAttribute('aria-label', t('实验类型','Experiment type'));
-  for (const panel of Object.values(panels)) {
-    panel.querySelector('.path').setAttribute('aria-label', t('数据源','Data source'));
-  }
+  document.title = $('title').textContent = t('项目档案','Project Archive');
+  archive.labels();
   for (const el of document.querySelectorAll('[data-key]')) el.textContent = t(...words[el.dataset.key]);
-  renderSources(); renderStatus();
+  renderStatus();
 }
-for (const kind of kinds) setup(kind);
-selectTab(active);
+for (const key of groups) setupGroup(key);
+for (const kind of kinds) {
+  $(kind + '-limit').oninput = event => { event.target.dataset.edited = 'true'; };
+  $(kind + '-save').onclick = () => runAction(async () => {
+    const result = await api('action', {action:'limit', kind, value:Number($(kind + '-limit').value)});
+    status.limits = result.limits;
+    delete $(kind + '-limit').dataset.edited;
+  });
+}
+$('open-all').onclick = () => openRows(allRows());
+$('stop-all').onclick = () => stopRows(allRows());
 $('lang').value = lang;
 $('lang').onchange = e => { lang = e.target.value; localStorage.setItem('learndl-language', lang); labels(); };
 $('refresh-page').onclick = async event => {
   const button = event.currentTarget;
   button.disabled = true;
   $('error').textContent = '';
-  try { await Promise.all([sources(), refresh()]); } finally { button.disabled = false; }
+  try { await Promise.all([archive.refreshModel(), refresh()]); } finally { button.disabled = false; }
 };
 if (channel) channel.onmessage = refresh;
+window.addEventListener('monitor-warnings-ready', () => {
+  window.monitorWarnings.registerAction('restart_dependency', async target => {
+    if (target.id === 'experiments') {
+      document.querySelector('.service-restart').click();
+      return;
+    }
+    if (busy) throw Error(t('正在执行另一项实例操作。','Another instance operation is in progress.'));
+    busy = true;
+    renderStatus();
+    try { await restartRow(target); }
+    finally { busy = false; renderStatus(); await refresh(); }
+  });
+});
 window.addEventListener('focus', refresh);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-labels(); sources(); refresh(); setInterval(refresh, 2000);
+labels(); archive.init(); refresh(); setInterval(refresh, 2000);
 </script>
 </html>

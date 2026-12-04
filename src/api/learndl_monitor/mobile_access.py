@@ -52,6 +52,7 @@ TENSORBOARD_READ = (r'(?:index\.html|index\.js|chart_worker\.js|icon_bundle\.svg
                     r'projector/(?:runs|info|tensor|metadata|bookmarks|sprite_image|'
                     r'index\.js|projector_binary\.(?:js|html))))?')
 TENSORBOARD_QUERY = r'data/plugin/(?:hparams/(?:experiment|session_groups|metric_evals)|timeseries/timeSeries)'
+TENSORBOARD_EXPERIMENT = r'(?:experiment/[a-zA-Z0-9_-]+/)?'
 
 
 def record_route(path, service):
@@ -116,8 +117,10 @@ def apache_config(host, phones, routes, published):
             lines.append('    Require expr "-z req(\'Upgrade\')"')
         if service in ('tensorboard', 'optuna'):
             read_path = TENSORBOARD_READ if service == 'tensorboard' else OPTUNA_READ
+            if service == 'tensorboard':
+                read_path = TENSORBOARD_EXPERIMENT + read_path
             read = f"(%{{REQUEST_METHOD}} in {{'GET', 'HEAD'}} && %{{REQUEST_URI}} =~ m#^{prefix}{read_path}$#)"
-            allowed = [('POST', TENSORBOARD_QUERY)] if service == 'tensorboard' else [
+            allowed = [('POST', TENSORBOARD_EXPERIMENT + TENSORBOARD_QUERY)] if service == 'tensorboard' else [
                 ('POST', OPTUNA_POST), ('PUT', OPTUNA_PUT)]
             actions = [f"(%{{REQUEST_METHOD}} == '{method}' && %{{REQUEST_URI}} =~ m#^{prefix}{path}$#)"
                        for method, path in allowed]
@@ -132,6 +135,9 @@ def apache_config(host, phones, routes, published):
         if service == 'compare':
             # A remote Streamlit connection must begin its own session.
             lines.append('  RequestHeader edit Sec-WebSocket-Protocol "^([^,]+,[^,]+),.*$" "$1"')
+        if service in ('tensorboard', 'optuna'):
+            archive = f"https://{host}:{SERVICES['experiments']['port']}"
+            lines += [f'  Header always add Content-Security-Policy "frame-ancestors {archive}"']
         lines.append('</Location>')
         # The browser checks the source service before opening a newly registered port.
         # Read this header through the same authenticated route as the page asset.

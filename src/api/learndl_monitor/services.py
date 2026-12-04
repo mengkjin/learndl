@@ -1,6 +1,7 @@
 """Service definitions, identity-checked discovery, and background operations."""
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,10 @@ from urllib.parse import urlsplit
 
 import psutil
 
-__all__ = ['ROOT', 'STATE', 'SERVICES', 'Manager', 'open_loopback']
+__all__ = [
+    'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES',
+    'Manager', 'open_loopback', 'stop_processes',
+]
 ROOT = Path(__file__).resolve().parents[3]
 STATE = ROOT / '.local_resources' / 'learndl_monitor'
 SERVICES = {
@@ -23,16 +27,41 @@ SERVICES = {
     'compare': {'zh': '模型对比', 'en': 'Model Compare', 'port': 8504, 'entry': 'src/api/learndl_monitor/compare_app.py'},
     'mail_archive': {'zh': '邮件档案', 'en': 'Mail Archive', 'port': 8506, 'entry': 'src.api.learndl_monitor.mail_archive'},
     'model_preview': {'zh': '模型预览', 'en': 'Model Preview', 'port': 8507, 'entry': 'src.api.learndl_monitor.model_preview'},
-    'experiments': {'zh': '实验面板', 'en': 'Experiment Dashboards', 'port': 8505, 'entry': 'src.api.learndl_monitor.experiments'},
+    'model_management': {'zh': '模型管理', 'en': 'Model Management', 'port': 8508, 'entry': 'src.api.learndl_monitor.model_management'},
+    'experiments': {'zh': '项目档案', 'en': 'Project Archive', 'port': 8505, 'entry': 'src.api.learndl_monitor.experiments'},
 }
-MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', 'model_preview')
-HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', 'model_preview')
+MODEL_SERVICES = {'preview': 'model_preview', 'manage': 'model_management'}
+ARCHIVE_SERVICES = {**MODEL_SERVICES, 'storage': 'storage'}
+MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', *MODEL_SERVICES.values())
+HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', *MODEL_SERVICES.values())
 
 # Local health and control requests must bypass desktop and environment proxies.
 open_loopback = build_opener(ProxyHandler({})).open
 
 for _key, _definition in SERVICES.items():
     _definition['port'] = int(os.environ.get(f'LEARNDL_{_key.upper()}_PORT', str(_definition['port'])))
+
+
+def stop_processes(targets: list[psutil.Process]) -> None:
+    """Stop identity-checked processes, including processes reaped by another parent."""
+    def running(process: psutil.Process) -> bool:
+        with suppress(psutil.NoSuchProcess):
+            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+        return False
+
+    for process in targets:
+        with suppress(psutil.NoSuchProcess):
+            process.terminate()
+    _, remaining = psutil.wait_procs(targets, timeout=5)
+    remaining = [process for process in remaining if running(process)]
+    for process in remaining:
+        with suppress(psutil.NoSuchProcess):
+            process.kill()
+    if remaining:
+        _, remaining = psutil.wait_procs(remaining, timeout=3)
+        for process in remaining:
+            if running(process):
+                raise RuntimeError(f'Process {process.pid} did not stop')
 
 
 class Manager:
@@ -215,6 +244,13 @@ class Manager:
         with self._restart_lock:
             return {'active': batch['active'], 'services': batch['services'].copy()}
 
+    def _stop_targets(self, key: str, process: psutil.Process, created: float) -> list[psutil.Process]:
+        with suppress(psutil.NoSuchProcess):
+            if psutil.Process(process.pid).create_time() != created:
+                raise ValueError('Process identity changed')
+            return [process] if key in HEALTH_SERVICES else process.children(recursive=True) + [process]
+        return []
+
     def submit(self, key, action, identity, created=None):
         if not isinstance(key, str) or not isinstance(action, str):
             raise ValueError('Invalid service or operation')
@@ -249,20 +285,7 @@ class Manager:
                                 if current['pid'] != identity or current['created'] != created:
                                     raise ValueError('Service identity changed; refresh and try again')
                                 restart_port = urlsplit(current.get('url', '')).port
-                            targets = [process] if key in HEALTH_SERVICES else process.children(recursive=True) + [process]
-                            if psutil.Process(process.pid).create_time() != process_created:
-                                raise ValueError('Process identity changed')
-                            for target in targets:
-                                try:
-                                    target.terminate()
-                                except psutil.NoSuchProcess:
-                                    pass
-                            _, alive = psutil.wait_procs(targets, timeout=5)
-                            for target in alive:
-                                target.kill()
-                            _, alive = psutil.wait_procs(alive, timeout=3)
-                            if alive:
-                                raise RuntimeError('Service could not be stopped')
+                            stop_processes(self._stop_targets(key, process, process_created))
                         if action in ('start', 'restart'):
                             if self.discover(key):
                                 raise ValueError('A service instance already exists')
@@ -307,7 +330,7 @@ class Manager:
             address = self.snapshot(key)['url']
             if address:
                 try:
-                    with open_loopback(address if key == 'storage' else address + ('/health' if key in HEALTH_SERVICES else '/_stcore/health'), timeout=1) as response:
+                    with open_loopback(address + '/status' if key == 'storage' else address + ('/health' if key in HEALTH_SERVICES else '/_stcore/health'), timeout=1) as response:
                         if response.status == 200:
                             return
                 except OSError:

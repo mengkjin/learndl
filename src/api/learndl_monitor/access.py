@@ -1,9 +1,11 @@
 """Operator permissions shared by the loopback services and phone gateway."""
 from __future__ import annotations
 
+import re
+
 __all__ = [
     'ROLE_HEADER', 'FORWARDED_HEADERS', 'GUEST_SERVICES', 'ADMIN_REQUIRED',
-    'is_guest', 'role_page', 'permits_guest_action',
+    'is_guest', 'role_page', 'permits_guest_action', 'project_origin',
 ]
 
 ROLE_HEADER = 'X-LearnDL-Role'
@@ -20,6 +22,18 @@ def is_guest(headers):
 
 def role_page(page, headers):
     return page.replace('__MONITOR_ROLE__', 'guest' if is_guest(headers) else 'admin')
+
+
+def project_origin(headers, service):
+    """Return the browser origin for a project service reached via this request."""
+    from .services import SERVICES
+
+    port = SERVICES[service]['port']
+    if is_guest(headers):
+        host = headers.get('X-Forwarded-Host', '').partition(':')[0]
+        if headers.get('X-Forwarded-Proto') == 'https' and re.fullmatch(r'[a-z0-9-]+\.[a-z0-9.-]+\.ts\.net', host):
+            return f'https://{host}:{port}'
+    return f'http://127.0.0.1:{port}'
 
 
 def permits_guest_action(service, path, data):
@@ -42,5 +56,7 @@ def permits_guest_action(service, path, data):
     if service == 'mail_archive':
         return action in ('open_attachment', 'folder', 'set_mail_annotation')
     if service == 'model_preview':
-        return action in ('start', 'stop', 'open_file', 'folder', 'model_folder')
-    return service == 'experiments' and action in ('start', 'stop', 'stop_all', 'limit', 'email')
+        return action in ('start', 'stop')
+    return service == 'experiments' and action in (
+        'start', 'start_model', 'stop', 'restart', 'stop_all', 'limit', 'email', 'model_service',
+    )

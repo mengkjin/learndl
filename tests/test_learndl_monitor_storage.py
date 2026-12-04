@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,7 @@ class StorageServiceTest(unittest.TestCase):
                     patch('src.automation.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
                     patch('src.automation.artifact_exchange.storage_insights.publish_daily_safe') as publisher, \
                     patch('src.proj.PATH', SimpleNamespace(production=root)), \
+                    patch('src.proj.MACHINE.emailable', True), \
                     patch('src.proj.util.web.emailer.Email.send', return_value=True) as email, \
                     patch('src.proj.util.filesys.storage_browser.StorageReportServer', snapshot_server), \
                     patch.object(storage, 'STATE', root / 'state'), \
@@ -90,6 +92,7 @@ class StorageServiceTest(unittest.TestCase):
                                                headers={'Origin': request_origin}), timeout=5)
 
                     self.assertFalse(status()['busy'])
+                    self.assertTrue(status()['email_available'])
                     self.assertEqual(calls, [])
                     self.assertEqual(status()['local_host'], 'laptop')
                     source = status()['sources'][0]
@@ -121,11 +124,13 @@ class StorageServiceTest(unittest.TestCase):
                             break
                         time.sleep(.02)
                     self.assertEqual(calls, [False])
-                    with urlopen(address + '?lang=en', timeout=5) as response:
-                        page = response.read()
-                        self.assertIn(b'emailAfter', page)
-                        self.assertIn(b'<select id="source"', page)
-                        self.assertNotIn(b'role="tablist"', page)
+                    legacy = HTTPConnection('127.0.0.1', port, timeout=5)
+                    legacy.request('GET', address.removeprefix(origin) + '?lang=en')
+                    response = legacy.getresponse()
+                    self.assertEqual(response.status, 302)
+                    archive_port = storage.SERVICES['experiments']['port']
+                    self.assertEqual(response.headers['Location'], f'http://127.0.0.1:{archive_port}/storage?lang=en')
+                    legacy.close()
                     with urlopen(address + '/snapshot/?view=2&lang=zh', timeout=5) as response:
                         snapshot_page = response.read()
                         self.assertIn(b'/snapshot/', snapshot_page)
@@ -139,6 +144,7 @@ class StorageServiceTest(unittest.TestCase):
                             break
                         time.sleep(.02)
                     self.assertEqual(calls, [False, True])
+                    self.assertEqual(status()['scan_revision'], 2)
                     self.assertEqual(publisher.call_count, 2)
                     publisher.assert_called_with(root, 0, force=True, report=report)
                     with post('email') as response:
@@ -168,6 +174,24 @@ class StorageServiceTest(unittest.TestCase):
                         urlopen(address + f'/snapshot/{previous_revision}/children?id=1', timeout=5)
                     self.assertEqual(expired.exception.code, 409)
                     self.assertEqual(calls, [False, True])
+                    with patch('src.proj.MACHINE.emailable', False):
+                        self.assertFalse(status()['email_available'])
+                        with post('scan', b'{"email":true}') as response:
+                            self.assertEqual(response.status, 202)
+                        for _ in range(100):
+                            current = status()
+                            if not current['busy']:
+                                break
+                            time.sleep(.02)
+                        self.assertFalse(current['busy'])
+                        self.assertEqual(current['scan_revision'], 3)
+                        self.assertEqual(current['error'], '')
+                        self.assertEqual(calls, [False, True, False])
+                        with self.assertRaises(HTTPError) as disabled:
+                            post('email')
+                        self.assertEqual(disabled.exception.code, 409)
+                        email.assert_called_once()
+                        self.assertEqual(status()['error'], '')
                 finally:
                     release.set()
                     for server in servers:

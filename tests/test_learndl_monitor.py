@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.request import ProxyHandler, build_opener
 
-from src.api.learndl_monitor import services
+from src.api.learndl_monitor import service_code, services
 
 __all__ = []
 
@@ -23,6 +23,16 @@ class ImmediateThread:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_restart_needed_only_for_newer_or_deleted_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'worker.py'
+            source.write_text('first')
+            changed = source.stat().st_ctime
+            self.assertEqual(service_code.changed_code([source], changed + 1), [])
+            self.assertEqual(service_code.changed_code([source, source], changed - 1), [str(source)])
+            source.unlink()
+            self.assertEqual(service_code.changed_code([source], changed + 1), [str(source)])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -90,6 +100,15 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already running'):
             self.manager.submit('tasks', 'start', None)
         self.manager.locks['tasks'].release()
+
+    def test_stop_counts_a_detached_zombie_as_exited(self):
+        process = MagicMock()
+        process.status.return_value = services.psutil.STATUS_ZOMBIE
+        with patch.object(services.psutil, 'wait_procs', return_value=([], [process])) as wait:
+            services.stop_processes([process])
+        wait.assert_called_once_with([process], timeout=5)
+        process.terminate.assert_called_once()
+        process.kill.assert_not_called()
 
     def test_invalid_service_and_action(self):
         for key, action in [('unknown', 'start'), ('tasks', 'scan'), ([], 'stop')]:

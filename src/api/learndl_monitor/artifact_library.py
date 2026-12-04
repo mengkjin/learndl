@@ -552,12 +552,13 @@ class Library:
         if action != 'stop':
             raise ValueError('Unknown experiment action')
         candidates = [r for r in self.instances.discover()
-                      if str(row['path']) in (r.get('source'), r.get('archive_source'))]
+                      if str(row['path']) in (r.get('source'), r.get('archive_source'))
+                      and (not guest or r['origin'] == 'managed')]
         if not candidates:
             raise ValueError('This source has no running instance')
         instance = max(candidates, key=lambda item: item['created'])
         return self.instances.act({'action': 'stop', 'kind': instance['kind'],
-                                   'pid': instance['pid'], 'created': instance['created']})
+                                   'pid': instance['pid'], 'created': instance['created']}, guest=guest)
 
 
 def open_local(path):

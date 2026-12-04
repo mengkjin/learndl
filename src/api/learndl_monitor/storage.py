@@ -3,23 +3,35 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 import psutil
 
-from .restart_control import restart_button
+from .service_code import project_code
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warning import MonitorWarning, WarningField
 from .warnings import warning_response
 from .services import STATE, SERVICES
-from .access import role_page
+from .access import project_origin
 
 __all__ = ['main']
+
+
+class _StorageStatus(TypedDict):
+    busy: bool
+    error: str
+    snapshot: str
+    progress: list[str]
+    revision: int
+    action: str
+    scan_revision: int
 
 
 def report_warnings(report):
@@ -41,7 +53,7 @@ def report_warnings(report):
 
 
 def main():
-    from src.proj import PATH
+    from src.proj import MACHINE, PATH
     from src.proj.env.path import storage_reports
     from src.api.calls.computer import ProjectStorageReport
     from src.proj.util.filesys.storage_browser import StorageReportServer
@@ -59,17 +71,23 @@ def main():
     view_lock = threading.Lock()
     daily_load = threading.Lock()
     token = secrets.token_urlsafe(32)
-    status = {'busy': False, 'error': '', 'snapshot': '', 'progress': [], 'revision': 0}
+    status: _StorageStatus = {
+        'busy': False, 'error': '', 'snapshot': '', 'progress': [], 'revision': 0,
+        'action': '', 'scan_revision': 0,
+    }
+    started = psutil.Process().create_time()
     reports = []
     active_order = None
     daily_stamp = None
-    snapshot_style = Path(__file__).with_name('storage_snapshot.css').read_text(encoding='utf-8')
-    snapshot_script = Path(__file__).with_name('storage_snapshot.js').read_text(encoding='utf-8')
+    assets = Path(__file__).parent
 
-    def embed_snapshot(page):
-        page = page.replace('</style>', f'</style><style>{snapshot_style}</style>', 1)
+    def embed_snapshot(page, parent_origin):
+        style = (assets / 'storage_snapshot.css').read_text(encoding='utf-8')
+        script = '\n'.join((f'const storageParentOrigin = {json.dumps(parent_origin)};',
+                            (assets / 'storage_snapshot.js').read_text(encoding='utf-8')))
+        page = page.replace('</style>', f'</style><style>{style}</style>', 1)
         document, closing, suffix = page.rpartition('</html>')
-        return (document + f'<script>{snapshot_script}</script>' + closing + suffix).encode('utf-8')
+        return (document + f'<script>{script}</script>' + closing + suffix).encode('utf-8')
 
     def progress(message):
         status['progress'] = [*status['progress'][-499:], str(message)]
@@ -137,7 +155,7 @@ def main():
 
         threading.Thread(target=load, daemon=True).start()
 
-    def scan(email):
+    def scan(email: bool):
         try:
             result = ProjectStorageReport(root=PATH.production, email=email, progress=progress).run()
             if result is None:
@@ -146,6 +164,7 @@ def main():
                 status['error'] = '报告已生成，但邮件发送失败 / Report generated; email delivery failed'
             publish_daily_safe(PATH.production, 0, force=True, report=result['report'])
             activate_report(result['report'], report_order(result['report']), allow_same=True)
+            status['scan_revision'] += 1
         except Exception as exc:
             status['error'] = str(exc)
             progress(str(exc))
@@ -174,10 +193,10 @@ def main():
             status['busy'] = False
             lock.release()
 
-    def submit(action, email=True):
+    def submit(action: str, email: bool):
         if not lock.acquire(blocking=False):
             return False
-        status.update(busy=True, error='', progress=[])
+        status.update(busy=True, error='', progress=[], action=action)
         target = send_email if action == 'email' else lambda: scan(email)
         threading.Thread(target=target, daemon=True).start()
         return True
@@ -205,6 +224,12 @@ def main():
                 return
             if self.path in PAGE_ASSETS:
                 return serve_page_asset(self, self.path)
+            if self.path == '/' + token + '/restart-needed':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps({'files': project_code(started)}).encode())
+                return
             if self.path == '/' + token + '/warnings':
                 payload, code = warning_response()
                 self.send_response(code)
@@ -218,7 +243,9 @@ def main():
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(json.dumps(dict(status, local_host=config.source_host, sources=sources)).encode())
+                self.wfile.write(json.dumps(dict(
+                    status, email_available=MACHINE.emailable, local_host=config.source_host, sources=sources,
+                )).encode())
                 return
             remote_prefix = '/' + token + '/remote/'
             if self.path.startswith(remote_prefix):
@@ -231,7 +258,7 @@ def main():
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'")
                 self.end_headers()
-                self.wfile.write(embed_snapshot(report['content']))
+                self.wfile.write(embed_snapshot(report['content'], project_origin(self.headers, 'experiments')))
                 return
             prefix = '/' + token + '/snapshot/'
             if self.path.startswith(prefix) and active:
@@ -252,21 +279,20 @@ def main():
                         content_type = response.headers.get('Content-Type', 'application/json')
                         if response.headers.get_content_type() == 'text/html':
                             page = content.decode().replace(snapshot.base, prefix + current_revision + '/')
-                            content = embed_snapshot(page)
+                            content = embed_snapshot(page, project_origin(self.headers, 'experiments'))
                 self.send_response(200)
                 self.send_header('Content-Type', content_type)
                 self.end_headers()
                 self.wfile.write(content)
                 return
-            if urlsplit(self.path).path != '/' + token:
-                self.send_error(404)
+            url = urlsplit(self.path)
+            if url.path == '/' or re.fullmatch(r'/[a-zA-Z0-9_-]{43}', url.path):
+                archive = project_origin(self.headers, 'experiments') + '/storage'
+                self.send_response(302)
+                self.send_header('Location', archive + ('?' + url.query if url.query else ''))
+                self.end_headers()
                 return
-            page = Path(__file__).with_name('storage.html').read_text().replace('__SERVICE_BASE__', '/' + token)
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.end_headers()
-            page = page.replace('__RESTART_BUTTON__', restart_button('storage'))
-            self.wfile.write(role_page(page, self.headers).encode())
+            self.send_error(404)
 
         def do_POST(self):
             action = self.path.removeprefix('/' + token + '/')
@@ -283,10 +309,14 @@ def main():
             except (ValueError, TypeError):
                 self.send_error(400)
                 return
-            if action == 'email' and not reports:
-                self.send_error(409, 'No completed report')
-                return
-            if not submit(action, data.get('email', True)):
+            if action == 'email':
+                if not MACHINE.emailable:
+                    self.send_error(409, 'Email is disabled on this computer')
+                    return
+                if not reports:
+                    self.send_error(409, 'No completed report')
+                    return
+            if not submit(action, MACHINE.emailable and data.get('email', True)):
                 self.send_error(409, 'An operation is already running')
                 return
             self.send_response(202)

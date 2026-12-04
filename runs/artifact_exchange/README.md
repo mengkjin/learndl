@@ -36,7 +36,7 @@ results/external/models/server/nn@modelAAA/<build>/
 
 `source_host` 是发布端配置中的稳定电脑名，init 默认取当时主机名，可指定 `--source-host server`。不要跟随 Wi-Fi 的 DHCP 主机名修改它。旧配置未包含该字段时首次发布把主机名保存在私有 state/source_host.json，后续继续使用；建议显式补入配置。
 
-实验面板新增“同步研究实验”，依据批次的 source.json 或模型的 build.json 识别 TensorBoard/Optuna ZIP，展示电脑、研究类型、实验、批次时间和状态。普通报告 ZIP 不进入实验列表。本机模型、数据库、旧 `results/custom/legacy/model_experiments/` ZIP 仍可打开；缺少来源信息的旧 ZIP 显示“来源未知”。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
+项目档案从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目档案](#9-邮件档案和项目档案)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
 
 默认每层 ZIP 解压限制为 4 GiB、50,000 成员，配置的 `max_bytes` / `max_files` 同时用于接收与面板导入，外层清单计入限制。需要更大产物时两端同步调整配置并检查磁盘空间。包内已登记的所有文件完整归档，不按扩展名二次过滤。
 
@@ -161,7 +161,7 @@ PYCONFIG
 .venv/bin/python -m src.automation.artifact_exchange doctor
 ```
 
-若配置不存在，使用上面的 publisher init 命令。更新后的下一次研究执行会使用新批次协议；旧待发快照仍可 retry，接收器兼容 v1。Mac 的 launchd 每次启动新的 Python 进程，无需改变五分钟周期；长期运行的实验面板须从控制台重启，再刷新浏览器页面加载新来源。
+若配置不存在，使用上面的 publisher init 命令。更新后的下一次研究执行会使用新批次协议；旧待发快照仍可 retry，接收器兼容 v1。Mac 的 launchd 每次启动新的 Python 进程，无需改变五分钟周期。更新项目档案的代码后，从控制台重启相应服务再刷新页面。
 
 ## 4. 首次手动验收
 
@@ -290,12 +290,22 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
 
 卸载接收任务保留数据、配置及回执。停止自动发布将服务器配置 `enabled` 改为 false。删除正式 Syncthing folder 配置前先确认没有未收取包。后续如需重新进行联网稳定性测试，请另建独立测试共享。
 
-## 9. 邮件档案和模型预览
+## 9. 邮件档案和项目档案
 
 更新两端代码后先用 `doctor` 核对角色、共享路径和固定的 `source_host`。本机继续使用
-现有接收任务。重启项目控制台后可启动 **邮件档案**（8506）和 **模型预览**（8507）。
-端口可分别由 `LEARNDL_MAIL_ARCHIVE_PORT` 和 `LEARNDL_MODEL_PREVIEW_PORT` 覆盖。
-两个服务监听本机地址，远程访问使用现有的 SSH 端口转发方式。
+现有接收任务。重启项目控制台后可启动 **邮件档案**（8506）和 **项目档案**（8505）。
+项目档案里的「模型预览」和「模型管理」分别按需启动预览服务（8507）和管理服务（8508）。
+常驻的「实例管理」可独立启停模型服务，并按类型显示 TensorBoard／Optuna 实例和数量上限。
+从模型预览打开实验，关闭标签后后台服务仍在运行。实例管理可打开、重启或关闭已有实验，
+也可按类型全部关闭。
+端口分别由 `LEARNDL_MAIL_ARCHIVE_PORT`、`LEARNDL_EXPERIMENTS_PORT`、
+`LEARNDL_MODEL_PREVIEW_PORT` 和 `LEARNDL_MODEL_MANAGEMENT_PORT` 配置。
+手机通过现有 Tailscale 私有入口访问。使用 SSH 转发时转发项目档案及所需的实验实例端口。
+
+手机访客可阅读 Markdown、表格及 HTML、PDF 等产物。打开电脑上的文件或文件夹以及模型管理需要本机管理员权限。
+PDF 阅读器随项目提供，支持翻页和缩放。其 PDF.js 资源取自 npm 的 `pdfjs-dist@5.7.284`
+官方发行包，许可证和字体声明随资源一并分发。升级后，重启项目控制台、项目档案和运行中的
+模型服务及邮件档案，使新页面与接口生效。若私有网关仍运行旧版路由规则，也需重启该网关。
 
 - 项目通知在服务器 `email_outbox/.notifications/` 保存原始 EML、通知 ID 和留档附件。
   启用 artifact 发布时，现有 watchdog 邮件任务或独立 `email_outbox` worker 自动补投。
@@ -320,11 +330,11 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
   下次模型运行或产物收集时，历史 `run_logs/html` 自动合入该目录；同名异内容保留带摘要后缀的历史副本。
   已有父任务完整 HTML 时不再重复附加模型 HTML 到邮件，但仍通过 artifact 归档。自动模型更新和
   `resume_testing` 仍可由父脚本保存一份任务 HTML，模型调用只写 Markdown。
-  分析 callback 的报告作为独立结果打开。模型预览和实验面板共享已启动的实例和额度。
+  分析 callback 的报告作为独立结果打开。模型预览和实例管理共用实验实例和上限。
 - 模型预览和 CLI 的模型归档操作共用 `src/res/model/workflow/model_management`。
   原有管理历史、移动和撤销日志继续从控制台状态目录读取，升级时保留该目录。
 - 启用后可用一次正常的小型任务验收。确认本机能打开邮件的原始附件、按邮件关联
-  找到模型运行章节，并从两个面板打开同一 TensorBoard 或 Optuna 实例。
+  找到模型运行章节，并从模型预览与实例管理打开同一个 TensorBoard 或 Optuna 标签。
 
 ## 10. 0.7.2 目录迁移与历史邮件补投
 
@@ -402,7 +412,7 @@ PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.4/support/results.py
 失败保留上一份并写入 Daily Update 日志，同日再次执行可重试。
 部分目录不可读时报告显示部分统计及错误数量。
 
-本机“存储洞察”提供本机和服务器来源选择，记住上次选择。
+本机「项目档案」中的「存储洞察」提供本机和服务器来源选择，记住上次选择。
 服务器报告以扫描时间和已有目录明细为准，新版同步到达时点击“查看新版”切换。
 打开子服务或切换来源不会自动扫描本机；本机扫描由页面按钮触发。发布端在页面点击重新扫描后，会把刚生成的报告通过同一发布流程强制覆盖到 `latest.html`，跳过当天已发布检查。
 该功能沿用 Daily Update 调度，更新代码并重启本机存储洞察服务即可，无需新增 watchdog 安装。

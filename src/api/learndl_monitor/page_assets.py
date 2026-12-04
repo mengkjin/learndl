@@ -16,6 +16,11 @@ PAGE_ASSETS = {
     '/monitor-panel-resize.js': ('panel_resize.js', 'text/javascript'),
     '/monitor-warnings.js': ('warning_bar.js', 'text/javascript'),
     '/monitor-toolbar.css': ('toolbar.css', 'text/css'),
+    '/monitor-pdf-reader.mjs': ('pdf_reader.mjs', 'text/javascript'),
+    '/monitor-storage-view.js': ('storage_view.js', 'text/javascript'),
+    '/monitor-project-archive.js': ('project_archive.js', 'text/javascript'),
+    '/monitor-artifact-library.js': ('artifact_library.js', 'text/javascript'),
+    '/monitor-artifact-library.css': ('artifact_library.css', 'text/css'),
 }
 
 

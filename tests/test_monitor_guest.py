@@ -1,13 +1,17 @@
 """Guest checks at the actual service entry points, before mutations."""
+from __future__ import annotations
 
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, call, patch
 
-from src.api.learndl_monitor import __main__ as console, experiments, library_server
+from src.api.learndl_monitor import __main__ as console, experiments, library_server, mobile_access
+
+__all__ = []
 
 
 class GuestAccessTest(unittest.TestCase):
@@ -96,6 +100,9 @@ class GuestAccessTest(unittest.TestCase):
         guest_catalog, admin_catalog = catalog(guest_page), catalog(admin_page)
         self.assertNotIn('research', {row['id'] for row in guest_catalog['services']})
         self.assertIn('research', {row['id'] for row in admin_catalog['services']})
+        archive = [row for row in admin_catalog['services'] if row['id'] in (
+            'experiments', 'model_preview', 'model_management', 'storage')]
+        self.assertEqual([(row['id'], row['zh']) for row in archive], [('experiments', '项目档案')])
         self.assertTrue(all(row['state'] == 'checking' for row in admin_catalog['services']))
         manager.return_value.snapshots.assert_not_called()
         self.assertIn(b'data-monitor-role="guest"', guest_page)
@@ -107,6 +114,7 @@ class GuestAccessTest(unittest.TestCase):
     def test_guest_can_preview_models_and_mail_but_cannot_manage_them(self):
         with patch.object(library_server, 'Library') as library:
             model = self.handler(library_server, 8507, lambda: library_server.main('model_preview', state=self.state))
+            management = self.handler(library_server, 8508, lambda: library_server.main('model_management', state=self.state))
             mail = self.handler(library_server, 8506, lambda: library_server.main('mail_archive', state=self.state))
         catalog = library.return_value
         catalog.model_listing.return_value = [{'name': 'test model'}]
@@ -118,16 +126,34 @@ class GuestAccessTest(unittest.TestCase):
         self.assertIn(b'test mail', mail('/api/list')[1])
         self.assertIn(b'fixture@example.com', mail('/api/mail-headers?id=test')[1])
         self.assertEqual(mail('/api/action', {'action': 'open_attachment', 'id': 'test', 'index': 0})[0], 200)
-        self.assertEqual(model('/preview')[0], 200)
+        self.assertEqual(model('/preview?model=fixture&build=one')[0], 302)
+        self.assertEqual(model('/preview?embedded=1')[0], 302)
         self.assertEqual(model('/manage')[0], 403)
         self.assertEqual(model('/api/model-management')[0], 403)
-        self.assertEqual(model('/manage', guest=False)[0], 200)
+        self.assertEqual(model('/manage?embedded=1', guest=False)[0], 302)
+        with patch.object(library_server, 'open_local') as open_local, \
+                patch.object(library_server, 'open_folder') as open_folder:
+            for action in ('open_file', 'folder', 'model_folder'):
+                self.assertEqual(model('/api/action', {'action': action, 'id': 'test', 'open_locally': True})[0], 403)
+            open_local.assert_not_called()
+            open_folder.assert_not_called()
+            fixture = self.state / 'model' / 'log.md'
+            catalog.file.return_value = (fixture, fixture.name, 'text/markdown')
+            catalog.model_folder.return_value = fixture.parent
+            open_local.return_value = str(fixture)
+            open_folder.return_value = str(fixture.parent)
+            self.assertEqual(model('/api/action', {'action': 'open_file', 'id': 'test'}, guest=False)[0], 200)
+            self.assertEqual(model('/api/action', {'action': 'model_folder', 'id': 'test',
+                                                   'open_locally': True}, guest=False)[0], 200)
+            open_local.assert_called_once_with(fixture)
+            open_folder.assert_called_once_with(fixture.parent)
         with patch('src.res.model.workflow.model_management.manage', return_value=[]) as manage:
             operation = {'action': 'apply_models', 'operation': 'rename', 'items': [{'id': 'test'}]}
             for action in ('plan_models', 'apply_models', 'history_models', 'undo_models'):
                 self.assertEqual(model('/api/action', dict(operation, action=action))[0], 403)
+                self.assertEqual(management('/api/action', dict(operation, action=action))[0], 403)
             manage.assert_not_called()
-            self.assertEqual(model('/api/action', operation, guest=False)[0], 200)
+            self.assertEqual(management('/api/action', operation, guest=False)[0], 200)
             manage.assert_called_once()
         self.assertEqual(mail('/')[0], 200)
         self.assertEqual(mail('/manage')[0], 403)
@@ -160,3 +186,39 @@ class GuestAccessTest(unittest.TestCase):
         stop = {'action': 'stop', 'kind': 'optuna', 'pid': 123, 'created': 1}
         self.assertEqual(request('/api/action', stop)[0], 200)
         self.assertEqual(manager.act.call_args_list, [call(start, guest=True), call(stop, guest=True)])
+
+    def test_project_archive_routes_model_services_by_role(self):
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'Manager') as manager):
+            request = self.handler(experiments, 8505, experiments.main)
+        manager.return_value.snapshot.return_value = {'state': 'running'}
+        operation = {'action': 'model_service', 'view': 'manage',
+                     'operation': 'restart', 'pid': 17, 'created': 2.0}
+        self.assertEqual(request('/api/action', operation)[0], 403)
+        self.assertEqual(request('/api/model/manage/model-management')[0], 403)
+        self.assertEqual(request('/api/model/manage/action', {'action': 'history_models'})[0], 403)
+        self.assertEqual(request('/api/model/preview/health')[0], 404)
+        manager.return_value.submit.assert_not_called()
+        self.assertEqual(request('/api/action', operation, guest=False)[0], 200)
+        manager.return_value.submit.assert_called_once_with('model_management', 'restart', 17, 2.0)
+        self.assertIn(b'id="model-preview-template"', request('/preview')[1])
+        self.assertIn(b'id="storage-template"', request('/storage')[1])
+        self.assertEqual(request('/api/storage/status', extra_headers={'Authorization': ''})[0], 403)
+        self.assertEqual(request('/api/storage/email', {}, extra_headers={'Authorization': ''})[0], 403)
+        self.assertEqual(request('/api/storage/status')[0], 503)
+        self.assertEqual(request('/api/model/storage/action', {})[0], 403)
+
+    def test_mobile_gateway_keeps_tensorboard_endpoint_checks_for_experiment_urls(self):
+        host = 'mac.example.ts.net'
+        config = mobile_access.apache_config(host, ['100.0.0.1'], {6006: (6006, 'tensorboard')}, {6006})
+        read, query = re.findall(r'%\{REQUEST_URI\} =~ m#\^(.*?)\$#', config)
+        for prefix in ('/p6006/', '/p6006/experiment/defaultExperimentId/'):
+            for path in ('data/runs', 'data/plugin/timeseries/tags'):
+                self.assertIsNotNone(re.fullmatch(read, prefix + path))
+            for path in ('data/plugin/timeseries/timeSeries', 'data/plugin/hparams/experiment'):
+                self.assertIsNotNone(re.fullmatch(query, prefix + path))
+            self.assertIsNone(re.fullmatch(query, prefix + 'data/runs'))
+            self.assertIsNone(re.fullmatch(query, prefix + 'data/plugin/projector/write'))
+        self.assertIn('frame-ancestors https://mac.example.ts.net:8505', config)

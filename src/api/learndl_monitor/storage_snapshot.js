@@ -8,7 +8,7 @@
     unverified: ['无法核实挂载信息', 'Mount information unavailable'],
     changed: ['扫描期间挂载发生变化', 'Mount changed during scan'],
     entries: ['扫描条目', 'Entries scanned'], complete: ['扫描完整', 'Complete'], incomplete: ['部分统计', 'Partial scan'],
-    started: ['开始', 'Started'], finished: ['完成', 'Finished'], notes: ['统计口径', 'How storage is measured'],
+    age: ['距扫描完成', 'Time since scan'], started: ['开始', 'Started'], finished: ['完成', 'Finished'], notes: ['统计口径', 'How storage is measured'],
     explanation: [
       '占用量按已分配的磁盘块计算，包含目录自身。父目录已计入所有下级内容，请勿重复相加。符号链接不跟随，硬链接按扫描顺序只计一次占用。文件数按普通文件路径统计，硬链接各路径分别计数，目录和符号链接不计。日期范围取文件名末尾有效的 YYYYMMDD，包含深层文件，无日期文件不参与统计。部分统计条目的文件数和日期范围可能不完整。扫描期间文件可能变化。统计含挂载目录，磁盘可用空间仅指扫描根目录所在文件系统。',
       '',
@@ -28,6 +28,13 @@
     errors: ['扫描错误', 'Scan errors'], errorLimit: ['最多显示前 100 条错误。', 'Showing up to the first 100 errors.'],
   };
   let lang = 'en';
+  const view = new URLSearchParams(window.location.search);
+  const viewId = view.get('view');
+  const parentOrigin = view.get('archive') === '1' ? storageParentOrigin : window.location.origin;
+  const embedded = viewId !== null && window.parent !== window;
+  function notify(type, fields) {
+    if (embedded) window.parent.postMessage({type, view: viewId, ...fields}, parentOrigin);
+  }
   const translated = [];
   const t = key => words[key][lang === 'zh' ? 0 : 1];
   function bind(node, key, transform = value => value) {
@@ -91,6 +98,27 @@
   labeledValue('root', field('Root'), details);
   labeledValue('started', started, details);
   labeledValue('finished', finished, details);
+  const finishedAt = Date.parse(finished);
+  if (Number.isFinite(finishedAt)) {
+    const age = element('p', 'scan-age'), value = element('time');
+    value.dateTime = finished;
+    age.append(bind(element('span'), 'age', text => text + ' · '), value);
+    details.append(age);
+    function updateAge() {
+      const minutes = Math.max(0, Math.floor((Date.now() - finishedAt) / 60000));
+      const hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+      if (lang === 'zh') {
+        value.textContent = days ? days + ' 天 ' + hours % 24 + ' 小时' :
+          hours ? hours + ' 小时 ' + minutes % 60 + ' 分钟' : minutes ? minutes + ' 分钟' : '不到 1 分钟';
+      } else {
+        value.textContent = days ? days + 'd ' + hours % 24 + 'h' :
+          hours ? hours + 'h ' + minutes % 60 + 'm' : minutes ? minutes + 'm' : 'Less than 1 minute';
+      }
+    }
+    translated.push(updateAge);
+    setInterval(updateAge, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateAge(); });
+  }
   const filesystems = header.querySelector('#filesystems');
   for (const term of filesystems?.querySelectorAll('[data-term]') || []) bind(term, term.dataset.term);
   const notes = element('details', 'report-notes');
@@ -193,19 +221,27 @@
     translated.forEach(update => update());
     localizeRows();
   }
-  const view = new URLSearchParams(window.location.search);
   function applyLanguage(language) {
     setLanguage(language);
-    if (view.has('view')) {
-      window.parent.postMessage(
-        {type: 'learndl-storage-ready', view: view.get('view'), language}, window.location.origin);
-    }
+    notify('learndl-storage-ready', {language, finishedAt});
   }
   window.addEventListener('message', event => {
-    if (event.source !== window.parent || event.origin !== window.location.origin) return;
+    if (event.source !== window.parent || event.origin !== parentOrigin) return;
     if (event.data?.type === 'learndl-storage-language' && ['zh', 'en'].includes(event.data.language)) {
       applyLanguage(event.data.language);
     }
   });
+  if (embedded) {
+    document.documentElement.classList.add('fitted-report');
+    let lastHeight = 0;
+    const observer = new ResizeObserver(() => requestAnimationFrame(() => {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      if (height > 0 && height !== lastHeight) {
+        lastHeight = height;
+        notify('learndl-storage-size', {height});
+      }
+    }));
+    observer.observe(document.body);
+  }
   applyLanguage(view.get('lang') === 'zh' ? 'zh' : 'en');
 })();

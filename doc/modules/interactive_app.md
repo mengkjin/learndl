@@ -24,4 +24,10 @@ The local console in `src/api/learndl_monitor/` starts or reuses its detached se
 
 The console connects directly to loopback when checking its own instance, probing local service readiness, or requesting a local storage scan. Desktop and environment proxy settings do not affect these requests.
 
+Project Archive displays model files, model management and storage insights in tabs under a shared toolbar and warning bar. The pinned Instances tab controls their independent background services and groups running TensorBoard and Optuna instances by type. Start experiments from the model preview. Closing a tab leaves its service running. Tailscale guests can read model files in the browser, including HTML logs and paged PDF reports, and control managed experiment instances. Model management and opening files on the host require local administrator access. See the [artifact archive operator guide](../../runs/artifact_exchange/README.md#9-邮件档案和项目档案).
+
+Use Open all in Instances to add tabs for the running services in a group or across all groups. Stop all shows the affected processes before stopping them. When the archive detects changes to imported project code or the packages of a managed dashboard, the warning bar offers a restart for the affected service.
+
+Open Storage Insights from Project Archive or visit its `/storage` bookmark. The snapshot keeps its current source and reading position when switching tabs. The Scan report shows elapsed time since scan completion. At seven days (168 hours) after scan completion, the warning bar flags the displayed report and offers Rescan for the local computer. A newly synchronized revision has its own immediate notification.
+
 The console and its native and Streamlit services use the same tab icon, derived from `PATH.template / 'img' / 'icon.png'`.
