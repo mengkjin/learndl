@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from src.automation.artifact_exchange.core import Config, digest
-from src.automation.artifact_exchange.model_builds import apply_update
+from src.automation.artifact_exchange.model_builds import ALIAS, INDEX, adopt_history, apply_update, validate_model_members
 from src.automation.scheduling.training_maintenance import validate_checkpoint
 from src.automation.version_patch import load_patch_support
 from src.proj import PATH
@@ -123,6 +124,111 @@ class ModelLayoutTest(unittest.TestCase):
             current = json.loads(metadata_path(base, 'lifecycle.yaml').read_text())
             self.assertEqual(current, {'status': 'ready'} if seq == 4 else {'sequence': 6})
         self.assertEqual(list(base.parent.iterdir()), [base])
+
+    def _deliver(self, base, sequence, contents, *, legacy=False):
+        staging = self.root / 'incoming'
+        files = []
+        for name, value in contents.items():
+            src = staging / name
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text(value)
+            files.append(dict(path=name, size=src.stat().st_size, sha256=digest(src)))
+        packet = dict(id=str(sequence), run_id=str(sequence), host='host', task='model', files=files,
+                      build_sequence=sequence, model_build=self.build)
+        validate_model_members(packet)
+        apply_update(base, staging, packet, {n: Path(n) for n in contents}, {}, legacy=legacy, normalize=True)
+        return json.loads((base / INDEX).read_text())
+
+    def test_conflicting_capture_paths_survive_order_retry_and_late_packets(self):
+        old, new = 'html/capture.html', 'logs/html/capture.html'
+        for order in ((old, new), (new, old)):
+            with self.subTest(order=order):
+                target = self.root / order[0].split('/')[0] / self.build['name']
+                packet = {name: name for name in order}
+                for sequence, contents in [(4, packet), (4, packet), (5, {old: 'updated'}), (3, {old: 'late'})]:
+                    index = self._deliver(target, sequence, contents)
+                    saved = index['layout_aliases'][old]
+                    self.assertEqual((target / saved).read_text(), old if sequence == 4 else 'updated')
+                    self.assertEqual((target / new).read_text(), new)
+                    self.assertEqual(set(index['files']), {new, saved})
+
+    def test_migrated_legacy_only_capture_keeps_its_own_sequence(self):
+        base = self.config.results / 'external/models/host/model' / self.build['name']
+        old, new = 'html/session.html', 'logs/html/session.html'
+        (base / old).parent.mkdir(parents=True)
+        (base / old).write_text('legacy')
+        row = dict(path=old, sha256=digest(base / old), sequence=5, stamp='5', run='5', package='5',
+                   kind='reports', size=(base / old).stat().st_size)
+        atomic_json(base / INDEX, dict(host='host', model='model', created_at='5', build=self.build,
+                                      files={old: row}, runs={}))
+        migration.apply(self.ctx)
+        self.assertTrue(migration.verify(self.ctx))
+        index = self._deliver(base, 3, {new: 'late canonical', old: 'stale legacy'})
+        self.assertEqual((base / new).read_text(), 'late canonical')
+        self.assertEqual((base / index['layout_aliases'][old]).read_text(), 'legacy')
+
+    def test_existing_direct_alias_survives_interrupted_canonical_update(self):
+        base = self.root / self.build['name']
+        old, new = 'html/session.html', 'logs/html/session.html'
+        index = self._deliver(base, 1, {new: 'before'})
+        atomic_json(base / INDEX, index | {'layout_aliases': {old: new}})
+        from src.automation.artifact_exchange import model_builds
+        replace_file = model_builds.replace_file
+
+        def interrupt(source, destination):
+            if destination == base / new:
+                raise OSError('interrupted')
+            replace_file(source, destination)
+
+        packet = {old: 'revised historical', new: 'after'}
+        with patch.object(model_builds, 'replace_file', side_effect=interrupt), self.assertRaises(OSError):
+            self._deliver(base, 2, packet)
+        retried = self._deliver(base, 2, packet)
+        self.assertEqual((base / retried['layout_aliases'][old]).read_text(), 'revised historical')
+        self.assertEqual((base / new).read_text(), 'after')
+
+    def test_adoption_keeps_capture_aliases_and_rejects_conflicting_routes(self):
+        root = self.config.results / 'external/models/host/model'
+        history, target = root / 'build-legacy', root / self.build['name']
+        old, new = 'html/session.html', 'logs/html/session.html'
+        historical = self._deliver(history, 1, {old: 'old', new: 'current'}, legacy=True)
+        saved = historical['layout_aliases'][old]
+        formal = self._deliver(target, 2, {new: 'formal'})
+        atomic_json(root / ALIAS, history.name)
+        manifest = dict(model_build=self.build, adopt_legacy=True, host='host', task='model')
+        atomic_json(target / INDEX, formal | {'layout_aliases': {old: new}})
+        with self.assertRaisesRegex(ValueError, 'Conflicting model capture alias'):
+            adopt_history(target, manifest, self.config, self.root / 'monitor')
+        self.assertTrue((history / INDEX).exists())
+        atomic_json(target / INDEX, formal)
+        adopt_history(target, manifest, self.config, self.root / 'monitor')
+        self.assertEqual(json.loads((target / INDEX).read_text())['layout_aliases'][old], saved)
+        self._deliver(target, 3, {old: 'late delivery'})
+        self.assertEqual((target / saved).read_text(), 'late delivery')
+        self.assertEqual((target / new).read_text(), 'formal')
+
+    def test_script_preview_resolves_legacy_migrated_and_new_captures(self):
+        from src.api.interactive.util.components.script import conditional_path
+        from src.api.util.backend.script import ScriptHeader
+
+        header = ScriptHeader.read_from_file(PATH.main / 'scripts/5_test/0_test_model.py')
+        template = header.file_previewer['path']
+        params = {'model_name': 'nn/gru@test'}
+        base = self.models / params['model_name']
+        old = base / 'results/training_output.html'
+        old.parent.mkdir(parents=True)
+        old.write_text('<title>run</title><div class="add-infos">')
+        self.assertEqual(conditional_path(template, params), str(old))
+        migration.apply(self.ctx)
+        self.assertTrue(migration.verify(self.ctx))
+        migrated = base / 'logs/html/training_output.html'
+        self.assertEqual(conditional_path(template, params), str(migrated))
+        capture = migrated.with_name('f' * 32 + '.html')
+        capture.write_text('new run')
+        os.utime(migrated, (1, 1))
+        self.assertEqual(conditional_path(template, params), str(capture))
+        self.assertEqual(conditional_path(template, {'model_name': 'nn/missing'}), '')
+        self.assertEqual(conditional_path(template, {'model_name': '../outside'}), '')
 
     def test_conflicting_identity_aborts_preflight(self):
         model = self.models / 'factor/value'

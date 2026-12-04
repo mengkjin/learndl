@@ -217,6 +217,7 @@ class AltBackfillTest(unittest.TestCase):
             self.init.assert_not_called()
             self.instruments.assert_not_called()
             self.price.assert_not_called()
+            self.assertEqual(list(self.root.iterdir()), [])
             stock.assert_called_once()
             factor.assert_called_once()
 
@@ -243,6 +244,15 @@ class AltBackfillTest(unittest.TestCase):
                     self.assertEqual(stock.call_count, 2)
                     self.assertEqual(factor.call_count, 2)
                     self.assertFalse(self.receipt.exists())
+
+    def test_standalone_on_ineligible_machine_skips_before_opening_quota_ledger(self):
+        with (patch.object(alt, 'MACHINE', SimpleNamespace(updatable=False, name='offline')),
+              patch.object(alt.sqlite3, 'connect', side_effect=AssertionError('opened a quota ledger')),
+              patch.object(nightly_maintenance, '_report_status') as report):
+            nightly_maintenance.run_alt_minute_backfill()
+        report.assert_called_once_with('rcquant_alt_minutes', 'skipped', 'offline does not update RCQuant minute data')
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.init.assert_not_called()
 
     def test_config_and_task_center_entrypoint(self):
         epoch = datetime(2026, 12, 4, 21, tzinfo=TZ).timestamp()

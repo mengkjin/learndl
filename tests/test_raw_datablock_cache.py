@@ -5,13 +5,44 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+import numpy as np
+import pandas as pd
 import polars as pl
 
 from src.data.util.classes import data_block
 from src.data.util.classes.data_block import DataBlock
+from src.data.update.custom import week_rank_loser
 
 
 class RawQuoteCacheTest(TestCase):
+    def test_daily_week_rank_update_with_cold_quote_cache(self):
+        dates = pd.bdate_range(end='2026-12-04', periods=501).strftime('%Y%m%d').to_numpy(dtype=int)
+        day = int(dates[-1])
+        prices = np.arange(1, len(dates) + 1, dtype=float)
+        quotes = pl.DataFrame({
+            'secid': np.repeat([10, 20], len(dates)), 'date': np.tile(dates, 2),
+            'close': np.concatenate([prices, prices[::-1]]), 'vwap': np.tile(prices, 2),
+        })
+        vendor = week_rank_loser.DATAVENDOR
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(data_block, 'PATH', SimpleNamespace(datablock=Path(directory))),
+            patch.object(week_rank_loser.CALENDAR, 'range', return_value=dates),
+            patch.object(week_rank_loser.CALENDAR, 'update_to', return_value=day),
+            patch.object(vendor, 'blocks_cache', {}),
+            patch.object(vendor, 'get_list_day_price', return_value=pd.DataFrame(columns=['adj_list_price'])),
+            patch.object(data_block.DB, 'loads_pl', return_value=quotes) as read,
+            patch.object(week_rank_loser.DB, 'save') as save,
+        ):
+            week_rank_loser.WeekRankLoserUpdater.update_one(day)
+            read.assert_called_once()
+            result, source, key, saved_day = save.call_args.args
+            self.assertEqual((source, key, saved_day), ('exposure', 'week_rank_loser', day))
+            self.assertEqual(result.secid.tolist(), [10, 20])
+            self.assertTrue(result.valid_weeks.all())
+            cached = DataBlock.load_dump(category='raw', db_src='trade', db_key='day')
+            np.testing.assert_array_equal(cached.date, dates)
+
     def test_cold_cache_then_extend_and_reload(self):
         day1, day2 = 20240102, 20240103
         first = pl.DataFrame({'secid': [10], 'date': [day1], 'close': [8.], 'open': [7.]})

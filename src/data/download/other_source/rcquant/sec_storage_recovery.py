@@ -28,7 +28,9 @@ from src.proj.db.interface.db_path import DBPath
 
 from . import bar_min
 from .sec_native_revision import FLAGGED_REVISION, REVISION
-from .sec_none_migration import REPAIR, SEC, file_matches, fingerprint, sync_directory, write_frame
+from .sec_none_migration import (
+    REPAIR, SEC, file_matches, fingerprint, publication_outputs, publication_target, sync_directory, write_frame,
+)
 from .storage import BAR_IPC, GIB, MIB, RAW_IPC, check_space, date_lock, frame_bytes
 
 TRANSCODE = 'secmin_zstd_v1'
@@ -36,16 +38,15 @@ PERIOD_TRANSCODE = 'trade_ts_minute_feather_lz4_v1'
 RECOVERY_RESERVE = 2 * GIB
 
 
-def publication_target(date: int, output: dict) -> Path:
-    """Resolve stock-period receipts saved before the trade database directory rename."""
-    path = Path(output['target'])
-    legacy = PATH.db / 'DB_trade_ts'
-    if path.is_relative_to(legacy):
-        key = path.relative_to(legacy).parts[0]
-        current = DBPath('trade', key).path_exact(date)
-        if current == PATH.db / 'DB_trade' / path.relative_to(legacy):
-            return current
-    return path
+def _period_receipts(job, target, expected):
+    keys = [target]
+    current = PATH.db / 'DB_trade'
+    if target.is_relative_to(current):
+        keys.append(PATH.db / 'DB_trade_ts' / target.relative_to(current))
+    for key in keys:
+        receipt = job.read(PERIOD_TRANSCODE, str(key))
+        if receipt and (expected is None or receipt['before'] == expected):
+            yield receipt
 
 
 def published_matches(job, date, output):
@@ -56,12 +57,8 @@ def published_matches(job, date, output):
             if file_matches(target, conversion['after']):
                 return True
     else:
-        keys = [str(target)]
-        if target.is_relative_to(PATH.db / 'DB_trade'):
-            keys.append(str(PATH.db / 'DB_trade_ts' / target.relative_to(PATH.db / 'DB_trade')))
-        for key in keys:
-            conversion = job.read(PERIOD_TRANSCODE, key)
-            if conversion and conversion['before'] == output['digest'] and file_matches(target, conversion['after']):
+        for conversion in _period_receipts(job, target, output['digest']):
+            if file_matches(target, conversion['after']):
                 return True
     return file_matches(target, output['digest'])
 
@@ -69,11 +66,14 @@ def published_matches(job, date, output):
 def _transcode_period(job, target, output):
     """Called under the stock-date lock. The staged inode survives the atomic rename."""
     identity = bar_min.minute_identity(target)
-    receipt = job.read(PERIOD_TRANSCODE, str(target))
     expected = output['digest'] if output else None
-    if receipt and (not expected or expected == receipt['before']) and identity == receipt['identity']:
+    receipts = _period_receipts(job, target, expected)
+    receipt = next(receipts, None)
+    if receipt and identity == receipt.get('identity'):
         return 0
     before = fingerprint(target)
+    if receipt and before not in (receipt['before'], receipt['after']):
+        receipt = next((old for old in receipts if before in (old['before'], old['after'])), None)
     if expected and before != expected and not (
         receipt and expected == receipt['before'] and before == receipt['after']
     ):
@@ -144,15 +144,15 @@ def transcode_periods(job, history_dates):
                 flagged = job.read(flagged_stage, date)
                 publication = (flagged or job.read(f'{REVISION}_done', date)
                                or job.read(job.repair_stage('prepared'), date) or {})
-                outputs = {item['target']: item for item in publication.get('outputs', [])}
+                outputs = {publication_target(date, item): item for item in publication.get('outputs', [])}
                 changed_identity = False
                 for target in files[date]:
                     job.guard()
-                    if date in history and str(target) not in outputs:
+                    if date in history and target not in outputs:
                         raise RuntimeError(f'{date}: missing historical publication receipt for {target}')
-                    saved += _transcode_period(job, target, outputs.get(str(target)))
+                    saved += _transcode_period(job, target, outputs.get(target))
                     if flagged:
-                        item = outputs[str(target)]
+                        item = outputs[target]
                         identity = bar_min.minute_identity(target)
                         if item.get('file_identity') != identity:
                             item['file_identity'] = identity
@@ -174,7 +174,7 @@ def clean_staged(job, revisions):
     files = retained = reclaimed = 0
     for revision, date, prepared in revisions:
         job.guard()
-        for output in prepared['outputs']:
+        for output in publication_outputs(date, revision, prepared):
             target, pending = Path(output['target']), Path(output['staged'])
             if not pending.is_file() or pending.parent != target.parent / f'.{revision}_stage':
                 continue

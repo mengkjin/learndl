@@ -7,6 +7,41 @@ const ok=services=>({ok:true,status:200,json:async()=>({services})});
 const navigation=fs.readFileSync('src/api/learndl_monitor/navigation.js','utf8');
 const settings=fs.readFileSync('src/api/learndl_monitor/archive/settings.js','utf8');
 
+test('Archive recovery restarts the confirmed process and stays on the page after rejection', async () => {
+ const script = fs.readFileSync('src/api/learndl_monitor/archive/connect.html', 'utf8').split('<script>')[1].split('</script>')[0];
+ const requests = [], redirects = [];
+ let click, confirmed = false, accepted = false;
+ const button = {
+  dataset: {pid: '871', created: '1234.125', token: 'fixture'},
+  addEventListener: (_, listener) => { click = listener; },
+ };
+ const message = {}, link = {href: '/?lang=en'};
+ vm.runInNewContext(script, {
+  document: {
+   body: {dataset: {}}, documentElement: {lang: 'en'},
+   getElementById: id => ({'recover-archive': button, 'archive-destination': link, 'connection-status': message})[id],
+  },
+  window: {confirm: text => { assert.match(text, /871/); return confirmed; }},
+  location: {replace: url => redirects.push(url)},
+  fetch: async (path, options) => {
+   requests.push([path, options.method, options.headers.Authorization, JSON.parse(options.body)]);
+   return {ok: accepted, json: async () => ({error: 'operation in progress'})};
+  },
+ });
+ await click();
+ assert.equal(requests.length, 0);
+ confirmed = true;
+ await click();
+ assert.equal(message.textContent, 'operation in progress');
+ assert.equal(button.disabled, false);
+ assert.deepEqual(redirects, []);
+ accepted = true;
+ await click();
+ assert.deepEqual(requests[1], ['/api/action', 'POST', 'Bearer fixture',
+  {service: 'experiments', action: 'restart', pid: 871, created: 1234.125}]);
+ assert.deepEqual(redirects, ['/?lang=en']);
+});
+
 test('mobile service links keep the browser host, port, deep link and language', ()=>{
  const context=vm.createContext({URL,window:{},document:{},location:new URL('https://console.fixture.ts.net/')});
  vm.runInContext(navigation,context);

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import re
 import shutil
@@ -15,6 +16,7 @@ from .core import ArtifactSpec, atomic_json, component, digest, real_tree
 __all__ = [
     'DIRECTORIES',
     'canonical_member',
+    'received_capture_path',
     'INVENTORY',
     'BACKFILL_TASK',
     'metadata_files',
@@ -49,6 +51,12 @@ def canonical_member(relative: str, source: Path) -> str:
             if b'<div class="add-infos' in header and b'<title>' in header:
                 return f'logs/html/{path.name}'
     return relative
+
+
+def received_capture_path(canonical: str, wire: str) -> str:
+    """Reserve the canonical name for modern packets and a stable slot for each legacy wire path."""
+    path = Path(canonical)
+    return path.with_name(f'{path.stem}.legacy-{sha256(wire.encode()).hexdigest()}.html').as_posix()
 
 
 def migrate_model_html(base, *, backup_dir=None):

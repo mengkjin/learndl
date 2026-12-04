@@ -10,7 +10,7 @@ from shutil import copystat
 from src.automation.artifact_exchange.archive_paths import update_state
 from src.automation.artifact_exchange.core import Config, _file_lock, digest, locked, safe_path
 from src.automation.artifact_exchange.model_builds import INDEX, PENDING, replace_file
-from src.automation.artifact_exchange.model_metadata import canonical_member
+from src.automation.artifact_exchange.model_metadata import canonical_member, received_capture_path
 from src.proj import PATH, Logger
 from src.res.model.util.lifecycle import ModelLifecycle
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
@@ -71,6 +71,8 @@ def _plan(base, external, trash):
             raise ValueError(f'File differs from build index: {source}')
         # Only a run-specific original filename establishes a run, since cumulative
         # packages (including backfills) can contain captures from earlier runs.
+        if external and record and target.startswith('logs/html/'):
+            target = received_capture_path(target, name)
         destination = real_tree(base / target)
         previous = reserved.get(target) or files.get(target, {}).get('sha256')
         if destination.exists():
@@ -79,6 +81,8 @@ def _plan(base, external, trash):
                 raise ValueError(f'Inconsistent destination: {destination}')
             previous = existing
         if previous and previous != sha:
+            if external and record and target.startswith('logs/html/'):
+                raise ValueError(f'Conflicting indexed capture: {source} and {destination}')
             if destination.suffix != '.html':
                 raise ValueError(f'Conflicting model metadata: {source} and {destination}')
             target = destination.with_name(f'{destination.stem}.legacy-{sha}.html').relative_to(base).as_posix()

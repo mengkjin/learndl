@@ -67,6 +67,23 @@ class ConsoleEntryTest(unittest.TestCase):
         self.assertIn(b'data-wait-route="true"', connecting.wfile.getvalue())
 
         manager.return_value.submit.reset_mock()
+        manager.return_value.snapshot.side_effect = None
+        identity = {'pid': 871, 'created': 1234.125}
+        manager.return_value.snapshot.return_value = {**identity, 'state': 'starting'}
+        startup = request('/?lang=en', local).wfile.getvalue()
+        self.assertIn(b'href="/?lang=en&amp;recovery=1"', startup)
+        self.assertIn(b'http-equiv="refresh"', startup)
+        for state, url in [('starting', '/?recovery=1&lang=en'), ('unavailable', '/?lang=en')]:
+            with self.subTest(state=state):
+                manager.return_value.snapshot.return_value = {**identity, 'state': state}
+                recovery = request(url, local).wfile.getvalue()
+                self.assertIn(b'button id="recover-archive" data-pid="871" data-created="1234.125"', recovery)
+                self.assertIn(b'data-token="fresh-token"', recovery)
+                self.assertNotIn(b'http-equiv="refresh"', recovery)
+                guest = request(url, forwarded).wfile.getvalue()
+                self.assertNotIn(b'button id="recover-archive"', guest)
+                self.assertNotIn(b'fresh-token', guest)
+        manager.return_value.submit.assert_not_called()
         manager.return_value.snapshot.side_effect = [{'state': 'stopping'}, {'state': 'stopped'}]
         waiting = request('/stopped?lang=en', local)
         self.assertIn(b'http-equiv="refresh"', waiting.wfile.getvalue())

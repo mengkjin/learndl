@@ -33,7 +33,7 @@ from .storage import (
     BAR_IPC, RAW_IPC, SpaceDeferred, atomic_frame, check_space, date_lock, disk_full, frame_bytes,
 )
 
-__all__ = ['collect_daily_actions_through', 'run']
+__all__ = ['collect_daily_actions_through', 'publication_outputs', 'publication_target', 'run']
 
 START = 20070101
 END = 20261124
@@ -60,6 +60,31 @@ def fingerprint(path: Path) -> str:
 
 def file_matches(path: Path, digest: str) -> bool:
     return path.is_file() and fingerprint(path) == digest
+
+
+def publication_target(date: int, output: dict) -> Path:
+    """Resolve stock-period receipts saved before the trade database directory rename."""
+    path = Path(output['target'])
+    legacy = PATH.db / 'DB_trade_ts'
+    if path.is_relative_to(legacy):
+        key = path.relative_to(legacy).parts[0]
+        current = DBPath('trade', key).path_exact(date)
+        if current == PATH.db / 'DB_trade' / path.relative_to(legacy):
+            return current
+    return path
+
+
+def publication_outputs(date, revision, prepared):
+    """Resolve both sides of a staged rename from the same original receipt."""
+    for output in prepared['outputs']:
+        original = Path(output['target'])
+        target = publication_target(date, output)
+        if target != original:
+            stage = Path(f'.{revision}_stage') / original.name
+            if Path(output['staged']) != original.parent / stage:
+                raise ValueError(f'{date}: unexpected staged path for {original}')
+            output = {**output, 'target': str(target), 'staged': str(target.parent / stage)}
+        yield output
 
 
 def sync_directory(path: Path) -> None:
@@ -659,7 +684,7 @@ class Migration:
         self.mark(self.repair_stage('done'), date, prepared['counts'])
 
     def publish_files(self, date: int, prepared: dict, revision: str = REPAIR):
-        for item in prepared['outputs']:
+        for item in publication_outputs(date, revision, prepared):
             target, pending = Path(item['target']), Path(item['staged'])
             digest = item['digest']
             if file_matches(target, digest):

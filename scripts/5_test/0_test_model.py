@@ -24,7 +24,7 @@
 #       desc : end date
 # file_previewer:
 #   name : "Model Output File Previewer"
-#   path: "models/{model_name}/results/training_output.html"
+#   path: "model-log:{model_name}"
 #   height : 600 # optional
 
 from src.proj.util.script import ScriptTool

@@ -9,7 +9,8 @@ __REFRESH__
   :root {color-scheme:dark;background:#10161e;color:#e2e8f0;font:16px/1.55 system-ui,sans-serif}
   main {max-width:34rem;margin:12vh auto 0;padding:0 20px}
   h1 {font-size:26px}
-  a {display:inline-block;color:#97e3d5;background:#203236;border:1px solid #3e6763;border-radius:6px;padding:8px 14px}
+  a, button {display:inline-block;color:#97e3d5;background:#203236;border:1px solid #3e6763;border-radius:6px;padding:8px 14px}
+  button {font:inherit;cursor:pointer}
   pre {white-space:pre-wrap;overflow-wrap:anywhere}
   pre:empty {display:none}
 </style>
@@ -19,9 +20,29 @@ __REFRESH__
   <p id="connection-status" role="status">__MESSAGE__</p>
   <pre>__ERROR__</pre>
   <a id="archive-destination" href="__ARCHIVE_DESTINATION__">__OPEN__</a>
+  __RECOVERY_CONTROL__
 </main>
 <script src="/monitor-navigation.js"></script>
 <script>
+const recover = document.getElementById('recover-archive');
+recover?.addEventListener('click', async () => {
+  const {pid, created, token} = recover.dataset;
+  const english = document.documentElement.lang === 'en';
+  if (!window.confirm(english ? `Restart Project Archive process ${pid}?` : `确认重启项目档案进程 ${pid}？`)) return;
+  recover.disabled = true;
+  try {
+    const response = await fetch('/api/action', {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+      body: JSON.stringify({service: 'experiments', action: 'restart', pid: Number(pid), created: Number(created)}),
+    });
+    if (!response.ok) throw Error((await response.json()).error || response.statusText);
+    location.replace(document.getElementById('archive-destination').href);
+  } catch (error) {
+    document.getElementById('connection-status').textContent = error.message;
+    recover.disabled = false;
+  }
+});
 if (document.body.dataset.waitRoute === 'true') {
   const archiveLink = document.getElementById('archive-destination');
   monitorNavigation.waitForRoute(archiveLink.href, document.documentElement.lang)

@@ -25,7 +25,7 @@ from .storage import RAW_IPC
 from .sec_history_polars import ID, QUOTE, TOTALS, DAILY_VOLUME_TOLERANCE, daily_reference
 from .sec_none_migration import (
     KEYS, MINUTE_BATCH_SIZE, SEC, Migration, date_lock, file_matches, fingerprint,
-    sync_directory, to_order_book_ids, valid_quote, valid_raw_day, write_frame,
+    publication_outputs, publication_target, sync_directory, to_order_book_ids, valid_quote, valid_raw_day, write_frame,
 )
 
 DATE = 20260608
@@ -193,7 +193,7 @@ def _backup(path: Path, destination: Path) -> None:
 
 
 def _retain_known_gap(job: Migration, date: int) -> bool:
-    from .sec_storage_recovery import publication_target, published_matches
+    from .sec_storage_recovery import published_matches
 
     known = KNOWN_NATIVE_GAPS.get(date)
     if known is None or job.read(f'{FLAGGED_REVISION}_missing', date) != known:
@@ -225,7 +225,7 @@ def _retain_known_gap(job: Migration, date: int) -> bool:
 
 
 def repair_native_day(job: Migration, date: int = DATE, *, revision: str = REVISION) -> bool:
-    from .sec_storage_recovery import publication_target, published_matches
+    from .sec_storage_recovery import published_matches
 
     directory = job.state / revision
     if revision != REVISION:
@@ -246,6 +246,8 @@ def repair_native_day(job: Migration, date: int = DATE, *, revision: str = REVIS
         if revision == REVISION:
             Logger.stdout(f'RCQuant {date}: checking native minute download and publication')
         prepared = job.read(f'{revision}_prepared', date)
+        if prepared is not None:
+            prepared['outputs'] = list(publication_outputs(date, revision, prepared))
         archive = job.minute_path(date)
         previous = archive.parent / f'.{revision}_backup' / archive.name
         if prepared is None or not all(

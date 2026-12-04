@@ -105,7 +105,9 @@ def main():
             self.wfile.write(payload)
 
         def archive_entry_page(self, path, query):
-            params = [(key, value) for key, value in parse_qsl(query, keep_blank_values=True) if key != 'recovery']
+            query_params = parse_qsl(query, keep_blank_values=True)
+            recovery = ('recovery', '1') in query_params
+            params = [(key, value) for key, value in query_params if key != 'recovery']
             suffix = '?' + urlencode(params) if params else ''
             english = dict(params).get('lang') == 'en'
             destination = '/' + suffix
@@ -145,7 +147,22 @@ def main():
                     message = ('项目档案无法启动。', 'Project Archive could not start.')
                     code = 503
             page = (Path(__file__).parent / 'archive' / 'connect.html').read_text()
-            error = '' if is_guest(self.headers) else current.get('error', '')
+            guest = is_guest(self.headers)
+            error = '' if guest else current.get('error', '')
+            control = ''
+            pid, created = current.get('pid'), current.get('created')
+            if (path == '/' and not guest and current['state'] in ('starting', 'unavailable')
+                    and type(pid) is int and type(created) in (int, float)):
+                if recovery or current['state'] == 'unavailable':
+                    refresh = False
+                    label = f'Restart Project Archive (PID {pid})' if english else f'重启项目档案（PID {pid}）'
+                    control = (f'<button id="recover-archive" data-pid="{pid}" data-created="{created}" '
+                               f'data-token="{token}">{label}</button>')
+                else:
+                    href = '/?' + urlencode([*params, ('recovery', '1')])
+                    label = 'Recover Project Archive' if english else '恢复项目档案'
+                    control = f'<a href="{escape(href, quote=True)}">{label}</a>'
+            page = page.replace('__RECOVERY_CONTROL__', control)
             values = {
                 '__LANG__': 'en' if english else 'zh',
                 '__TITLE__': 'Project Archive' if english else '项目档案',

@@ -297,6 +297,20 @@ def conditional_path(format_str : str , params : dict[str, Any] , root: Path = P
         The resolved path string.
     """
     params = params | {'PATH' : PATH , 'MACHINE' : MACHINE}
+    if format_str.startswith('model-log:'):
+        model = Path(format_str.removeprefix('model-log:').format(**params))
+        if model.is_absolute() or len(model.parts) != 2 or any(part.startswith('.') for part in model.parts):
+            return ''
+        base = PATH.model / model
+        if not base.resolve().is_relative_to(PATH.model.resolve()):
+            return ''
+        for folder in ('logs/html', 'run_logs/html', 'html'):
+            files = [p for p in (base / folder).glob('*.html')
+                     if p.is_file() and p.resolve().is_relative_to(base.resolve())]
+            if files:
+                return str(max(files, key=lambda p: (p.stat().st_mtime_ns, p.name)))
+        old = base / 'results/training_output.html'
+        return str(old) if old.is_file() and old.resolve().is_relative_to(base.resolve()) else ''
     if format_str.startswith('schedule:'):
         from src.proj.env.schedules import find_schedule_path
 

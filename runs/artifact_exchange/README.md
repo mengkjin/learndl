@@ -439,6 +439,8 @@ Since v0.7.23 model build packages also accept the five declared files under
 `metadata/` (property.jsonl, schedule_source.json, lifecycle.yaml,
 model_manifest.json and evaluation_manifest.json). The receiver maps historical
 paths on delivery. The build fingerprint, sequence and run IDs still govern
-deduplication. Per-run captures live under `logs/html/`; the build index remains
-`build.json`. Upgrade receivers before publishers. See the
+deduplication. Per-run captures live under `logs/html/`. The receiver records each
+normalized historical capture path in `build.json` under `layout_aliases`, so later
+packets for an old path update its own file. Adoption keeps those routes. If the
+two indexes disagree on a route, adoption stops before moving either build. Upgrade receivers before publishers. See the
 [model layout runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).

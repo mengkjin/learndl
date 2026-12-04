@@ -2,19 +2,21 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 from typing import TypedDict
 
 import numpy as np
 import pandas as pd
 
-from src.proj import CALENDAR, DB, Dates, Logger, MACHINE
+from src.proj import CALENDAR, DB, Dates, Logger, MACHINE, PATH
 from src.shared.file_ops import atomic_json
 
 from . import bar_min
 from .initializer import MinDataType, QuotaExceeded
-from .sec_none_migration import EveningEnded
+from .sec_none_migration import EveningEnded, Migration
 from .storage import SpaceDeferred, check_space, date_lock, disk_full, frame_bytes
 
 __all__ = ['ALT_QUOTA_REACHED', 'backfill_alt_minutes']
@@ -129,7 +131,9 @@ def _backfill_day(
         return True, None
 
 
-def backfill_alt_minutes(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]:
+def backfill_alt_minutes(
+    guard: Callable[[], None], reserve_bytes: int, *, quota_day: str | None = None,
+) -> tuple[str, str]:
     """Run under the shared RCQuant execution lock and return a maintenance status."""
     now = CALENDAR.now(bj_tz=True)
     if now.hour < 21:
@@ -137,6 +141,21 @@ def backfill_alt_minutes(guard: Callable[[], None], reserve_bytes: int) -> tuple
     if not MACHINE.updatable:
         return 'skipped', f'{MACHINE.name} does not update RCQuant minute data'
 
+    if quota_day is None:
+        return _fill_gaps(guard, reserve_bytes)
+    state = bar_min.RQ_PATH / '.sec_none_migration'
+    state.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
+        job = Migration(bar_min.RQ_PATH, PATH.miscel / 'exfactor', db, started_at=None)
+        if job.read('quota_exhausted', quota_day):
+            return ALT_QUOTA_REACHED, f'RcQuant quota exceeded earlier on {quota_day} (Asia/Shanghai)'
+        status, details = _fill_gaps(guard, reserve_bytes)
+        if status == ALT_QUOTA_REACHED:
+            job.mark('quota_exhausted', quota_day)
+        return status, details
+
+
+def _fill_gaps(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]:
     path = bar_min.RQ_PATH / '.alt_minute_backfill' / 'cutoffs.json'
     cutoffs = _load_cutoffs(path)
     upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}

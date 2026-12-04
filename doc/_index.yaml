@@ -113,6 +113,10 @@
     - src/api/pkgs/model.py
     - src/proj/env/schedules.py
     - src/res/model/workflow/
+    - src/shared/model_provenance.py
+    - src/res/model/util/lifecycle.py
+    - src/automation/scheduling/training_maintenance.py
+    - scripts/.version_patch/0.7.23/
     - src/res/model/analytic/compare/README.md
     - src/res/rl_experimental/README.md
     - configs/schedule/current/

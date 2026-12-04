@@ -190,7 +190,7 @@ class NightlyTest(unittest.TestCase):
                                                     'day': daily.copy()})
                 self.assertTrue(missing.values[..., -1].isnan().all())
 
-    def test_old_completed_day_still_downloads_once_and_resumes_partial_publish(self):
+    def test_old_completed_day_downloads_once_and_resumes_partial_publish_after_db_rename(self):
         date = native.DATE
         path = self.job.minute_path(date)
         path.parent.mkdir()
@@ -199,9 +199,11 @@ class NightlyTest(unittest.TestCase):
         response = minute_frame(date).assign(order_book_id='000001.XSHE')
         fetch = Mock(return_value=response)
         instruments = pd.DataFrame({'code': ['000001.XSHE'], 'is_active': [True]})
+        trade = self.root / 'DB_trade_ts'
         def descriptor(_, key):
             return SimpleNamespace(
-                path_exact=lambda day: self.root / key / f'{day}.feather', clear_date_cache=lambda: None,
+                path_exact=lambda day: trade / key / str(day // 10000) / f'{key}.{day}.feather',
+                clear_date_cache=lambda: None,
             )
         original_publish = self.job.publish_files
 
@@ -212,10 +214,12 @@ class NightlyTest(unittest.TestCase):
         with patch.object(self.job, 'direct_none', fetch), \
                 patch.object(migration.bar_min, 'rcquant_instrument_list', return_value=instruments), \
                 patch.object(migration, 'DBPath', side_effect=descriptor), \
+                patch.object(migration, 'PATH', SimpleNamespace(db=self.root)), \
                 patch.object(native.DB, 'load_pl', return_value=pl.DataFrame()):
             with patch.object(self.job, 'publish_files', side_effect=interrupt), self.assertRaises(migration.EveningEnded):
                 native.repair_native_day(self.job)
             self.assertIsNone(self.job.read(f'{native.REVISION}_done', date))
+            trade = trade.rename(self.root / 'DB_trade')
             self.assertTrue(native.repair_native_day(self.job))
             self.assertTrue(native.repair_native_day(self.job))
             fetch.assert_called_once_with(date, ['000001.XSHE'])
@@ -225,6 +229,50 @@ class NightlyTest(unittest.TestCase):
                 self.assertTrue(migration.file_matches(Path(output['target']), output['digest']))
                 self.assertEqual(pl.read_ipc(output['target'], memory_map=False)['num_trades'].sum(),
                                  response['num_trades'].sum())
+
+    def test_historical_prepared_periods_resume_publication_and_compression_after_rename(self):
+        from pyarrow import feather
+
+        date = 20081023
+        trade = self.root / 'DB_trade_ts'
+        outputs = []
+        frame = pl.DataFrame({'num_trades': [1, 2, 3] * 1000})
+
+        def descriptor(_, key):
+            parent = trade / key
+            return SimpleNamespace(parent=parent, clear_date_cache=lambda: None,
+                                   path_exact=lambda d: parent / str(d // 10000) / f'{key}.{d}.feather')
+
+        for period in migration.bar_min.SEC_PERIODS:
+            target = descriptor('trade', migration.bar_min.src_key(migration.SEC, period)).path_exact(date)
+            pending = target.parent / f'.{migration.REPAIR}_stage' / target.name
+            pending.parent.mkdir(parents=True)
+            frame.write_ipc(pending)
+            outputs.append({'target': str(target), 'staged': str(pending), 'digest': migration.fingerprint(pending)})
+        stage = self.job.repair_stage('prepared')
+        self.job.mark(stage, date, {'outputs': outputs})
+        with (patch.object(migration, 'PATH', SimpleNamespace(db=self.root)),
+              patch.object(recovery, 'PATH', SimpleNamespace(db=self.root)),
+              patch.object(recovery, 'DBPath', side_effect=descriptor),
+              patch.object(migration, 'DBPath', side_effect=descriptor)):
+            self.job.publish_files(date, {'outputs': outputs[:1]})
+            trade = trade.rename(self.root / 'DB_trade')
+            self.job.publish_files(date, self.job.require_record(stage, date))
+            self.job.publish_files(date, self.job.require_record(stage, date))
+            # Simulate an already compressed file whose checkpoint predates the directory rename.
+            first = recovery.publication_target(date, outputs[0])
+            frame.write_ipc(first, compression='lz4')
+            self.job.mark(recovery.PERIOD_TRANSCODE, outputs[0]['target'], {
+                'before': outputs[0]['digest'], 'after': migration.fingerprint(first),
+                'identity': migration.bar_min.minute_identity(first),
+            })
+            with patch.object(feather, 'write_feather', wraps=feather.write_feather) as write:
+                recovery.transcode_periods(self.job, [date])
+                recovery.transcode_periods(self.job, [date])
+            self.assertEqual(write.call_count, len(outputs) - 1)
+            self.assertTrue(all(recovery.published_matches(self.job, date, item) for item in outputs))
+            self.assertEqual(self.job.read(recovery.PERIOD_TRANSCODE, 'complete'), [date])
+            self.assertFalse((self.root / 'DB_trade_ts').exists())
 
     def test_native_legacy_receipt_survives_zstd_with_interrupted_commit(self):
         date = native.DATE
@@ -623,7 +671,8 @@ class NightlyTest(unittest.TestCase):
         def descriptor(_, key):
             return SimpleNamespace(path_exact=lambda d: self.root / 'DB_trade' / key / '2008' / f'{key}.{d}.feather')
         with (patch.object(native, 'FLAGGED_DATES', (date,)), patch.object(recovery, 'PATH', SimpleNamespace(db=self.root)),
-              patch.object(recovery, 'DBPath', side_effect=descriptor),
+              patch.object(migration, 'PATH', SimpleNamespace(db=self.root)),
+              patch.object(migration, 'DBPath', side_effect=descriptor),
               patch.object(self.job, 'direct_none', side_effect=AssertionError('unexpected download'))):
             identity = native.redownload_flagged_days(self.job)
             (self.root / 'DB_trade_ts').rename(self.root / 'DB_trade')

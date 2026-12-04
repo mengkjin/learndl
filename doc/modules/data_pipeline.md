@@ -461,7 +461,7 @@ This means adding a short-history block will trim dates from all other blocks. B
 `DataBlock.blocks_ffill(blocks, fillna='guess')` forward-fills factor blocks (non-OHLCV, non-y) by default. Return blocks (`y`) and intraday blocks are not filled.
 
 ### `FREQUENT_DBS` caching
-`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). Reads of 500+ dates use the dump and only fetch missing dates from the DB.
+`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). A first read can seed the cache even when it requests one date or a subset of columns. The dump keeps all source columns. Reads of 500+ dates reuse the dump, fetch missing dates and include newly encountered columns before selecting the caller's requested features.
 
 
 ## Ownership and price publication (2026-11)

@@ -10,7 +10,7 @@ The platform-specific launchers are `runs/launch.sh` and `runs/launch.bat`. The 
 
 ## Streamlit pipeline manager
 
-`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/util/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. A leading dot or underscore keeps an entry out of the normal script selector.
+`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/util/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector.
 
 The backend under `src/api/util/backend/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
 
@@ -20,7 +20,7 @@ The backend under `src/api/util/backend/` parses script headers, builds subproce
 uv run --frozen python -m src.api.learndl_monitor
 ```
 
-The CLI starts or reuses the detached controller. Its homepage at port 8500 opens Project Archive, which starts on demand at port 8505. The existing private Tailscale homepage follows the same route. If the archive fails to start, the controller shows an error and a link to retry. The old `/?recovery=1` bookmark now opens Project Archive. Operational service configuration is documented at [automation configuration](../../configs/automation/README.md) and in the [scheduling guide](../../runs/scheduling/README.md).
+The CLI starts or reuses the detached controller. Its homepage at port 8500 opens Project Archive, which starts on demand at port 8505. The existing private Tailscale homepage follows the same route. If startup fails, the controller shows an error and a link to retry. When an Archive process is alive but unresponsive, a local administrator can follow **Recover Project Archive** from the waiting page or open `/?recovery=1`, check the displayed PID and confirm the restart. The controller verifies the PID and process creation time before stopping it. When the service is healthy, the bookmark opens Project Archive. Operational service configuration is documented at [automation configuration](../../configs/automation/README.md) and in the [scheduling guide](../../runs/scheduling/README.md).
 
 Project Archive includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters.
 

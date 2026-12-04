@@ -117,7 +117,9 @@ A confirmed empty session ends the history search for that asset. The date and
 reason are stored in `PATH.miscel/Rcquant/.alt_minute_backfill/cutoffs.json`.
 Other assets and newer gaps remain eligible.
 
-Before 21:00 Beijing time or when RCQuant's daily quota runs out, this stage
+Before 21:00 Beijing time or on hosts where RCQuant updates are disabled, this
+stage skips before opening the quota ledger or creating its state directory.
+When RCQuant's daily quota runs out, this stage
 yields to `rcquant_minutes`. Both download stages share the night's quota
 checkpoint. After exhaustion, stock maintenance can still verify local files
 and replay complete inputs. If a required download remains, it stays pending
@@ -171,7 +173,11 @@ previous version. The `price_check` checkpoint compares `000001.XSHE`
 OHLC against Tushare and include the previous gate result when available.
 The archive format marker and file checksums govern the source used for repair.
 Interrupted publications resume from their staged files when
-using the same repair version. A quota interruption resumes on the next
+using the same repair version. After the `DB_trade_ts` to `DB_trade` rename,
+nightly resolves both the target and its staged file from the saved receipt.
+Historical period compression also accepts the original publication paths and
+per-file conversion receipts. The existing SQLite ledger can be reused in place.
+A quota interruption resumes on the next
 scheduled evening. The dedicated 2026-06-08 native repair has completed. Its
 `native_20260608_v1` receipt identifies the published day and preserves downstream
 checkpoints across upgrades. Nightly resumes ordinary history directly. An archive

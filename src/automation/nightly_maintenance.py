@@ -134,22 +134,11 @@ def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
 
 
 def _rcquant_alt_minutes(guard: Callable[[], None], slot: float) -> tuple[str, str]:
-    from src.data.download.other_source.rcquant import bar_min
-    from src.data.download.other_source.rcquant.alt_minute_backfill import ALT_QUOTA_REACHED, backfill_alt_minutes
-    from src.data.download.other_source.rcquant.sec_none_migration import Migration
+    from src.data.download.other_source.rcquant.alt_minute_backfill import backfill_alt_minutes
     from src.data.download.other_source.rcquant.storage import GIB
 
     night = datetime.fromtimestamp(slot, ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
-    state = bar_min.RQ_PATH / '.sec_none_migration'
-    state.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
-        job = Migration(bar_min.RQ_PATH, PATH.miscel / 'exfactor', db, started_at=None)
-        if job.read('quota_exhausted', night):
-            return ALT_QUOTA_REACHED, f'RcQuant quota exceeded earlier on {night} (Asia/Shanghai)'
-        status, details = backfill_alt_minutes(guard, _disk_reserve_gib() * GIB)
-        if status == ALT_QUOTA_REACHED:
-            job.mark('quota_exhausted', night)
-        return status, details
+    return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB, quota_day=night)
 
 
 HANDLERS = {
