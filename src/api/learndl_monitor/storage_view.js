@@ -6,6 +6,7 @@ function mountStorageInsights(root, {api, base, lang, reportWarnings}) {
   const reportOrigin = new URL(base).origin;
   let disposed = false;
   const sourceKey = 'learndl-storage-source';
+  const listHeightKey = 'learndl-storage-list-height';
 
   const savedSource = localStorage.getItem(sourceKey) || '';
   let selection = savedSource === 'local' || /^remote:.+/.test(savedSource) ? savedSource : '';
@@ -65,6 +66,7 @@ function mountStorageInsights(root, {api, base, lang, reportWarnings}) {
     address.searchParams.set('archive', '1');
     address.searchParams.set('view', loaded.view);
     address.searchParams.set('lang', lang);
+    address.searchParams.set('listHeight', localStorage.getItem(listHeightKey) || '');
     report.src = address.href;
     reportTimer = setTimeout(() => {
       loaded.failed = true;
@@ -81,6 +83,14 @@ function mountStorageInsights(root, {api, base, lang, reportWarnings}) {
     if (message.type === 'learndl-storage-size') {
       if (Number.isSafeInteger(message.height) && message.height > 0 && message.height <= 20000) {
         report.style.height = message.height + 'px';
+      }
+      return;
+    }
+    if (message.type === 'learndl-storage-list-height') {
+      if (message.height === null) {
+        localStorage.removeItem(listHeightKey);
+      } else if (Number.isSafeInteger(message.height) && message.height >= 240 && message.height <= 1600) {
+        localStorage.setItem(listHeightKey, String(message.height));
       }
       return;
     }

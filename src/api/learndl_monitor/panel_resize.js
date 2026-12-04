@@ -1,5 +1,9 @@
 // Let the panel keep its natural size until the user sets a dimension.
-function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min, max, initial}) {
+function bindPanelResize(handle, panel, {
+  axis, owner = panel, property, key, min, max, initial,
+  read = () => Number(localStorage.getItem(key)) || null,
+  save = value => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value),
+}) {
   const horizontal = axis === 'x', position = horizontal ? 'clientX' : 'clientY';
   const dimension = horizontal ? 'width' : 'height';
   const smaller = horizontal ? 'ArrowLeft' : 'ArrowUp';
@@ -10,7 +14,6 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
 
   const minimum = typeof min === 'function' ? min : () => min;
   const maximum = lower => Math.max(lower, max());
-  const saved = () => Number(localStorage.getItem(key)) || null;
   const write = size => {
     const lower = minimum(), upper = maximum(lower);
     const value = size == null ? null : Math.round(Math.max(lower, Math.min(upper, size)));
@@ -21,7 +24,7 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
     handle.setAttribute('aria-valuenow', value ?? Math.round(panel.getBoundingClientRect()[dimension]));
     return value;
   };
-  const restore = () => write(saved() ?? initial?.() ?? null);
+  const restore = () => write(read() ?? initial?.() ?? null);
   handle.setAttribute('role', 'separator');
   handle.setAttribute('aria-orientation', horizontal ? 'vertical' : 'horizontal');
   handle.setAttribute('aria-controls', panel.id);
@@ -39,7 +42,7 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
   });
   listen(handle, 'lostpointercapture', event => {
     if (drag?.pointer !== event.pointerId) return;
-    if (drag.value != null) localStorage.setItem(key, drag.value);
+    if (drag.value != null) save(drag.value);
     drag = null;
     handle.classList.remove('dragging');
   });
@@ -49,10 +52,10 @@ function bindPanelResize(handle, panel, {axis, owner = panel, property, key, min
     const current = panel.getBoundingClientRect()[dimension];
     const lower = minimum();
     const target = {[smaller]:current - 16, [larger]:current + 16, Home:lower, End:maximum(lower)}[event.key];
-    localStorage.setItem(key, write(target));
+    save(write(target));
   });
   listen(handle, 'dblclick', () => {
-    localStorage.removeItem(key);
+    save(null);
     restore();
   });
   listen(handle, 'focus', () => {

@@ -84,6 +84,7 @@ def main():
     def embed_snapshot(page, parent_origin):
         style = (assets / 'storage_snapshot.css').read_text(encoding='utf-8')
         script = '\n'.join((f'const storageParentOrigin = {json.dumps(parent_origin)};',
+                            (assets / 'panel_resize.js').read_text(encoding='utf-8'),
                             (assets / 'storage_snapshot.js').read_text(encoding='utf-8')))
         page = page.replace('</style>', f'</style><style>{style}</style>', 1)
         document, closing, suffix = page.rpartition('</html>')

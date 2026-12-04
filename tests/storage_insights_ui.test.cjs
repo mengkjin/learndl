@@ -217,7 +217,7 @@ test('report stays hidden until the selected view and language are ready', async
   assert.equal(report.hidden, false);
 });
 
-test('only the active report can set its frame height', async () => {
+test('only the active report can set its frame height and remember a valid list height', async () => {
   const app = page('remote:server');
   app.state.snapshot = 'local.html';
   await settle();
@@ -228,11 +228,17 @@ test('only the active report can set its frame height', async () => {
   assert.equal(report.style.height, '1400px');
   app.ready({data: {type: 'learndl-storage-size', view, height: 0}});
   assert.equal(report.style.height, '1400px');
+  app.ready({data: {type: 'learndl-storage-list-height', view, height: 1000}});
+  app.ready({data: {type: 'learndl-storage-list-height', view, height: 2000}});
   app.select('local');
   assert.equal(report.style.height, '');
+  assert.equal(new URL(report.src).searchParams.get('listHeight'), '1000');
   app.ready({data: {type: 'learndl-storage-size', view, height: 500}});
   assert.equal(report.style.height, '');
-
+  const localView = new URL(report.src).searchParams.get('view');
+  app.ready({data: {type: 'learndl-storage-list-height', view: localView, height: null}});
+  app.select('remote:server');
+  assert.equal(new URL(report.src).searchParams.get('listHeight'), '');
 });
 
 test('a report that fails to initialize can be retried', async () => {

@@ -1,7 +1,8 @@
 /* Enhance the embedded view of both current and previously saved storage snapshots. */
 (() => {
   const words = {
-    title: ['存储报告', 'Storage report'], source: ['来源', 'Source'], root: ['扫描目录', 'Scan root'],
+    title: ['扫描报告', 'Scan report'], storageDetails: ['存储详情', 'Storage details'],
+    source: ['来源', 'Source'], root: ['扫描目录', 'Scan root'],
     usage: ['项目占用', 'Project usage'], free: ['磁盘可用', 'Disk free'], total: ['磁盘容量', 'Disk capacity'],
     filesystems: ['文件系统', 'Filesystems'], missing: ['预期的绑定挂载缺失', 'Expected bind mount missing'],
     'wrong-source': ['绑定挂载来源不符', 'Unexpected bind source'],
@@ -16,6 +17,7 @@
     localBrowse: ['展开可读取扫描时保存的下级条目。', 'Expand to browse deeper entries from this scan.'],
     remoteBrowse: ['服务器报告可浏览至已收录的目录层级。', 'Browse the directory levels included in the server report.'],
     pathFilters: ['路径搜索与排序', 'Path search and sorting'], directoryList: ['目录列表', 'Directory listing'],
+    listHeight: ['调整列表高度', 'Resize list height'],
     search: ['搜索已载入路径', 'Search loaded paths'], placeholder: ['例如 DataBase 或 gru', 'e.g. DataBase or gru'],
     sort: ['排序', 'Sort by'], sizeOrder: ['占用量从大到小', 'Size (largest first)'], nameOrder: ['路径名称', 'Path name'],
     hidden: ['隐藏以 . 或 ~ 开头的名称', 'Hide names starting with . or ~'],
@@ -73,8 +75,10 @@
   const [usage, status, entries] = (field('Project usage') || '').split(' · ');
   const [total, free] = (field('Root filesystem') || '').split(' · ');
   const [started, finished] = (field('Started') || '').split(' · Finished: ');
-  const heading = element('div', 'report-heading');
-  heading.append(bind(element('h1'), 'title'));
+  const scanReport = element('details', 'scan-report');
+  scanReport.open = true;
+  const heading = element('summary', 'report-heading');
+  heading.append(bind(element('span', 'report-title'), 'title'));
   if (status) {
     const partial = status !== 'Status: Complete';
     heading.append(bind(element('span', 'report-status' + (partial ? ' partial' : '')), partial ? 'incomplete' : 'complete'));
@@ -149,16 +153,36 @@
   }
   const filters = element('details', 'report-filters');
   filters.append(bind(element('summary'), 'pathFilters'), actions);
+  const storageDetails = element('details', 'storage-details');
+  storageDetails.open = true;
+  tree.before(storageDetails);
   const listing = element('details', 'directory-list');
   listing.open = true;
-  tree.before(listing);
+  storageDetails.append(bind(element('summary', 'report-heading'), 'storageDetails'), filters, listing);
   const treeActions = element('div', 'report-actions');
-  listing.append(bind(element('summary'), 'directoryList'), treeActions, tree);
+  const heightHandle = element('div', 'directory-resize-edge');
+  listing.append(bind(element('summary'), 'directoryList'), treeActions, tree, heightHandle);
   for (const id of ['expand', 'collapse']) {
     const button = document.getElementById(id);
     if (button) treeActions.append(bind(button, id));
   }
-  header.replaceChildren(heading, metrics, ...(filesystems ? [filesystems] : []), details, notes, filters);
+  tree.id = 'storage-directory-rows';
+  tree.tabIndex = 0;
+  translated.push(() => {
+    tree.setAttribute('aria-label', t('directoryList'));
+    heightHandle.setAttribute('aria-label', t('listHeight'));
+  });
+  let preferredHeight = Number(view.get('listHeight')) || null;
+  bindPanelResize(heightHandle, tree, {
+    axis: 'y', property: '--list-height', min: 240, max: () => 1600,
+    read: () => preferredHeight,
+    save: height => {
+      preferredHeight = height;
+      notify('learndl-storage-list-height', {height});
+    },
+  });
+  scanReport.append(heading, metrics, ...(filesystems ? [filesystems] : []), details, notes);
+  header.replaceChildren(scanReport);
   const columns = element('div', 'tree-head');
   for (const key of ['item', 'size', 'share']) columns.append(bind(element('span'), key));
   tree.prepend(columns);
@@ -169,6 +193,7 @@
     if (errors !== '0') errorDetails.append(bind(element('p'), 'errorLimit'), footer.querySelector('ul'));
     footer.replaceChildren(errorDetails);
   }
+  scanReport.append(footer);
 
   const descriptions = new WeakMap();
   function localizeRows() {
