@@ -102,6 +102,14 @@ const labels={
  zh:{checking:'正在检查状态',start:'启动',open:'打开',restart:'重启',stop:'关闭',stopped:'已关闭',running:'运行中',starting:'启动中',stopping:'关闭中',restarting:'重启中',scanning:'扫描中',unavailable:'未就绪',managed:'控制台启动',external:'外部发现',confirm:'确认执行此操作？',descriptions:{mail_archive:'同步邮件、执行信息及附件',model_preview:'训练、测试日志与实验结果',compare:'已有模型结果的交互对比',experiments:'模型预览、管理、实验实例与存储洞察',tasks:'任务状态、运行输出与进程管理',storage:'磁盘占用、目录分布与快照报告',research:'数据、模型与研究工作流'}},
  en:{checking:'Checking status',start:'Start',open:'Open',restart:'Restart',stop:'Stop',stopped:'Stopped',running:'Running',starting:'Starting',stopping:'Stopping',restarting:'Restarting',scanning:'Scanning',unavailable:'Not ready',managed:'Console managed',external:'Discovered externally',confirm:'Confirm this operation?',descriptions:{mail_archive:'Synced mail and attachments',model_preview:'Training and test logs and results',compare:'Interactive comparison of existing model results',experiments:'Models, experiment instances and storage insights',tasks:'Task status, live output and process controls',storage:'Disk usage, directory insights and snapshot reports',research:'Data, models and research workflows'}}
 };
+Object.assign(labels.zh, {
+ exit:'退出', exitConfirm:'确认退出此服务？', exitGroupConfirm:'确认退出此服务并关闭它管理的所有底层服务？',
+ exitGroupHint:'退出并关闭底层服务', exitAdmin:'完整退出需要本机管理员权限',
+});
+Object.assign(labels.en, {
+ exit:'Exit', exitConfirm:'Exit this service?', exitGroupConfirm:'Exit this service and stop all its managed subservices?',
+ exitGroupHint:'Exit and stop managed subservices', exitAdmin:'Full exit requires a local administrator',
+});
 const t=key=>labels[lang][key]||key;
 async function request(path,options={}){
  const controller=new AbortController();
@@ -374,17 +382,24 @@ function render(){
   card.querySelector('h2 span:last-child').textContent=s[lang];
   card.querySelector('.tooltip').textContent=[labels[lang].descriptions[s.id],t(s.state),s.pid?`PID ${s.pid} · ${t(s.source)} · ${s.uptime}s · ${s.count} ${lang==='zh'?'个实例':'instance(s)'}`:'',s.url?monitorNavigation.address(s.url):`127.0.0.1:${s.port}`,s.snapshot,s.error].filter(Boolean).join('\n');
   const actions=card.querySelector('.actions');
-  for(const action of ['start','open','restart','stop']){
+  const stopping=['stopping','restarting'].includes(s.state);
+  const enabled={
+   start:s.state==='stopped',open:!!s.url,restart:['running','unavailable'].includes(s.state),
+   stop:!!s.pid&&!stopping,exit:s.exit_allowed&&(s.pid||s.has_subservices)&&!stopping,
+  };
+  for(const action of Object.keys(enabled)){
    let b=actions.querySelector('[data-action='+action+']');
    if(!b){b=element('button');b.dataset.action=action;actions.append(b);}
    b.textContent=t(action);b.className=action==='start'?'primary':'';
-   b.disabled=action==='start'?s.state!=='stopped':action==='open'?!s.url:action==='stop'?(!s.pid||['stopping','restarting'].includes(s.state)):!['running','unavailable'].includes(s.state);
+   b.disabled=!enabled[action];
+   if(action==='exit')b.title=t(s.exit_allowed===false?'exitAdmin':s.has_subservices?'exitGroupHint':'exit');
    if(batchActive()&&action!=='open')b.disabled=true;
    b.onclick=async()=>{
     let popup=null;
     try{
      if(action==='open'){await monitorNavigation.open(serviceAddress(s.url),lang);return;}
      if(['restart','stop'].includes(action)&&!confirm(`${t('confirm')}\n${s[lang]} · PID ${s.pid} · ${t(s.source)}`))return;
+     if(action==='exit'&&!confirm(`${t(s.has_subservices?'exitGroupConfirm':'exitConfirm')}\n${s[lang]}`))return;
      if(action==='start'){popup=window.open('','_blank');if(popup){popup.opener=null;popup.document.body.textContent=lang==='zh'?'正在启动…':'Starting…';}}
      b.disabled=true;await api('/api/action',{service:s.id,action,pid:s.pid,created:s.created});notifyChange();await refresh();
      if(action==='start'){

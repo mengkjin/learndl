@@ -140,6 +140,10 @@ def main():
             if self.path == '/api/services':
                 rows = manager.snapshots(key for key in SERVICES
                                          if key not in ARCHIVE_SERVICES.values() and (not guest or key in GUEST_SERVICES))
+                for row in rows:
+                    row['exit_allowed'] = not guest or permits_guest_action(
+                        'console', '/api/action', {'action': 'exit', 'service': row['id']},
+                    )
                 self.reply({'application': 'learndl-monitor',
                             'services': rows,
                             'preferences': preferences.read(), 'instance': instance,

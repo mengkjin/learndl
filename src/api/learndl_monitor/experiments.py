@@ -1,6 +1,7 @@
 """Loopback experiment dashboard manager with persistent multi-instance discovery."""
 from __future__ import annotations
 
+from contextlib import suppress
 import json
 from datetime import datetime, timezone
 import re
@@ -108,7 +109,7 @@ class Instances:
         path = self.state / 'limits.json'
         return json.loads(path.read_text()) if path.exists() else {'tensorboard': 5, 'optuna': 5}
 
-    def discover(self):
+    def discover(self, *, managed_only=False):
         rows = []
         username = psutil.Process().username()
         for process in psutil.process_iter(['pid', 'create_time', 'cmdline', 'username']):
@@ -121,6 +122,11 @@ class Instances:
                 module = argument(args, '-m')
                 kind = 'tensorboard' if 'tensorboard' in names or module == 'tensorboard.main' else 'optuna' if 'optuna-dashboard' in names or module == 'optuna_dashboard' else None
                 if kind is None:
+                    continue
+                record_path = self.state / f'{process.pid}.json'
+                record = json.loads(record_path.read_text()) if record_path.exists() else {}
+                owned = record.get('created') == process.info['create_time']
+                if managed_only and not owned:
                     continue
                 source = argument(args, '--logdir') if kind == 'tensorboard' else next((a for a in args if a.startswith('sqlite:///')), '')
                 if source.startswith('sqlite:///'):
@@ -141,9 +147,6 @@ class Instances:
                         healthy = response.status == 200
                 except OSError:
                     pass
-                record_path = self.state / f'{process.pid}.json'
-                record = json.loads(record_path.read_text()) if record_path.exists() else {}
-                owned = record.get('created') == process.info['create_time']
                 display = record.get('archive_source') if owned else None
                 display = display or source
                 rows.append(dict(pid=process.pid, created=process.info['create_time'], kind=kind, source=source,
@@ -155,6 +158,17 @@ class Instances:
             except (psutil.Error, OSError, ValueError):
                 continue
         return sorted(rows, key=lambda row: (row['created'], row['pid']))
+
+    def managed_processes(self) -> list[psutil.Process]:
+        """Find process trees for dashboards owned by this archive."""
+        targets = []
+        for row in self.discover(managed_only=True):
+            with suppress(psutil.NoSuchProcess):
+                process = psutil.Process(row['pid'])
+                if process.create_time() == row['created']:
+                    targets.extend(process.children(recursive=True))
+                    targets.append(process)
+        return targets
 
     def act(self, data, *, guest=False):
         from src.automation.patch_services import interface_operation

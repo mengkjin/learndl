@@ -111,6 +111,26 @@ class GuestAccessTest(unittest.TestCase):
         self.assertNotIn(b'http://127.0.0.1:8384/', guest_page)
         self.assertIn(b'id="syncthing-link" href="http://127.0.0.1:8384/" target="_blank"', admin_page)
 
+    def test_full_archive_exit_requires_local_access(self):
+        with patch.object(console, 'STATE', self.state), patch.object(console, 'Manager') as manager, \
+                patch('sys.argv', ['monitor', '--serve']):
+            manager.return_value.snapshots.return_value = [{'id': 'tasks'}, {'id': 'experiments'}]
+            manager.return_value.restart_status.return_value = None
+            request = self.handler(console, 8500, console.main)
+
+        self.assertEqual(request('/api/action', {'service': 'experiments', 'action': 'exit'})[0], 403)
+        manager.return_value.submit.assert_not_called()
+        self.assertEqual(request('/api/action', {'service': 'tasks', 'action': 'exit'})[0], 202)
+        self.assertEqual(request('/api/action', {'service': 'experiments', 'action': 'exit'}, guest=False)[0], 202)
+        self.assertEqual(manager.return_value.submit.call_args_list, [
+            call('tasks', 'exit', None, None),
+            call('experiments', 'exit', None, None),
+        ])
+        guest_rows = json.loads(request('/api/services')[1])['services']
+        self.assertEqual({row['id']: row['exit_allowed'] for row in guest_rows}, {'tasks': True, 'experiments': False})
+        admin_rows = json.loads(request('/api/services', guest=False)[1])['services']
+        self.assertTrue(all(row['exit_allowed'] for row in admin_rows))
+
     def test_guest_can_preview_models_and_mail_but_cannot_manage_them(self):
         with patch.object(library_server, 'Library') as library:
             model = self.handler(library_server, 8507, lambda: library_server.main('model_preview', state=self.state))

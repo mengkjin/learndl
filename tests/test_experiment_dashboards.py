@@ -1,6 +1,7 @@
 """Temporary-state tests for experiment instance limits and process identity."""
 from __future__ import annotations
 
+import json
 import tempfile
 from types import SimpleNamespace
 import os
@@ -107,6 +108,29 @@ class ExperimentsTest(unittest.TestCase):
                 manager.locks['experiments'].release()
         process.terminate.assert_called_once()
         process.children.assert_not_called()
+
+    def test_archive_exit_targets_only_registered_dashboards_and_their_children(self):
+        processes = []
+        for pid, args in (
+                (101, ['python', '-m', 'tensorboard.main']),
+                (102, ['python', '-m', 'optuna_dashboard']),
+                (103, ['python', '-m', 'tensorboard.main'])):
+            process = MagicMock(pid=pid, info={'create_time': 100, 'username': 'operator', 'cmdline': args})
+            process.create_time.return_value = 100
+            processes.append(process)
+        for process, created in zip(processes, (100, 100, 90), strict=True):
+            (self.manager.state / f'{process.pid}.json').write_text(json.dumps({'created': created}))
+        subprocess = MagicMock(pid=104)
+        processes[0].children.return_value = [subprocess]
+        processes[1].children.return_value = []
+        owner = MagicMock()
+        owner.username.return_value = 'operator'
+        lookup = {process.pid: process for process in processes}
+        with patch('psutil.process_iter', return_value=processes), \
+                patch('psutil.Process', side_effect=lambda pid=None: owner if pid is None else lookup[pid]), \
+                patch('src.api.learndl_monitor.experiments.urlopen', side_effect=OSError):
+            self.assertEqual(self.manager.managed_processes(), [subprocess, *processes[:2]])
+        processes[2].children.assert_not_called()
 
     def test_stop_all_does_not_stop_another_dashboard_type(self):
         rows = [dict(kind='tensorboard', pid=123, created=1), dict(kind='optuna', pid=456, created=2)]

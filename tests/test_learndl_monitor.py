@@ -95,6 +95,40 @@ class MonitorTests(unittest.TestCase):
             process.terminate.assert_not_called()
             self.assertIn('identity changed', self.manager.errors['tasks'])
 
+    def test_exit_stops_archive_workers_even_when_archive_is_already_closed(self):
+        from src.api.learndl_monitor.experiments import Instances
+
+        app = MagicMock(pid=10)
+        dashboard = MagicMock(pid=100)
+        group = services.SERVICE_GROUPS['experiments']
+        self.assertCountEqual(group.services, ('model_preview', 'model_management', 'storage'))
+        members = {key: MagicMock(pid=pid) for pid, key in enumerate(group.services, 20)}
+        for process in (app, *members.values()):
+            process.create_time.return_value = float(process.pid)
+            process.children.return_value = []
+        processes = {process.pid: process for process in (app, *members.values())}
+        for parents in ([app], []):
+            with self.subTest(archive_running=bool(parents)):
+                discovered = {'experiments': parents, **{key: [process] for key, process in members.items()}}
+                with patch.object(self.manager, 'discover', side_effect=discovered.__getitem__), \
+                        patch.object(Instances, 'managed_processes', return_value=[dashboard]), \
+                        patch.object(services.psutil, 'Process', side_effect=processes.__getitem__), \
+                        patch.object(services, 'stop_processes') as stop:
+                    pid, created = (app.pid, app.create_time()) if parents else (None, None)
+                    self.manager.submit('experiments', 'exit', pid, created).join()
+                stop.assert_called_once_with([*members.values(), dashboard, *parents])
+                self.assertEqual(self.manager.errors['experiments'], '')
+
+    def test_exit_refuses_stale_archive_identity_before_collecting_workers(self):
+        archive = MagicMock(pid=123)
+        archive.create_time.return_value = 200
+        with patch.object(self.manager, 'discover', return_value=[archive]) as discover, \
+                patch.object(services, 'stop_processes') as stop:
+            self.manager.submit('experiments', 'exit', None, None).join()
+        discover.assert_called_once_with('experiments')
+        stop.assert_not_called()
+        self.assertIn('identity changed', self.manager.errors['experiments'])
+
     def test_parallel_operations_are_rejected(self):
         self.manager.locks['tasks'].acquire()
         with self.assertRaisesRegex(ValueError, 'already running'):

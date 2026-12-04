@@ -1,7 +1,9 @@
 """Service definitions, identity-checked discovery, and background operations."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -15,8 +17,8 @@ from urllib.parse import urlsplit
 import psutil
 
 __all__ = [
-    'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES',
-    'Manager', 'open_loopback', 'stop_processes',
+    'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES', 'SERVICE_GROUPS',
+    'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes',
 ]
 ROOT = Path(__file__).resolve().parents[3]
 STATE = ROOT / '.local_resources' / 'learndl_monitor'
@@ -62,6 +64,25 @@ def stop_processes(targets: list[psutil.Process]) -> None:
         for process in remaining:
             if running(process):
                 raise RuntimeError(f'Process {process.pid} did not stop')
+
+
+@dataclass(frozen=True)
+class ServiceGroup:
+    """Services and detached instances owned by a console card."""
+
+    services: tuple[str, ...]
+    managed_processes: Callable[[Path], list[psutil.Process]] | None = None
+
+
+def _archive_processes(state: Path) -> list[psutil.Process]:
+    from .experiments import Instances
+
+    return Instances(state).managed_processes()
+
+
+SERVICE_GROUPS = {
+    'experiments': ServiceGroup(tuple(ARCHIVE_SERVICES.values()), _archive_processes),
+}
 
 
 class Manager:
@@ -119,6 +140,7 @@ class Manager:
         process = processes[0] if processes else None
         result = dict(SERVICES[key], id=key, state=self.status[key] or ('running' if process else 'stopped'),
                       error=self.errors[key], pid=process.pid if process else None, created=process.info['create_time'] if process else None, count=len(processes), url='', source='', uptime=0)
+        result['has_subservices'] = key in SERVICE_GROUPS
         if process:
             result['uptime'] = int(time.time() - float(process.info['create_time']))
             result['source'] = 'managed' if key in self.children and self.children[key].pid == process.pid else 'external'
@@ -251,16 +273,29 @@ class Manager:
             return [process] if key in HEALTH_SERVICES else process.children(recursive=True) + [process]
         return []
 
+    def _exit_targets(self, key: str, processes: list[psutil.Process]) -> list[psutil.Process]:
+        targets = []
+        group = SERVICE_GROUPS.get(key)
+        if group is not None:
+            for child in group.services:
+                targets.extend(self._exit_targets(child, self.discover(child)))
+            if group.managed_processes is not None:
+                targets.extend(group.managed_processes(STATE))
+        for process in processes:
+            targets.extend(self._stop_targets(key, process, process.create_time()))
+        return targets
+
     def submit(self, key, action, identity, created=None):
         if not isinstance(key, str) or not isinstance(action, str):
             raise ValueError('Invalid service or operation')
-        if key not in SERVICES or action not in ('start', 'stop', 'restart', 'scan'):
+        if key not in SERVICES or action not in ('start', 'stop', 'exit', 'restart', 'scan'):
             raise ValueError('Unknown service or operation')
         if action == 'scan' and key != 'storage':
             raise ValueError('Scanning is only available for storage')
         if not self.locks[key].acquire(blocking=False):
             raise ValueError('An operation is already running')
-        self.status[key] = {'start': 'starting', 'stop': 'stopping', 'restart': 'restarting', 'scan': 'scanning'}[action]
+        self.status[key] = {'start': 'starting', 'stop': 'stopping', 'exit': 'stopping',
+                            'restart': 'restarting', 'scan': 'scanning'}[action]
         self.errors[key] = ''
         def work():
             try:
@@ -268,10 +303,13 @@ class Manager:
 
                 with interface_operation(STATE, key=key):
                     matches = self.discover(key)
-                    if action in ('stop', 'restart', 'scan'):
-                        if not matches or matches[0].pid != identity or matches[0].create_time() != created:
+                    if action in ('stop', 'exit', 'restart', 'scan'):
+                        current = (matches[0].pid, matches[0].create_time()) if matches else (None, None)
+                        if current != (identity, created) or (not matches and action != 'exit'):
                             raise ValueError('Service identity changed; refresh and try again')
-                    if action == 'scan':
+                    if action == 'exit':
+                        stop_processes(list(dict.fromkeys(self._exit_targets(key, matches[:1]))))
+                    elif action == 'scan':
                         record = json.loads((STATE / 'storage.json').read_text())
                         with open_loopback(Request(record['control'], data=b'{}', method='POST'), timeout=5):
                             pass

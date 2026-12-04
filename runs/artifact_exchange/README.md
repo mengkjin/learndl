@@ -298,6 +298,8 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
 常驻的「实例管理」可独立启停模型服务，并按类型显示 TensorBoard／Optuna 实例和数量上限。
 从模型预览打开实验，关闭标签后后台服务仍在运行。实例管理可打开、重启或关闭已有实验，
 也可按类型全部关闭。
+需要停止整组服务时，在控制台的「项目档案」卡片点击「退出」并确认。此操作需要本机管理员权限，
+会关闭项目档案、模型预览、模型管理、存储洞察以及归档管理的 TensorBoard／Optuna 实例，包括项目档案已关闭时仍在运行的实例。手动启动的实验实例继续运行。
 端口分别由 `LEARNDL_MAIL_ARCHIVE_PORT`、`LEARNDL_EXPERIMENTS_PORT`、
 `LEARNDL_MODEL_PREVIEW_PORT` 和 `LEARNDL_MODEL_MANAGEMENT_PORT` 配置。
 手机通过现有 Tailscale 私有入口访问。使用 SSH 转发时转发项目档案及所需的实验实例端口。

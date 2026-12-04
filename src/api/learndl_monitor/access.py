@@ -36,6 +36,15 @@ def project_origin(headers, service):
     return f'http://127.0.0.1:{port}'
 
 
+def _guest_can_exit(target: str) -> bool:
+    from .services import SERVICE_GROUPS
+
+    if target not in GUEST_SERVICES:
+        return False
+    group = SERVICE_GROUPS.get(target)
+    return group is None or all(_guest_can_exit(child) for child in group.services)
+
+
 def permits_guest_action(service, path, data):
     action = data.get('action')
     if service == 'console':
@@ -47,6 +56,8 @@ def permits_guest_action(service, path, data):
         if path in ('/api/preferences', '/api/restart'):
             return True
         target = data.get('service')
+        if path == '/api/action' and action == 'exit':
+            return isinstance(target, str) and _guest_can_exit(target)
         return (path == '/api/action' and action in ('start', 'stop', 'restart', 'scan')
                 and isinstance(target, str) and target in GUEST_SERVICES)
     if service == 'tasks':
