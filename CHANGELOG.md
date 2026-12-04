@@ -4,7 +4,7 @@
 
 ## v0.7.24
 
-- 各数据主机在维护窗口执行 `0.7.24/001`，迁移 `trade_ts.day`、`trade_ts.day_val` 原始缓存。新旧并存时按股票、日期和字段核对，以本机源表解决差异，验证后清理旧缓存。缺少必要的源日期时保留原件，详见[数据管线](doc/modules/data_pipeline.md#raw-cache-migration-in-v0724)。
+- 各数据主机在维护窗口执行 `0.7.24/001`，迁移 `trade_ts.day`、`trade_ts.day_val` 原始缓存。新旧并存时保留旧缓存并改名，后续读取按需补日期。已完成旧版补丁的主机沿用成功记录，中断的主机在更新代码后重试同一补丁。详见[数据管线](doc/modules/data_pipeline.md#raw-cache-migration-in-v0724)。
 - 修复 `FrameLoader` 的路径预检，使旧配置和仍待迁移的数据库目录都能通过统一的来源名解析加载。
 
 ## v0.7.23

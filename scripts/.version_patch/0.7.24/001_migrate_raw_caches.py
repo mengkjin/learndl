@@ -1,6 +1,6 @@
 # coding: utf-8
 # description: Reconcile raw daily caches after database source renaming.
-# content: Preserve canonical quotes and valuations, resolving differences from their source table.
+# content: Rename the validated legacy cache; refill newer dates on demand.
 # email: False
 # mode: os
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import shutil
 from pathlib import Path
 
@@ -20,7 +19,7 @@ from src.automation.version_patch import Context
 from src.data.util.classes.data_block import DataBlock
 from src.proj import Logger, PATH
 from src.proj.db.io.mmap import ArrayMemoryMap
-from src.proj.db.io.torch import torch_load, torch_save
+from src.proj.db.io.torch import torch_load
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
 
 __all__ = ['apply', 'verify']
@@ -66,79 +65,6 @@ def _read(path: Path) -> DataBlock:
     return block
 
 
-def _frame(block: DataBlock, pos: int) -> pd.DataFrame:
-    return pd.DataFrame(block.values[:, pos, 0, :].numpy(), index=block.secid, columns=block.feature)
-
-
-def _matches(expected: pd.DataFrame, actual: pd.DataFrame, *, subset: bool) -> bool:
-    if not expected.index.isin(actual.index).all() or not expected.columns.isin(actual.columns).all():
-        return False
-    aligned = expected if subset else expected.reindex(index=actual.index, columns=actual.columns)
-    values = actual.reindex(index=aligned.index, columns=aligned.columns)
-    return np.array_equal(aligned.to_numpy(), values.to_numpy(), equal_nan=True)
-
-
-def _reconcile(key: str, old: DataBlock, current: DataBlock, work: Path) -> bool:
-    """Stage an mmap only when the canonical cache needs data from the database."""
-    positions = {int(date): i for i, date in enumerate(current.date)}
-    securities, features = pd.Index(current.secid), pd.Index(current.feature)
-    dtype = current.values.numpy().dtype
-    repaired: set[int] = set()
-    checked = 0
-    for i, day in enumerate(old.date):
-        date = int(day)
-        pos = positions.get(date)
-        actual = None if pos is None else _frame(current, pos)
-        if actual is not None and _matches(_frame(old, i), actual, subset=True):
-            continue
-        source = DataBlock.load_from_db('trade', key, dates=[date], vb_level='never')
-        if source.empty or source.date.tolist() != [date]:
-            raise ValueError(f'trade/{key} missing source date {date}; kept both caches')
-        truth = _frame(source, 0)
-        checked += 1
-        if actual is not None and _matches(truth, actual, subset=False):
-            continue
-        securities = securities.union(truth.index, sort=False)
-        features = features.union(truth.columns.tolist(), sort=False)
-        dtype = np.result_type(dtype, truth.to_numpy().dtype)
-        truth.to_pickle(work / f'{date}.pkl')
-        repaired.add(date)
-
-    Logger.stdout(f'trade/{key}: legacy dates={len(old.date)}, canonical dates={len(current.date)}, '
-                  f'source dates checked={checked}, corrected dates={sorted(repaired)}', vb_level=0)
-    if not repaired:
-        return False
-
-    dates = np.union1d(old.date, current.date)
-    securities = securities.sort_values()
-    staged = work / 'ready.mmap'
-    values = staged / 'values'
-    values.mkdir(parents=True)
-    shape = (len(securities), len(dates), 1, len(features))
-    payload = values / 'data.bin'
-    array = np.memmap(payload, mode='w+', dtype=dtype, shape=shape)
-    for i, day in enumerate(dates):
-        date = int(day)
-        frame = pd.read_pickle(work / f'{date}.pkl') if date in repaired else _frame(current, positions[date])
-        array[:, i, 0, :] = frame.reindex(index=securities, columns=features).to_numpy()
-    array.flush()
-    del array
-    with payload.open('rb') as stream:
-        os.fsync(stream.fileno())
-    atomic_json(values / 'meta.json', dict(array_type='Tensor', dtype=str(dtype), shape=shape))
-    torch_save(dict(date=dates, secid=securities.to_numpy(), feature=features.to_numpy(dtype=str)), staged / 'index.pt')
-    with (staged / 'index.pt').open('rb') as stream:
-        os.fsync(stream.fileno())
-    fsync_dir(staged)
-    restored = _read(staged)
-    for i, day in enumerate(dates):
-        date = int(day)
-        frame = pd.read_pickle(work / f'{date}.pkl') if date in repaired else _frame(current, positions[date])
-        if not _matches(frame, _frame(restored, i), subset=False):
-            raise ValueError(f'{staged}: staged verification failed for {date}')
-    return True
-
-
 def _recover(root: Path, key: str, work: Path) -> None:
     """Finish or roll back the two directory renames following an interrupted publication."""
     if not work.exists():
@@ -149,6 +75,22 @@ def _recover(root: Path, key: str, work: Path) -> None:
             work.rmdir()
             return
         raise ValueError(f'Unexpected patch workspace: {work}')
+    # If the quick replacement died before publication, keep all displaced
+    # caches recoverable until the legacy dump passes validation again.
+    displaced = _paths(work, f'trade.{key}')
+    if displaced:
+        if _paths(root, f'trade_ts.{key}'):
+            for item in displaced:
+                target = real_tree(root / item.name)
+                if target.exists():
+                    raise FileExistsError(target)
+                item.rename(target)
+            fsync_dir(root)
+        else:
+            published = _paths(root, f'trade.{key}')
+            if len(published) != 1:
+                raise ValueError(f'Missing or ambiguous published cache for {key}')
+            _read(published[0])
     previous = _paths(work, 'previous')
     if previous:
         original = previous[0]
@@ -177,37 +119,30 @@ def _recover(root: Path, key: str, work: Path) -> None:
 
 def _migrate(root: Path, key: str) -> None:
     work = real_tree(root / f'.raw-cache-0.7.24-{key}')
-    _recover(root, key, work)
-    for legacy in _paths(root, f'trade_ts.{key}'):
-        old = _read(legacy)
-        size = sum(p.stat().st_size for p in legacy.rglob('*') if p.is_file()) if legacy.is_dir() else legacy.stat().st_size
-        targets = _paths(root, f'trade.{key}')
-        if not targets:
-            target = root / f'trade.{key}{legacy.suffix}'
-            del old
-            legacy.rename(target)
-            fsync_dir(root)
-            _read(target)
-            Logger.stdout(f'Renamed {legacy.name} to {target.name}', vb_level=0)
-            continue
-        if len(targets) != 1:
-            raise ValueError(f'Ambiguous canonical caches: {targets}')
-        target = targets[0]
-        current = _read(target)
+    legacy = _paths(root, f'trade_ts.{key}')
+    if not legacy:
+        return
+    if len(legacy) != 1:
+        raise ValueError(f'Ambiguous legacy cache formats: {legacy}')
+    old = legacy[0]
+    _read(old)
+    target = root / f'trade.{key}{old.suffix}'
+    current = _paths(root, f'trade.{key}')
+    if current:
+        # Retain the displaced dumps until the legacy inode is published.
+        for path in current:
+            _read(path)
         work.mkdir()
         (work / 'owned').write_bytes(b'learndl-0.7.24/001')
-        rebuild = _reconcile(key, old, current, work)
-        del old, current
-        if rebuild:
-            target.rename(work / f'previous{target.suffix}')
-            fsync_dir(work)
-            fsync_dir(root)
-            (work / 'ready.mmap').rename(root / f'trade.{key}.mmap')
-            fsync_dir(root)
-        legacy.rename(work / legacy.name)
+        for path in current:
+            path.rename(work / path.name)
+        fsync_dir(work)
         fsync_dir(root)
-        _recover(root, key, work)
-        Logger.stdout(f'Retired verified legacy cache {legacy.name} ({size:,} bytes)', vb_level=0)
+    old.rename(target)
+    fsync_dir(root)
+    _read(target)
+    Logger.stdout(f'Renamed {old.name} to {target.name}; newer dates will load on demand', vb_level=0)
+    _recover(root, key, work)
 
 
 def apply(ctx: Context) -> None:

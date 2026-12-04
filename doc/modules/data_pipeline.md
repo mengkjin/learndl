@@ -48,16 +48,12 @@ normal update jobs.
 
 Patch `0.7.24/001` handles the two renamed frequent raw keys under
 `PATH.datablock/raw`: `trade_ts.day` and `trade_ts.day_val`. Stop external
-writers for this maintenance window. A lone legacy dump is validated and
-renamed in place. With an existing canonical dump, the patch compares values
-on the legacy axes, treating matching NaNs as equal. It checks missing or
-different dates against the local source table. Correct canonical values
-remain authoritative. Corrections are staged as an mmap, reopened and
-verified before publication and cleanup. Allow disk space for a replacement
-and its corrected daily slices. Missing source dates, malformed legacy dumps
-or ambiguous canonical formats during reconciliation require inspection and
-retry. The patch log lists corrected dates and the attempt records its key
-inventory. An interrupted publication is recovered on retry.
+writers for this maintenance window. An outstanding attempt validates the legacy
+dump and renames it in place. Recomputed canonical caches are discarded when
+a legacy dump exists. Subsequent business reads load the missing dates on
+demand. A host with only a canonical cache keeps it. Retry of the same patch
+ID cleans its owned staging directory after an interruption. A successful
+receipt for the original reconciler remains valid.
 
 The DB facade and frame/block loaders resolve legacy source aliases. RCQuant
 also recognizes old paths in pending publications and compression receipts.

@@ -1,4 +1,4 @@
-"""Exercise legacy raw caches, authoritative daily repairs and retry on isolated hosts."""
+"""Exercise legacy raw caches, legacy-first rename and retry on isolated hosts."""
 from __future__ import annotations
 
 import runpy
@@ -54,63 +54,67 @@ class RawCacheMigrationTest(TestCase):
                 self.assertEqual(target.stat().st_ino, inode)
                 target.rename(self.raw / f'unrelated.{ext}')
 
-    def test_canonical_superset_with_nan_deduplicates_without_db(self):
-        old = self.write('trade_ts.day.pt', [20240102], [float('nan')])
-        new = self.write('trade.day.mmap', [20240102, 20240103], [float('nan'), 9.])
-        inode = new.stat().st_ino
-        with patch.object(DataBlock, 'load_from_db', side_effect=AssertionError('unexpected source read')):
-            self.run_patch()
-        self.assertFalse(old.exists())
-        self.assertEqual(new.stat().st_ino, inode)
+    def test_legacy_wins_and_business_load_extends_missing_date(self):
+        from src.data.util.classes import data_block
+        from types import SimpleNamespace
 
-    def test_repair_missing_and_conflicting_dates_from_source(self):
-        dates = [20240102, 20240103, 20240104]
-        self.write('trade_ts.day.mmap', dates[:2], [1., 2.])
-        new = self.write('trade.day.pt', dates[1:], [3., 4.])
-
-        def source(src, key, *, dates, vb_level):
-            return DataBlock(torch.tensor([10.]).reshape(1, 1, 1, 1), [1], dates, ['close'])
-        with patch.object(DataBlock, 'load_from_db', side_effect=source):
+        days = [20240102, 20240103, 20240104]
+        old = self.write('trade_ts.day.mmap', days[:2], [1., 2.])
+        inode = old.stat().st_ino
+        new = self.write('trade.day.pt', days[1:], [99., 4.])
+        work = self.raw / '.raw-cache-0.7.24-day'
+        work.mkdir()
+        (work / 'owned').write_bytes(b'learndl-0.7.24/001')
+        (work / '20240102.pkl').write_bytes(b'partial')
+        with patch.object(DataBlock, 'load_from_db', side_effect=AssertionError('source read during patch')):
             self.run_patch()
+            self.run_patch()
+        self.assertFalse(work.exists())
         self.assertFalse(new.exists())
-        result = self.api['_read'](self.raw / 'trade.day.mmap')
-        self.assertEqual(result.date.tolist(), dates)
-        self.assertEqual(result.values.flatten().tolist(), [10., 10., 4.])
-        self.run_patch()
-
-    def test_missing_source_preserves_both_then_retry_keeps_valid_new(self):
-        old = self.write('trade_ts.day.pt', [20240102], [0.])
-        new = self.write('trade.day.feather', [20240102], [1.])
-        with patch.object(DataBlock, 'load_from_db', return_value=DataBlock()), self.assertRaisesRegex(ValueError, 'missing source'):
-            self.api['apply'](self.ctx)
-        self.assertTrue(old.exists())
-        self.assertTrue(new.exists())
-        with patch.object(DataBlock, 'load_from_db', return_value=self.api['_read'](new)):
-            self.run_patch()
-        self.assertTrue(new.exists())
-        self.assertFalse(old.exists())
+        self.assertEqual((self.raw / 'trade.day.mmap').stat().st_ino, inode)
+        fresh = DataBlock(torch.tensor([4.]).reshape(1, 1, 1, 1), [1], days[-1:], ['close'])
+        with (patch.object(data_block, 'PATH', SimpleNamespace(datablock=self.raw.parent)),
+              patch.object(data_block, 'FREQUENT_MIN_DATES', 1),
+              patch.object(DataBlock, 'load_from_db', return_value=fresh) as source):
+            block = DataBlock.load_raw('trade', 'day', dates=days)
+            self.assertEqual(list(source.call_args.kwargs['dates']), days[-1:])
+            source.assert_called_once()
+            self.assertEqual(block.values.flatten().tolist(), [1., 2., 4.])
 
     def test_recover_interrupted_canonical_swap(self):
         old = self.write('trade_ts.day.pt', [20240102], [1.])
-        new = self.write('trade.day.mmap', [20240102], [1.])
+        new = self.write('trade.day.mmap', [20240102], [9.])
         work = self.raw / '.raw-cache-0.7.24-day'
         work.mkdir()
         (work / 'owned').write_bytes(b'learndl-0.7.24/001')
         new.rename(work / 'previous.mmap')
         self.run_patch()
         self.assertFalse(old.exists())
-        self.assertTrue(new.exists())
+        self.assertFalse(new.exists())
+        self.assertEqual(self.api['_read'](self.raw / 'trade.day.pt').values.item(), 1.)
 
-    def test_reordered_axes_do_not_trigger_database_read(self):
-        date = [20240102]
-        for name, secid, features, values in (
-            ('trade_ts.day.pt', [10, 20], ['open', 'close'], [[1., 2.], [3., 4.]]),
-            ('trade.day.pt', [20, 10], ['close', 'open'], [[4., 3.], [2., 1.]]),
-        ):
-            torch.save(dict(date=date, secid=secid, feature=features,
-                            values=torch.tensor(values).reshape(2, 1, 1, 2)), self.raw / name)
-        with patch.object(DataBlock, 'load_from_db', side_effect=AssertionError('unexpected source read')):
-            self.run_patch()
+    def test_retry_after_quick_swap_interruption(self):
+        old = self.write('trade_ts.day.pt', [20240102], [3.])
+        newer = self.write('trade.day.pt', [20240103], [4.])
+        inode = old.stat().st_ino
+        original = Path.rename
+        def interrupt(path, dst):
+            if path == old:
+                raise OSError('interrupted')
+            return original(path, dst)
+        with patch.object(Path, 'rename', interrupt), self.assertRaisesRegex(OSError, 'interrupted'):
+            self.api['apply'](self.ctx)
+        self.run_patch()
+        self.assertEqual(newer.stat().st_ino, inode)
+        self.assertFalse(old.exists())
+
+    def test_original_success_receipt_remains_valid(self):
+        from src.automation import version_patch
+
+        item = version_patch.discover(PATH.main, '0.7.24')['0.7.24/001']
+        self.assertTrue(version_patch._matches_success(item, item.relative_path,
+                        '10fdd000027f07aba376b13c3af37683d86cf688c562ccb2e368100814bfbbf8'))
+        self.assertFalse(version_patch._matches_success(item, item.relative_path, 'unknown'))
 
     def test_empty_host_does_not_create_any_caches(self):
         self.raw.rmdir()

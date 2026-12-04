@@ -308,9 +308,13 @@ def _matches_success(patch: Patch, path: str, digest: str) -> bool:
         return False
     if digest == patch.digest:
         return True
-    # These exact revisions leave the data transformations and verification
-    # unchanged. They update the open-file probe or temporary-file handling.
+    # Only these exact historical success receipts satisfy the revised patch.
     compatible = {
+        # The original reconciliation already published a valid canonical cache.
+        'scripts/.version_patch/0.7.24/001_migrate_raw_caches.py': (
+            '10fdd000027f07aba376b13c3af37683d86cf688c562ccb2e368100814bfbbf8',
+            '9d871c4eb040d1d254646f52a315dd4c7154ca521b1b6661296b5baa0dcf2014',
+        ),
         'scripts/.version_patch/0.7.3/001_factor_residual_snapshot.py': (
             '81ba2996a6f47dfe6329a896fed6e5d7bcb2c9274c7816e378461ae6d6fcd5b1',
             '56f1a6df899a5828af288265bc85f1f3facbaedebaa50732037c310da54c089b',
