@@ -28,6 +28,9 @@ Watchdog can finalize earlier runs between patch attempts.
 Use an idle window for manual Git operations and stop external processes that
 write the same files before updating.
 
+For the v0.7.24 follow-up to the database rename, see the
+[raw cache migration and retry conditions](../../doc/modules/data_pipeline.md#raw-cache-migration-in-v0724).
+
 ## Patch contract
 
 Use `<version>/<number>_<name>.py`, for example `0.7.2/001_rename_config.py`.

@@ -16,7 +16,7 @@ FactorCategory1Loader
 from __future__ import annotations
 import pandas as pd
 
-from src.proj import PATH , DB , CALENDAR , Const , Base
+from src.proj import DB , CALENDAR , Const , Base
 from src.data.util import DataBlock
 
 __all__ = ['BlockLoader' , 'FrameLoader' , 'FactorLoader' , 'FactorCategory1Loader']
@@ -92,8 +92,10 @@ class FrameLoader(Base.BoundLogger):
         self.reserved_src = Base.ensure_name_list(reserved_src)
         self.use_alt = use_alt
 
-        assert PATH.db.joinpath(f'DB_{self.db_src}' , self.db_key).exists() , \
-            f'{PATH.db}/{self.db_src}/{self.db_key} not exists'
+        table = DB.DBPath(self.db_src, self.db_key)
+        assert table.by_date, f'{table} requires a date-indexed database'
+        path = table.parent
+        assert path.exists(), f'{path} not exists'
 
     def __repr__(self):
         return f'{self.__class__.__name__}(db_src={self.db_src},db_key={self.db_key},reserved_src={self.reserved_src},use_alt={self.use_alt})'
