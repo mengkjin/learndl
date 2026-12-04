@@ -127,6 +127,37 @@ class AltBackfillTest(unittest.TestCase):
         frame = pd.read_feather(self._path('trade', 'fut_min', DATES[-1]))
         self.assertEqual(frame['datetime'].iloc[0], pd.Timestamp('2010-01-05 21:01'))
 
+    def test_futures_validate_each_timestamp_and_retry_without_publishing_bad_rows(self):
+        monday = 20250421
+        good = pd.concat([_bars(FUT.instrument, stamp) for stamp in (
+            '2025-04-18 21:01', '2025-04-19 02:30', '2025-04-21 09:31')])
+        self.price.side_effect = None
+        for wrong in ('2032-06-17 10:15', '2025-04-18 10:15', '2025-04-20 21:01',
+                      '2025-04-21 01:30', '2025-04-21 21:01'):
+            for labelled in (False, True):
+                bad = pd.concat([good, _bars(FUT.instrument, wrong)])
+                self.price.return_value = bad.assign(trading_date=monday) if labelled else bad
+                with self.subTest(stamp=wrong, labelled=labelled), self.assertRaisesRegex(ValueError, 'session'):
+                    alt._backfill_day(monday, FUT, lambda: None, 0)
+                self.assertFalse(bar_min.raw_min_path(monday, FUT).exists())
+                self.assertFalse(self._path('trade', 'fut_min', monday).exists())
+        self.price.return_value = good.assign(trading_date=20250418)
+        with self.assertRaisesRegex(ValueError, 'session'):
+            alt._backfill_day(monday, FUT, lambda: None, 0)
+        stale = bar_min.provider_min_frame(_bars(FUT.instrument, '2032-06-17 10:15'), FUT)
+        bar_min.write_min(stale, monday, FUT)
+        self.price.return_value = good
+        self.assertEqual(alt._backfill_day(monday, FUT, lambda: None, 0), (True, None))
+        saved = pd.read_feather(self._path('trade', 'fut_min', monday))
+        self.assertEqual(saved['datetime'].tolist(), good.index.get_level_values('datetime').tolist())
+
+    def test_futures_do_not_infer_a_night_session_across_a_holiday(self):
+        self.price.side_effect = None
+        self.price.return_value = _bars(FUT.instrument, '2025-09-30 21:01')
+        with self.assertRaisesRegex(ValueError, 'session'):
+            alt._backfill_day(20251009, FUT, lambda: None, 0)
+        self.assertFalse(self._path('trade', 'fut_min', 20251009).exists())
+
     def test_publish_failure_reuses_raw_cache_next_run(self):
         self.dates.return_value = DATES[-1:]
         with patch.object(bar_min, '_save_bar', side_effect=OSError('failed to write database')):

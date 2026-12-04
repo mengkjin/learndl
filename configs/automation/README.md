@@ -109,7 +109,10 @@ The first stage, `rcquant_alt_minutes`, fills gaps in `trade/cb_min`,
 `trade/fut_min` and `trade/etf_min`. It walks trading dates newest first
 from the day before each asset's daily update starts (currently 2023-05-31)
 through 2010-01-01, handling CB, FUT and ETF in that order on each date. Futures
-night sessions are filed under their trading date with their original timestamps.
+night sessions retain their original timestamps. The backfill checks every bar against
+the requested day or its preceding night session, including Friday night for Monday.
+A supplied trading-date label must also match. A mismatched provider response leaves
+the gap open for retry. A mismatched raw cache is fetched again.
 A confirmed empty session ends the history search for that asset. The date and
 reason are stored in `PATH.miscel/Rcquant/.alt_minute_backfill/cutoffs.json`.
 Other assets and newer gaps remain eligible.
@@ -129,9 +132,11 @@ inputs can be repaired first. When RCQuant consumes the current window, formula
 repair resumes in a later window. The handler creates its manifest from
 published factor dates and processes formula changes before dependent values,
 existing statistics and existing fit and predict factor DataBlocks. Prior
-values are kept beside the originals in `.stock_factor_formulas_v1_backup`.
+values are kept beside the originals in `.stock_factor_formulas_v2_backup`.
 The manifest and receipts live in
-`.local_resources/<machine>/stock_factor_formulas_v1/progress.sqlite`.
+`.local_resources/<machine>/stock_factor_formulas_v1/progress-v2.sqlite`.
+Hosts with an earlier manifest (including a completed run) automatically start
+the revised pass under the same lock and retain their v1 backups and receipts.
 The existing cutoff and disk reserve apply. Subsequent runs reuse verified
 work and invalidate dependent receipts if a published input is replaced while
 the repair is in progress.

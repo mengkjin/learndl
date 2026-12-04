@@ -26,12 +26,14 @@ from src.proj.db.basic import dfHandler
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.output_lock import output_lock
 from src.res.factor.calculator import FactorCalculator
+from src.res.factor.defs.stock.level0.behavior import momentum_pead
 from src.res.factor.defs.stock.level0.fundamental import (
-    earning_classic, earning_sue, growth_acc, growth_classic, growth_trend, growth_yoyzscore,
+    earning_classic, earning_sue, earning_tsreg, growth_acc, growth_classic, growth_long, growth_rankdelta,
+    growth_trend, growth_yoyzscore, quality,
     valuation_dynamic, valuation_static,
 )
 
-_REVISION = 'stock_factor_formulas_v1'
+_REVISION = 'stock_factor_formulas_v2'
 _DEPENDENTS = (('btop_augment', 'cfev_augment', 'etop_augment'), ('valuation_augment',))
 _INTRADAY = (
     'inday_amap_orig', 'inday_regain_conf_persist', 'inday_trend_avg', 'inday_trend_std',
@@ -43,11 +45,15 @@ _INTRADAY = (
 
 
 def _factor_groups() -> tuple[tuple[str, ...], ...]:
-    valuation = tuple(n for n in valuation_static.__all__ if n.endswith(('_rank1y', '_rank3y'))
-                      and n != 'dtop_rank1y')
-    formulas = (*valuation, 'ebitev_ttm', 'ebitdaev_ttm', 'cfev', 'cfev_ttm', *valuation_dynamic.__all__, 'cfev_stability',
-                *_INTRADAY, *growth_acc.__all__, *growth_classic.__all__, *growth_trend.__all__, *growth_yoyzscore.__all__,
-                *earning_sue.__all__, *(n for n in earning_classic.__all__ if n.endswith('_zscore')))
+    # Dividend yield and its one-year rank only read unchanged daily trade data.
+    valuation = (n for n in valuation_static.__all__ if n not in ('dtop', 'dtop_rank1y'))
+    formulas = (
+        *valuation, *valuation_dynamic.__all__, *earning_classic.__all__, *earning_sue.__all__, *earning_tsreg.__all__,
+        *growth_acc.__all__, *growth_classic.__all__, *growth_long.__all__, *growth_rankdelta.__all__,
+        *growth_trend.__all__, *growth_yoyzscore.__all__, *quality.__all__, *_INTRADAY, *momentum_pead.__all__,
+        'outperform_sales', 'outperform_npro', 'sales_cagr1y_est', 'sales_cagr2y_est',
+        'npro_cagr1y_est', 'npro_cagr2y_est', 'epg_est',
+    )
     return (tuple(sorted(formulas)), *_DEPENDENTS)
 
 
@@ -176,9 +182,10 @@ def _stats(repair: _Repair, factors, manifest: dict[str, list[int]]) -> None:
 
 def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, str]:
     """Repair existing values before their statistics and published DataBlocks."""
-    root = PATH.local / MACHINE.name / _REVISION
+    # Share the original lock across revisions, but replay even completed v1 manifests.
+    root = PATH.local / MACHINE.name / 'stock_factor_formulas_v1'
     root.mkdir(parents=True, exist_ok=True)
-    with portalocker.Lock(root / 'repair.lock', timeout=0), closing(sqlite3.connect(root / 'progress.sqlite')) as db:
+    with portalocker.Lock(root / 'repair.lock', timeout=0), closing(sqlite3.connect(root / 'progress-v2.sqlite')) as db:
         repair = _Repair(db, guard, reserve_gib * GIB)
         if repair.read('run', 'complete'):
             return 'complete', f'{_REVISION} previously published'

@@ -27,6 +27,8 @@
 
 - doc: doc/modules/data_pipeline.md
   sources:
+    - configs/automation/nightly.yaml
+    - src/automation/nightly_maintenance.py
     - src/data/
     - src/api/pkgs/data.py
     - src/res/model/util/data/module_data.py
@@ -35,6 +37,9 @@
 
 - doc: doc/modules/factor_engine.md
   sources:
+    - src/automation/nightly_factor_repair.py
+    - src/data/loader/financial_data.py
+    - src/shared/numeric/ratios.py
     - src/res/factor/
     - src/api/pkgs/factor.py
     - configs/algo/opt_portfolio/

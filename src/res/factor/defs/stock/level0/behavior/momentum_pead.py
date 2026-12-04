@@ -5,6 +5,7 @@ Momentum PEAD factors for stock level0
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import lru_cache
 from threading import Lock
 from typing import Literal , TypeAlias
 
@@ -38,7 +39,6 @@ class PeadCalculator(Base.BoundLogger):
     Thread-safe, per-date cache for PEAD intermediate data (ann calendar + quotes).
     """
     running_days = 20
-    _cache : dict[int , PeadCalculator] = {}
 
     def __init__(self , date : int , **kwargs):
         assert date > 0 , f'date must be positive integer , got {date}'
@@ -50,18 +50,16 @@ class PeadCalculator(Base.BoundLogger):
 
     @classmethod
     def get(cls , date : int) -> PeadCalculator:
-        # Fast path: ann_cal / quotes are fixed after build; concurrent reads need no lock.
-        if date in cls._cache:
-            return cls._cache[date]
         with _pead_lock_keeper:
             lock = _pead_locks[date]
         with lock:
-            # Re-check inside lock: many pead_* factors share the same date in a
-            # thread pool; an outer "not in cache" would let every waiter repeat
-            # calc_ann_cal / calc_pead_quotes unless we guard the dict here.
-            if date not in cls._cache:
-                cls._cache[date] = cls(date)
-            return cls._cache[date]
+            return cls._for_date(date)
+
+    @classmethod
+    @lru_cache(maxsize=2)
+    def _for_date(cls, date: int) -> PeadCalculator:
+        """Share quotes across factors without retaining every date of a historical repair."""
+        return cls(date)
 
     def calc_ann_cal(self):
         ann_cal = get_profit_ann_dt(self.date).set_index(['date','secid'])

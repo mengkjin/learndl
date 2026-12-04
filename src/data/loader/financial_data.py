@@ -407,7 +407,12 @@ class FDataAccess(DateDataAccess):
         if df_acc.attrs.get(_PIT_BLOCKED):
             blocked = _pit_block_mask(df_acc, df_acc)
             years = df_acc.index.get_level_values('end_date') // 10000
-            blocked = blocked.groupby([df_acc.index.get_level_values('secid'), years]).cummax()
+            groups = [df_acc.index.get_level_values('secid'), years]
+            # The difference uses today's cumulative and its forward-filled predecessor.
+            # A missing quarter inherits the last input's conflict until a new filing arrives.
+            cumulative = blocked.astype('boolean').where(blocked | df_acc[val].notna())
+            cumulative = cumulative.groupby(groups).ffill().fillna(False)
+            blocked = cumulative | cumulative.groupby(groups).shift(fill_value=False)
             df_qtr = _apply_pit_mask(df_qtr, blocked.reindex(df_qtr.index, fill_value=False))
         return self._fin_hist_data_transform(df_qtr , val , df_acc , lastn , pivot , ffill)
 

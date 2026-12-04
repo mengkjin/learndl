@@ -10,6 +10,8 @@ uv run --frozen python scripts/4_train/2_schedule_model.py --schedule_name NAME 
 
 The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
 
+For the daily ASTGNN comparison, use the [three-model worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml). It starts fresh builds. Use the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) when comparing their five-day errors and ten-day RankIC.
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 

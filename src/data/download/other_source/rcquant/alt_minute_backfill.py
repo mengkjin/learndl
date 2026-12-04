@@ -25,6 +25,10 @@ _ASSETS = (MinDataType.CB, MinDataType.FUT, MinDataType.ETF)
 _BAR_COLUMNS = {'code', 'datetime', 'open', 'high', 'low', 'close', 'volume', 'amount'}
 
 
+class _WrongSession(ValueError):
+    """A minute cache or provider response belongs to a different partition."""
+
+
 class _Cutoff(TypedDict):
     date: int
     reason: str
@@ -51,15 +55,27 @@ def _has_valid_prices(frame: pd.DataFrame, codes: pd.Series, date: int, asset: M
     timestamps = pd.to_datetime(frame['datetime'], errors='coerce')
     if timestamps.isna().any() or not frame['code'].isin(codes).all():
         raise ValueError(f'{date} {asset}: invalid minute timestamps or unexpected instrument codes')
+    if timestamps.dt.tz is not None:
+        timestamps = timestamps.dt.tz_convert('Asia/Shanghai').dt.tz_localize(None)
+    target = pd.Timestamp(str(date))
+    days = timestamps.dt.normalize()
+    valid = days.eq(target)
     if asset == MinDataType.FUT:
-        # Night session timestamps can fall on an earlier calendar day.
         session = frame.get('trading_date')
-        if session is not None:
-            timestamps = pd.to_datetime(session.astype(str), format='mixed', errors='coerce')
-        else:
-            timestamps = None
-    if timestamps is not None and not timestamps.dt.strftime('%Y%m%d').eq(str(date)).all():
-        raise ValueError(f'{date} {asset}: minute response contains another trading session')
+        if session is not None and not pd.to_datetime(
+            session.astype(str), format='mixed', errors='coerce',
+        ).dt.strftime('%Y%m%d').eq(str(date)).all():
+            raise _WrongSession(f'{date} {asset}: minute response contains another trading session')
+        # Friday evening and its Saturday tail belong to Monday. A holiday
+        # between trading weekdays breaks the night session before reopening.
+        previous = pd.Timestamp(str(int(CALENDAR.td(date, -1))))
+        elapsed = timestamps - days
+        valid &= elapsed.between(pd.Timedelta(hours=8), pd.Timedelta(hours=16))
+        if previous + pd.offsets.BDay() == target:
+            valid |= days.eq(previous) & elapsed.ge(pd.Timedelta(hours=20, minutes=55))
+            valid |= days.eq(previous + pd.Timedelta(days=1)) & elapsed.le(pd.Timedelta(hours=2, minutes=30))
+    if not valid.all():
+        raise _WrongSession(f'{date} {asset}: minute response contains another trading session')
     close = pd.to_numeric(frame['close'], errors='coerce')
     return bool((np.isfinite(close) & close.gt(0)).any())
 
@@ -88,7 +104,11 @@ def _backfill_day(
         codes = instruments['code'].drop_duplicates()
         guard()
         frame = bar_min.load_min(date, asset)
-        if frame is None or frame.empty or not _has_valid_prices(frame, codes, date, asset):
+        try:
+            reusable = frame is not None and not frame.empty and _has_valid_prices(frame, codes, date, asset)
+        except _WrongSession:
+            reusable = False
+        if frame is None or not reusable:
             bar_min._require_rq_init()
             guard()
             response = bar_min.rq_get_price(codes.to_numpy(str), date, raise_on_quota=True)

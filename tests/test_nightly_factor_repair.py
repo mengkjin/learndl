@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -70,9 +71,70 @@ class NightlyFormulaRepairTest(unittest.TestCase):
             factor.update_periodic_stats.assert_called_once()
             self.assertEqual(factor.update_periodic_stats.call_args.args, ('daily', [20250422]))
 
+    def test_old_completed_repair_replays_published_inputs_before_stats_and_blocks(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        day = 20250422
+        ledger = root / 'host' / 'stock_factor_formulas_v1'
+        ledger.mkdir(parents=True)
+        with closing(sqlite3.connect(ledger / 'progress.sqlite')) as db:
+            nightly._Repair(db, Mock(), 0).mark('run', 'complete')
+
+        names = ('btop', 'btop_augment', 'valuation_augment')
+        files = {name: root / f'{name}.feather' for name in names}
+        for name, path in files.items():
+            pd.DataFrame({'secid': [1], name: [.2]}).to_feather(path)
+        factors = {}
+        for name in names:
+            factor = Mock(factor_name=name, db_key=name, category1='value')
+            factor.target_path.return_value = files[name]
+            factor.stored_dates.return_value = [day]
+            factor.validate_value.side_effect = lambda frame, *args, **kwargs: frame
+            factor.stats_stored_dates.return_value = {'daily': Dates([day])}
+            factors[name] = factor
+
+        raw = pd.DataFrame({'secid': [1, 1], 'end_date': [20241231, 20241231], 'update_flag': [1, 0],
+                            'f_ann_date': [20250301, 20250401], 'total_hldr_eqy_exc_min_int': [20., 40.]})
+        btop = nightly.FactorCalculator.get('btop')
+        factors['btop'].side_effect = btop
+        factors['btop_augment'].side_effect = lambda date: pd.read_feather(files['btop']).rename(
+            columns={'btop': 'btop_augment'})
+        factors['valuation_augment'].side_effect = lambda date: pd.read_feather(files['btop_augment']).rename(
+            columns={'btop_augment': 'valuation_augment'})
+
+        groups = [tuple(name for name in group if name in factors) for group in nightly._factor_groups()]
+        self.enterContext(patch.object(nightly, '_factor_groups', return_value=groups))
+        self.enterContext(patch.object(nightly.FactorCalculator, 'get', side_effect=factors.__getitem__))
+        self.enterContext(patch.object(nightly, 'PATH', SimpleNamespace(local=root)))
+        self.enterContext(patch.object(nightly, 'MACHINE', SimpleNamespace(name='host')))
+        self.enterContext(patch.object(nightly.DATAVENDOR, 'secid', return_value=[1]))
+        self.enterContext(patch.object(nightly.DATAVENDOR.BS, 'gets', return_value=raw.set_index('end_date')))
+        self.enterContext(patch.object(nightly.DATAVENDOR.TRADE, 'get_val',
+                                       return_value=pd.DataFrame({'secid': [1], 'total_mv': [100.]})))
+        self.enterContext(patch.object(nightly, 'DBPath', side_effect=lambda src, name: Mock(
+            path_exact=Mock(return_value=files[name]))))
+        self.enterContext(patch.object(nightly.DB, 'path', return_value=root / 'stats'))
+        self.enterContext(patch.object(nightly.DataBlock, 'preprocess_lock'))
+        self.enterContext(patch.object(nightly.DataBlock, 'path_preprocess', return_value=root))
+        observations = []
+
+        def observe(*args, **kwargs):
+            observations.append(pd.read_feather(files['valuation_augment'])['valuation_augment'].item())
+            return True
+
+        for factor in factors.values():
+            factor.update_periodic_stats.side_effect = observe
+        self.enterContext(patch.object(nightly, 'rebuild_block', side_effect=observe))
+        self.assertEqual(nightly.factor_formula_repair(Mock(), 0, 0)[0], 'complete')
+        self.assertEqual(nightly.factor_formula_repair(Mock(), 0, 0)[0], 'complete')
+        self.assertEqual(observations, [.4] * 5)
+        for name, factor in factors.items():
+            factor.assert_called_once_with(day)
+            self.assertEqual(pd.read_feather(files[name])[name].item(), .4)
+
     def test_manifest_contains_dividend_and_valuation_dependency_chain(self):
         roots, intermediate, last = nightly._factor_groups()
-        for name in ('btop_rank3y', 'etop_rank1y', 'dtop_rank3y', 'dtop_stability', 'inday_amap_orig'):
+        for name in ('btop', 'etop', 'cfev', 'btop_rank3y', 'etop_rank1y', 'dtop_rank3y', 'dtop_stability',
+                     'inday_amap_orig', 'outperform_sales', 'epg_est', 'pead_aog', 'liab_ta', 'sales_gro5y'):
             self.assertIn(name, roots)
         self.assertIn('btop_augment', intermediate)
         self.assertEqual(last, ('valuation_augment',))

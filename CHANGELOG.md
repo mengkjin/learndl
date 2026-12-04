@@ -4,6 +4,11 @@
 
 ## v0.7.22
 
+- Learndl Monitor 的 8500 首页按需打开 Project Archive。任务、邮件、模型预览、模型管理、模型比较和存储报告可在档案页切换。实例页可核对服务进程的 CPU 和内存，管理员可确认退出整组服务，或按代码变更重启受影响的实例。旧服务地址保留跳转，控制台恢复入口为 `/?recovery=1`。存储目录列表支持独立滚动与调整高度，模型预览可离线阅读 PDF。[交互应用](doc/modules/interactive_app.md)
+- 模型比较支持从已有报告和训练日志分别读取 IC、Top 组合收益及训练摘要。部分构建缺少工作表时，界面列出缺失原因并展示仍可比较的结果。[比较指标与导出](src/res/model/analytic/compare/README.md)
+- 股票因子更新按家族耗时分配工作，八个 UMR 因子在同一工作进程和目标日期共用输入。FF3 改用 Polars 聚合组合收益。财报和估值历史按各观察日可获得的数据取值，日内因子调整了成交量和收益计算。夜间修复为已有历史因子、统计及生产 DataBlock 分阶段记录进度，并保留被替换的文件。累计披露冲突仅影响依赖它的季度差分及滚动窗口。夜修先重算基础因子，再重算增强因子、统计和 DataBlock；已有旧版断点的主机会自动重新计算。[因子计算与历史修复](doc/modules/factor_engine.md)
+- 新增日频 ASTGNN 的 alpha-only、无图和完整图三组对照，使用截面标准化的五日收益作为首个标签，统一样本和训练配置，并记录首批梯度及逐日评测。旧的日内重试清单已清空。[训练配置与评测口径](doc/modules/nn_models.md#daily-astgnn-standardized-return-comparison)
+- RCQuant 夜间维护增加可转债、期货和 ETF 一分钟历史回补，按交易日由近及远处理，分别记录各品种的历史截止点。期货回补逐行核对日盘、前一交易日晚盘及跨午夜记录，错日响应保留缺口供重试。先执行该阶段，再按已有股票分钟任务的退出状态决定是否进入因子修复。独立入口为 `scripts/1_autorun/7_rcquant_alt_min_backfill.py`。[运行时段与断点](configs/automation/README.md#installation-and-maintenance)
 - `data/DataBase` 下九个 `DB_*_ts` 目录统一采用业务名。旧 `_ts` 逻辑名通过 DB API 继续读写对应数据，股票分钟行情沿用 Polars 读取，交易日历也使用统一的库名解析。[命名映射](doc/modules/data_pipeline.md#database-directory-names-since-v0722)
 - 退役 `trade_js`、`labels_js`、`benchmark_js` 和 `information_js`。行情和基准读取移除 JS 回退。HFM 继续导入风险模型及 longcl 数据，含已退役条目的传输包以 `.retired-` 前缀保留。
 - 在各有存量数据的主机上安排维护窗口，停止外部数据写入进程并通过版本补丁运行器执行 `0.7.22/001`。补丁以同盘改名迁移九个库，存在的 JS 库移到 `data/DataBase/.retired-0.7.22/`。旧目录和新目录同时存在时，核实并解决冲突后再重试。升级后抽查日历、行情、标签和基准数据，再核对增量写入路径。[版本补丁运行说明](scripts/.version_patch/README.md)

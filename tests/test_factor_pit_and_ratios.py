@@ -49,6 +49,20 @@ class DisclosureTest(unittest.TestCase):
             self.assertTrue(np.isnan(fin.IS.acc_latest('revenue', 20240802).loc[3]))
             self.assertTrue(np.isnan(fin.IS.ttm_latest('revenue', 20240802).loc[3]))
 
+    def test_quarter_and_ttm_recover_after_a_conflicting_cumulative_filing(self):
+        periods = [20240331, 20240331, 20240630, 20240930, 20241231, 20250331, 20250630]
+        rows = pd.DataFrame({'secid': 1, 'end_date': periods, 'f_ann_date': periods,
+                             'update_flag': 1, 'revenue': [20., 21., 70., 100., 150., 5., 13.]})
+        for missing_q2 in (False, True):
+            raw = rows.loc[~rows.end_date.eq(20240630)] if missing_q2 else rows
+            with self.subTest(missing_q2=missing_q2), patch.object(fin.IS, 'gets', return_value=raw.set_index('end_date')):
+                quarters = fin.IS.qtr('revenue', 20250701, 6, ffill=True)
+                ttm = fin.IS.ttm('revenue', 20250701, 6, ffill=True)
+                expected = [np.nan, np.nan, np.nan if missing_q2 else 30., 50., 5., 8.]
+                np.testing.assert_allclose(quarters['revenue'], expected)
+                self.assertTrue(pd.isna(ttm.loc[(1, 20250331), 'revenue']))
+                np.testing.assert_allclose(ttm['revenue'].tail(1).to_numpy(), [np.nan if missing_q2 else 93.])
+
     def test_resolve_original_code_and_company_type(self):
         raw = self.raw.loc[self.raw.secid.eq(3)].assign(
             ts_code=['000002.SZ', '000003.SZ', '000002.SZ'], comp_type=['1', '2', '1'])
