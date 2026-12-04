@@ -69,7 +69,7 @@ class GuestAccessTest(unittest.TestCase):
             self.assertEqual(request('/api/action', {'service': 'tasks', 'action': action})[0], 202)
         self.assertEqual(manager.return_value.submit.call_args_list,
                          [call('tasks', action, None, None) for action in ('start', 'stop', 'restart')])
-        self.assertEqual(request('/api/preferences', {'show_all': True})[0], 200)
+        self.assertEqual(request('/api/preferences', {'show_all': True})[0], 403)
         self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'})[0], 403)
         with patch.object(console.upgrades, 'preview', return_value={'action': 'upgrade'}) as preview, \
                 patch.object(console.upgrades, 'submit', return_value={'id': 'request'}) as submit, \
@@ -87,13 +87,15 @@ class GuestAccessTest(unittest.TestCase):
             submit.assert_called_once_with('request')
         manager.return_value.restart_running.return_value = {'active': True}
         targets = [{'id': 'tasks', 'pid': 1, 'created': 1.0}]
-        self.assertEqual(request('/api/restart-services', {'targets': targets})[0], 202)
+        self.assertEqual(request('/api/restart-services', {'targets': targets})[0], 403)
         mixed_targets = targets + [{'id': 'research', 'pid': 2, 'created': 2.0}]
         self.assertEqual(request('/api/restart-services', {'targets': mixed_targets})[0], 403)
-        manager.return_value.restart_running.assert_called_once_with(targets)
+        manager.return_value.restart_running.assert_not_called()
+        self.assertEqual(request('/api/restart-services', {'targets': targets}, guest=False)[0], 202)
+        manager.return_value.restart_running.assert_called_once_with(targets, affected=False, retry=False)
         self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'}, guest=False)[0], 202)
-        guest_page = request('/')[1]
-        admin_page = request('/', guest=False)[1]
+        guest_page = request('/?recovery=1')[1]
+        admin_page = request('/?recovery=1', guest=False)[1]
         def catalog(page):
             return json.loads(page.split(b'id="console-catalog">', 1)[1].split(b'</script>', 1)[0])
 
@@ -142,10 +144,14 @@ class GuestAccessTest(unittest.TestCase):
         catalog.mail_headers.return_value = {'From': 'fixture@example.com'}
         catalog.open_mail_attachment.return_value = 'test.pdf'
         catalog.manage.return_value = []
+        catalog.set_mail_annotation.return_value = {'flagged': True}
         self.assertIn(b'test model', model('/api/models')[1])
         self.assertIn(b'test mail', mail('/api/list')[1])
         self.assertIn(b'fixture@example.com', mail('/api/mail-headers?id=test')[1])
-        self.assertEqual(mail('/api/action', {'action': 'open_attachment', 'id': 'test', 'index': 0})[0], 200)
+        self.assertEqual(mail('/api/action', {'action': 'open_attachment', 'id': 'test', 'index': 0})[0], 403)
+        self.assertEqual(mail('/api/action', {'action': 'folder', 'id': 'test', 'open_locally': True})[0], 403)
+        catalog.open_mail_attachment.assert_not_called()
+        self.assertEqual(mail('/manage?run=fixture')[0], 302)
         self.assertEqual(model('/preview?model=fixture&build=one')[0], 302)
         self.assertEqual(model('/preview?embedded=1')[0], 302)
         self.assertEqual(model('/manage')[0], 403)
@@ -175,9 +181,9 @@ class GuestAccessTest(unittest.TestCase):
             manage.assert_not_called()
             self.assertEqual(management('/api/action', operation, guest=False)[0], 200)
             manage.assert_called_once()
-        self.assertEqual(mail('/')[0], 200)
-        self.assertEqual(mail('/manage')[0], 403)
-        self.assertEqual(mail('/manage', guest=False)[0], 200)
+        self.assertEqual(mail('/')[0], 302)
+        self.assertEqual(mail('/manage')[0], 302)
+        self.assertEqual(mail('/manage', guest=False)[0], 302)
         for field in ('hidden', 'flagged'):
             change = {'action': 'set_mail_annotation', 'id': 'test', 'field': field, 'value': True}
             catalog.set_mail_annotation.return_value = {'id': 'test', field: True}
@@ -211,7 +217,7 @@ class GuestAccessTest(unittest.TestCase):
         instances = MagicMock(state=self.state / 'experiments')
         instances.state.mkdir()
         with (patch.object(experiments, 'Instances', return_value=instances),
-              patch.object(experiments, 'Manager') as manager):
+              patch.object(experiments, 'Manager') as manager, patch.object(experiments, 'STATE', self.state)):
             request = self.handler(experiments, 8505, experiments.main)
         manager.return_value.snapshot.return_value = {'state': 'running'}
         operation = {'action': 'model_service', 'view': 'manage',
@@ -229,6 +235,63 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual(request('/api/storage/email', {}, extra_headers={'Authorization': ''})[0], 403)
         self.assertEqual(request('/api/storage/status')[0], 503)
         self.assertEqual(request('/api/model/storage/action', {})[0], 403)
+        self.assertIn(b'id="archive-task-template"', request('/tasks?mode=finished')[1])
+        self.assertIn(b'id="archive-mail-template"', request('/mail')[1])
+        self.assertIn(b'id="archive-settings-template"', request('/settings')[1])
+        for action in ('restart', 'restart-services', 'preferences', 'action'):
+            self.assertEqual(request('/api/control/' + action, {'action': 'test'})[0], 403)
+        with patch.object(experiments, 'registered_request', side_effect=OSError) as proxy:
+            self.assertEqual(request('/api/tasks/remote/output?host=fixture')[0], 503)
+            args, options = proxy.call_args
+            self.assertEqual(args[:2], ('tasks', '/api/remote/output?host=fixture'))
+            self.assertTrue(options['guest'])
+            self.assertEqual(request('/api/tasks/remote/unknown')[0], 404)
+
+    def test_archive_resource_totals_use_visible_services(self):
+        from src.api.learndl_monitor.archive.resources import ServiceUsage
+        from src.api.task_monitor.resources import ResourceSnapshot
+
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        instances.discover.return_value = []
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'Manager') as manager, patch.object(experiments, 'STATE', self.state)):
+            request = self.handler(experiments, 8505, experiments.main)
+        service_names = ('experiments', 'tasks', 'research', 'model_management')
+        rows = [ServiceUsage(service, pid, 1., 0., 10, 1, 1)
+                for pid, service in enumerate(service_names, start=1)]
+        manager.return_value.snapshots.return_value = []
+        with (patch.object(experiments, 'sample_resources',
+                           return_value=ResourceSnapshot(1., (40, 100, 40), 8., None, (), ())),
+              patch.object(experiments, 'sample_service_usage', return_value=rows)):
+            self.assertEqual(request('/api/resources', extra_headers={'Authorization': ''})[0], 403)
+            admin = json.loads(request('/api/resources', guest=False)[1])
+            guest = json.loads(request('/api/resources')[1])
+        self.assertEqual(admin['host']['memory'], [40, 100, 40])
+        self.assertEqual([row['service'] for row in admin['services']], list(service_names))
+        self.assertEqual([row['service'] for row in guest['services']], ['experiments', 'tasks'])
+
+    def test_archive_groups_changed_workers_and_shell_in_one_warning(self):
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        instances.discover.return_value = []
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'Manager') as manager, patch.object(experiments, 'STATE', self.state)):
+            request = self.handler(experiments, 8505, experiments.main)
+        manager.return_value.snapshots.return_value = [
+            {'id': key, 'state': 'running', 'zh': key, 'en': key, 'created': 1.0, 'pid': pid}
+            for key, pid in [('tasks', 11), ('mail_archive', 12)]
+        ]
+        with (patch.object(experiments, 'warning_response', return_value=({'warnings': []}, 200)),
+              patch.object(experiments, 'project_code', return_value=['archive.py']),
+              patch.object(experiments, 'service_code_changes', side_effect=lambda key, **_: [key + '.py'])):
+            admin = json.loads(request('/api/warnings', guest=False)[1])['warnings']
+            guest = json.loads(request('/api/warnings')[1])['warnings']
+        self.assertEqual([notice['id'] for notice in admin], ['reload-services'])
+        self.assertEqual(len(admin[0]['solutions']), 1)
+        targets = admin[0]['solutions'][0]['target']['targets']
+        self.assertEqual({item['id'] for item in targets}, {'experiments', 'tasks', 'mail_archive'})
+        self.assertEqual(guest[0]['solutions'], [])
 
     def test_mobile_gateway_keeps_tensorboard_endpoint_checks_for_experiment_urls(self):
         host = 'mac.example.ts.net'

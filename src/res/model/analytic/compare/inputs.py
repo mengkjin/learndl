@@ -11,6 +11,9 @@ __all__ = [
 
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import BadZipFile
+
+from openpyxl.utils.exceptions import InvalidFileException
 
 import numpy as np
 import pandas as pd
@@ -29,7 +32,7 @@ class ModelInput:
     top: pd.DataFrame | None = None
 
 
-def resolve_spec(value) -> ModelInput:
+def resolve_spec(value, *, require_excel=True) -> ModelInput:
     spec = value if isinstance(value, CompareModelSpec) else CompareModelSpec(value)
     source = getattr(spec.model, 'base', spec.model)
     path = Path(source)
@@ -46,7 +49,7 @@ def resolve_spec(value) -> ModelInput:
         excel = Path(spec.excel_path)
     if spec.inference_dir is not None:
         directory = Path(spec.inference_dir).resolve()
-    if not excel.is_file():
+    if require_excel and not excel.is_file():
         raise FileNotFoundError(excel)
     if spec.hidden_model_num < 0:
         raise ValueError('hidden_model_num must be nonnegative')
@@ -77,8 +80,8 @@ def read_sheet(book: pd.ExcelFile, sheet: str, selectors: dict, date_col: str, m
     return df.replace([np.inf, -np.inf], np.nan)
 
 
-def load_inputs(models, config: CompareConfig):
-    inputs = [resolve_spec(model) for model in models]
+def load_inputs(models, config: CompareConfig, *, diagnostics: list[dict] | None = None):
+    inputs = [resolve_spec(model, require_excel=diagnostics is None) for model in models]
     if len(inputs) < 2:
         raise ValueError('Select at least two models')
     if len({m.name for m in inputs}) != len(inputs):
@@ -88,22 +91,37 @@ def load_inputs(models, config: CompareConfig):
     needs_ic = bool(set(config.templates) & {'ic', 'complementarity'})
     needs_top = bool(set(config.templates) & {'top', 'complementarity'})
     for model in inputs:
-        with pd.ExcelFile(model.excel) as book:
-            if needs_ic:
-                model.ic = read_sheet(book, 'factor@ic_curve',
-                                      {'factor_name': config.submodel, 'benchmark': config.ic_benchmark},
-                                      'date', ['ic']).ic
-            if needs_top:
-                curve = read_sheet(book, config.top_sheet,
-                                   {'factor_name': config.submodel, 'benchmark': config.top_benchmark,
-                                    'strategy': config.top_strategy, 'suffix': config.top_suffix,
-                                    'topN': config.top_n}, 'trade_date', ['pf', 'bm', 'excess'])
-                calendar = config.trade_dates
-                if calendar is None:
-                    from src.proj import CALENDAR
-                    calendar = CALENDAR.range(int(curve.index.min()), int(curve.index.max()),
-                                              'td', until_today=False)
-                model.top = recover_returns(curve, calendar)
+        try:
+            with pd.ExcelFile(model.excel) as book:
+                for kind, needed in (('ic', needs_ic), ('top', needs_top)):
+                    if not needed:
+                        continue
+                    try:
+                        if kind == 'ic':
+                            model.ic = read_sheet(book, 'factor@ic_curve',
+                                                  {'factor_name': config.submodel, 'benchmark': config.ic_benchmark},
+                                                  'date', ['ic']).ic
+                            if diagnostics is not None:
+                                model.ic = model.ic.dropna()
+                        else:
+                            curve = read_sheet(book, config.top_sheet,
+                                               {'factor_name': config.submodel, 'benchmark': config.top_benchmark,
+                                                'strategy': config.top_strategy, 'suffix': config.top_suffix,
+                                                'topN': config.top_n}, 'trade_date', ['pf', 'bm', 'excess'])
+                            calendar = config.trade_dates
+                            if calendar is None:
+                                from src.proj import CALENDAR
+                                calendar = CALENDAR.range(int(curve.index.min()), int(curve.index.max()),
+                                                          'td', until_today=False)
+                            model.top = recover_returns(curve, calendar)
+                    except (OSError, ValueError, KeyError) as exc:
+                        if diagnostics is None:
+                            raise
+                        diagnostics.append({'template': kind, 'model': model.name, 'reason': str(exc)})
+        except (OSError, ValueError, BadZipFile, InvalidFileException) as exc:
+            if diagnostics is None:
+                raise
+            diagnostics.append({'template': 'report', 'model': model.name, 'reason': str(exc)})
     return inputs
 
 

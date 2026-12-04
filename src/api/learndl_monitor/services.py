@@ -26,16 +26,17 @@ SERVICES = {
     'tasks': {'zh': '任务中心', 'en': 'Task Center', 'port': 8502, 'entry': 'src.api.task_monitor.launch'},
     'storage': {'zh': '存储洞察', 'en': 'Storage Insights', 'port': 8503, 'entry': 'src.api.learndl_monitor.storage'},
     'research': {'zh': '研究工作台', 'en': 'Research Workbench', 'port': 8501, 'entry': 'src/api/interactive/launch.py'},
-    'compare': {'zh': '模型对比', 'en': 'Model Compare', 'port': 8504, 'entry': 'src/api/learndl_monitor/compare_app.py'},
+    'compare': {'zh': '模型对比', 'en': 'Model Compare', 'port': 8504, 'entry': 'src.api.learndl_monitor.compare_app'},
     'mail_archive': {'zh': '邮件档案', 'en': 'Mail Archive', 'port': 8506, 'entry': 'src.api.learndl_monitor.mail_archive'},
     'model_preview': {'zh': '模型预览', 'en': 'Model Preview', 'port': 8507, 'entry': 'src.api.learndl_monitor.model_preview'},
     'model_management': {'zh': '模型管理', 'en': 'Model Management', 'port': 8508, 'entry': 'src.api.learndl_monitor.model_management'},
     'experiments': {'zh': '项目档案', 'en': 'Project Archive', 'port': 8505, 'entry': 'src.api.learndl_monitor.experiments'},
 }
 MODEL_SERVICES = {'preview': 'model_preview', 'manage': 'model_management'}
-ARCHIVE_SERVICES = {**MODEL_SERVICES, 'storage': 'storage'}
-MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', *MODEL_SERVICES.values())
-HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', *MODEL_SERVICES.values())
+ARCHIVE_SERVICES = {**MODEL_SERVICES, 'compare': 'compare', 'storage': 'storage',
+                    'tasks': 'tasks', 'mail': 'mail_archive'}
+MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', 'compare', *MODEL_SERVICES.values())
+HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', 'compare', *MODEL_SERVICES.values())
 
 # Local health and control requests must bypass desktop and environment proxies.
 open_loopback = build_opener(ProxyHandler({})).open
@@ -119,6 +120,8 @@ class Manager:
                     for key, entry in entries.items():
                         if key not in MODULE_SERVICES and ROOT / entry in paths:
                             found.append(key)
+                    if 'compare' in entries and ROOT / 'src/api/learndl_monitor/compare_app.py' in paths:
+                        found.append('compare')
                     # Discover a pre-upgrade Task Center so Restart can replace it.
                     if 'tasks' in entries and 'tasks' not in found and ROOT / 'src/api/task_monitor/launch.py' in paths:
                         found.append('tasks')
@@ -213,49 +216,100 @@ class Manager:
         with self._restart_lock:
             if self._restart_batch is None:
                 return None
-            return {'active': self._restart_batch['active'],
+            return {'active': self._restart_batch['active'], 'affected': self._restart_batch['affected'],
                     'services': self._restart_batch['services'].copy()}
 
-    def restart_running(self, targets):
-        if not isinstance(targets, list) or not 1 <= len(targets) <= len(SERVICES):
+    def restart_running(self, targets, *, affected=False, retry=False):
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 100:
             raise ValueError('Select one or more running services')
         confirmed = {}
         for target in targets:
             if not isinstance(target, dict):
                 raise ValueError('Invalid service identity')
-            key, pid, created = target.get('id'), target.get('pid'), target.get('created')
-            if (not isinstance(key, str) or key not in SERVICES or key in confirmed
-                    or type(pid) is not int or type(created) not in (int, float)):
+            service, kind, pid, created = (target.get(k) for k in ('id', 'kind', 'pid', 'created'))
+            if type(pid) is not int or type(created) not in (int, float):
+                raise ValueError('Invalid process identity')
+            if isinstance(service, str) and service in SERVICES and kind is None:
+                key = service
+            elif service is None and kind in ('tensorboard', 'optuna'):
+                key = f'{kind}:{pid}'
+            else:
                 raise ValueError('Invalid service identity')
-            confirmed[key] = (pid, created)
+            if key in confirmed:
+                raise ValueError('Duplicate service identity')
+            confirmed[key] = {'id': service, 'kind': kind, 'pid': pid, 'created': created}
         with self._restart_lock:
             if self._restart_batch and self._restart_batch['active']:
                 raise ValueError('A service restart batch is already running')
-            batch = {'active': True, 'services': {key: {'state': 'pending'} for key in confirmed}}
+            previous = self._restart_batch
+            retry_sources = {}
+            if retry:
+                if previous is None:
+                    raise ValueError('No restart batch to retry')
+                for key, target in confirmed.items():
+                    prior = previous['services'].get(key)
+                    if not prior or prior['state'] != 'failed' or any(prior[field] != value for field, value in target.items()):
+                        raise ValueError('Retry only failed targets from the previous batch')
+                    retry_sources[key] = previous['sources'].get(key)
+                affected = previous['affected']
+            batch = {'active': True, 'affected': affected, 'sources': retry_sources,
+                     'services': {key: {**target, 'state': 'pending'} for key, target in confirmed.items()}}
             self._restart_batch = batch
 
         def record(key, state, error=''):
             with self._restart_lock:
-                batch['services'][key] = {'state': state, 'error': error}
+                batch['services'][key] = {**confirmed[key], 'state': state, 'error': error}
 
         def run():
-            # Interface operations share a lock with version patches. Wait for
-            # each service to come back before submitting the next restart.
+            from .archive_control import service_code_changes
+            from .experiments import Instances
+            from .service_code import dashboard_code
+
             try:
-                for key, (pid, created) in confirmed.items():
+                for key in sorted(confirmed, key=lambda item: item == 'experiments'):
+                    target = confirmed[key]
+                    service, kind, pid, created = (target[k] for k in ('id', 'kind', 'pid', 'created'))
                     try:
-                        current = self.snapshot(key)
-                        if current['state'] != 'running' or (current['pid'], current['created']) != (pid, created):
-                            record(key, 'skipped')
-                            continue
-                        record(key, 'restarting')
-                        worker = self.submit(key, 'restart', pid, created)
-                        worker.join()
-                        current = self.snapshot(key)
-                        if current['state'] == 'running' and (current['pid'], current['created']) != (pid, created):
-                            record(key, 'restarted')
+                        if service:
+                            current = self.snapshot(service)
+                            if retry and current['state'] == 'stopped' and not current['pid']:
+                                record(key, 'restarting')
+                                self.submit(service, 'start', None).join()
+                            else:
+                                if current['state'] != 'running' or (current['pid'], current['created']) != (pid, created):
+                                    record(key, 'skipped')
+                                    continue
+                                if affected and not service_code_changes(service, started=created):
+                                    record(key, 'skipped')
+                                    continue
+                                record(key, 'restarting')
+                                self.submit(service, 'restart', pid, created).join()
+                            current = self.snapshot(service)
+                            if current['state'] != 'running' or (current['pid'], current['created']) == (pid, created):
+                                raise RuntimeError(current['error'] or 'Service did not become ready')
                         else:
-                            record(key, 'failed', current['error'] or 'Service did not become ready')
+                            instances = Instances()
+                            rows = instances.discover(managed_only=True)
+                            row = next((row for row in rows if row['kind'] == kind and row['pid'] == pid
+                                        and row['created'] == created and row['status'] == 'running'), None)
+                            if row is not None and row['source']:
+                                if affected and not dashboard_code(kind, created):
+                                    record(key, 'skipped')
+                                    continue
+                                batch['sources'][key] = row.get('archive_source') or row['source']
+                                record(key, 'restarting')
+                                instances.act({'action': 'restart', 'kind': kind, 'pid': pid, 'created': created}, guest=True)
+                            elif retry and (source := batch['sources'].get(key)):
+                                if any(candidate['kind'] == kind and (candidate.get('archive_source') or candidate['source'])
+                                       == source for candidate in rows):
+                                    record(key, 'skipped')
+                                    continue
+                                record(key, 'restarting')
+                                instances.act({'action': 'start', 'kind': kind, 'source': source}, guest=True)
+                            else:
+                                record(key, 'skipped')
+                                continue
+                        record(key, 'restarted')
                     except Exception as exc:
                         record(key, 'failed', str(exc))
             finally:
@@ -263,8 +317,7 @@ class Manager:
                     batch['active'] = False
 
         threading.Thread(target=run, daemon=True).start()
-        with self._restart_lock:
-            return {'active': batch['active'], 'services': batch['services'].copy()}
+        return self.restart_status()
 
     def _stop_targets(self, key: str, process: psutil.Process, created: float) -> list[psutil.Process]:
         with suppress(psutil.NoSuchProcess):

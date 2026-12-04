@@ -12,7 +12,7 @@ from dataclasses import asdict, replace
 from functools import cached_property
 
 from src.api.task_monitor import training_titles
-from src.api.learndl_monitor.warning import MonitorWarning
+from src.api.learndl_monitor.warning import MonitorWarning, WarningSolution
 from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
@@ -72,6 +72,8 @@ def snapshot_warning(server):
     return MonitorWarning(
         f"remote-snapshot:{server['id']}", ('采样或同步延迟', 'Sampling or sync delayed'),
         source=(server['name'], server['name']), sampled_at=server['sampled_at'],
+        solutions=[WarningSolution('open', ('查看计算机', 'View computer'),
+                                   'open_task_host', {'computer': server['id']})],
     )
 
 

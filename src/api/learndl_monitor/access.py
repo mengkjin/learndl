@@ -48,13 +48,6 @@ def _guest_can_exit(target: str) -> bool:
 def permits_guest_action(service, path, data):
     action = data.get('action')
     if service == 'console':
-        if path == '/api/restart-services':
-            targets = data.get('targets')
-            return isinstance(targets, list) and all(
-                isinstance(target, dict) and isinstance(target.get('id'), str)
-                and target['id'] in GUEST_SERVICES for target in targets)
-        if path in ('/api/preferences', '/api/restart'):
-            return True
         target = data.get('service')
         if path == '/api/action' and action == 'exit':
             return isinstance(target, str) and _guest_can_exit(target)
@@ -65,7 +58,9 @@ def permits_guest_action(service, path, data):
     if path != '/api/action':
         return False
     if service == 'mail_archive':
-        return action in ('open_attachment', 'folder', 'set_mail_annotation')
+        return action in ('set_mail_annotation',)
+    if service == 'compare':
+        return action in ('compare', 'export')
     if service == 'model_preview':
         return action in ('start', 'stop')
     return service == 'experiments' and action in (

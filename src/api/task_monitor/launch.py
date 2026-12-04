@@ -12,6 +12,7 @@ import shutil
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import cast
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
@@ -20,7 +21,9 @@ import psutil
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
-from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, role_page
+from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
+from src.api.learndl_monitor.service_code import project_code
+from src.api.learndl_monitor.services import STATE
 from src.api.task_monitor.web_api import TaskCenter
 
 __all__ = ['create_server', 'main']
@@ -32,9 +35,11 @@ STATIC = {'/dashboard.js': 'dashboard.js', '/dashboard.css': 'dashboard.css',
           '/live_output.js': 'live_output.js'}
 
 
-def create_server(port=8502, *, center=None):
+def create_server(port=8502, *, center=None, archive_worker=False):
     center = center if center is not None else TaskCenter()
     token = secrets.token_urlsafe(32)
+    process = psutil.Process()
+    started = process.create_time()
 
     restart_source = restart_frame_source()
 
@@ -76,6 +81,19 @@ def create_server(port=8502, *, center=None):
             url = urlsplit(self.path)
             if url.path in PAGE_ASSETS:
                 return serve_page_asset(self, url.path)
+            if archive_worker and url.path in {*PAGES, '/remote'}:
+                query = dict(parse_qsl(url.query, keep_blank_values=True))
+                if url.path == '/remote':
+                    query['computer'] = 'remote'
+                if url.path == '/finished':
+                    query['mode'] = 'finished'
+                self.send_response(302)
+                self.send_header('Location', project_origin(self.headers, 'experiments') + '/tasks'
+                                 + ('?' + urlencode(query) if query else ''))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
             if url.path == '/remote':
                 query = dict(parse_qsl(url.query))
                 query['computer'] = 'remote'
@@ -114,6 +132,8 @@ def create_server(port=8502, *, center=None):
             if route in {'/api/running', '/api/finished'}:
                 listing = center.combined_list if params.get('view') == 'combined' else center.local_list
                 return self.reply(listing(route.rsplit('/', 1)[-1], params))
+            if route == '/api/restart-needed':
+                return self.reply({'files': project_code(started)})
             if route == '/api/warnings':
                 return self.reply(*warning_response())
             if route == '/api/resources':
@@ -175,7 +195,13 @@ def create_server(port=8502, *, center=None):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    if archive_worker:
+        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with NamedTemporaryFile(mode='w', dir=STATE, delete=False) as record:
+            json.dump({'port': server.server_port, 'token': token, 'pid': process.pid, 'created': started}, record)
+        Path(record.name).replace(STATE / 'tasks.control.json')
+    return server
 
 
 def main():
@@ -183,7 +209,7 @@ def main():
     parser.add_argument('--port', type=int, default=int(os.environ.get('LEARNDL_TASKS_PORT', '8502')))
     parser.add_argument('--open', action='store_true', help='Open Task Center in the browser')
     args = parser.parse_args()
-    with create_server(args.port) as server:
+    with create_server(args.port, archive_worker=True) as server:
         if args.open:
             webbrowser.open(f'http://127.0.0.1:{server.server_port}/')
         server.serve_forever()

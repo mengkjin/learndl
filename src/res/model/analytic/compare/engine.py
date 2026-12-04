@@ -15,12 +15,14 @@ from .statistics import correlation_matrix, ic_stats, periods, top_stats
 from .types import CompareConfig, CompareResult
 
 
-def compare_models(models, *, config=None, output_dir=None, display=True, generate_figures=True, export=True) -> CompareResult:
+def compare_models(models, *, config=None, output_dir=None, display=True, generate_figures=True, export=True, allow_partial=False) -> CompareResult:
     config = config or CompareConfig()
     config.validate()
-    inputs = load_inputs(list(models), config)
+    diagnostics: list[dict] = []
+    if allow_partial and (config.analyze_pred or config.analyze_hidden):
+        raise ValueError('Partial comparisons only support saved results')
+    inputs = load_inputs(list(models), config, diagnostics=diagnostics if allow_partial else None)
     result = CompareResult(summary=pd.DataFrame({'model': [m.name for m in inputs]}))
-    diagnostics = []
     result.metadata = {'config': asdict(config), 'sources': [
         {'model': m.name, 'excel': str(m.excel),
          'inference_dir': str(m.inference_dir) if m.inference_dir else None,
@@ -35,17 +37,29 @@ def compare_models(models, *, config=None, output_dir=None, display=True, genera
         }}
     candidate_dates = None
     for kind in ('ic', 'top'):
-        series = [getattr(m, kind) for m in inputs]
-        if series[0] is None:
+        if not set(config.templates) & {kind, 'complementarity'}:
             continue
-        dates = common_dates(series, config)
+        participating = [model for model in inputs if getattr(model, kind) is not None and not getattr(model, kind).empty]
+        if allow_partial and len(participating) < 2:
+            diagnostics.append({'template': kind, 'reason': 'Fewer than two models have usable data'})
+            continue
+        if not allow_partial:
+            participating = inputs
+        series = [getattr(model, kind) for model in participating]
+        try:
+            dates = common_dates(series, config)
+        except ValueError as exc:
+            if not allow_partial:
+                raise
+            diagnostics.append({'template': kind, 'reason': str(exc)})
+            continue
         # Top is daily. With IC-only templates, use the calendar over the IC span.
         if kind == 'top' or candidate_dates is None:
             candidate_dates = dates
         spans = periods(dates, config)
         spans_with_all = {'all': dates, **spans}
         rows, daily, summary = [], [], []
-        for model, source in zip(inputs, series):
+        for model, source in zip(participating, series):
             aligned = source.loc[dates].copy()
             base = {'model': model.name, 'start': int(dates.min()), 'end': int(dates.max())}
             for period, subset in spans_with_all.items():
@@ -90,14 +104,14 @@ def compare_models(models, *, config=None, output_dir=None, display=True, genera
                                     'reason': f'{dropped} dates excluded by common-date alignment'})
         result.tables[f'{kind}_periods'] = pd.DataFrame(rows)
         result.tables[f'{kind}_series'] = pd.concat(daily, ignore_index=True)
-        result.summary = result.summary.merge(pd.DataFrame(summary), on='model', validate='1:1')
-        result.metadata[f'{kind}_window'] = {**base, 'n_dates': len(dates)}
+        result.summary = result.summary.merge(pd.DataFrame(summary), on='model', how='left', validate='1:1')
+        result.metadata[f'{kind}_window'] = {**base, 'n_dates': len(dates), 'n_models': len(participating)}
         result.metadata[f'{kind}_window'].pop('model')
         if 'complementarity' in config.templates:
             metrics = ['ic'] if kind == 'ic' else ['excess', 'pf']
             for metric in metrics:
                 frame = pd.DataFrame({m.name: s.loc[dates] if kind == 'ic' else s.loc[dates, metric]
-                                      for m, s in zip(inputs, series)})
+                                      for m, s in zip(participating, series)})
                 for period, subset in spans_with_all.items():
                     key = f'corr_{metric}_{period}'
                     matrix, counts, reasons = correlation_matrix(frame.loc[subset], config.corr_method)

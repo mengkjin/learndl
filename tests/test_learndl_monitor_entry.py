@@ -32,7 +32,7 @@ class ConsoleEntryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(console, 'STATE', Path(temporary)), \
                 patch.object(console, 'ThreadingHTTPServer', Server), \
-                patch.object(console, 'Manager'), \
+                patch.object(console, 'Manager') as manager, \
                 patch.object(console.secrets, 'token_urlsafe', return_value='fresh-token'), \
                 patch('sys.argv', ['monitor', '--serve']):
             console.main()
@@ -49,7 +49,19 @@ class ConsoleEntryTest(unittest.TestCase):
             handler.do_GET()
             return handler
 
-        for path in ('/', '/?review=1'):
+        manager.return_value.snapshot.return_value = {'state': 'running'}
+        request('/?lang=en', {'Host': '127.0.0.1:8500'}).send_header.assert_any_call(
+            'Location', 'http://127.0.0.1:8505/?lang=en')
+        manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'unavailable'}]
+        request('/', {'Host': '127.0.0.1:8500'}).send_header.assert_any_call('Location', '/?recovery=1')
+        manager.return_value.submit.assert_called_once_with('experiments', 'start', None)
+        manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'running'}]
+        forwarded = {'Host': '127.0.0.1:8500', 'X-Forwarded-Host': 'mac.example.ts.net',
+                     'X-Forwarded-Proto': 'https'}
+        connecting = request('/?lang=en', forwarded)
+        connecting.send_response.assert_called_once_with(200)
+        self.assertIn(b'https://mac.example.ts.net:8505/?lang=en', connecting.wfile.getvalue())
+        for path in ('/?recovery=1', '/?review=1&recovery=1'):
             page = request(path, {'Host': '127.0.0.1:8500'})
             page.send_response.assert_called_once_with(200)
             self.assertIn(b'content="fresh-token"', page.wfile.getvalue())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 from dataclasses import asdict
 import json
 import os
@@ -10,6 +11,7 @@ import secrets
 import subprocess
 import sys
 import threading
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request
 from urllib.parse import urlsplit
@@ -19,7 +21,7 @@ import portalocker
 import psutil
 
 from .preferences import Preferences
-from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, role_page
+from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin, role_page
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warnings import warning_response
 from . import upgrades
@@ -101,7 +103,36 @@ def main():
             self.wfile.write(payload)
 
         def do_GET(self):
-            path = urlsplit(self.path).path
+            request_url = urlsplit(self.path)
+            path = request_url.path
+            if path == '/' and not any(part == 'recovery=1' for part in request_url.query.split('&')):
+                if self.headers.get('Host') != f'127.0.0.1:{args.port}' or self.headers.get('Origin', origin) != origin:
+                    return self.send_error(403)
+                with operations:
+                    current = manager.snapshot('experiments')
+                    connecting = current['state'] in ('stopped', 'starting', 'restarting')
+                    if current['state'] == 'stopped':
+                        with suppress(ValueError, OSError, RuntimeError, portalocker.LockException):
+                            worker = manager.submit('experiments', 'start', None)
+                            worker.join(timeout=8)
+                        current = manager.snapshot('experiments')
+                destination = project_origin(self.headers, 'experiments') + '/'
+                if request_url.query:
+                    destination += '?' + request_url.query
+                if connecting and current['state'] == 'running' and destination.startswith('https://'):
+                    page = (Path(__file__).parent / 'archive' / 'connect.html').read_text()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
+                    self.end_headers()
+                    self.wfile.write(page.replace('__ARCHIVE_DESTINATION__', escape(destination, quote=True)).encode())
+                    return
+                self.send_response(302)
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Location', destination if current['state'] == 'running' else '/?recovery=1')
+                self.end_headers()
+                return
             if path in ('/', '/service-restart') or path in PAGE_ASSETS:
                 if (self.headers.get('Host') != f'127.0.0.1:{args.port}'
                         or self.headers.get('Origin', origin) != origin):
@@ -138,8 +169,7 @@ def main():
                 return
             guest = is_guest(self.headers)
             if self.path == '/api/services':
-                rows = manager.snapshots(key for key in SERVICES
-                                         if key not in ARCHIVE_SERVICES.values() and (not guest or key in GUEST_SERVICES))
+                rows = manager.snapshots(key for key in SERVICES if not guest or key in GUEST_SERVICES)
                 for row in rows:
                     row['exit_allowed'] = not guest or permits_guest_action(
                         'console', '/api/action', {'action': 'exit', 'service': row['id']},
@@ -177,7 +207,7 @@ def main():
             if not self.authorized() or self.headers.get('Origin') != origin:
                 self.reply({'error': 'Console request was not authorized.'}, 403)
                 return
-            if self.path not in ('/api/action', '/api/preferences', '/api/restart', '/api/restart-services', '/api/upgrade'):
+            if self.path not in ('/api/action', '/api/preferences', '/api/archive-preferences', '/api/restart', '/api/restart-services', '/api/upgrade'):
                 self.reply({'error': 'Unknown console operation.'}, 404)
                 return
             try:
@@ -212,15 +242,17 @@ def main():
             nonlocal restarting
             if restarting:
                 self.reply({'error': 'The console is restarting. Try again shortly.'}, 503)
-            elif self.path == '/api/preferences':
+            elif self.path in ('/api/preferences', '/api/archive-preferences'):
                 try:
-                    saved = preferences.update(data)
+                    scope = tuple(ARCHIVE_SERVICES.values()) if self.path == '/api/archive-preferences' else None
+                    saved = preferences.update(data, order_scope=scope)
                 except (OSError, portalocker.LockException):
                     self.reply({'error': 'Could not save console preferences. Please try again.'}, 503)
                 else:
                     self.reply({'preferences': saved})
             elif self.path == '/api/restart-services':
-                self.reply({'restart_batch': manager.restart_running(data.get('targets'))}, 202)
+                self.reply({'restart_batch': manager.restart_running(data.get('targets'), affected=data.get('affected') is True,
+                                                                     retry=data.get('retry') is True)}, 202)
             elif self.path == '/api/restart':
                 from src.automation.patch_services import interface_operation
 

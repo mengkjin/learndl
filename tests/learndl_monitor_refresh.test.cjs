@@ -50,11 +50,11 @@ test('an old tab recovers credentials after a server restart',async()=>{
  const calls=[];
  const current=page(async(path,options)=>{
   calls.push(path);
-  if(path==='/')return {ok:true,text:async()=>'<meta name="console-token" content="new-token">'};
+  if(path==='/?recovery=1')return {ok:true,text:async()=>'<meta name="console-token" content="new-token">'};
   return options.headers.Authorization==='Bearer new-token'?ok([]):{status:403,ok:false};
  });
  await tick();await tick();
- assert.deepEqual(calls,['/api/services','/','/api/services']);
+ assert.deepEqual(calls,['/api/services','/?recovery=1','/api/services']);
  assert.equal(current.elements.notice.textContent,'');
 });
 

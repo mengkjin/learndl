@@ -95,7 +95,7 @@ def top_stats(frame: pd.DataFrame) -> dict:
     Missing daily returns invalidate daily risk statistics. Interval endpoints
     still determine total return if the opening baseline is known.
     """
-    keys = ('pf_return', 'bm_return', 'return_difference', 'excess_sum',
+    keys = ('pf_return', 'pf_annualized', 'bm_return', 'return_difference', 'excess_sum',
             'excess_annualized', 'tracking_error', 'ir', 'excess_mdd')
     valid = np.isfinite(frame[['pf', 'bm', 'excess']]).all(axis=1)
     result: dict[str, Any] = dict.fromkeys(keys, np.nan)
@@ -115,12 +115,13 @@ def top_stats(frame: pd.DataFrame) -> dict:
     bm = float(np.prod(1 + frame.bm.to_numpy(dtype=float)) - 1)
     x = frame.excess
     duration = (timestamp(frame.index.max()) - timestamp(frame.start.min())).days + 1
+    pf_annualized = (1 + pf) ** (365 / duration) - 1 if (frame.pf >= -1).all() and pf >= -1 else np.nan
     growth = float(np.prod(1 + x.to_numpy(dtype=float)))
     ann = growth ** (365 / duration) - 1 if (x >= -1).all() and growth >= 0 else np.nan
     te = x.std(ddof=0) * np.sqrt(365 * len(x) / duration)
     cumulative = x.cumsum()
     dd = cumulative - cumulative.cummax().clip(lower=0)
-    result.update(pf_return=pf, bm_return=bm, return_difference=pf - bm,
+    result.update(pf_return=pf, pf_annualized=pf_annualized, bm_return=bm, return_difference=pf - bm,
                   excess_sum=x.sum(), excess_annualized=ann, tracking_error=te,
                   ir=ann / te if te > 0 else np.nan, excess_mdd=-dd.min())
     return result

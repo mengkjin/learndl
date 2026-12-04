@@ -28,6 +28,14 @@ class PreferencesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'hidden'):
                 restarted.update({'service': 'storage', 'move': 'earlier'})
 
+    def test_archive_reorder_skips_services_absent_from_navigation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            preferences = Preferences(Path(directory), ('tasks', 'research', 'mail_archive', 'experiments'))
+            scope = ('tasks', 'mail_archive')
+            update = {'service': 'mail_archive', 'move': 'earlier'}
+            order = preferences.update(update, order_scope=scope)['order']
+            self.assertEqual(order, ['mail_archive', 'research', 'tasks', 'experiments'])
+
     def test_concurrent_changes_survive_restart_and_allow_new_services(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

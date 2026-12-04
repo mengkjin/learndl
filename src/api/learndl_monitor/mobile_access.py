@@ -100,9 +100,8 @@ def apache_config(host, phones, routes, published):
         public = f'https://{authority}'
         local = f'http://127.0.0.1:{backend}'
         prefix = f'/p{front}/'
-        options = ' upgrade=websocket retry=0' if service == 'compare' else ''
         lines += [
-            f'ProxyPass {prefix} {local}/{options}',
+            f'ProxyPass {prefix} {local}/',
             f'<Location "{prefix}">',
             '  <RequireAll>',
             f'    Require expr "req(\'X-Forwarded-For\') in {{{ips}}}"',
@@ -113,8 +112,7 @@ def apache_config(host, phones, routes, published):
             # Requests without Origin are safe only for ordinary reads.
             f'    Require expr "%{{REQUEST_METHOD}} in {{\'GET\', \'HEAD\', \'OPTIONS\'}} || req(\'Origin\') == \'{public}\'"',
         ]
-        if service != 'compare':
-            lines.append('    Require expr "-z req(\'Upgrade\')"')
+        lines.append('    Require expr "-z req(\'Upgrade\')"')
         if service in ('tensorboard', 'optuna'):
             read_path = TENSORBOARD_READ if service == 'tensorboard' else OPTUNA_READ
             if service == 'tensorboard':
@@ -132,9 +130,6 @@ def apache_config(host, phones, routes, published):
             f'  RequestHeader set Origin "{local}" env=mobile_same_origin',
             f'  Header edit Location "^{re.escape(local)}(/|$)" "{public}$1"',
         ]
-        if service == 'compare':
-            # A remote Streamlit connection must begin its own session.
-            lines.append('  RequestHeader edit Sec-WebSocket-Protocol "^([^,]+,[^,]+),.*$" "$1"')
         if service in ('tensorboard', 'optuna'):
             archive = f"https://{host}:{SERVICES['experiments']['port']}"
             lines += [f'  Header always add Content-Security-Policy "frame-ancestors {archive}"']

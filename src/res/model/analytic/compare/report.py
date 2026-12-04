@@ -90,18 +90,18 @@ def build_figures(result):
     with mpl.rc_context():
         summary = result.summary.copy()
         # Split the summary into readable pages for many models.
-        columns = [c for c in ('model', 'ic_mean', 'top_pf_return', 'top_excess_sum', 'top_excess_annualized', 'top_ir', 'top_excess_mdd') if c in summary]
+        columns = [c for c in ('model', 'ic_mean', 'top_pf_return', 'top_pf_annualized', 'top_excess_sum', 'top_excess_annualized', 'top_ir', 'top_excess_mdd') if c in summary]
         for offset in range(0, len(summary), 12):
             fig, (ax, notes_ax) = _figure(rows=2)
             ax.set_title('Model Comparison Front Face', fontsize=14)
             frame = summary.iloc[offset:offset + 12][columns].copy()
             for col in frame:
-                percent = col in ('top_pf_return', 'top_excess_sum', 'top_excess_annualized', 'top_excess_mdd')
+                percent = col in ('top_pf_return', 'top_pf_annualized', 'top_excess_sum', 'top_excess_annualized', 'top_excess_mdd')
                 frame[col] = frame[col].map(lambda x: 'NA' if pd.isna(x) else
                                            (f'{x:.2%}' if percent else f'{x:.4f}') if isinstance(x, float) else str(x))
             frame['model'] = frame.model.map(lambda x: textwrap.fill(x, 30))
             labels = {'model': 'Model', 'ic_mean': 'Mean IC', 'ic_n': 'IC N',
-                      'top_pf_return': 'PF return', 'top_excess_sum': 'Excess sum',
+                      'top_pf_return': 'PF return', 'top_pf_annualized': 'PF ann.', 'top_excess_sum': 'Excess sum',
                       'top_excess_annualized': 'Excess ann.', 'top_ir': 'IR', 'top_excess_mdd': 'Excess MDD'}
             plt.sca(ax)
             plot_table(frame.rename(columns=labels).set_index('Model'), capitalize=False,
@@ -118,6 +118,24 @@ def build_figures(result):
             notes_ax.text(0, 1, '\n'.join(textwrap.fill(n, 120) for n in notes), va='top',
                           transform=notes_ax.transAxes, fontsize=10)
             result.figures[f'summary_{offset // 12 + 1}'] = fig
+        training = result.tables.get('training_summary')
+        if training is not None and not training.empty:
+            metric_labels = {'epochs': 'Epochs', 'best_epoch': 'Best epoch', 'minutes': 'Minutes'}
+            for offset in range(0, len(training), 12):
+                fig, (ax,) = _figure()
+                chunk = training.iloc[offset:offset + 12]
+                frame = pd.DataFrame(index=chunk.model.map(lambda name: textwrap.fill(name, 30)))
+                for key, label in metric_labels.items():
+                    if f'{key}_mean' in chunk:
+                        frame[label + ' (n)'] = [
+                            f'{value:.2f} ({int(count)})' if pd.notna(value) else 'NA'
+                            for value, count in zip(chunk[f'{key}_mean'], chunk[f'{key}_n'])
+                        ]
+                plt.sca(ax)
+                plot_table(frame, capitalize=False, fontsize=10, index_width=3.5,
+                           stripe_by=1, column_definitions=[])
+                ax.set_title('Training Summary by Build', fontsize=14)
+                result.figures[f'training_{offset // 12 + 1}'] = fig
         for kind in ('ic', 'top'):
             frame = result.tables.get(f'{kind}_series')
             if frame is None:
@@ -249,7 +267,7 @@ def export_report(result, output_dir=None):
             for column, cell in enumerate(row, 1):
                 if isinstance(cell.value, float):
                     header = str(sheet.cell(1, column).value)
-                    percent = any(header.endswith(x) for x in ('pf_return', 'bm_return', 'return_difference',
+                    percent = any(header.endswith(x) for x in ('pf_return', 'pf_annualized', 'bm_return', 'return_difference',
                                   'excess_sum', 'excess_annualized', 'tracking_error', 'excess_mdd', 'positive_rate'))
                     cell.number_format = '0.00%' if percent else '0.0000'
                 elif isinstance(cell.value, str) and len(cell.value) > 52:

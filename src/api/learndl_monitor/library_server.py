@@ -9,15 +9,15 @@ from pathlib import Path
 import secrets
 import shutil
 from tempfile import NamedTemporaryFile
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit
 from zipfile import BadZipFile
 
 import psutil
 
 from .artifact_library import Library, open_folder, open_local
-from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
+from .access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin
 from .mail_html import static_mail_html
-from .restart_control import restart_button, restart_frame_source
+from .restart_control import restart_frame_source
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .pdf_preview import serve_pdf_asset
 from .warnings import warning_response
@@ -38,12 +38,17 @@ def main(kind, *, state=STATE):
     port = SERVICES[kind]['port']
     origin = f'http://127.0.0.1:{port}'
     token = secrets.token_urlsafe(32)
-    model_worker = kind in MODEL_SERVICES.values()
+    comparing = kind == 'compare'
+    model_worker = kind in MODEL_SERVICES.values() or comparing
     management = kind == 'model_management'
-    created = psutil.Process().create_time() if model_worker else 0
+    created = psutil.Process().create_time()
     catalog = Library('model_preview' if model_worker else kind, state=state)
-    title = SERVICES[kind]['zh']
-    other_kind = 'model_preview' if kind == 'mail_archive' else 'mail_archive'
+    if comparing:
+        from .compare_view import ComparisonShelf
+
+        comparison = ComparisonShelf(catalog)
+    else:
+        comparison = None
     restart_source = restart_frame_source(state)
 
     class Handler(BaseHTTPRequestHandler):
@@ -79,7 +84,8 @@ def main(kind, *, state=STATE):
             url = urlsplit(self.path)
             if not self.local():
                 return self.reply({'error': 'Forbidden'}, 403)
-            if is_guest(self.headers) and (management or url.path in ('/manage', '/api/model-management')):
+            if is_guest(self.headers) and (management or url.path == '/api/model-management'
+                                           or kind != 'mail_archive' and url.path == '/manage'):
                 return self.reply({'error': ADMIN_REQUIRED}, 403)
             if url.path in PAGE_ASSETS:
                 return serve_page_asset(self, url.path)
@@ -89,19 +95,21 @@ def main(kind, *, state=STATE):
             if url.path == '/health':
                 return self.reply({'ok': True})
             archive = project_origin(self.headers, 'experiments')
-            if model_worker and url.path in ('/', '/preview', '/manage'):
+            if model_worker and url.path in ('/', '/preview', '/manage', '/compare'):
                 self.send_response(302)
-                self.send_header('Location', archive + ('/manage' if management or url.path == '/manage' else '/preview')
+                self.send_header('Location', archive + ('/compare' if comparing else '/manage' if management or url.path == '/manage' else '/preview')
                                  + ('?' + url.query if url.query else ''))
                 self.end_headers()
                 return
             if kind == 'mail_archive' and url.path in ('/', '/manage'):
-                page = library_markup(Path(__file__).with_name('artifact_library.html').read_text())
-                other = project_origin(self.headers, 'experiments' if kind == 'mail_archive' else other_kind)
-                other_path = '/preview' if kind == 'mail_archive' else '/'
-                return self.reply(role_page(page, self.headers).replace('__TOKEN__', token).replace('__TITLE__', title)
-                                  .replace('__KIND__', kind).replace('__OTHER__', other + other_path)
-                                  .replace('__RESTART_BUTTON__', restart_button(kind, state=state)), html=True)
+                query = dict(parse_qsl(url.query, keep_blank_values=True))
+                if url.path == '/manage' and not is_guest(self.headers):
+                    query['mode'] = 'manage'
+                self.send_response(302)
+                self.send_header('Location', archive + '/mail' + ('?' + urlencode(query) if query else ''))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                return
             if not self.authorized():
                 return self.reply({'error': 'Forbidden'}, 403)
             if url.path == '/api/warnings':
@@ -113,6 +121,8 @@ def main(kind, *, state=STATE):
             try:
                 if url.path == '/api/list':
                     return self.reply(catalog.listing(param('run')))
+                if url.path == '/api/mail-issues' and kind == 'mail_archive':
+                    return self.reply(catalog.mail_issues())
                 if url.path == '/api/mail-headers' and kind == 'mail_archive':
                     return self.reply(catalog.mail_headers(catalog.available_row(param('id'))))
                 if (url.path, kind) in (('/api/mail-html', 'mail_archive'), ('/api/preview-html', 'model_preview')):
@@ -126,14 +136,14 @@ def main(kind, *, state=STATE):
                         raise ValueError('HTML file exceeds the 16 MiB browser preview limit')
                     content = source.decode('utf-8-sig', errors='replace')
                     return self.reply({'html': static_mail_html(content) if content.strip() else ''})
-                if url.path == '/api/models' and kind == 'model_preview':
+                if url.path == '/api/models' and kind in ('model_preview', 'compare'):
                     return self.reply(catalog.model_listing(param('run')))
                 if url.path == '/api/model-management' and model_worker:
                     from src.res.model.workflow.model_management import MOVE_JOURNAL, inventory
 
                     return self.reply({'records': list(inventory(catalog.management_context()).values()),
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
-                if url.path == '/api/restart-needed' and model_worker:
+                if url.path == '/api/restart-needed':
                     return self.reply({'files': project_code(created)})
                 if url.path == '/api/chapters':
                     row = catalog.available_row(param('id'))
@@ -170,6 +180,18 @@ def main(kind, *, state=STATE):
                 if guest and not permits_guest_action(kind, self.path, data):
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
                 action = data['action']
+                if comparison is not None:
+                    if action == 'compare':
+                        return self.reply(comparison.calculate(data, guest))
+                    if action == 'export':
+                        path = comparison.export(data.get('id'), data.get('format'), guest)
+                        with path.open('rb') as stream:
+                            self.headers_for(200, 'application/octet-stream', os.fstat(stream.fileno()).st_size)
+                            self.send_header('Content-Disposition', f'attachment; filename="{path.name}"')
+                            self.end_headers()
+                            shutil.copyfileobj(stream, self.wfile, 1024 * 1024)
+                        return
+                    return self.reply({'error': 'Unknown model comparison operation'}, 400)
                 if management and action not in ('history_models', 'undo_models', 'plan_models', 'apply_models'):
                     return self.reply({'error': 'Unknown model management operation'}, 400)
                 if action in ('history_models', 'undo_models') and management:
@@ -208,13 +230,17 @@ def main(kind, *, state=STATE):
                     return self.reply({'folder': open_folder(path) if data.get('open_locally') is True
                                        else str(path if path.is_dir() else path.parent)})
                 return self.reply(catalog.experiment(row, action, guest=guest))
+            except PermissionError:
+                self.reply({'error': ADMIN_REQUIRED}, 403)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except Exception as exc:
                 self.reply({'error': str(exc)}, 409)
 
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
-        if model_worker:
-            process = psutil.Process()
-            with NamedTemporaryFile(mode='w', dir=state, delete=False) as record:
-                json.dump({'port': port, 'token': token, 'pid': process.pid, 'created': created}, record)
-            Path(record.name).replace(state / f'{kind}.control.json')
+        process = psutil.Process()
+        state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with NamedTemporaryFile(mode='w', dir=state, delete=False) as record:
+            json.dump({'port': port, 'token': token, 'pid': process.pid, 'created': created}, record)
+        Path(record.name).replace(state / f'{kind}.control.json')
         server.serve_forever()

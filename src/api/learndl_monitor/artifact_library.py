@@ -16,7 +16,7 @@ from uuid import uuid4
 import portalocker
 
 from src.automation.artifact_exchange.core import (
-    Config, received_batches, atomic_json, experiment_members, fsync_dir, real_tree, received_member, safe_path,
+    Config, archive_target, received_batches, atomic_json, experiment_members, fsync_dir, real_tree, received_member, safe_path,
 )
 from src.automation.artifact_exchange.model_builds import archived_builds
 from src.shared.model_provenance import LOG_PHASES, PROPERTY_FILE, model_id, read_properties
@@ -114,6 +114,49 @@ class Library:
 
     def _batches(self, category):
         return received_batches(self.config, category)
+
+    def mail_issues(self):
+        """Find archive entries whose declared mail files can no longer be read."""
+        directory = real_tree(self.config.results / 'external' / 'mail_archive')
+        issues = []
+        for source in sorted(directory.glob('*/*/*/source.json'), reverse=True):
+            folder = source.parent
+            record = {'batch': folder.relative_to(directory).as_posix()}
+            try:
+                manifest = read_json(source)
+                if manifest['category'] != 'mail_archive' or archive_target(manifest, self.config) != folder:
+                    raise ValueError('Invalid archive location')
+                if not (self.config.state / 'received' / (manifest['id'] + '.json')).is_file():
+                    continue
+                files = {item['path'] for item in manifest['files']}
+            except (OSError, ValueError, TypeError, KeyError):
+                issues.append({**record, 'problem': 'manifest', 'files': ['source.json']})
+                continue
+            try:
+                meta = read_json(folder / 'mail/mail.json')
+                subject = meta['subject']
+                if not isinstance(subject, str) or not isinstance(meta['created_at'], str):
+                    raise ValueError('Invalid mail metadata')
+                expected = {'mail/' + attachment['file'] for attachment in meta['attachments']}
+                expected.add('mail/body.txt')
+                expected.update(item for item in files if item in ('mail/body.txt', 'mail/message.eml')
+                                or item.startswith('mail/attachments/'))
+                missing = []
+                for item in sorted(expected):
+                    path = existing(folder, item) if item in files else None
+                    try:
+                        if path is None:
+                            raise FileNotFoundError(item)
+                        with path.open('rb') as handle:
+                            handle.read(1)
+                    except OSError:
+                        missing.append(item)
+                if missing:
+                    issues.append({**record, 'problem': 'missing', 'files': missing, 'subject': subject,
+                                   'id': sha256(str(folder).encode()).hexdigest()})
+            except (OSError, ValueError, TypeError, KeyError):
+                issues.append({**record, 'problem': 'metadata', 'files': ['mail/mail.json']})
+        return issues
 
     def management_context(self):
         from src.proj import PATH

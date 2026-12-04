@@ -34,8 +34,8 @@ class WarningField:
 class WarningSolution:
     id: str
     label: Localized
-    operation: Literal['version_patch', 'installation_preview', 'restart_dependency']
-    target: RestartTarget | None = None
+    operation: Literal['version_patch', 'installation_preview', 'restart_dependency', 'restart_dependencies', 'open_task_host', 'open_mail_issue']
+    target: RestartTarget | dict | None = None
 
 
 @dataclass

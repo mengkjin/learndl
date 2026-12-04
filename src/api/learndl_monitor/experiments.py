@@ -4,9 +4,11 @@ from __future__ import annotations
 from contextlib import suppress
 import json
 from datetime import datetime, timezone
+from dataclasses import asdict
 import re
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import secrets
 import shutil
 import socket
@@ -16,7 +18,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 import portalocker
 import psutil
@@ -25,10 +27,14 @@ from src.api.learndl_monitor.restart_control import restart_button, restart_fram
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
 from src.api.learndl_monitor.service_code import dashboard_code, project_code
-from src.api.learndl_monitor.warning import Localized, MonitorWarning, RestartTarget, WarningField, WarningSolution
+from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
+from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
+from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
+from src.api.task_monitor.resources import sample_resources
+from src.api.learndl_monitor.preferences import Preferences
 from src.api.learndl_monitor.warnings import warning_response
-from src.api.learndl_monitor.services import ARCHIVE_SERVICES, MODEL_SERVICES, ROOT, STATE, SERVICES, Manager, open_loopback, stop_processes
-from src.api.learndl_monitor.access import ADMIN_REQUIRED, ROLE_HEADER, is_guest, permits_guest_action, project_origin, role_page
+from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, stop_processes
+from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 
 __all__ = ['Instances', 'main', 'argument', 'KINDS']
 KINDS = {'tensorboard': ('tensorboard.main', 6006), 'optuna': ('optuna_dashboard', 8080)}
@@ -429,6 +435,15 @@ def main():
     origin = f'http://127.0.0.1:{port}'
     archive_process = psutil.Process()
     archive_started = archive_process.create_time()
+    preferences = Preferences(STATE, SERVICES)
+    task_assets = Path(__file__).parents[1] / 'task_monitor'
+    control_paths = {
+        'services': '/api/services', 'resources': '/api/resources', 'preferences': '/api/archive-preferences',
+        'restart-services': '/api/restart-services', 'restart': '/api/restart', 'action': '/api/action',
+    }
+    task_reads = frozenset(('running', 'finished', 'task', 'remote', 'remote/task', 'output',
+                            'remote/output', 'report', 'download'))
+    task_writes = frozenset(('remote/reload', 'kill/prepare', 'kill/confirm'))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -450,34 +465,11 @@ def main():
                              f"frame-ancestors 'none'; base-uri 'none'; frame-src 'self' blob: {frame_host} {restart_frame_source()}")
             self.send_header('Referrer-Policy', 'no-referrer')
             self.end_headers()
-            self.wfile.write(payload)
-
-        def model_request(self, view, api_path, body=None, *, timeout: float = 150):
-            record = json.loads((manager.state.parent / f'{MODEL_SERVICES[view]}.control.json').read_text())
-            port = int(record['port'])
-            if not 1 <= port <= 65535:
-                raise ValueError('Invalid worker port')
-            process = psutil.Process(record['pid'])
-            if process.create_time() != record['created'] or process.status() == psutil.STATUS_ZOMBIE:
-                raise ValueError('Model worker has exited')
-            worker = f'http://127.0.0.1:{port}'
-            headers = {'Origin': worker, 'Authorization': 'Bearer ' + record['token']}
-            if is_guest(self.headers):
-                headers[ROLE_HEADER] = 'guest'
-            if body is not None:
-                headers['Content-Type'] = 'application/json'
-            return open_loopback(Request(worker + api_path, data=body, headers=headers), timeout=timeout)
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.wfile.write(payload)
 
         def storage_request(self, endpoint, body=None, *, timeout: float = 10):
-            record = json.loads((manager.state.parent / 'storage.json').read_text())
-            process = psutil.Process(record['pid'])
-            address = urlsplit(record['url'])
-            if (process.create_time() != record['created'] or process.status() == psutil.STATUS_ZOMBIE
-                    or address.scheme != 'http' or address.hostname != '127.0.0.1'
-                    or not re.fullmatch(r'/[A-Za-z0-9_-]{43}', address.path)):
-                raise ValueError('Storage service registration expired')
-            headers = {'Origin': f'{address.scheme}://{address.netloc}', 'Content-Type': 'application/json'}
-            return open_loopback(Request(record['url'] + '/' + endpoint, data=body, headers=headers), timeout=timeout)
+            return registered_request('storage', '/' + endpoint, body, timeout=timeout, state=manager.state.parent)
 
         def storage_api(self, endpoint, body=None):
             try:
@@ -489,15 +481,17 @@ def main():
             except (OSError, ValueError, KeyError, TypeError, psutil.Error):
                 return self.reply({'error': 'Storage Insights is unavailable'}, 503)
 
-        def proxy_model(self, view, api_path, body=None):
-            if view == 'manage' and is_guest(self.headers):
+        def proxy_worker(self, service, api_path, body=None):
+            guest = is_guest(self.headers)
+            if guest and service == 'model_management':
                 return self.reply({'error': ADMIN_REQUIRED}, 403)
             try:
-                response = self.model_request(view, api_path, body)
+                response = registered_request(service, api_path, body, guest=guest, timeout=150,
+                                              state=manager.state.parent)
             except HTTPError as exc:
                 response = exc
             except (OSError, ValueError, KeyError, TypeError, psutil.Error):
-                return self.reply({'error': 'Model service unavailable. Open the tab or start its service.'}, 503)
+                return self.reply({'error': 'Service unavailable. Check its status in Instances.'}, 503)
             try:
                 with response:
                     self.send_response(response.code)
@@ -516,64 +510,99 @@ def main():
             common = warnings.get('warnings')
             entries: list[dict] = list(common) if isinstance(common, list) else []
 
-            def add(identity: str, name: Localized, files: list[str], target: RestartTarget) -> None:
-                if files:
-                    fields = [WarningField(('变更文件', 'Changed files'), ', '.join(files[:5]))]
-                    if 'pid' in target:
-                        fields.insert(0, WarningField(('PID', 'PID'), target['pid']))
-                    title = (f'{name[0]}的代码已更新，需要重启', f'{name[1]} code changed. Restart required.')
-                    solution = WarningSolution('restart', ('重启此服务', 'Restart this service'),
-                                               'restart_dependency', target)
-                    entries.append(MonitorWarning('reload-' + identity, title, fields=fields,
-                                                  solutions=[solution]).payload())
+            changes = []
 
-            add('archive', ('项目档案', 'Project Archive'), project_code(archive_started), {'id': 'experiments'})
+            def add(name, files, **target):
+                if files:
+                    changes.append({'name': name, 'files': files, **target})
+
+            add(('项目档案', 'Project Archive'), project_code(archive_started),
+                id='experiments', pid=archive_process.pid, created=archive_started)
             guest = is_guest(self.headers)
-            services = {key: value for key, value in ARCHIVE_SERVICES.items() if key != 'manage' or not guest}
-            for row in preview_services.snapshots(services.values()):
+            services = [service for view, service in ARCHIVE_SERVICES.items() if view != 'manage' or not guest]
+            for row in preview_services.snapshots(services):
                 if row['state'] != 'running':
                     continue
-                service = row['id']
-                view = next(key for key, value in services.items() if value == service)
                 try:
-                    probe = (self.storage_request('restart-needed', timeout=.75) if view == 'storage'
-                             else self.model_request(view, '/api/restart-needed', timeout=.75))
-                    with probe as response:
-                        files = json.load(response)['files']
+                    files = service_code_changes(row['id'], started=row['created'], state=manager.state.parent)
                 except (OSError, ValueError, KeyError, TypeError, psutil.Error):
                     continue
-                add(service, (row['zh'], row['en']), files,
-                    {'id': service, 'pid': row['pid'], 'created': row['created']})
-            for row in manager.discover():
-                if row['origin'] != 'managed' or not row['source'] or row['status'] != 'running':
+                add((row['zh'], row['en']), files, id=row['id'], pid=row['pid'], created=row['created'])
+            for row in manager.discover(managed_only=True):
+                if not row['source'] or row['status'] != 'running':
                     continue
                 kind = row['kind']
-                label = 'TensorBoard' if kind == 'tensorboard' else 'Optuna'
-                add(str(row['pid']), (label, label), dashboard_code(kind, row['created']),
-                    {'kind': kind, 'pid': row['pid'], 'created': row['created']})
+                label = ('TensorBoard' if kind == 'tensorboard' else 'Optuna') + ' · ' + Path(
+                    row.get('display_source') or row.get('archive_source') or row['source']).name
+                add((label, label), dashboard_code(kind, row['created']),
+                    kind=kind, pid=row['pid'], created=row['created'])
+            if changes:
+                fields = [WarningField(row['name'], f"PID {row['pid']} · " + ', '.join(row['files'])) for row in changes]
+                solutions = [] if guest else [WarningSolution(
+                    'restart', ('重启受影响服务', 'Restart affected services'), 'restart_dependencies', {'targets': changes})]
+                entries.append(MonitorWarning('reload-services', ('服务代码已更新', 'Service code changed'),
+                                              fields=fields, solutions=solutions).payload())
             return ({'warnings': entries}, 200) if entries else (warnings, code)
+
+        def archive_resources(self):
+            found = preview_services.snapshots((*ARCHIVE_SERVICES.values(), 'research'))
+            targets = [ServiceProcess('experiments', archive_process.pid, archive_started)]
+            targets.extend(ServiceProcess(row['id'], row['pid'], row['created'])
+                           for row in found if row['pid'] is not None and row['created'] is not None)
+            targets.extend(ServiceProcess(row['kind'], row['pid'], row['created'])
+                           for row in manager.discover(managed_only=True))
+            host = asdict(sample_resources(ROOT))
+            guest = is_guest(self.headers)
+            services = [asdict(row) for row in sample_service_usage(targets)
+                        if not guest or row.service not in ('model_management', 'research')]
+            return self.reply({'host': host, 'services': services})
 
         def do_GET(self):
             url = urlsplit(self.path)
             path = url.path
             if not self.local():
                 self.reply({'error': 'Forbidden'}, 403)
+            elif path in ('/archive-task-dashboard.js', '/live_output.js', '/archive-task-dashboard.css'):
+                asset = {'/archive-task-dashboard.js': 'dashboard.js', '/live_output.js': 'live_output.js',
+                         '/archive-task-dashboard.css': 'dashboard.css'}[path]
+                payload = (task_assets / asset).read_bytes()
+                if asset.endswith('.css'):
+                    payload = payload.replace(b':root', b':host')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/css' if asset.endswith('.css') else 'text/javascript')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
             elif self.path in PAGE_ASSETS:
                 serve_page_asset(self, self.path)
             elif path.startswith('/pdfjs-5.7.284/'):
                 serve_pdf_asset(self, path.removeprefix('/pdfjs-5.7.284/'))
-            elif path in ('/', '/instances') or path.removeprefix('/') in ARCHIVE_SERVICES:
+            elif path in ('/', '/instances', '/settings') or path.removeprefix('/') in ARCHIVE_SERVICES:
                 page = library_markup(Path(__file__).with_name('experiments.html').read_text())
                 page = page.replace('__STORAGE__', Path(__file__).with_name('storage.html').read_text())
-                page = page.replace('__TOKEN__', token).replace('__MAIL_ORIGIN__', project_origin(self.headers, 'mail_archive'))
+                task_page = (task_assets / 'dashboard.html').read_text()
+                task_content = task_page.split('<!-- task-content -->', 1)[1].split('<!-- /task-content -->', 1)[0]
+                task_settings = task_page.split('<!-- task-settings -->', 1)[1].split('<!-- /task-settings -->', 1)[0]
+                page = page.replace('__TASK_CONTENT__', task_content).replace('__TASK_SETTINGS__', task_settings)
+                catalog = {
+                    'views': {view: {'id': service, 'title': [SERVICES[service]['zh'], SERVICES[service]['en']]}
+                              for view, service in ARCHIVE_SERVICES.items()},
+                    'preferences': preferences.read(),
+                }
+                page = page.replace('__TOKEN__', token).replace('__ARCHIVE_CATALOG__', json.dumps(catalog))
+                page = page.replace('__MAIL_ORIGIN__', project_origin(self.headers, 'experiments') + '/mail')
                 page = page.replace('__RESTART_BUTTON__', restart_button('experiments'))
                 self.reply(role_page(page, self.headers), html=True)
             elif self.path == '/health':
                 self.reply({'ok': True})
             elif self.headers.get('Authorization') != 'Bearer ' + token:
                 self.reply({'error': 'Refresh the page to reconnect'}, 403)
+            elif self.path == '/api/restart-needed' and not is_guest(self.headers):
+                self.reply({'files': project_code(archive_started)})
             elif self.path == '/api/warnings':
                 self.reply(*self.archive_warnings())
+            elif self.path == '/api/resources':
+                self.archive_resources()
             elif self.path == '/api/status':
                 instances = manager.discover()
                 if is_guest(self.headers):
@@ -582,13 +611,25 @@ def main():
                             'model_services': preview_services.snapshots(
                                 service for view, service in ARCHIVE_SERVICES.items()
                                 if view != 'manage' or not is_guest(self.headers))})
+            elif path.startswith('/api/control/') and (name := path.removeprefix('/api/control/')) in (
+                    'services', 'resources', 'log'):
+                if name == 'log':
+                    service = url.query.removeprefix('service=')
+                    if service not in SERVICES or is_guest(self.headers):
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    return self.proxy_worker('console', '/api/log/' + service)
+                return self.proxy_worker('console', control_paths[name])
+            elif path.startswith('/api/tasks/') and (endpoint := path.removeprefix('/api/tasks/')) in task_reads:
+                return self.proxy_worker('tasks', '/api/' + endpoint + ('?' + url.query if url.query else ''))
             elif path.startswith('/api/model/'):
+
                 view, _, name = path.removeprefix('/api/model/').partition('/')
                 allowed = {'preview': {'models', 'preview-html', 'chapters', 'file', 'spreadsheet', 'model-management'},
-                           'manage': {'model-management'}}
+                           'manage': {'model-management'}, 'compare': {'models'},
+                           'mail': {'list', 'mail-headers', 'mail-html', 'file', 'spreadsheet', 'mail-issues'}}
                 if name not in allowed.get(view, ()):
                     return self.reply({'error': 'Not found'}, 404)
-                return self.proxy_model(view, '/api/' + name + ('?' + url.query if url.query else ''))
+                return self.proxy_worker(ARCHIVE_SERVICES[view], '/api/' + name + ('?' + url.query if url.query else ''))
             elif self.path == '/api/storage/status':
                 return self.storage_api('status')
             elif self.path == '/api/sources':
@@ -609,8 +650,14 @@ def main():
                 self.reply({'error': 'Not found'}, 404)
 
         def do_POST(self):
-            model_actions = {f'/api/model/{view}/action': view for view in MODEL_SERVICES}
-            if (not self.local() or self.path not in ('/api/action', '/api/storage/scan', '/api/storage/email', *model_actions)
+            model_actions = {f'/api/model/{view}/action': view for view in ARCHIVE_SERVICES if view not in ('storage', 'tasks')}
+            tasks_path = self.path.removeprefix('/api/tasks/')
+            control_path = self.path.removeprefix('/api/control/')
+            task_write = self.path.startswith('/api/tasks/') and tasks_path in task_writes
+            control_write = self.path.startswith('/api/control/') and control_path in (
+                'preferences', 'restart-services', 'restart', 'action')
+            if (not self.local() or not (task_write or control_write or self.path in (
+                    '/api/action', '/api/storage/scan', '/api/storage/email', *model_actions))
                     or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
@@ -623,10 +670,16 @@ def main():
                 if not isinstance(data, dict):
                     raise ValueError('Expected object')
                 guest = is_guest(self.headers)
+                if control_write:
+                    if guest:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    return self.proxy_worker('console', control_paths[control_path], body)
+                if task_write:
+                    return self.proxy_worker('tasks', '/api/' + tasks_path, body)
                 if self.path in ('/api/storage/scan', '/api/storage/email'):
                     return self.storage_api(self.path.rsplit('/', 1)[1], body)
                 if self.path in model_actions:
-                    return self.proxy_model(model_actions[self.path], '/api/action', body)
+                    return self.proxy_worker(ARCHIVE_SERVICES[model_actions[self.path]], '/api/action', body)
                 if guest and not permits_guest_action('experiments', self.path, data):
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
                 if data.get('action') == 'model_service':
@@ -644,7 +697,7 @@ def main():
                         preview_services.submit(service, operation, data.get('pid'), data.get('created'))
                     return self.reply({'service': preview_services.snapshot(service)})
                 if data.get('action') == 'start_model':
-                    return self.proxy_model('preview', '/api/action', json.dumps({**data, 'action': 'start'}).encode())
+                    return self.proxy_worker('model_preview', '/api/action', json.dumps({**data, 'action': 'start'}).encode())
                 if guest and data.get('action') == 'start':
                     kind, source = data.get('kind'), data.get('source')
                     if (not isinstance(kind, str) or not isinstance(source, str)
@@ -657,6 +710,9 @@ def main():
 
     with portalocker.Lock(str(manager.state / 'server.lock'), timeout=0):
         with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
+            with NamedTemporaryFile(mode='w', dir=manager.state.parent, delete=False) as record:
+                json.dump({'port': port, 'token': token, 'pid': archive_process.pid, 'created': archive_started}, record)
+            Path(record.name).replace(manager.state.parent / 'experiments.control.json')
             server.serve_forever()
 
 

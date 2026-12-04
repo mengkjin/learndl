@@ -16,6 +16,7 @@ header{display:flex;justify-content:space-between;align-items:center;margin-bott
 #show-all{margin-top:8px}
 #restart-settings{display:grid;gap:8px;margin:0 0 14px}
 #restart-settings button{text-align:start}
+html[data-monitor-role=guest] :is(#restart-settings,#service-list-title,#filter-options,#show-all,.card-controls){display:none}
 #console-restart-status{margin:0 0 14px}
 #console-restart-status:empty{display:none}
 #syncthing-link{display:block;margin-top:12px;padding-top:12px;border-top:1px solid #344355;color:#8de2d3}
@@ -52,7 +53,7 @@ h2:hover+.tooltip,h2:focus+.tooltip{display:block}#notice{color:#ffb6a6;margin-b
 
 </style>
 <main>
-<header class="monitor-header"><h1>Learndl Monitor</h1>
+<header class="monitor-header"><h1 id="recovery-heading">服务恢复</h1>
  <div class="monitor-toolbar">
   <details id="resources" class="monitor-menu">
    <summary class="monitor-icon" data-monitor-icon="resources" aria-label="系统资源"></summary>
@@ -93,14 +94,14 @@ let token=document.querySelector('meta[name=console-token]').content;
 const restartIntent=new URLSearchParams((location.hash||'').slice(1));
 if(token)sessionStorage.setItem('learndl-token',token);
 let lang=monitorNavigation.language(),services=[];
-history.replaceState(null,'',location.pathname);
+history.replaceState(null,'',location.pathname+'?recovery=1');
 let hiddenServices=new Set(),preferencesReady=false,savingPreferences=false,preferencesGeneration=0;
 let serviceOrder=[];
 let serviceStatusReady=false;
 let restartingConsole=false,submittingBatch=false,batch=null,resource=null,loadingResources=false,resourceError="";
 const labels={
- zh:{checking:'正在检查状态',start:'启动',open:'打开',restart:'重启',stop:'关闭',stopped:'已关闭',running:'运行中',starting:'启动中',stopping:'关闭中',restarting:'重启中',scanning:'扫描中',unavailable:'未就绪',managed:'控制台启动',external:'外部发现',confirm:'确认执行此操作？',descriptions:{mail_archive:'同步邮件、执行信息及附件',model_preview:'训练、测试日志与实验结果',compare:'已有模型结果的交互对比',experiments:'模型预览、管理、实验实例与存储洞察',tasks:'任务状态、运行输出与进程管理',storage:'磁盘占用、目录分布与快照报告',research:'数据、模型与研究工作流'}},
- en:{checking:'Checking status',start:'Start',open:'Open',restart:'Restart',stop:'Stop',stopped:'Stopped',running:'Running',starting:'Starting',stopping:'Stopping',restarting:'Restarting',scanning:'Scanning',unavailable:'Not ready',managed:'Console managed',external:'Discovered externally',confirm:'Confirm this operation?',descriptions:{mail_archive:'Synced mail and attachments',model_preview:'Training and test logs and results',compare:'Interactive comparison of existing model results',experiments:'Models, experiment instances and storage insights',tasks:'Task status, live output and process controls',storage:'Disk usage, directory insights and snapshot reports',research:'Data, models and research workflows'}}
+ zh:{checking:'正在检查状态',start:'启动',open:'打开',restart:'重启',stop:'关闭',stopped:'已关闭',running:'运行中',starting:'启动中',stopping:'关闭中',restarting:'重启中',scanning:'扫描中',unavailable:'未就绪',managed:'控制台启动',external:'外部发现',confirm:'确认执行此操作？',descriptions:{mail_archive:'同步邮件、执行信息及附件',model_preview:'训练、测试日志与实验结果',compare:'已有模型结果的交互对比',experiments:'模型预览、管理、对比、实验实例与存储洞察',tasks:'任务状态、运行输出与进程管理',storage:'磁盘占用、目录分布与快照报告',research:'数据、模型与研究工作流'}},
+ en:{checking:'Checking status',start:'Start',open:'Open',restart:'Restart',stop:'Stop',stopped:'Stopped',running:'Running',starting:'Starting',stopping:'Stopping',restarting:'Restarting',scanning:'Scanning',unavailable:'Not ready',managed:'Console managed',external:'Discovered externally',confirm:'Confirm this operation?',descriptions:{mail_archive:'Synced mail and attachments',model_preview:'Training and test logs and results',compare:'Interactive comparison of existing model results',experiments:'Model previews, comparisons, experiment instances and storage insights',tasks:'Task status, live output and process controls',storage:'Disk usage, directory insights and snapshot reports',research:'Data, models and research workflows'}}
 };
 Object.assign(labels.zh, {
  exit:'退出', exitConfirm:'确认退出此服务？', exitGroupConfirm:'确认退出此服务并关闭它管理的所有底层服务？',
@@ -122,7 +123,7 @@ async function api(path,body,retry=true){
  const r=await request(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+sentToken,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
  if(r.status===403&&retry){
   // A running console may have restarted since this tab was opened.
-  const page=await request('/');
+  const page=await request('/?recovery=1');
   if(page.ok){
    const current=new DOMParser().parseFromString(await page.text(),'text/html').querySelector('meta[name=console-token]');
    if(current?.content&&current.content!==sentToken){
@@ -336,6 +337,8 @@ async function savePreferences(change,returnFocus=false){
  }
 }
 function render(){
+ const heading=document.getElementById('recovery-heading');
+ if(heading)document.title=heading.textContent=lang==='en'?'Service recovery':'服务恢复';
  monitorNavigation.apply(lang);
  const ranks=new Map(serviceOrder.map((id,index)=>[id,index]));
  const ordered=[...services].sort((a,b)=>(ranks.get(a.id)??ranks.size)-(ranks.get(b.id)??ranks.size));

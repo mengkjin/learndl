@@ -38,7 +38,7 @@ class Preferences:
             logging.getLogger(__name__).warning('Could not read console preferences: %s', exc)
         return {'version': 1, 'hidden': [], 'order': list(self.services)}
 
-    def update(self, data: dict) -> dict:
+    def update(self, data: dict, *, order_scope: tuple[str, ...] | None = None) -> dict:
         show_all = data == {'show_all': True} and data['show_all'] is True
         service = data.get('service')
         visible = data.get('visible')
@@ -54,10 +54,11 @@ class Preferences:
             if show_all:
                 hidden.clear()
             elif reorder:
-                visible_positions = [i for i, key in enumerate(order) if key not in hidden]
+                visible_positions = [i for i, key in enumerate(order)
+                                     if key not in hidden and (order_scope is None or key in order_scope)]
                 position = order.index(service)
                 if position not in visible_positions:
-                    raise ValueError('The service is hidden')
+                    raise ValueError('The service is hidden or outside this navigation list')
                 neighbor = visible_positions.index(position) + (-1 if move == 'earlier' else 1)
                 if 0 <= neighbor < len(visible_positions):
                     other = visible_positions[neighbor]

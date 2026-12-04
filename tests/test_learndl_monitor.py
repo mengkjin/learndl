@@ -101,7 +101,7 @@ class MonitorTests(unittest.TestCase):
         app = MagicMock(pid=10)
         dashboard = MagicMock(pid=100)
         group = services.SERVICE_GROUPS['experiments']
-        self.assertCountEqual(group.services, ('model_preview', 'model_management', 'storage'))
+        self.assertCountEqual(group.services, ('model_preview', 'model_management', 'compare', 'storage', 'tasks', 'mail_archive'))
         members = {key: MagicMock(pid=pid) for pid, key in enumerate(group.services, 20)}
         for process in (app, *members.values()):
             process.create_time.return_value = float(process.pid)
@@ -173,12 +173,45 @@ class MonitorTests(unittest.TestCase):
                 patch.object(services.threading, 'Thread', ImmediateThread):
             result = self.manager.restart_running(targets)
 
+        assert result is not None
         self.assertFalse(result['active'])
         self.assertEqual(events, [('submit', 'tasks'), ('join', 'tasks'),
                                   ('submit', 'experiments'), ('join', 'experiments')])
         self.assertEqual({key: value['state'] for key, value in result['services'].items()},
                          {'tasks': 'restarted', 'experiments': 'restarted',
                           'storage': 'skipped', 'compare': 'skipped'})
+
+    def test_affected_batch_rechecks_code_and_retries_only_failed_worker(self):
+        rows = {key: {'state': 'running', 'pid': pid, 'created': 10, 'error': ''}
+                for key, pid in [('tasks', 11), ('storage', 12), ('experiments', 13)]}
+        targets = [{'id': key, 'pid': row['pid'], 'created': 10} for key, row in rows.items()]
+        actions = []
+
+        def submit(key, action, pid, created=None):
+            actions.append((key, action, pid, created))
+            result = {'state': 'stopped', 'pid': None, 'created': None, 'error': 'fixture failure'}
+            if key != 'tasks' or action == 'start':
+                result = {'state': 'running', 'pid': 100 + len(actions), 'created': 20, 'error': ''}
+            return MagicMock(join=lambda: rows.__setitem__(key, result))
+
+        with (patch.object(self.manager, 'snapshot', side_effect=rows.__getitem__),
+              patch.object(self.manager, 'submit', side_effect=submit),
+              patch('src.api.learndl_monitor.archive_control.service_code_changes',
+                    side_effect=lambda key, **_: ['changed.py'] if key != 'storage' else []),
+              patch.object(services.threading, 'Thread', ImmediateThread)):
+            result = self.manager.restart_running(targets, affected=True)
+            self.assertIsNotNone(result)
+            assert result is not None
+            self.assertEqual({key: item['state'] for key, item in result['services'].items()},
+                             {'tasks': 'failed', 'storage': 'skipped', 'experiments': 'restarted'})
+            with self.assertRaisesRegex(ValueError, 'Retry only failed targets'):
+                self.manager.restart_running(targets, retry=True)
+            retry = self.manager.restart_running(targets[:1], retry=True)
+            assert retry is not None
+            self.assertEqual(retry['services']['tasks']['state'], 'restarted')
+        self.assertEqual(actions, [('tasks', 'restart', 11, 10), ('experiments', 'restart', 13, 10),
+                                   ('tasks', 'start', None, None)])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Archive</title>
+<main>
+  <p id="connection-status" role="status"></p>
+  <p><a id="archive-destination" href="__ARCHIVE_DESTINATION__">项目档案 · Project Archive</a></p>
+  <p><a href="/?recovery=1">服务恢复 · Service recovery</a></p>
+</main>
+<script src="/monitor-navigation.js"></script>
+<script>
+const archiveLink = document.getElementById('archive-destination');
+const requestedLanguage = new URL(archiveLink.href).searchParams.get('lang');
+const lang = requestedLanguage || monitorNavigation.language();
+document.documentElement.lang = lang === 'en' ? 'en' : 'zh';
+const connectionStatus = document.getElementById('connection-status');
+connectionStatus.textContent = lang === 'en' ? 'Connecting to Project Archive…' : '正在连接项目档案…';
+monitorNavigation.waitForRoute(archiveLink.href, lang)
+  .then(() => location.replace(archiveLink.href))
+  .catch(error => { connectionStatus.textContent = error.message; });
+</script>
+</html>

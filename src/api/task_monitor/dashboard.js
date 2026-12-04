@@ -1,8 +1,13 @@
 import renderTerminal from './live_output.js';
 
-const $ = id => document.getElementById(id);
-const token = document.querySelector('meta[name="task-token"]').content;
-const mode = location.pathname === '/finished' ? 'finished' : 'running';
+export function mountTaskDashboard(root, {
+  settings = root, token, mode, query = location.search, native = false,
+  language = monitorNavigation.language(), reportWarnings, setComputerQuery,
+}) {
+const $ = id => root.getElementById(id) || settings.getElementById(id);
+let active = !native;
+let pollTimer;
+const interval = mode === 'finished' ? 15000 : 5000;
 const finished = mode === 'finished';
 const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
@@ -75,7 +80,7 @@ const words = {
   terminateGroup: ['整个进程组将被终止，自动恢复也将停用。', 'The entire process group will stop and automatic recovery will be disabled.'],
   terminateProcess: ['将终止选中的脚本进程。', 'The selected script process will stop.'],
 };
-let lang = monitorNavigation.language();
+let lang = language;
 let style = (localStorage.getItem(styleKey) ?? localStorage.getItem('learndl-tasks-finished-style'))
   === 'text' ? 'text' : 'colored';
 let categorized = localStorage.getItem(viewKey) === 'category';
@@ -84,7 +89,7 @@ let openCategory = null;
 let selectedGroup = null;
 const categoryPages = new Map();
 let hosts = [];
-let computer = new URLSearchParams(location.search).get('computer') || 'all';
+let computer = new URLSearchParams(query).get('computer') || 'all';
 let host = '';
 let remote = false;
 let cursorStack = [null];
@@ -186,10 +191,10 @@ function saveKeywords() {
 }
 
 async function request(path, options = {}) {
-  const headers = {Authorization: 'Bearer ' + token};
+  const headers = {Authorization: 'Bearer ' + (typeof token === 'function' ? token() : token)};
   const method = options.body ? 'POST' : 'GET';
   if (options.body) headers['Content-Type'] = 'application/json';
-  const url = path + (options.query ? '?' + new URLSearchParams(options.query) : '');
+  const url = (native ? path.replace(/^\/api\//, '/api/tasks/') : path) + (options.query ? '?' + new URLSearchParams(options.query) : '');
   const response = await fetch(url, {method, headers, body: options.body && JSON.stringify(options.body)});
   if (options.blob && response.ok) return response.blob();
   const result = await response.json();
@@ -203,19 +208,21 @@ function message(text = '') {
 }
 
 function labels() {
-  monitorNavigation.apply(lang);
+  if (!native) monitorNavigation.apply(lang);
   updateSidebarLabel();
   $('task-list-width').setAttribute('aria-label', lang === 'en' ? 'Resize task list width' : '调整任务列表宽度');
   $('task-list-height').setAttribute('aria-label', lang === 'en' ? 'Resize task list height' : '调整任务列表高度');
-  document.querySelector('nav').setAttribute('aria-label', t('title'));
+  root.querySelector('nav').setAttribute('aria-label', t('title'));
   $('cards').setAttribute('aria-label', t('taskList'));
   viewport.setAttribute('aria-label', lang === 'en' ? 'Task output' : '任务输出');
   $('preview').title = t('report');
-  document.title = t('title');
-  document.querySelectorAll('[data-label]').forEach(node => {node.textContent = t(node.dataset.label);});
+  if (!native) document.title = t('title');
+  const labelNodes = [...root.querySelectorAll('[data-label]')];
+  if (settings !== root) labelNodes.push(...settings.querySelectorAll('[data-label]'));
+  labelNodes.forEach(node => {node.textContent = t(node.dataset.label);});
   $('new-keyword').setAttribute('aria-label', t('keyword'));
   renderKeywords();
-  $('language').value = lang;
+  if (!native) $('language').value = lang;
   $('style').value = style;
 }
 
@@ -246,9 +253,10 @@ function duration(row) {
 
 let taskWarnings = [];
 function showRemoteWarnings() {
-  window.monitorWarnings?.setSpecific(taskWarnings);
+  if (native) reportWarnings?.(taskWarnings);
+  else window.monitorWarnings?.setSpecific(taskWarnings);
 }
-window.addEventListener('monitor-warnings-ready', showRemoteWarnings);
+if (!native) window.addEventListener('monitor-warnings-ready', showRemoteWarnings);
 
 function renderComputers(localComputer) {
   const choices = [['all', t('allComputers')], ['local', computerLabel({host_id: 'local', computer: localComputer})],
@@ -327,7 +335,7 @@ function renderCards(packet, active, pinKey) {
   const pane = $('task-cards');
   const cards = $('cards');
   const scroll = cards.scrollTop;
-  const focusedCategory = document.activeElement?.dataset.category;
+  const focusedCategory = root.activeElement?.dataset.category;
   const buttons = rows.map(row => {
     const button = element('button', undefined, 'card');
     button.title = row.script;
@@ -416,9 +424,9 @@ function listQuery() {
     if (openCategory !== null) query.category = openCategory;
   }
   if (!finished) return query;
-  query.statuses = [...document.querySelectorAll('[name=status]:checked')].map(node => node.value).join(',');
+  query.statuses = [...root.querySelectorAll('[name=status]:checked')].map(node => node.value).join(',');
   query.window = $('window').value;
-  for (const range of document.querySelectorAll('[data-date-range]')) {
+  for (const range of root.querySelectorAll('[data-date-range]')) {
     const from = range.querySelector('[data-bound=from]').value;
     const through = range.querySelector('[data-bound=before]').value;
     if (from && through && from > through) throw Error(t('invalidRange'));
@@ -603,7 +611,7 @@ async function loadOutput(version) {
     : result.content ? '' : t('noOutput');
   const page = $('output-page');
   page.hidden = $('output-page-label').hidden = !finished || !(result.total_pages > 1);
-  if (!page.hidden && document.activeElement !== page) {
+  if (!page.hidden && root.activeElement !== page) {
     page.max = result.total_pages;
     page.value = result.page + 1;
   }
@@ -652,6 +660,7 @@ async function refresh() {
 }
 
 function updateNow() {
+  if (!active) return;
   message();
   return refresh();
 }
@@ -683,10 +692,13 @@ $('earlier').onclick = () => manual(async () => {
 
 $('computer').onchange = event => {
   computer = event.target.value;
-  const url = new URL(location.href);
-  if (computer === 'all') url.searchParams.delete('computer');
-  else url.searchParams.set('computer', computer);
-  history.replaceState(history.state, '', url);
+  if (native) setComputerQuery?.(computer);
+  else {
+    const url = new URL(location.href);
+    if (computer === 'all') url.searchParams.delete('computer');
+    else url.searchParams.set('computer', computer);
+    history.replaceState(history.state, '', url);
+  }
   applyFilters();
 };
 sizeInput.oninput = () => {
@@ -741,8 +753,8 @@ $('style').onchange = event => {
     }
   });
 };
-$('refresh-page').onclick = updateNow;
-$('language').onchange = event => {
+if (!native) $('refresh-page').onclick = updateNow;
+if (!native) $('language').onchange = event => {
   lang = event.target.value;
   localStorage.setItem('learndl-language', lang);
   labels();
@@ -865,12 +877,71 @@ if (Number.isInteger(savedSize) && savedSize >= Number(sizeInput.min) && savedSi
   sizeInput.value = savedSize;
 }
 applyTerminalSize();
-document.querySelector(`nav a[href="${location.pathname}"]`)?.setAttribute('aria-current', 'page');
+root.querySelector(`nav a[href="${finished ? '/finished' : '/'}"]`)?.setAttribute('aria-current', 'page');
 for (const id of ['finished-window', 'filters', 'counts']) $(id).hidden = !finished;
 $('finished-pagination').hidden = !finished;
 $('follow-task').hidden = finished;
+let polling = false;
 async function poll() {
-  if (!document.hidden && !manualRequests && !$('confirm').open) await refresh();
-  setTimeout(poll, finished ? 15000 : 5000);
+  if (!active || polling) return;
+  polling = true;
+  try {
+    if (!document.hidden && !manualRequests && !$('confirm').open) await refresh();
+  } finally {
+    polling = false;
+    if (active) pollTimer = setTimeout(poll, interval);
+  }
 }
-poll();
+if (active) poll();
+return {
+  load: updateNow,
+  display(value) {
+    lang = value;
+    if (!active) {
+      categorized = localStorage.getItem(viewKey) === 'category';
+      style = localStorage.getItem(styleKey) === 'text' ? 'text' : 'colored';
+      keywords = readKeywords();
+      $('list-view').value = categorized ? 'category' : 'flat';
+      const size = localStorage.getItem(sizeKey);
+      if (size) sizeInput.value = size;
+      applyTerminalSize();
+    }
+    labels();
+  },
+  computer: () => computer,
+  setComputer(value) {
+    if (value === computer) return;
+    computer = value;
+    if (active) applyFilters();
+  },
+  setActive(value) {
+    if (active === value) return;
+    active = value;
+    if (!active) clearTimeout(pollTimer);
+    else {
+      const nextView = localStorage.getItem(viewKey) === 'category';
+      const nextStyle = localStorage.getItem(styleKey);
+      if (nextView !== categorized) {
+        categorized = nextView;
+        openCategory = null;
+        cursorStack = [null];
+      }
+      if (nextStyle) style = nextStyle === 'text' ? 'text' : 'colored';
+      keywords = readKeywords();
+      $('list-view').value = categorized ? 'category' : 'flat';
+      const size = localStorage.getItem(sizeKey);
+      if (size) sizeInput.value = size;
+      applyTerminalSize();
+      labels();
+      showRemoteWarnings();
+      poll();
+    }
+  },
+};
+}
+
+const standalone = document.querySelector('meta[name="task-token"]');
+if (standalone) mountTaskDashboard(document, {
+  token: standalone.content,
+  mode: location.pathname === '/finished' ? 'finished' : 'running',
+});

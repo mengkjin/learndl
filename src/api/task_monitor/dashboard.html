@@ -25,6 +25,7 @@
           <span data-monitor-label="language">页面语言</span>
           <select id="language"><option value="zh">中文</option><option value="en">English</option></select>
         </label>
+        <!-- task-settings -->
         <label class="monitor-field">
           <span data-label="listView">任务列表视图</span>
           <select id="list-view">
@@ -54,6 +55,7 @@
           </div>
           <input id="terminal-size" type="range" min="9" max="24" value="12">
         </div>
+        <!-- /task-settings -->
         __RESTART_BUTTON__
       </div>
     </details>
@@ -61,6 +63,7 @@
   </div>
 </header>
 <div id="monitor-warning-root" data-warning-tabs="tasks" data-token-meta="task-token" hidden></div>
+<!-- task-content -->
 <nav aria-label="Task Center">
   <a href="/" data-label="running">运行中</a>
   <a href="/finished" data-label="finished">已完成</a>
@@ -186,5 +189,6 @@
     </div>
   </form>
 </dialog>
+<!-- /task-content -->
 </body>
 </html>

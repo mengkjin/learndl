@@ -17,7 +17,11 @@ PAGE_ASSETS = {
     '/monitor-warnings.js': ('warning_bar.js', 'text/javascript'),
     '/monitor-toolbar.css': ('toolbar.css', 'text/css'),
     '/monitor-pdf-reader.mjs': ('pdf_reader.mjs', 'text/javascript'),
+    '/monitor-compare-view.js': ('compare_view.js', 'text/javascript'),
+    '/monitor-compare-view.css': ('compare_view.css', 'text/css'),
     '/monitor-storage-view.js': ('storage_view.js', 'text/javascript'),
+    '/monitor-archive-instances.js': ('archive/instances.js', 'text/javascript'),
+    '/monitor-archive-settings.js': ('archive/settings.js', 'text/javascript'),
     '/monitor-project-archive.js': ('project_archive.js', 'text/javascript'),
     '/monitor-artifact-library.js': ('artifact_library.js', 'text/javascript'),
     '/monitor-artifact-library.css': ('artifact_library.css', 'text/css'),
@@ -43,7 +47,7 @@ def monitor_favicon() -> bytes:
 def serve_page_asset(handler: BaseHTTPRequestHandler, path: str) -> None:
     filename, mime = PAGE_ASSETS[path]
     favicon = path == _FAVICON_PATH
-    content = monitor_favicon() if favicon else Path(__file__).with_name(filename).read_bytes()
+    content = monitor_favicon() if favicon else (Path(__file__).parent / filename).read_bytes()
     handler.send_response(200)
     handler.send_header('Content-Type', mime if favicon else mime + '; charset=utf-8')
     handler.send_header('Content-Length', str(len(content)))

@@ -9,22 +9,30 @@ function experimentName(row) {
   return name?.replace(/\.(?:zip|sqlite3?|db)$/i, '') || row.kind + ' · ' + row.pid;
 }
 
-function createProjectArchive({api, language, token, mailOrigin}) {
+function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onResearch, openResearch, onInstances}) {
   const find = id => document.getElementById(id);
   const guest = document.documentElement.dataset.monitorRole === 'guest';
   const tr = (zh, en) => language() === 'zh' ? zh : en;
   const titles = {
-    preview: ['模型预览', 'Model Preview'],
-    manage: ['模型管理', 'Model Management'],
-    storage: ['存储洞察', 'Storage Insights'],
+    ...Object.fromEntries(Object.entries(catalog.views).map(([key, view]) => [key, view.title])),
+    settings: ['设置', 'Settings'],
     instances: ['实例管理', 'Instances'],
   };
-  const serviceTabs = ['preview', 'manage', 'storage'];
-  const pages = new Map();
-  let selected = 'instances';
+  const serviceIds = Object.fromEntries(Object.entries(catalog.views).map(([key, view]) => [key, view.id]));
+  const serviceTabs = Object.keys(serviceIds);
+  const pages = new Map(), stoppedTabs = new Set();
+  let selected = '';
+  const instancesPage = {key:'instances', panel:find('archive-instances')};
   const modelStatus = new Map(), modelOperations = new Map(), savedModels = new Map();
-  const serviceIds = {preview:'model_preview', manage:'model_management', storage:'storage'};
-  const recent = ['instances'];
+  const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels,onResearch,openResearch});
+  const taskModes = new Map(), mailStates = new Map();
+  const toolbarHelp = {
+    'instances-toggle': ['打开实例管理和计算机状态', 'Open Instances and computer status'],
+    'settings-toggle': ['打开项目档案设置', 'Open Project Archive settings'],
+    'refresh-page': ['刷新当前标签和服务状态', 'Refresh the current tab and service status'],
+  };
+  let taskMode = 'running';
+  const recent = [];
   const tooltip = find('archive-tab-tooltip');
   const hideTooltip = () => { tooltip.hidden = true; };
   const titleObserver = new ResizeObserver(entries => {
@@ -45,7 +53,6 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     tooltip.style.left = Math.max(8, Math.min(bounds.left, document.documentElement.clientWidth - tooltip.offsetWidth - 8)) + 'px';
     tooltip.style.top = bounds.bottom + 4 + 'px';
   }
-  let instancesScroll = 0;
   let preference = localStorage.getItem('learndl-model-preview-layout') || 'below';
   const button = (text, handler) => {
     const node = document.createElement('button');
@@ -65,7 +72,8 @@ function createProjectArchive({api, language, token, mailOrigin}) {
   const matches = (a, b) => a?.pid === b?.pid && a?.created === b?.created && a?.kind === b?.kind;
   const tabTitle = page => titles[page.key] ? tr(...titles[page.key]) : kindName(page.kind);
   const route = () => ({
-    key: history.state?.archiveTab || (serviceTabs.includes(location.pathname.slice(1)) ? location.pathname.slice(1) : 'instances'),
+    key: history.state?.archiveTab ?? ([...serviceTabs,'settings'].includes(location.pathname.slice(1))
+      ? location.pathname.slice(1) : 'instances'),
     query: location.search,
   });
   function createPage(key, options = {}) {
@@ -77,48 +85,89 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     pages.set(key, page);
     return page;
   }
-  function show(key, {query, push = true} = {}) {
+  function show(key, {query, push = true, open = false} = {}) {
     if (guest && key === 'manage') return;
+    if (open) stoppedTabs.delete(key);
+    if (stoppedTabs.has(key)) {
+      key = pages.has('instances') ? 'instances' : selected === key ? '' : selected;
+      if (!push) history.replaceState({archiveTab:key}, '', key ? '/' + key + (pages.get(key)?.query || '') : '/');
+    }
     const model = serviceTabs.includes(key);
     let page = pages.get(key);
+    const missing = !page;
+    if (key === 'instances' && !page) {
+      page = instancesPage;
+      pages.set(key, page);
+    }
+    if (key === 'settings' && !page) page = createPage(key);
     if (model && !page) page = createPage(key, {
       query:savedModels.get(key)?.query || '',
       viewState:savedModels.get(key)?.viewState || {},
     });
-    if (!page && key !== 'instances') key = 'instances';
+    if (!page) key = '';
     const previous = pages.get(selected);
     const switched = selected !== key;
     const changedQuery = model && query !== undefined && page.query !== query;
     if (switched || changedQuery) {
       if (previous?.view && !previous.view.hidden) previous.catalog?.save?.();
       if (previous) previous.scroll = scrollY;
-      if (selected === 'instances') instancesScroll = scrollY;
+      if (previous?.key === 'tasks') previous.catalog?.setActive(false);
     }
     if (changedQuery) {
+      if (key === 'mail') {
+        mailStates.set(page.query, page.viewState);
+        page.viewState = mailStates.get(query) || {};
+      } else {
+        page.viewState = {...page.viewState, active:'', activeModel:'', activeBuild:null, scroll:0};
+      }
       page.query = query;
-      page.viewState = {...page.viewState, active:'', activeModel:'', activeBuild:null, scroll:0};
       page.scroll = 0;
-      page.catalog?.dispose();
-      page.catalog = null;
-      page.view?.remove();
-      page.view = null;
+      if (key === 'tasks') {
+        page.catalog = null;
+      } else {
+        page.catalog?.dispose?.();
+        page.catalog = null;
+        page.view?.remove();
+        page.view = null;
+      }
     }
     if (push && (switched || changedQuery)) {
-      history.pushState({archiveTab:key}, '', model ? '/' + key + page.query : '/instances');
+      history.pushState({archiveTab:key}, '', key ? (model ? '/' + key + page.query : '/' + (page.kind ? 'instances' : key)) : '/');
     }
     selected = key;
     if (recent.includes(key)) recent.splice(recent.indexOf(key), 1);
-    recent.push(key);
+    if (key) recent.push(key);
     find('archive-instances').hidden = key !== 'instances';
     for (const item of pages.values()) item.panel.hidden = item.key !== key;
     drawTabs();
+    if (key === 'settings') {
+      if (!page.panel.children.length) {
+        page.panel.append(find('archive-settings-template').content.cloneNode(true));
+        onSettings();
+      }
+      bindSettings();
+    }
     if (model) {
       drawModelPage(page);
       const state = modelStatus.get(key);
-      if (!state || state.state === 'stopped') operateModel(key, 'start');
+      if ((open || missing) && (!state || state.state === 'stopped')) operateModel(key, 'start');
     }
-    if (switched || changedQuery) scrollTo(0, key === 'instances' ? instancesScroll : page?.scroll || page?.viewState?.scroll || 0);
+    if (key === 'instances') onInstances();
+    if (key === 'tasks') page.catalog?.setActive(true);
+    if (switched || changedQuery) scrollTo(0, page?.scroll || page?.viewState?.scroll || 0);
     drawWarnings();
+  }
+  function moveTab(key, offset) {
+    const order = [...pages.entries()];
+    const index = order.findIndex(([id]) => id === key);
+    const next = index + offset;
+    if (index < 0 || next < 0 || next >= order.length) return;
+    const [entry] = order.splice(index, 1);
+    order.splice(next, 0, entry);
+    pages.clear();
+    for (const [id, page] of order) pages.set(id, page);
+    drawTabs();
+    find('archive-tabs').querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
   }
   function drawTabs() {
     const bar = find('archive-tabs');
@@ -127,7 +176,9 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     hideTooltip();
     titleObserver.disconnect();
     bar.replaceChildren();
-    for (const page of [{key:'instances'}, ...pages.values()]) {
+    bar.hidden = !pages.size;
+    const order = [...pages.values()];
+    for (const [index, page] of order.entries()) {
       const group = document.createElement('span');
       const tab = button(tabTitle(page), () => show(page.key));
       tab.dataset.archiveTab = page.key;
@@ -167,12 +218,20 @@ function createProjectArchive({api, language, token, mailOrigin}) {
         tab.onpointerleave = tab.onblur = hideTooltip;
         tab.replaceChildren(type, name);
       }
-      if (page.key !== 'instances') {
-        const close = button('×', () => closeTab(page));
-        close.className = 'close-tab';
-        close.setAttribute('aria-label', tr('关闭标签 ', 'Close tab ') + (tab.getAttribute('aria-label') || tab.textContent));
-        group.append(close);
+      if (selectedTab && order.length > 1) {
+        for (const [offset, text] of [[-1, '‹'], [1, '›']]) {
+          if (!order[index + offset]) continue;
+          const move = button(text, () => moveTab(page.key, offset));
+          move.className = 'move-tab';
+          move.title = offset < 0 ? tr('左移标签', 'Move tab left') : tr('右移标签', 'Move tab right');
+          move.setAttribute('aria-label', move.title);
+          group.append(move);
+        }
       }
+      const close = button('×', () => closeTab(page));
+      close.className = 'close-tab';
+      close.setAttribute('aria-label', tr('关闭标签 ', 'Close tab ') + (tab.getAttribute('aria-label') || tab.textContent));
+      group.append(close);
       bar.append(group);
     }
     bar.scrollLeft = scroll;
@@ -185,19 +244,43 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     if (focused) (Array.from(bar.querySelectorAll('[role=tab]')).find(tab => tab.dataset.archiveTab === focused) || current)
       ?.focus({preventScroll:true});
   }
-  function closeTab(page) {
+  function closeTab(page, fallback) {
     if (serviceTabs.includes(page.key)) {
       if (page.key === selected && page.view && !page.view.hidden) page.catalog?.save?.();
+      if (page.key === 'mail') mailStates.set(page.query,page.viewState);
       savedModels.set(page.key, {query:page.query, viewState:page.viewState});
-      page.catalog?.dispose();
+      page.catalog?.setActive?.(false);
+      page.catalog?.dispose?.();
     }
     page.connection = null;
     pages.delete(page.key);
     const recentIndex = recent.indexOf(page.key);
     if (recentIndex !== -1) recent.splice(recentIndex, 1);
-    page.panel.remove();
-    if (selected === page.key) show(recent.at(-1) || 'instances');
+    if (page.key === 'instances') {
+      if (selected === page.key) page.scroll = scrollY;
+      page.panel.hidden = true;
+    } else {
+      page.panel.remove();
+    }
+    if (selected === page.key) show(pages.has(fallback) ? fallback : recent.at(-1) || '');
     else drawTabs();
+  }
+  function closeStopped(rows) {
+    for (const row of rows) {
+      const key = serviceTabs.find(view => serviceIds[view] === row.id);
+      if (key) {
+        const state = modelStatus.get(key);
+        if (state?.pid && (state.pid !== row.pid || state.created !== row.created)) continue;
+        if (['start','restart'].includes(modelOperations.get(key))) continue;
+        stoppedTabs.add(key);
+        const page = pages.get(key);
+        if (page) closeTab(page, 'instances');
+      } else if (row.kind) {
+        for (const page of pages.values()) {
+          if (page.instance && matches(page.instance, row)) closeTab(page, 'instances');
+        }
+      }
+    }
   }
   function message(page, text, retry) {
     const status = document.createElement('div');
@@ -264,10 +347,19 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     page.status.hidden = ready;
     if (page.view) page.view.hidden = !ready;
     if (!ready) {
+      if (page.key === 'tasks') page.catalog?.setActive(false);
       page.status.textContent = [stateLabel(state.state), state.error].filter(Boolean).join(' · ');
       if (!state.pid && (state.state === 'stopped' || state.error)) {
         page.status.append(button(tr('启动', 'Start'), () => operateModel(page.key, 'start')));
       }
+      return;
+    }
+    if (page.key === 'tasks' && ready) {
+      if (!page.view) {
+        page.view = document.createElement('div');
+        page.panel.append(page.view);
+      }
+      bindTask(page);
       return;
     }
     if (!page.catalog) {
@@ -285,14 +377,24 @@ function createProjectArchive({api, language, token, mailOrigin}) {
         return;
       }
       page.view.className = 'artifact-library';
+      if (page.key === 'mail') {
+        bindMail(page);
+        return;
+      }
       page.view.append(find(page.key === 'manage' ? 'model-management-template' : 'model-preview-template').content.cloneNode(true));
       const management = page.view.querySelector('#management');
       if (management) management.hidden = false;
       page.panel.append(page.view);
-      page.catalog = mountArtifactLibrary(page.view, {native:true, managing:page.key === 'manage',
+      if (page.key === 'compare') {
+        page.catalog = mountModelCompare(page.view, {token, language:language(), state:page.viewState, guest});
+        page.catalog.load();
+        return;
+      }
+      page.catalog = mountArtifactLibrary(page.view, {managing:page.key === 'manage',
         prefix:'/api/model/' + page.key + '/', token, other:mailOrigin, query:page.query,
         state:page.viewState, layout:preference, language:language(),
-        goTo:query => show('preview', {query}),
+        goTo:query => show('preview', {query, open:true}),
+        related:run => show('mail', {query:'?'+new URLSearchParams({run}), open:true}),
         openExperiment:(kind, id, name) => launch(kind, id, () => api('action', {action:'start_model', kind, id}), {model:true, name}),
       });
       const scroll = page.scroll || page.viewState.scroll || 0;
@@ -300,6 +402,135 @@ function createProjectArchive({api, language, token, mailOrigin}) {
         if (scroll && pages.get(selected) === page) scrollTo(0, scroll);
       });
     }
+  }
+  function taskView(mode, query = '') {
+    if (taskModes.has(mode)) return taskModes.get(mode);
+    function clone(id) {
+      const host = document.createElement('div');
+      host.className = 'archive-task-shadow';
+      const shadow = host.attachShadow({mode:'open'});
+      shadow.append(find(id).content.cloneNode(true));
+      return {host,shadow};
+    }
+    const view = clone('archive-task-template'), options = clone('archive-task-settings-template');
+    const dashboard = mountTaskDashboard(view.shadow, {
+      settings:options.shadow, token, mode, query, native:true, language:language(),
+      reportWarnings(entries) {
+        const page = pages.get('tasks');
+        if (!page || page.catalog !== dashboard) return;
+        page.reportWarnings = entries;
+        if (selected === 'tasks') drawWarnings();
+      },
+      setComputerQuery(computer) {
+        const page = pages.get('tasks');
+        const params = new URLSearchParams(page.query);
+        if (computer === 'all') params.delete('computer');
+        else params.set('computer',computer);
+        page.query = params.size ? '?' + params : '';
+        history.replaceState(history.state, '', '/tasks' + page.query);
+      },
+    });
+    for (const link of view.shadow.querySelectorAll('nav a')) {
+      const target = link.dataset.label;
+      link.href = target === 'finished' ? '/tasks?mode=finished' : '/tasks';
+      link.onclick = event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const params = new URLSearchParams();
+        if (target === 'finished') params.set('mode','finished');
+        const computer = taskModes.get(target)?.dashboard.computer() || dashboard.computer();
+        if (computer !== 'all') params.set('computer',computer);
+        show('tasks', {query:params.size ? '?' + params : ''});
+      };
+    }
+    const result = {view,options,dashboard};
+    taskModes.set(mode,result);
+    return result;
+  }
+  function bindTask(page) {
+    const params = new URLSearchParams(page.query);
+    const mode = params.get('mode') === 'finished' ? 'finished' : 'running';
+    const {view,dashboard} = taskView(mode, page.query);
+    if (page.catalog !== dashboard) {
+      page.catalog?.setActive(false);
+      page.catalog = dashboard;
+      page.view.replaceChildren(view.host);
+      page.reportWarnings = [];
+    }
+    dashboard.setComputer(params.get('computer') || 'all');
+    if (selected === 'tasks') {
+      taskMode = mode;
+      dashboard.setActive(true);
+    }
+  }
+  function bindSettings() {
+    const slot = find('task-settings-slot');
+    if (!slot) return;
+    const {options,dashboard} = taskView(taskMode);
+    if (slot.firstChild !== options.host) slot.replaceChildren(options.host);
+    dashboard.display(language());
+    settings.render();
+    const layout = find('archive-layout');
+    layout.onchange = event => {
+      preference = event.target.value;
+      localStorage.setItem('learndl-model-preview-layout', preference);
+      for (const page of pages.values()) page.catalog?.display(language(), preference);
+    };
+    settings.poll(true);
+  }
+  function bindMail(page) {
+    const params = new URLSearchParams(page.query);
+    const managing = !guest && params.get('mode') === 'manage';
+    page.view.append(find('archive-mail-template').content.cloneNode(true));
+    page.panel.append(page.view);
+    const catalog = mountArtifactLibrary(page.view, {
+      mail:true, managing, token, prefix:'/api/model/mail/', query:page.query,
+      state:page.viewState, language:language(), other:'/preview',
+      toggleMailManagement() {
+        if (managing) params.delete('mode');
+        else params.set('mode','manage');
+        show('mail', {query:params.size ? '?' + params : ''});
+      },
+      related:run => show('preview',{query:'?' + new URLSearchParams({run}), open:true}),
+    });
+    async function load() {
+      await catalog.load();
+      try {
+        const issues = await api('model/mail/mail-issues');
+        if (page.catalog?.load !== load) return;
+        const list = document.createElement('ul');
+        list.className = 'archive-mail-issues';
+        for (const issue of issues) {
+          const row = document.createElement('li');
+          const note = issue.problem === 'manifest' ? tr('清单异常','Manifest problem')
+            : issue.problem === 'metadata' ? tr('邮件元数据异常','Mail metadata problem')
+            : tr('登记文件缺失或不可读','Declared file missing or unreadable');
+          row.textContent = [issue.subject || issue.batch,note,issue.files.join(', ')].join(' · ');
+          if (issue.id) row.append(' ',button(tr('查看邮件','View email'),
+            () => show('mail',{query:'?' + new URLSearchParams({file:issue.id})})));
+          list.append(row);
+        }
+        page.view.querySelector('.archive-mail-issues')?.remove();
+        if (issues.length && params.has('issues')) page.view.prepend(list);
+        page.reportWarnings = issues.length ? [{
+          id:'mail-archive-issues', level:'warning',
+          title:['邮件档案有读取异常','Mail archive has unreadable entries'],
+          fields:issues.slice(0,8).map(issue=>({label:['批次','Batch'],value:issue.batch + ' · ' + issue.files.join(', ')})),
+          solutions:[{operation:'open_mail_issue',label:['查看异常批次','View affected batches'],target:{issues:'1'}}],
+        }] : [];
+        if (selected === 'mail') drawWarnings();
+      } catch (error) {
+        if (selected === 'mail' && page.catalog?.load === load) {
+          page.reportWarnings = [{id:'mail-archive-unavailable',level:'warning',
+            title:['邮件档案检查失败','Mail archive check failed'],
+            fields:[{label:['错误','Error'],value:error.message}]}];
+          drawWarnings();
+        }
+      }
+    }
+    page.catalog = {...catalog,load};
+    page.lastMailPoll = Date.now();
+    load();
   }
   function drawWarnings() {
     const entries = [...(pages.get(selected)?.reportWarnings || [])];
@@ -376,7 +607,7 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     if (!matches(page.instance, row) || !page.frame && !page.connection) bindInstance(page, row);
   }
   function openModel(key, {select = true} = {}) {
-    if (select) show(key);
+    if (select) show(key, {open:true});
     else {
       if (!pages.has(key)) createPage(key, {
         query:savedModels.get(key)?.query || '',
@@ -399,6 +630,13 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     }
   }
   function update(status) {
+    const current = pages.get(selected);
+    if (selected === 'mail' && current?.catalog && Date.now() - (current.lastMailPoll || 0) >= 60000) {
+      current.lastMailPoll = Date.now();
+      current.catalog.load();
+    }
+    settings.update(status);
+    settings.poll();
     for (const [key, id] of Object.entries(serviceIds)) {
       const state = status.model_services.find(service => service.id === id);
       if (state && !modelOperations.has(key)) modelStatus.set(key, state);
@@ -406,22 +644,25 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     for (const page of pages.values()) {
       if (serviceTabs.includes(page.key)) {
         if (!page.panel.hidden || page.catalog) drawModelPage(page);
-      } else if (page.frame && page.instance && !status.instances.some(row => matches(row, page.instance))) {
-        message(page, tr('实验实例已停止。', 'The experiment has stopped.'), page.start ? () => launchPage(page) : undefined);
+      } else if (page.instance && !status.instances.some(row => matches(row, page.instance))) {
+        const replacement = status.instances.find(row => row.url && sourceKey(row) === page.identity);
+        if (replacement && !page.connection) bindInstance(page, replacement);
+        else if (page.frame) message(page, tr('实验实例已停止。', 'The experiment has stopped.'),
+          page.start ? () => launchPage(page) : undefined);
       }
     }
     drawWarnings();
   }
   function labels() {
     find('archive-tabs').setAttribute('aria-label', tr('项目档案标签', 'Project Archive tabs'));
-    find('archive-links').replaceChildren(...serviceTabs.map(key => {
+    find('archive-links').replaceChildren(...settings.navigation().filter(settings.visible).map(key => {
       const link = document.createElement('a');
       link.textContent = tr(...titles[key]);
       link.href = '/' + key;
       link.onclick = event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        show(key);
+        show(key, {open:true});
       };
       if (key === 'manage' && guest) {
         link.removeAttribute('href');
@@ -435,7 +676,13 @@ function createProjectArchive({api, language, token, mailOrigin}) {
         return [link, permission];
       }
       return link;
-    }).flat());
+    }).flat(), settings.otherServices());
+    for (const [id, help] of Object.entries(toolbarHelp)) {
+      const control = find(id);
+      control.removeAttribute('title');
+      control.setAttribute('aria-description', tr(...help));
+    }
+    if (!find('settings-display')) { drawTabs(); return; }
     find('settings-display').textContent = tr('显示', 'Display');
     find('settings-instances').textContent = tr('实验实例', 'Experiment instances');
     find('settings-service').textContent = tr('服务', 'Service');
@@ -445,9 +692,23 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     layout.options[1].textContent = tr('右侧预览', 'Preview on the right');
     layout.value = preference || 'below';
     for (const page of pages.values()) page.catalog?.display(language(), preference);
+    for (const {dashboard} of taskModes.values()) dashboard.display(language());
+    settings.render();
     drawTabs();
   }
   function init() {
+    for (const [id, help] of Object.entries(toolbarHelp)) {
+      const control = find(id);
+      const reveal = () => showTooltip(control, tr(...help));
+      control.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'touch') reveal();
+      });
+      control.addEventListener('pointerleave', hideTooltip);
+      control.addEventListener('focus', () => {
+        if (control.matches(':focus-visible')) reveal();
+      });
+      control.addEventListener('blur', hideTooltip);
+    }
     const navigate = () => {
       const {key, query} = route();
       show(guest && key === 'manage' ? 'instances' : key, {push:false, query:serviceTabs.includes(key) ? query : undefined});
@@ -455,20 +716,26 @@ function createProjectArchive({api, language, token, mailOrigin}) {
     addEventListener('popstate', navigate);
     addEventListener('scroll', hideTooltip, true);
     addEventListener('resize', hideTooltip);
-    addEventListener('monitor-warnings-ready', () => {
+    addEventListener('keydown', event => { if (event.key === 'Escape') hideTooltip(); });
+    const bindWarnings = () => {
       window.monitorWarnings.registerAction('rescan_storage', finishedAt => {
         if (selected === 'storage') return pages.get('storage')?.catalog?.rescanReport(finishedAt);
       });
+      window.monitorWarnings.registerAction('open_task_host', ({computer}) =>
+        show('tasks',{query:'?' + new URLSearchParams({computer}), open:true}));
+      window.monitorWarnings.registerAction('open_mail_issue', ({issues}) =>
+        show('mail',{query:'?' + new URLSearchParams({issues}), open:true}));
+      if (!guest) window.monitorWarnings.registerAction('restart_dependencies', ({targets}) =>
+        settings.restart(targets,true));
       drawWarnings();
-    });
-    find('archive-layout').onchange = event => {
-      preference = event.target.value;
-      localStorage.setItem('learndl-model-preview-layout', preference);
-      for (const page of pages.values()) page.catalog?.display(language(), preference);
     };
+    if (window.monitorWarnings) bindWarnings();
+    else addEventListener('monitor-warnings-ready', bindWarnings, {once:true});
+    find('settings-toggle').onclick = () => show('settings');
+    find('instances-toggle').onclick = () => show('instances');
     navigate();
   }
-  return {init, labels, launch, openInstance, openModel, operateModel, reconnect, restartMessage, update,
+  return {init, labels, launch, openInstance, openModel, operateModel, closeStopped, reconnect, restartMessage, update,
     refreshModel:() => {
       const page = pages.get(selected);
       return page?.view && !page.view.hidden ? page.catalog.load() : undefined;

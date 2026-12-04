@@ -1,0 +1,35 @@
+.compare-controls {align-self:start;min-width:0}
+.compare-controls h2,.compare-output h2 {margin:0 0 10px}
+.compare-selection {padding:8px;margin-bottom:12px;border:1px dashed #536980;border-radius:8px;min-height:58px}
+.compare-selection p {margin:.35em}
+.compare-selection > div {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 8px;padding:5px}
+.compare-selection strong,.compare-selection small {overflow-wrap:anywhere;grid-column:1}
+.compare-selection button {grid-column:2;grid-row:1/3}
+.compare-model-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.compare-add {margin-inline-start:4px;padding:3px 8px}
+.compare-fields,.compare-controls details {display:flex;gap:10px;flex-wrap:wrap;margin-block:12px}
+.compare-controls label {display:grid;gap:3px;min-width:0;margin:5px 8px 5px 0}
+.compare-controls details[open] label {display:inline-grid}
+.compare-controls textarea {min-width:min(32rem,75vw);max-width:100%;min-height:4em;background:#202c3a;color:inherit}
+.compare-notice:empty,.compare-output:empty {display:none}
+.compare-output {display:grid;gap:12px;margin-top:14px}
+.compare-chart {position:relative;margin:8px 0 0}
+.compare-chart canvas {display:block;width:100%;height:clamp(240px,40vw,370px);touch-action:pan-y}
+.compare-chart figcaption {display:flex;flex-wrap:wrap;gap:6px 12px;padding:6px}
+.compare-chart figcaption span {border-inline-start:4px solid;padding-inline-start:5px}
+.compare-tooltip {position:absolute;top:4px;pointer-events:none;background:#17212c;border:1px solid #536980;border-radius:6px;padding:8px;max-width:100%;overflow-wrap:anywhere;font-size:12px}
+.compare-bar-row {display:grid;grid-template-columns:minmax(100px,1fr) minmax(70px,3fr) minmax(48px,auto);align-items:center;gap:8px;padding:5px;font-size:13px}
+.compare-bar-row span {overflow-wrap:anywhere}
+.compare-bar-track {position:relative;height:14px;background:linear-gradient(90deg,transparent 49.65%,#a6b8cc 49.65% 50.35%,transparent 50.35%)}
+.compare-bar-track i {position:absolute;left:50%;top:2px;height:10px;border-radius:2px}
+.compare-bar-track .negative {left:auto;right:50%}
+.compare-table {overflow:auto;margin-top:8px}
+.compare-table table {width:100%;border-collapse:collapse;font-size:13px;text-align:left}
+.compare-table :is(th,td) {border-bottom:1px solid #344355;padding:6px 8px}
+.compare-more > button {margin:4px}
+.compare-page .model-layout {grid-template-rows:auto;grid-template-areas:"list split detail"}
+@media (max-width:760px) {
+  .compare-page .model-layout {grid-template-columns:minmax(0,1fr);grid-template-areas:"list" "detail"}
+  .compare-page .model-layout:not(.collapsed) .model-list {width:100%;box-shadow:none}
+  .compare-page .compare-controls input,.compare-page .compare-controls textarea {max-width:100%}
+}

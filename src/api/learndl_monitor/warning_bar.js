@@ -1,5 +1,5 @@
 /* Warning presentation shared by the native toolbar and the Streamlit adapter. */
-const warningOperations = new Set(['version_patch', 'installation_preview', 'restart_dependency', 'rescan_storage']);
+const warningOperations = new Set(['version_patch', 'installation_preview', 'restart_dependency', 'restart_dependencies', 'rescan_storage', 'open_task_host', 'open_mail_issue']);
 
 // Compatibility with warning feeds from service processes that have yet to reload.
 const legacyWarningSolutions = new Map([
@@ -488,6 +488,7 @@ function mountNativeWarnings(root) {
     });
   }
   window.monitorWarnings = {
+    refresh() { getWarnings(true); },
     registerAction(name, callback) {
       bar.localOperations.set(name, callback);
       bar.render();

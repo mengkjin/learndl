@@ -64,6 +64,7 @@ const monitorNavigation = (() => {
   });
   const toolbarLabels = {
     language:['页面语言','Page language'],
+    instances:['实例管理','Instances'],
     settings:['设置','Settings'],
     refresh:['刷新','Refresh'],
     resources:['系统资源','System resources'],
@@ -71,6 +72,7 @@ const monitorNavigation = (() => {
     restartConsole:['重启控制台','Restart console'],
   };
   const iconPaths = {
+    instances:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/>',
     settings:'<circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.2-1.7 1-2.3-.5-2 3.5L5 11v2l-1.7 1.8 2 3.5 2.3-.5 1.7 1L10 21h4l.7-2.2 1.7-1 2.3.5 2-3.5L19 13v-2l1.7-1.8-2-3.5-2.3.5-1.7-1L14 3z"/>',
     refresh:'<path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/>',
     resources:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 12h3l2-4 3 8 2-4h2"/>',
@@ -80,7 +82,7 @@ const monitorNavigation = (() => {
     document.documentElement.lang = lang;
     const selector = document.querySelector('#language, #lang');
     const translated = key => toolbarLabels[key][lang === 'en' ? 1 : 0];
-    selector.setAttribute('aria-label', translated('language'));
+    selector?.setAttribute('aria-label', translated('language'));
     for (const label of document.querySelectorAll?.('[data-monitor-label]') || []) {
       label.textContent = translated(label.dataset.monitorLabel);
     }

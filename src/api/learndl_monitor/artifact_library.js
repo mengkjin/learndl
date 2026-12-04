@@ -1,13 +1,13 @@
 /* Shared artifact catalog views for project and mail archives. */
 function mountArtifactLibrary(root, options) {
-const {token, other, native = false, managing, prefix = '/api/'} = options;
-const modelPage = native;
+const {token, other, managing, comparison, prefix = '/api/'} = options;
+const modelPage = !options.mail;
 const $ = id => root.querySelector('#'+id);
 const filters = new URLSearchParams(options.query ?? location.search), bindings = new WeakMap();
 const state = options.state || {};
 const events = new AbortController();
 let previewRequest;
-let lang=native?options.language:monitorNavigation.language();
+let lang=options.language;
 let rows=[], models={}, shown=[], active='', activeModel='', activeBuild=null, version='', blobURL='', loaded=false;
 const MAIL_PAGE_SIZE=50;
 let mailPage=0;
@@ -156,7 +156,7 @@ const batchDate=batch=>{
  return match?formatDate(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`):batch;
 };
 async function api(path,body){
- const response=await fetch(prefix+path.slice('/api/'.length),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:events.signal});
+ const response=await fetch(prefix+path.slice('/api/'.length),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+(typeof token === 'function' ? token() : token),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:events.signal});
  if(!response.ok){
   const error=await response.json().catch(()=>null);
   throw Error(error?.error||'HTTP '+response.status);
@@ -184,10 +184,10 @@ let mailMatches=[], mailAnnotationRevision=0;
 const pendingMailAnnotations=new Set();
 function setupModelLayout(){
  const layout=root.querySelector('.layout');
- const preference='learndl-model-preview-';
+ const preference=comparison?'learndl-model-compare-':'learndl-model-preview-';
  layout.dataset.layout=options.layout;
  const preview=element('section');preview.id='model-file-detail';preview.className='panel';preview.hidden=true;
- layout.append(preview);
+ if(!comparison)layout.append(preview);
  setupSidebar(preference,232);
  $('list-header').after(sortControl('model-sort',preference,modelSortOptions,'last_train'));
 }
@@ -225,7 +225,9 @@ function setupSidebar(preference,initialWidth){
  toggle.setAttribute('aria-controls','items');
  toggle.append(localized(element('span'),()=>modelPage?tr('模型列表','Model list'):tr('邮件列表','Mail list')));
  header.prepend(toggle);
- const updateLabel=bindSidebarToggle(layout,toggle,preference+'collapsed',
+ const collapsedKey=preference+'collapsed';
+ if(options.mail&&localStorage.getItem(collapsedKey)===null)localStorage.setItem(collapsedKey,'0');
+ const updateLabel=bindSidebarToggle(layout,toggle,collapsedKey,
   collapsed=>t(collapsed?'expandSidebar':'collapseSidebar'));
  toggle.dataset.localized='';
  bindings.set(toggle,[updateLabel]);
@@ -254,7 +256,7 @@ function restoreControls(){
  }
 }
 let managementFilters={},managementChecked=new Set();
-function toggleManagement(){location.href=managing?'/':'/manage';}
+function toggleManagement(){options.toggleMailManagement();}
 document.addEventListener('click',event=>{
  if(!event.target.closest('.column-dropdown'))for(const menu of root.querySelectorAll('.column-menu'))menu.hidden=true;
 },{signal:events.signal});
@@ -395,7 +397,7 @@ async function renderManagement(){
    bindings.delete(renameButton);renameButton.textContent='✎';localized(renameButton,()=>t('rename'),'title');localized(renameButton,()=>t('rename'),'aria-label');
    row.insertCell().append(renameButton);
    const go=element('a','↗');localized(go,()=>t('goTo'),'title');localized(go,()=>t('goTo'),'aria-label');go.href='/preview?'+new URLSearchParams({model:model.model_id,build:model.build,hidden:'1',archived:model.archived?'1':'0'});
-   if(native)go.onclick=event=>{
+   go.onclick=event=>{
     event.preventDefault();options.goTo(new URL(go.href).search);
    };
    row.insertCell().append(go);
@@ -416,34 +418,19 @@ async function renderManagement(){
 
  pane.replaceChildren(filterSection,list);draw();
 }
-function appendSetting(control, key){
- const wrapper=element('label');wrapper.className='monitor-field';
- wrapper.append(label('span',key),control);$('settings-panel').insertBefore(wrapper, root.querySelector('.service-restart'));
-}
 function setup(){
  localized($('filter-title'),()=>modelPage?tr('模型属性、产物与日期','Model properties, artifacts and dates'):tr('邮件来源、类型与状态','Mail source, type and status'));
- if(!native)localized(root.querySelector('h1'),()=>t(managing?'manageMail':'title'));
  localized($('search'),()=>t('search'),'placeholder');
  localized($('search'),()=>t('search'),'aria-label');
  for(const id of ['host','status','view'])localized($(id),()=>t(id),'aria-label');
  $('view').append(...(modelPage?['active','archived']:['active','archived','trash']).map(value=>option(value)));
  setOptions('host',[],'allHosts');setOptions('status',[],'allStatus');
  localized($('count'),()=>t('loading'));
- localized($('detail'),()=>t(modelPage?'selectModel':'selectMail'));
+ if(!comparison)localized($('detail'),()=>t(modelPage?'selectModel':'selectMail'));
  $('status').hidden=modelPage;
- if(!modelPage){
-  const mode=field('attachment-mode','attachmentMode');
-  mode.append(option('preview','previewAttachment'),option('open','openAttachment'));
-  mode.value=localStorage.getItem('learndl-mail-attachment-mode')==='open'?'open':'preview';
-  mode.onchange=()=>localStorage.setItem('learndl-mail-attachment-mode',mode.value);
-  appendSetting(mode,'attachmentMode');
- }
- if(!native&&!guest){
-  const navigationKey=managing?'backMail':'manageMail';
-  const navigation=action(navigationKey,toggleManagement);
-  navigation.id='catalog-navigation';
-  const settings=$('settings-panel');
-  settings.insertBefore(navigation,settings.querySelector('.service-restart'));
+ if(!modelPage&&!guest){
+  const navigation=action(managing?'backMail':'manageMail',toggleManagement);
+  root.prepend(navigation);
  }
  if(modelPage){
   setupModelLayout();
@@ -463,6 +450,7 @@ function setup(){
   const wrapper=element('label');wrapper.append(unknown,label('span','dateUnknown'));bar.append(wrapper);
   bar.append(action('clearFilters',()=>{
    for(const id of ['search','host',...Object.keys(modelFields),'experiment','from','to'])$(id).value='';
+   if(comparison)$('short').value='no';
    $('dateField').value='initial_training';$('dateUnknown').checked=false;render();
   }));
  }else{
@@ -502,18 +490,10 @@ function setup(){
  }
  const ids=['search','host','status','view','mail-type','flagged-only','mail-status-filters',...Object.keys(modelFields),'experiment','dateField','from','to','dateUnknown'];
  for(const id of ids)if($(id))$(id).oninput=()=>{mailPage=0;selectedMail.clear();render();};
- if(!native){
- $('refresh').onclick=refresh;
- $('language').value=lang;
- $('language').onchange=()=>{
-  lang=$('language').value;localStorage.setItem('learndl-language',lang);updateLanguage();
- };
- }
  if(filters.has('run'))setNotice(()=>t('runFilter'));
  updateLanguage();
 }
 function updateLanguage(){
- if(!native){monitorNavigation.apply(lang);document.title=t(managing?'manageMail':'title')+' · Learndl';}
  for(const e of root.querySelectorAll('[data-localized]'))for(const update of bindings.get(e)||[])update();
  if(!modelPage&&$('mail-sort').value==='subject')render();
 }
@@ -521,28 +501,39 @@ let refreshing=false;
 async function refresh(){
  if(refreshing||pendingMailAnnotations.size)return;
  const revision=mailAnnotationRevision;
- refreshing=true;if(!native)$('refresh').disabled=true;
+ refreshing=true;
  try{
   const data=await (await api(url(modelPage?'/api/models':'/api/list',{run:filters.get('run')||''}))).json();
   if(revision!==mailAnnotationRevision)return;
   rows=modelPage?data.files:data;models=modelPage?data.models:{};
-  setOptions('host',rows.map(r=>r.host),'allHosts');
+  setOptions('host',modelPage?Object.values(models).map(model=>model.host):rows.map(r=>r.host),'allHosts');
   if(modelPage){
    const builds=Object.values(models).flatMap(model=>model.builds);
-   for(const [id,key] of Object.entries(modelFields))setOptions(id,builds.map(build=>modelValue(build,key)),filterLabels[id]);
+   for(const [id,key] of Object.entries(modelFields))setOptions(id,builds.map(build=>modelValue(build,key)).concat(id==='short'&&comparison?['no','yes']:[]),filterLabels[id]);
+   if(comparison&&!loaded)$('short').value='no';
   }else{
    const types=rows.map(r=>r.mail_type||'other');
    if(rows.some(r=>r.outbound))types.push('outbound');
    setOptions('mail-type',types,'allMailTypes');
    setOptions('status',rows.map(mailStatus),'allStatus');
   }
-  if(native&&!loaded)restoreControls();
-  loaded=true;setNotice(filters.has('run')?()=>t('runFilter'):'');render({advance:active});
+  if(!loaded)restoreControls();
+  const firstLoad=!loaded;
+  loaded=true;setNotice(filters.has('run')?()=>t('runFilter'):'');
+  if(firstLoad&&options.mail&&filters.has('file')){
+   const row=rows.find(item=>item.id===active);
+   if(row)$('view').value=row.trashed?'trash':row.archived?'archived':'active';
+  }
+  render({advance:active,restore:firstLoad&&!modelPage?active:undefined});
+  if(firstLoad&&options.mail&&filters.has('file')&&!managing&&active&&!root.querySelector('.mail-heading')){
+   const row=rows.find(item=>item.id===active);
+   if(row)showMailSelection(row);
+  }
  }catch(error){
   if(!loaded){bindings.delete($('count'));localized($('count'),()=>t('loadFailed'));}
   setNotice(()=>t('catalogError')+' · '+error.message);
  }finally{
-  refreshing=false;if(!native)$('refresh').disabled=false;
+  refreshing=false;
  }
 }
 function modelValue(m,key){
@@ -846,14 +837,28 @@ function renderModels(records,query){
   if(model.host==='mengkjin-server')source.className='server-source';
   metadata.append(source,' · ',localized(element('span'),()=>count(total,['个版本','build','builds'])));
   b.replaceChildren(element('span',builds.find(b=>key===activeModel&&b.build===activeBuild)?.name||builds[0].name),metadata);
+  function addControl(row, build){
+   const add=button('＋',()=>comparison.add(key,build));
+   add.className='compare-add';
+   localized(add,()=>tr('加入对比','Add to comparison')+' · '+build.name+' · '+build.build,'aria-label');
+   add.title=add.getAttribute('aria-label');
+   row.classList.add('compare-model-row');
+   row.draggable=true;
+   row.ondragstart=event=>event.dataTransfer.setData('application/x-learndl-build',
+    JSON.stringify({id:key,build:build.build,name:build.name,host:build.host}));
+   row.append(add);
+  }
   b.className='item';b.setAttribute('aria-current',String(key===activeModel));item.append(b);
+  if(comparison&&builds.length===1)addControl(item,builds[0]);
   if(key===activeModel&&builds.length>1){
    const list=element('div');list.className='model-builds';
    for(const build of builds){
     const choose=button(()=>[build.name!==model.name?build.name:'',build.build||t('history')].filter(Boolean).join(' · '),()=>{
      activeBuild=build.build;active='';version='';render();
     });
-    choose.className='item';choose.setAttribute('aria-current',String(build.build===activeBuild));list.append(choose);
+    choose.className='item';choose.setAttribute('aria-current',String(build.build===activeBuild));if(comparison){
+     const row=element('div');row.append(choose);addControl(row,build);list.append(row);
+    }else list.append(choose);
    }
    item.append(list);
   }
@@ -861,6 +866,7 @@ function renderModels(records,query){
  });
  $('items').replaceChildren(...entries);
  bindings.delete($('count'));localized($('count'),()=>count(modelEntries.size,['个模型','model','models']));
+ if(comparison)return;
  const pane=$('detail'), preview=$('model-file-detail');bindings.delete(pane);
  preview.hidden=!current;
  if(!current){
@@ -1100,7 +1106,7 @@ async function file(r,index,name,options){
   if(target.isConnected)target.replaceChildren(content.trim()?element('pre',content):label('p','previewEmpty'));
   return;
  }
- if(modelPage&&mime==='application/pdf'){
+ if(mime==='application/pdf'){
   const bytes=new Uint8Array(await response.arrayBuffer());
   if(options.signal.aborted||!target.isConnected)return;
   if(!bytes.length){target.replaceChildren(label('p','previewEmpty'));return;}
@@ -1145,7 +1151,13 @@ async function spreadsheet(r,index,sheet=''){
 }
 function link(run,key,prefix=''){
  const a=localized(element('a'),()=>t(key)+prefix);
- localized(a,()=>monitorNavigation.address(url(other,{run}),lang),'href');a.target='_blank';a.rel='noopener';return a;
+ localized(a,()=>monitorNavigation.address(url(other,{run}),lang),'href');
+ if(options.related) a.onclick=event=>{
+  if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();options.related(run);
+ };
+ else{a.target='_blank';a.rel='noopener';}
+ return a;
 }
 function staticHtmlFrame(html,name,doc=document){
  const frame=doc.createElement('iframe');
@@ -1203,6 +1215,7 @@ function showMailSelection(row){
  }
 }
 async function details(r){
+ previewRequest?.abort();
  active=r.id;
  for(const b of root.querySelectorAll('[data-file]'))b.setAttribute('aria-current',String(b.dataset.file===active));
  const pane=$('detail'), header=element('div');
@@ -1213,7 +1226,8 @@ async function details(r){
  const controls=element('div'), open=action('mailOpen',folder('folder',r.id));
  controls.className='actions';
  localized(open,()=>t('folder'),'title');
- open.disabled=Boolean(r.trashed);
+ open.disabled=guest||Boolean(r.trashed);
+ if(guest)localized(open,()=>t('desktopOnly'),'title');
  controls.append(mailAnnotationButton(r,'hidden',false),mailAnnotationButton(r,'flagged',false),open);
  header.append(controls);
  if(r.trashed){pane.append(label('p','mustRestore'));return;}
@@ -1258,20 +1272,26 @@ async function details(r){
  r.files.forEach((name,index)=>{
   if(r.mail_parts?.[index])return;
   buttons.append(button(name,async()=>{
-   if($('attachment-mode').value==='open'){
+   if(!guest&&localStorage.getItem('learndl-mail-attachment-mode')==='open'){
     if(/\.html?$/i.test(name)){await openMailHtml(r,index,name);return;}
     await api('/api/action',{action:'open_attachment',id:r.id,index});
     return;
    }
+   previewRequest?.abort();
+   const request=previewRequest=new AbortController();
    if(blobURL){URL.revokeObjectURL(blobURL);blobURL='';}
    const target=element('div');target.id='preview';
    preview.replaceChildren(element('h2',name),target);
-   if(/\.html?$/i.test(name)){
-    const frame=await mailHtmlFrame(r,index,name);
-    if(target.isConnected)target.replaceChildren(frame);
-    return;
-   }
-   await file(r,index,name);
+   if(matchMedia('(max-width:760px)').matches)preview.scrollIntoView({block:'start'});
+   const fail=error=>{
+    if(!request.signal.aborted&&target.isConnected)target.textContent=t('actionError')+' · '+error.message;
+   };
+   try{
+    if(/\.html?$/i.test(name)){
+     const frame=await mailHtmlFrame(r,index,name);
+     if(!request.signal.aborted&&target.isConnected)target.replaceChildren(frame);
+    }else await file(r,index,name,{signal:request.signal,fail});
+   }catch(error){fail(error);}
   }));
  });
  attachments.append(buttons.childElementCount?buttons:label('p','noAttachments'));
@@ -1282,28 +1302,22 @@ async function details(r){
  const message=await response.text();
  if(message.trim())content.textContent=message;else localized(content,()=>t('noBody'));
 }
-if(!native||!managing)setup();
-if(native){
- restorePage();
- if(!managing&&filters.has('archived'))$('view').value=filters.get('archived')==='1'?'archived':'active';
-}
+if(!modelPage||!managing)setup();
+restorePage();
+if(!managing&&filters.has('archived'))$('view').value=filters.get('archived')==='1'?'archived':'active';
 async function load(){
- if(native&&managing){await refreshManagement();return;}
+ if(modelPage&&managing){await refreshManagement();return;}
  await refresh();
- if(native&&active){
+ if(modelPage&&active){
   const row=shown.find(row=>row.id===active);
   if(row)await modelFileDetails(row,{scroll:false});
  }
-}
-if(!native){
- load();
- if(!managing)setInterval(refresh,60000);
 }
 return {
  load, save:savePage,
  display(language, layout){
   lang=language;
-  if(!managing)root.querySelector('.layout').dataset.layout=layout;
+  if(modelPage&&!managing)root.querySelector('.layout').dataset.layout=layout;
   updateLanguage();
  },
  dispose(){

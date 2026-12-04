@@ -6,6 +6,7 @@
 <link rel="icon" type="image/png" href="/monitor-favicon.png">
 <link rel="stylesheet" href="/monitor-toolbar.css">
 <link rel="stylesheet" href="/monitor-artifact-library.css">
+<link rel="stylesheet" href="/monitor-compare-view.css">
 <script defer src="/monitor-warnings.js"></script>
 <style>
 :root {color-scheme:dark;font:15px/1.55 system-ui;background:#10161e;color:#dce8ee}
@@ -31,7 +32,9 @@ button,summary {cursor:pointer} button:disabled {opacity:.45}
 .instance dd {margin:0;overflow-wrap:anywhere}
 .instance-actions {display:flex;align-items:center;min-height:30px;gap:5px;white-space:nowrap}
 .instance-actions button {font-size:13px;padding:3px 7px}
-.instance-group-heading,.instance-bulk {justify-content:space-between;margin-bottom:8px}
+.instance-group-heading {justify-content:space-between;margin-bottom:8px}
+.instance-bulk {margin-bottom:8px}
+.instance-service .instance {padding:4px 0}
 @media(max-width:650px){
   .instance {column-gap:6px}
   .instance summary {display:flex;align-content:start;flex-wrap:wrap;gap:0 8px}
@@ -39,15 +42,17 @@ button,summary {cursor:pointer} button:disabled {opacity:.45}
   .instance summary small {font-size:12px}
   .instance details[open] summary small {display:none}
   .instance-actions button {padding:3px 5px}
+  .instance-service .instance summary {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px}
+  .instance-service .instance summary strong {line-height:normal}
 }
 .row strong {flex:1;min-width:min(180px,100%);overflow-wrap:anywhere}
 small {color:#a6b8cc} pre {white-space:pre-wrap;overflow-wrap:anywhere} #error {color:#ffb6a6}
 #error:empty {display:none} input.limit {width:5em}
 body {max-width:1640px;margin:16px auto}
 .archive-title {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.archive-links {display:flex;gap:6px;flex-wrap:wrap}
-.archive-links a {padding:3px 6px;text-decoration:none;color:#a8cbd8}
-.archive-links a:is(:hover,:focus-visible) {color:#8de2d3;text-decoration:underline}
+.archive-links {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.archive-links a,.archive-other > summary {display:block;padding:3px 6px;text-decoration:none;color:#a8cbd8}
+.archive-links a:is(:hover,:focus-visible),.archive-other > summary:is(:hover,:focus-visible) {color:#8de2d3;text-decoration:underline}
 .archive-links a[aria-disabled=true] {color:#78899a;text-decoration:none}
 .archive-links small {align-self:center}
 #archive-tabs {flex-wrap:nowrap;overflow-x:auto;margin:12px 0}
@@ -66,7 +71,31 @@ body {max-width:1640px;margin:16px auto}
 }
 #archive-tab-tooltip {position:fixed;z-index:101;pointer-events:none;max-width:min(34rem,calc(100vw - 16px));padding:5px 9px;border:1px solid #526578;border-radius:5px;background:#202c3a;color:#e2e8f0;overflow-wrap:anywhere;font-size:13px}
 #archive-tabs .experiment-tab .close-tab {flex:none}
-#archive-tabs .close-tab {border:0;padding:2px 6px}
+#archive-tabs :is(.close-tab,.move-tab) {border:0;padding:2px 6px}
+#archive-tabs .move-tab {color:#a6b8cc}
+#archive-tabs .move-tab:is(:hover,:focus-visible) {color:#8de2d3}
+.instance-section {margin:12px 0;background:#17212c;border:1px solid #344355;border-radius:10px}
+.instance-section > summary {display:flex;justify-content:space-between;align-items:center;gap:8px;
+  list-style:none;padding:12px 14px}
+.instance-section > summary::-webkit-details-marker {display:none}
+.instance-section > summary::marker {content:""}
+.instance-section > summary h2 {font-size:17px;margin:0}
+.instance-section > summary h2::before {content:"▸";margin-inline-end:.45em;color:#a6b8cc}
+.instance-section[open] > summary h2::before {content:"▾"}
+.instance-section-body {padding:0 14px 14px}
+#instance-groups .instance-group:last-child {margin-bottom:0}
+.archive-resource-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;margin:12px 0}
+.archive-resource-summary div {padding:6px 9px;border:1px solid #344355;border-radius:7px;min-width:0}
+.archive-resource-summary dt {color:#a6b8cc;font-size:13px}
+.archive-resource-summary dd {margin:0;overflow-wrap:anywhere}
+.archive-resource-table {width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8px}
+.archive-resource-table :is(th,td) {padding:5px 6px;border-bottom:1px solid #344355;text-align:right;font-variant-numeric:tabular-nums}
+.archive-resource-table tr > :first-child {text-align:start;width:58%;overflow-wrap:anywhere}
+.archive-resource-table tbody th {font-weight:500}
+.archive-resource-table tbody small {display:block}
+.archive-resource-table tfoot {font-weight:600}
+.archive-resource-notes {display:block;margin-top:7px}
+#archive-resource-status {margin:8px 0 0;color:#a6b8cc}
 .archive-frame {width:100%;height:calc(100dvh - 126px);min-height:340px;border:1px solid #344355;border-radius:8px;background:#10161e}
 .archive-frame[hidden] {display:none}
 .archive-connector {padding:18px;border:1px solid #344355;border-radius:8px}
@@ -74,39 +103,107 @@ body {max-width:1640px;margin:16px auto}
 .instance-group h2 {font-size:17px;margin:0}
 #archive-pages [role=tabpanel] {min-width:0}
 @media(max-width:760px){body{margin:12px auto;padding:0 8px}#archive-tabs .experiment-tab{max-width:min(160px,42vw)}.archive-frame{height:calc(100dvh - 170px)}}
+[hidden] {display:none!important}
+.archive-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.archive-settings section {background:#17212c;border:1px solid #344355;border-radius:10px;padding:15px;min-width:0}
+.archive-settings h2 {margin:0 0 12px;font-size:17px}
+.archive-settings .monitor-field {margin:8px 0}
+.archive-settings .row button {white-space:normal}
+.archive-settings .preference-item {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:5px 0}
+.archive-settings pre {max-height:20em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.archive-maintenance {display:grid;gap:8px}
+.archive-maintenance-action {display:grid;grid-template-columns:minmax(10.5em,13em) minmax(0,1fr);align-items:center;gap:12px}
+.archive-maintenance-action button {text-align:start}
+.archive-maintenance-action p {margin:0;color:#a6b8cc;font-size:13px}
+#archive-service-logs pre {margin-bottom:0}
+.archive-other {position:relative;margin:0;border:0}
+.archive-other > summary {margin:0;list-style:none;white-space:nowrap}
+.archive-other > summary::-webkit-details-marker {display:none}
+.archive-other > summary::marker {content:""}
+.archive-other > summary::after {content:"▾";font-size:.75em;margin-inline-start:.45em}
+.archive-other .monitor-panel {position:absolute;z-index:10;top:100%;right:0;width:max-content;min-width:11em;
+  max-width:calc(100vw - 16px);padding:8px;background:#17212c;border:1px solid #344355;border-radius:8px;
+  box-shadow:0 8px 22px #0008}
+.archive-other .monitor-panel small {display:block;padding:3px 6px}
+#archive-batch {padding:10px;margin-bottom:12px;background:#17212c;border:1px solid #344355;border-radius:8px}
+#archive-batch ul {margin:5px 0}
+.archive-task-shadow {display:block;min-width:0}
+.archive-mail-issues {overflow-wrap:anywhere}
+@media(max-width:760px) {
+  .archive-settings {grid-template-columns:minmax(0,1fr)}
+  .archive-other {position:static}
+  .archive-other .monitor-panel {top:100%}
+}
+@media(max-width:420px) {
+  .archive-maintenance-action {grid-template-columns:minmax(0,1fr);gap:4px}
+}
 </style>
 <header class="monitor-header">
   <div class="archive-title"><h1 id="title">项目档案</h1><div class="archive-links" id="archive-links"></div></div>
   <div class="monitor-toolbar">
-    <details id="settings" class="monitor-menu"><summary class="monitor-icon" data-monitor-icon="settings" aria-label="设置"></summary>
-    <div class="monitor-panel" id="settings-panel">
-      <strong id="settings-display"></strong>
-      <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
-<label class="monitor-field"><span id="layout-label"></span>
-  <select id="archive-layout"><option value="below"></option><option value="right"></option></select>
-</label>
-<hr><strong id="settings-instances"></strong>
-<div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>
-<div class="monitor-field"><label for="optuna-limit">Optuna · <span data-key="limit"></span></label><div class="row"><input id="optuna-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="optuna-save"></button></div></div>
-      <hr><strong id="settings-service"></strong>
-      __RESTART_BUTTON__
-    </div>
-  </details>
+    <button class="monitor-icon" id="instances-toggle" type="button" data-monitor-icon="instances" aria-label="实例管理"></button>
+    <button class="monitor-icon" id="settings-toggle" type="button" data-monitor-icon="settings" aria-label="设置"></button>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
-<div id="monitor-warning-root" data-token="__TOKEN__" hidden></div>
+<div id="archive-control-registration" hidden>__RESTART_BUTTON__</div>
+<div id="monitor-warning-root" data-token-meta="archive-token" hidden></div>
 <nav role="tablist" id="archive-tabs"></nav>
 <div id="archive-tab-tooltip" role="tooltip" hidden></div>
+<div id="archive-batch" role="status" hidden></div>
 <div id="archive-pages"></div>
-<section id="archive-instances" role="tabpanel">
-  <p id="error" role="alert"></p>
-  <div class="row instance-bulk">
-    <div class="row">
-      <button type="button" id="open-all" data-key="openAll"></button>
-      <button type="button" id="stop-all" data-key="stopAll"></button>
-    </div>
+<template id="archive-settings-template">
+  <div class="archive-settings">
+    <section><h2 id="settings-display"></h2>
+      <label class="monitor-field"><span data-monitor-label="language">页面语言</span><select id="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
+      <label class="monitor-field"><span id="layout-label"></span>
+        <select id="archive-layout"><option value="below"></option><option value="right"></option></select>
+      </label>
+      <label class="monitor-field"><span id="mail-attachment-label"></span><select id="mail-attachment-mode"><option value="preview"></option><option value="open"></option></select></label>
+    </section>
+    <section><h2 id="settings-navigation"></h2><div id="navigation-preferences"></div></section>
+    <section><h2 id="settings-tasks"></h2><div id="task-settings-slot"></div></section>
+    <section><h2 id="settings-instances"></h2>
+<div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>
+<div class="monitor-field"><label for="optuna-limit">Optuna · <span data-key="limit"></span></label><div class="row"><input id="optuna-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="optuna-save"></button></div></div>
+</section>
+    <section id="archive-maintenance-section" aria-labelledby="settings-service">
+      <h2 id="settings-service"></h2>
+      <div class="archive-maintenance" id="archive-maintenance"></div>
+    </section>
+    <section id="archive-logs-section" aria-labelledby="settings-service-logs">
+      <h2 id="settings-service-logs"></h2>
+      <div id="archive-service-logs"></div>
+    </section>
   </div>
-  <div id="instance-groups"></div>
+</template>
+<template id="archive-task-template"><link rel="stylesheet" href="/archive-task-dashboard.css"><link rel="stylesheet" href="/monitor-toolbar.css">__TASK_CONTENT__</template>
+<template id="archive-task-settings-template"><link rel="stylesheet" href="/archive-task-dashboard.css"><link rel="stylesheet" href="/monitor-toolbar.css">__TASK_SETTINGS__</template>
+<template id="archive-mail-template">__LISTING____MANAGEMENT__</template>
+<script type="application/json" id="archive-catalog">__ARCHIVE_CATALOG__</script>
+<meta name="archive-token" content="__TOKEN__">
+<meta name="archive-mail-origin" content="__MAIL_ORIGIN__">
+<section id="archive-instances" role="tabpanel" hidden>
+  <details class="instance-section" id="archive-computer-status" open>
+    <summary>
+      <h2 id="archive-resource-heading"></h2>
+      <small id="archive-resource-time"></small>
+    </summary>
+    <div class="instance-section-body">
+      <div id="archive-resource-data"></div>
+      <p id="archive-resource-status" role="status" hidden></p>
+    </div>
+  </details>
+  <p id="error" role="alert"></p>
+  <details class="instance-section" id="archive-open-instances" open hidden>
+    <summary><h2 id="archive-open-instances-heading"></h2></summary>
+    <div class="instance-section-body">
+      <div class="row instance-bulk">
+        <button type="button" id="open-all" data-key="openAll"></button>
+        <button type="button" id="stop-all" data-key="stopAll"></button>
+      </div>
+      <div id="instance-groups"></div>
+    </div>
+  </details>
 </section>
 <template id="panel">
   <section class="instance-group">
@@ -129,241 +226,9 @@ body {max-width:1640px;margin:16px auto}
 <script src="/monitor-artifact-library.js"></script>
 <template id="storage-template">__STORAGE__</template>
 <script src="/monitor-storage-view.js"></script>
+<script src="/monitor-compare-view.js"></script>
+<script src="/monitor-archive-settings.js"></script>
 <script src="/monitor-project-archive.js"></script>
-<script>
-const token = '__TOKEN__', kinds = ['tensorboard', 'optuna'];
-const $ = id => document.getElementById(id);
-const modelGroups = {model_preview:'preview', model_management:'manage', storage:'storage'};
-const groupNames = {
-  model_preview:['模型预览','Model Preview'], model_management:['模型管理','Model Management'],
-  storage:['存储洞察','Storage Insights'], tensorboard:['TensorBoard','TensorBoard'], optuna:['Optuna','Optuna'],
-};
-const guest = document.documentElement.dataset.monitorRole === 'guest';
-const groups = Object.keys(groupNames).filter(key => key !== 'model_management' || !guest);
-const panels = {};
-let lang = monitorNavigation.language();
-let busy = false, refreshing = false, status;
-const archive = createProjectArchive({api, language:() => lang, token, mailOrigin:'__MAIL_ORIGIN__/'});
-const t = (zh, en) => lang === 'zh' ? zh : en;
-const words = {limit:['实例上限','Instance limit'],
-  save:['保存','Save'], openAll:['全部打开','Open all'], stopAll:['全部关闭','Stop all']};
-const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('learndl-experiments') : null;
-async function api(path, body) {
-  const response = await fetch('/api/' + path, {method:body ? 'POST' : 'GET',
-    headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
-    body:body ? JSON.stringify(body) : undefined, cache:'no-store'});
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw Error(data?.error || 'HTTP ' + response.status);
-  }
-  return response.json();
-}
-function node(tag, text) {
-  const element = document.createElement(tag);
-  element.textContent = text;
-  return element;
-}
-function setupGroup(key) {
-  const panel = $('panel').content.firstElementChild.cloneNode(true);
-  panels[key] = panel;
-  panel.id = key + '-instances';
-  $('instance-groups').append(panel);
-  panel.querySelector('[data-key=openAll]').onclick = () => openRows(groupRows(key));
-  panel.querySelector('[data-key=stopAll]').onclick = () => stopRows(groupRows(key));
-}
-function groupRows(key) {
-  if (!status) return [];
-  return modelGroups[key] ? status.model_services.filter(row => row.id === key)
-    : status.instances.filter(row => row.kind === key);
-}
-const allRows = () => groups.flatMap(groupRows);
-const modelView = row => modelGroups[row.id];
-const rowName = row => modelView(row) ? t(...groupNames[row.id]) : experimentName(row);
-const labelsByState = {
-  running:['运行中','Running'], starting:['启动中','Starting'], restarting:['重启中','Restarting'],
-  scanning:['扫描中','Scanning'], stopping:['关闭中','Stopping'], stopped:['已停止','Stopped'], unavailable:['未就绪','Not ready'],
-  'not ready':['未就绪','Not ready'],
-};
-const rowState = row => row.state || row.status;
-const running = row => ['running','scanning'].includes(rowState(row)) && Boolean(row.url);
-const controllable = row => row.pid && row.controllable !== false
-  && !['starting','restarting','stopping'].includes(rowState(row));
+<script type="module" src="/monitor-archive-instances.js"></script>
 
-function openRow(row, select) {
-  if (modelView(row)) archive.openModel(modelView(row), {select});
-  else archive.openInstance(row, {select});
-}
-function openRows(rows) {
-  for (const row of rows.filter(running)) openRow(row, false);
-}
-async function runAction(work) {
-  if (busy) return;
-  busy = true;
-  renderStatus();
-  $('error').textContent = '';
-  try {
-    await work();
-    channel?.postMessage('changed');
-  } catch (error) {
-    $('error').textContent = error.message;
-  } finally {
-    busy = false;
-    renderStatus();
-    await refresh();
-  }
-}
-async function stopRows(rows) {
-  const targets = rows.filter(controllable);
-  const title = t('确认关闭以下实例？','Stop the following instances?');
-  const names = targets.map(row => rowName(row) + ' · PID ' + row.pid);
-  if (!targets.length || !confirm([title, ...names].join('\n'))) return;
-  await runAction(async () => {
-    const failures = [];
-    const stop = async (name, action) => {
-      try { await action(); }
-      catch (error) { failures.push(name + ' · ' + error.message); }
-    };
-    for (const row of targets.filter(modelView)) {
-      await stop(rowName(row), () => archive.operateModel(modelView(row), 'stop', {wait:true, target:row}));
-    }
-    for (const kind of kinds) {
-      const selected = targets.filter(row => row.kind === kind).map(({pid, created}) => ({pid, created}));
-      if (selected.length) await stop(kind, () => api('action', {action:'stop_all', kind, targets:selected}));
-    }
-    if (failures.length) throw Error(failures.join('\n'));
-  });
-}
-async function restartRow(row) {
-  if (modelView(row)) return archive.operateModel(modelView(row), 'restart', {wait:true, target:row});
-  archive.restartMessage(row);
-  try {
-    const result = await api('action', {action:'restart', kind:row.kind, pid:row.pid, created:row.created});
-    archive.reconnect(row, result.instance);
-  } catch (error) {
-    archive.restartMessage(row, error.message);
-    throw error;
-  }
-}
-function instanceRow(row, expanded) {
-  const name = rowName(row), state = t(...(labelsByState[rowState(row)] || ['正在检查','Checking']));
-  const item = document.createElement('div'), details = document.createElement('details');
-  const summary = document.createElement('summary'), facts = document.createElement('dl');
-  const actions = document.createElement('div');
-  item.className = 'instance'; actions.className = 'instance-actions';
-  details.dataset.instance = row.id || row.pid + ':' + row.created;
-  details.open = expanded.has(details.dataset.instance);
-  const heading = node('strong', name);
-  heading.title = name;
-  const pid = row.pid ? 'PID ' + row.pid : '—';
-  summary.append(heading, node('small', state), node('small', pid));
-  const date = row.created ? new Date(row.created * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US') : '';
-  const source = row.source === 'managed' || row.source === 'external' ? row.source : row.origin;
-  const owner = source === 'managed' ? t('档案启动','Managed') : source === 'external' ? t('外部发现','External') : '';
-  const fields = [
-    [t('状态','Status'), state], ['PID', row.pid], [t('启动时间','Started'), date],
-    [t('来源','Origin'), owner], [t('路径','Path'), row.archive_source || row.display_source || (!modelView(row) && row.source)],
-    [t('地址','Address'), row.url && (modelView(row) ? new URL('/' + modelView(row), location.href).href : monitorNavigation.address(row.url))], [t('错误','Error'), row.error],
-  ];
-  for (const [label, value] of fields) {
-    if (value) facts.append(node('dt', label), node('dd', value));
-  }
-  const control = (label, handler, enabled = true) => {
-    const button = node('button', label);
-    button.type = 'button';
-    button.disabled = busy || !enabled;
-    button.onclick = handler;
-    return button;
-  };
-  details.append(summary, facts);
-  if (!modelView(row) && row.source) {
-    const email = control(t('发送邮件','Send email'), () => runAction(async () => {
-      const result = await api('action', {action:'email', kind:row.kind, pid:row.pid, created:row.created});
-      $('error').textContent = result.mail_status === 'sent' ? t('邮件已发送。','Email sent.')
-        : t('邮件已交由项目队列重试。','The mail queue will retry delivery.');
-    }));
-    details.append(email);
-  }
-  actions.append(
-    control(t('打开','Open'), () => openRow(row, true), running(row) || Boolean(modelView(row) && rowState(row) === 'stopped')),
-    control(t('重启','Restart'), () => runAction(() => restartRow(row)), controllable(row) && Boolean(modelView(row) || row.source)),
-    control(t('关闭','Stop'), () => stopRows([row]), controllable(row)),
-  );
-  item.append(details, actions);
-  return item;
-}
-function renderStatus() {
-  for (const kind of kinds) {
-    const limit = status?.limits[kind], input = $(kind + '-limit');
-    input.disabled = $(kind + '-save').disabled = busy || limit === undefined;
-    if (limit !== undefined && !input.dataset.edited) input.value = limit;
-  }
-  $('open-all').disabled = busy || !allRows().some(running);
-  $('stop-all').disabled = busy || !allRows().some(controllable);
-  for (const key of groups) {
-    const panel = panels[key], rows = groupRows(key);
-    panel.querySelector('[data-key=openAll]').disabled = busy || !rows.some(running);
-    panel.querySelector('[data-key=stopAll]').disabled = busy || !rows.some(controllable);
-    const limit = status?.limits[key];
-    panel.querySelector('h2').textContent = t(...groupNames[key]) + (limit === undefined ? '' : ' · ' + rows.length + ' / ' + limit);
-    const list = panel.querySelector('.instances');
-    const signature = JSON.stringify([lang, busy, rows.map(({uptime, ...row}) => row)]);
-    if (list.dataset.signature === signature) continue;
-    const expanded = new Set([...list.querySelectorAll('details[open]')].map(details => details.dataset.instance));
-    const content = rows.map(row => instanceRow(row, expanded));
-    if (!rows.length && status) content.push(node('p', t('暂无运行实例','No running instances')));
-    list.replaceChildren(...content);
-    list.dataset.signature = signature;
-  }
-}
-async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
-  try { status = await api('status'); renderStatus(); archive.update(status); }
-  catch (e) { $('error').textContent = e.message; }
-  finally { refreshing = false; }
-}
-function labels() {
-  monitorNavigation.apply(lang);
-  document.title = $('title').textContent = t('项目档案','Project Archive');
-  archive.labels();
-  for (const el of document.querySelectorAll('[data-key]')) el.textContent = t(...words[el.dataset.key]);
-  renderStatus();
-}
-for (const key of groups) setupGroup(key);
-for (const kind of kinds) {
-  $(kind + '-limit').oninput = event => { event.target.dataset.edited = 'true'; };
-  $(kind + '-save').onclick = () => runAction(async () => {
-    const result = await api('action', {action:'limit', kind, value:Number($(kind + '-limit').value)});
-    status.limits = result.limits;
-    delete $(kind + '-limit').dataset.edited;
-  });
-}
-$('open-all').onclick = () => openRows(allRows());
-$('stop-all').onclick = () => stopRows(allRows());
-$('lang').value = lang;
-$('lang').onchange = e => { lang = e.target.value; localStorage.setItem('learndl-language', lang); labels(); };
-$('refresh-page').onclick = async event => {
-  const button = event.currentTarget;
-  button.disabled = true;
-  $('error').textContent = '';
-  try { await Promise.all([archive.refreshModel(), refresh()]); } finally { button.disabled = false; }
-};
-if (channel) channel.onmessage = refresh;
-window.addEventListener('monitor-warnings-ready', () => {
-  window.monitorWarnings.registerAction('restart_dependency', async target => {
-    if (target.id === 'experiments') {
-      document.querySelector('.service-restart').click();
-      return;
-    }
-    if (busy) throw Error(t('正在执行另一项实例操作。','Another instance operation is in progress.'));
-    busy = true;
-    renderStatus();
-    try { await restartRow(target); }
-    finally { busy = false; renderStatus(); await refresh(); }
-  });
-});
-window.addEventListener('focus', refresh);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-labels(); archive.init(); refresh(); setInterval(refresh, 2000);
-</script>
 </html>
