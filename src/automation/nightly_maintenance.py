@@ -11,7 +11,7 @@ __all__ = [
 ]
 
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime
 from hashlib import sha256
 import os
@@ -39,7 +39,7 @@ def _disk_reserve_gib() -> int:
 
 def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
     from src.data.download.other_source.rcquant import bar_min
-    from src.data.download.other_source.rcquant.initializer import QuotaExceeded
+    from src.data.download.other_source.rcquant.initializer import QuotaExceeded, download_quota_day
     from src.data.download.other_source.rcquant.sec_none_migration import EveningEnded, Migration, REPAIR
     from src.data.download.other_source.rcquant.sec_native_revision import DATE, REVISION, redownload_flagged_days
     from src.data.download.other_source.rcquant.sec_storage_recovery import recover_storage, transcode_periods
@@ -51,7 +51,8 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
     state = root / '.sec_none_migration'
     state.mkdir(parents=True, exist_ok=True)
     night = datetime.fromtimestamp(slot, ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
-    with portalocker.Lock(state / 'migration.lock', timeout=0), closing(sqlite3.connect(state / 'progress.sqlite')) as db:
+    with (portalocker.Lock(state / 'migration.lock', timeout=0), closing(sqlite3.connect(state / 'progress.sqlite')) as db,
+          ExitStack() as scope):
         job = Migration(root, PATH.miscel / 'exfactor', db, started_at=None)
         job.guard = guard
         job.reserve_bytes = reserve * GIB
@@ -71,7 +72,7 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
         try:
             recover_storage(job)
             if job.read('quota_exhausted', night):
-                return 'quota deferred', f'RcQuant quota exceeded earlier on {night} (Asia/Shanghai), downloads deferred'
+                scope.callback(download_quota_day.reset, download_quota_day.set(night))
             reason = 'historical minute publication blocks downstream'
             guard()
             source_receipt = job.read(f'{REVISION}_done', DATE)
@@ -113,9 +114,9 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
             if not rebuild_minute_consumers(job, dates, source_receipt, refreshed=refreshed):
                 return 'waiting on data', reason
             return 'complete', f'{len(dates)} history dates and all downstream stages complete'
-        except QuotaExceeded:
+        except QuotaExceeded as exc:
             job.mark('quota_exhausted', night)
-            return 'quota deferred', f'{reason}, history {job.history_progress}'
+            return 'quota deferred', f'{exc}, {reason}, history {job.history_progress}'
         except EveningEnded:
             return 'deadline deferred', f'{reason}, history {job.history_progress}'
         except SpaceDeferred as exc:
@@ -132,11 +133,23 @@ def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
     return factor_formula_repair(guard, slot, _disk_reserve_gib())
 
 
-def _rcquant_alt_minutes(guard: Callable[[], None], _slot: float) -> tuple[str, str]:
-    from src.data.download.other_source.rcquant.alt_minute_backfill import backfill_alt_minutes
+def _rcquant_alt_minutes(guard: Callable[[], None], slot: float) -> tuple[str, str]:
+    from src.data.download.other_source.rcquant import bar_min
+    from src.data.download.other_source.rcquant.alt_minute_backfill import ALT_QUOTA_REACHED, backfill_alt_minutes
+    from src.data.download.other_source.rcquant.sec_none_migration import Migration
     from src.data.download.other_source.rcquant.storage import GIB
 
-    return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB)
+    night = datetime.fromtimestamp(slot, ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
+    state = bar_min.RQ_PATH / '.sec_none_migration'
+    state.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
+        job = Migration(bar_min.RQ_PATH, PATH.miscel / 'exfactor', db, started_at=None)
+        if job.read('quota_exhausted', night):
+            return ALT_QUOTA_REACHED, f'RcQuant quota exceeded earlier on {night} (Asia/Shanghai)'
+        status, details = backfill_alt_minutes(guard, _disk_reserve_gib() * GIB)
+        if status == ALT_QUOTA_REACHED:
+            job.mark('quota_exhausted', night)
+        return status, details
 
 
 HANDLERS = {
@@ -209,6 +222,5 @@ def run():
                 raise
             status, details = 'space deferred', str(exc)
         _report_status(name, status, details)
-        if status in (HISTORY_COMPLETE, HISTORY_NOTICE_DEFERRED, 'deadline deferred', 'space deferred',
-                      'quota deferred'):
+        if status in (HISTORY_COMPLETE, HISTORY_NOTICE_DEFERRED, 'deadline deferred', 'space deferred'):
             break

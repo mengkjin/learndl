@@ -37,7 +37,7 @@ from .initializer import RQInitializer , MinDataType , RQ_PATH , QuotaExceeded ,
 
 from .storage import BAR_IPC, RAW_IPC, locked_day, date_lock, atomic_frame, sample_size
 
-__all__ = ['RcquantMinBarDownloader']
+__all__ = ['KNOWN_NATIVE_GAPS', 'RcquantMinBarDownloader']
 
 RcquantFileType : TypeAlias = Literal['secdf' , 'min']
 SEC_BACKFILL_FLOOR = 20070101
@@ -46,6 +46,8 @@ SEC_BACKFILL_MIN_STOCKS = 5
 SEC_NONE_START = 20261125
 SEC_PERIODS = (1, 5, 10, 15, 30, 60)
 ADJUST_COLUMN = '_adjust_type'
+# Missing native stock-minute observations in the historical provider universe.
+KNOWN_NATIVE_GAPS = {20081024: ['601607.XSHG'], 20081027: ['601607.XSHG']}
 
 
 class SecBackfillQualityError(ValueError):
@@ -469,6 +471,10 @@ class RcquantMinBarDownloader(Base.BasicUpdater):
                 check_sec_backfill_quality(None, instrument_list, date)
             return False
         instrument_list = instrument_list.loc[instrument_list['is_active']]
+        if equity and date in KNOWN_NATIVE_GAPS:
+            instrument_list = instrument_list.loc[~instrument_list['code'].isin(KNOWN_NATIVE_GAPS[date])]
+            if instrument_list.empty:
+                return False
         if first_n > 0: 
             instrument_list = instrument_list.iloc[:first_n]
         code_list = instrument_list['code'].to_numpy(str)

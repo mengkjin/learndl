@@ -496,19 +496,24 @@ class NightlyTest(unittest.TestCase):
                 job.mark(f'{native.REVISION}_history', key, [day])
         with (patch.object(migration.bar_min, 'RQ_PATH', self.root),
               patch.object(native, 'redownload_flagged_days',
-                           side_effect=[QuotaExceeded('daily quota exceeded'), None, 'complete-id']) as refresh,
+                           side_effect=QuotaExceeded('daily quota exceeded')) as refresh,
               patch.object(recovery, 'transcode_periods') as convert,
               patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers',
                     return_value=True) as replay):
             self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'quota deferred')
+            def refresh_again(_job):
+                migration.RQInitializer.init(raise_on_quota=True)
+                self.fail('provider access should have been deferred')
+
+            refresh.side_effect = refresh_again
             status, details = nightly_maintenance.rcquant_minutes(lambda: None, 0)
             self.assertEqual(status, 'quota deferred')
             self.assertIn('RcQuant quota exceeded earlier on 19700101', details)
-            refresh.assert_called_once()
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'waiting on data')
             replay.assert_not_called()
             convert.assert_not_called()
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'complete')
+            refresh.side_effect = ['complete-id', None]
+            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'complete')
+            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'waiting on data')
             convert.assert_called_once()
             replay.assert_called_once()
             self.assertEqual(replay.call_args.kwargs, {'refreshed': 'complete-id'})
@@ -574,6 +579,58 @@ class NightlyTest(unittest.TestCase):
         tables.assert_called_once()
         self.assertNotEqual(tables.call_args.args[1], old_revision)
         self.assertEqual(tables.call_args.args[2:], (20070104, 20261127))
+
+    def test_saved_batches_exempt_only_the_two_known_stock_date_pairs(self):
+        gap, other = '601607.XSHG', '000001.XSHE'
+        manifest = {'ids': [gap, other], 'batches': [[gap], [other]]}
+        for date in (20081024, 20081027, 20081028):
+            with self.subTest(date=date):
+                frame = minute_frame(date)
+                def fetch(_date, ids):
+                    return frame.assign(order_book_id=ids[0])
+                self.job.direct_none = Mock(side_effect=fetch)
+                expected = pl.from_pandas(pd.concat([frame.assign(order_book_id=key) for key in manifest['ids']]))
+                saved = native._download(self.job, self.root / str(date), manifest,
+                                         expected.select(native.ID, 'datetime'), date=date,
+                                         revision=native.FLAGGED_REVISION)
+                assert saved is not None
+                wanted = [gap, other] if date == 20081028 else [other]
+                self.assertEqual(sorted(saved[native.ID].unique()), sorted(wanted))
+                self.assertEqual([call.args[1] for call in self.job.direct_none.call_args_list], [[k] for k in wanted])
+                with patch.object(self.job, 'direct_none', side_effect=AssertionError('unexpected download')):
+                    cached = native._download(self.job, self.root / str(date), manifest,
+                                              expected.select(native.ID, 'datetime'), date=date,
+                                              revision=native.FLAGGED_REVISION)
+                    assert cached is not None
+                    self.assertTrue(cached.equals(saved))
+
+    def test_retained_gap_reuses_digest_and_checkpoint_after_trade_directory_rename(self):
+        date = 20081024
+        raw = self.job.minute_path(date)
+        raw.parent.mkdir()
+        raw.write_bytes(b'raw')
+        outputs = [{'target': str(raw), 'digest': migration.fingerprint(raw)}]
+        for period in migration.bar_min.SEC_PERIODS:
+            key = migration.bar_min.src_key(migration.SEC, period)
+            target = self.root / 'DB_trade_ts' / key / '2008' / f'{key}.{date}.feather'
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'lz4')
+            outputs.append({'target': str(target), 'digest': 'old-ipc'})
+            self.job.mark(recovery.PERIOD_TRANSCODE, str(target),
+                          {'before': 'old-ipc', 'after': migration.fingerprint(target)})
+        self.job.mark(f'{native.FLAGGED_REVISION}_done', date, native._publication_receipt({
+            'outputs': outputs, 'retained_for_missing': ['601607.XSHG']}))
+        def descriptor(_, key):
+            return SimpleNamespace(path_exact=lambda d: self.root / 'DB_trade' / key / '2008' / f'{key}.{d}.feather')
+        with (patch.object(native, 'FLAGGED_DATES', (date,)), patch.object(recovery, 'PATH', SimpleNamespace(db=self.root)),
+              patch.object(recovery, 'DBPath', side_effect=descriptor),
+              patch.object(self.job, 'direct_none', side_effect=AssertionError('unexpected download'))):
+            identity = native.redownload_flagged_days(self.job)
+            (self.root / 'DB_trade_ts').rename(self.root / 'DB_trade')
+            self.assertEqual(native.redownload_flagged_days(self.job), identity)
+            self.assertEqual(native.redownload_flagged_days(self.job), identity)
+        receipt = self.job.require_record(f'{native.FLAGGED_REVISION}_done', date)
+        self.assertTrue(all(Path(item['target']).is_file() for item in receipt['outputs']))
 
     def test_known_gap_retains_verified_outputs_without_retrying_the_provider(self):
         dates = (20081024, 20081027)
@@ -726,7 +783,7 @@ class NightlyTest(unittest.TestCase):
 
     def test_nightly_quota_and_cutoff_use_timestamped_stderr(self):
         first = Mock(return_value=('quota deferred', 'RcQuant quota exceeded earlier today'))
-        later = Mock()
+        later = Mock(return_value=('complete', 'factor repair done'))
         output = StringIO()
         window = SimpleNamespace(cutoff=4_000_000_000, tasks=('rcquant_minutes', 'later'))
         with (patch.object(nightly_maintenance, 'MACHINE', SimpleNamespace(name='mengkjin-server')),
@@ -738,9 +795,9 @@ class NightlyTest(unittest.TestCase):
         log = output.getvalue()
         self.assertRegex(log, r'\d{2}:\d{2}:\d{2}\|INFO[^\n]*Nightly maintenance checkpoint cutoff')
         self.assertRegex(log, r'\d{2}:\d{2}:\d{2}\|WARNING[^\n]*RcQuant quota exceeded earlier today')
-        conclusion.assert_called_once_with(
+        conclusion.assert_any_call(
             'Nightly rcquant_minutes quota deferred, RcQuant quota exceeded earlier today', level='warning')
-        later.assert_not_called()
+        later.assert_called_once()
 
     def test_legacy_rcquant_schedule_uses_the_current_entrypoint(self):
         from src.automation.scheduling.config import ENTRYPOINTS

@@ -19,6 +19,7 @@ import polars as pl
 from src.proj import DB, Logger
 
 from . import bar_min
+from .bar_min import KNOWN_NATIVE_GAPS
 from .initializer import QuotaExceeded
 from .storage import RAW_IPC
 from .sec_history_polars import ID, QUOTE, TOTALS, DAILY_VOLUME_TOLERANCE, daily_reference
@@ -31,11 +32,6 @@ DATE = 20260608
 REVISION = 'native_20260608_v1'
 
 FLAGGED_REVISION = 'native_volume_warning_days_v1'
-# RCQuant's historical stock list uses Shanghai Pharmaceuticals' current code.
-KNOWN_NATIVE_GAPS = {
-    20081024: ['601607.XSHG'],
-    20081027: ['601607.XSHG'],
-}
 # Distinct dates in the completed November 27 history run (task 1795762688).
 FLAGGED_DATES = (
     20070122, 20070329, 20070402, 20070413, 20070416, 20070417, 20070418, 20070419,
@@ -85,11 +81,15 @@ def _usable(frame: pl.DataFrame, expected: pl.DataFrame, date: int) -> pl.DataFr
 
 def _download(job: Migration, directory: Path, manifest: dict, expected: pl.DataFrame, *,
               date: int = DATE, revision: str = REVISION) -> pl.DataFrame | None:
+    ignored = set(KNOWN_NATIVE_GAPS.get(date, ())) if revision == FLAGGED_REVISION else set()
     frames = []
     requested = 0
     started = perf_counter()
     for i, batch in enumerate(manifest['batches']):
         job.guard()
+        # Filter even manifests written by older releases, keeping their original batch numbers.
+        if ignored:
+            batch = [stock for stock in batch if stock not in ignored]
         wanted = expected.filter(pl.col(ID).is_in(batch))
         path = directory / 'download' / f'{i:04d}.feather'
         saved = pl.DataFrame(schema={ID: pl.String, 'datetime': expected.schema['datetime'],
@@ -97,9 +97,12 @@ def _download(job: Migration, directory: Path, manifest: dict, expected: pl.Data
         # Retain the original numeric batch keys for the released June 8 repair.
         batch_key = i if revision == REVISION else f'{date}/{i}'
         receipt = job.read(f'{revision}_batch', batch_key)
-        if path.is_file() and (not receipt or not receipt['digest'] or file_matches(path, receipt['digest'])):
+        if batch and path.is_file() and (not receipt or not receipt['digest'] or file_matches(path, receipt['digest'])):
             try:
-                saved = _usable(pl.read_ipc(path, memory_map=False), wanted, date)
+                cached = pl.read_ipc(path, memory_map=False)
+                if ignored:
+                    cached = cached.filter(~pl.col(ID).is_in(sorted(ignored)))
+                saved = _usable(cached, wanted, date)
             except pl.exceptions.PolarsError:
                 Logger.warning(f'RCQuant {date}: unreadable native download batch {i}')
         missing = sorted(set(batch) - set(saved[ID].to_list()))
@@ -132,7 +135,7 @@ def _download(job: Migration, directory: Path, manifest: dict, expected: pl.Data
         Logger.stdout(f'RCQuant {date}: checked {len(frames)} native batches, '
                       f'{requested} fetched, {perf_counter()-started:.1f}s')
     full = pl.concat(frames)
-    missing = sorted(set(manifest['ids']) - set(full[ID].to_list()))
+    missing = sorted(set(manifest['ids']) - ignored - set(full[ID].to_list()))
     if missing:
         job.mark(f'{revision}_missing', date, missing)
         Logger.warning(f'RCQuant {date}: {len(missing)} stocks still lack valid native minute data, '
@@ -190,7 +193,7 @@ def _backup(path: Path, destination: Path) -> None:
 
 
 def _retain_known_gap(job: Migration, date: int) -> bool:
-    from .sec_storage_recovery import published_matches
+    from .sec_storage_recovery import publication_target, published_matches
 
     known = KNOWN_NATIVE_GAPS.get(date)
     if known is None or job.read(f'{FLAGGED_REVISION}_missing', date) != known:
@@ -211,7 +214,10 @@ def _retain_known_gap(job: Migration, date: int) -> bool:
         Logger.warning(f'RCQuant {date}: cannot retain the existing files for known gap {known}')
         return False
     # Record the live encoding's digest, including any lossless secmin transcoding.
-    live = [{**item, 'digest': fingerprint(Path(item['target']))} for item in outputs]
+    live = []
+    for item in outputs:
+        path = publication_target(date, item)
+        live.append({**item, 'target': str(path), 'digest': fingerprint(path)})
     receipt = _publication_receipt({'outputs': live, 'retained_for_missing': known})
     job.mark(f'{FLAGGED_REVISION}_done', date, receipt)
     Logger.info(f'RCQuant {date}: retained existing raw and six periods for known native gap {known}', vb_level=0)
@@ -219,7 +225,7 @@ def _retain_known_gap(job: Migration, date: int) -> bool:
 
 
 def repair_native_day(job: Migration, date: int = DATE, *, revision: str = REVISION) -> bool:
-    from .sec_storage_recovery import published_matches
+    from .sec_storage_recovery import publication_target, published_matches
 
     directory = job.state / revision
     if revision != REVISION:
@@ -230,7 +236,8 @@ def repair_native_day(job: Migration, date: int = DATE, *, revision: str = REVIS
             published_matches(job, date, item) for item in done['outputs']
         ):
             if revision == FLAGGED_REVISION:
-                job.mark(f'{revision}_done', date, _publication_receipt(done))
+                resolved = [{**item, 'target': str(publication_target(date, item))} for item in done['outputs']]
+                job.mark(f'{revision}_done', date, _publication_receipt({**done, 'outputs': resolved}))
             else:
                 Logger.stdout(f'RCQuant {date}: native revision verified, all 7 files already published')
             return True
@@ -292,6 +299,8 @@ def repair_native_day(job: Migration, date: int = DATE, *, revision: str = REVIS
             file_matches(Path(item['target']), item['digest']) for item in prepared['outputs']
         ):
             raise RuntimeError(f'RCQuant {date}: native revision publication was not verified')
+        if revision == FLAGGED_REVISION and date in KNOWN_NATIVE_GAPS:
+            prepared = {**prepared, 'known_missing': KNOWN_NATIVE_GAPS[date]}
         receipt = _publication_receipt(prepared) if revision == FLAGGED_REVISION else prepared
         job.mark(f'{revision}_done', date, receipt)
         if revision == REVISION:

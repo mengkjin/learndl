@@ -6,7 +6,9 @@ Use `DateDataAccess` singleton classes or the `DATAVENDOR` facade for research q
 **Depends on:** [project infra](project_infra.md)
 
 The nightly maintenance starts by filling historical gaps in the CB, futures
-and ETF `trade` minute tables. See the
+and ETF `trade` minute tables. RCQuant quota exhaustion defers provider requests
+for that night. Verified local stock minutes and subsequent maintenance tasks
+can still be processed. See the
 [nightly maintenance runbook](../../configs/automation/README.md#installation-and-maintenance)
 for coverage, cutoff rules and the manual entrypoint.
 

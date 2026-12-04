@@ -387,6 +387,10 @@ class Migration:
 
     def direct_none(self, date: int, ids: list[str]) -> pd.DataFrame:
         self.guard()
+        if date in bar_min.KNOWN_NATIVE_GAPS:
+            ids = [stock for stock in ids if stock not in bar_min.KNOWN_NATIVE_GAPS[date]]
+            if not ids:
+                return pd.DataFrame()
         self.check_space(self.state, 0, operation=f'{date} download native minutes')
         if not RQInitializer.init(raise_on_quota=True):
             raise RuntimeError('RCQuant initialization failed')
@@ -420,6 +424,8 @@ class Migration:
                     if instruments.empty:
                         raise ValueError('empty stock universe')
                     instruments = instruments.loc[instruments['is_active']]
+                    if date in bar_min.KNOWN_NATIVE_GAPS:
+                        instruments = instruments.loc[~instruments['code'].isin(bar_min.KNOWN_NATIVE_GAPS[date])]
                     ids = sorted(instruments['code'].unique())
                     if not ids:
                         raise ValueError('no active stocks')

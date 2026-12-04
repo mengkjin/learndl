@@ -118,8 +118,11 @@ reason are stored in `PATH.miscel/Rcquant/.alt_minute_backfill/cutoffs.json`.
 Other assets and newer gaps remain eligible.
 
 Before 21:00 Beijing time or when RCQuant's daily quota runs out, this stage
-yields to `rcquant_minutes`. The stock stage retains its own rules for yielding
-to factor repair. The existing nightly timer reads the new stage list on its
+yields to `rcquant_minutes`. Both download stages share the night's quota
+checkpoint. After exhaustion, stock maintenance can still verify local files
+and replay complete inputs. If a required download remains, it stays pending
+and the next configured handler (factor formula repair) runs within the same window.
+The existing nightly timer reads the new stage list on its
 next run. To run the backfill by itself, launch `7_rcquant_alt_min_backfill.py`
 in Task Center or run it from the checkout:
 
@@ -210,8 +213,11 @@ Dates with missing or invalid native minutes stay pending while downloads
 continue for other dates. Later runs prioritize new dates before retrying
 known gaps and retain the live files for each pending date.
 The missing `601607.XSHG` minutes on 2008-10-24 and 2008-10-27 are recorded
-as known gaps. For each date, the replay can use the existing seven published
-files once their checksums pass and the missing list contains only this stock.
+as permanent stock/date exceptions. Native refresh excludes these pairs from
+requests and required coverage, including saved batch manifests. Other stocks
+on both dates still require valid data. Verified publications keep their original
+digests when the trade database directory moves. A failed verification can
+rebuild from saved native batches.
 Downstream consumers apply their usual missing-data rules.
 
 Once all 183 dates are verified, a new downstream revision replays the full

@@ -221,8 +221,8 @@ class AltBackfillTest(unittest.TestCase):
             factor.assert_called_once()
 
             self.now.return_value = datetime(2026, 12, 4, 21, tzinfo=TZ)
-            stock.return_value = ('quota deferred', 'stock stage maintains its existing stop rule')
-            for provider in (self.init, self.instruments, self.price):
+            stock.return_value = ('quota deferred', 'stock inputs still need downloads')
+            for offset, provider in enumerate((self.init, self.instruments, self.price)):
                 with self.subTest(provider=provider):
                     stock.reset_mock()
                     factor.reset_mock()
@@ -233,11 +233,15 @@ class AltBackfillTest(unittest.TestCase):
 
                     provider.side_effect = quota
                     try:
-                        nightly_maintenance.run()
+                        with patch.dict('os.environ', {'LEARNDL_NIGHTLY_SLOT': str(epoch + offset * 86400)}):
+                            nightly_maintenance.run()
+                            quota_calls = provider.call_count
+                            nightly_maintenance.run()
+                            self.assertEqual(provider.call_count, quota_calls)
                     finally:
                         provider.side_effect = original
-                    stock.assert_called_once()
-                    factor.assert_not_called()
+                    self.assertEqual(stock.call_count, 2)
+                    self.assertEqual(factor.call_count, 2)
                     self.assertFalse(self.receipt.exists())
 
     def test_config_and_task_center_entrypoint(self):

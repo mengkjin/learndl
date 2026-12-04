@@ -5,6 +5,7 @@ __all__ = [
     'TRANSCODE',
     'RECOVERY_RESERVE',
     'published_matches',
+    'publication_target',
     'clean_staged',
     'transcode_raw',
     'recover_storage',
@@ -22,7 +23,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 from pyarrow import feather
 
-from src.proj import Logger
+from src.proj import Logger, PATH
 from src.proj.db.interface.db_path import DBPath
 
 from . import bar_min
@@ -35,17 +36,33 @@ PERIOD_TRANSCODE = 'trade_ts_minute_feather_lz4_v1'
 RECOVERY_RESERVE = 2 * GIB
 
 
+def publication_target(date: int, output: dict) -> Path:
+    """Resolve stock-period receipts saved before the trade database directory rename."""
+    path = Path(output['target'])
+    legacy = PATH.db / 'DB_trade_ts'
+    if path.is_relative_to(legacy):
+        key = path.relative_to(legacy).parts[0]
+        current = DBPath('trade', key).path_exact(date)
+        if current == PATH.db / 'DB_trade' / path.relative_to(legacy):
+            return current
+    return path
+
+
 def published_matches(job, date, output):
-    target = Path(output['target'])
+    target = publication_target(date, output)
     if target == job.minute_path(date):
         conversion = job.read(TRANSCODE, date)
         if conversion and conversion['before'] == output['digest']:
             if file_matches(target, conversion['after']):
                 return True
     else:
-        conversion = job.read(PERIOD_TRANSCODE, str(target))
-        if conversion and conversion['before'] == output['digest'] and file_matches(target, conversion['after']):
-            return True
+        keys = [str(target)]
+        if target.is_relative_to(PATH.db / 'DB_trade'):
+            keys.append(str(PATH.db / 'DB_trade_ts' / target.relative_to(PATH.db / 'DB_trade')))
+        for key in keys:
+            conversion = job.read(PERIOD_TRANSCODE, key)
+            if conversion and conversion['before'] == output['digest'] and file_matches(target, conversion['after']):
+                return True
     return file_matches(target, output['digest'])
 
 
