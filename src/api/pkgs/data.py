@@ -6,7 +6,6 @@ from __future__ import annotations
 from src.proj import Logger , CALENDAR
 from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater , PreProcessorTask
 from src.data.crawler import AnnouncementAgent
-# from src.data import JSDataUpdater
 from src.res.factor.api import RiskModelUpdater
 
 from src.api.util.wrapper import wrap_update
@@ -41,9 +40,6 @@ class DataAPI:
 
         # download sellside data
         wrap_update(SellsideDataUpdater.update , 'download sellside data' , skip = not sellside)
-
-        ## update data from js updaters
-        # cls.wrap_update(JSDataUpdater.update , 'fetch js data' , js)
 
         # update risk models
         wrap_update(RiskModelUpdater.update , 'update risk models' , skip = not risk)

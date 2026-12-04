@@ -20,6 +20,7 @@ from typing import Any , Literal , TypeAlias , get_args
 from collections.abc import Iterable
 
 from src.proj import PATH , CALENDAR , Logger , Base , Load , Save , DB , Dates
+from src.proj.db.basic.const import canonical_db_source
 from src.proj.db.io.output_lock import output_lock
 from src.shared.numeric.basic import (
     match_slice , forward_fillna , index_merge , intersect_copy , intersect_mesh_bytes ,
@@ -35,7 +36,7 @@ def _trace(tag: str, **objects) -> None:
         trace_stage(tag, **objects)
 
 INDAY_MARK_COLUMNS : tuple[str,...] = ('inday' , 'minute')
-FREQUENT_DBS : tuple[str,...] = ('trade_ts.day' , 'trade_ts.day_val' , 'models.tushare_cne5_exp')
+FREQUENT_DBS : tuple[str,...] = ('trade.day' , 'trade.day_val' , 'models.tushare_cne5_exp')
 FREQUENT_MIN_DATES : int = 500
 
 DumpSuffix : TypeAlias = Literal['.mmap' , '.pt' , '.feather']
@@ -1231,6 +1232,7 @@ class DataBlock:
         dump_suffix : DumpSuffix = PREFERRED_DUMP_SUFFIX , find_if_not_exists = True
     ) -> Path:
         """Return the path to the raw data for ``src`` / ``key``."""
+        src = canonical_db_source(src)
         raw_path = PATH.datablock.joinpath('raw' , f'{src}.{key}{dump_suffix}')
         if find_if_not_exists:
             return cls.find_existing_dump_path(raw_path)
@@ -1335,7 +1337,7 @@ class DataBlock:
         df = DB.loads(db_src , db_key , dates = dates , use_alt=use_alt , fill_datavendor=True , vb_level=vb_level)
         block = cls.from_pandas(df) if len(df) > 0 else cls()
         if feature is None:
-            block.set_flags(category = 'raw' , db_src = db_src , db_key = db_key)
+            block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)
         return block
 
     @classmethod
@@ -1348,7 +1350,7 @@ class DataBlock:
         df = DB.loads_pl(db_src , db_key , dates = dates , use_alt=use_alt , fill_datavendor=True , vb_level=vb_level)
         block = cls.from_polars(df) if df.height > 0 else cls()
         if feature is None:
-            block.set_flags(category = 'raw' , db_src = db_src , db_key = db_key)
+            block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)
         return block
         
     @classmethod
@@ -1364,6 +1366,7 @@ class DataBlock:
         All other keys are loaded directly on each call.
         """
         dates = Dates(dates , start , end)
+        db_src = canonical_db_source(db_src)
         if f'{db_src}.{db_key}' in FREQUENT_DBS:
             if dates.size >= FREQUENT_MIN_DATES:
                 block = cls.load_dump(category = 'raw' , db_src = db_src , db_key = db_key)
@@ -1431,8 +1434,10 @@ class DataBlock:
         flags = self.flags
         if flags.get('category') == 'raw':
             assert not self.price_adjusted and not self.volume_adjusted , f'price and volume must not be adjusted before saving!'
-            assert f'{flags["db_src"]}.{flags["db_key"]}' in FREQUENT_DBS , f'{flags["db_src"]}.{flags["db_key"]} is not a frequent db!'
-            path = self.path_raw(flags['db_src'] , flags['db_key'])
+            db_src = canonical_db_source(flags['db_src'])
+            db_key = flags['db_key']
+            assert f'{db_src}.{db_key}' in FREQUENT_DBS, f'{db_src}.{db_key} is not a frequent db!'
+            path = self.path_raw(db_src, db_key)
         elif flags.get('category') == 'preprocess':
             path = self.path_preprocess(flags['preprocess_key'] , flags.get('frame' , flags.get('type' , 'fit')))
             key = flags['preprocess_key'].lower()
@@ -1463,9 +1468,11 @@ class DataBlock:
         category = 'raw'
     
         for path in category_path.iterdir():
+            db_src, db_key = path.name.split('.')[:2]
+            if db_src != canonical_db_source(db_src):
+                continue
             with Logger.Timer(f'{cls.__name__}.{category}.{path.name}.Change_dump_method'):
                 new_path = path.with_suffix(PREFERRED_DUMP_SUFFIX)
-                db_src , db_key = path.name.split('.')[:2]
                 block = cls.load_from_db(db_src , db_key , 20070101 , 20241231)
                 block.save_dump()
                 Logger.success(f'{category}.{path.name} changed to {new_path}')

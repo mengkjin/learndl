@@ -109,9 +109,9 @@ class CustomIndex(metaclass=CustomIndexMeta):
 
     def index_return(self , date : int) -> float:
         """get index return"""
-        day = DB.load('trade_ts', 'day', int(date), vb_level='never')
+        day = DB.load('trade', 'day', int(date), vb_level='never')
         if day is None or day.empty or not {'secid', 'close', 'adjfactor'}.issubset(day.columns):
-            raise ValueError(f'Cannot calculate {self.index_name} at {date}: trade_ts/day is missing, empty or lacks required columns')
+            raise ValueError(f'Cannot calculate {self.index_name} at {date}: trade/day is missing, empty or lacks required columns')
         prev_date = CALENDAR.td(date , -1).td
         prev_port = self.index_portfolio(prev_date)
         if prev_port.emtpy:

@@ -2,6 +2,12 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.22
+
+- `data/DataBase` 下九个 `DB_*_ts` 目录统一采用业务名。旧 `_ts` 逻辑名通过 DB API 继续读写对应数据，股票分钟行情沿用 Polars 读取，交易日历也使用统一的库名解析。[命名映射](doc/modules/data_pipeline.md#database-directory-names-since-v0722)
+- 退役 `trade_js`、`labels_js`、`benchmark_js` 和 `information_js`。行情和基准读取移除 JS 回退。HFM 继续导入风险模型及 longcl 数据，含已退役条目的传输包以 `.retired-` 前缀保留。
+- 在各有存量数据的主机上安排维护窗口，停止外部数据写入进程并通过版本补丁运行器执行 `0.7.22/001`。补丁以同盘改名迁移九个库，存在的 JS 库移到 `data/DataBase/.retired-0.7.22/`。旧目录和新目录同时存在时，核实并解决冲突后再重试。升级后抽查日历、行情、标签和基准数据，再核对增量写入路径。[版本补丁运行说明](scripts/.version_patch/README.md)
+
 ## v0.7.21
 
 - 远程任务的最终日志在共享目录保留七天。默认模式下，接收端验证日志分段后，将 ZIP 存入 `results/external/task_center/` 并更新私有 SQLite 索引。发布端确认回执后才交由接收端清理共享副本。任务中心可继续查看已归档任务的历史输出、训练名称和续训次数。显式配置 `task_log_cleanup: publisher_expiry` 可沿用发布端到期清理。[归档与配置说明](runs/artifact_exchange/README.md)

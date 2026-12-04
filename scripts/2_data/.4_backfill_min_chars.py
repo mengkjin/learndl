@@ -4,7 +4,7 @@
 # description: Backfill min_chars history
 # content: |
 #   按 Daily → Roll → Tag 补全 min_chars 历史（落盘 DB_min_chars）。
-#   日期宇宙跟随 trade_ts/min，缺分钟线的交易日不发明。
+#   日期宇宙跟随 trade/min，缺分钟线的交易日不发明。
 #   daily_update 只补近 20 日；本脚本才是 2010/2014 起的长历史入口。
 #   默认只写缺失日；overwrite=True 则重算区间内已有文件。
 # email: True
@@ -17,7 +17,7 @@
 #       default: 20100101
 #   end:
 #       type: int
-#       desc: inclusive end yyyyMMdd; 0 = last stored trade_ts/min date
+#       desc: inclusive end yyyyMMdd; 0 = last stored trade/min date
 #       required: False
 #       default: 0
 #   overwrite:

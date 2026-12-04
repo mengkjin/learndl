@@ -1,7 +1,7 @@
 """
 Minute and 5-minute bar data access singleton for the Chinese A-share market.
 
-Provides 1-minute and 5-minute OHLCV bar data from the ``trade_ts`` database.
+Provides 1-minute and 5-minute OHLCV bar data from the ``trade`` database.
 Uses a ``PLDFCollection`` (Polars) cache for memory efficiency.
 Exported as the ``MKLINE`` singleton.
 """
@@ -30,7 +30,7 @@ class MinKLineAccess(DateDataAccess):
     """
     MAX_LEN = 60
     HARD_MAX_LEN = 1000
-    DB_SRC = 'trade_ts'
+    DB_SRC = 'trade'
     DB_KEYS = {
         'min' : 'min' , 
         '5min' : '5min'

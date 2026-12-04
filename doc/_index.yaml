@@ -30,6 +30,8 @@
     - src/data/
     - src/api/pkgs/data.py
     - src/res/model/util/data/module_data.py
+    - src/proj/db/
+    - scripts/.version_patch/0.7.22/
 
 - doc: doc/modules/factor_engine.md
   sources:

@@ -66,7 +66,7 @@ class PriceLabelsTest(TestCase):
             with patch('src.data.update.custom.labels.calc_price_labels', return_value=raw) as calc, patch('src.data.update.custom.labels.DB.save') as save, patch('src.data.update.custom.labels.calc_classic_labels', side_effect=AssertionError('No close residuals')):
                 ClassicLabelsUpdater.update_one(20240102, 10, True, f'ret10_{price}', price_type=price)
                 calc.assert_called_once_with(20240102, 10, price)
-                self.assertEqual(save.call_args.args[1:], ('labels_ts', f'ret10_{price}', 20240102))
+                self.assertEqual(save.call_args.args[1:], ('labels', f'ret10_{price}', 20240102))
 
     def test_preprocessor_transforms_match_existing_labels(self):
         torch.manual_seed(7)
@@ -82,7 +82,7 @@ class PriceLabelsTest(TestCase):
             self.assertIn(f'y_{price}', DATASET_PREDICT)
             with patch('src.data.preprocess.processors.labels.BlockLoader') as loader:
                 cls('fit').block_loaders()
-                self.assertEqual(loader.call_args_list[0].args, ('labels_ts', [f'ret10_{price}', f'ret20_{price}', f'ret5_{price}']))
+                self.assertEqual(loader.call_args_list[0].args, ('labels', [f'ret10_{price}', f'ret20_{price}', f'ret5_{price}']))
         # Legacy short-term fields in default y retain their original behavior.
         legacy = PrePro_y('fit').process({'y': DataBlock(values.clone(), stocks, dates, ['rtn_lag1_3_open']), 'risk': risk})
         self.assertEqual(list(legacy.feature), ['rtn_lag1_3_open'])

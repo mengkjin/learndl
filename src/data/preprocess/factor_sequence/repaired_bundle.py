@@ -180,11 +180,11 @@ def build_repaired_data(root: str | Path, start: int, end: int, batch_size: int 
             histories[event] = frame.set_index("date")[event]
             source_hash.update(file_digest(path).encode())
         risk = DB.load("market_daily", "risk")
-        quote = DB.load("index_daily_ts", "000985.CSI")
+        quote = DB.load("index_daily", "000985.CSI")
         for frame in (risk, quote):
             if frame.empty:
                 raise ValueError("Missing risk/index source")
-        for source, key in [("market_daily", "risk"), ("index_daily_ts", "000985.CSI")]:
+        for source, key in [("market_daily", "risk"), ("index_daily", "000985.CSI")]:
             source_hash.update(file_digest(snapshot_read_path(DB.path(source, key))).encode())
         early = min(
             int(dates[0]),

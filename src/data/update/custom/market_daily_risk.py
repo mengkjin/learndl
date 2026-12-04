@@ -24,7 +24,7 @@ __all__ = ["MarketDailyRiskUpdater"]
 class MarketDailyRiskUpdater(BasicCustomUpdater):
     """Registered updater for market-level daily risk features."""
 
-    START_DATE = max(20100101, DB.min_date("trade_ts", "5min", use_alt=True))
+    START_DATE = max(20100101, DB.min_date("trade", "5min", use_alt=True))
     DB_SRC = "market_daily"
     DB_KEY = "risk"
 
@@ -44,7 +44,7 @@ class MarketDailyRiskUpdater(BasicCustomUpdater):
         """Update market-level risk features for all missing dates and append to the data."""
         start = max(start or cls.START_DATE, cls.START_DATE)
         end = end or min(
-            CALENDAR.updated(), DB.max_date("trade_ts", "5min", use_alt=True)
+            CALENDAR.updated(), DB.max_date("trade", "5min", use_alt=True)
         )
         if overwrite:
             stored_dates = Dates()
@@ -95,14 +95,14 @@ class MarketDailyRiskUpdater(BasicCustomUpdater):
 
 def _get_inputs(date: int) -> dict:
     inputs = {
-        "quote": DB.load("trade_ts", "day", date),
-        "val": DB.load("trade_ts", "day_val", date),
-        "moneyflow": DB.load("trade_ts", "day_moneyflow", date),
+        "quote": DB.load("trade", "day", date),
+        "val": DB.load("trade", "day_val", date),
+        "moneyflow": DB.load("trade", "day_moneyflow", date),
     }
     for name, df in inputs.items():
         if not df.empty:
             inputs[name] = df.set_index("secid")
-    return {**inputs, "min": DB.load_pl("trade_ts", "5min", date, use_alt=True)}
+    return {**inputs, "min": DB.load_pl("trade", "5min", date, use_alt=True)}
 
 
 def _fillinf(series: pd.Series, fill_value: float | Any = 0) -> pd.Series:

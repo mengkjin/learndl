@@ -105,8 +105,8 @@ is exiting. If the run is active at 21:00,
 the calendar records the slot as skipped. If it has finished, the timer runs
 normally and checks the saved progress.
 
-The first stage, `rcquant_alt_minutes`, fills gaps in `trade_ts/cb_min`,
-`trade_ts/fut_min` and `trade_ts/etf_min`. It walks trading dates newest first
+The first stage, `rcquant_alt_minutes`, fills gaps in `trade/cb_min`,
+`trade/fut_min` and `trade/etf_min`. It walks trading dates newest first
 from the day before each asset's daily update starts (currently 2023-05-31)
 through 2010-01-01, handling CB, FUT and ETF in that order on each date. Futures
 night sessions are filed under their trading date with their original timestamps.
@@ -174,7 +174,7 @@ match the published output and its receipt. It transcodes published stock
 `secmin` files to Polars Feather IPC with Zstd and records both digests in the
 same ledger. The native-day and downstream receipts retain their original
 identities. Daily downloads also write stock `secmin` with Zstd. Every new stock
-`trade_ts/min` and 5/10/15/30/60-minute output uses PyArrow Feather V2 with LZ4.
+`trade/min` and 5/10/15/30/60-minute output uses PyArrow Feather V2 with LZ4.
 After the native refresh and before downstream replay, nightly converts existing
 stock bar files one at a time under the stock-date lock. Each replacement is
 read back and checked for identical schema, rows and values. Per-file receipts
@@ -215,7 +215,7 @@ and factor statistics, then rebuilds affected
 `fit` and `predict` blocks in checkpointed monthly shards. `15mt` and `30mt`
 add standardized trade counts to the corresponding six-feature blocks.
 The replay removes the retired `60m` model-input cache and its normalization
-statistics. The `trade_ts/60min` table remains a published quote period.
+statistics. The `trade/60min` table remains a published quote period.
 
 Downstream table and factor updates publish one atomic file at a time. DataBlock
 publication retains the previous bundle under each frame's

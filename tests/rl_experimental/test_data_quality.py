@@ -71,7 +71,7 @@ class DataQualityTest(unittest.TestCase):
         audit = []
         output, errors = io.StringIO(), io.StringIO()
         with patch('src.res.rl_experimental.real_data.DB.loads', side_effect=load) as reader, redirect_stdout(output), redirect_stderr(errors):
-            frame = _load_table('trade_ts', 'day_limit', np.arange(257), 'date', audit)
+            frame = _load_table('trade', 'day_limit', np.arange(257), 'date', audit)
         self.assertEqual(reader.call_count, 3)
         self.assertEqual(len(frame), 257)
         self.assertEqual(audit[0]['removed_rows'], 3)

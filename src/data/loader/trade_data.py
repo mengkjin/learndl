@@ -2,7 +2,7 @@
 Daily market data access singleton for the Chinese A-share market.
 
 Provides adjusted OHLCV, valuation, moneyflow, and limit data from the
-``trade_ts`` database.  Exported as the ``TRADE`` singleton.
+``trade`` database.  Exported as the ``TRADE`` singleton.
 """
 from __future__ import annotations
 import numpy as np
@@ -68,12 +68,12 @@ class TradeDataAccess(DateDataAccess):
     - ``val``   : valuation multiples (PE/PB/PS), market cap, shares outstanding
     - ``mf``    : money flow (large/medium/small buy-sell volumes and amounts)
     - ``limit`` : daily limit-up / limit-down prices
-    - ``adj``   : halt-filled adjfactor-adjusted OHLC/VWAP (``trade_ts/adjprice``)
+    - ``adj``   : halt-filled adjfactor-adjusted OHLC/VWAP (``trade/adjprice``)
 
     Access via the module-level ``TRADE`` singleton.
     """
     MAX_LEN = 5000
-    DB_SRC = 'trade_ts'
+    DB_SRC = 'trade'
     DB_KEYS = {
         'trd' : 'day' ,
         'val' : 'day_val' ,
@@ -148,7 +148,7 @@ class TradeDataAccess(DateDataAccess):
             return holdings.difference(present.secid.tolist() if 'secid' in present else [])
 
         if len(holdings) and len(missing := missing_holdings(frame)):
-            path = Path(snapshot_read_path(DB.path('trade_ts', 'adjprice', int(date))))
+            path = Path(snapshot_read_path(DB.path('trade', 'adjprice', int(date))))
             try:
                 stat = path.stat()
                 version = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
@@ -176,7 +176,7 @@ class TradeDataAccess(DateDataAccess):
         """
         Period return ``p1/p0 - 1`` for names present at ``d0``.
 
-        Prefers ``trade_ts/adjprice`` (halt days already carry last adj price).
+        Prefers ``trade/adjprice`` (halt days already carry last adj price).
         Falls back to ``day * adjfactor`` when adjprice is missing for either date.
         Close returns with d0 <= listing date <= d1 use the listing reference
         price as the denominator; open/vwap retain their endpoint semantics.

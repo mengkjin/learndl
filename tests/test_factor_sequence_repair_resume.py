@@ -178,7 +178,7 @@ class RecoveryTests(unittest.TestCase):
                 )
                 message.assert_not_called()
                 dfHandler.load_process_pandas(
-                    pd.DataFrame(), syntax="trade_ts.day.20110104"
+                    pd.DataFrame(), syntax="trade.day.20110104"
                 )
                 self.assertEqual(message.call_count, 1)
             self.assertEqual(sum(counts.values()), 2)

@@ -46,7 +46,7 @@ MAX_MINUTE = 239
 START_DATE = 20100101
 # daily_update only fills this many trailing trading days (history → backfill script).
 INCR_LOOKBACK_TD = 20
-DB_MIN_SRC = 'trade_ts'
+DB_MIN_SRC = 'trade'
 MIN_KEY = 'min'
 DB_SRC = 'min_chars'
 INT_COLS : tuple[str, ...] = ('date' , 'secid' , 'n')

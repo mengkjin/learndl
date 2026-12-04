@@ -598,7 +598,7 @@ class InfoFetcher(TushareFetcher):
     """base class of info fetcher , implement get_data for real use"""
     DB_TYPE = 'info'
     UPDATE_FREQ = 'd'
-    DB_SRC = 'information_ts'
+    DB_SRC = 'information'
 
     def target_dates(self) -> Dates:
         return self._info_fetcher_update_date()
@@ -614,7 +614,7 @@ class TimeSeriesFetcher(TushareFetcher):
 class TradeDataFetcher(TushareFetcher):
     """base class of date fetcher , implement get_data for real use"""
     DB_TYPE = 'date'
-    DB_SRC = 'trade_ts'
+    DB_SRC = 'trade'
 
     def target_dates(self) -> Dates: 
         return self._date_fetcher_update_dates()
@@ -645,7 +645,7 @@ class FinaFetcher(TushareFetcher):
     """base class of fina fetcher , implement get_data for real use"""
     DB_TYPE = 'fina'
     UPDATE_FREQ = 'd'
-    DB_SRC = 'financial_ts'
+    DB_SRC = 'financial'
     DATA_FREQ : Base.lit.FreqFinData = 'q'
     CONSIDER_FUTURE = False
 

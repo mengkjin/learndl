@@ -6,7 +6,7 @@ The current entry is `scripts/1_autorun/0_daily_update.py`, calling `UpdateAPI.d
 
 `DataAPI.update()` runs core downloads, sellside downloads, risk-model updates,
 registered custom updaters, then announcements. Within DailyQuote, validated
-`trade_ts/day` is published before the shared adjusted-price service runs. This
+`trade/day` is published before the shared adjusted-price service runs. This
 intentional completion hook does not import or invoke CustomUpdater classes.
 
 The later AdjPriceUpdater checks source/output receipts and normally skips.

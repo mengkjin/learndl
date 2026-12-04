@@ -5,13 +5,13 @@
 # content: |
 #   After TuShareCNE5 calc_model residual-universe fix, rebuild affected
 #   non-training-model artifacts in dependency order:
-#     0) trade_ts/adjprice (halt-filled adjusted OHLC; required by labels)
+#     0) trade/adjprice (halt-filled adjusted OHLC; required by labels)
 #     1) CNE5 exp/coef/res then cov/spec (forced [start,end]; ignores testing schedule)
 #     2) ClassicLabelsUpdater (res_lag* columns)
 #     3) Stock factors that call RISK.get_exret
 #     4) Preprocess dumps: y + style (fit & predict)
 #     5) Purge ModuleData DataCache
-#   Does NOT retrain NN/boost models or touch raw trade_ts day downloads.
+#   Does NOT retrain NN/boost models or touch raw trade day downloads.
 # email: True
 # mode: shell
 # parameters:
@@ -27,7 +27,7 @@
 #       default: 0
 #   do_adjprice:
 #       type: [True, False]
-#       desc: backfill trade_ts/adjprice (halt-filled adjusted prices)
+#       desc: backfill trade/adjprice (halt-filled adjusted prices)
 #       required: False
 #       default: True
 #   do_cne5:
@@ -37,7 +37,7 @@
 #       default: True
 #   do_labels:
 #       type: [True, False]
-#       desc: overwrite ClassicLabelsUpdater (labels_ts)
+#       desc: overwrite ClassicLabelsUpdater (labels)
 #       required: False
 #       default: True
 #   do_factors:
@@ -73,7 +73,7 @@ EXRET_FACTORS : tuple[str , ...] = (
     'mom_aog' , 'mom_aaa' ,
 )
 
-# Preprocess keys whose dumps embed CNE5 exp and/or labels_ts residuals.
+# Preprocess keys whose dumps embed CNE5 exp and/or labels residuals.
 PREPROCESS_KEYS : tuple[str , ...] = ('y' , 'style')
 
 
@@ -131,9 +131,9 @@ def main(
 
     Dependency order
     ----------------
-    ``trade_ts/adjprice``
+    ``trade/adjprice``
       → CNE5 ``exp/coef/res`` → ``cov/spec``
-      → ``labels_ts`` (res_lag*)
+      → ``labels`` (res_lag*)
       → stock factors using ``get_exret``
       → preprocess dumps ``y`` / ``style``
       → ModuleData disk cache
@@ -144,12 +144,12 @@ def main(
 
     Logger.note(f'CNE5 downstream recalc  start={start} end={end} dry_run={dry_run}')
     Logger.stdout(
-        'Affected chain: adjprice → cne5(exp/coef/res/cov/spec) → labels_ts → '
+        'Affected chain: adjprice → cne5(exp/coef/res/cov/spec) → labels → '
         f'factors{list(EXRET_FACTORS)} → preprocess{list(PREPROCESS_KEYS)} → datacache' ,
         indent = 1 ,
     )
     Logger.stdout(
-        'NOT in scope: raw trade_ts/day download, day/30m/dfl2 preprocess, NN/boost training, '
+        'NOT in scope: raw trade/day download, day/30m/dfl2 preprocess, NN/boost training, '
         'indus preprocess (industry dummies unchanged by resid fix)' ,
         indent = 1 ,
     )
@@ -173,7 +173,7 @@ def main(
         # Chronological overwrite so halt forward-fill can read previous day.
         wrap_update(
             AdjPriceUpdater.proceed_update ,
-            'overwrite trade_ts/adjprice (halt-filled adjusted OHLC/VWAP)' ,
+            'overwrite trade/adjprice (halt-filled adjusted OHLC/VWAP)' ,
             start = start ,
             end = end ,
             overwrite = True ,
@@ -194,7 +194,7 @@ def main(
         # historical start (e.g. 20050101). Call proceed_update with overwrite.
         wrap_update(
             ClassicLabelsUpdater.proceed_update ,
-            'overwrite labels_ts (rtn+res columns)' ,
+            'overwrite labels (rtn+res columns)' ,
             start = start ,
             end = end ,
             overwrite = True ,

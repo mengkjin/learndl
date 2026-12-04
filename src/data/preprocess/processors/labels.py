@@ -19,7 +19,7 @@ class _ReturnLabelPreProcessor(TradePreProcessor):
     """
     Shared return-label transformation; subclasses select raw database keys.
 
-    Loads forward returns from ``labels_ts`` and CNE5 industry/size exposures.
+    Loads forward returns from ``labels`` and CNE5 industry/size exposures.
     For each return label, adds a cross-sectionally industry+size neutralised
     version (``std*`` prefix), then applies ``process_factor`` to winsorise
     and rank all labels.
@@ -32,7 +32,7 @@ class _ReturnLabelPreProcessor(TradePreProcessor):
 
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         return {
-            'y' : BlockLoader('labels_ts', list(self.LABEL_KEYS), **kwargs) ,
+            'y' : BlockLoader('labels', list(self.LABEL_KEYS), **kwargs) ,
             'risk' : BlockLoader('models', 'tushare_cne5_exp', [*Const.Factor.RISK.indus, 'size'], **kwargs)}
     def final_feat(self):
         """All features are kept (return labels + neutralised variants)."""
@@ -90,7 +90,7 @@ class PrePro_y_raw5(TradePreProcessor):
     ExtentionOverlay = 6
 
     def block_loaders(self, **kwargs) -> dict[str, BlockLoader]:
-        return {'returns': BlockLoader('labels_ts', 'ret5_lag', self.final_feat(), **kwargs)}
+        return {'returns': BlockLoader('labels', 'ret5_lag', self.final_feat(), **kwargs)}
 
     def final_feat(self) -> list[str]:
         return ['rtn_lag1_5']

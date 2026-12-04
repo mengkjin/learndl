@@ -73,18 +73,18 @@ class _InputElement:
         return block
 
 _INPUT_MAPPING = {
-    'cp': _InputElement('cp' , 'trade_ts' , 'day' , 'close'), 
-    'turn': _InputElement('turn' , 'trade_ts' , 'day' , 'turn_fl'), 
-    'vol': _InputElement('vol' , 'trade_ts' , 'day' , 'volume' , 1e-6), 
-    'amt': _InputElement('amt' , 'trade_ts' , 'day' , 'amount' , 1e-6), 
-    'op': _InputElement('op' , 'trade_ts' , 'day' , 'open'), 
-    'hp': _InputElement('hp' , 'trade_ts' , 'day' , 'high'), 
-    'lp': _InputElement('lp' , 'trade_ts' , 'day' , 'low'), 
-    'vp': _InputElement('vp' , 'trade_ts' , 'day' , 'vwap'), 
-    'bp': _InputElement('bp' , 'trade_ts' , 'day_val' , 'pb' , inverse = True), 
-    'ep': _InputElement('ep' , 'trade_ts' , 'day_val' , 'pe' , inverse = True), 
-    'dp': _InputElement('dp' , 'trade_ts' , 'day_val' , 'dv_ratio'), 
-    'rtn': _InputElement('rtn' , 'trade_ts' , 'day' , 'pctchange' , 0.01),
+    'cp': _InputElement('cp' , 'trade' , 'day' , 'close'),
+    'turn': _InputElement('turn' , 'trade' , 'day' , 'turn_fl'),
+    'vol': _InputElement('vol' , 'trade' , 'day' , 'volume' , 1e-6),
+    'amt': _InputElement('amt' , 'trade' , 'day' , 'amount' , 1e-6),
+    'op': _InputElement('op' , 'trade' , 'day' , 'open'),
+    'hp': _InputElement('hp' , 'trade' , 'day' , 'high'),
+    'lp': _InputElement('lp' , 'trade' , 'day' , 'low'),
+    'vp': _InputElement('vp' , 'trade' , 'day' , 'vwap'),
+    'bp': _InputElement('bp' , 'trade' , 'day_val' , 'pb' , inverse = True),
+    'ep': _InputElement('ep' , 'trade' , 'day_val' , 'pe' , inverse = True),
+    'dp': _InputElement('dp' , 'trade' , 'day_val' , 'dv_ratio'),
+    'rtn': _InputElement('rtn' , 'trade' , 'day' , 'pctchange' , 0.01),
 }
 _INPUT_MAPPING.update({k.upper():v.fac_input() for k,v in _INPUT_MAPPING.items()})
 
@@ -152,7 +152,7 @@ def _get_cp_block(start : int = 20100101 , end : int = 20241231) -> DataBlock:
     output:
         cp_block:          close price tensor
     """
-    return _get_features_block('trade_ts' , 'day' , ['close'] , start , end)
+    return _get_features_block('trade' , 'day' , ['close'] , start , end)
 
 def _get_return_block(start : int = 20100101 , end : int = 20241231 , nday : int = 10 , delay : int = 1) -> DataBlock:
     """
@@ -164,7 +164,7 @@ def _get_return_block(start : int = 20100101 , end : int = 20241231 , nday : int
     output:
         return_block:      return tensor
     """
-    element = _InputElement('rtn' , 'trade_ts' , 'day' , 'pctchange' , 0.01)
+    element = _InputElement('rtn' , 'trade' , 'day' , 'pctchange' , 0.01)
     secid = DATAVENDOR.secid(end)
     dates = CALENDAR.range(start , end , 'td')
     new_end_dt = CALENDAR.td(end , 20).td

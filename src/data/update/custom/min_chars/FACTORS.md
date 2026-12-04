@@ -27,7 +27,7 @@
 
 | Updater | 序 | DB key | 依赖 |
 |---|---|---|---|
-| `MinCharsDailyUpdater` | 110 | `min_chars/min_chars` | 当日 `trade_ts/min` |
+| `MinCharsDailyUpdater` | 110 | `min_chars/min_chars` | 当日 `trade/min` |
 | `MinCharsRollUpdater` | 111 | `min_chars/min_chars_roll` | 最近 20 个 **min ∩ min_chars** 日（含当日） |
 | `MinCharsTaggedUpdater` | 112 | `min_chars/min_chars_tag` | 当日 min ∩ 当日 roll |
 
@@ -105,7 +105,7 @@ min ──►                            ├─► Roll(111) ──► min_chars
 
 Roll 现在依赖 daily（trail）也依赖 min（pool）。Tag 只依赖 roll 阈值 + 当日 min。
 
-历史补全（只写缺失日，日期跟随 `trade_ts/min`）：
+历史补全（只写缺失日，日期跟随 `trade/min`）：
 
 ```bash
 uv run scripts/2_data/4_backfill_min_chars.py --start=20140101

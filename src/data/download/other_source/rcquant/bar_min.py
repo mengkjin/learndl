@@ -149,7 +149,7 @@ def sec_none_published(date: int) -> bool:
     return (receipt.is_file() and raw.is_file()
             and pd.read_feather(receipt).to_dict('records') == [_raw_identity(date)]
             and not x_mins_to_update(date, MinDataType.SEC)
-            and DB.path('trade_ts', 'min', date).is_file())
+            and DB.path('trade', 'min', date).is_file())
 
 def _save_bar(df, db_src, db_key, date=None, **kwargs):
     from src.proj.db.interface.db_path import DBPath
@@ -159,7 +159,7 @@ def _save_bar(df, db_src, db_key, date=None, **kwargs):
     if sample_size.get() > 0:
         path = RQ_PATH / '.samples' / str(sample_size.get()) / db_key / f'{date}{path.suffix}'
     stock_keys = {src_key(MinDataType.SEC, period) for period in SEC_PERIODS}
-    compression = BAR_IPC if db_src == 'trade_ts' and db_key in stock_keys else None
+    compression = BAR_IPC if db_src == 'trade' and db_key in stock_keys else None
     result = atomic_frame(dfHandler.reset_index_pandas(df, reset=True), path,
                           ipc_compression=compression, **kwargs)
     if sample_size.get() <= 0:
@@ -177,7 +177,7 @@ def stored_dates(data_type : MinDataType , x_min : int = 1) -> Dates:
     assert x_min in [1 , 5 , 10 , 15 , 30 , 60] , f'only support 1min , 5min , 10min , 15min , 30min , 60min : {x_min}'
     if x_min != 1:
         assert data_type == 'sec' , f'only sec support {x_min}min : {data_type}'
-    return DB.dates('trade_ts' , src_key(data_type , x_min) , use_alt = False)
+    return DB.dates('trade' , src_key(data_type , x_min) , use_alt = False)
 
 def last_date(data_type : MinDataType , offset : int = 0 , x_min : int = 1) -> int:
     dates = stored_dates(data_type , x_min)
@@ -206,8 +206,8 @@ def x_mins_target_dates(
         return dates
     end = CALENDAR.update_to(key = 'rcquant_min') if end is None else end
     for x_min in [5 , 10 , 15 , 30 , 60]:
-        source_dates = DB.dates('trade_ts' , src_key(data_type , 1))
-        stored = DB.dates('trade_ts' , src_key(data_type , x_min))
+        source_dates = DB.dates('trade' , src_key(data_type , 1))
+        stored = DB.dates('trade' , src_key(data_type , x_min))
         sliced = source_dates.slice(min(start , src_start_date(data_type)) , end)
         target = sliced if overwrite else sliced.diff(stored)
         dates += target
@@ -218,13 +218,13 @@ def x_mins_to_update(date : int , data_type : MinDataType) -> list[int]:
         return []
     x_mins : list[int]= []
     for x_min in [5 , 10 , 15 , 30 , 60]:
-        path = DB.path('trade_ts' , src_key(data_type , x_min) , date)
+        path = DB.path('trade' , src_key(data_type , x_min) , date)
         if not path.exists(): 
             x_mins.append(x_min)
     return x_mins
 
 def backfill_sec_dates() -> Dates:
-    """Trading days in [20070101, last td before daily src_start) missing from trade_ts/min."""
+    """Trading days in [20070101, last td before daily src_start) missing from trade/min."""
     ceiling = src_start_date(MinDataType.SEC)
     if ceiling >= 20400101:
         return Dates()
@@ -506,18 +506,18 @@ class RcquantMinBarDownloader(Base.BasicUpdater):
     def _publish_missing_periods(self, date, data_type):
         periods = x_mins_to_update(date, data_type)
         if periods:
-            minute = DB.load_pl('trade_ts', src_key(data_type), date, missing_ok=False)
+            minute = DB.load_pl('trade', src_key(data_type), date, missing_ok=False)
             RcquantMinBarDownloader._publish_periods(self, minute, date, data_type, periods)
 
     def _publish_periods(self, minute, date, data_type, periods):
         for period in periods:
-            _save_bar(trade_min_reform_pl(minute, period), 'trade_ts', src_key(data_type, period),
+            _save_bar(trade_min_reform_pl(minute, period), 'trade', src_key(data_type, period),
                       date, indent=self.indent + 1, vb_level=self.vb_level + 1)
 
     def _publish_downloaded_min(self, data, date, data_type, rebuild_all):
         minute = self.rcquant_min_to_normal_min(data, data_type)
         kwargs = {'indent': self.indent + 1, 'vb_level': self.vb_level + 1}
-        _save_bar(minute, 'trade_ts', src_key(data_type), date, **kwargs)
+        _save_bar(minute, 'trade', src_key(data_type), date, **kwargs)
         if rebuild_all:
             RcquantMinBarDownloader._publish_periods(self, pl.from_pandas(minute), date, data_type, SEC_PERIODS[1:])
             atomic_frame(pd.DataFrame([_raw_identity(date)]), _sec_receipt(date), vb_level='never')

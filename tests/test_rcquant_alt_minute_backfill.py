@@ -60,7 +60,7 @@ class AltBackfillTest(unittest.TestCase):
         return self.root / source / key / f'{date}.feather'
 
     def _stored_dates(self, asset: MinDataType) -> list[int]:
-        return [int(p.stem) for p in (self.root / 'trade_ts' / f'{asset}_min').glob('*.feather')]
+        return [int(p.stem) for p in (self.root / 'trade' / f'{asset}_min').glob('*.feather')]
 
     def _instruments(self, *, type: str, date: str) -> pd.DataFrame:
         return pd.DataFrame({'order_book_id': [type], 'status': ['Delisted']})
@@ -76,7 +76,7 @@ class AltBackfillTest(unittest.TestCase):
         return alt.backfill_alt_minutes(lambda: None, 0)
 
     def test_orders_by_date_and_skips_a_saved_pair_and_persisted_category_cutoff(self):
-        existing = self._path('trade_ts', 'fut_min', DATES[-1])
+        existing = self._path('trade', 'fut_min', DATES[-1])
         existing.parent.mkdir(parents=True)
         existing.write_bytes(b'existing')
         original = self._price
@@ -124,7 +124,7 @@ class AltBackfillTest(unittest.TestCase):
         self.price.side_effect = resume
         self.assertEqual(self._run()[0], 'complete')
         self.assertEqual(self._requests()[0], (DATES[-1], FUT.instrument))
-        frame = pd.read_feather(self._path('trade_ts', 'fut_min', DATES[-1]))
+        frame = pd.read_feather(self._path('trade', 'fut_min', DATES[-1]))
         self.assertEqual(frame['datetime'].iloc[0], pd.Timestamp('2010-01-05 21:01'))
 
     def test_publish_failure_reuses_raw_cache_next_run(self):
@@ -154,10 +154,10 @@ class AltBackfillTest(unittest.TestCase):
         cutoffs = json.loads(self.receipt.read_text())
         self.assertEqual(cutoffs['cb']['reason'], 'no finite positive minute closes')
         self.assertEqual(cutoffs['fut']['reason'], 'no listed instruments')
-        self.assertFalse(self._path('trade_ts', 'cb_min', DATES[-1]).exists())
+        self.assertFalse(self._path('trade', 'cb_min', DATES[-1]).exists())
 
     def test_deadline_stops_before_another_category_and_keeps_progress(self):
-        published = self._path('trade_ts', 'cb_min', DATES[-1])
+        published = self._path('trade', 'cb_min', DATES[-1])
 
         def guard():
             if published.is_file():

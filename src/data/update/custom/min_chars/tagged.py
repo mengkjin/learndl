@@ -113,7 +113,7 @@ class MinCharsTaggedUpdater(MinCharsSchedule , BasicCustomUpdater):
     """
     Write ``min_chars/min_chars_tag``.
 
-    Source dates are the intersection of ``trade_ts/min`` and
+    Source dates are the intersection of ``trade/min`` and
     ``min_chars/min_chars_roll``.  Missing either side skips the date.
     """
     ENABLED = True

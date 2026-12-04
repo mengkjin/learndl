@@ -2,7 +2,7 @@
 Adjusted-price panel with halt forward-fill.
 
 For each trading day, store ``open/high/low/close/vwap`` already multiplied by
-``adjfactor``.  Names missing from ``trade_ts/day`` (typical A-share halt)
+``adjfactor``.  Names missing from ``trade/day`` (typical A-share halt)
 are carried from the previous trading day's ``adjprice`` row. Unknown listing
 metadata does not exclude a security; known pre-IPO and delisted names are removed,
 so any two-date
@@ -40,7 +40,7 @@ def first_date() -> int:
 
 def listing_description() -> pd.DataFrame:
     """Read listing intervals without initializing name-change/industry loaders."""
-    description = DB.load('information_ts', 'description', vb_level='never')
+    description = DB.load('information', 'description', vb_level='never')
     columns = ['secid', 'list_dt', 'delist_dt']
     if description is None or description.empty:
         return pd.DataFrame(columns=columns)
@@ -72,7 +72,7 @@ def _warn_unknown_listing(secid):
 
 
 def cached_listing_description() -> pd.DataFrame:
-    path = Path(snapshot_read_path(DB.path('information_ts', 'description')))
+    path = Path(snapshot_read_path(DB.path('information', 'description')))
     return _listing_intervals(path, tuple(stamp(path) or ()))
 
 
@@ -126,16 +126,16 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
     """
     Adjusted OHLC/VWAP for the union of daily quotes and previous prices.
 
-    - Traded names: ``price * adjfactor`` from ``trade_ts/day``.
+    - Traded names: ``price * adjfactor`` from ``trade/day``.
     - Absent from day (halt): carry previous ``adjprice`` row.
     - Exclude only known pre-listing/delisted names; keep unknown metadata.
     - Still-all-NaN rows (e.g. IPO with no trade yet) are dropped.
     """
     date = int(date)
-    day = DB.load('trade_ts' , 'day' , date , vb_level = 'never')
+    day = DB.load('trade' , 'day' , date , vb_level = 'never')
     required = {'secid', 'adjfactor', *PRICE_COLS}
     if day is None or day.empty or not required.issubset(day.columns):
-        raise ValueError(f'Cannot calculate adjprice at {date}: trade_ts/day is missing, empty or lacks required columns')
+        raise ValueError(f'Cannot calculate adjprice at {date}: trade/day is missing, empty or lacks required columns')
     cols = ['secid' , *PRICE_COLS]
     day = exclude_inactive(day, date)
     if day.secid.duplicated().any():
@@ -150,7 +150,7 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
 
     prev = CALENDAR.td(date, -1).as_int()
     if previous is None:
-        previous = (DB.load('trade_ts', 'adjprice', prev, vb_level='never')
+        previous = (DB.load('trade', 'adjprice', prev, vb_level='never')
                     if prev >= CALENDAR.calendar_start() else pd.DataFrame())
     if (previous is None or previous.empty) and date != first_date():
         raise ValueError(f'Cannot calculate adjprice at {date}: previous trading day {prev} is missing')
@@ -172,7 +172,7 @@ def price_lock():
     """Serialize source publication and chained price writers across processes."""
     if snapshot_active():
         raise RuntimeError('Price publication is not allowed inside a read snapshot')
-    path = DB.path('trade_ts', 'adjprice', first_date()).parent.parent / '.prices.lock'
+    path = DB.path('trade', 'adjprice', first_date()).parent.parent / '.prices.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as stream:
         portalocker.lock(stream, portalocker.LOCK_EX)
@@ -189,13 +189,13 @@ def stamp(path: Path) -> list[int] | None:
 
 def dependencies(date: int) -> dict[str, list[int] | None]:
     previous = int(CALENDAR.td(date, -1).as_int())
-    return {'day': stamp(DB.path('trade_ts', 'day', date)),
-            'previous': None if date == first_date() else stamp(DB.path('trade_ts', 'adjprice', previous)),
-            'description': stamp(DB.path('information_ts', 'description'))}
+    return {'day': stamp(DB.path('trade', 'day', date)),
+            'previous': None if date == first_date() else stamp(DB.path('trade', 'adjprice', previous)),
+            'description': stamp(DB.path('information', 'description'))}
 
 
 def fresh(date: int) -> bool:
-    path = DB.path('trade_ts', 'adjprice', date)
+    path = DB.path('trade', 'adjprice', date)
     receipt = path.with_suffix('.source.json')
     try:
         record = json.loads(receipt.read_text())
@@ -250,14 +250,14 @@ def _ensure_adjprice(date: int, force: bool = False, reason: str = 'query',
             break
         was_fresh = fresh(cursor)
         if not was_fresh:
-            validate_day(DB.load('trade_ts', 'day', cursor, vb_level='never'), cursor)
+            validate_day(DB.load('trade', 'day', cursor, vb_level='never'), cursor)
         pending.append((cursor, was_fresh))
         if cursor == boundary:
             break
         previous = int(CALENDAR.td(cursor, -1).as_int())
         if previous >= cursor or previous < boundary:
             raise ValueError(f'Invalid predecessor for adjprice at {cursor}')
-        if DB.path('trade_ts', 'adjprice', previous).exists():
+        if DB.path('trade', 'adjprice', previous).exists():
             break
         cursor = previous
     changed = False
@@ -266,12 +266,12 @@ def _ensure_adjprice(date: int, force: bool = False, reason: str = 'query',
         if was_fresh and not changed and not (force and current == date):
             verified.add(current)
             continue
-        validate_day(DB.load('trade_ts', 'day', current, vb_level='never'), current)
-        path = DB.path('trade_ts', 'adjprice', current)
+        validate_day(DB.load('trade', 'day', current, vb_level='never'), current)
+        path = DB.path('trade', 'adjprice', current)
         inputs = dependencies(current)
         candidate = calc_adjprice(current)
         try:
-            old = DB.load('trade_ts', 'adjprice', current, vb_level='never')
+            old = DB.load('trade', 'adjprice', current, vb_level='never')
         except ArrowInvalid:
             # The derived file is replaceable once its inputs have been validated.
             old = pd.DataFrame()
@@ -281,7 +281,7 @@ def _ensure_adjprice(date: int, force: bool = False, reason: str = 'query',
         action = 'unchanged' if same else 'replace' if path.exists() else 'create'
         if not same:
             atomic_frame(candidate, path)
-            DBPath('trade_ts', 'adjprice').clear_date_cache()
+            DBPath('trade', 'adjprice').clear_date_cache()
         receipt = path.with_suffix('.source.json')
         temp = receipt.with_name(f'.{receipt.name}.{uuid4().hex}')
         try:
@@ -300,8 +300,8 @@ def ensure_adjprice(date: int, *, force: bool = False, reason: str = 'query') ->
     """Use the previous file as a boundary; backtrack only across missing files."""
     if snapshot_active() and not force:
         # Frozen reads must never certify or replace live files with old inputs.
-        day = DB.load('trade_ts', 'day', int(date), vb_level='never')
-        adj = DB.load('trade_ts', 'adjprice', int(date), vb_level='never')
+        day = DB.load('trade', 'day', int(date), vb_level='never')
+        adj = DB.load('trade', 'adjprice', int(date), vb_level='never')
         validate_day(day, int(date))
         if adj is None or adj.empty or not covers_day(adj, day, int(date)):
             raise ValueError(f'Incomplete frozen adjprice at {date}; repair inputs before creating a snapshot')
@@ -321,7 +321,7 @@ def ensure_adjprices(dates, *, force: bool = False, reason: str = 'custom') -> b
         actions: list = []
         for date in sorted(set(map(int, dates))):
             # Recheck under the writer lock in case another worker filled it.
-            if reason == 'custom' and not force and DB.path('trade_ts', 'adjprice', date).exists():
+            if reason == 'custom' and not force and DB.path('trade', 'adjprice', date).exists():
                 continue
             changed = _ensure_adjprice(date, force, reason, verified, actions) or changed
         log_summary(reason, actions)
@@ -337,22 +337,22 @@ def publish_day(day: pd.DataFrame, date: int, *, repair_history: bool = False) -
     date = int(date)
     validate_day(day, date)
     with price_lock():
-        path = DB.path('trade_ts', 'day', date)
-        old = DB.load('trade_ts', 'day', date, vb_level='never')
+        path = DB.path('trade', 'day', date)
+        old = DB.load('trade', 'day', date, vb_level='never')
         changed = not path.exists() or not old.equals(day)
         action = 'replace' if path.exists() else 'create'
         if changed:
             atomic_frame(day, path)
-            DBPath('trade_ts', 'day').clear_date_cache()
+            DBPath('trade', 'day').clear_date_cache()
         Logger.stdout(f'day date={date} trigger=download action={action if changed else "skip"} '
                       f'source={stamp(path)}', vb_level=1)
         verified: set[int] = set()
         actions: list = []
-        if repair_history or not DB.path('trade_ts', 'adjprice', date).exists():
+        if repair_history or not DB.path('trade', 'adjprice', date).exists():
             _ensure_adjprice(date, force=repair_history, reason='download', verified=verified, actions=actions)
         # A corrected historical close can propagate through halted holdings.
         if repair_history:
-            for later in DB.dates('trade_ts', 'adjprice'):
+            for later in DB.dates('trade', 'adjprice'):
                 if later > date:
                     _ensure_adjprice(int(later), reason='source-revision', verified=verified, actions=actions)
         log_summary('history-repair' if repair_history else 'download', actions)

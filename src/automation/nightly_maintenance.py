@@ -103,7 +103,7 @@ def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
             refreshed = redownload_flagged_days(job)
             if refreshed is None:
                 return 'waiting on data', reason
-            reason = 'trade_ts minute Feather LZ4 conversion before downstream replay'
+            reason = 'trade minute Feather LZ4 conversion before downstream replay'
             guard()
             transcode_periods(job, dates)
             guard()

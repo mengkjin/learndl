@@ -13,7 +13,7 @@ from src.proj.cal import Dates
 
 from src.proj.db.basic import (
     DF_SUFFIX , SRC_ALTERNATIVES , DB_BY_NAME , DB_BY_DATE , EXPORT_BY_NAME , EXPORT_BY_DATE ,
-    file_dates , dir_dates
+    LEGACY_DB_SOURCES, canonical_db_source, file_dates, dir_dates
 )
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
 
 _MIN_DATE_CACHE : dict[str , int] = {}
 _MAX_DATE_CACHE : dict[str , int] = {}
+_LEGACY_DIRECTORY_NAMES = {source: legacy for legacy, source in LEGACY_DB_SOURCES.items()}
 
 class DBPath:
     """DB Path structure of db_src and db_key"""
@@ -34,12 +35,13 @@ class DBPath:
     instance_cache : dict[str , DBPath] = {}
 
     def __new__(cls , db_src : str , db_key : str):
+        db_src = canonical_db_source(db_src)
         if f'{db_src}/{db_key}' not in cls.instance_cache:
             cls.instance_cache[f'{db_src}/{db_key}'] = super().__new__(cls)
         return cls.instance_cache[f'{db_src}/{db_key}']
 
     def __init__(self , db_src : str , db_key : str):
-        self.src = db_src
+        self.src = canonical_db_source(db_src)
         self.key = db_key
 
     def __repr__(self):
@@ -54,18 +56,25 @@ class DBPath:
     @classmethod
     def ByName(cls , db_src : str) -> bool:
         """whether the database is by name"""
-        return db_src in cls.db_by_name + cls.export_by_name
+        return canonical_db_source(db_src) in cls.db_by_name + cls.export_by_name
 
     @classmethod
     def ByDate(cls , db_src : str) -> bool:
         """whether the database is by date"""
-        return db_src in cls.db_by_date + cls.export_by_date
+        return canonical_db_source(db_src) in cls.db_by_date + cls.export_by_date
 
     @classmethod
     def Parent(cls , db_src : str , db_key : str | None = None) -> Path:
         """get database parent _db_path"""
+        db_src = canonical_db_source(db_src)
         if db_src in cls.db_by_name + cls.db_by_date:
-            parent = PATH.db.joinpath(f'DB_{db_src}')
+            parent = PATH.db / f'DB_{db_src}'
+            legacy = _LEGACY_DIRECTORY_NAMES.get(db_src)
+            if legacy is not None and not parent.exists() and not parent.is_symlink():
+                previous = PATH.db / f'DB_{legacy}'
+                # Older release patches and work admitted before this patch use the existing directory.
+                if previous.is_dir() and not previous.is_symlink():
+                    parent = previous
         elif db_src in ['pred' , 'factor']:
             parent = getattr(PATH , db_src)
         elif db_src in cls.export_by_name + cls.export_by_date:
@@ -80,11 +89,12 @@ class DBPath:
     @classmethod
     def PathExact(cls , db_src : str , db_key : str , date : int | None = None) -> Path:
         """get exact path of database"""
-        if db_src in cls.db_by_name + cls.export_by_name:
-            return cls(db_src , db_key).parent.joinpath(f'{db_key}.{DF_SUFFIX}')
+        db_path = cls(db_src, db_key)
+        if db_path.by_name:
+            return db_path.parent.joinpath(f'{db_key}.{DF_SUFFIX}')
         else:
             assert date is not None , f'{db_src} use date type but date is None'
-            return cls(db_src , db_key).parent.joinpath(str(int(date) // 10000) , f'{db_key}.{str(date)}.{DF_SUFFIX}')
+            return db_path.parent.joinpath(str(int(date) // 10000) , f'{db_key}.{str(date)}.{DF_SUFFIX}')
 
     @property
     def parent(self) -> Path:
@@ -301,17 +311,9 @@ def paths(db_src : str , db_key : str , * , dates : intDatesNone = None , start 
     return paths
     
 def min_date(db_src : str , db_key : str , *, use_alt = False) -> int:
-    """get minimum date from any database data"""
-    db_path = DBPath(db_src , db_key)
-    date = db_path.min_date(use_alt = use_alt)
-    if f'{db_src}/{db_key}' not in _MIN_DATE_CACHE:
-        _MIN_DATE_CACHE[f'{db_src}/{db_key}'] = date
-    return date
+    """Get the minimum date from any database data."""
+    return DBPath(db_src, db_key).min_date(use_alt=use_alt)
 
 def max_date(db_src : str , db_key : str , *, use_alt = False) -> int:
-    """get maximum date from any database data"""
-    db_path = DBPath(db_src , db_key)
-    date = db_path.max_date(use_alt = use_alt)
-    if f'{db_src}/{db_key}' not in _MAX_DATE_CACHE:
-        _MAX_DATE_CACHE[f'{db_src}/{db_key}'] = date
-    return date
+    """Get the maximum date from any database data."""
+    return DBPath(db_src, db_key).max_date(use_alt=use_alt)

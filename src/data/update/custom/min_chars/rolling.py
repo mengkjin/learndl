@@ -218,7 +218,7 @@ class MinCharsRollUpdater(MinCharsSchedule , BasicCustomUpdater):
     """
     Write ``min_chars/min_chars_roll``.
 
-    Follows ``trade_ts/min ∩ min_chars``.  Skips a date when fewer than
+    Follows ``trade/min ∩ min_chars``.  Skips a date when fewer than
     ``ROLL_WINDOW`` aligned files exist.  Sequential dates reuse a sliding cache.
     """
     ENABLED = True

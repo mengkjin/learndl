@@ -211,7 +211,7 @@ def prepare_real_data(config: RealDataConfig, *, dry_run: bool = False) -> dict[
     alpha_long, alpha_mapping = _load_alpha(config, decision_dates, duplicate_audit)
     description = DATAVENDOR.INFO.get_desc(set_index=False, listed=True, exchange=["SZSE", "SSE"])
     description = deduplicate_table(description, ['secid', 'list_dt', 'delist_dt'],
-                                    'information_ts/description', duplicate_audit)
+                                    'information/description', duplicate_audit)
     relevant_description = description[(description.list_dt <= config.end) & (description.delist_dt > config.start)]
     allowed_ids = set(relevant_description.secid.astype(int))
     alpha_long = alpha_long[alpha_long.secid.isin(allowed_ids)]
@@ -244,20 +244,20 @@ def prepare_real_data(config: RealDataConfig, *, dry_run: bool = False) -> dict[
 
     history_start = int(CALENDAR.td(int(decision_dates[0]), -25).as_int())
     history_dates = _calendar_dates(history_start, int(execution_dates[-1]))
-    day = _load_table("trade_ts", "day", history_dates, "date", duplicate_audit)
-    adjusted = _load_table("trade_ts", "adjprice", history_dates, "date", duplicate_audit)
-    limits = _load_table("trade_ts", "day_limit", execution_dates, "date", duplicate_audit)
+    day = _load_table("trade", "day", history_dates, "date", duplicate_audit)
+    adjusted = _load_table("trade", "adjprice", history_dates, "date", duplicate_audit)
+    limits = _load_table("trade", "day_limit", execution_dates, "date", duplicate_audit)
     exposure = _load_table("models", "tushare_cne5_exp", decision_dates, "date", duplicate_audit)
     progress('data', 'Checking daily coverage and prices')
-    _assert_daily_table(day, history_dates, "trade_ts/day")
-    _assert_daily_table(adjusted, history_dates, "trade_ts/adjprice")
-    _assert_daily_table(limits, execution_dates, "trade_ts/day_limit")
+    _assert_daily_table(day, history_dates, "trade/day")
+    _assert_daily_table(adjusted, history_dates, "trade/adjprice")
+    _assert_daily_table(limits, execution_dates, "trade/day_limit")
     _assert_daily_table(exposure, decision_dates, "models/tushare_cne5_exp")
     # Source files also contain securities outside this historical SSE/SZSE snapshot.
     # Their prices must not block export; all snapshot securities remain validated.
-    _assert_positive_prices(day[day.secid.isin(stock_ids)], ("open", "close", "adjfactor"), "trade_ts/day")
-    _assert_positive_prices(adjusted[adjusted.secid.isin(stock_ids)], ("open", "close"), "trade_ts/adjprice")
-    _assert_positive_prices(limits[limits.secid.isin(stock_ids)], ("up_limit", "down_limit"), "trade_ts/day_limit")
+    _assert_positive_prices(day[day.secid.isin(stock_ids)], ("open", "close", "adjfactor"), "trade/day")
+    _assert_positive_prices(adjusted[adjusted.secid.isin(stock_ids)], ("open", "close"), "trade/adjprice")
+    _assert_positive_prices(limits[limits.secid.isin(stock_ids)], ("up_limit", "down_limit"), "trade/day_limit")
 
     progress('data', f'Building features: {len(decision_dates)} decision dates, {len(stock_ids)} stocks')
     # Listing for valuation is independent of alpha, ST and IPO maturity filters.
@@ -352,7 +352,7 @@ def prepare_real_data(config: RealDataConfig, *, dry_run: bool = False) -> dict[
             progress('data', f'Industry classifications: {row + 1}/{len(decision_dates)} dates')
         industry = DATAVENDOR.INFO.get_indus(int(date))
         industry = deduplicate_table(industry.reset_index(), ['secid'],
-                                      f'information_ts/industry/{date}', duplicate_audit).set_index('secid')
+                                      f'information/industry/{date}', duplicate_audit).set_index('secid')
         values = industry.reindex(stock_ids).indus.to_numpy()
         raw_industries.append(values)
         all_industry_values.update(value for value in values if pd.notna(value))

@@ -30,7 +30,7 @@ __all__ = ['DailyRiskUpdater']
 
 class DailyRiskUpdater(BasicCustomUpdater):
     """Registered updater for per-stock daily microstructure risk features."""
-    START_DATE = max(20100101 , DB.min_date('trade_ts' , '5min' , use_alt=True))
+    START_DATE = max(20100101 , DB.min_date('trade' , '5min' , use_alt=True))
     DB_SRC = 'exposure'
     DB_KEY = 'daily_risk'
 
@@ -38,7 +38,7 @@ class DailyRiskUpdater(BasicCustomUpdater):
     def proceed_update(cls , start : int | None = None , end : int | None = None , overwrite : bool = False , **kwargs) -> Base.UpdateFlag:
         """Update daily risk features for all missing dates up to update_to."""
         start = max(start or cls.START_DATE , cls.START_DATE)
-        end = end or min(CALENDAR.updated() , DB.max_date('trade_ts' , '5min' , use_alt=True))
+        end = end or min(CALENDAR.updated() , DB.max_date('trade' , '5min' , use_alt=True))
         stored_dates = Dates() if overwrite else DB.dates(cls.DB_SRC , cls.DB_KEY)
         target_dates = Dates(start , end).diff(stored_dates)
         
@@ -62,9 +62,9 @@ def _fillinf(series : pd.Series , fill_value : Any = 0) -> pd.Series:
 
 def calc_daily_risk(date: int):
     """Compute daily risk features aligned to the daily quote universe."""
-    quote = DB.load('trade_ts', 'day', date).set_index('secid')
-    moneyflow = DB.load('trade_ts', 'day_moneyflow', date).set_index('secid')
-    bars = DB.load_pl('trade_ts', '5min', date, use_alt=True)
+    quote = DB.load('trade', 'day', date).set_index('secid')
+    moneyflow = DB.load('trade', 'day_moneyflow', date).set_index('secid')
+    bars = DB.load_pl('trade', '5min', date, use_alt=True)
     daily = [day_true_range(quote), day_turnover(quote),
              day_largebuy_price_deviation(quote, moneyflow),
              day_smallbuy_percentage(quote, moneyflow)]

@@ -163,7 +163,7 @@ class CALENDAR(metaclass=NoInstanceMeta):
         The cached 'updated to' natural date; 
         - take today or yesterday based on whether the current time is after UPDATE_TO_REFRESH_TIME.
         if offset != 0, the update_to will be truncated to today + offset.
-        at platform coding, the update_to will be the latest date in the 'trade_ts/day' database table.
+        at platform coding, the update_to will be the latest date in the 'trade/day' database table.
         """
 
         if cls._update_to is None:
@@ -187,9 +187,9 @@ class CALENDAR(metaclass=NoInstanceMeta):
 
     @staticmethod
     def updated(date: intDateNone = None) -> int:
-        """The maximum date in the 'trade_ts/day' database table; optionally truncated by 'date'."""
+        """The maximum date in the 'trade/day' database table; optionally truncated by 'date'."""
         from src.proj.db import DB
-        updated_date = DB.max_date("trade_ts", "day")
+        updated_date = DB.max_date("trade", "day")
         if date is not None:
             updated_date = min(updated_date, int(date))
         return updated_date

@@ -342,7 +342,7 @@ class NightlyTest(unittest.TestCase):
             bar_min.write_min(frame, day, bar_min.MinDataType.SEC)
             for period in bar_min.SEC_PERIODS:
                 key = bar_min.src_key(bar_min.MinDataType.SEC, period)
-                bar_min._save_bar(frame, 'trade_ts', key, day, vb_level='never')
+                bar_min._save_bar(frame, 'trade', key, day, vb_level='never')
         self.assertEqual([call.kwargs['compression'] for call in write.call_args_list], ['zstd'])
         self.assertEqual([call.kwargs['compression'] for call in lz4.call_args_list], ['lz4'] * 6)
         pd.testing.assert_frame_equal(pd.read_feather(self.root / 'secmin' / f'{day}.feather'), frame)
@@ -364,11 +364,11 @@ class NightlyTest(unittest.TestCase):
         outputs = [{'target': str(raw), 'digest': migration.fingerprint(raw)}]
         for period in migration.bar_min.SEC_PERIODS:
             key = migration.bar_min.src_key(migration.SEC, period)
-            path = descriptor('trade_ts', key).path_exact(day)
+            path = descriptor('trade', key).path_exact(day)
             path.parent.mkdir(parents=True)
             frame.write_ipc(path)
             outputs.append({'target': str(path), 'digest': migration.fingerprint(path)})
-        extra = descriptor('trade_ts', 'min').path_exact(daily)
+        extra = descriptor('trade', 'min').path_exact(daily)
         extra.parent.mkdir(parents=True)
         frame.write_ipc(extra)
         self.job.mark(f'{native.FLAGGED_REVISION}_done', day, native._publication_receipt({

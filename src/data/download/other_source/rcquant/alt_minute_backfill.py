@@ -70,7 +70,7 @@ def _backfill_day(
     """Return whether a file was published, or the reason for a confirmed empty day."""
     root = bar_min.RQ_PATH
     key = bar_min.src_key(asset)
-    target = DB.path('trade_ts', key, date, use_alt=False)
+    target = DB.path('trade', key, date, use_alt=False)
     with date_lock(root, asset, date):
         if target.is_file():
             return False, None
@@ -105,7 +105,7 @@ def _backfill_day(
             bar_min.write_min(frame, date, asset)
         guard()
         check_space(target, frame_bytes(frame), reserve_bytes, operation=f'{date} {asset} minute output')
-        bar_min._save_bar(frame, 'trade_ts', key, date)
+        bar_min._save_bar(frame, 'trade', key, date)
         return True, None
 
 

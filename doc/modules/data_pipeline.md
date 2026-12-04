@@ -6,9 +6,41 @@ Use `DateDataAccess` singleton classes or the `DATAVENDOR` facade for research q
 **Depends on:** [project infra](project_infra.md)
 
 The nightly maintenance starts by filling historical gaps in the CB, futures
-and ETF `trade_ts` minute tables. See the
+and ETF `trade` minute tables. See the
 [nightly maintenance runbook](../../configs/automation/README.md#installation-and-maintenance)
 for coverage, cutoff rules and the manual entrypoint.
+
+---
+
+## Database directory names since v0.7.22
+
+Active database directories keep the `DB_` prefix and use business names.
+The old logical names remain valid in the DB API, including reads and writes
+from saved configurations.
+
+- `DB_trade_ts` → `DB_trade`, `DB_labels_ts` → `DB_labels`, `DB_benchmark_ts` → `DB_benchmark`
+- `DB_membership_ts` → `DB_membership`, `DB_financial_ts` → `DB_financial`, `DB_holding_ts` → `DB_holding`
+- `DB_analyst_ts` → `DB_analyst`, `DB_index_daily_ts` → `DB_index_daily`, `DB_information_ts` → `DB_information`
+
+The DB API rejects explicit requests for `trade_js`, `labels_js`, `benchmark_js`
+and `information_js`. The old trade and benchmark fallback sources have been
+removed. The `use_alt` argument remains accepted.
+
+Apply patch `0.7.22/001` via the [version patch runner](../../scripts/.version_patch/README.md)
+on each existing data host in a maintenance window. Stop external data writers
+before upgrading. The patch renames active directories on their filesystem and
+moves any remaining JS directories to `data/DataBase/.retired-0.7.22/`.
+Absent databases are recorded as absent on the host. If both old and new directories
+exist for a database, review the contents and resolve the conflict before retrying.
+The attempt's `database-directories.json` records paths and directory identities.
+
+While the patch is pending, earlier patches and admitted jobs can use an existing
+legacy directory until the new directory is in place. After the patch succeeds,
+verify the date coverage and sample values for daily and minute quotes, labels and
+benchmark weights, and check that an incremental update writes to the new path.
+The next raw DataBlock cache build uses the new names. Existing prepared training
+blocks can still be read, and path-keyed dependency snapshots refresh through their
+normal update jobs.
 
 ---
 
@@ -63,7 +95,7 @@ from src.data.util import DataBlock
 block = DataBlock(values, secid, date, feature)          # direct
 block = DataBlock.from_pandas(df)                        # long-format MultiIndex DataFrame
 block = DataBlock.from_polars(df)                        # Polars DataFrame
-block = DataBlock.load_raw('trade_ts', 'day', start, end) # from DB (with caching)
+block = DataBlock.load_raw('trade', 'day', start, end) # from DB (with caching)
 block = DataBlock.load_preprocess('day', 'fit')
 
 # Axes
@@ -266,10 +298,10 @@ All underlying singletons are accessible as class attributes:
 from src.data.loader import BlockLoader, FrameLoader, FactorLoader, FactorCategory1Loader
 
 # Load a DB key as a DataBlock
-blk = BlockLoader('trade_ts', 'day', feature=['close','volume']).load(start, end)
+blk = BlockLoader('trade', 'day', feature=['close','volume']).load(start, end)
 
 # Load a DB key as a raw DataFrame
-df  = FrameLoader('trade_ts', 'day').load(start, end)
+df  = FrameLoader('trade', 'day').load(start, end)
 
 # Load named factors via FactorCalculator
 blk = FactorLoader(['factor_A', 'factor_B']).load(start, end)
@@ -342,13 +374,16 @@ SellsideSQLDownloader.update()   # update all factor_settings entries
 Downloads factor data from multiple sell-side SQL servers in 60-day chunks.
 
 ### JinMeng HFM terminal (`update/hfm/`)
+
+The HFM terminal exports risk-model and longcl files to `DB_models`. The server
+imports regular files and directories under that database in each updater archive.
+If an old transfer also contains retired data, the importer logs how many entries
+it skipped and retains the original archive with a `.retired-` prefix.
+
 ```python
 from src.data.update.hfm import JSDataUpdater
 
-updater = JSDataUpdater()
-updater.fetch_all()               # terminal side: pack R data into .tar archive
-JSDataUpdater.unpack_exist_updaters()  # server side: extract archives
-JSDataUpdater.transform_datas()        # convert minute-bar zips to DB format
+JSDataUpdater.update()
 ```
 
 ---
@@ -365,9 +400,9 @@ Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`)
 
 | Updater | Output DB |
 |---------|-----------|
-| `ClassicLabelsUpdater` | `labels_ts/ret5`, `ret10`, `ret20`, `ret5_lag`, ... |
+| `ClassicLabelsUpdater` | `labels/ret5`, `ret10`, `ret20`, `ret5_lag`, ... |
 | `DailyRiskUpdater` | `exposure/daily_risk` |
-| `MultiKlineUpdater` | `trade_ts/5day`, `10day`, `20day` |
+| `MultiKlineUpdater` | `trade/5day`, `10day`, `20day` |
 | `CustomIndexUpdater` | `index_daily_custom/<index_name>` |
 | `MarketDailyRiskUpdater` | `market_daily/risk` |
 | `WeekRankLoserUpdater` | `exposure/week_rank_loser` |
@@ -378,10 +413,10 @@ Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`)
 
 ```
 External Sources
-    ├── Tushare API         ─→ download/tushare/  ─→ trade_ts, financial_ts, ...
+    ├── Tushare API         ─→ download/tushare/  ─→ trade, financial, ...
     ├── Sell-side SQL       ─→ download/sellside/ ─→ sellside/
-    ├── JinMeng terminal    ─→ update/hfm/        ─→ trade_js, models/
-    ├── BaoStock/RiceQuant  ─→ download/other_source/ → trade_ts/
+    ├── JinMeng terminal    ─→ update/hfm/        ─→ models/
+    ├── BaoStock/RiceQuant  ─→ download/other_source/ → trade/
     └── Web crawlers        ─→ crawler/           ─→ announcement/
 
 Raw DB
@@ -389,7 +424,7 @@ Raw DB
             └── DataBlock.load_raw() / DB.loads()
 
 Custom Derived Data
-    ├── CustomDataUpdater → labels_ts, exposure/, index_daily_custom/
+    ├── CustomDataUpdater → labels, exposure/, index_daily_custom/
     └── PreProcessor (PrePro_*) → block dumps (.mmap) + norm files (.pt)
 
 Model Inputs
@@ -424,17 +459,17 @@ This means adding a short-history block will trim dates from all other blocks. B
 `DataBlock.blocks_ffill(blocks, fillna='guess')` forward-fills factor blocks (non-OHLCV, non-y) by default. Return blocks (`y`) and intraday blocks are not filled.
 
 ### `FREQUENT_DBS` caching
-`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade_ts.day, trade_ts.day_val, models.tushare_cne5_exp). Reads of 500+ dates use the dump and only fetch missing dates from the DB.
+`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). Reads of 500+ dates use the dump and only fetch missing dates from the DB.
 
 
 ## Ownership and price publication (2026-11)
 
 - Shared adjusted/listing price calculations and publication: `src/data/util/prices/`.
-- DailyQuote publishes validated `trade_ts/day` first, then builds adjusted prices under the same cross-process price lock. Download does not import custom updater classes.
+- DailyQuote publishes validated `trade/day` first, then builds adjusted prices under the same cross-process price lock. Download does not import custom updater classes.
 - Day publication reports create/replace/skip explicitly. An unchanged response may still repair missing adjusted prices, but it does not count as newly downloaded raw data; an empty updated-date set reports `SKIPPED`.
 - Only the first trading date on/after the fixed `START_DATE=19970101` may omit a previous adjusted-price panel. A missing predecessor triggers iterative backward discovery followed by chronological construction. A gap in raw trading-day data fails explicitly; a per-run start date never creates a new seed boundary.
 - `AdjPriceUpdater` checks source/output receipts and skips unchanged files. Ordinary price reads use the existing panel. An explicit portfolio holding missing from an endpoint triggers a repair attempt on live data. Frozen snapshots read their own panel. Holdings still missing an endpoint keep their weight with zero return. Source revisions propagate forward through stored adjusted-price dates when the raw day is published.
-- `ListingPriceUpdater` is registered, follows AdjPriceUpdater, and refreshes changed listing-day sources. It owns the full `information_ts/list_day_price` table.
+- `ListingPriceUpdater` is registered, follows AdjPriceUpdater, and refreshes changed listing-day sources. It owns the full `information/list_day_price` table.
 - Custom updater dependencies are validated before execution. Full and selective updates both use dependency order, with `UPDATE_ORDER` breaking ties among ready tasks; selection still limits which updaters run.
 - Derived `.source.json` receipts record input/output file size and nanosecond modification time, not content hashes. They are internal invalidation metadata, not immutable research provenance. Missing receipts require verification/reconstruction; database schemas remain unchanged.
 - Maintenance and rollback journals: `src/data/maintenance/`; quality date statistics: `src/data/quality/`. Reading quality metadata never builds it; run a sellside update or explicit backfill first.

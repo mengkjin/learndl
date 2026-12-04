@@ -46,7 +46,7 @@ def preflight(cfg=None):
         frame = StockFactorHierarchy.get_factor(event).Load(None)
         if frame.empty:
             missing.append('event:'+event)
-    if DB.load('index_daily_ts','000985.CSI').empty:
+    if DB.load('index_daily','000985.CSI').empty:
         missing.append('index:000985.CSI')
     from src.data.util import DataBlock
     y = DataBlock.load_preprocess('y',frame='fit')
@@ -120,16 +120,16 @@ def read_project(start, end, cfg=None):
                 market[name] = frame[name].reindex(dates)
         if event == 'high_level_switch':
             # Denominator uses the same date's available industry quote universe.
-            codes = DB.load('information_ts','zx_industry')['l1_code'].unique()
+            codes = DB.load('information','zx_industry')['l1_code'].unique()
             counts = pd.Series(0.,index=dates)
             for code in codes:
-                quote = DB.load('index_daily_ts',code)
+                quote = DB.load('index_daily',code)
                 if not quote.empty:
                     counts += pd.Series(quote.close.notna().to_numpy().astype(float),
                                         index=quote.trade_date.astype(int)).reindex(dates).fillna(0)
             for name in ('peaked','peaking'):
                 market[name+'_ratio'] = frame[name].reindex(dates)/counts.where(counts > 0)
-    quote = DB.load('index_daily_ts','000985.CSI').sort_values('trade_date').set_index('trade_date')
+    quote = DB.load('index_daily','000985.CSI').sort_values('trade_date').set_index('trade_date')
     market['market_return'] = (quote.pct_chg/100).reindex(dates)
     # Relative range avoids measuring an arbitrary index-point level.
     market['bandwidth'] = ((quote.high.rolling(5).max()-quote.low.rolling(5).min())/quote.close).reindex(dates)

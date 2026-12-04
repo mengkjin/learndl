@@ -16,7 +16,7 @@ class DailyQuote(DayFetcher):
         return super().missing_dates(updated = False)
 
     def update_dates(self , dates : Base.intDates , **kwargs) -> Dates:
-        """Save day quotes then immediately rebuild ``trade_ts/adjprice`` for each date."""
+        """Save day quotes then immediately rebuild ``trade/adjprice`` for each date."""
         from src.data.util.prices.adjusted import publish_day
 
         dates = Dates(dates)

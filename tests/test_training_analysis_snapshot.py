@@ -296,16 +296,16 @@ class TrainingAnalysisSnapshotTest(unittest.TestCase):
                 dates = [20241231]
                 digest = snap.source_state(dates)
                 for key in snap.ROUTINE_INFO:
-                    file = path("information_ts", key)
+                    file = path("information", key)
                     file.parent.mkdir(exist_ok=True)
                     file.write_bytes(b"rewritten")
                 self.assertEqual(snap.source_state(dates), digest)
-                day = path("trade_ts", "day", 20250227)
+                day = path("trade", "day", 20250227)
                 day.parent.mkdir()
                 day.write_bytes(b"may affect the evaluation security axis")
                 revised = snap.source_state(dates)
                 self.assertNotEqual(revised[str(day)], digest[str(day)])
-                listing = path("information_ts", "list_day_price")
+                listing = path("information", "list_day_price")
                 listing.write_bytes(b"reference prices changed")
                 self.assertNotEqual(snap.source_state(dates)[str(listing)], revised[str(listing)])
 

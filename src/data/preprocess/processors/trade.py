@@ -53,7 +53,7 @@ class PrePro_day(TradePreProcessor):
     AllowInactive : bool = TRADE_ALLOW_INACTIVE
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         final_feat = self.final_feat() or []
-        day = BlockLoader('trade_ts', 'day', ['adjfactor', *final_feat], **kwargs)
+        day = BlockLoader('trade', 'day', ['adjfactor', *final_feat], **kwargs)
         return {'day':day}
 
     def process(self , blocks):
@@ -67,8 +67,8 @@ class _AdjustedMinuteBars(_VwapInfClosePreProcessor):
     AllowInactive : bool = TRADE_ALLOW_INACTIVE
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         return {
-            self.bar_key : BlockLoader('trade_ts', self.db_key, list(self.bar_features), **kwargs) ,
-            'day' : BlockLoader('trade_ts', 'day', ['turn_fl', 'preclose'], **kwargs)}
+            self.bar_key : BlockLoader('trade', self.db_key, list(self.bar_features), **kwargs) ,
+            'day' : BlockLoader('trade', 'day', ['turn_fl', 'preclose'], **kwargs)}
 
     def process(self , blocks):
         data_block = blocks[self.bar_key]
@@ -102,7 +102,7 @@ class PrePro_15mraw(TradePreProcessor):
 
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         return {
-            '15m' : BlockLoader('trade_ts', '15min', ['close', 'high', 'low', 'open', 'volume', 'vwap'], **kwargs)}
+            '15m' : BlockLoader('trade', '15min', ['close', 'high', 'low', 'open', 'volume', 'vwap'], **kwargs)}
 
     def process(self , blocks):
         data_block = blocks['15m']
@@ -135,8 +135,8 @@ class PrePro_30mcont(_VwapInfClosePreProcessor):
     AllowInactive : bool = TRADE_ALLOW_INACTIVE
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         return {
-            '30m' : BlockLoader('trade_ts', '30min', ['close', 'high', 'low', 'open', 'volume', 'vwap'], **kwargs) ,
-            'day' : BlockLoader('trade_ts', 'day', ['turn_fl'], **kwargs)}
+            '30m' : BlockLoader('trade', '30min', ['close', 'high', 'low', 'open', 'volume', 'vwap'], **kwargs) ,
+            'day' : BlockLoader('trade', 'day', ['turn_fl'], **kwargs)}
 
     def process(self , blocks): 
         data_block = blocks['30m']
@@ -194,7 +194,7 @@ class PrePro_week(_VwapInfClosePreProcessor):
     AllowInactive : bool = TRADE_ALLOW_INACTIVE
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         final_feat = self.final_feat() or []
-        day = BlockLoader('trade_ts', 'day', ['adjfactor', 'preclose', *final_feat], **kwargs)
+        day = BlockLoader('trade', 'day', ['adjfactor', 'preclose', *final_feat], **kwargs)
         return {'day':day}
     
     def load_blocks(self , start = None , end = None , secid = None , **kwargs):

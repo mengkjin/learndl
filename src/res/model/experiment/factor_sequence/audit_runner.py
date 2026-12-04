@@ -177,7 +177,7 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
         risk = DB.load("market_daily", "risk")
         if risk.empty or "date" not in risk or risk.date.duplicated().any():
             raise ValueError("Unavailable/duplicate market daily risk history")
-        quote = DB.load("index_daily_ts", "000985.CSI")
+        quote = DB.load("index_daily", "000985.CSI")
         if quote.empty or quote.trade_date.duplicated().any():
             raise ValueError("Unavailable/duplicate market index history")
         # Include all known earlier event dates, not merely a 252-day warm-up.
@@ -341,8 +341,8 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
                     prev[signed[1:]] *= -1
             if date >= start:
                 try:
-                    q = DB.load("trade_ts", "day", date).set_index("secid")
-                    val = DB.load("trade_ts", "day_val", date).set_index("secid")
+                    q = DB.load("trade", "day", date).set_index("secid")
+                    val = DB.load("trade", "day_val", date).set_index("secid")
                     industry = DATAVENDOR.INFO.get_indus(date).indus
                     size = val.circ_mv.reindex(eligible)
                     size_group = pd.cut(

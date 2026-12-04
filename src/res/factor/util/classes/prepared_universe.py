@@ -68,7 +68,7 @@ class PreparedUniverse:
         """
         if self.name != 'all' and not self.name.startswith('top'):
             raise ValueError('prepared universes currently support all/top only')
-        values = sorted(map(int, DB.dates('trade_ts', 'day_val')))
+        values = sorted(map(int, DB.dates('trade', 'day_val')))
         memo = {}
         paths_cache = {}
         def dbpath(src, key, date=None):
@@ -81,14 +81,14 @@ class PreparedUniverse:
             if key not in memo:
                 memo[key] = self.fingerprint(path)
             return memo[key]
-        shared = [dbpath('information_ts', key) for key in ('description', 'change_name')
+        shared = [dbpath('information', key) for key in ('description', 'change_name')
                   if key not in exclude_info]
         result = {}
         for date in sorted(set(map(int, dates))):
             previous = [d for d in values if d <= date]
             val_date = previous[-1] if previous else date
-            paths = shared + [dbpath('trade_ts', 'day_val', val_date),
-                              dbpath('trade_ts', 'day_val', date),
+            paths = shared + [dbpath('trade', 'day_val', val_date),
+                              dbpath('trade', 'day_val', date),
                               dbpath('exposure', 'week_rank_loser', date),
                               dbpath('exposure', 'warns_st_and_delist_90', date)]
             end = datetime.strptime(str(date), '%Y%m%d')

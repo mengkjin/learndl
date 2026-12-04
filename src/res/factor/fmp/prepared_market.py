@@ -29,10 +29,10 @@ def default_contract():
 
 def fingerprints(dates):
     from src.res.factor.util.classes.prepared_universe import PreparedUniverse
-    paths = {DB.path('information_ts', 'industry')}
+    paths = {DB.path('information', 'industry')}
     for date in dates:
         for d in (int(date), int(DATAVENDOR.td(date, 1))):
-            paths.update((DB.path('trade_ts', 'adjprice', d), DB.path('trade_ts', 'day', d)))
+            paths.update((DB.path('trade', 'adjprice', d), DB.path('trade', 'day', d)))
     return {str(path): PreparedUniverse.fingerprint(path) for path in sorted(paths)}
 
 

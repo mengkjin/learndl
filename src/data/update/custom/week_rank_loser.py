@@ -24,7 +24,7 @@ __all__ = ['WeekRankLoserUpdater']
 
 class WeekRankLoserUpdater(BasicCustomUpdater):
     """Registered updater for the weekly-rank loser stock screener."""
-    START_DATE = max(20100101 , DB.min_date('trade_ts' , 'day' , use_alt=True))
+    START_DATE = max(20100101 , DB.min_date('trade' , 'day' , use_alt=True))
     DB_SRC = 'exposure'
     DB_KEY = 'week_rank_loser'
 

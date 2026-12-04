@@ -28,7 +28,7 @@ def minute_frame(last=239, *, counts=True):
 
 
 class StockMinutePolarsTest(TestCase):
-    def test_compatibility_readers_and_alternative_source_for_all_periods(self):
+    def test_compatibility_readers_for_all_periods(self):
         date = 20250422
         with TemporaryDirectory() as work:
             root = Path(work)
@@ -36,27 +36,24 @@ class StockMinutePolarsTest(TestCase):
                 source = minute_frame()
                 for key in ('min', '5min', '10min', '15min', '30min', '60min'):
                     with self.subTest(key=key):
-                        path = DB.path('trade_js', key, date)
+                        path = DB.path('trade', key, date)
                         path.parent.mkdir(parents=True, exist_ok=True)
                         source.to_feather(path, compression='lz4')
                         with patch.object(pd, 'read_feather', side_effect=AssertionError('pandas read')), \
                              patch.object(pl, 'read_ipc', wraps=pl.read_ipc) as read:
                             pd.testing.assert_frame_equal(DB.load('trade_ts', key, date, use_alt=True), source)
-                            pd.testing.assert_frame_equal(DB.load('trade_js', key, date), source)
+                            pd.testing.assert_frame_equal(DB.load('trade', key, date), source)
                             pd.testing.assert_frame_equal(DB.loads('trade_ts', key, dates=[date], use_alt=True),
                                                           source.assign(date=date)[['date', *source.columns]])
                             pd.testing.assert_frame_equal(DB.load_pl('trade_ts', key, date, use_alt=True).to_pandas(),
                                                           source)
                             self.assertEqual(read.call_count, 4)
-                            self.assertTrue(DB.load('trade_ts', key, date).empty)
-                            with self.assertRaises(FileNotFoundError):
-                                DB.load('trade_ts', key, date, missing_ok=False)
                 with closing(ReadSnapshot(root / 'snapshot', root / 'db')) as snapshot, snapshot.activate():
-                    pd.testing.assert_frame_equal(DB.load('trade_js', 'min', date), source)
-                    path = DB.path('trade_js', 'min', date)
+                    pd.testing.assert_frame_equal(DB.load('trade', 'min', date), source)
+                    path = DB.path('trade', 'min', date)
                     source.assign(close=123.).to_feather(path)
-                    pd.testing.assert_frame_equal(DB.load('trade_js', 'min', date), source)
-                    self.assertEqual(DB.loads('trade_js', 'min', dates=[date])['close'].iloc[0], 10.)
+                    pd.testing.assert_frame_equal(DB.load('trade', 'min', date), source)
+                    self.assertEqual(DB.loads('trade', 'min', dates=[date])['close'].iloc[0], 10.)
 
     def test_batch_reads_mixed_codecs_and_maps_security_ids(self):
         with TemporaryDirectory() as work, \

@@ -96,11 +96,11 @@ def source_state(dates, *, universe_files=None):
     if not industry_mapping.exists():
         industry_mapping = industry_mapping.with_suffix(".json")
     paths_to_check = {
-        DB.path("information_ts", "list_day_price"),
+        DB.path("information", "list_day_price"),
         industry_mapping,
     }
-    paths_to_check.update(DB.path("trade_ts", "day", d) for d in civil_days(quote_start, quote_end))
-    paths_to_check.update(DB.path("trade_ts", "adjprice", d) for d in civil_days(first, price_end))
+    paths_to_check.update(DB.path("trade", "day", d) for d in civil_days(quote_start, quote_end))
+    paths_to_check.update(DB.path("trade", "adjprice", d) for d in civil_days(first, price_end))
     paths_to_check.update(DB.path("models", "tushare_cne5_exp", d) for d in dates)
     paths: dict[str, object] = {
         str(p): PreparedUniverse.fingerprint(p) for p in sorted(paths_to_check)
@@ -117,7 +117,7 @@ def _routine_info_files():
     return {
         str(path): PreparedUniverse.fingerprint(path)[1:]
         for key in ROUTINE_INFO
-        for path in [DB.path("information_ts", key)]
+        for path in [DB.path("information", key)]
     }
 
 
@@ -830,7 +830,7 @@ class TrainingAnalysisSnapshot:
 def weekly_update():
     dates = [
         int(d)
-        for d in DB.dates("trade_ts", "day")
+        for d in DB.dates("trade", "day")
         if int(d) >= 20170103 and int(d) <= int(CALENDAR.updated())
     ]
     report = build_snapshot(dates)
@@ -902,7 +902,7 @@ def main():
     args = parser.parse_args()
     dates = [
         int(d)
-        for d in DB.dates("trade_ts", "day")
+        for d in DB.dates("trade", "day")
         if args.start <= int(d) <= min(args.end, int(CALENDAR.updated()))
     ]
     if args.action == "rebuild":

@@ -99,7 +99,7 @@ class TSBackUpDataTransform(Base.BoundLogger):
     
     def transform(self , date : int):
         """transform all data"""
-        db_src = 'trade_ts'
+        db_src = 'trade'
         self.path_record(date).touch()
         for db_key in self.DB_KEYS:
             data = getattr(self , db_key)(date)
@@ -108,12 +108,12 @@ class TSBackUpDataTransform(Base.BoundLogger):
     def db_path(self , date : int , db_key : str):
         """get database path"""
         assert db_key in self.DB_KEYS , f'{db_key} is not in {self.DB_KEYS}'
-        return DB.path('trade_ts' , db_key , date)
+        return DB.path('trade' , db_key , date)
 
     def db_path_backed(self , date : int , db_key : str):
         """get database path with backed suffix"""
         assert db_key in self.DB_KEYS , f'{db_key} is not in {self.DB_KEYS}'
-        return DB.path('trade_ts' , f'{db_key}.backed' , date)
+        return DB.path('trade' , f'{db_key}.backed' , date)
     
     def db_path_backed_old(self , date : int , db_key : str):
         """get database path with backed old suffix"""

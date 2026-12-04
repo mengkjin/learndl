@@ -186,7 +186,7 @@ class FDataAccess(DateDataAccess):
     """
     MAX_LEN = 40
     DATE_KEY = 'end_date'
-    DB_SRC = 'financial_ts'
+    DB_SRC = 'financial'
     DB_KEYS = {
         'income' : 'income' ,
         'cashflow' : 'cashflow' ,
@@ -580,7 +580,7 @@ class FDataAccess(DateDataAccess):
 class IndicatorDataAccess(FDataAccess):
     """
     Per-share and ratio indicators (EPS, gross margin, FCFE, ROIC, etc.) from
-    ``financial_ts/indicator``.  Exported as ``INDI``.
+    ``financial/indicator``.  Exported as ``INDI``.
     """
     SINGLE_TYPE = 'indicator'
     FROZEN_QTR_METHOD  : QtrMethod | None = None
@@ -619,7 +619,7 @@ class IndicatorDataAccess(FDataAccess):
 
 class BalanceSheetAccess(FDataAccess):
     """
-    Balance sheet data from ``financial_ts/balance``.  Uses ``'exact'`` quarter
+    Balance sheet data from ``financial/balance``.  Uses ``'exact'`` quarter
     method (balance sheet items are point-in-time, not cumulative).  Exported as ``BS``.
     """
     SINGLE_TYPE = 'balance'
@@ -631,7 +631,7 @@ class BalanceSheetAccess(FDataAccess):
 
 class CashFlowAccess(FDataAccess):
     """
-    Cash-flow statement data from ``financial_ts/cashflow``.  Uses ``'diff'``
+    Cash-flow statement data from ``financial/cashflow``.  Uses ``'diff'``
     quarter method (cumulative YTD flows).  Exported as ``CF``.
     """
     SINGLE_TYPE = 'cashflow'
@@ -641,7 +641,7 @@ class CashFlowAccess(FDataAccess):
 
 class IncomeStatementAccess(FDataAccess):
     """
-    Income statement data from ``financial_ts/income``.  Uses ``'diff'``
+    Income statement data from ``financial/income``.  Uses ``'diff'``
     quarter method (cumulative YTD income items).  Exported as ``IS``.
     """
     SINGLE_TYPE = 'income'
@@ -652,7 +652,7 @@ class IncomeStatementAccess(FDataAccess):
 class FinancialDataAccess(FDataAccess):
     """
     Supplementary financial tables (dividend, disclosure schedule, earnings
-    express, earnings forecast, main business breakdown) from ``financial_ts``.
+    express, earnings forecast, main business breakdown) from ``financial``.
     Exported as ``FINA``.  Does not have a ``SINGLE_TYPE``.
     """
     DB_KEYS = {

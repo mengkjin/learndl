@@ -507,7 +507,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
     @classmethod
     def updatable_dates(cls , job : ModelJobType) -> Dates:
         """get updatable dates of a given job of 'exposure' or 'risk'"""
-        end = np.min([DB.max_date('trade_ts' , 'day'), DB.max_date('trade_ts' , 'day_val')])
+        end = np.min([DB.max_date('trade' , 'day'), DB.max_date('trade' , 'day_val')])
         dates = Dates(cls.START_DATE , end).diff(cls.updated_dates(job))
         return dates
 
@@ -555,7 +555,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         elif update_type == Base.UpdateType.ROLLBACK:
             assert rollback_date is not None , 'rollback_date is required for rollback'
             rb_start = CALENDAR.td(rollback_date , 1)
-            rb_end = np.min([DB.max_date('trade_ts' , 'day'), DB.max_date('trade_ts' , 'day_val')])
+            rb_end = np.min([DB.max_date('trade' , 'day'), DB.max_date('trade' , 'day_val')])
             dates = CALENDAR.range(rb_start , rb_end , 'td')
         elif update_type == Base.UpdateType.RECALC:
             assert start is not None and end is not None , 'start and end are required for recalculate'

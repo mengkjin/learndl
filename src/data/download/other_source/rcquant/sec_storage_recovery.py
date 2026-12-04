@@ -105,19 +105,19 @@ def _transcode_period(job, target, output):
 def transcode_periods(job, history_dates):
     """Convert the six live stock bar tables, including daily files outside migrated history."""
     if job.read(PERIOD_TRANSCODE, 'complete') == list(history_dates):
-        Logger.info('Nightly trade_ts minute Feather LZ4 conversion already complete', vb_level=0)
+        Logger.info('Nightly trade minute Feather LZ4 conversion already complete', vb_level=0)
         return
     history = set(history_dates)
     files = {}
     for period in bar_min.SEC_PERIODS:
         key = bar_min.src_key(SEC, period)
-        descriptor = DBPath('trade_ts', key)
+        descriptor = DBPath('trade', key)
         pattern = f'[0-9][0-9][0-9][0-9]/{key}.????????.feather'
         live_dates = {int(path.stem[-8:]) for path in descriptor.parent.glob(pattern)
                       if path.stem[-8:].isdigit()}
         for date in history | live_dates:
             files.setdefault(date, []).append(descriptor.path_exact(date))
-    Logger.info(f'Nightly trade_ts minute Feather LZ4: checking {len(files)} dates', vb_level=0)
+    Logger.info(f'Nightly trade minute Feather LZ4: checking {len(files)} dates', vb_level=0)
     for month, days in groupby(sorted(files), key=lambda date: date // 100):
         saved = 0
         for date in days:
@@ -143,9 +143,9 @@ def transcode_periods(job, history_dates):
                 if changed_identity:
                     # Keep the source digests that identify the downstream calculation.
                     job.mark(flagged_stage, date, flagged)
-        Logger.stdout(f'Nightly trade_ts minute Feather LZ4 {month}: verified, {saved / GIB:.2f} GiB reclaimed')
+        Logger.stdout(f'Nightly trade minute Feather LZ4 {month}: verified, {saved / GIB:.2f} GiB reclaimed')
     job.mark(PERIOD_TRANSCODE, 'complete', list(history_dates))
-    Logger.info(f'Nightly trade_ts minute Feather LZ4 complete: {len(files)} dates', vb_level=0)
+    Logger.info(f'Nightly trade minute Feather LZ4 complete: {len(files)} dates', vb_level=0)
 
 
 def _allocated(path):

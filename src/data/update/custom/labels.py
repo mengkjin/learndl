@@ -5,7 +5,7 @@ Computes 5/10/20-day raw return (``rtn_lag0/1_N``) and risk-model residual retur
 (``res_lag0/1_N``) labels.  Labels with ``lag1=True`` include a 1-day lag to
 avoid execution-day look-ahead bias.
 
-Stored in the ``labels_ts`` database under keys like ``ret5``, ``ret10_lag``, etc.
+Stored in the ``labels`` database under keys like ``ret5``, ``ret10_lag``, etc.
 Fixed-next-day open/VWAP returns use ``retN_open`` / ``retN_vwap`` and fields
 ``rtn_N_open`` / ``rtn_N_vwap``: T+1 to T+1+N trading days, never T to T+N.
 """
@@ -29,11 +29,11 @@ class ClassicLabelsUpdater(BasicCustomUpdater):
     Registered updater for forward return labels.
 
     Computes labels for all combinations of ``DAYS × LAGS`` and stores them
-    incrementally in ``labels_ts``.
+    incrementally in ``labels``.
     """
     ACCEPTABLE_UPDATE_TYPES = (Base.UpdateType.UPDATE , Base.UpdateType.ROLLBACK)
     START_DATE = 20050101
-    DB_SRC = 'labels_ts'
+    DB_SRC = 'labels'
 
     LABEL_TYPES : tuple[tuple[int,bool],...] = (
         (5 , False) , 
@@ -102,7 +102,7 @@ def get_period_ret(d0 : int , d1 : int , price_type : PriceType = 'close') -> pd
     """
     Period return from ``d0`` to ``d1``.
 
-    Prefers halt-filled ``trade_ts/adjprice`` via ``TRADE.period_return``;
+    Prefers halt-filled ``trade/adjprice`` via ``TRADE.period_return``;
     falls back to ``day * adjfactor`` when adjprice is unavailable.
     """
     return TRADE.period_return(d0 , d1 , price_type)

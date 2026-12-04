@@ -95,7 +95,7 @@ class PrePro_15m_original(TradePreProcessor):
     source_observer: Callable[[dict], None] | None = None
 
     def block_loaders(self, **kwargs) -> dict[str, BlockLoader]:
-        return {'day': BlockLoader('trade_ts', 'day', ['turn_fl', 'preclose'], **kwargs)}
+        return {'day': BlockLoader('trade', 'day', ['turn_fl', 'preclose'], **kwargs)}
 
     def load_blocks(self, start=None, end=None, secid=None, **kwargs):
         dates = CALENDAR.range(start, end)
@@ -107,7 +107,7 @@ class PrePro_15m_original(TradePreProcessor):
                 if self.source_observer is not None:
                     self.source_observer({'date': int(date), 'status': 'missing_min_or_day_source'})
                 continue
-            raw = DB.load_pl('trade_ts', 'min', int(date), use_alt=True, vb_level='never')
+            raw = DB.load_pl('trade', 'min', int(date), use_alt=True, vb_level='never')
             if raw.is_empty():
                 if self.require_continuous_dates:
                     raise ValueError(f'15m_original: missing minute source {date}')

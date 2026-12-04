@@ -13,28 +13,28 @@ __all__ = ['build_listing_prices', 'update_listing_prices']
 
 
 def build_listing_prices(refresh_date=None, rebuild=False, refresh_dates=()):
-    desc = DB.load('information_ts', 'description')
+    desc = DB.load('information', 'description')
     if desc.empty or not {'secid', 'list_dt'}.issubset(desc.columns):
         raise ValueError('Listing prices require valid description metadata')
     table = desc.loc[desc.list_dt > 0, ['secid', 'list_dt']].drop_duplicates('secid').set_index('secid')
     for column in ('list_price', 'adjfactor', 'adj_list_price'):
         table[column] = np.nan
-    path = DB.path('information_ts', 'list_day_price')
+    path = DB.path('information', 'list_day_price')
     if path.exists() and not rebuild:
-        old = DB.load('information_ts', 'list_day_price').set_index('secid')
+        old = DB.load('information', 'list_day_price').set_index('secid')
         same = old.reindex(table.index).list_dt.eq(table.list_dt)
         table.loc[same, ['list_price', 'adjfactor', 'adj_list_price']] = old.reindex(table.index).loc[same, ['list_price', 'adjfactor', 'adj_list_price']]
     if refresh_date is not None:
         table.loc[table.list_dt == int(refresh_date), ['list_price', 'adjfactor', 'adj_list_price']] = np.nan
     table.loc[table.list_dt.isin(refresh_dates), ['list_price', 'adjfactor', 'adj_list_price']] = np.nan
-    available = set(DB.dates('trade_ts', 'day'))
+    available = set(DB.dates('trade', 'day'))
     if path.exists() and not rebuild:
         lost = old.reindex(table.index).adj_list_price.notna() & table.adj_list_price.isna() & ~table.list_dt.isin(available)
         if lost.any():
             raise ValueError(f'Listing price source missing at {table.loc[lost, "list_dt"].unique().tolist()}')
     pending = table.loc[table.adj_list_price.isna() & table.list_dt.isin(available)]
     for date in pending.list_dt.unique():
-        day = DB.load('trade_ts', 'day', int(date), vb_level='never')
+        day = DB.load('trade', 'day', int(date), vb_level='never')
         if (day.empty or not {'secid', 'preclose', 'adjfactor'}.issubset(day.columns)
                 or day.secid.isna().any() or day.secid.duplicated().any()):
             raise ValueError(f'Invalid listing price source at {date}')
@@ -56,10 +56,10 @@ def build_listing_prices(refresh_date=None, rebuild=False, refresh_dates=()):
 
 def update_listing_prices(date=None, *, start=None, end=None, overwrite=False):
     with price_lock():
-        path = DB.path('information_ts', 'list_day_price')
+        path = DB.path('information', 'list_day_price')
         receipt = path.with_suffix('.source.json')
-        sources = {str(int(d)): stamp(DB.path('trade_ts', 'day', int(d))) for d in DB.dates('trade_ts', 'day')}
-        old = DB.load('information_ts', 'list_day_price') if path.exists() else pd.DataFrame()
+        sources = {str(int(d)): stamp(DB.path('trade', 'day', int(d))) for d in DB.dates('trade', 'day')}
+        old = DB.load('information', 'list_day_price') if path.exists() else pd.DataFrame()
         try:
             old_sources = json.loads(receipt.read_text())
             if not isinstance(old_sources, dict):

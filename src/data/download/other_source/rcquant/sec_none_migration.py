@@ -607,7 +607,7 @@ class Migration:
             if not audit.is_empty():
                 evidence.append(audit)
                 counts['vwap_audit_1min' if period == 1 else 'vwap_audit_xmin'] += audit.height
-            outputs.append((DBPath('trade_ts', bar_min.src_key(SEC, period)).path_exact(date), frame))
+            outputs.append((DBPath('trade', bar_min.src_key(SEC, period)).path_exact(date), frame))
         audit_path = (self.state / revision if revision != REPAIR else self.state) / 'vwap_audit' / f'{date}.feather'
         if evidence or audit_path.exists():
             self.write_frame(pl.concat(evidence) if evidence else audit, audit_path, empty_ok=True)
@@ -670,7 +670,7 @@ class Migration:
                 raise RuntimeError(f'{date}: cannot reconcile interrupted publication: {target}')
             self.mark(f'{revision}_published', str(date) + '/' + target.name, digest)
         for period in bar_min.SEC_PERIODS:
-            DBPath('trade_ts', bar_min.src_key(SEC, period)).clear_date_cache()
+            DBPath('trade', bar_min.src_key(SEC, period)).clear_date_cache()
 
     def migrate_date(self, date: int, events: FactorHistory, *, previously_written: bool = False) -> bool:
         if self.read(self.repair_stage('done'), date) is not None:
@@ -685,7 +685,7 @@ class Migration:
                     raw = pl.read_ipc(raw_path, memory_map=False).sort(KEYS).with_columns(pl.col(QUOTE).cast(pl.Float64))
                     valid_raw_day(raw, date)
                     stocks = self.stock_mapping(source['mapping'])
-                    refs = daily_reference(stocks, DB.load_pl('trade_ts', 'day', date, vb_level='never'))
+                    refs = daily_reference(stocks, DB.load_pl('trade', 'day', date, vb_level='never'))
                     self.log_price_check(date, raw, stocks, refs, from_backup=previously_written)
                     restored, counts, missing = self.prepare_raw(date, raw, stocks, refs, events)
                     self.mark(self.repair_stage('pending_none'), date, missing)

@@ -7,7 +7,7 @@ __all__ = ['AnalystReport']
 
 class AnalystReport(RollingFetcher):
     """analyst report infomation"""
-    DB_SRC = 'analyst_ts'
+    DB_SRC = 'analyst'
     DB_KEY = 'report'
     START_DATE = 20100101
     ROLLING_DATE_COL = 'report_date'

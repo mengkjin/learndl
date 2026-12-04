@@ -66,7 +66,7 @@ def _tables(job, revision, start, end):
         (MinCharsTaggedUpdater, 'min', calc_min_chars_tag),
         (DailyRiskUpdater, '5min', calc_daily_risk),
     ):
-        target = DB.dates('trade_ts', key, use_alt=True).slice(start=max(start, cls.START_DATE), end=end)
+        target = DB.dates('trade', key, use_alt=True).slice(start=max(start, cls.START_DATE), end=end)
         if cls is MinCharsTaggedUpdater:
             target = target.intersect(DB.dates('min_chars', 'min_chars_roll'))
         label = f'{cls.DB_SRC}/{cls.DB_KEY}'
@@ -85,7 +85,7 @@ def _tables(job, revision, start, end):
                     counts['written'] += 1
         Logger.stdout(f'Nightly replay {cls.DB_SRC}/{cls.DB_KEY}: checked through {end}')
 
-    target = DB.dates('trade_ts', '5min', use_alt=True).slice(start=max(start, MarketRisk.START_DATE), end=end)
+    target = DB.dates('trade', '5min', use_alt=True).slice(start=max(start, MarketRisk.START_DATE), end=end)
     for month, days in groupby(map(int, target), key=lambda day: day // 100):
         with _month_progress('market_daily/risk', month) as counts:
             pending = []

@@ -2,7 +2,7 @@
 # author: jinmeng
 # date: 2026-10-10
 # description: Repair Day Limit Duplicates
-# content: 修复 trade_ts/day_limit 完全相同的重复记录；原文件先备份，冲突记录不改写并报告。
+# content: 修复 trade/day_limit 完全相同的重复记录；原文件先备份，冲突记录不改写并报告。
 # email: True
 # mode: shell
 # parameters:
@@ -95,7 +95,7 @@ def main(start: int = 20170101, end: int = 20251231, dry_run: bool = True, **kwa
     output.mkdir(parents=True, exist_ok=False)
     report = output / 'report.json'
     Proj.email_attachments.append(report)
-    dates = DB.dates('trade_ts', 'day_limit', start=start, end=end)
+    dates = DB.dates('trade', 'day_limit', start=start, end=end)
     records = []
     payload = {'start': start, 'end': end, 'dry_run': dry_run, 'records': records}
     try:
@@ -103,7 +103,7 @@ def main(start: int = 20170101, end: int = 20251231, dry_run: bool = True, **kwa
             raise FileNotFoundError('no day_limit files in requested interval')
         for date in dates:
             date = int(date)
-            path = DB.path('trade_ts', 'day_limit', date)
+            path = DB.path('trade', 'day_limit', date)
             try:
                 record = repair_file(path, output / 'backups' / path.name, date, dry_run)
             except Exception as exc:

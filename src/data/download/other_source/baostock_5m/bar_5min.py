@@ -74,7 +74,7 @@ def baostock_past_dates(file_type : BaostockFileType):
     
 def updated_dates(x_min : int = 5) -> Dates:
     assert x_min in [5 , 10 , 15 , 30 , 60] , f'{x_min} is not in [5 , 10 , 15 , 30 , 60]'
-    return DB.dates('trade_ts' , f'{x_min}min')
+    return DB.dates('trade' , f'{x_min}min')
 
 def updatable(date , last_date):
     return (updated_dates().empty) or (date > 0 and date > CALENDAR.cd(last_date , 6))
@@ -82,15 +82,15 @@ def updatable(date , last_date):
 def x_mins_update_dates() -> Dates:
     dates = Dates()
     for x_min in [10 , 15 , 30 , 60]:
-        source_dates = Dates(last_date_x_min(1 , x_min) , DB.max_date('trade_ts' , '5min'))
-        stored_dates = DB.dates('trade_ts' , f'{x_min}min')
+        source_dates = Dates(last_date_x_min(1 , x_min) , DB.max_date('trade' , '5min'))
+        stored_dates = DB.dates('trade' , f'{x_min}min')
         dates += source_dates.diff(stored_dates)
     return dates
 
 def x_mins_to_update(date) -> list[int]:
     x_mins : list[int] = []
     for x_min in [10 , 15 , 30 , 60]:
-        path = DB.path('trade_ts' , f'{x_min}min' , date)
+        path = DB.path('trade' , f'{x_min}min' , date)
         if not path.exists(): 
             x_mins.append(x_min)
     return x_mins
@@ -183,10 +183,10 @@ class Baostock5minBarDownloader(Base.BasicUpdater):
             for dt in dates:
                 periods = x_mins_to_update(dt)
                 if periods:
-                    five_min_df = DB.load_pl('trade_ts', '5min', dt, missing_ok=False)
+                    five_min_df = DB.load_pl('trade', '5min', dt, missing_ok=False)
                     for x_min in periods:
                         bars = trade_min_reform_pl(five_min_df, x_min, 5)
-                        DB.save(bars.to_pandas(), 'trade_ts', f'{x_min}min', dt,
+                        DB.save(bars.to_pandas(), 'trade', f'{x_min}min', dt,
                                 indent=self.indent, vb_level=self.vb_level)
                         self.logger.stdout(f'baostock {x_min}min bars at {dt} transformed')
         if len(dates) > 0:
@@ -253,7 +253,7 @@ class Baostock5minBarDownloader(Base.BasicUpdater):
             Save.df(df , final_path.joinpath(f'5min_bar_{date}.feather') , vb_level = 'max' , prefix = f'Baostock 5min bars {date}')
 
             df = baostock_5min_to_normal_5min(df)
-            DB.save(df , 'trade_ts' , '5min' , date = date , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+            DB.save(df , 'trade' , '5min' , date = date , indent = self.indent + 1 , vb_level = self.vb_level + 1)
         # del after : No!
         """
         if first_n <= 0:

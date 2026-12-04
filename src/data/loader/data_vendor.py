@@ -95,12 +95,12 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     def list_day_price(self) -> pd.DataFrame:
         """Read persisted IPO reference prices; never scan historical quotes here."""
         with self._list_price_lock:
-            path = DB.path('information_ts', 'list_day_price')
+            path = DB.path('information', 'list_day_price')
             if not path.exists():
                 raise FileNotFoundError('Missing list_day_price; run repair script 9 to initialize price history')
             stamp = (path.stat().st_mtime_ns, path.stat().st_size)
             if self._list_day_price is None or getattr(self, '_list_price_stamp', None) != stamp:
-                self._list_day_price = DB.load('information_ts', 'list_day_price').set_index('secid')
+                self._list_day_price = DB.load('information', 'list_day_price').set_index('secid')
                 self._list_price_stamp = stamp
             return self._list_day_price.copy()
 
@@ -157,8 +157,8 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
             return self.day_secids[date]
 
     def db_loads_callback(self , df : pd.DataFrame | pl.DataFrame , db_src : str , db_key : str) -> None:
-        """Receive bulk-loaded trade_ts data from ``DB.loads`` and forward it to ``TRADE``'s cache."""
-        if not db_src == 'trade_ts' or len(df) == 0:
+        """Receive bulk-loaded trade data from ``DB.loads`` and forward it to ``TRADE``'s cache."""
+        if not db_src == 'trade' or len(df) == 0:
             return
         for data_type , data_key  in self.TRADE.DB_KEYS.items():
             if data_key == db_key:
@@ -292,7 +292,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     def get_quotes_block(self , dates : Base.alias.DateType = None , * , extend = 0) -> DataBlock:
         """Return a price-adjusted OHLCV DataBlock covering ``dates`` (lazy-loaded and cached)."""
         with Proj.silence:
-            self.update_named_data_block('daily_quotes' , 'trade_ts' , 'day' , dates , extend = extend)
+            self.update_named_data_block('daily_quotes' , 'trade' , 'day' , dates , extend = extend)
         return self.blocks_cache.get('daily_quotes' , DataBlock())
 
     def get_risk_exp(self , dates : Base.alias.DateType = None , * , extend = 0) -> DataBlock:
@@ -310,7 +310,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     def day_quote(self , date : Base.intDate , price : Base.lit.TradePrice = 'close') -> pd.DataFrame:
         """Return a ``(secid, price)`` DataFrame for a single date, with adjfactor applied.
 
-        Prefers halt-filled ``trade_ts/adjprice``; falls back to ``day * adjfactor``.
+        Prefers halt-filled ``trade/adjprice``; falls back to ``day * adjfactor``.
         """
         date = int(date)
         adj = self.TRADE.get_adjprice(date , ['secid' , price])
@@ -390,21 +390,21 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
         ``df`` must contain ``'secid'``, ``'start'``, and ``'end'`` columns.
         Returns the same DataFrame with an added ``'ret'`` column.
 
-        Prefers ``trade_ts/adjprice``; falls back to ``day * adjfactor``.
+        Prefers ``trade/adjprice``; falls back to ``day * adjfactor``.
         """
         assert 'secid' in df.columns and 'start' in df.columns and 'end' in df.columns , \
             f'df must contain "secid" , "start" , "end" columns : {df.columns}'
         df['prev'] = CALENDAR.offset(df['start'] , -1 , 'td')
         dates = np.unique(np.concatenate([df['prev'].to_numpy() , df['end'].to_numpy()]))
-        adj_dates = DB.dates('trade_ts' , 'adjprice')
+        adj_dates = DB.dates('trade' , 'adjprice')
         use_adj = (not adj_dates.empty) and Dates(dates).diff(adj_dates).empty
         if use_adj:
-            quotes = DB.loads('trade_ts' , 'adjprice' , dates , vb_level = 'never').filter(
+            quotes = DB.loads('trade' , 'adjprice' , dates , vb_level = 'never').filter(
                 items = ['secid' , 'date' , ret_type] ,
             )
             price_col = ret_type
         else:
-            quotes = DB.loads('trade_ts' , 'day' , dates , vb_level = 'never').filter(
+            quotes = DB.loads('trade' , 'day' , dates , vb_level = 'never').filter(
                 items = ['secid' , 'date' , ret_type , 'adjfactor'] ,
             )
             quotes[ret_type] = quotes[ret_type] * quotes['adjfactor'].fillna(1)

@@ -29,7 +29,7 @@ def diagnose_missing_returns(holdings, previous, date, reports=None):
         errors = {}
         for key in ("day", "adjprice"):
             try:
-                frames[key] = DB.load("trade_ts", key, int(price_date), vb_level="never")
+                frames[key] = DB.load("trade", key, int(price_date), vb_level="never")
                 errors[key] = ""
             except Exception as exc:
                 frames[key] = pd.DataFrame()
@@ -107,7 +107,7 @@ def checked_return(weights, returns, date, *, previous=None, reports=None):
 
 
 def check_prices(date):
-    day = DB.load("trade_ts", "day", date)
+    day = DB.load("trade", "day", date)
     required = {"secid", "close", "adjfactor"}
     if day.empty or not required.issubset(day.columns) or day.secid.duplicated().any():
         raise ValueError(f"{date}: missing or malformed daily quotes")
@@ -133,7 +133,7 @@ def check_prices(date):
             f"{date}: nonfinite/nonpositive adjusted close in raw quotes; "
             f"{int(invalid.sum())}/{len(day)} listed quotes invalid. {examples}"
         )
-    adj = DB.load("trade_ts", "adjprice", date)
+    adj = DB.load("trade", "adjprice", date)
     if not adj.empty:
         if not {"secid", "close"}.issubset(adj.columns) or adj.secid.duplicated().any():
             raise ValueError(f"{date}: invalid adjprice schema")
@@ -367,9 +367,9 @@ def repair_price_inputs(validate_only=False):
     from src.data.util.prices.adjusted import calc_adjprice
     from src.data.util.prices.listing import build_listing_prices
 
-    dates = DB.dates('trade_ts', 'day')
+    dates = DB.dates('trade', 'day')
     if dates.empty:
-        raise ValueError('Cannot repair prices: trade_ts/day is empty')
+        raise ValueError('Cannot repair prices: trade/day is empty')
     folder = PATH.rslt_custom / 'microcap_repair' / ('prices_' + uuid4().hex)
     stage_dir = folder / 'staged'
     stage_dir.mkdir(parents=True)
@@ -394,11 +394,11 @@ def repair_price_inputs(validate_only=False):
         date = int(date)
         Logger.stdout(f'[price repair] Rebuild adjprice date={date}', vb_level=0)
         candidate = calc_adjprice(date, previous=previous)
-        stage(candidate, DB.path('trade_ts', 'adjprice', date), f'adjprice_{date}.feather')
+        stage(candidate, DB.path('trade', 'adjprice', date), f'adjprice_{date}.feather')
         previous = candidate
     Logger.stdout('[price repair] Rebuild persisted listing reference prices', vb_level=0)
     listing = build_listing_prices(rebuild=True)
-    stage(listing, DB.path('information_ts', 'list_day_price'), 'list_day_price.feather')
+    stage(listing, DB.path('information', 'list_day_price'), 'list_day_price.feather')
     summary = dict(status='validated' if validate_only else 'prepared', changed_files=len(replacements),
                    first_date=int(dates.min), last_date=int(dates.max),
                    missing_listing_references=int(listing.adj_list_price.isna().sum()))

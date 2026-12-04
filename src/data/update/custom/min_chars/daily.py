@@ -1,7 +1,7 @@
 """
 Same-day minute characteristics (no lookback).
 
-Writes ``min_chars/min_chars``.  Date universe follows ``trade_ts/min``.
+Writes ``min_chars/min_chars``.  Date universe follows ``trade/min``.
 """
 from __future__ import annotations
 

@@ -14,7 +14,7 @@ class PriceChainTest(unittest.TestCase):
     def test_force_replaces_corrupted_output_from_valid_inputs(self):
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
-        path = self.path('trade_ts', 'adjprice', 20041230)
+        path = self.path('trade', 'adjprice', 20041230)
         path.write_bytes(b'truncated')
         self.assertTrue(prices.ensure_adjprice(20041230, force=True))
         self.assertEqual(pd.read_feather(path).close.item(), 10.)
@@ -22,7 +22,7 @@ class PriceChainTest(unittest.TestCase):
     def test_equal_recalculation_preserves_price_stamp_and_summarizes(self):
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
-        path = self.path('trade_ts', 'adjprice', 20041230)
+        path = self.path('trade', 'adjprice', 20041230)
         original = prices.stamp(path)
         with patch.object(prices.Logger, 'stdout') as output:
             self.assertFalse(prices.ensure_adjprices([20041230], force=True))
@@ -34,13 +34,13 @@ class PriceChainTest(unittest.TestCase):
         from src.data.update.custom.adjprice import AdjPriceUpdater
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
-        path = self.path('trade_ts', 'adjprice', 20041230)
+        path = self.path('trade', 'adjprice', 20041230)
         original = path.read_bytes(), prices.stamp(path)
         path.with_suffix('.source.json').unlink()
         self.raw(20041231)
         AdjPriceUpdater.proceed_update(20041230, 20041231)
         self.assertEqual((path.read_bytes(), prices.stamp(path)), original)
-        self.assertTrue(self.path('trade_ts', 'adjprice', 20041231).exists())
+        self.assertTrue(self.path('trade', 'adjprice', 20041231).exists())
         prices.publish_day(self.raw(20041230, values=(30.,)), 20041230)
         self.assertEqual((path.read_bytes(), prices.stamp(path)), original)
         AdjPriceUpdater.proceed_update(20041230, 20041231, overwrite=True)
@@ -65,14 +65,14 @@ class PriceChainTest(unittest.TestCase):
 
     def raw(self, date, ids=(1,), values=(10.,)):
         frame = pd.DataFrame({'secid': ids, 'adjfactor': 1., **{c: values for c in prices.PRICE_COLS}})
-        prices.atomic_frame(frame, self.path('trade_ts', 'day', date))
+        prices.atomic_frame(frame, self.path('trade', 'day', date))
         return frame
 
     def test_first_update_backtracks_and_carries_halted_security(self):
         self.raw(20041230, (1,2), (10.,20.))
         self.raw(20041231)
         self.assertTrue(prices.ensure_adjprice(20041231))
-        result = pd.read_feather(self.path('trade_ts','adjprice',20041231)).set_index('secid')
+        result = pd.read_feather(self.path('trade','adjprice',20041231)).set_index('secid')
         self.assertEqual(result.loc[2,'close'],20.)
         self.assertFalse(prices.ensure_adjprice(20041231, reason='custom'))
 
@@ -80,7 +80,7 @@ class PriceChainTest(unittest.TestCase):
         self.raw(20041231)
         with self.assertRaisesRegex(ValueError, '20041230'):
             prices.ensure_adjprice(20041231)
-        self.assertFalse(self.path('trade_ts','adjprice',20041231).exists())
+        self.assertFalse(self.path('trade','adjprice',20041231).exists())
 
     def test_calculation_rejects_empty_previous_outside_boundary(self):
         self.raw(20041231)
@@ -95,13 +95,13 @@ class PriceChainTest(unittest.TestCase):
         self.assertEqual(sorted(results),[False,True])
         revised = self.raw(20041230, (1,2), (10.,30.))
         prices.publish_day(revised,20041230, repair_history=True)
-        result = pd.read_feather(self.path('trade_ts','adjprice',20041231)).set_index('secid')
+        result = pd.read_feather(self.path('trade','adjprice',20041231)).set_index('secid')
         self.assertEqual(result.loc[2,'close'],30.)
 
     def test_invalid_source_and_failed_publish_preserve_output(self):
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
-        path = self.path('trade_ts','adjprice',20041230)
+        path = self.path('trade','adjprice',20041230)
         original = path.read_bytes()
         with self.assertRaises(ValueError):
             prices.publish_day(pd.DataFrame(),20041230)
@@ -116,7 +116,7 @@ class PriceChainTest(unittest.TestCase):
         self.raw(20050104)
         with self.assertRaisesRegex(ValueError, '20041231'):
             prices.ensure_adjprice(20050104)
-        self.assertFalse(self.path('trade_ts','adjprice',20050104).exists())
+        self.assertFalse(self.path('trade','adjprice',20050104).exists())
 
     def test_custom_check_skips_verified_output(self):
         from src.data.update.custom.adjprice import AdjPriceUpdater
@@ -133,7 +133,7 @@ class PriceChainTest(unittest.TestCase):
 
     def test_raw_publish_failure_cannot_trigger_derived_writes(self):
         frame = self.raw(20041230)
-        path = self.path('trade_ts', 'day', 20041230)
+        path = self.path('trade', 'day', 20041230)
         original = path.read_bytes()
         with patch.object(prices, 'atomic_frame', side_effect=OSError('raw save failed')), \
                 patch.object(prices, '_ensure_adjprice') as derived:
@@ -145,7 +145,7 @@ class PriceChainTest(unittest.TestCase):
     def test_raw_is_persistent_before_derived_builder_runs(self):
         frame = pd.DataFrame({'secid': [1], 'adjfactor': [1.], **{c: [10.] for c in prices.PRICE_COLS}})
         def check_raw(date, **kwargs):
-            pd.testing.assert_frame_equal(pd.read_feather(self.path('trade_ts', 'day', date)), frame)
+            pd.testing.assert_frame_equal(pd.read_feather(self.path('trade', 'day', date)), frame)
             return True
         with patch.object(prices, '_ensure_adjprice', side_effect=check_raw) as derived:
             prices.publish_day(frame, 20041230)
@@ -154,7 +154,7 @@ class PriceChainTest(unittest.TestCase):
     def test_unchanged_raw_publication_reports_skip_but_repairs_missing_prices(self):
         frame = self.raw(20041230)
         self.assertFalse(prices.publish_day(frame, 20041230))
-        self.assertTrue(self.path('trade_ts', 'adjprice', 20041230).exists())
+        self.assertTrue(self.path('trade', 'adjprice', 20041230).exists())
         self.assertTrue(prices.publish_day(frame.assign(close=11.), 20041230))
 
     def test_bad_dates_and_empty_prices_never_publish_raw_data(self):
@@ -169,18 +169,18 @@ class PriceChainTest(unittest.TestCase):
     def test_listing_rejects_bad_revisions_without_losing_valid_reference(self):
         from src.data.util.prices.listing import update_listing_prices
         prices.atomic_frame(pd.DataFrame({'secid': [1], 'list_dt': [20041230]}),
-                            self.path('information_ts', 'description'))
+                            self.path('information', 'description'))
         frame = self.raw(20041230).assign(preclose=8.)
-        prices.atomic_frame(frame, self.path('trade_ts', 'day', 20041230))
+        prices.atomic_frame(frame, self.path('trade', 'day', 20041230))
         self.assertTrue(update_listing_prices())
-        output = self.path('information_ts', 'list_day_price')
+        output = self.path('information', 'list_day_price')
         original = output.read_bytes()
         for invalid in (frame.drop(columns='preclose'), frame.assign(preclose=-1.), pd.concat([frame, frame])):
-            prices.atomic_frame(invalid, self.path('trade_ts', 'day', 20041230))
+            prices.atomic_frame(invalid, self.path('trade', 'day', 20041230))
             with self.assertRaisesRegex(ValueError, 'Invalid'):
                 update_listing_prices()
             self.assertEqual(output.read_bytes(), original)
-        self.path('trade_ts', 'day', 20041230).unlink()
+        self.path('trade', 'day', 20041230).unlink()
         with self.assertRaisesRegex(ValueError, 'source missing'):
             update_listing_prices()
         self.assertEqual(output.read_bytes(), original)
@@ -196,7 +196,7 @@ class PriceChainTest(unittest.TestCase):
             prices.ensure_adjprice(20050104)
             fresh.assert_called_once_with(20050104)
             output.assert_not_called()
-        result = pd.read_feather(self.path('trade_ts', 'adjprice', 20050104)).set_index('secid')
+        result = pd.read_feather(self.path('trade', 'adjprice', 20050104)).set_index('secid')
         self.assertEqual(result.loc[2, 'close'], 20.)
 
     def test_missing_ancestor_behind_existing_predecessor_is_not_scanned(self):
@@ -204,14 +204,14 @@ class PriceChainTest(unittest.TestCase):
         self.raw(20041231)
         self.raw(20050104)
         prices.ensure_adjprice(20050104)
-        self.path('trade_ts', 'adjprice', 20041230).unlink()
+        self.path('trade', 'adjprice', 20041230).unlink()
         self.assertFalse(prices.ensure_adjprice(20050104))
-        self.assertFalse(self.path('trade_ts', 'adjprice', 20041230).exists())
+        self.assertFalse(self.path('trade', 'adjprice', 20041230).exists())
 
     def test_frozen_reads_never_publish_snapshot_inputs_to_live_files(self):
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
-        output = self.path('trade_ts', 'adjprice', 20041230)
+        output = self.path('trade', 'adjprice', 20041230)
         original = output.read_bytes()
         with patch.object(prices, 'snapshot_active', return_value=True), patch.object(prices, 'atomic_frame') as write:
             self.assertFalse(prices.ensure_adjprice(20041230))

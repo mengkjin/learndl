@@ -1,14 +1,4 @@
-"""
-JinMeng (JS) quantitative terminal data update pipeline.
-
-Bridges data from a Windows-based JinMeng R terminal to the Linux server:
-- Terminal side: ``JSFetcher`` reads R-format data files and packs them into
-  a ``.tar`` updater archive.
-- Server side: ``JSDataUpdater.unpack_exist_updaters`` extracts the archive;
-  ``transform_datas`` converts raw minute-bar zip files into the standard DB format.
-
-The pipeline runs incrementally; each archive is deleted after successful extraction.
-"""
+"""Publish and import JinMeng risk-model and longcl updater archives."""
 from __future__ import annotations
 import tarfile
 import numpy as np
@@ -16,12 +6,11 @@ import pandas as pd
 
 from datetime import datetime
 from functools import reduce
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from src.proj import PATH , MACHINE , DB , Base , Save
 
-from .jsfetcher import JSFetcher , JSDownloader
-from .minute_transform import main as minute_transform
+from .jsfetcher import JSFetcher
 
 __all__ = ['JSDataUpdater']
 
@@ -54,35 +43,34 @@ class JSDataUpdater(Base.BoundLogger):
     
     @classmethod
     def unpack_exist_updaters(cls , del_after_dumping = True):
-        """
-        Extract all ``.tar`` updater archives found in the search directories.
+        """Import model data and retain original archives containing skipped entries."""
+        assert MACHINE.platform_server, f'must on platform server, but got {MACHINE.name}'
+        models = DB.DBPath.Parent('models')
+        prefix = models.relative_to(cls.UPDATER_BASE).parts
 
-        Must be run on the platform server (``MACHINE.platform_server``).
-        Archives are deleted after extraction when ``del_after_dumping=True``.
-        """
-        assert MACHINE.platform_server , f'must on platform server , but got {MACHINE.name}'
-
-        paths : list[Path] = []
-        for sdir in cls.UPDATER_SEARCH_DIRS:
-            paths += [p for p in sdir.iterdir() if p.name.startswith(cls.UPDATER_TITLE) and p.name.endswith(DB.TAR_SUFFIXES)]
-        paths.sort()
-        if del_after_dumping and paths:
-            cls.logger.divider()
-            cls.logger.stdout(f'Delete {len(paths)} updaters after completion')
-            cls.logger.stdout(paths)
-            # del_after_dumping = input(f"""Delete {len(paths)} updaters after completion? (press yes/y) : {paths}""")[0].lower() == 'y'
-
-        for tar_filename in paths:
-            with tarfile.open(tar_filename, 'r') as tar:  
-                tar.extractall(path = str(cls.UPDATER_BASE) , filter='data')  
-                
-        if del_after_dumping: 
-            [tar_filename.unlink() for tar_filename in paths]
-
-    @classmethod
-    def transform_datas(cls):
-        """Run the minute-bar transformation pipeline on all pending zip files."""
-        minute_transform()
+        paths = sorted(path for path in cls.get_updater_paths() if path.name.endswith(DB.TAR_SUFFIXES))
+        for archive in paths:
+            skipped = 0
+            retained = archive.with_name(f'.retired-{archive.name}')
+            with tarfile.open(archive, 'r') as tar:
+                members = []
+                for member in tar:
+                    path = PurePosixPath(member.name)
+                    if (path.parts[:len(prefix)] != prefix or '..' in path.parts
+                            or not (member.isfile() or member.isdir())
+                            or not (cls.UPDATER_BASE / path).resolve().is_relative_to(models)):
+                        skipped += 1
+                        continue
+                    members.append(member)
+                if skipped and del_after_dumping and (retained.exists() or retained.is_symlink()):
+                    raise FileExistsError(retained)
+                tar.extractall(path=cls.UPDATER_BASE, members=members, filter='data')
+            if skipped:
+                cls.logger.warning(f'{archive}: skipped {skipped} entries outside the supported models data')
+                if del_after_dumping:
+                    archive.rename(retained)
+            elif del_after_dumping:
+                archive.unlink()
 
     @classmethod
     def get_new_updater(cls):
@@ -91,62 +79,9 @@ class JSDataUpdater(Base.BoundLogger):
         return PATH.updater.joinpath(f'{cls.UPDATER_TITLE}.{stime}.tar')
 
     def get_db_params(self , db_src):
-        """
-        Return the list of ``JSFetcher`` configurations for the given database source.
-
-        Maps each ``db_src`` to the set of ``(db_key, [extra_args])`` tuples used
-        to construct ``JSFetcher`` objects.
-        """
-        # db_update_parameters
-        if db_src == 'information_js':
-            param_args : list[list] = [
-                #['calendar',] ,    # market trading calendar
-                #['description',] , # stock list_date and delist_date
-                #['st',] ,          # st treatment of stocks
-                #['industry',] ,    # SW 2021 industry criterion
-                #['concepts',] ,    # wind concepts
-            ]
-        elif db_src == 'models':
-            param_args = [
-                ['risk_exp',] ,   # market, industry, style exposure of risk model jm2018
-                ['risk_cov',] ,   # factor covariance matrix (annualized ocv) of risk model jm2018
-                ['risk_spec',] ,  # specific risk (annualized standard deviation) of risk model jm2018
-                ['longcl_exp',] , # sub alpha factor exposure of longcl
-            ]
-        elif db_src == 'trade_js':
-            param_args = [
-                ['day',] , 
-                ['5day',[5],] ,
-                ['10day',[10],] , 
-                ['20day',[20],] , 
-                ['min',] , 
-                ['5min',[5],], 
-                ['10min',[10],] , 
-                ['15min',[15],] , 
-                ['30min',[30],] , 
-                ['60min',[60],] ,
-            ]
-        elif db_src == 'labels_js':
-            param_args = [
-                ['ret5',[5 ,False],] , 
-                ['ret5_lag',[5 ,True],] , 
-                ['ret10',[10 ,False],] , 
-                ['ret10_lag',[10 ,True],] , 
-                ['ret20',[20 ,False],] , 
-                ['ret20_lag',[20 ,True],] , 
-            ]
-        elif db_src == 'benchmark_js':
-            param_args = [
-                ['csi300',['csi300']] , 
-                ['csi500',['csi500']] , 
-                ['csi800',['csi800']] , 
-                ['csi1000',['csi1000']] , 
-            ]
-        else:
-            param_args = []
-
-        params = [JSFetcher(db_src , *args) for args in param_args]
-        return params
+        """Build the fetchers for the HFM model tables."""
+        keys = ('risk_exp', 'risk_cov', 'risk_spec', 'longcl_exp') if db_src == 'models' else ()
+        return [JSFetcher(db_src, key) for key in keys]
     
     def handle_result(self , result , target_path : Path , result_dict = None):
         """
@@ -199,15 +134,12 @@ class JSDataUpdater(Base.BoundLogger):
         full_dates = reduce(np.union1d, update_dates)
         update_cond  = np.stack([np.isin(full_dates , dts) for dts in update_dates] , -1)
         for i , date in enumerate(full_dates):
-            temporal = {}
             for cond , param in zip(update_cond[i] , params):
                 if not cond: 
                     continue
                 start_time = datetime.now()
-                df , target_path = param(date , df_min = temporal.get('df_min'))
+                df , target_path = param(date)
                 target_str = self.handle_result(df , target_path , result)
-                if param.db_src == 'trade_js' and param.db_key == 'min': 
-                    temporal['df_min'] = df
                 if target_str: 
                     self.logger.success(f'Fetching {target_str}! Cost {Base.Since(start_time)}')
         return result
@@ -217,23 +149,7 @@ class JSDataUpdater(Base.BoundLogger):
         if not MACHINE.belong_to_jinmeng: 
             return
 
-        for db_src in DB.DBPath.iter_srcs():
-            if DB.DBPath.ByName(db_src):
-                self.fetch_by_name(db_src)
-            elif DB.DBPath.ByDate(db_src):
-                self.fetch_by_date(db_src , start , end , force = force)
-            else:
-                raise Exception(db_src)
-
-    def download_all(self):
-        paths : list[Path] = []
-        for path in JSDownloader.proceed():
-            start_time = datetime.now()
-            target_str = self.handle_result(path , path)
-            if target_str: 
-                self.logger.success(f'Download {target_str}! Cost {Base.Since(start_time)}')
-            paths.append(path)
-        return paths
+        self.fetch_by_date('models', start, end, force=force)
 
     def print_unfetch(self):
         [self.logger.stdout(fail) for fail in self.Failed]
@@ -246,8 +162,6 @@ class JSDataUpdater(Base.BoundLogger):
         with cls.logger.paragraph('Update JSData Update Files' , 3):
             Updater = cls()
             Updater.fetch_all()
-            Updater.download_all()
-            Updater.transform_datas()
             Updater.print_unfetch()
             
     @classmethod
@@ -256,7 +170,6 @@ class JSDataUpdater(Base.BoundLogger):
 
         with cls.logger.paragraph('Unpack JSData Update Files' , 3):
             cls.unpack_exist_updaters(del_after_dumping=True)
-            cls.transform_datas()
 
     @classmethod
     def update(cls):

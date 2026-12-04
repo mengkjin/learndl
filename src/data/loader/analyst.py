@@ -2,7 +2,7 @@
 Sell-side analyst report data access singleton.
 
 Provides access to analyst earnings estimates (EPS, NP, ROE, etc.),
-consensus target prices, and report-level data from the ``analyst_ts`` database.
+consensus target prices, and report-level data from the ``analyst`` database.
 Exported as the ``ANALYST`` singleton.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ class AnalystDataAccess(DateDataAccess):
     exponentially decay-weighted consensus estimates.
     """
     MAX_LEN = 2000
-    DB_SRC = 'analyst_ts'
+    DB_SRC = 'analyst'
     DB_KEYS = {'report' : 'report'}
 
     def data_loader(self , date , data_type):

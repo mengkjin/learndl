@@ -3,7 +3,7 @@ Singleton providing access to static stock listing metadata, name-change history
 and Tushare industry classification for the Chinese A-share universe.
 
 The ``INFO`` singleton is instantiated at import time and loaded from the
-``information_ts`` database.  It is the authoritative source for:
+``information`` database.  It is the authoritative source for:
 - Listing / delisting dates (``description`` table)
 - ST / suspended status (``change_name`` table)
 - Tushare level-2 industry classification (``industry`` table)
@@ -44,10 +44,10 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
         """ensure the data is initiated"""
         if self.initiated:
             return
-        self._desc : pd.DataFrame | Any = DB.load('information_ts' , 'description') 
+        self._desc : pd.DataFrame | Any = DB.load('information' , 'description')
         self._desc['list_dt'] = np.maximum(self._desc['list_dt'] , CALENDAR.calendar_start())
 
-        self._cname : pd.DataFrame | Any = DB.load('information_ts' , 'change_name').query('secid >= 0').rename(columns={'ann_date':'ann_dt'})
+        self._cname : pd.DataFrame | Any = DB.load('information' , 'change_name').query('secid >= 0').rename(columns={'ann_date':'ann_dt'})
         self._cname['entry_dt'] = self._cname['entry_dt'].where(self._cname['entry_dt'] > 0 , self._cname['start_date'])
         self._cname = self._cname.query('secid >= 0').sort_values(['secid', 'ann_dt'])
 
@@ -61,7 +61,7 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
             drop_duplicates(['secid','change_reason','entry_dt'] , keep = 'first').reset_index(drop=True)
 
         self._indus_dict : pd.DataFrame | Any = pd.DataFrame(MACHINE.dfdata.get('mapping/industry/tushare'))
-        self._indus_data : pd.DataFrame | Any = DB.load('information_ts' , 'industry') 
+        self._indus_data : pd.DataFrame | Any = DB.load('information' , 'industry')
 
         self._indus_data['indus'] = self._indus_dict.loc[self._indus_data['l2_name'],'indus'].values
         self._indus_data = self._indus_data.sort_values(['secid','in_date'])

@@ -31,7 +31,7 @@ class FundPortfolioFetcher(TushareFetcher):
     START_DATE = 20070101
     DB_TYPE = 'fundport'
     UPDATE_FREQ = 'w'
-    DB_SRC = 'holding_ts'
+    DB_SRC = 'holding'
     DB_KEY = 'mutual_fund'
     DATA_FREQ = 'q'
     CONSIDER_FUTURE = False

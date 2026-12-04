@@ -25,7 +25,7 @@ class BlockLoader(Base.BoundLogger):
     """
     Loader for block data of db_src , db_key
     example:
-        loader = BlockLoader(db_src = 'trade_ts' , db_key = 'day')
+        loader = BlockLoader(db_src = 'trade' , db_key = 'day')
         block = loader.load(start = 20250101 , end = 20250331)
     """
     def __init__(
@@ -79,7 +79,7 @@ class FrameLoader(Base.BoundLogger):
     """
     Loader for frame data of db_src , db_key
     example:
-        loader = FrameLoader(db_src = 'trade_ts' , db_key = 'day')
+        loader = FrameLoader(db_src = 'trade' , db_key = 'day')
         df = loader.load(start = 20250101 , end = 20250331)
     """
     def __init__(

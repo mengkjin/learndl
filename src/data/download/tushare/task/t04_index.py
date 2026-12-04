@@ -56,7 +56,7 @@ class IndexDaily(TimeSeriesFetcher):
     399001.SZ: 深证成指
     """
     START_DATE = 20100101
-    DB_SRC = 'index_daily_ts'
+    DB_SRC = 'index_daily'
     DB_KEY = 'ignore'
     TARGET_INDEX = [
         '000016.SH' , '000300.SH' , '000905.SH' , '000906.SH' , '000852.SH' , '932000.CSI' , '000985.CSI' , 
@@ -167,15 +167,15 @@ class ZXIndexDaily(DayFetcher):
         return Dates(updated_dates)
     
     def update_index_daily_file(self , index : str , df : pd.DataFrame):
-        df_old = DB.load('index_daily_ts' , index , vb_level = 'never')
+        df_old = DB.load('index_daily' , index , vb_level = 'never')
         if not df_old.empty:
             df = pd.concat([df_old.astype({'trade_date':int}) , df]).drop_duplicates('trade_date' , keep = 'last')
         df = df.sort_values('trade_date').reset_index(drop = True)
-        DB.save(df , 'index_daily_ts' , index , indent = self.indent + 1 , vb_level = self.vb_level + 5)
+        DB.save(df , 'index_daily' , index , indent = self.indent + 1 , vb_level = self.vb_level + 5)
     
 class THSConcept(MonthFetcher):
     """Tonghuashun Concept"""
-    DB_SRC = 'membership_ts'
+    DB_SRC = 'membership'
     DB_KEY = 'concept'
     def get_data(self , date : int):
         df_theme = pd.concat([self.locked_fetch(self.api.ths_index , exchange = 'A', type = 'N') , 
@@ -194,7 +194,7 @@ class THSConcept(MonthFetcher):
 class CSI300Weight(RollingFetcher):
     """CSI 300 Weight"""
     START_DATE = 20041231
-    DB_SRC = 'benchmark_ts'
+    DB_SRC = 'benchmark'
     DB_KEY = 'csi300'
     INDEX_CODE = '399300.SZ'
     ROLLING_SEP_DAYS = 250
@@ -208,7 +208,7 @@ class CSI300Weight(RollingFetcher):
 class CSI500Weight(RollingFetcher):
     """CSI 500 Weight"""
     START_DATE = 20041231
-    DB_SRC = 'benchmark_ts'
+    DB_SRC = 'benchmark'
     DB_KEY = 'csi500'
     INDEX_CODE = '000905.SH'
     ROLLING_SEP_DAYS = 250
@@ -222,7 +222,7 @@ class CSI500Weight(RollingFetcher):
 class CSI800Weight(RollingFetcher):
     """CSI 800 Weight"""
     START_DATE = 20041231
-    DB_SRC = 'benchmark_ts'
+    DB_SRC = 'benchmark'
     DB_KEY = 'csi800'
     INDEX_CODE = '000906.SH'
     ROLLING_SEP_DAYS = 250
@@ -235,7 +235,7 @@ class CSI800Weight(RollingFetcher):
 class CSI1000Weight(RollingFetcher):
     """CSI 1000 Weight"""
     START_DATE = 20041231
-    DB_SRC = 'benchmark_ts'
+    DB_SRC = 'benchmark'
     DB_KEY = 'csi1000'
     INDEX_CODE = '000852.SH'
     ROLLING_SEP_DAYS = 250
@@ -248,7 +248,7 @@ class CSI1000Weight(RollingFetcher):
 class CSI2000Weight(RollingFetcher):
     """CSI 2000 Weight"""
     START_DATE = 20131231
-    DB_SRC = 'benchmark_ts'
+    DB_SRC = 'benchmark'
     DB_KEY = 'csi2000'
     INDEX_CODE = '932000.CSI'
     ROLLING_SEP_DAYS = 250

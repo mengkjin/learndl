@@ -45,7 +45,7 @@ class Benchmark(Portfolio):
         if name in self.NONE:
             self.benchmark_available_dates = Dates()
         else:
-            self.benchmark_available_dates = DB.dates('benchmark_ts' , self.name , use_alt = True)
+            self.benchmark_available_dates = DB.dates('benchmark' , self.name , use_alt = True)
         self.benchmark_attempted_dates : list[int] = []
 
     def __call__(self, input : Any):
@@ -73,20 +73,20 @@ class Benchmark(Portfolio):
             return port
         if not closest: 
             return Port.none_port(date , self.name)
-        if DB.path('benchmark_ts' , f'{self.name}_projected' , date , use_alt = True).exists():
-            port = Port(DB.load('benchmark_ts' , f'{self.name}_projected' , date) , date , self.name)
+        if DB.path('benchmark' , f'{self.name}_projected' , date , use_alt = True).exists():
+            port = Port(DB.load('benchmark' , f'{self.name}_projected' , date) , date , self.name)
         else:
             use_date = self.closest_avail_date(date)
             if use_date in self.ports:
                 port = self.ports[use_date].evolve_to_date(date)
             elif use_date in self.available_dates():
-                port = Port(DB.load('benchmark_ts' , self.name , use_date , use_alt = True) , use_date , self.name)
+                port = Port(DB.load('benchmark' , self.name , use_date , use_alt = True) , use_date , self.name)
                 if use_date != date: 
                     self.append(port)
                 self.benchmark_attempted_dates.append(use_date)
                 port = port.evolve_to_date(date)
                 if not port.emtpy:
-                    DB.save(port.to_dataframe() , 'benchmark_ts' , f'{self.name}_projected' , date , vb_level = 'max')
+                    DB.save(port.to_dataframe() , 'benchmark' , f'{self.name}_projected' , date , vb_level = 'max')
             else:
                 port = Port.none_port(date , self.name)
         assert port.date == date , (port.date , date)

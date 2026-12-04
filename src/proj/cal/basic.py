@@ -10,7 +10,7 @@ from typing import Any , TypeAlias , cast
 from zoneinfo import ZoneInfo
 
 from src.proj.core import SingletonMeta , lit , as_int_array , intDate , intDateNone , intDates , TradeDate
-from src.proj.env import MACHINE , PATH
+from src.proj.env import MACHINE
 
 __all__ = ['BJ_TZ', 'LOCAL_TZ', 'BasicCalendar']
 
@@ -28,7 +28,7 @@ def get_td(date: intDate) -> int:
     return int(date.td if isinstance(date, TradeDate) else date)
 
 class BasicCalendar(metaclass=SingletonMeta):
-    """The full calendar built from information_ts/calendar and configuration; keep 'full'/'cal'/'trd' DataFrame for reference."""
+    """The full calendar built from information/calendar and configuration; keep 'full'/'cal'/'trd' DataFrame for reference."""
 
     def __init__(self) -> None:
         """Load and merge the calendar, build 'full'/'cal'/'trd' DataFrame and accelerate use ndarray and index."""
@@ -37,7 +37,9 @@ class BasicCalendar(metaclass=SingletonMeta):
     def ensure_data(self) -> None:
         if self._loaded:
             return
-        calendar = pd.read_feather(PATH.db.joinpath("DB_information_ts" , "calendar.feather")).loc[:, ["calendar", "trade"]]
+        from src.proj.db.interface.db_path import DBPath
+
+        calendar = pd.read_feather(DBPath.PathExact("information", "calendar")).loc[:, ["calendar", "trade"]]
         reserved = pd.DataFrame(MACHINE.dfdata.get('table/calendar'))
         if not reserved.empty:
             calendar = pd.concat([calendar, reserved.loc[:, ["calendar", "trade"]]])

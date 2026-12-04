@@ -48,7 +48,7 @@ def main(resume: bool = True, start: int = 20170103, end: int = 99991231):
 
     end = min(end, int(CALENDAR.updated()))
     dates = [
-        int(date) for date in DB.dates("trade_ts", "day") if start <= int(date) <= end
+        int(date) for date in DB.dates("trade", "day") if start <= int(date) <= end
     ]
     if not dates:
         raise ValueError("No available daily data in the requested interval")

@@ -27,9 +27,9 @@ class PrePro_market(MicellaneousPreProcessor):
 
     RISK_DB = ('market_daily', 'risk')
     INDEX_SOURCES : dict[str, tuple[str, str]] = {
-        'logret_csi300': ('index_daily_ts', '000300.SH'),
-        'logret_csi500': ('index_daily_ts', '000905.SH'),
-        'logret_csi1000': ('index_daily_ts', '000852.SH'),
+        'logret_csi300': ('index_daily', '000300.SH'),
+        'logret_csi500': ('index_daily', '000905.SH'),
+        'logret_csi1000': ('index_daily', '000852.SH'),
         'logret_microcap_400': ('index_daily_custom', 'microcap_400'),
     }
     RISK_FEATURES : tuple[str, ...] = (

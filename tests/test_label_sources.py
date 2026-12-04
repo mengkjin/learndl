@@ -205,7 +205,7 @@ class LabelProcessorTest(TestCase):
         for cls, keys in [(PrePro_y, ['ret10_lag', 'ret20_lag', 'ret5_lag', 'ret3_lag']), (PrePro_y_lag0, ['ret10', 'ret20', 'ret5'])]:
             with patch('src.data.preprocess.processors.labels.BlockLoader') as loader:
                 cls('fit').block_loaders()
-                self.assertEqual(loader.call_args_list[0].args, ('labels_ts', keys))
+                self.assertEqual(loader.call_args_list[0].args, ('labels', keys))
 
     def test_lag_transforms_equivalent(self):
         torch.manual_seed(0)

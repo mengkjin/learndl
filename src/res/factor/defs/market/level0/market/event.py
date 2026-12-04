@@ -38,13 +38,13 @@ class high_level_switch(MarketEventFactor):
     @classmethod
     def _high_level_switch(cls , start : int | None = None , end : int | None = None) -> pd.DataFrame:
         from src.proj import CALENDAR
-        codes = DB.load('information_ts', 'zx_industry')['l1_code'].dropna().unique()
-        quote = DB.load('index_daily_ts', '000985.CSI')
+        codes = DB.load('information', 'zx_industry')['l1_code'].dropna().unique()
+        quote = DB.load('index_daily', '000985.CSI')
         if quote.empty or not len(codes):
             raise ValueError('high_level_switch: missing index/industry master')
         end = int(end if end is not None else quote.trade_date.max())
         dates = np.asarray(CALENDAR.range(int(quote.trade_date.min()), end, 'td'))
-        industries = {code: DB.load('index_daily_ts', code) for code in codes}
+        industries = {code: DB.load('index_daily', code) for code in codes}
         result = cls.from_quotes(quote, industries, dates)
         return result if start is None else result.loc[result.date >= start].reset_index(drop=True)
 
@@ -136,7 +136,7 @@ class selloff_rebound(MarketEventFactor):
 
     @classmethod
     def _selloff_rebound(cls , start : int | None = None , end : int | None = None) -> pd.DataFrame:
-        quote = DB.load('index_daily_ts' , '000985.CSI')
+        quote = DB.load('index_daily' , '000985.CSI')
         quote = slice_quote(quote , start , end)
 
         quote['tr'] = pd.concat([quote['high'] - quote['low'] , (quote['high'] - quote['close'].shift(1)).abs() , (quote['low'] - quote['close'].shift(1)).abs()] , axis = 1).max(axis = 1) / quote['close'].shift(1)
@@ -218,7 +218,7 @@ class platform_breakout(MarketEventFactor):
 
     @classmethod
     def _platform_breakout(cls , start : int | None = None , end : int | None = None) -> pd.DataFrame:
-        quote = DB.load('index_daily_ts' , '000985.CSI')
+        quote = DB.load('index_daily' , '000985.CSI')
         quote = slice_quote(quote , start , end)
 
         quote['bandwidth'] = quote['high'].rolling(5).max() - quote['low'].rolling(5).min()

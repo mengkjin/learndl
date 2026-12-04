@@ -68,7 +68,7 @@ class RepairTests(unittest.TestCase):
             def load(src, key, date=None, **kw):
                 if src == "market_daily":
                     return risk.copy()
-                if src == "index_daily_ts":
+                if src == "index_daily":
                     return quote.copy()
                 return provenance.copy()
 

@@ -78,7 +78,7 @@ def load(
     db_path = DBPath(db_src , db_key)
     df = load_df(db_path.path(date , use_alt = use_alt , closest = closest , indent = indent , vb_level = vb_level) , 
                  missing_ok = missing_ok , key_column = None,
-                 read_with_polars = db_src in ('trade_ts', 'trade_js') and db_key in STOCK_MINUTE_KEYS)
+                 read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
     df = dfHandler.load_process_pandas(df , date , reassign_date_col = key_column , syntax = db_path.syntax(date) , indent = indent , vb_level = vb_level , **kwargs)
     return df
 
@@ -112,11 +112,11 @@ def loads(
     if not paths:
         return pd.DataFrame()
     df = load_df(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator,
-                 read_with_polars = db_src in ('trade_ts', 'trade_js') and db_key in STOCK_MINUTE_KEYS)
+                 read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
     df = dfHandler.load_process_pandas(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
     if fill_datavendor:
         from src.data.loader import DATAVENDOR
-        DATAVENDOR.db_loads_callback(df , db_src , db_key)
+        DATAVENDOR.db_loads_callback(df, db_path.src, db_key)
     return df
 
 def loads_pl(
@@ -137,5 +137,5 @@ def loads_pl(
     df = dfHandler.load_process_polars(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
     if fill_datavendor:
         from src.data.loader import DATAVENDOR
-        DATAVENDOR.db_loads_callback(df , db_src , db_key)
+        DATAVENDOR.db_loads_callback(df, db_path.src, db_key)
     return df

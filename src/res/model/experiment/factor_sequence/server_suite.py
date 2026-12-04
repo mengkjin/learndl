@@ -35,9 +35,9 @@ def discover(cfg):
     report=preflight(cfg)
     if report['status']!='passed':
         return report
-    prices=DB.dates('trade_ts','adjprice')
+    prices=DB.dates('trade','adjprice')
     if not len(prices):
-        return {**report,'status':'failed','missing':report['missing']+['trade_ts/adjprice']}
+        return {**report,'status':'failed','missing':report['missing']+['trade/adjprice']}
     # An old/sparse individual factor must not truncate everybody else's OOS period.
     end=min(int(CALENDAR.updated()),int(prices.max))
     start=min(item['start'] for item in report['factors'].values())

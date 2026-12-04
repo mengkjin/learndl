@@ -2,7 +2,7 @@
 Multi-period OHLCV aggregation updater.
 
 Computes 5-day, 10-day, and 20-day OHLCV bars from daily data with proper
-adjfactor treatment and stores them in ``trade_ts/{N}day``.
+adjfactor treatment and stores them in ``trade/{N}day``.
 
 The aggregation uses OHLCV rules: open=first, high=max, low=min, close=last,
 amount/volume/turnover=sum, pctchange=product.  VWAP is recomputed from
@@ -23,7 +23,7 @@ class MultiKlineUpdater(BasicCustomUpdater):
     """Registered updater for 5/10/20-day aggregated OHLCV bars."""
     ACCEPTABLE_UPDATE_TYPES = (Base.UpdateType.UPDATE , Base.UpdateType.ROLLBACK)
     START_DATE = 20050101
-    DB_SRC = 'trade_ts'
+    DB_SRC = 'trade'
 
     DAYS = [5 , 10 , 20]
 
@@ -70,7 +70,7 @@ def nday_kline(date : int , n_day : int) -> pd.DataFrame:
     price_feat  = ['open','close','high','low','vwap']
     volume_feat = ['amount','volume','turn_tt','turn_fl','turn_fr']
 
-    datas = [DB.load('trade_ts' , 'day' , d , key_column='date') for d in trailing_dates]
+    datas = [DB.load('trade' , 'day' , d , key_column='date') for d in trailing_dates]
     datas = [d for d in datas if not d.empty]
     if not datas: 
         return pd.DataFrame()

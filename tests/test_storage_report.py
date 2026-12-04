@@ -39,8 +39,8 @@ class StorageReportTest(unittest.TestCase):
         return {node.path: node} | {key: value for child in node.children for key, value in self.nodes(child).items()}
 
     def test_depths_totals_and_hidden_files(self):
-        for path in ('data/DataBase/DB_trade_ts/min/2025/a', 'models/nn/gru/archive/0/a',
-                     'data/DataBase/DB_trade_ts/5min/2025/5min.20250102.feather',
+        for path in ('data/DataBase/DB_trade/min/2025/a', 'models/nn/gru/archive/0/a',
+                     'data/DataBase/DB_trade/5min/2025/5min.20250102.feather',
                      'data/DataBase/DB_factor/example/2024/example.20240102.feather',
                      'data/DataBase/DB_factor/example/2025',
                      'data/Interim/DataBlock/fit/X_trade.mmap/values.npy',
@@ -53,13 +53,13 @@ class StorageReportTest(unittest.TestCase):
         (self.root / 'empty').mkdir()
         scan = scan_storage(self.root)
         nodes = self.nodes(scan.node)
-        for expected in ('data/DataBase/DB_trade_ts/min', 'models/nn/gru',
+        for expected in ('data/DataBase/DB_trade/min', 'models/nn/gru',
                          'data/Interim/DataBlock/fit', 'data/Export/stock_factor/beta',
                          'results/trade/backtest', '.logs/model/operation',
                          '.local_resources/server/cache', 'src/package', '.git/objects', 'empty'):
             self.assertIn(expected, nodes)
         self.assertNotIn('models/nn/gru/archive', nodes)
-        for path in ('data/DataBase/DB_trade_ts/min/2025', 'data/DataBase/DB_trade_ts/5min/2025',
+        for path in ('data/DataBase/DB_trade/min/2025', 'data/DataBase/DB_trade/5min/2025',
                      'data/DataBase/DB_factor/example/2024', 'data/Export/stock_factor/beta/2025',
                      'data/Interim/MiniBatch/runs/active', 'data/Interim/DataBlock/fit/X_trade.mmap'):
             self.assertIn(path, nodes)
@@ -130,7 +130,7 @@ class StorageReportTest(unittest.TestCase):
         hidden = self.file(f'{dataset}/.pre_backup/20230101.feather')
         os.link(hidden, self.root / dataset / '20230101.feather')
         self.file('data/Miscellaneous/Rcquant/etfmin/20240229.feather')
-        self.file('data/DataBase/DB_trade_ts/min/scratch/test')
+        self.file('data/DataBase/DB_trade/min/scratch/test')
         scan, report = generate_report(self.root, self.root / 'report.html')
         nodes = self.nodes(scan.node)
         node = nodes[dataset]
@@ -142,7 +142,7 @@ class StorageReportTest(unittest.TestCase):
         group = node.years['2024']
         self.assertEqual((group.files, group.first, group.last), (3, '2024-02-29', '2024-03-02'))
         self.assertEqual(group.size, (first.stat().st_blocks + second.stat().st_blocks) * 512)
-        self.assertNotIn('data/DataBase/DB_trade_ts/min/scratch', nodes)
+        self.assertNotIn('data/DataBase/DB_trade/min/scratch', nodes)
         page = report.read_text()
         self.assertIn(f'data-path="{dataset}/2024"', page)
         self.assertIn(f'data-path="{dataset}/.pre_backup"', page)
@@ -177,7 +177,7 @@ class StorageReportTest(unittest.TestCase):
             self.assertEqual(scan.node.size, int(du.split()[0]))
 
     def test_recursive_file_counts_and_date_ranges_in_snapshot(self):
-        folder = 'data/DataBase/trade_ts/day'
+        folder = 'data/DataBase/trade/day'
         for name in ('2024/day.20240229.feather', '2025/day.20250102.feather',
                      '2025/day.20250230.feather', 'notes.txt'):
             self.file(f'{folder}/{name}')
@@ -453,13 +453,13 @@ class StorageReportTest(unittest.TestCase):
         for path in ('.hidden/a', '~backup/a', 'normal/.file', 'normal/~file', 'normal/visible',
                      'normal/group/.cache/file', 'normal/group/~archive/file',
                      'normal/group/ordinary/.nested/file',
-                     'data/DataBase/DB_trade_ts/5min/.state/file'):
+                     'data/DataBase/DB_trade/5min/.state/file'):
             self.file(path)
         scan, report = generate_report(self.root, self.root / 'report.html')
         nodes = self.nodes(scan.node)
         self.assertIn('.hidden', nodes)
         self.assertIn('normal/~file', nodes)
-        for path in ('normal/group/.cache', 'normal/group/~archive', 'data/DataBase/DB_trade_ts/5min/.state'):
+        for path in ('normal/group/.cache', 'normal/group/~archive', 'data/DataBase/DB_trade/5min/.state'):
             self.assertIn(path, nodes)
             self.assertEqual(nodes[path].file_count, 1)
             size = sum((self.root / path / name).stat().st_blocks * 512 for name in ('', 'file'))
