@@ -872,10 +872,17 @@ a one-hour delay-notice threshold, with one notice per persistent request/episod
 Dirty-checkout alerts start timing at first observation, not at a file's modification
 time. Existing delivered/queued legacy notices remain suppressed. Git never enters
 an admission cooldown, including when upgrading an existing cooldown record.
-The installed Git timer uses `OnUnitInactiveSec=60s`: it polls roughly 60 seconds
-after the previous worker exits, not at a fixed minute boundary or immediately on
-a task exit. Each poll attempts an eligible fast-forward as soon as all required
-leases and repository checks permit it. No timer reinstall is needed for this fix.
+The installed Git timer polls 60 seconds after the last worker exits. After a
+checkout attempt the worker releases its locks and starts a fresh Python
+interpreter for local verification immediately. The verifier reads the pending
+target from the ledger, checks the working tree and HEAD, and runs the usual
+version-patch reconciliation. A busy lock is retried at half-second intervals
+for up to five seconds of contention. The timer resumes unresolved work.
+Git service logs identify the requested lock and report holder PIDs visible in
+Linux `/proc/locks` at observation time. Manual starts wait outside admission
+while verification is pending and recheck under the admission lock before running.
+The existing Git service loads these changes from the checkout on its next start.
+The installer tracks protected-source fingerprints separately in its manifest.
 
 ### Multiple model worklists
 

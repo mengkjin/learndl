@@ -20,6 +20,7 @@ __all__ = [
     'reserve',
     'release',
     'running',
+    'checkout_blocker',
     'blocker',
     'group_for',
     'leases',
@@ -167,11 +168,21 @@ def running(store, owner):
         write(store, state)
 
 
-def blocker(store, task_class):
+def checkout_blocker(store, task_class, *, unverified_only=False):
     from . import priority
     git = priority.read(store)
+    # Once this HEAD has been verified, manual callers need the regular
+    # admission check to report a terminal version-patch failure.
+    if unverified_only and git.get('version_verified') and git.get('version_verified_head') == git.get('target'):
+        return None
     if git['phase'] in {'checkout', 'blocked'} and task_class not in {'git', 'installation'}:
         return 'Git checkout requires verification'
+    return None
+
+
+def blocker(store, task_class):
+    if reason := checkout_blocker(store, task_class):
+        return reason
     with portalocker.Lock(str(store.directory / 'reservation.lock'), timeout=0):
         state = read(store)
     if state['phase'] != 'running':

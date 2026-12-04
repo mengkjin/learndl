@@ -77,6 +77,41 @@ class ChannelsTest(unittest.TestCase):
                     self.assertEqual(self.store.scheduled(), [])
             self.assertEqual(launch.call_count, len(outcomes) + 1)
 
+    def test_manual_checkout_wait_stays_outside_locks_and_rechecks_at_admission(self):
+        prior = priority.read(self.store)
+        pending = dict(prior, phase='checkout', target='pending')
+        priority.write(self.store, pending)
+        original = channels.checkout_blocker
+        checks = []
+        def inspect(store, kind, **kwargs):
+            checks.append(priority.read(store)['phase'])
+            if len(checks) == 3:
+                # A new checkout appeared between the outside read and admission.
+                priority.write(store, pending)
+            return original(store, kind, **kwargs)
+
+        waits = []
+        def release(_delay):
+            waits.append(len(checks))
+            with (portalocker.Lock(self.control / 'admission.lock', timeout=0),
+                  portalocker.Lock(self.control / 'gate.lock', timeout=0)):
+                priority.write(self.store, prior)
+
+        with (patch.object(channels, 'checkout_blocker', side_effect=inspect),
+              patch.object(maintenance_gate.time, 'sleep', side_effect=release),
+              patch.object(maintenance_gate, '_script_code_lease', return_value=nullcontext()) as lease,
+              patch('src.automation.version_patch.activation', return_value=False)):
+            with maintenance_gate.permit(directory=self.control, code=True):
+                self.assertEqual(waits, [1, 3])
+        self.assertEqual(lease.call_count, 2)
+        self.assertEqual(checks, ['checkout', 'idle', 'idle', 'idle', 'idle'])
+
+    def test_named_lock_reason_when_git_cannot_enter(self):
+        with portalocker.Lock(self.control / 'admission.lock', timeout=0):
+            with self.assertRaisesRegex(maintenance_gate.MaintenanceLockBusy, 'exclusive lock busy: .*admission.lock, holder PID'):
+                with maintenance_gate.permit(directory=self.control, blocking=False, exclusive=True, task_class='git'):
+                    self.fail('git entered an occupied admission lock')
+
     def test_due_check_does_not_block_business(self):
         self.assertTrue(priority.git_due(self.store))
         for kind in ('data', 'research', 'independent', 'manual', 'autofix:fix'):

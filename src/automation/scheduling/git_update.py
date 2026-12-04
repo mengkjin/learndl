@@ -19,6 +19,7 @@ import os
 import sqlite3
 import signal
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -386,6 +387,12 @@ def training_blocker() -> str | None:
     return None
 
 
+def _file_lock_reason(exc: portalocker.LockException) -> str:
+    from .maintenance_notice import lock_reason
+    path = getattr(exc.fh, 'name', None)
+    return lock_reason(Path(path), 'exclusive') if isinstance(path, str) else str(exc)
+
+
 def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     from src.proj import MACHINE, PATH
     root = root or PATH.main
@@ -399,7 +406,14 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     from .maintenance_gate import MaintenanceBusy, permit
     from . import channels
     if channels.enabled():
-        return _channel_update(root, options)
+        try:
+            return _channel_update(root, options)
+        except portalocker.LockException as exc:
+            # Contention on the worker lock precedes reading the transaction state.
+            from . import priority
+            from .autofix_store import Store, state_dir
+            pending = priority.read(Store(state_dir()))['phase'] in {'checkout', 'blocked'}
+            return dict(status='deferred', reason=_file_lock_reason(exc), verification_lock_busy=pending)
     try:
         with permit(exclusive=True, blocking=False, task_class='git', automatic=True):
             from . import priority
@@ -596,12 +610,12 @@ def _failed_patch_for_remote_check(root, runtime, state, deadline):
             'failure': summary, 'log': failed['log_path'], 'attempt_id': failed['id']}
 
 
-def _channel_update(root, options):
+def _channel_update(root, options, *, verify_only=False):
     """Reconcile data and check for a fast-forward or a repair for a failed patch."""
     from . import channels, priority
     from .worker_bootstrap import pending_install_git_check
     from .autofix_store import Store, state_dir
-    from .maintenance_gate import permit, MaintenanceBusy, pass_fds
+    from .maintenance_gate import permit, MaintenanceBusy, MaintenanceLockBusy, pass_fds
     from .training_maintenance import publish_request
     from .config import installed_config
     from src.automation import version_patch as version
@@ -618,13 +632,15 @@ def _channel_update(root, options):
     confirmed_patch = False
     confirmed_git = False
     with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+        state = priority.read(store)
+        checkout_pending = state['phase'] in {'checkout', 'blocked'}
+        if verify_only and not checkout_pending:
+            return {'status': 'skipped', 'reason': 'no pending checkout'}
         installation_id = pending_install_git_check(store.directory)
         checked_repository = False
         try:
-            state = priority.read(store)
             activated = version.activation(installed_config())
             retry_enabled = activated and bool(options.get('enabled')) and options.get('retry_failed_patch_on_update', True)
-            checkout_pending = state['phase'] in {'checkout', 'blocked'}
             requested = upgrade_requests.pending(root, directory, 'watchdog') if activated else None
             needs_reconciliation = checkout_pending or bool(requested) or (
                 activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
@@ -687,7 +703,7 @@ def _channel_update(root, options):
                 if result.get('status') == 'deferred':
                     result = repair_check() or result
                 state = priority.read(store)
-                if (not retry_enabled or result.get('status') != 'blocked' or not result.get('attempt_id')
+                if (verify_only or not retry_enabled or result.get('status') != 'blocked' or not result.get('attempt_id')
                         or (checkout_pending and not state.get('version_verified'))):
                     return result
 
@@ -730,9 +746,16 @@ def _channel_update(root, options):
                 keep_reservation = False
                 return result
         except (portalocker.LockException, MaintenanceBusy, version.CodeBusy) as exc:
-            from .maintenance_notice import record_failure
-            record_failure(store, 'git', exc)
-            result = dict(result, status='deferred', reason=str(exc) or 'code users still active')
+            from .maintenance_notice import lock_reason, record_failure
+            reason = str(exc) or 'maintenance access unavailable'
+            if isinstance(exc, version.CodeBusy):
+                reason = lock_reason(directory / 'git_update.lock', 'exclusive')
+            elif isinstance(exc, portalocker.LockException):
+                reason = _file_lock_reason(exc)
+            record_failure(store, 'git', reason)
+            result = dict(result, status='deferred', reason=reason)
+            if checkout_pending and isinstance(exc, (MaintenanceLockBusy, version.CodeBusy, portalocker.LockException)):
+                result = dict(result, verification_lock_busy=True)
             return result
         except (OSError, GitUpdateError, version.MigrationError) as exc:
             result = dict(result, status='error', reason=str(exc))
@@ -753,7 +776,26 @@ def _channel_update(root, options):
             atomic_json(directory / 'git-channel.json', dict(result, checked_at=time.time()))
 
 
-def main():
+def _verify_local_checkout(options, *, retry_seconds: float = 5.0) -> dict:
+    from src.proj import PATH
+
+    deadline = time.monotonic() + retry_seconds
+    while True:
+        try:
+            result = _channel_update(PATH.main, options, verify_only=True)
+        except portalocker.LockException as exc:
+            # git-worker.lock is taken outside the reconciliation transaction.
+            result = dict(status='deferred', reason=_file_lock_reason(exc), verification_lock_busy=True)
+        if not result.get('verification_lock_busy'):
+            return result
+        logger.warning('Git checkout verification deferred: %s', result['reason'], extra={'console_stderr': True})
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return result
+        time.sleep(min(.5, remaining))
+
+
+def main(*, verify_only=False):
     from .config import installed_config
     from . import channels
     from src.shared.file_ops import atomic_json
@@ -764,21 +806,34 @@ def main():
     if paused():
         return 0
     options = config['watchdog']['jobs'].get('git_auto_update', {})
-    # Inspect the current checkout in this fresh process before any Git mutation.
-    from .install_check import check
     try:
-        check()
-    except Exception as exc:
-        logger.error('Could not reconcile installation requirements: %s', exc)
-    try:
-        result = check_and_update(options)
+        if verify_only:
+            result = _verify_local_checkout(options)
+        else:
+            from .install_check import check
+            try:
+                check()
+            except Exception as exc:
+                logger.error('Could not reconcile installation requirements: %s', exc)
+            result = check_and_update(options)
+            if result.get('verification_lock_busy'):
+                logger.warning('Git checkout verification deferred: %s', result['reason'], extra={'console_stderr': True})
+                result = _verify_local_checkout(options)
     except Exception as exc:
         result = {'status': 'error', 'reason': f'{type(exc).__name__}: {exc}'}
     # On checkout, do not import project modules after the tree changed.
     atomic_json(runtime_dir() / 'git-channel.json', dict(result, checked_at=time.time()))
     logger.info(json.dumps(result, ensure_ascii=False))
+    if not verify_only and result.get('checkout_attempted'):
+        # All worker, maintenance and code leases have been released. Load the
+        # checked-out candidate in a new interpreter, even if the merge reported an error.
+        verified = subprocess.run([sys.executable, '-m', 'src.automation.scheduling.git_update',
+                                   '--verify-checkout'], close_fds=True)
+        return verified.returncode or int(result.get('status') == 'error')
     return int(result.get('status') in {'error', 'blocked'})
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    if sys.argv[1:] not in ([], ['--verify-checkout']):
+        raise SystemExit('Usage: python -m src.automation.scheduling.git_update [--verify-checkout]')
+    raise SystemExit(main(verify_only=bool(sys.argv[1:])))

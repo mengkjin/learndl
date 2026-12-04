@@ -185,6 +185,19 @@ class InstallationCheckTest(unittest.TestCase):
         event, = (self.directory / 'parameter-publications').glob('*.json')
         self.assertEqual(json.loads(event.read_text())['status'], 'failed')
 
+    def test_checkout_launches_local_verification_in_a_new_interpreter(self):
+        import sys
+        with (patch('src.automation.scheduling.channels.enabled', return_value=True),
+              patch('src.automation.scheduling.config.installed_config', return_value={
+                  'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}),
+              patch.object(check, 'check'),
+              patch.object(git_update, 'check_and_update', return_value={'status': 'updated', 'checkout_attempted': True}),
+              patch.object(git_update.subprocess, 'run') as launch):
+            launch.return_value.returncode = 0
+            self.assertEqual(git_update.main(), 0)
+            launch.assert_called_once_with([sys.executable, '-m', 'src.automation.scheduling.git_update',
+                                           '--verify-checkout'], close_fds=True)
+
     def test_fresh_git_worker_checks_installation_even_when_fetch_is_disabled(self):
         order = []
         for enabled in (False, True):

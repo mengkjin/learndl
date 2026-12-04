@@ -4,5 +4,23 @@
       "50e72e441b691b44a03b93dad7aa2296024540d9606dd67239f4fd36f93ba67c",
       "f37ffdd8a7529eb897992474702572a622a7f0001fc47c29d7a228f6ee4775c9"
     ]
+  ],
+  "src/automation/scheduling/channels.py": [
+    [
+      "c6862b0021b5e22c9ccd6ee8e2b4045557ed9ec3ce22690ce042fb4e0ff67087",
+      "ae05825ce02307f425df41e10cf6db4b372892a28d3cd8f5bf226c15e35752b9"
+    ]
+  ],
+  "src/automation/scheduling/git_update.py": [
+    [
+      "4366af0f1a9e6f17be299677223f1884cf7c096cd7fa4d92e438a136fcd9b28d",
+      "13378dadcbb57bf30a2436a42b209b036bb7eb46bf09c13eea9f23dca9a61217"
+    ]
+  ],
+  "src/automation/scheduling/maintenance_gate.py": [
+    [
+      "38105310cafe18143266f68a845935ddfe85ee2d0968311bb4982eb82a4d5c01",
+      "71f8e4ce3731cf0adcc7d71e2317551794d1f2b4abde7ec2803cd7b141dc56c2"
+    ]
   ]
 }

@@ -6,6 +6,7 @@ __all__ = [
     'stamp',
     'duration',
     'MaintenanceSnapshot',
+    'lock_reason',
     'capture',
     'render',
     'record_failure',
@@ -13,6 +14,8 @@ __all__ = [
 ]
 from datetime import datetime, timezone
 import json
+import os
+from pathlib import Path
 import socket
 import sqlite3
 import time
@@ -25,6 +28,27 @@ from .config import runtime_dir
 from .autofix_store import state_dir
 
 PREFIX = 'maintenance-snapshot:'
+
+
+def lock_reason(path: Path, mode: str) -> str:
+    """Snapshot granted Linux locks matching this file's device and inode."""
+    pids = set()
+    try:
+        stat = path.stat()
+        identity = (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino)
+        for line in Path('/proc/locks').read_text().splitlines():
+            fields = line.split()
+            if len(fields) < 6 or fields[1] != 'FLOCK':
+                continue
+            if mode == 'shared' and fields[3] != 'WRITE':
+                continue
+            major, minor, inode = fields[5].split(':')
+            if (int(major, 16), int(minor, 16), int(inode)) == identity and int(fields[4]) > 0:
+                pids.add(int(fields[4]))
+    except (OSError, ValueError):
+        pass
+    holders = ','.join(map(str, sorted(pids))) or 'unknown'
+    return f'{mode} lock busy: {path}, holder PID(s): {holders}'
 
 
 def stamp(value):

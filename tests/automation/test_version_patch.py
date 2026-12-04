@@ -941,6 +941,43 @@ sys.stdin.buffer.read()
         self.assertIsNone(version.admission_reason(self.root, self.runtime))
         self.assertEqual(priority.read(store)['phase'], 'idle')
 
+    def test_local_verification_releases_worker_lock_between_retries_and_never_fetches(self):
+        self.apply()
+        store = self.control()
+        self.git_worker(store)
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        priority.write(store, dict(priority.read(store), phase='checkout', target=head))
+        lease = portalocker.Lock(self.scheduling / 'git_update.lock', timeout=0)
+        lease.acquire()
+        self.addCleanup(lease.release)
+
+        def unlock(*_args, **_kwargs):
+            with portalocker.Lock(self.scheduling / 'git-worker.lock', timeout=0):
+                lease.release()
+
+        from src.proj import PATH
+        with (patch.object(PATH, 'main', self.root),
+              patch.object(git_update, '_git', wraps=git_update._git) as git,
+              patch.object(git_update.logger, 'warning', side_effect=unlock) as log):
+            self.assertEqual(git_update._verify_local_checkout({})['status'], 'verified')
+            self.assertEqual(git_update._verify_local_checkout({})['status'], 'skipped')
+        log.assert_called_once()
+        self.assertIn('git_update.lock', str(log.call_args_list))
+        self.assertFalse(any('fetch' in call.args[1] for call in git.call_args_list))
+        self.assertEqual(priority.read(store)['verified_head'], head)
+
+    def test_local_verification_exhausts_retry_budget_without_clearing_pending(self):
+        store = self.control()
+        self.git_worker(store)
+        priority.write(store, dict(priority.read(store), phase='checkout', target='pending'))
+        with (portalocker.Lock(self.scheduling / 'git-worker.lock', timeout=0),
+              patch.object(git_update.time, 'sleep') as sleep):
+            result = git_update._verify_local_checkout({}, retry_seconds=0)
+        sleep.assert_not_called()
+        self.assertEqual(result['status'], 'deferred')
+        self.assertIn('git-worker.lock', result['reason'])
+        self.assertEqual(priority.read(store)['phase'], 'checkout')
+
     def test_verified_checkout_releases_daily_lane_when_patch_is_deferred(self):
         store = self.control()
         self.git_worker(store)

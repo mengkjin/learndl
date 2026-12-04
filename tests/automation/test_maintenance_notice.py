@@ -4,6 +4,7 @@ from __future__ import annotations
 __all__ = [
     'NoticeTest',
 ]
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,20 @@ class NoticeTest(unittest.TestCase):
         self.assertIn('Watchdog installation', notice.render(snapshot)[0])
         state['owner'] = 'autofix:repair'
         self.assertIn('repair', notice.render(snapshot)[0])
+
+    def test_lock_holder_pid_uses_device_and_inode_and_ignores_waiters(self):
+        with tempfile.NamedTemporaryFile() as stream:
+            path = Path(stream.name)
+            stat = path.stat()
+            key = f'{os.major(stat.st_dev):x}:{os.minor(stat.st_dev):x}:{stat.st_ino}'
+            table = (f'7: FLOCK ADVISORY READ 314 {key} 0 EOF\n'
+                     f'7: -> FLOCK ADVISORY WRITE 315 {key} 0 EOF\n'
+                     f'8: FLOCK ADVISORY WRITE 316 ff:ff:{stat.st_ino} 0 EOF')
+            with patch.object(Path, 'read_text', return_value=table):
+                self.assertEqual(notice.lock_reason(path, 'exclusive'),
+                                 f'exclusive lock busy: {path}, holder PID(s): 314')
+            with patch.object(Path, 'read_text', side_effect=PermissionError):
+                self.assertIn('PID(s): unknown', notice.lock_reason(path, 'shared'))
 
     def test_missing_ledgers_do_not_get_created(self):
         with tempfile.TemporaryDirectory() as temp:
