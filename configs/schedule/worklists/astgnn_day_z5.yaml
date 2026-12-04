@@ -1,13 +1,13 @@
+# Both fits completed; resume the failed evaluations from their checkpoints.
 fit:
   - astgnn/astgnn_day_z5_alpha_only
   - astgnn/astgnn_day_z5_no_graph
-  - astgnn/astgnn_day_z5_full
 
 mode: sparse
 lifecycle:
   step: 2
-stage: 0
+stage: 2
 short_test: false
-resume: false
+resume: true
 force: false
-rerun_mark: 1
+rerun_mark: 2
