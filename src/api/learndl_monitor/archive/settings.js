@@ -9,6 +9,9 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
   };
   let snapshot, archiveStatus, pending = false, reloading = false;
   let lastPoll = 0;
+  const dismissalKey = 'learndl-dismissed-restart-batch';
+  let dismissedBatch = localStorage.getItem(dismissalKey);
+  let displayedBatch = false;
   const element = (tag, text) => {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -29,6 +32,7 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
   const visible = key => !preferences.hidden.includes(serviceIds[key]);
   function showError(error) {
     const status = find('archive-batch');
+    displayedBatch = false;
     status.hidden = false;
     status.textContent = error.message;
   }
@@ -116,16 +120,22 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
         } catch (error) { showError(error); }
       }),
       maintenance(tr('退出项目档案','Exit Project Archive'),
-        tr('关闭项目档案及其受管服务，返回服务恢复页。','Stop Project Archive and its managed services, then open the recovery page.'), async () => {
+        tr('关闭项目档案及其受管服务。退出页可重新打开档案。','Stop Project Archive and its managed services. Reopen the archive from the exit page.'), async () => {
         if (!confirm(tr('关闭项目档案及其管理的所有服务？','Close Project Archive and all its managed services?'))) return;
         try {
           const {services} = await api('control/services');
           const row = services.find(item => item.id === 'experiments');
-          await api('control/action', {service:'experiments', action:'exit', pid:row?.pid, created:row?.created});
+          try {
+            await api('control/action', {service:'experiments', action:'exit', pid:row?.pid, created:row?.created});
+          } catch (error) {
+            // The archive can stop while forwarding the controller's response.
+            if (!(error instanceof TypeError)) throw error;
+          }
           const bridge = document.querySelector('.service-restart');
-          const destination = new URL('/?recovery=1', location.href);
+          const destination = new URL('/stopped', location.href);
           if (bridge?.dataset.consolePort) destination.port = bridge.dataset.consolePort;
-          location.assign(destination.href);
+          destination.searchParams.set('lang', tr('zh','en'));
+          location.replace(destination.href);
         } catch (error) { showError(error); }
       }),
     );
@@ -155,8 +165,18 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       (row.kind === 'tensorboard' ? 'TensorBoard' : 'Optuna');
   }
   function drawBatch(batch) {
-    if (!batch) return;
-    const status = find('archive-batch'), list = element('ul');
+    const status = find('archive-batch');
+    const batchKey = batch?.id ?? JSON.stringify(batch);
+    if (!batch || (!batch.active && (batchKey === dismissedBatch ||
+        JSON.stringify(batch) === sessionStorage.getItem('learndl-dismissed-restarts')))) {
+      if (displayedBatch) {
+        status.hidden = true;
+        status.replaceChildren();
+        displayedBatch = false;
+      }
+      return;
+    }
+    const list = element('ul');
     const states = {
       pending:tr('等待','Pending'), restarting:tr('重启中','Restarting'),
       restarted:tr('已重启','Restarted'), failed:tr('失败','Failed'), skipped:tr('已跳过','Skipped'),
@@ -165,6 +185,7 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     for (const row of targets) list.append(element('li',
       [targetName(row), 'PID ' + row.pid, states[row.state], row.error].filter(Boolean).join(' · ')));
     status.hidden = false;
+    displayedBatch = true;
     status.replaceChildren(element('strong', batch.active ? tr('正在重启服务','Restarting services') :
       tr('服务重启结果','Service restart results')), list);
     const failed = targets.filter(row => row.state === 'failed');
@@ -174,8 +195,9 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       } catch (error) { showError(error); }
     }));
     if (!batch.active) status.append(control(tr('关闭结果','Dismiss results'), () => {
-      sessionStorage.setItem('learndl-dismissed-restarts', JSON.stringify(batch));
-      status.hidden = true;
+      dismissedBatch = batchKey;
+      localStorage.setItem(dismissalKey, batchKey);
+      drawBatch(batch);
     }));
   }
   async function restart(targets, affected = false, retry = false, label = null) {
@@ -202,8 +224,8 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       snapshot = data;
       onResearch(data.services.find(row => row.id === 'research'));
       const batch = data.restart_batch;
-      if (batch && JSON.stringify(batch) !== JSON.stringify(previous)) {
-        if (JSON.stringify(batch) !== sessionStorage.getItem('learndl-dismissed-restarts')) drawBatch(batch);
+      if (JSON.stringify(batch) !== JSON.stringify(previous)) {
+        drawBatch(batch);
         render();
       } else if (find('archive-service-logs') && !find('archive-service-logs').children.length) render();
       if (JSON.stringify(data.preferences) !== JSON.stringify(preferences)) {
@@ -242,5 +264,10 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
   function update(status) {
     archiveStatus = status;
   }
+  addEventListener('storage', event => {
+    if (event.key !== dismissalKey) return;
+    dismissedBatch = event.newValue;
+    drawBatch(snapshot?.restart_batch);
+  });
   return {navigation, visible, render, otherServices, restart, poll, update};
 }

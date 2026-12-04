@@ -13,7 +13,7 @@ __all__ = []
 
 
 class ConsoleEntryTest(unittest.TestCase):
-    def test_root_bootstraps_current_token_but_api_still_requires_it(self):
+    def test_archive_entry_stop_page_and_authenticated_bridge(self):
         handlers = []
 
         class Server:
@@ -49,23 +49,39 @@ class ConsoleEntryTest(unittest.TestCase):
             handler.do_GET()
             return handler
 
+        local = {'Host': '127.0.0.1:8500'}
         manager.return_value.snapshot.return_value = {'state': 'running'}
-        request('/?lang=en', {'Host': '127.0.0.1:8500'}).send_header.assert_any_call(
-            'Location', 'http://127.0.0.1:8505/?lang=en')
-        manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'unavailable'}]
-        request('/', {'Host': '127.0.0.1:8500'}).send_header.assert_any_call('Location', '/?recovery=1')
+        request('/?lang=en', local).send_header.assert_any_call('Location', 'http://127.0.0.1:8505/?lang=en')
+        request('/?recovery=1&lang=en', local).send_header.assert_any_call('Location', 'http://127.0.0.1:8505/?lang=en')
+        manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'unavailable', 'error': '<broken>'}]
+        failure = request('/?lang=en', local)
+        failure.send_response.assert_called_once_with(503)
+        self.assertIn(b'Project Archive could not start.', failure.wfile.getvalue())
+        self.assertIn(b'&lt;broken&gt;', failure.wfile.getvalue())
         manager.return_value.submit.assert_called_once_with('experiments', 'start', None)
         manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'running'}]
-        forwarded = {'Host': '127.0.0.1:8500', 'X-Forwarded-Host': 'mac.example.ts.net',
-                     'X-Forwarded-Proto': 'https'}
+        forwarded = {**local, 'X-Forwarded-Host': 'mac.example.ts.net', 'X-Forwarded-Proto': 'https'}
         connecting = request('/?lang=en', forwarded)
         connecting.send_response.assert_called_once_with(200)
         self.assertIn(b'https://mac.example.ts.net:8505/?lang=en', connecting.wfile.getvalue())
-        for path in ('/?recovery=1', '/?review=1&recovery=1'):
-            page = request(path, {'Host': '127.0.0.1:8500'})
-            page.send_response.assert_called_once_with(200)
-            self.assertIn(b'content="fresh-token"', page.wfile.getvalue())
-            page.send_header.assert_any_call('Cache-Control', 'no-store')
+        self.assertIn(b'data-wait-route="true"', connecting.wfile.getvalue())
+
+        manager.return_value.submit.reset_mock()
+        manager.return_value.snapshot.side_effect = [{'state': 'stopping'}, {'state': 'stopped'}]
+        waiting = request('/stopped?lang=en', local)
+        self.assertIn(b'http-equiv="refresh"', waiting.wfile.getvalue())
+        stopped = request('/stopped?lang=en', local)
+        stopped.send_response.assert_called_once_with(200)
+        self.assertIn(b'Project Archive has stopped.', stopped.wfile.getvalue())
+        self.assertIn(b'href="/?lang=en"', stopped.wfile.getvalue())
+        self.assertNotIn(b'http-equiv="refresh"', stopped.wfile.getvalue())
+        self.assertNotIn(b'console-catalog', stopped.wfile.getvalue())
+        manager.return_value.submit.assert_not_called()
+
+        bridge = request('/service-restart', local)
+        bridge.send_response.assert_called_once_with(200)
+        self.assertIn(b'content="fresh-token"', bridge.wfile.getvalue())
+        bridge.send_header.assert_any_call('Cache-Control', 'no-store')
         wrong_host = request('/', {'Host': 'attacker.example:8500'})
         wrong_host.send_error.assert_called_once_with(403)
         wrong_origin = request('/', {'Host': '127.0.0.1:8500', 'Origin': 'http://attacker.example'})

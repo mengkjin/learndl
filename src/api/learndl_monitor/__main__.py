@@ -14,14 +14,14 @@ import threading
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 import webbrowser
 
 import portalocker
 import psutil
 
 from .preferences import Preferences
-from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin, role_page
+from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warnings import warning_response
 from . import upgrades
@@ -89,10 +89,12 @@ def main():
         def log_message(self, *args):
             pass
 
-        def authorized(self):
+        def local(self):
             return (self.headers.get('Host') == f'127.0.0.1:{args.port}'
-                    and self.headers.get('Origin', origin) == origin
-                    and self.headers.get('Authorization') == 'Bearer ' + token)
+                    and self.headers.get('Origin', origin) == origin)
+
+        def authorized(self):
+            return self.local() and self.headers.get('Authorization') == 'Bearer ' + token
 
         def reply(self, value, code=200):
             payload = json.dumps(value).encode()
@@ -102,68 +104,85 @@ def main():
             self.end_headers()
             self.wfile.write(payload)
 
+        def archive_entry_page(self, path, query):
+            params = [(key, value) for key, value in parse_qsl(query, keep_blank_values=True) if key != 'recovery']
+            suffix = '?' + urlencode(params) if params else ''
+            english = dict(params).get('lang') == 'en'
+            destination = '/' + suffix
+            wait_route = refresh = False
+            code = 200
+            if path == '/stopped':
+                current = manager.snapshot('experiments')
+                if current['state'] == 'stopping':
+                    message = ('正在退出项目档案…', 'Stopping Project Archive…')
+                    refresh = True
+                elif current['state'] == 'stopped' and not current.get('error'):
+                    message = ('项目档案已退出。', 'Project Archive has stopped.')
+                else:
+                    message = ('项目档案尚未退出。', 'Project Archive has not stopped.')
+            else:
+                with operations:
+                    current = manager.snapshot('experiments')
+                    connecting = current['state'] != 'running'
+                    if current['state'] == 'stopped':
+                        with suppress(ValueError, OSError, RuntimeError, portalocker.LockException):
+                            manager.submit('experiments', 'start', None).join(timeout=8)
+                        current = manager.snapshot('experiments')
+                if current['state'] == 'running':
+                    destination = project_origin(self.headers, 'experiments') + '/' + suffix
+                    wait_route = connecting and destination.startswith('https://')
+                    if not wait_route:
+                        self.send_response(302)
+                        self.send_header('Cache-Control', 'no-store')
+                        self.send_header('Location', destination)
+                        self.end_headers()
+                        return
+                    message = ('正在连接项目档案…', 'Connecting to Project Archive…')
+                elif current['state'] in ('starting', 'stopping', 'restarting'):
+                    message = ('正在等待项目档案就绪…', 'Waiting for Project Archive…')
+                    refresh = True
+                else:
+                    message = ('项目档案无法启动。', 'Project Archive could not start.')
+                    code = 503
+            page = (Path(__file__).parent / 'archive' / 'connect.html').read_text()
+            error = '' if is_guest(self.headers) else current.get('error', '')
+            values = {
+                '__LANG__': 'en' if english else 'zh',
+                '__TITLE__': 'Project Archive' if english else '项目档案',
+                '__MESSAGE__': message[english],
+                '__ARCHIVE_DESTINATION__': destination,
+                '__OPEN__': 'Open Project Archive' if english else '打开项目档案',
+                '__ERROR__': error,
+            }
+            for marker, value in values.items():
+                page = page.replace(marker, escape(value, quote=True))
+            page = page.replace('__REFRESH__', '<meta http-equiv="refresh" content="2">' if refresh else '')
+            page = page.replace('__WAIT_ROUTE__', 'true' if wait_route else 'false')
+            self.page(page, code=code)
+
+        def page(self, page, *, code=200, ancestor="'none'"):
+            self.send_response(code)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Referrer-Policy', 'same-origin')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Security-Policy', f"frame-ancestors {ancestor}; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(page.encode())
+
         def do_GET(self):
             request_url = urlsplit(self.path)
             path = request_url.path
-            if path == '/' and not any(part == 'recovery=1' for part in request_url.query.split('&')):
-                if self.headers.get('Host') != f'127.0.0.1:{args.port}' or self.headers.get('Origin', origin) != origin:
-                    return self.send_error(403)
-                with operations:
-                    current = manager.snapshot('experiments')
-                    connecting = current['state'] in ('stopped', 'starting', 'restarting')
-                    if current['state'] == 'stopped':
-                        with suppress(ValueError, OSError, RuntimeError, portalocker.LockException):
-                            worker = manager.submit('experiments', 'start', None)
-                            worker.join(timeout=8)
-                        current = manager.snapshot('experiments')
-                destination = project_origin(self.headers, 'experiments') + '/'
-                if request_url.query:
-                    destination += '?' + request_url.query
-                if connecting and current['state'] == 'running' and destination.startswith('https://'):
-                    page = (Path(__file__).parent / 'archive' / 'connect.html').read_text()
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'text/html; charset=utf-8')
-                    self.send_header('Cache-Control', 'no-store')
-                    self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
-                    self.end_headers()
-                    self.wfile.write(page.replace('__ARCHIVE_DESTINATION__', escape(destination, quote=True)).encode())
-                    return
-                self.send_response(302)
-                self.send_header('Cache-Control', 'no-store')
-                self.send_header('Location', destination if current['state'] == 'running' else '/?recovery=1')
-                self.end_headers()
-                return
-            if path in ('/', '/service-restart') or path in PAGE_ASSETS:
-                if (self.headers.get('Host') != f'127.0.0.1:{args.port}'
-                        or self.headers.get('Origin', origin) != origin):
+            if path in ('/', '/stopped', '/service-restart') or path in PAGE_ASSETS:
+                if not self.local():
                     self.send_error(403)
                     return
                 if path in PAGE_ASSETS:
                     return serve_page_asset(self, path)
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Referrer-Policy', 'same-origin')
-                self.send_header('Cache-Control', 'no-store')
                 if path == '/service-restart':
-                    self.send_header('Content-Security-Policy',
-                                     "frame-ancestors http://127.0.0.1:* https://*.ts.net:*; base-uri 'none'")
-                    self.end_headers()
                     page = Path(__file__).with_name('restart_bridge.html').read_text()
-                    self.wfile.write(page.replace('__CONSOLE_TOKEN__', token).encode())
-                    return
-                self.send_header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'")
-                self.end_headers()
-                page = Path(__file__).with_name('index.html').read_text()
-                guest = is_guest(self.headers)
-                syncthing_access = ('role="link" aria-disabled="true"' if guest else
-                                    'href="http://127.0.0.1:8384/" target="_blank" rel="noopener noreferrer"')
-                catalog = {'services': [dict(service, id=key, state='checking') for key, service in SERVICES.items()
-                                        if key not in ARCHIVE_SERVICES.values() and (not guest or key in GUEST_SERVICES)],
-                           'preferences': preferences.read()}
-                page = role_page(page, self.headers).replace('__CONSOLE_TOKEN__', token)
-                page = page.replace('__CONSOLE_CATALOG__', json.dumps(catalog).replace('<', '\\u003c'), 1)
-                self.wfile.write(page.replace('__SYNCTHING_ACCESS__', syncthing_access).encode())
-                return
+                    return self.page(page.replace('__CONSOLE_TOKEN__', token),
+                                     ancestor='http://127.0.0.1:* https://*.ts.net:*')
+                return self.archive_entry_page(path, request_url.query)
             if not self.authorized():
                 self.reply({'error': 'Session expired. Refresh the page to reconnect.'}, 403)
                 return

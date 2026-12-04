@@ -94,24 +94,12 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual(request('/api/restart-services', {'targets': targets}, guest=False)[0], 202)
         manager.return_value.restart_running.assert_called_once_with(targets, affected=False, retry=False)
         self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'}, guest=False)[0], 202)
-        guest_page = request('/?recovery=1')[1]
-        admin_page = request('/?recovery=1', guest=False)[1]
-        def catalog(page):
-            return json.loads(page.split(b'id="console-catalog">', 1)[1].split(b'</script>', 1)[0])
-
-        guest_catalog, admin_catalog = catalog(guest_page), catalog(admin_page)
-        self.assertNotIn('research', {row['id'] for row in guest_catalog['services']})
-        self.assertIn('research', {row['id'] for row in admin_catalog['services']})
-        archive = [row for row in admin_catalog['services'] if row['id'] in (
-            'experiments', 'model_preview', 'model_management', 'storage')]
-        self.assertEqual([(row['id'], row['zh']) for row in archive], [('experiments', '项目档案')])
-        self.assertTrue(all(row['state'] == 'checking' for row in admin_catalog['services']))
-        manager.return_value.snapshots.assert_not_called()
-        self.assertIn(b'data-monitor-role="guest"', guest_page)
-        self.assertIn(b'data-monitor-role="admin"', admin_page)
-        self.assertIn(b'id="syncthing-link" role="link" aria-disabled="true"', guest_page)
-        self.assertNotIn(b'http://127.0.0.1:8384/', guest_page)
-        self.assertIn(b'id="syncthing-link" href="http://127.0.0.1:8384/" target="_blank"', admin_page)
+        manager.return_value.snapshots.side_effect = lambda keys: [{'id': key} for key in keys]
+        manager.return_value.restart_status.return_value = None
+        guest_services = json.loads(request('/api/services')[1])['services']
+        admin_services = json.loads(request('/api/services', guest=False)[1])['services']
+        self.assertNotIn('research', {row['id'] for row in guest_services})
+        self.assertIn('research', {row['id'] for row in admin_services})
 
     def test_full_archive_exit_requires_local_access(self):
         with patch.object(console, 'STATE', self.state), patch.object(console, 'Manager') as manager, \

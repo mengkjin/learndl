@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import threading
@@ -216,7 +217,8 @@ class Manager:
         with self._restart_lock:
             if self._restart_batch is None:
                 return None
-            return {'active': self._restart_batch['active'], 'affected': self._restart_batch['affected'],
+            return {'id': self._restart_batch['id'], 'active': self._restart_batch['active'],
+                    'affected': self._restart_batch['affected'],
                     'services': self._restart_batch['services'].copy()}
 
     def restart_running(self, targets, *, affected=False, retry=False):
@@ -252,7 +254,7 @@ class Manager:
                         raise ValueError('Retry only failed targets from the previous batch')
                     retry_sources[key] = previous['sources'].get(key)
                 affected = previous['affected']
-            batch = {'active': True, 'affected': affected, 'sources': retry_sources,
+            batch = {'id': secrets.token_hex(12), 'active': True, 'affected': affected, 'sources': retry_sources,
                      'services': {key: {**target, 'state': 'pending'} for key, target in confirmed.items()}}
             self._restart_batch = batch
 

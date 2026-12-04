@@ -3,141 +3,72 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
-const source=fs.readFileSync('src/api/learndl_monitor/index.html','utf8').split('<script>')[1].split('</script>')[0];
-const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const ok=services=>({ok:true,status:200,json:async()=>({services})});
-function page(fetch,bus=[]){
- const listeners={},elements={},events={};
- class Channel{
-  constructor(){bus.push(this);}
-  postMessage(data){for(const other of bus)if(other!==this)queueMicrotask(()=>other.onmessage?.({data}));}
- }
- const context=vm.createContext({fetch,URL,URLSearchParams,AbortController,queueMicrotask,setTimeout,clearTimeout,setInterval:()=>{},BroadcastChannel:Channel,
-  DOMParser:class{parseFromString(){return {querySelector:()=>({content:'new-token'})};}},
-  sessionStorage:{setItem(){}},localStorage:{getItem:()=>null,setItem(){}},history:{replaceState(){}},location:new URL('http://127.0.0.1:8500/'),
-  document:{hidden:false,querySelector:()=>({content:'old-token'}),getElementById:id=>elements[id]??=( {} ),addEventListener:(name,callback)=>events[name]=callback},
-  window:{addEventListener:(name,callback)=>listeners[name]=callback},
- });
- vm.runInContext(fs.readFileSync('src/api/learndl_monitor/navigation.js','utf8'),context);
- vm.runInContext(source,context);
- vm.runInContext('render=()=>{}',context);
- return {context,listeners,events,elements,refresh:()=>vm.runInContext('refresh()',context)};
-}
-test('a change in one console refreshes the other without navigation',async()=>{
- const bus=[];let state='running',reads=0;
- const fetch=async()=>{reads++;return ok([{id:'tasks',state}]);};
- const first=page(fetch,bus),second=page(fetch,bus);
- await tick();await tick();
- state='stopped';await first.refresh();await tick();await tick();
- assert.equal(vm.runInContext('services[0].state',second.context),'stopped');
- const stableReads=reads;await tick();assert.equal(reads,stableReads,'broadcasts must settle');
-});
-test('focus and visibility refresh immediately and failures clear on recovery',async()=>{
- let failing=true,calls=0;
- const current=page(async()=>{calls++;if(failing)throw Error('offline');return ok([]);});
- await tick();assert.equal(current.elements.notice.textContent,'offline');
- failing=false;current.listeners.focus();await tick();
- assert.equal(current.elements.notice.textContent,'');
- const before=calls;current.events.visibilitychange();await tick();assert.ok(calls>before);
-});
-test('overlapping refreshes are serialized and rerun after pending response',async()=>{
- let release,calls=0;
- const current=page(()=>{calls++;return calls===1?new Promise(resolve=>release=resolve):Promise.resolve(ok([]));});
- current.listeners.focus();current.listeners.online();assert.equal(calls,1);
- release(ok([]));await tick();await tick();assert.equal(calls,2);
-});
-test('an old tab recovers credentials after a server restart',async()=>{
- const calls=[];
- const current=page(async(path,options)=>{
-  calls.push(path);
-  if(path==='/?recovery=1')return {ok:true,text:async()=>'<meta name="console-token" content="new-token">'};
-  return options.headers.Authorization==='Bearer new-token'?ok([]):{status:403,ok:false};
- });
- await tick();await tick();
- assert.deepEqual(calls,['/api/services','/?recovery=1','/api/services']);
- assert.equal(current.elements.notice.textContent,'');
-});
+const navigation=fs.readFileSync('src/api/learndl_monitor/navigation.js','utf8');
+const settings=fs.readFileSync('src/api/learndl_monitor/archive/settings.js','utf8');
 
-test('console restart confirms once and waits for the new instance before reloading',async()=>{
- const operations=[];
- let reconnects=0,reloads=0;
- const current=page(async(path,options)=>{
-  if(path==='/api/restart'){
-   operations.push(JSON.parse(options.body));
-   return {ok:true,json:async()=>({instance:'old'})};
-  }
-  if(operations.length&&++reconnects===1)throw Error('Restarting');
-  return {ok:true,json:async()=>({services:[],instance:reconnects>2?'new':'old'})};
- });
- await tick();
- current.context.location.reload=()=>{reloads++;};
- current.context.confirm=()=>false;
- await current.elements['restart-console'].onclick();
- assert.deepEqual(operations,[]);
- current.context.confirm=()=>true;
- current.context.setTimeout=(callback,delay)=>delay===500?queueMicrotask(callback):undefined;
- await current.elements['restart-console'].onclick();
- assert.deepEqual(operations,[{}]);
- assert.equal(reconnects,3);
- assert.equal(reloads,1);
-});
-
-test('bulk restart sends the identities of running services only',async()=>{
- const services=[
-  {id:'tasks',state:'running',pid:42,created:100,zh:'任务中心'},
-  {id:'storage',state:'stopped',zh:'存储洞察'},
- ];
- let targets;
- const current=page(async(path,options)=>{
-  if(path!=='/api/restart-services')return ok(services);
-  targets=JSON.parse(options.body).targets;
-  return {ok:true,json:async()=>({restart_batch:null})};
- });
- await tick();
- current.context.confirm=message=>{
-  assert.match(message,/任务中心/);
-  assert.doesNotMatch(message,/存储洞察/);
-  return true;
- };
- await current.elements['restart-services'].onclick();
- assert.deepEqual(targets,[{id:'tasks',pid:42,created:100}]);
-});
-test('mobile service links keep the browser host, port, deep link and language', async()=>{
- const current=page(async()=>ok([]));
- await tick();
- current.context.location=new URL('https://console.fixture.ts.net/');
- vm.runInContext("lang='en'",current.context);
- const link=address=>vm.runInContext('serviceAddress('+JSON.stringify(address)+')',current.context);
- assert.equal(link('http://127.0.0.1:8507/preview?run=a#details'),
+test('mobile service links keep the browser host, port, deep link and language', ()=>{
+ const context=vm.createContext({URL,window:{},document:{},location:new URL('https://console.fixture.ts.net/')});
+ vm.runInContext(navigation,context);
+ assert.equal(vm.runInContext("monitorNavigation.address('http://127.0.0.1:8507/preview?run=a#details','en')",context),
   'https://console.fixture.ts.net:8507/preview?run=a&lang=en#details');
- current.context.location=new URL('http://127.0.0.1:8500/');
- assert.equal(link('http://127.0.0.1:8503/report'),'http://127.0.0.1:8503/report?lang=en');
 });
+
 test('mobile startup waits for publication of the requested port', async()=>{
- const current=page(async()=>ok([]));
- await tick();
- current.context.location=new URL('https://console.fixture.ts.net/');
  let checks=0;
- current.context.fetch=async path=>{
-  assert.equal(path,'/monitor-navigation.js');
-  return {ok:true,headers:{get:()=>++checks===1?'443,8500':'443,8500,8505'}};
- };
- current.context.setTimeout=(callback,delay)=>delay===500?queueMicrotask(callback):undefined;
- await vm.runInContext("monitorNavigation.waitForRoute('http://127.0.0.1:8505', 'zh')",current.context);
+ const context=vm.createContext({
+  URL,AbortController,location:new URL('https://console.fixture.ts.net/'),window:{},document:{},
+  clearTimeout(){},setTimeout:(callback,delay)=>delay===500?queueMicrotask(callback):undefined,
+  fetch:async path=>{
+   assert.equal(path,'/monitor-navigation.js');
+   return {ok:true,headers:{get:()=>++checks===1?'443,8500':'443,8500,8505'}};
+  },
+ });
+ vm.runInContext(navigation,context);
+ await vm.runInContext("monitorNavigation.waitForRoute('http://127.0.0.1:8505', 'zh')",context);
  assert.equal(checks,2);
 });
 
-test('service restart returns to the same service page and uses the new storage token', async()=>{
- const current=page(async()=>ok([]));
- await tick();
- const resolve=(id,url,path)=>vm.runInContext(
-  `restartIntent.set('return-to', ${JSON.stringify(path)});restartReturnAddress(${JSON.stringify({id,url})})`,current.context);
- assert.equal(resolve('tasks','http://127.0.0.1:8502','/remote?host=server#state'),
-  'http://127.0.0.1:8502/remote?host=server&lang=zh#state');
- assert.equal(resolve('storage','http://127.0.0.1:8503/new-token','/old-token'),
-  'http://127.0.0.1:8503/new-token?lang=zh');
- assert.equal(resolve('tasks','http://127.0.0.1:8502','//other.invalid/path'),
-  'http://127.0.0.1:8502/?lang=zh');
+test('closed restart results stay closed on reentry and a new batch is shown', async()=>{
+ const memory=new Map();
+ const status={active:false,services:{tasks:{id:'tasks',pid:42,state:'restarted'}}};
+ let batch={...status,id:'first'};
+ function page(){
+  const element=()=>({hidden:true,children:[],
+   append(...children){this.children.push(...children);},
+   replaceChildren(...children){this.children=children;},
+  });
+  const banner=element();
+  const listeners={};
+  const context=vm.createContext({
+   localStorage:{getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)},
+   sessionStorage:{getItem:()=>null},
+   document:{getElementById:id=>id==='archive-batch'?banner:null,createElement:element},
+   addEventListener:(type,listener)=>{listeners[type]=listener;},
+   api:async()=>({restart_batch:batch,services:[],preferences:{order:[],hidden:[]}}),
+  });
+  vm.runInContext(settings,context);
+  vm.runInContext(`const controller=createArchiveSettings({
+   api,tr:(_zh,en)=>en,serviceIds:{},titles:{},preferences:{order:[],hidden:[]},onResearch(){}
+  });`,context);
+  return {banner,listeners,poll:()=>vm.runInContext('controller.poll(true)',context)};
+ }
+ const first=page(), second=page();
+ await first.poll();
+ await second.poll();
+ assert.equal(first.banner.hidden,false);
+ first.banner.children.find(child=>child.textContent==='Dismiss results').onclick();
+ assert.equal(first.banner.hidden,true);
+ const [key,newValue]=Array.from(memory.entries())[0];
+ second.listeners.storage({key,newValue});
+ assert.equal(second.banner.hidden,true);
+ const fresh=page();
+ await fresh.poll();
+ assert.equal(fresh.banner.hidden,true);
+ batch={...status,id:'second'};
+ await fresh.poll();
+ assert.equal(fresh.banner.hidden,false);
+ assert.equal(fresh.banner.children[0].textContent,'Service restart results');
 });
 
 test('inline restart checks the active service origin and PID before submitting', async()=>{

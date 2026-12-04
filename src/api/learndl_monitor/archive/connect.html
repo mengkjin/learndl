@@ -1,23 +1,33 @@
 <!doctype html>
-<html lang="zh">
+<html lang="__LANG__">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Project Archive</title>
-<main>
-  <p id="connection-status" role="status"></p>
-  <p><a id="archive-destination" href="__ARCHIVE_DESTINATION__">项目档案 · Project Archive</a></p>
-  <p><a href="/?recovery=1">服务恢复 · Service recovery</a></p>
+__REFRESH__
+<title>__TITLE__</title>
+<link rel="icon" href="/monitor-favicon.png">
+<style>
+  :root {color-scheme:dark;background:#10161e;color:#e2e8f0;font:16px/1.55 system-ui,sans-serif}
+  main {max-width:34rem;margin:12vh auto 0;padding:0 20px}
+  h1 {font-size:26px}
+  a {display:inline-block;color:#97e3d5;background:#203236;border:1px solid #3e6763;border-radius:6px;padding:8px 14px}
+  pre {white-space:pre-wrap;overflow-wrap:anywhere}
+  pre:empty {display:none}
+</style>
+<body data-wait-route="__WAIT_ROUTE__">
+<main aria-labelledby="entry-title">
+  <h1 id="entry-title">__TITLE__</h1>
+  <p id="connection-status" role="status">__MESSAGE__</p>
+  <pre>__ERROR__</pre>
+  <a id="archive-destination" href="__ARCHIVE_DESTINATION__">__OPEN__</a>
 </main>
 <script src="/monitor-navigation.js"></script>
 <script>
-const archiveLink = document.getElementById('archive-destination');
-const requestedLanguage = new URL(archiveLink.href).searchParams.get('lang');
-const lang = requestedLanguage || monitorNavigation.language();
-document.documentElement.lang = lang === 'en' ? 'en' : 'zh';
-const connectionStatus = document.getElementById('connection-status');
-connectionStatus.textContent = lang === 'en' ? 'Connecting to Project Archive…' : '正在连接项目档案…';
-monitorNavigation.waitForRoute(archiveLink.href, lang)
-  .then(() => location.replace(archiveLink.href))
-  .catch(error => { connectionStatus.textContent = error.message; });
+if (document.body.dataset.waitRoute === 'true') {
+  const archiveLink = document.getElementById('archive-destination');
+  monitorNavigation.waitForRoute(archiveLink.href, document.documentElement.lang)
+    .then(() => location.replace(archiveLink.href))
+    .catch(error => { document.getElementById('connection-status').textContent = error.message; });
+}
 </script>
+</body>
 </html>

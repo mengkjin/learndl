@@ -127,6 +127,7 @@ body {max-width:1640px;margin:16px auto}
 .archive-other .monitor-panel small {display:block;padding:3px 6px}
 #archive-batch {padding:10px;margin-bottom:12px;background:#17212c;border:1px solid #344355;border-radius:8px}
 #archive-batch ul {margin:5px 0}
+#monitor-warning-root:not([hidden]) + #archive-batch[hidden] + #archive-tabs {margin-block-start:0}
 .archive-task-shadow {display:block;min-width:0}
 .archive-mail-issues {overflow-wrap:anywhere}
 @media(max-width:760px) {
@@ -147,9 +148,9 @@ body {max-width:1640px;margin:16px auto}
 </div></header>
 <div id="archive-control-registration" hidden>__RESTART_BUTTON__</div>
 <div id="monitor-warning-root" data-token-meta="archive-token" hidden></div>
+<div id="archive-batch" role="status" hidden></div>
 <nav role="tablist" id="archive-tabs"></nav>
 <div id="archive-tab-tooltip" role="tooltip" hidden></div>
-<div id="archive-batch" role="status" hidden></div>
 <div id="archive-pages"></div>
 <template id="archive-settings-template">
   <div class="archive-settings">
