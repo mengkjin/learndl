@@ -56,6 +56,30 @@ class MailNotificationTest(unittest.TestCase):
         assert isinstance(stats, dict)
         return stats
 
+    def test_git_archive_before_patch_is_independent_of_smtp_retry(self):
+        from src.automation.scheduling import git_update
+
+        result = dict(before='a' * 40, after='b' * 40, changed_files=['worker.py'])
+        with (
+            patch.object(git_update, 'runtime_dir', return_value=self.root / 'runtime'),
+            patch('src.proj.PATH', SimpleNamespace(email_outbox=self.outbox)),
+            patch.object(Email, 'recipient', return_value='ops@example.test'),
+        ):
+            key = git_update.queue_update_email(result, self.root)
+            Email.archive_only('Unrelated notice', 'regular worker will publish this')
+            for _ in range(2):
+                git_update._publish_verified_update(self.root, result, result['after'])
+            self.smtp.assert_not_called()
+            item, = self.received()
+            self.assertEqual(item['metadata']['notification_id'], 'git-update:' + key)
+            with patch.object(Email, 'retain_notification', side_effect=AssertionError('duplicate retention')):
+                self.smtp.side_effect = [OSError('offline'), None]
+                self.assertFalse(git_update.deliver_update_emails(Email.send, notice_id=key))
+                with patch('time.time', return_value=4e9):
+                    self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+            self.assertEqual(self.smtp.call_count, 2)
+            self.assertEqual(len(self.records()), 2)
+
     def test_autofix_failure_retains_original_and_worker_recovers_after_publisher_failure(self):
         original = self.root / 'report.pdf'
         original.write_bytes(b'original attachment')

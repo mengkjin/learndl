@@ -93,6 +93,9 @@ class TrainingMaintenanceTest(TestCase):
         conf = base / 'configs'
         conf.mkdir()
         (conf / 'model.yaml').write_text('model: saved\n')
+        (base / 'metadata').mkdir()
+        lifecycle = base / 'metadata/lifecycle.yaml'
+        lifecycle.write_text('state: active\n')
         config = SimpleNamespace(
             module_type='nn', is_null_model=False, base_path=SimpleNamespace(base=base, conf=lambda: conf),
             submodels=['best'], boost_head_config=None, model_num_list=[0, 1], short_test=False,
@@ -127,6 +130,7 @@ class TrainingMaintenanceTest(TestCase):
         recorder.purge_retrained_model_preds.assert_called_once_with()
         self.assertEqual(pause.ticket['completed'], [[20240102, 0], [20240102, 1]])
         self.assertEqual(pause.ticket['retrained'], [[20240102, 1]])
+        self.assertIn('metadata/lifecycle.yaml', pause.ticket['config_files'])
         request = maintenance.candidate(self.store)
         assert request is not None
         self.assertEqual(request['id'], pause.ticket['id'])
@@ -148,6 +152,50 @@ class TrainingMaintenanceTest(TestCase):
         maintenance.cancel(self.store, request['id'])
         self.assertEqual(self.store.get(request['id'])['phase'], 'cancelled')
         self.assertIsNone(maintenance.candidate(self.store))
+
+    def test_old_and_new_saved_tickets_execute_after_lifecycle_move(self):
+        from hashlib import sha256
+
+        base = self.root / 'build'
+        config = base / 'configs'
+        config.mkdir(parents=True)
+        old = config / 'lifecycle.yaml'
+        old.write_text('state: active\n')
+        weight = base / 'archive/0/20240102/best/state_dict.pt'
+        weight.parent.mkdir(parents=True)
+        weight.write_bytes(b'saved weights')
+        ticket = dict(entry='model', worklist=None, model_path=str(base), email=False, short_test=False,
+                      completed=[[20240102, 0]], start=20240102, end=20240103, stage=0,
+                      weights={weight.relative_to(base).as_posix(): sha256(weight.read_bytes()).hexdigest()})
+        tickets = self.root / 'maintenance-resumes'
+        tickets.mkdir()
+        def save_ticket(name, path):
+            saved = dict(ticket, id=name, config_files={path.relative_to(base).as_posix(): sha256(path.read_bytes()).hexdigest()})
+            (tickets / f'{name}.json').write_text(json.dumps(saved))
+        save_ticket('old', old)
+        (base / 'metadata').mkdir()
+        current = old.rename(base / 'metadata/lifecycle.yaml')
+        save_ticket('new', current)
+
+        def resume(**kwargs):
+            args, options = {}, {}
+            maintenance.configure_resume(args, options)
+            self.assertEqual(args['base_path'], base)
+            self.assertEqual(options['resume'], 1)
+            self.assertEqual(maintenance.validate_active_checkpoint(), [(20240102, 0)])
+            maintenance.validate_remaining_nodes([(20240102, 0), (20240103, 0)], [(20240103, 0)])
+            return SimpleNamespace(success=True, execution_success=True)
+
+        entry = Mock(side_effect=resume)
+        with (patch.object(sys, 'argv', []),
+              patch('src.shared.dynamic_import.dynamic_modules', return_value=[SimpleNamespace(main=entry)])):
+            for name in ('old', 'new'):
+                maintenance.execute({'id': name})
+            self.assertEqual(entry.call_count, 2)
+            current.write_text('state: changed\n')
+            for name in ('old', 'new'):
+                with self.assertRaisesRegex(ValueError, 'metadata/lifecycle.yaml'):
+                    maintenance.execute({'id': name})
 
     def test_daily_waits_for_active_fit_and_takes_priority_over_queued_nn_fit(self):
         production_started, production_done, research_started, research_queued = (Event() for _ in range(4))

@@ -87,12 +87,31 @@ class OnlineInstallTest(unittest.TestCase):
         with patch.object(impact, 'COMPATIBLE_SOURCE_UPGRADES', {key: {('old', new)}}):
             self.assertEqual(impact.classify(self.plan, self.directory)['mode'], 'compatible')
 
+    def test_reviewed_training_ticket_upgrade_is_compatible_only_for_exact_pair(self):
+        key = 'src/automation/scheduling/training_maintenance.py'
+        old = '50e72e441b691b44a03b93dad7aa2296024540d9606dd67239f4fd36f93ba67c'
+        new = 'f37ffdd8a7529eb897992474702572a622a7f0001fc47c29d7a228f6ee4775c9'
+        path = self.directory / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['sources'][key] = old
+        path.write_text(json.dumps(manifest))
+        sources = impact.sources()
+        for digest, mode in ((new, 'compatible'), ('unreviewed', 'exclusive')):
+            with patch.object(impact, 'sources', return_value={**sources, key: digest}):
+                self.assertEqual(impact.classify(self.plan, self.directory)['mode'], mode)
+
     def test_business_sources_do_not_trigger_install_and_unknown_sources_are_protected(self):
         for source in impact.BUSINESS_SOURCES:
             self.assertIn(source, impact.sources())
         path = self.directory / 'manifest.json'
         manifest = json.loads(path.read_text())
         manifest['sources']['src/automation/scheduling/notification_content.py'] = 'old'
+        manifest['sources']['src/automation/nightly_maintenance.py'] = 'old'
+        del manifest['sources']['src/automation/nightly_factor_repair.py']
+        self.assertEqual(impact.protected_sources({
+            'src/automation/nightly_maintenance.py', 'src/automation/nightly_factor_repair.py',
+            'src/automation/scheduling/nightly_window.py', 'src/automation/scheduling/training_maintenance.py',
+        }), {'src/automation/scheduling/nightly_window.py', 'src/automation/scheduling/training_maintenance.py'})
         path.write_text(json.dumps(manifest))
         self.assertEqual(impact.classify(self.plan, self.directory)['mode'], 'config')
         with patch.object(impact, 'sources', return_value={

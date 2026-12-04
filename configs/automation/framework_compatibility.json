@@ -1,1 +1,8 @@
-{}
+{
+  "src/automation/scheduling/training_maintenance.py": [
+    [
+      "50e72e441b691b44a03b93dad7aa2296024540d9606dd67239f4fd36f93ba67c",
+      "f37ffdd8a7529eb897992474702572a622a7f0001fc47c29d7a228f6ee4775c9"
+    ]
+  ]
+}

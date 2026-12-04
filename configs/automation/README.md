@@ -1051,6 +1051,12 @@ until their next installation records the exact location.
 
 The check compares effective host configuration, installed framework source hashes,
 bootstrap/policy copies, live unit contents, timer state and desktop autostart. Plain business source changes that require no publication are silent.
+This includes the nightly maintenance workflow and its factor repair implementation
+(`src/automation/nightly_maintenance.py` and `src/automation/nightly_factor_repair.py`).
+The scheduler's nightly admission window and training pause/resume protocol remain protected.
+The v0.7.23 lifecycle-path transition in `training_maintenance.py` is registered
+in `framework_compatibility.json`. Tickets with either lifecycle path validate
+the migrated file's checksum. Only the reviewed old-to-new digest pair qualifies.
 Installation drift produces one durable email per observed difference episode,
 with file/configuration differences and the exact preview and deferred-installation
 commands. Unrelated commits do not repeat the notice. SMTP failures retry through

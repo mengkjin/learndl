@@ -136,7 +136,7 @@ def _publish(root, folder, metadata, config):
     atomic_json(folder / 'published.json', {'package_id': record['id']})
 
 
-def deliver_pending(root, *, config=None, max_messages=20):
+def deliver_pending(root, *, config=None, max_messages=20, notification_id=None):
     """Return delivery progress without sharing the SMTP lock or credentials."""
     root = Path(root).resolve()
     stats = {'pending': 0, 'published': 0, 'oldest_pending': None, 'error': None}
@@ -151,7 +151,8 @@ def deliver_pending(root, *, config=None, max_messages=20):
             return stats
         with locked(config, 'mail-notifications'):
             pending = []
-            for folder in real_tree(spool).iterdir():
+            folders = real_tree(spool).iterdir() if notification_id is None else [_directory(root, notification_id)]
+            for folder in folders:
                 if not re.fullmatch(r'[0-9a-f]{64}', folder.name):
                     continue
                 try:

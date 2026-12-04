@@ -23,6 +23,8 @@ PROTOCOL = 2
 # protected. These modules contain implementation details behind existing entrypoints.
 BUSINESS_SOURCES = frozenset({
     'src/automation/console.py',
+    'src/automation/nightly_maintenance.py',
+    'src/automation/nightly_factor_repair.py',
     'src/automation/patch_diagnostics.py',
     'src/automation/scheduling/maintenance_notice.py',
     'src/automation/scheduling/notification_content.py',

@@ -438,7 +438,7 @@ class Email(BoundLogger, metaclass=NoInstance):
              project_attachments: bool = False, title_prefix: str | None = f'Learndl [{MACHINE.nickname}]:',
              confirmation_message: str = '', queue_on_failure: bool = True,
              delivery_id: str | None = None, mail_sync: bool | None = None,
-             archive_task: bool = False) -> bool:
+             archive_task: bool = False, already_retained: bool = False) -> bool:
         """Prepare bounded mail; True only when all parts have SMTP acceptance.
 
         Automatic mail has a single durable outbox owner. External callers use
@@ -452,8 +452,10 @@ class Email(BoundLogger, metaclass=NoInstance):
                 return False
         message = cls.message(title, body, recipient, attachments=attachments, project_attachments=project_attachments,
                               title_prefix=title_prefix, local_only=not smtp)
-        notice = cls.retain_notification(message, override=mail_sync, main_task=archive_task,
-                                         notification_id=delivery_id, smtp=smtp)
+        if already_retained and not delivery_id:
+            raise ValueError('An already retained notification requires its delivery ID')
+        notice = delivery_id if already_retained else cls.retain_notification(
+            message, override=mail_sync, main_task=archive_task, notification_id=delivery_id, smtp=smtp)
         if not smtp:
             return False
         if not queue_on_failure:

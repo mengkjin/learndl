@@ -47,11 +47,15 @@ def _mail_store() -> RunStore:
     return store
 
 
+def _update_notice_id(root, before, after):
+    key = json.dumps([str(root.resolve()), before, after])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 def queue_update_email(result: dict, root: Path) -> str:
     """Persist one success notice per repository/commit transition before sending."""
     from src.proj import MACHINE
-    key = json.dumps([str(root.resolve()), result['before'], result['after']])
-    notice_id = hashlib.sha256(key.encode()).hexdigest()
+    notice_id = _update_notice_id(root, result['before'], result['after'])
     data = dict(result, repository=str(root.resolve()), host=MACHINE.name,
                 updated_at=datetime.now(timezone.utc).isoformat())
     store = _mail_store()
@@ -160,6 +164,53 @@ def _queue_completed_patch_mail(store: RunStore) -> bool:
     return True
 
 
+def _updated_message(data):
+    files = data.get('changed_files', [])
+    body = (f'Host: {data["host"]}\nRepository: {data["repository"]}\n'
+            f'Branch: master (origin/master)\nUpdated at: {data["updated_at"]}\n'
+            f'Before: {data["before"]}\nAfter: {data["after"]}\n'
+            f'Changed files ({len(files)}):\n' + '\n'.join(files[:100]))
+    if len(files) > 100:
+        body += f'\n... {len(files) - 100} more; see watchdog state for the full list.'
+    body += '\nFollow-up: ' + ('; '.join(data.get('follow_up', [])) or 'none detected')
+    subject = f'Watchdog Git Updated - {data["host"]} - {data["after"][:12]}'
+    return subject, body
+
+
+def _publish_verified_update(root, state, head):
+    """Publish the queued transition from fresh verified code before migration takes its time."""
+    if not state.get('before'):
+        return
+    key = _update_notice_id(root, state['before'], head)
+    try:
+        store = _mail_store()
+        with store.connect() as db:
+            row = db.execute('SELECT data FROM git_update_mail WHERE id=?', (key,)).fetchone()
+        if row is None:
+            return
+        from src.automation.artifact_exchange.mail_spool import deliver_pending, publisher_wants_mail
+        from src.proj import MACHINE, PATH
+        from src.proj.util.web.emailer import Email
+
+        if not publisher_wants_mail():
+            return
+        data = json.loads(row[0])
+        delivery_id = f'git-update:{key}'
+        if not data.get('archive_retained'):
+            subject, body = _updated_message(data)
+            message = Email.message(subject, body, local_only=not MACHINE.emailable)
+            if not Email.retain_notification(message, notification_id=delivery_id, smtp=MACHINE.emailable):
+                return
+            data['archive_retained'] = True
+            with store.connect() as db:
+                db.execute('UPDATE git_update_mail SET data=? WHERE id=?', (json.dumps(data), key))
+        result = deliver_pending(PATH.email_outbox, notification_id=delivery_id)
+        if result['error']:
+            logger.warning('Git archive pending for %s: %s', head, result['error'])
+    except Exception as exc:
+        logger.warning('Git update archive deferred for %s: %s', head, exc)
+
+
 def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> bool:
     """Retry pending notices each watchdog tick; only mark delivered after SMTP success."""
     store = _mail_store()
@@ -204,15 +255,9 @@ def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> 
             subject = f'Watchdog Git Update Paused - {data["host"]} - Local changes'
             body = _repository_notice_body(data)
         else:
-            files = data.get('changed_files', [])
-            body = (f'Host: {data["host"]}\nRepository: {data["repository"]}\n'
-                    f'Branch: master (origin/master)\nUpdated at: {data["updated_at"]}\n'
-                    f'Before: {data["before"]}\nAfter: {data["after"]}\n'
-                    f'Changed files ({len(files)}):\n' + '\n'.join(files[:100]))
-            if len(files) > 100:
-                body += f'\n... {len(files) - 100} more; see watchdog state for the full list.'
-            body += '\nFollow-up: ' + ('; '.join(data.get('follow_up', [])) or 'none detected')
-            subject = f'Watchdog Git Updated - {data["host"]} - {data["after"][:12]}'
+            subject, body = _updated_message(data)
+            if data.get('archive_retained'):
+                mail_options['already_retained'] = True
         try:
             sent = sender(subject, body,
                           confirmation_message='Learndl automatic Git update', queue_on_failure=False,
@@ -389,6 +434,7 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None):
         except (OSError, GitUpdateError) as exc:
             priority.write(store, dict(state, phase='blocked', reason=str(exc), version_verified=False))
             return {'status': 'blocked', 'reason': str(exc)}
+        _publish_verified_update(root, state, head)
         result = {'status': 'verified', 'after': head}
         if migrate is not None:
             # The mail worker can now load the verified checkout even if a
