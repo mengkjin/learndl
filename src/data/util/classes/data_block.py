@@ -1380,7 +1380,9 @@ class DataBlock:
                 new_block = cls.load_from_db(db_src , db_key , dates = update_dates , use_alt = use_alt , vb_level = vb_level) # no feature selection here
                 block = block.merge_others(new_block , inplace = True)
             if (update_dates and loaded) or not cls.path_raw(db_src , db_key).exists():
-                block.save_dump()
+                # A cold cache or a merge with new features can lose the raw flags.
+                # The block still contains all source columns until the alignment below.
+                block.set_flags(category = 'raw' , db_src = db_src , db_key = db_key).save_dump()
             block = block.align(date = dates.dates , feature = feature , inplace = True)
         else:
             block = cls.load_from_db(db_src , db_key , dates = dates , feature = feature , use_alt = use_alt , vb_level = vb_level)
