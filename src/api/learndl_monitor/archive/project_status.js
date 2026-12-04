@@ -15,7 +15,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
   };
   function hostCard({host, local, stale, version}) {
     const card = element('section'), header = element('header');
-    const heading = element('h2', tr(local ? '本机' : '服务器', local ? 'Local computer' : 'Server') + ' · ' + host);
+    const heading = element('h3', tr(local ? '本机' : '服务器', local ? 'Local computer' : 'Server') + ' · ' + host);
     header.append(heading);
     if (stale) header.append(element('small', tr('同步状态过期', 'Stale snapshot')));
     const fields = element('dl');
@@ -58,7 +58,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
       card.append(details);
     }
     const count = Number.isInteger(version.remaining) ? version.remaining : null;
-    card.append(element('h3', tr('待应用补丁','Pending patches') + (count === null ? '' : ' · ' + count)));
+    card.append(element('h4', tr('待应用补丁','Pending patches') + (count === null ? '' : ' · ' + count)));
     const pendingPatches = version.pending_patches ?? (version.patch ? [{id:version.patch,script:version.script}] : []);
     if (pendingPatches.length) {
       const list = element('ul');
@@ -79,7 +79,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
   function render() {
     const content = [];
     if (error || !data) {
-      const notice = element('p',error || tr('正在读取项目现状…','Loading project status…'));
+      const notice = element('p',error || tr('正在读取版本信息…','Loading version information…'));
       notice.setAttribute('role','status');
       content.push(notice);
     }
@@ -89,7 +89,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
       list.append(...data.map(hostCard));
       if (!data.some(host => !host.local)) {
         const empty = element('section');
-        empty.append(element('h2',tr('服务器','Server')),
+        empty.append(element('h3',tr('服务器','Server')),
           element('p',tr('等待 Syncthing 同步服务器的版本快照。','Waiting for the server version snapshot from Syncthing.')));
         list.append(empty);
       }
@@ -107,7 +107,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
       data = result.hosts;
       error = '';
     } catch (failure) {
-      error = tr('读取项目现状失败。','Could not load project status.') + ' ' + failure.message;
+      error = tr('读取版本信息失败。','Could not load version information.') + ' ' + failure.message;
     } finally {
       pending = false;
       render();

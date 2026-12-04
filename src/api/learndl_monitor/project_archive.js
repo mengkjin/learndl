@@ -9,27 +9,29 @@ function experimentName(row) {
   return name?.replace(/\.(?:zip|sqlite3?|db)$/i, '') || row.kind + ' · ' + row.pid;
 }
 
-function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onResearch, openResearch, onInstances}) {
+function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onResearch, openResearch, onManagement}) {
   const find = id => document.getElementById(id);
   const guest = document.documentElement.dataset.monitorRole === 'guest';
   const tr = (zh, en) => language() === 'zh' ? zh : en;
+  const managementKey = 'project-status';
+  const tabKey = key => key === 'instances' ? managementKey : key;
   const titles = {
     ...Object.fromEntries(Object.entries(catalog.views).map(([key, view]) => [key, view.title])),
-    'project-status': ['项目现状', 'Project status'],
+    [managementKey]: ['项目管理', 'Project Management'],
     settings: ['设置', 'Settings'],
-    instances: ['实例管理', 'Instances'],
   };
   const serviceIds = Object.fromEntries(Object.entries(catalog.views).map(([key, view]) => [key, view.id]));
   const serviceTabs = Object.keys(serviceIds);
   const pages = new Map(), stoppedTabs = new Set();
-  let selected = '';
-  const instancesPage = {key:'instances', panel:find('archive-instances')};
+  let selected = '', availableInstances;
+  const tabStorage = 'learndl-archive-tabs-' + (guest ? 'guest' : 'admin');
+  const managementPage = {key:managementKey, panel:find('archive-project-management')};
+  const versions = find('archive-versions');
   const modelStatus = new Map(), modelOperations = new Map(), savedModels = new Map();
   const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels,onResearch,openResearch});
   const taskModes = new Map(), mailStates = new Map();
   const toolbarHelp = {
-    'project-status-toggle': ['查看本机和服务器的 Git 版本与补丁', 'View Git versions and patches on this computer and the server'],
-    'instances-toggle': ['打开实例管理和计算机状态', 'Open Instances and computer status'],
+    'project-status-toggle': ['查看计算机状态、管理实例和维护服务', 'Check computer status, manage instances, and maintain services'],
     'settings-toggle': ['打开项目档案设置', 'Open Project Archive settings'],
     'refresh-page': ['刷新当前标签和服务状态', 'Refresh the current tab and service status'],
   };
@@ -73,11 +75,45 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const sourceKey = row => row.kind + ':' + (row.archive_source || row.source || row.pid);
   const matches = (a, b) => a?.pid === b?.pid && a?.created === b?.created && a?.kind === b?.kind;
   const tabTitle = page => titles[page.key] ? tr(...titles[page.key]) : kindName(page.kind);
-  const route = () => ({
-    key: history.state?.archiveTab ?? ([...serviceTabs,'settings','project-status'].includes(location.pathname.slice(1))
-      ? location.pathname.slice(1) : 'instances'),
-    query: location.search,
-  });
+  function route() {
+    const path = location.pathname.slice(1);
+    const savedKey = tabKey(history.state?.archiveTab ?? ([...serviceTabs,'settings'].includes(path) ? path : managementKey));
+    const key = typeof savedKey === 'string' && savedKey.includes(':') && !pages.has(savedKey) ? managementKey : savedKey;
+    if (path === 'instances' || key !== savedKey) {
+      history.replaceState({...history.state, archiveTab:key}, '', '/' + managementKey + location.search + location.hash);
+    }
+    return {key, query:location.search};
+  }
+  function loadVersions(force = false) {
+    if (!managementPage.panel.hidden && versions.open && !document.hidden) return managementPage.catalog?.load(force);
+  }
+  function saveTabs() {
+    try {
+      const tabs = [...pages.values()].map(({key, query, kind, name, identity}) => ({key, query, kind, name, identity}));
+      sessionStorage.setItem(tabStorage, JSON.stringify({tabs, recent}));
+    } catch { /* The current page can still manage tabs when browser storage is unavailable. */ }
+  }
+  function restoreTabs() {
+    let stored;
+    try { stored = JSON.parse(sessionStorage.getItem(tabStorage)); }
+    catch { return; }
+    if (!Array.isArray(stored?.tabs)) return;
+    for (const tab of stored.tabs) {
+      const {key:storedKey, query, kind, name, identity} = tab || {};
+      const key = tabKey(storedKey);
+      if (typeof key !== 'string' || pages.has(key) || guest && key === 'manage') continue;
+      if (key === managementKey) pages.set(key, managementPage);
+      else if (serviceTabs.includes(key)) {
+        createPage(key, {query:typeof query === 'string' && query.startsWith('?') ? query : '', viewState:{}});
+      } else if (key === 'settings') createPage(key);
+      else if ((kind === 'tensorboard' || kind === 'optuna') && key.startsWith(kind + ':') && typeof name === 'string') {
+        createPage(key, {kind, name, identity:typeof identity === 'string' ? identity : key});
+      }
+    }
+    const order = Array.isArray(stored.recent) ? stored.recent.map(tabKey).filter(key => pages.has(key)) : [];
+    recent.push(...new Set(order.reverse()));
+    recent.reverse();
+  }
   function createPage(key, options = {}) {
     const panel = document.createElement('section');
     const page = {key, panel, ...options};
@@ -91,17 +127,17 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     if (guest && key === 'manage') return;
     if (open) stoppedTabs.delete(key);
     if (stoppedTabs.has(key)) {
-      key = pages.has('instances') ? 'instances' : selected === key ? '' : selected;
+      key = pages.has(managementKey) ? managementKey : selected === key ? '' : selected;
       if (!push) history.replaceState({archiveTab:key}, '', key ? '/' + key + (pages.get(key)?.query || '') : '/');
     }
     const model = serviceTabs.includes(key);
     let page = pages.get(key);
     const missing = !page;
-    if (key === 'instances' && !page) {
-      page = instancesPage;
+    if (key === managementKey && !page) {
+      page = managementPage;
       pages.set(key, page);
     }
-    if (['settings','project-status'].includes(key) && !page) page = createPage(key);
+    if (key === 'settings' && !page) page = createPage(key);
     if (model && !page) page = createPage(key, {
       query:savedModels.get(key)?.query || '',
       viewState:savedModels.get(key)?.viewState || {},
@@ -134,12 +170,13 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       }
     }
     if (push && (switched || changedQuery)) {
-      history.pushState({archiveTab:key}, '', key ? (model ? '/' + key + page.query : '/' + (page.kind ? 'instances' : key)) : '/');
+      const path = page?.kind ? managementKey : key;
+      history.pushState({archiveTab:key}, '', '/' + path + (model ? page.query : ''));
     }
     selected = key;
     if (recent.includes(key)) recent.splice(recent.indexOf(key), 1);
     if (key) recent.push(key);
-    find('archive-instances').hidden = key !== 'instances';
+    saveTabs();
     for (const item of pages.values()) item.panel.hidden = item.key !== key;
     drawTabs();
     if (key === 'settings') {
@@ -149,16 +186,17 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       }
       bindSettings();
     }
-    if (key === 'project-status') {
-      page.catalog ||= mountArchiveProjectStatus(page.panel, {api, language:language()});
-      page.catalog.load(false);
+    if (key === managementKey) {
+      page.catalog ||= mountArchiveProjectStatus(find('archive-version-status'), {api, language:language()});
+      loadVersions();
+      onManagement();
     }
     if (model) {
       drawModelPage(page);
       const state = modelStatus.get(key);
       if ((open || missing) && (!state || state.state === 'stopped')) operateModel(key, 'start');
     }
-    if (key === 'instances') onInstances();
+    if (page?.kind) restoreExperiment(page);
     if (key === 'tasks') page.catalog?.setActive(true);
     if (switched || changedQuery) scrollTo(0, page?.scroll || page?.viewState?.scroll || 0);
     drawWarnings();
@@ -172,6 +210,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     order.splice(next, 0, entry);
     pages.clear();
     for (const [id, page] of order) pages.set(id, page);
+    saveTabs();
     drawTabs();
     find('archive-tabs').querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
   }
@@ -262,14 +301,17 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     pages.delete(page.key);
     const recentIndex = recent.indexOf(page.key);
     if (recentIndex !== -1) recent.splice(recentIndex, 1);
-    if (page.key === 'instances') {
+    if (page.key === managementKey) {
       if (selected === page.key) page.scroll = scrollY;
       page.panel.hidden = true;
     } else {
       page.panel.remove();
     }
     if (selected === page.key) show(pages.has(fallback) ? fallback : recent.at(-1) || '');
-    else drawTabs();
+    else {
+      saveTabs();
+      drawTabs();
+    }
   }
   function closeStopped(rows) {
     for (const row of rows) {
@@ -280,10 +322,10 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         if (['start','restart'].includes(modelOperations.get(key))) continue;
         stoppedTabs.add(key);
         const page = pages.get(key);
-        if (page) closeTab(page, 'instances');
+        if (page) closeTab(page, managementKey);
       } else if (row.kind) {
         for (const page of pages.values()) {
-          if (page.instance && matches(page.instance, row)) closeTab(page, 'instances');
+          if (page.instance && matches(page.instance, row)) closeTab(page, managementKey);
         }
       }
     }
@@ -434,6 +476,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         else params.set('computer',computer);
         page.query = params.size ? '?' + params : '';
         history.replaceState(history.state, '', '/tasks' + page.query);
+        saveTabs();
       },
     });
     for (const link of view.shadow.querySelectorAll('nav a')) {
@@ -541,12 +584,23 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   function drawWarnings() {
     const entries = [...(pages.get(selected)?.reportWarnings || [])];
     for (const [key, state] of modelStatus) {
-      if (state.error && (selected === key || selected === 'instances')) {
+      if (state.error && (selected === key || selected === managementKey)) {
         entries.push({id:'service-'+key, level:'warning', title:titles[key],
           fields:[{label:['服务错误','Service error'], value:state.error}]});
       }
     }
     window.monitorWarnings?.setSpecific(entries, selected);
+  }
+  function restoreExperiment(page) {
+    if (page.start || page.instance || page.connection) return;
+    const instance = availableInstances?.find(row => row.url && sourceKey(row) === page.identity);
+    if (instance) bindInstance(page, instance);
+    else if (page.waitingForInstance !== !availableInstances) {
+      page.waitingForInstance = !availableInstances;
+      message(page, page.waitingForInstance
+        ? tr('正在检查实验实例…', 'Checking for the experiment…')
+        : tr('实验实例未运行。', 'The experiment is not running.'));
+    }
   }
   async function bindInstance(page, instance) {
     const connection = page.connection = {};
@@ -590,7 +644,10 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         if (selected === page.key) show(existing.key);
         closeTab(page);
         if (!matches(existing.instance, instance) || !existing.frame && !existing.connection) bindInstance(existing, instance);
-      } else if (!page.frame || !matches(page.instance, instance)) await bindInstance(page, instance);
+      } else {
+        saveTabs();
+        if (!page.frame || !matches(page.instance, instance)) await bindInstance(page, instance);
+      }
     } catch (error) {
       if (page.connection === connection) message(page, error.message, () => launchPage(page));
     } finally {
@@ -609,7 +666,10 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     const page = pages.get(key) || [...pages.values()].find(page => page.identity === key)
       || createPage(key, {identity:key, kind:row.kind, name:experimentName(row)});
     if (select) show(page.key);
-    else drawTabs();
+    else {
+      saveTabs();
+      drawTabs();
+    }
     if (!matches(page.instance, row) || !page.frame && !page.connection) bindInstance(page, row);
   }
   function openModel(key, {select = true} = {}) {
@@ -619,6 +679,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         query:savedModels.get(key)?.query || '',
         viewState:savedModels.get(key)?.viewState || {},
       });
+      saveTabs();
       drawTabs();
     }
   }
@@ -636,12 +697,14 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
   }
   function update(status) {
+    availableInstances = status.instances;
     const current = pages.get(selected);
+    if (current?.kind) restoreExperiment(current);
     if (selected === 'mail' && current?.catalog && Date.now() - (current.lastMailPoll || 0) >= 60000) {
       current.lastMailPoll = Date.now();
       current.catalog.load();
     }
-    if (selected === 'project-status' && !document.hidden) current?.catalog?.load(false);
+    loadVersions();
     settings.update(status);
     settings.poll();
     for (const [key, id] of Object.entries(serviceIds)) {
@@ -689,16 +752,18 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       control.removeAttribute('title');
       control.setAttribute('aria-description', tr(...help));
     }
-    if (!find('settings-display')) { drawTabs(); return; }
-    find('settings-display').textContent = tr('显示', 'Display');
-    find('settings-instances').textContent = tr('实验实例', 'Experiment instances');
-    find('settings-service').textContent = tr('服务', 'Service');
-    find('layout-label').textContent = tr('桌面预览布局', 'Desktop preview layout');
-    const layout = find('archive-layout');
-    layout.options[0].textContent = tr('下方预览', 'Preview below');
-    layout.options[1].textContent = tr('右侧预览', 'Preview on the right');
-    layout.value = preference || 'below';
+    if (find('settings-display')) {
+      find('settings-display').textContent = tr('显示与预览', 'Display and preview');
+      find('settings-instances').textContent = tr('实验实例上限', 'Experiment instance limits');
+      find('layout-label').textContent = tr('桌面预览布局', 'Desktop preview layout');
+      const layout = find('archive-layout');
+      layout.options[0].textContent = tr('下方预览', 'Preview below');
+      layout.options[1].textContent = tr('右侧预览', 'Preview on the right');
+      layout.value = preference || 'below';
+    }
+    settings.renderMaintenance();
     for (const page of pages.values()) page.catalog?.display(language(), preference);
+    if (!pages.has(managementKey)) managementPage.catalog?.display(language());
     for (const {dashboard} of taskModes.values()) dashboard.display(language());
     settings.render();
     drawTabs();
@@ -718,7 +783,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
     const navigate = () => {
       const {key, query} = route();
-      show(guest && key === 'manage' ? 'instances' : key, {push:false, query:serviceTabs.includes(key) ? query : undefined});
+      show(guest && key === 'manage' ? managementKey : key, {push:false, query:serviceTabs.includes(key) ? query : undefined});
     };
     addEventListener('popstate', navigate);
     addEventListener('scroll', hideTooltip, true);
@@ -738,15 +803,16 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     };
     if (window.monitorWarnings) bindWarnings();
     else addEventListener('monitor-warnings-ready', bindWarnings, {once:true});
-    find('project-status-toggle').onclick = () => show('project-status');
+    find('project-status-toggle').onclick = () => show(managementKey);
     find('settings-toggle').onclick = () => show('settings');
-    find('instances-toggle').onclick = () => show('instances');
+    versions.ontoggle = () => loadVersions();
+    restoreTabs();
     navigate();
   }
   return {init, labels, launch, openInstance, openModel, operateModel, closeStopped, reconnect, restartMessage, update,
     refreshModel:() => {
       const page = pages.get(selected);
-      if (selected === 'project-status') return page?.catalog?.load();
+      if (selected === managementKey) return loadVersions(true);
       return page?.view && !page.view.hidden ? page.catalog.load() : undefined;
     }};
 }

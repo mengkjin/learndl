@@ -74,15 +74,15 @@ body {max-width:1640px;margin:16px auto}
 #archive-tabs :is(.close-tab,.move-tab) {border:0;padding:2px 6px}
 #archive-tabs .move-tab {color:#a6b8cc}
 #archive-tabs .move-tab:is(:hover,:focus-visible) {color:#8de2d3}
-.instance-section {margin:12px 0;background:#17212c;border:1px solid #344355;border-radius:10px}
-.instance-section > summary {display:flex;justify-content:space-between;align-items:center;gap:8px;
+.archive-management-section {min-width:0;background:#17212c;border:1px solid #344355;border-radius:10px}
+.archive-management-section > summary {display:flex;justify-content:space-between;align-items:center;gap:8px;
   list-style:none;padding:12px 14px}
-.instance-section > summary::-webkit-details-marker {display:none}
-.instance-section > summary::marker {content:""}
-.instance-section > summary h2 {font-size:17px;margin:0}
-.instance-section > summary h2::before {content:"▸";margin-inline-end:.45em;color:#a6b8cc}
-.instance-section[open] > summary h2::before {content:"▾"}
-.instance-section-body {padding:0 14px 14px}
+.archive-management-section > summary::-webkit-details-marker {display:none}
+.archive-management-section > summary::marker {content:""}
+.archive-management-section > summary h2 {font-size:17px;margin:0}
+.archive-management-section > summary h2::before {content:"▸";margin-inline-end:.45em;color:#a6b8cc}
+.archive-management-section[open] > summary h2::before {content:"▾"}
+.archive-management-section-body {padding:0 14px 14px}
 #instance-groups .instance-group:last-child {margin-bottom:0}
 .archive-resource-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;margin:12px 0}
 .archive-resource-summary div {padding:6px 9px;border:1px solid #344355;border-radius:7px;min-width:0}
@@ -100,29 +100,35 @@ body {max-width:1640px;margin:16px auto}
 .archive-frame[hidden] {display:none}
 .archive-connector {padding:18px;border:1px solid #344355;border-radius:8px}
 .instance-group {margin:12px 0}
-.instance-group h2 {font-size:17px;margin:0}
+.instance-group h4 {font-size:16px;margin:0}
 #archive-pages [role=tabpanel] {min-width:0}
 @media(max-width:760px){body{margin:12px auto;padding:0 8px}#archive-tabs .experiment-tab{max-width:min(160px,42vw)}.archive-frame{height:calc(100dvh - 170px)}}
 [hidden] {display:none!important}
 .archive-project-hosts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr));gap:12px}
 .archive-project-hosts section {min-width:0;border:1px solid #344355;border-radius:10px;background:#17212c;padding:16px}
-.archive-project-hosts h2 {font-size:17px;margin:0}
+.archive-project-hosts h3 {font-size:17px;margin:0}
 .archive-project-hosts header {margin-bottom:12px}
 .archive-project-hosts header small {color:#f0bd75}
 .archive-project-hosts dl {display:grid;grid-template-columns:minmax(8em,max-content) minmax(0,1fr);gap:5px 14px;margin:0}
 .archive-project-hosts dt {color:#a6b8cc}
 .archive-project-hosts dd {margin:0;overflow-wrap:anywhere}
-.archive-project-hosts h3 {font-size:15px;margin:14px 0 6px}
+.archive-project-hosts h4 {font-size:15px;margin:14px 0 6px}
 .archive-project-hosts p,.archive-project-hosts ul {margin:6px 0;overflow-wrap:anywhere}
 .archive-project-hosts details {margin-top:12px}
 .archive-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.archive-settings section {background:#17212c;border:1px solid #344355;border-radius:10px;padding:15px;min-width:0}
+.archive-settings > section {background:#17212c;border:1px solid #344355;border-radius:10px;padding:15px;min-width:0}
 .archive-settings h2 {margin:0 0 12px;font-size:17px}
+.archive-project-management {display:grid;gap:12px}
+.archive-project-permission {margin:0 0 10px;color:#a6b8cc}
 .archive-settings .monitor-field {margin:8px 0}
 .archive-settings .row button {white-space:normal}
 .archive-settings .preference-item {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:5px 0}
-.archive-settings pre {max-height:20em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.archive-project-management pre {max-height:24em;overflow:auto}
+#archive-service-logs pre {padding:10px;background:#10161e;border:1px solid #344355;border-radius:6px}
+#archive-service-logs select {min-width:0;max-width:100%}
 .archive-maintenance {display:grid;gap:8px}
+.archive-running-instances > h3 {margin:0 0 8px;font-size:15px}
+.archive-maintenance:not([hidden]) + .archive-running-instances:not([hidden]) {margin-top:14px;padding-top:12px;border-top:1px solid #344355}
 .archive-maintenance-action {display:grid;grid-template-columns:minmax(10.5em,13em) minmax(0,1fr);align-items:center;gap:12px}
 .archive-maintenance-action button {text-align:start}
 .archive-maintenance-action p {margin:0;color:#a6b8cc;font-size:13px}
@@ -153,8 +159,7 @@ body {max-width:1640px;margin:16px auto}
 <header class="monitor-header">
   <div class="archive-title"><h1 id="title">项目档案</h1><div class="archive-links" id="archive-links"></div></div>
   <div class="monitor-toolbar">
-    <button class="monitor-icon" id="project-status-toggle" type="button" data-monitor-icon="project-status" aria-label="项目现状"></button>
-    <button class="monitor-icon" id="instances-toggle" type="button" data-monitor-icon="instances" aria-label="实例管理"></button>
+    <button class="monitor-icon" id="project-status-toggle" type="button" data-monitor-icon="project-status" aria-label="项目管理"></button>
     <button class="monitor-icon" id="settings-toggle" type="button" data-monitor-icon="settings" aria-label="设置"></button>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
 </div></header>
@@ -163,7 +168,47 @@ body {max-width:1640px;margin:16px auto}
 <div id="archive-batch" role="status" hidden></div>
 <nav role="tablist" id="archive-tabs"></nav>
 <div id="archive-tab-tooltip" role="tooltip" hidden></div>
-<div id="archive-pages"></div>
+<div id="archive-pages">
+<section id="archive-project-management" class="archive-project-management" role="tabpanel" hidden>
+  <details class="archive-management-section" id="archive-computer-status" open>
+    <summary>
+      <h2 id="archive-resource-heading"></h2>
+      <small id="archive-resource-time"></small>
+    </summary>
+    <div class="archive-management-section-body">
+      <div id="archive-resource-data"></div>
+      <p id="archive-resource-status" role="status" hidden></p>
+    </div>
+  </details>
+  <p id="error" role="alert"></p>
+  <details class="archive-management-section" open>
+    <summary><h2 id="archive-maintenance-heading"></h2></summary>
+    <div class="archive-management-section-body">
+      <p id="archive-project-permission" class="archive-project-permission" hidden></p>
+      <div class="archive-maintenance" id="archive-maintenance" hidden></div>
+      <section class="archive-running-instances" id="archive-open-instances" aria-labelledby="archive-open-instances-heading" hidden>
+        <h3 id="archive-open-instances-heading"></h3>
+        <div class="row instance-bulk">
+          <button type="button" id="open-all" data-key="openAll"></button>
+          <button type="button" id="stop-all" data-key="stopAll"></button>
+        </div>
+        <div id="instance-groups"></div>
+      </section>
+    </div>
+  </details>
+  <details class="archive-management-section" id="archive-versions" open>
+    <summary><h2 id="archive-versions-heading"></h2></summary>
+    <div class="archive-management-section-body" id="archive-version-status"></div>
+  </details>
+  <details class="archive-management-section" id="archive-project-logs" hidden>
+    <summary><h2 id="archive-logs-heading"></h2></summary>
+    <div class="archive-management-section-body">
+      <div id="archive-service-logs"></div>
+      <p id="archive-logs-waiting" role="status"></p>
+    </div>
+  </details>
+</section>
+</div>
 <template id="archive-settings-template">
   <div class="archive-settings">
     <section><h2 id="settings-display"></h2>
@@ -179,14 +224,6 @@ body {max-width:1640px;margin:16px auto}
 <div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>
 <div class="monitor-field"><label for="optuna-limit">Optuna · <span data-key="limit"></span></label><div class="row"><input id="optuna-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="optuna-save"></button></div></div>
 </section>
-    <section id="archive-maintenance-section" aria-labelledby="settings-service">
-      <h2 id="settings-service"></h2>
-      <div class="archive-maintenance" id="archive-maintenance"></div>
-    </section>
-    <section id="archive-logs-section" aria-labelledby="settings-service-logs">
-      <h2 id="settings-service-logs"></h2>
-      <div id="archive-service-logs"></div>
-    </section>
   </div>
 </template>
 <template id="archive-task-template"><link rel="stylesheet" href="/archive-task-dashboard.css"><link rel="stylesheet" href="/monitor-toolbar.css">__TASK_CONTENT__</template>
@@ -195,33 +232,10 @@ body {max-width:1640px;margin:16px auto}
 <script type="application/json" id="archive-catalog">__ARCHIVE_CATALOG__</script>
 <meta name="archive-token" content="__TOKEN__">
 <meta name="archive-mail-origin" content="__MAIL_ORIGIN__">
-<section id="archive-instances" role="tabpanel" hidden>
-  <details class="instance-section" id="archive-computer-status" open>
-    <summary>
-      <h2 id="archive-resource-heading"></h2>
-      <small id="archive-resource-time"></small>
-    </summary>
-    <div class="instance-section-body">
-      <div id="archive-resource-data"></div>
-      <p id="archive-resource-status" role="status" hidden></p>
-    </div>
-  </details>
-  <p id="error" role="alert"></p>
-  <details class="instance-section" id="archive-open-instances" open hidden>
-    <summary><h2 id="archive-open-instances-heading"></h2></summary>
-    <div class="instance-section-body">
-      <div class="row instance-bulk">
-        <button type="button" id="open-all" data-key="openAll"></button>
-        <button type="button" id="stop-all" data-key="stopAll"></button>
-      </div>
-      <div id="instance-groups"></div>
-    </div>
-  </details>
-</section>
 <template id="panel">
   <section class="instance-group">
     <div class="row instance-group-heading">
-      <h2></h2>
+      <h4></h4>
       <div class="row"><button type="button" data-key="openAll"></button><button type="button" data-key="stopAll"></button></div>
     </div>
     <div class="instances"></div>

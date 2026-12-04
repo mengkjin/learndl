@@ -1,4 +1,4 @@
-/* Shared navigation, maintenance and system resources for Project Archive. */
+/* Project Archive preferences, service maintenance, and shared restart results. */
 function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences, changed, onResearch, openResearch}) {
   const find = id => document.getElementById(id);
   const caption = key => tr(...titles[key]);
@@ -49,7 +49,6 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     for (const [id, name] of Object.entries({
       'settings-navigation':tr('导航与排序','Navigation and order'),
       'settings-tasks':tr('任务中心','Task Center'),
-      'settings-service-logs':tr('服务日志','Service logs'),
       'mail-attachment-label':tr('邮件附件','Mail attachments'),
     })) find(id).textContent = name;
     const attachment = find('mail-attachment-mode');
@@ -59,9 +58,7 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     attachment.disabled = guest;
     attachment.onchange = () => localStorage.setItem('learndl-mail-attachment-mode', attachment.value);
     if (guest) {
-      panel.replaceChildren(element('p', tr('共享导航与服务维护由本机管理员管理。','Local administrators manage shared navigation and service maintenance.')));
-      find('archive-maintenance-section').hidden = true;
-      find('archive-logs-section').hidden = true;
+      panel.replaceChildren(element('p', tr('共享导航仅本机管理员可调整。','Local administrators can change shared navigation.')));
       return;
     }
     const order = navigation();
@@ -80,6 +77,21 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       return row;
     });
     panel.replaceChildren(...rows, control(tr('全部显示','Show all'), () => change({show_all:true})));
+  }
+  function renderMaintenance() {
+    const panel = find('archive-maintenance');
+    if (!panel) return;
+    find('archive-versions-heading').textContent = tr('版本与补丁','Versions and patches');
+    find('archive-maintenance-heading').textContent = tr('服务维护','Service maintenance');
+    find('archive-logs-heading').textContent = tr('运行日志','Runtime logs');
+    const notice = find('archive-project-permission');
+    notice.hidden = !guest;
+    panel.hidden = guest;
+    find('archive-project-logs').hidden = guest;
+    if (guest) {
+      notice.textContent = tr('全局维护操作与运行日志仅供本机管理员使用。','Global maintenance actions and runtime logs are available to local administrators.');
+      return;
+    }
     const maintenance = (label, description, handler) => {
       const row = element('div');
       row.className = 'archive-maintenance-action';
@@ -91,16 +103,25 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       return row;
     };
     let rowCount = 0;
-    find('archive-maintenance').replaceChildren(
-      maintenance(tr('重启项目档案','Restart Project Archive'),
-        tr('重新载入项目档案的网页服务。','Reload the Project Archive web service.'), async () => {
+    panel.replaceChildren(
+      maintenance(tr('重启档案网页服务','Restart archive web service'),
+        tr('重新载入档案页面，已运行的子服务和实验继续运行。','Reload the archive web service while keeping its child services and experiments running.'), async () => {
         try {
           const {services} = await api('control/services');
           const shell = services.find(row => row.id === 'experiments');
-          if (shell?.pid) await restart([shell],false,false,tr('重启项目档案？','Restart Project Archive?'));
+          if (shell?.pid) await restart([shell],false,false,tr('重启档案网页服务？','Restart the archive web service?'));
         } catch (error) { showError(error); }
       }),
-      maintenance(tr('重启全部运行服务','Restart all running services'),
+      maintenance(tr('重启后台控制器','Restart controller'),
+        tr('重新载入负责服务启动、恢复和批量操作的后台控制进程。','Reload the controller that starts and recovers services and runs batch operations.'), async () => {
+        if (!confirm(tr('重启后台控制器？','Restart the controller?'))) return;
+        try {
+          await api('control/restart', {});
+          await new Promise(resolve => setTimeout(resolve, 800));
+          await poll(true);
+        } catch (error) { showError(error); }
+      }),
+      maintenance(tr('重启所有运行中的服务','Restart all running services'),
         tr('逐项重启正在运行的服务和受管实验，显示每项结果。','Restart running services and managed experiments, and show each result.'), async () => {
         try {
           const data = await api('control/services');
@@ -110,18 +131,9 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
           await restart(targets);
         } catch (error) { showError(error); }
       }),
-      maintenance(tr('重启控制进程','Restart controller'),
-        tr('重新载入负责服务启动、恢复和批量操作的后台控制进程。','Reload the controller that starts and recovers services and runs batch operations.'), async () => {
-        if (!confirm(tr('重启控制进程？','Restart the controller?'))) return;
-        try {
-          await api('control/restart', {});
-          await new Promise(resolve => setTimeout(resolve, 800));
-          await poll(true);
-        } catch (error) { showError(error); }
-      }),
-      maintenance(tr('退出项目档案','Exit Project Archive'),
-        tr('关闭项目档案及其受管服务。退出页可重新打开档案。','Stop Project Archive and its managed services. Reopen the archive from the exit page.'), async () => {
-        if (!confirm(tr('关闭项目档案及其管理的所有服务？','Close Project Archive and all its managed services?'))) return;
+      maintenance(tr('停止项目档案','Stop Project Archive'),
+        tr('停止档案网页、受管子服务和实验实例。可在停止页重新启动档案。','Stop the archive web service, its managed services, and experiments. Reopen the archive from the exit page.'), async () => {
+        if (!confirm(tr('停止项目档案及其受管服务？','Stop Project Archive and its managed services?'))) return;
         try {
           const {services} = await api('control/services');
           const row = services.find(item => item.id === 'experiments');
@@ -140,15 +152,25 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       }),
     );
     const logs = find('archive-service-logs');
-    if (!logs.children.length && snapshot) {
+    const waiting = find('archive-logs-waiting');
+    waiting.hidden = Boolean(snapshot?.services.length);
+    if (!waiting.hidden) {
+      waiting.textContent = snapshot ? tr('暂无可读取的日志。','No logs are available.')
+        : tr('正在等待后台控制器…','Waiting for the controller…');
+    }
+    if (!logs.children.length && snapshot?.services.length) {
       const select = element('select'), contents = element('pre');
       contents.hidden = true;
-      select.setAttribute('aria-label', tr('服务','Service'));
+      select.setAttribute('aria-label', tr('日志来源','Log source'));
       for (const service of snapshot.services) select.append(new Option(titleFor(service.id), service.id));
-      const load = control(tr('查看服务日志','View service log'), async () => {
+      select.onchange = () => { contents.hidden = true; };
+      const load = control(tr('读取日志','Read log'), async () => {
+        select.disabled = load.disabled = true;
         contents.hidden = false;
-        try { contents.textContent = (await api('control/log?service='+select.value)).log || '—'; }
+        contents.textContent = tr('正在读取…','Reading…');
+        try { contents.textContent = (await api('control/log?service='+select.value)).log || tr('日志为空。','The log is empty.'); }
         catch (error) { contents.textContent = error.message; }
+        finally { select.disabled = load.disabled = false; }
       });
       const actions = element('div');
       actions.className = 'row';
@@ -156,8 +178,9 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       logs.append(actions, contents);
     } else if (logs.children.length) {
       const select = logs.querySelector('select');
+      select.setAttribute('aria-label', tr('日志来源','Log source'));
       for (const option of select.options) option.textContent = titleFor(option.value);
-      logs.querySelector('button').textContent = tr('查看服务日志','View service log');
+      logs.querySelector('button').textContent = tr('读取日志','Read log');
     }
   }
   function targetName(row) {
@@ -220,14 +243,15 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     lastPoll = Date.now();
     try {
       const data = await api('control/services');
+      const firstResponse = !snapshot;
       const previous = snapshot?.restart_batch;
       snapshot = data;
       onResearch(data.services.find(row => row.id === 'research'));
       const batch = data.restart_batch;
       if (JSON.stringify(batch) !== JSON.stringify(previous)) {
         drawBatch(batch);
-        render();
-      } else if (find('archive-service-logs') && !find('archive-service-logs').children.length) render();
+        renderMaintenance();
+      } else if (firstResponse) renderMaintenance();
       if (JSON.stringify(data.preferences) !== JSON.stringify(preferences)) {
         preferences = data.preferences;
         changed();
@@ -269,5 +293,5 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     dismissedBatch = event.newValue;
     drawBatch(snapshot?.restart_batch);
   });
-  return {navigation, visible, render, otherServices, restart, poll, update};
+  return {navigation, visible, render, renderMaintenance, otherServices, restart, poll, update};
 }

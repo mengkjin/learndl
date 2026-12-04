@@ -18,7 +18,7 @@ let lang = monitorNavigation.language();
 let busy = false, refreshing = false, status, research;
 let resourceSnapshot, resourceError = '', resourcePending = false, lastResourcePoll = -Infinity;
 const archive = createProjectArchive({api, language:() => lang, token, mailOrigin:document.querySelector('meta[name="archive-mail-origin"]').content,
-  catalog, mountTaskDashboard, onSettings:initializeSettings, onResearch:updateResearch, openResearch, onInstances:refreshResources});
+  catalog, mountTaskDashboard, onSettings:initializeSettings, onResearch:updateResearch, openResearch, onManagement:refreshResources});
 const t = (zh, en) => lang === 'zh' ? zh : en;
 const words = {limit:['实例上限','Instance limit'],
   save:['保存','Save'], openAll:['全部打开','Open all'], stopAll:['全部关闭','Stop all']};
@@ -128,7 +128,7 @@ function renderResources() {
   }
 }
 async function refreshResources(force = false) {
-  if ($('archive-instances').hidden || !$('archive-computer-status').open || document.hidden || resourcePending
+  if ($('archive-project-management').hidden || !$('archive-computer-status').open || document.hidden || resourcePending
       || (!force && performance.now() - lastResourcePoll < 5000)) return;
   resourcePending = true;
   lastResourcePoll = performance.now();
@@ -370,7 +370,7 @@ function renderStatus() {
       panel.querySelector('[data-key=openAll]').disabled = busy || !rows.some(running);
       panel.querySelector('[data-key=stopAll]').disabled = busy || !rows.some(controllable);
       const limit = status?.limits[key];
-      panel.querySelector('h2').textContent = t(...groupNames[key]) + (limit === undefined ? '' : ' · ' + rows.length + ' / ' + limit);
+      panel.querySelector('h4').textContent = t(...groupNames[key]) + (limit === undefined ? '' : ' · ' + rows.length + ' / ' + limit);
     }
     const signature = JSON.stringify([lang, busy, rows.map(({uptime, ...row}) => row)]);
     if (list.dataset.signature === signature) continue;
@@ -391,7 +391,7 @@ function labels() {
   document.title = $('title').textContent = t('项目档案','Project Archive');
   archive.labels();
   renderResources();
-  $('archive-open-instances-heading').textContent = t('已开实例','Open instances');
+  $('archive-open-instances-heading').textContent = t('运行中的实例','Running instances');
   for (const el of document.querySelectorAll('[data-key]')) el.textContent = t(...words[el.dataset.key]);
   renderStatus();
 }
