@@ -577,7 +577,7 @@ def main():
                 serve_page_asset(self, self.path)
             elif path.startswith('/pdfjs-5.7.284/'):
                 serve_pdf_asset(self, path.removeprefix('/pdfjs-5.7.284/'))
-            elif path in ('/', '/instances', '/settings') or path.removeprefix('/') in ARCHIVE_SERVICES:
+            elif path in ('/', '/instances', '/settings', '/project-status') or path.removeprefix('/') in ARCHIVE_SERVICES:
                 page = library_markup(Path(__file__).with_name('experiments.html').read_text())
                 page = page.replace('__STORAGE__', Path(__file__).with_name('storage.html').read_text())
                 task_page = (task_assets / 'dashboard.html').read_text()
@@ -601,6 +601,11 @@ def main():
                 self.reply({'files': project_code(archive_started)})
             elif self.path == '/api/warnings':
                 self.reply(*self.archive_warnings())
+            elif self.path == '/api/project-status':
+                from src.api.learndl_monitor.archive.version_status import project_status
+                from src.automation.scheduling.config import runtime_dir
+
+                self.reply({'hosts': project_status(ROOT, runtime_dir().parent, guest=is_guest(self.headers))})
             elif self.path == '/api/resources':
                 self.archive_resources()
             elif self.path == '/api/status':

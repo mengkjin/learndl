@@ -1,4 +1,4 @@
-"""The CLI opens the detached console in place and survives launch failures."""
+"""The CLI restarts the detached console in place and survives launch failures."""
 from __future__ import annotations
 
 import subprocess
@@ -21,7 +21,14 @@ class MonitorCLITest(unittest.TestCase):
         run.assert_called_once_with()
         pane.assert_not_called()
 
-    def test_launcher_uses_current_interpreter_and_project_root(self):
+    def test_hub_restarts_monitor_using_current_interpreter_and_project_root(self):
+        with patch('src.api.calls.app.subprocess.run') as execute:
+            DirectCallHub()._dispatch_top_level('Learndl Monitor')
+        execute.assert_called_once_with(
+            [sys.executable, '-m', 'src.api.learndl_monitor', '--restart'], cwd=PATH.main, check=True,
+        )
+
+    def test_plain_launcher_keeps_reuse_behavior(self):
         with patch('src.api.calls.app.subprocess.run') as execute:
             LaunchLearndlMonitor().run()
         execute.assert_called_once_with(

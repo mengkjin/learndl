@@ -104,6 +104,17 @@ body {max-width:1640px;margin:16px auto}
 #archive-pages [role=tabpanel] {min-width:0}
 @media(max-width:760px){body{margin:12px auto;padding:0 8px}#archive-tabs .experiment-tab{max-width:min(160px,42vw)}.archive-frame{height:calc(100dvh - 170px)}}
 [hidden] {display:none!important}
+.archive-project-hosts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr));gap:12px}
+.archive-project-hosts section {min-width:0;border:1px solid #344355;border-radius:10px;background:#17212c;padding:16px}
+.archive-project-hosts h2 {font-size:17px;margin:0}
+.archive-project-hosts header {margin-bottom:12px}
+.archive-project-hosts header small {color:#f0bd75}
+.archive-project-hosts dl {display:grid;grid-template-columns:minmax(8em,max-content) minmax(0,1fr);gap:5px 14px;margin:0}
+.archive-project-hosts dt {color:#a6b8cc}
+.archive-project-hosts dd {margin:0;overflow-wrap:anywhere}
+.archive-project-hosts h3 {font-size:15px;margin:14px 0 6px}
+.archive-project-hosts p,.archive-project-hosts ul {margin:6px 0;overflow-wrap:anywhere}
+.archive-project-hosts details {margin-top:12px}
 .archive-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .archive-settings section {background:#17212c;border:1px solid #344355;border-radius:10px;padding:15px;min-width:0}
 .archive-settings h2 {margin:0 0 12px;font-size:17px}
@@ -142,6 +153,7 @@ body {max-width:1640px;margin:16px auto}
 <header class="monitor-header">
   <div class="archive-title"><h1 id="title">项目档案</h1><div class="archive-links" id="archive-links"></div></div>
   <div class="monitor-toolbar">
+    <button class="monitor-icon" id="project-status-toggle" type="button" data-monitor-icon="project-status" aria-label="项目现状"></button>
     <button class="monitor-icon" id="instances-toggle" type="button" data-monitor-icon="instances" aria-label="实例管理"></button>
     <button class="monitor-icon" id="settings-toggle" type="button" data-monitor-icon="settings" aria-label="设置"></button>
   <button class="monitor-icon" id="refresh-page" type="button" data-monitor-icon="refresh" aria-label="刷新"></button>
@@ -229,6 +241,7 @@ body {max-width:1640px;margin:16px auto}
 <script src="/monitor-storage-view.js"></script>
 <script src="/monitor-compare-view.js"></script>
 <script src="/monitor-archive-settings.js"></script>
+<script src="/monitor-archive-project-status.js"></script>
 <script src="/monitor-project-archive.js"></script>
 <script type="module" src="/monitor-archive-instances.js"></script>
 

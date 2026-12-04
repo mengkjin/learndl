@@ -1,15 +1,73 @@
 """Check fresh-browser console entry and same-origin authentication boundaries."""
 from __future__ import annotations
 
+from email.message import Message
 from io import BytesIO
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from src.api.learndl_monitor import __main__ as console
 
 __all__ = []
+
+
+class ConsoleLaunchTest(unittest.TestCase):
+    def test_restart_waits_for_a_fresh_registration_with_the_same_pid(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            path = state / 'console.json'
+            original = {'url': 'http://127.0.0.1:8510', 'pid': 35, 'token': 'old'}
+            updated = {**original, 'token': 'new'}
+            path.write_text(json.dumps(original))
+
+            def request(record, endpoint, *, restart=False):
+                if restart:
+                    self.assertEqual(endpoint, '/api/restart')
+                    self.assertEqual(record, original)
+                    response = MagicMock()
+                    response.__enter__.return_value.status = 202
+                    return response
+                self.assertEqual(endpoint, '/api/services')
+                return BytesIO(b'{"application":"learndl-monitor"}')
+
+            with (patch.object(console, 'STATE', state),
+                  patch.object(console, '_console_request', side_effect=request) as call,
+                  patch.object(console.subprocess, 'Popen') as spawn):
+                self.assertEqual(console._launch_console(path, 8500, restart=False), original)
+                self.assertEqual(call.call_count, 1)
+                with patch.object(console.time, 'sleep', side_effect=lambda _: path.write_text(json.dumps(updated))):
+                    self.assertEqual(console._launch_console(path, 8500, restart=True), updated)
+                spawn.assert_not_called()
+
+    def test_upgrade_rejection_propagates_without_starting_a_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            path = state / 'console.json'
+            path.write_text(json.dumps({'url': 'http://127.0.0.1:8500', 'pid': 35, 'token': 'old'}))
+            busy = HTTPError('http://127.0.0.1:8500/api/restart', 409, 'Conflict', Message(),
+                             BytesIO(b'{"error":"A local upgrade is in progress"}'))
+            with (patch.object(console, 'STATE', state),
+                  patch.object(console, '_console_request',
+                               side_effect=[BytesIO(b'{"application":"learndl-monitor"}'), busy]),
+                  patch.object(console.subprocess, 'Popen') as spawn):
+                with self.assertRaisesRegex(RuntimeError, 'A local upgrade is in progress'):
+                    console._launch_console(path, 8500, restart=True)
+                spawn.assert_not_called()
+
+    def test_archive_restarts_by_identity_and_returns_its_port(self):
+        with patch.object(console, 'Manager') as manager:
+            service = manager.return_value
+            service.snapshot.side_effect = [
+                {'pid': 31, 'created': 12.5},
+                {'pid': 32, 'url': 'http://127.0.0.1:8515', 'port': 8515, 'error': ''},
+            ]
+            self.assertEqual(console._restart_archive(), 8515)
+            service.submit.assert_called_once_with('experiments', 'restart', 31, 12.5)
+            service.submit.return_value.join.assert_called_once_with()
 
 
 class ConsoleEntryTest(unittest.TestCase):

@@ -65,7 +65,7 @@ class DirectCallHub(DirectCall):
                 'Train a schedule model (schedule_model in scripts/4_train). '
                 'Pick schedule_name, resume, short_test, and optional date range.'
             ),
-            'Learndl Monitor': 'Open or reuse the background service console; child services start only on request.',
+            'Learndl Monitor': 'Restart the control process and Project Archive, then open the browser.',
             'Non-Research Operations': 'Submenu: watchdog, tests, project auto-fix, code checks, and file preview.',
             'Research Operations': 'Submenu: data updates/rebuild, model archive, and schedule work list.',
             'Run Pipeline Script': 'Submenu: pick a numbered script from scripts/ to run in a new pane.',
@@ -219,7 +219,7 @@ class DirectCallHub(DirectCall):
         if choice == 'Learndl Monitor':
             from src.api.calls.app import LaunchLearndlMonitor
 
-            LaunchLearndlMonitor().run()
+            LaunchLearndlMonitor(restart=True).run()
             return
 
         if choice == 'Non-Research Operations':
@@ -279,7 +279,7 @@ class DirectCallHub(DirectCall):
                     title='DirectCall Hub — what do you want to do?',
                     help_description=(
                         'Git Pull runs here and restarts the hub on success. Train Schedule Model opens a split pane; '
-                        'Learndl Monitor opens the background console without a new pane. '
+                        'Learndl Monitor restarts Project Archive without opening a new terminal pane. '
                         'The remaining entries open submenus. '
                         'Submenus offer « Back (q) » to return here; use /quit to exit the hub.'
                     ),

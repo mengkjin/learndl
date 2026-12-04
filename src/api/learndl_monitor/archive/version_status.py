@@ -1,0 +1,73 @@
+"""Serve read-only project versions from the local checkout and synced snapshots."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import socket
+import time
+from typing import TypedDict
+
+from src.api.task_monitor.patch_progress import FILENAME, project_snapshot
+from src.api.task_monitor.remote_transport import task_key
+from src.automation.artifact_exchange.core import Config
+from src.automation.artifact_exchange.share import RUNTIME_STATE
+
+__all__ = ['HostVersion', 'project_status']
+
+
+class HostVersion(TypedDict):
+    host: str
+    local: bool
+    stale: bool
+    version: dict[str, object]
+
+
+def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
+    fields = ('status', 'applied', 'target', 'remaining', 'sampled_at', 'patch', 'script',
+              'attempt', 'started', 'finished', 'last_applied_patch', 'last_patch_at')
+    result = {key: data[key] for key in fields if key in data and
+              (data[key] is None or type(data[key]) in (str, int)
+               or type(data[key]) is float and math.isfinite(data[key]))}
+    if isinstance(data.get('error'), str) and not guest:
+        result['error'] = data['error']
+    git = data.get('git')
+    if isinstance(git, dict):
+        result['git'] = {
+            **{key: git[key] for key in ('revision', 'branch', 'summary') if isinstance(git.get(key), str)},
+            **{key: git[key] for key in ('commit_at', 'checkout_at') if type(git.get(key)) is int},
+        }
+    pending = data.get('pending_patches')
+    if isinstance(pending, list):
+        result['pending_patches'] = [
+            {'id': row['id'], 'script': row['script']} for row in pending if isinstance(row, dict)
+            and isinstance(row.get('id'), str) and isinstance(row.get('script'), str)
+        ]
+    return result
+
+
+def project_status(root: Path, runtime: Path, *, guest: bool = False) -> list[HostVersion]:
+    """Return host snapshots with stale remote data explicitly identified."""
+    try:
+        config = Config.load()
+    except (OSError, ValueError, TypeError, KeyError):
+        config = None
+    local_host = config.source_host if config else socket.gethostname()
+    local = project_snapshot(root, runtime)
+    rows: list[HostVersion] = [{'host': local_host, 'local': True, 'stale': False,
+                               'version': _visible_fields(dict(local), guest)}]
+    if config is None:
+        return rows
+    now = time.time()
+    for path in sorted(RUNTIME_STATE.root(config.shared_root).glob('*/' + FILENAME)):
+        if path.parent.name == task_key(local_host):
+            continue
+        try:
+            data = RUNTIME_STATE.document(path)
+        except OSError:
+            continue
+        if data is None or not isinstance(host := data.get('host'), str) or not host or host == local_host:
+            continue
+        sampled = data.get('sampled_at')
+        stale = not isinstance(sampled, (int, float)) or not math.isfinite(sampled) or now - sampled > 60
+        rows.append({'host': host, 'local': False, 'stale': stale, 'version': _visible_fields(data, guest)})
+    return rows

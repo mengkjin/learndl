@@ -15,6 +15,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const tr = (zh, en) => language() === 'zh' ? zh : en;
   const titles = {
     ...Object.fromEntries(Object.entries(catalog.views).map(([key, view]) => [key, view.title])),
+    'project-status': ['项目现状', 'Project status'],
     settings: ['设置', 'Settings'],
     instances: ['实例管理', 'Instances'],
   };
@@ -27,6 +28,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels,onResearch,openResearch});
   const taskModes = new Map(), mailStates = new Map();
   const toolbarHelp = {
+    'project-status-toggle': ['查看本机和服务器的 Git 版本与补丁', 'View Git versions and patches on this computer and the server'],
     'instances-toggle': ['打开实例管理和计算机状态', 'Open Instances and computer status'],
     'settings-toggle': ['打开项目档案设置', 'Open Project Archive settings'],
     'refresh-page': ['刷新当前标签和服务状态', 'Refresh the current tab and service status'],
@@ -72,7 +74,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const matches = (a, b) => a?.pid === b?.pid && a?.created === b?.created && a?.kind === b?.kind;
   const tabTitle = page => titles[page.key] ? tr(...titles[page.key]) : kindName(page.kind);
   const route = () => ({
-    key: history.state?.archiveTab ?? ([...serviceTabs,'settings'].includes(location.pathname.slice(1))
+    key: history.state?.archiveTab ?? ([...serviceTabs,'settings','project-status'].includes(location.pathname.slice(1))
       ? location.pathname.slice(1) : 'instances'),
     query: location.search,
   });
@@ -99,7 +101,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       page = instancesPage;
       pages.set(key, page);
     }
-    if (key === 'settings' && !page) page = createPage(key);
+    if (['settings','project-status'].includes(key) && !page) page = createPage(key);
     if (model && !page) page = createPage(key, {
       query:savedModels.get(key)?.query || '',
       viewState:savedModels.get(key)?.viewState || {},
@@ -146,6 +148,10 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         onSettings();
       }
       bindSettings();
+    }
+    if (key === 'project-status') {
+      page.catalog ||= mountArchiveProjectStatus(page.panel, {api, language:language()});
+      page.catalog.load(false);
     }
     if (model) {
       drawModelPage(page);
@@ -635,6 +641,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       current.lastMailPoll = Date.now();
       current.catalog.load();
     }
+    if (selected === 'project-status' && !document.hidden) current?.catalog?.load(false);
     settings.update(status);
     settings.poll();
     for (const [key, id] of Object.entries(serviceIds)) {
@@ -731,6 +738,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     };
     if (window.monitorWarnings) bindWarnings();
     else addEventListener('monitor-warnings-ready', bindWarnings, {once:true});
+    find('project-status-toggle').onclick = () => show('project-status');
     find('settings-toggle').onclick = () => show('settings');
     find('instances-toggle').onclick = () => show('instances');
     navigate();
@@ -738,6 +746,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   return {init, labels, launch, openInstance, openModel, operateModel, closeStopped, reconnect, restartMessage, update,
     refreshModel:() => {
       const page = pages.get(selected);
+      if (selected === 'project-status') return page?.catalog?.load();
       return page?.view && !page.view.hidden ? page.catalog.load() : undefined;
     }};
 }

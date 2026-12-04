@@ -11,8 +11,10 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
 from urllib.request import Request
 from urllib.parse import parse_qsl, urlencode, urlsplit
 import webbrowser
@@ -30,46 +32,115 @@ from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager, SERVICES, open_loo
 __all__ = ['main']
 
 
+def _console_record(path: Path) -> dict:
+    try:
+        record = json.loads(path.read_text())
+        if (isinstance(record, dict) and isinstance(record.get('token'), str)
+                and isinstance(record.get('url'), str)):
+            url = urlsplit(record['url'])
+            if url.port and record['url'] == f'http://127.0.0.1:{url.port}':
+                return record
+    except (FileNotFoundError, ValueError):
+        pass
+    return {}
+
+
+def _console_request(record: dict, path: str, *, restart: bool = False):
+    origin = record['url']
+    headers = {'Authorization': 'Bearer ' + record['token'], 'Origin': origin}
+    if restart:
+        headers['Content-Type'] = 'application/json'
+    return open_loopback(Request(origin + path, data=b'{}' if restart else None, headers=headers), timeout=3)
+
+
+def _console_ready(record: dict) -> bool:
+    if record:
+        with suppress(OSError, ValueError):
+            with _console_request(record, '/api/services') as response:
+                data = json.load(response)
+                return isinstance(data, dict) and data.get('application') == 'learndl-monitor'
+    return False
+
+
+def _wait_for_console(path: Path, previous_token: str | None, process: subprocess.Popen | None = None) -> dict:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process is not None and process.poll() is not None:
+            break
+        record = _console_record(path)
+        if (record and record['token'] != previous_token
+                and (process is None or record.get('pid') == process.pid) and _console_ready(record)):
+            return record
+        time.sleep(.1)
+    raise RuntimeError(f'Control service did not become ready. See {path.with_suffix(".log")}')
+
+
+def _launch_console(path: Path, port: int, *, restart: bool) -> dict:
+    from src.automation.patch_services import interface_operation
+
+    with interface_operation(STATE, key='console'):
+        record = _console_record(path)
+        if not _console_ready(record):
+            with path.with_suffix('.log').open('ab') as log:
+                process = subprocess.Popen(
+                    [sys.executable, '-m', 'src.api.learndl_monitor', '--serve', '--port', str(port)],
+                    cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=os.name != 'nt',
+                )
+            return _wait_for_console(path, record.get('token'), process)
+    if not restart:
+        return record
+
+    # The running controller must acquire the interface lock itself to check upgrade activity.
+    try:
+        with _console_request(record, '/api/restart', restart=True) as response:
+            if response.status != 202:
+                raise RuntimeError('The control service did not accept the restart')
+    except HTTPError as exc:
+        message = f'HTTP {exc.code}'
+        with exc, suppress(ValueError):
+            data = json.load(exc)
+            if isinstance(data, dict) and data.get('error'):
+                message = data['error']
+        raise RuntimeError(f'Control service restart rejected ({message})') from exc
+    return _wait_for_console(path, record['token'])
+
+
+def _restart_archive() -> int:
+    manager = Manager()
+    current = manager.snapshot('experiments')
+    pid = current['pid']
+    action = 'restart' if pid is not None else 'start'
+    manager.submit('experiments', action, pid, current['created']).join()
+    updated = manager.snapshot('experiments')
+    if updated['error'] or not updated['url'] or updated['pid'] == pid:
+        reason = updated['error'] or 'The new process did not become ready'
+        raise RuntimeError(f'Project Archive could not be started: {reason}. See {STATE / "experiments.log"}')
+    return updated['port']
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--serve', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--serve', action='store_true')
+    mode.add_argument('--restart', action='store_true', help='Restart the control service and Project Archive')
     parser.add_argument('--port', type=int, default=8500)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     record = STATE / 'console.json'
     if not args.serve:
-        from src.automation.patch_services import interface_operation
-
-        with interface_operation(STATE, key='console'), portalocker.Lock(str(STATE / 'launch.lock'), timeout=5):
-            existing = None
-            try:
-                existing = json.loads(record.read_text())
-                with open_loopback(Request(existing['url'] + '/api/services', headers={'Authorization': 'Bearer ' + existing['token'], 'Origin': existing['url']}), timeout=2) as response:
-                    assert json.load(response)['application'] == 'learndl-monitor'
-            except (OSError, ValueError, AssertionError, KeyError):
-                existing = None
-            if not existing:
-                with (STATE / 'console.log').open('ab') as log:
-                    process = subprocess.Popen([sys.executable, '-m', 'src.api.learndl_monitor', '--serve', '--port', str(args.port)],
-                                               cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=os.name != 'nt')
-                import time
-                for _ in range(50):
-                    if process.poll() is not None:
-                        raise RuntimeError('Console failed to start. See ' + str(STATE / 'console.log'))
-                    try:
-                        existing = json.loads(record.read_text())
-                        if existing['pid'] == process.pid:
-                            break
-                    except (OSError, ValueError):
-                        pass
-                    time.sleep(.1)
-                else:
-                    raise RuntimeError('Console startup timed out')
-        assert existing is not None
-        url = existing['url'] + '/'
-        console_port = urlsplit(existing['url']).port
-        ports = sorted({console_port, *(service['port'] for service in SERVICES.values())})
+        instance_ports = {service['port'] for service in SERVICES.values()}
+        try:
+            with portalocker.Lock(str(STATE / 'launch.lock'), timeout=5):
+                current = _launch_console(record, args.port, restart=args.restart)
+                if args.restart:
+                    instance_ports.add(_restart_archive())
+        except (OSError, RuntimeError, ValueError, portalocker.LockException) as exc:
+            parser.exit(1, f'Learndl Monitor: {exc}\n')
+        url = current['url'] + '/'
+        console_port = urlsplit(url).port
+        assert console_port is not None
+        ports = sorted(instance_ports | {console_port})
         forwarding = ' '.join(f'-L {port}:127.0.0.1:{port}' for port in ports)
         sys.stdout.write(url + '\nSSH: ssh ' + forwarding + ' <host>\n')
         if not args.no_browser:

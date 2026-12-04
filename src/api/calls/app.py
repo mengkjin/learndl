@@ -14,16 +14,18 @@ __all__ = ['LaunchLearndlMonitor', 'LaunchApp', 'LaunchTaskMonitor', 'ManageTask
            'WatchdogManager', 'ManageTrainingScheduler', 'KillAndRebootApp']
 
 class LaunchLearndlMonitor(DirectCall):
-    """Open or reuse the background console without starting any child services."""
+    """Open the background console, optionally reloading its two web processes."""
 
     category = 'App'
 
     def run(self) -> None:
         from src.proj import PATH, Logger
 
+        command = [sys.executable, '-m', 'src.api.learndl_monitor']
+        if self.kwargs.get('restart'):
+            command.append('--restart')
         try:
-            subprocess.run([sys.executable, '-m', 'src.api.learndl_monitor'],
-                           cwd=PATH.main, check=True)
+            subprocess.run(command, cwd=PATH.main, check=True)
         except (OSError, subprocess.CalledProcessError) as exc:
             Logger.error(f'Learndl Monitor could not be opened: {exc}')
 
