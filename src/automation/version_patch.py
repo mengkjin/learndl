@@ -310,10 +310,11 @@ def _matches_success(patch: Patch, path: str, digest: str) -> bool:
         return True
     # Only these exact historical success receipts satisfy the revised patch.
     compatible = {
-        # The original reconciliation already published a valid canonical cache.
+        # Retain the published reconciler and the subsequent rename-only receipts.
         'scripts/.version_patch/0.7.24/001_migrate_raw_caches.py': (
             '10fdd000027f07aba376b13c3af37683d86cf688c562ccb2e368100814bfbbf8',
             '9d871c4eb040d1d254646f52a315dd4c7154ca521b1b6661296b5baa0dcf2014',
+            '8037d825bd251244448742498824816c2df87331423f3cb5bfc7b47ddfd689dc',
         ),
         'scripts/.version_patch/0.7.3/001_factor_residual_snapshot.py': (
             '81ba2996a6f47dfe6329a896fed6e5d7bcb2c9274c7816e378461ae6d6fcd5b1',
@@ -324,7 +325,8 @@ def _matches_success(patch: Patch, path: str, digest: str) -> bool:
             'b68b6b3bec58dbae2541085f28dc8a532c1c237cd8049e64b7628e2644ce8c93',
         ),
     }
-    return compatible.get(path) == (digest, patch.digest)
+    versions = compatible.get(path, ())
+    return bool(versions) and patch.digest == versions[-1] and digest in versions[:-1]
 
 
 def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> MigrationStatus:

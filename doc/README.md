@@ -13,6 +13,7 @@
 ## 工作流与参考
 
 - [每日更新](workflows/daily_update.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
+- [百度网盘备份与恢复](../runs/baidu_backup/README.md)
 - [东方分钟与 L2 字段字典](references/dongfang_ms_l2_chars.md)与 [RCQuant 数据接入说明](references/rcquant_readme.md)
 - [样本覆盖率改造计划](archive/plans/coverage_verify_config_49cccbb6.plan.md)与 [双分支依赖升级计划](archive/plans/双分支依赖升级.plan.md)记录历史方案。
 

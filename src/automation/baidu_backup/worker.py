@@ -16,7 +16,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from .capture import Changed, MAX_BYTES, PART, capture, excluded, group, model_base, model_node, open_source, quiet_model, source_fingerprint
+from .capture import Changed, MAX_BYTES, PART, capture, excluded, group, model_base, model_node, node_manifest, open_source, quiet_model, source_fingerprint, source_io
 from .remote import Baidu, RemoteError, atomic_json, digest, sync_dir
 
 __all__ = ['Worker', 'weekly_slot', 'safe_key']
@@ -134,6 +134,7 @@ class Worker:
             row = self.db.execute('SELECT path FROM directories ORDER BY path LIMIT 1').fetchone()
             if row is None:
                 with self.db:
+                    self.prepare_node_deletions(scan)
                     self.set('phase', 'pack')
                 return
             key = row[0]
@@ -190,6 +191,42 @@ class Worker:
                     self.gap(key, 'Directory unavailable during scan')
                     self.db.execute('DELETE FROM directories WHERE path=?', (key,))
 
+    def prepare_node_deletions(self, scan: str) -> None:
+        """Revalidate surviving members or confirm retirement before changing a cloud node."""
+        retired = []
+        missing = self.db.execute("""
+            SELECT h.path FROM head h LEFT JOIN inventory i ON i.path=h.path AND i.seen=?
+            WHERE i.path IS NULL AND h.path LIKE 'models/%'""", (scan,))
+        nodes: set[str] = set()
+        for path, in missing:
+            if model_node(path):
+                nodes.add(group(path))
+                self.gap(path, 'Missing member awaiting verified model node or retirement')
+        errors = self.get('scan_errors', [])
+        for node in sorted(nodes):
+            if any(node == p or node.startswith(p + '/') or p.startswith(node + '/') for p in errors):
+                self.gap(node, 'Incomplete model directory scan')
+                continue
+            updated = self.db.execute("UPDATE inventory SET offset=0,problem='Revalidate node' WHERE seen=? AND bucket=?",
+                                      (scan, node))
+            if updated.rowcount:
+                continue
+            model = self.source(model_base(node))
+            try:
+                try:
+                    model.lstat()
+                except FileNotFoundError:
+                    retired.append(node)
+                    continue
+                identity = ':'.join(PurePosixPath(node).parts[4:7])
+                if quiet_model(model) and identity not in node_manifest(node, self.source) and quiet_model(model):
+                    retired.append(node)
+                else:
+                    self.gap(node, 'Missing model node still registered or model writer active')
+            except (Changed, OSError):
+                self.gap(node, 'Model retirement could not be verified')
+        self.set('retired_nodes', retired)
+
     def gap(self, key: str, reason: str) -> None:
         self.db.execute('INSERT OR REPLACE INTO gaps VALUES (?,?)', (key, reason))
 
@@ -201,7 +238,7 @@ class Worker:
     def candidates(self) -> list[sqlite3.Row]:
         return self.db.execute("""
             SELECT i.* FROM inventory i LEFT JOIN head h ON i.path=h.path AND i.fp=h.fp
-            WHERE i.seen=? AND i.retry<=? AND h.path IS NULL
+            WHERE i.seen=? AND i.retry<=? AND (h.path IS NULL OR i.problem='Revalidate node')
             AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.path=i.path AND c.fp=i.fp AND c.offset=i.offset)
             ORDER BY i.bucket,i.path LIMIT 10000
             """, (self.get('scan'), time.time())).fetchall()
@@ -229,7 +266,9 @@ class Worker:
                 budget = PART
                 if first['path'].startswith('models/'):
                     model = self.source(model_base(first['path']))
-                    if not quiet_model(model):
+                    with source_io(first['path']):
+                        quiet = quiet_model(model)
+                    if not quiet:
                         for row in ready:
                             if row['bucket'] == first['bucket']:
                                 self.defer(row['path'], 'Model writer active')
@@ -238,6 +277,11 @@ class Worker:
                 if node:
                     bucket_rows = self.db.execute('SELECT * FROM inventory WHERE seen=? AND bucket=? ORDER BY path',
                                                   (self.get('scan'), first['bucket'])).fetchall()
+                    if self.db.execute('SELECT 1 FROM gaps WHERE path=?', (first['bucket'],)).fetchone():
+                        for row in bucket_rows:
+                            self.defer(row['path'], 'Incomplete model directory scan')
+                        ready = self.candidates()
+                        continue
                     node_bytes = sum(json.loads(row['fp'])[2] for row in bucket_rows)
                     if node_bytes > NODE_LIMIT:
                         for row in bucket_rows:
@@ -255,13 +299,13 @@ class Worker:
                     if row['bucket'] != first['bucket'] or (not node and len(members) >= 4096):
                         break
                     fp = json.loads(row['fp'])
-                    start = row['offset']
+                    start = 0 if node else row['offset']
                     length = fp[2] if node else min(fp[2] - start, PART)
                     is_sqlite = self.source(row['path']).suffix.lower() in {'.sqlite', '.sqlite3', '.db'}
                     if length > budget or (not node and members and (start or length < fp[2] or is_sqlite)):
                         break
                     if is_sqlite:
-                        with open_source(self.source(row['path'])) as input_file:
+                        with source_io(row['path']), open_source(self.source(row['path'])) as input_file:
                             is_sqlite = input_file.read(16) == b'SQLite format 3\x00'
                         if is_sqlite and fp[2] > PART // 2:
                             for affected in bucket_rows if node else [row]:
@@ -307,8 +351,10 @@ class Worker:
                             version['file_sha256'] = result['sha256']
                     check()
                     self.check_read()
-                    if first['path'].startswith('models/') and not quiet_model(self.source(model_base(first['path']))):
-                        raise Changed(first['path'])
+                    if first['path'].startswith('models/'):
+                        with source_io(first['path']):
+                            if not quiet_model(self.source(model_base(first['path']))):
+                                raise Changed(first['path'])
                     if temporary.stat().st_size + used > MAX_BYTES:
                         raise PackingStopped('Staging space limit reached')
                     with temporary.open('rb') as stream:
@@ -330,12 +376,11 @@ class Worker:
                 finally:
                     temporary.unlink(missing_ok=True)
             except Changed as exc:
-                affected = [row['path'] for row in bucket_rows] if node else [exc.path]
+                affected = [row['path'] for row in bucket_rows if row['bucket'] == first['bucket']] if node else [exc.path]
+                reason = ('Source unavailable during capture' if isinstance(exc.__cause__, (OSError, sqlite3.Error))
+                          else 'Source changed during capture or model provenance did not match')
                 for path in affected:
-                    self.defer(path, 'Source changed during capture or model provenance did not match')
-            except (OSError, sqlite3.OperationalError):
-                for affected in bucket_rows if node else [first]:
-                    self.defer(affected['path'], 'Source unavailable during capture')
+                    self.defer(path, reason)
             except PackingStopped:
                 if not tracked:
                     raise
@@ -416,11 +461,19 @@ class Worker:
         errors = self.get('scan_errors', [])
         scan = self.get('scan')
         deletions: list[str] = []
+        for node in sorted({group(key) for key in changes if model_node(key)}):
+            # Every member was captured and manifest-verified in the same sealed package.
+            # '/' immediately precedes '0' in the SQLite binary collation.
+            prior = self.db.execute('SELECT path FROM head WHERE path>=? AND path<? ORDER BY path',
+                                    (node + '/', node + '0'))
+            deletions.extend(key for key, in prior if key not in changes)
         if final and self.get('kind') != 'baseline':
+            retired = set(self.get('retired_nodes', []))
             deletions = [row[0] for row in self.db.execute("""
                 SELECT h.path FROM head h LEFT JOIN inventory i ON i.path=h.path AND i.seen=?
                 WHERE i.path IS NULL ORDER BY h.path""", (scan,))
-                if not any(row[0] == p or row[0].startswith(p + '/') for p in errors)]
+                if (not model_node(row[0]) or group(row[0]) in retired)
+                and not any(row[0] == p or row[0].startswith(p + '/') for p in errors)]
         gaps = dict(self.db.execute('SELECT path,reason FROM gaps ORDER BY path'))
         for path in changes:
             gaps.pop(path, None)
@@ -445,7 +498,7 @@ class Worker:
         with self.db:
             self.db.executemany('INSERT OR REPLACE INTO chunks VALUES (?,?,?,?)', chunk_updates)
             for key, end in offsets.items():
-                self.db.execute('UPDATE inventory SET offset=? WHERE path=?', (end, key))
+                self.db.execute('UPDATE inventory SET offset=?,problem=NULL WHERE path=?', (end, key))
             for key, value in changes.items():
                 self.db.execute('INSERT OR REPLACE INTO head VALUES (?,?,?)',
                                 (key, json.dumps(value['fingerprint']), json.dumps(value)))

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import fcntl
 import hashlib
 import json
@@ -16,7 +16,7 @@ from typing import Iterator
 from zipfile import ZIP_DEFLATED, ZipFile
 
 __all__ = ['Changed', 'capture', 'fingerprint', 'excluded', 'group', 'model_base', 'model_node', 'open_source', 'quiet_model',
-           'source_fingerprint', 'PART', 'MAX_BYTES']
+           'source_fingerprint', 'source_io', 'node_manifest', 'PART', 'MAX_BYTES']
 
 PART = 256 * 1024**2 - 1024 * 1024
 MAX_BYTES = 20_000_000_000
@@ -112,6 +112,15 @@ def open_source(path: Path) -> Iterator:
             os.close(fd)
 
 
+@contextmanager
+def source_io(key: str) -> Iterator[None]:
+    """Attach the source member to read failures without masking archive write errors."""
+    try:
+        yield
+    except (OSError, sqlite3.Error) as exc:
+        raise Changed(key) from exc
+
+
 def capture(output: Path, entries: list[dict], source: Callable[[str], Path],
             check: Callable[[], None]) -> list[dict]:
     versions = []
@@ -124,24 +133,28 @@ def capture(output: Path, entries: list[dict], source: Callable[[str], Path],
             name = str(index)
             checksum = hashlib.sha256()
             full_hash: str | None = None
-            with open_source(path) as stream:
-                if source_fingerprint(path, os.fstat(stream.fileno())) != expected or not stat.S_ISREG(expected[5]):
-                    raise Changed(key)
+            with ExitStack() as stack:
+                with source_io(key):
+                    stream = stack.enter_context(open_source(path))
+                    if source_fingerprint(path, os.fstat(stream.fileno())) != expected or not stat.S_ISREG(expected[5]):
+                        raise Changed(key)
                 content = stream
                 database = output.with_suffix('.sqlite.tmp')
                 try:
                     if entry['sqlite']:
-                        with (closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as original,
+                        with (source_io(key), closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as original,
                               closing(sqlite3.connect(database)) as copy):
                             original.backup(copy, pages=256, progress=lambda *_args: check())
                         content = database.open('rb')
                     start = entry['offset']
-                    content.seek(start)
+                    with source_io(key):
+                        content.seek(start)
                     remaining = entry['length'] if not entry['sqlite'] else database.stat().st_size
                     with archive.open(name, 'w', force_zip64=True) as member:
                         while remaining:
                             check()
-                            block = content.read(min(CHUNK, remaining))
+                            with source_io(key):
+                                block = content.read(min(CHUNK, remaining))
                             if not block:
                                 raise Changed(key)
                             checksum.update(block)
@@ -149,8 +162,9 @@ def capture(output: Path, entries: list[dict], source: Callable[[str], Path],
                             remaining -= len(block)
                     if start == 0 and (entry['sqlite'] or entry['length'] == expected[2]):
                         full_hash = checksum.hexdigest()
-                    if source_fingerprint(path, os.fstat(stream.fileno())) != expected:
-                        raise Changed(key)
+                    with source_io(key):
+                        if source_fingerprint(path, os.fstat(stream.fileno())) != expected:
+                            raise Changed(key)
                 finally:
                     if content is not stream:
                         content.close()
@@ -171,17 +185,23 @@ def capture(output: Path, entries: list[dict], source: Callable[[str], Path],
     return versions
 
 
+def node_manifest(key: str, source: Callable[[str], Path]) -> dict:
+    """Read the registry used to validate captures and confirm whole-node removal."""
+    manifest = source(model_base(key)) / 'metadata' / 'model_manifest.json'
+    with source_io(key):
+        try:
+            with open_source(manifest) as stream:
+                records = json.load(stream)
+        except ValueError as exc:
+            raise Changed(key) from exc
+    if not isinstance(records, dict):
+        raise Changed(key)
+    return records
+
+
 def _validate_node(versions: list[dict], source: Callable[[str], Path]) -> None:
     key = versions[0]['path']
-    path = PurePosixPath(key)
-    model = source(model_base(key))
-    manifest = model / 'metadata' / 'model_manifest.json'
-    try:
-        with open_source(manifest) as stream:
-            records = json.load(stream)
-    except (OSError, ValueError) as exc:
-        raise Changed(key) from exc
-    node = records.get(':'.join(path.parts[4:7])) if isinstance(records, dict) else None
+    node = node_manifest(key, source).get(':'.join(PurePosixPath(key).parts[4:7]))
     expected = node.get('weights') if isinstance(node, dict) else None
     if not isinstance(expected, dict) or not expected:
         raise Changed(key)

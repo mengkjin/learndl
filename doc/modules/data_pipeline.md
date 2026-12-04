@@ -46,14 +46,26 @@ normal update jobs.
 
 ### Raw cache migration in v0.7.24
 
-Patch `0.7.24/001` handles the two renamed frequent raw keys under
-`PATH.datablock/raw`: `trade_ts.day` and `trade_ts.day_val`. Stop external
-writers for this maintenance window. An outstanding attempt validates the legacy
-dump and renames it in place. Recomputed canonical caches are discarded when
-a legacy dump exists. Subsequent business reads load the missing dates on
-demand. A host with only a canonical cache keeps it. Retry of the same patch
-ID cleans its owned staging directory after an interruption. A successful
-receipt for the original reconciler remains valid.
+Patch `0.7.24/001` handles `trade_ts.day` and `trade_ts.day_val` under
+`PATH.datablock/raw`. Stop external writers for the maintenance window. When
+the legacy dump covers every canonical field and security, it is renamed in
+place. Business reads fetch additional dates from the local database on demand.
+A canonical-only host keeps its existing dump.
+
+If a canonical dump contains additional fields or securities, the patch stages
+an mmap containing the union of the input axes. It copies one date at a time,
+using legacy values for overlapping cells and retaining canonical-only cells.
+For dates whose cached fields cover only part of the union it also reads the
+local source table. A missing source date stops the patch with both inputs
+available for retry. The staged dump is validated before the originals are
+retired. A retry resumes an interrupted publication under the same patch ID.
+
+Both earlier success receipts remain valid. On hosts that ran the intermediate
+rename-only revision (patch SHA-256 starting with `9d871c4e`), compare the two
+affected caches with their local source tables for historical dates. If fields
+were lost, stop cache writers, move the affected canonical dumps (all formats)
+to a backup directory, then reload the affected dates from the verified
+source tables and compare their values before restarting writers.
 
 The DB facade and frame/block loaders resolve legacy source aliases. RCQuant
 also recognizes old paths in pending publications and compression receipts.

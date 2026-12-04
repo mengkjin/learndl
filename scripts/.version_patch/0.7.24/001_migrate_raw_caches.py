@@ -1,6 +1,6 @@
 # coding: utf-8
 # description: Reconcile raw daily caches after database source renaming.
-# content: Rename the validated legacy cache; refill newer dates on demand.
+# content: Reuse covered legacy caches and merge divergent cache axes before publication.
 # email: False
 # mode: os
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 
@@ -19,8 +20,8 @@ from src.automation.version_patch import Context
 from src.data.util.classes.data_block import DataBlock
 from src.proj import Logger, PATH
 from src.proj.db.io.mmap import ArrayMemoryMap
-from src.proj.db.io.torch import torch_load
-from src.shared.file_ops import atomic_json, fsync_dir, real_tree
+from src.proj.db.io.torch import torch_load, torch_save
+from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 
 __all__ = ['apply', 'verify']
 
@@ -65,6 +66,52 @@ def _read(path: Path) -> DataBlock:
     return block
 
 
+def _covers(legacy: DataBlock, current: DataBlock) -> bool:
+    return bool(np.isin(current.feature, legacy.feature).all() and np.isin(current.secid, legacy.secid).all())
+
+
+def _stage_union(work: Path, key: str, blocks: list[DataBlock]) -> None:
+    """Combine divergent cache axes a day at a time; the last input wins overlaps."""
+    dates = np.unique(np.concatenate([b.date for b in blocks]))
+    secid = np.unique(np.concatenate([b.secid for b in blocks]))
+    feature = np.unique(np.concatenate([b.feature for b in blocks]))
+    layout = [(np.searchsorted(secid, b.secid), np.searchsorted(feature, b.feature),
+               {int(day): i for i, day in enumerate(b.date)}) for b in blocks]
+    dtype = np.result_type(*(b.values.numpy().dtype for b in blocks), np.float32)
+    staged = work / 'merged.mmap'
+    values = staged / 'values'
+    values.mkdir(parents=True)
+    shape = (len(secid), len(dates), 1, len(feature))
+    if shutil.disk_usage(work).free < math.prod(shape) * dtype.itemsize:
+        raise OSError(f'Insufficient space to stage {staged}; kept both caches')
+    payload = values / 'data.bin'
+    array = np.memmap(payload, mode='w+', dtype=dtype, shape=shape)
+    for i, day in enumerate(dates):
+        frame = array[:, i, 0, :]
+        frame[:] = np.nan
+        available = set().union(*(b.feature for b, (_, _, positions) in zip(blocks, layout) if day in positions))
+        if len(available) < len(feature):
+            source = DataBlock.load_from_db('trade', key, dates=[int(day)], vb_level='never')
+            if source.empty or source.date.tolist() != [day]:
+                raise ValueError(f'trade/{key} missing source date {day}; kept both caches')
+            raw = pd.DataFrame(source.values[:, 0, 0, :].numpy(), index=source.secid, columns=source.feature)
+            frame[:] = raw.reindex(index=secid, columns=feature).to_numpy()
+        for block, (rows, columns, positions) in zip(blocks, layout):
+            if day in positions:
+                frame[np.ix_(rows, columns)] = block.values[:, positions[day], 0, :].numpy()
+    array.flush()
+    with payload.open('rb') as stream:
+        os.fsync(stream.fileno())
+    atomic_json(values / 'meta.json', dict(array_type='Tensor', dtype=str(dtype), shape=shape))
+    torch_save(dict(date=dates, secid=secid, feature=feature), staged / 'index.pt')
+    with (staged / 'index.pt').open('rb') as stream:
+        os.fsync(stream.fileno())
+    fsync_dir(values)
+    fsync_dir(staged)
+    _read(staged)
+    atomic_json(work / 'publish-merge', True)
+
+
 def _recover(root: Path, key: str, work: Path) -> None:
     """Finish or roll back the two directory renames following an interrupted publication."""
     if not work.exists():
@@ -77,8 +124,33 @@ def _recover(root: Path, key: str, work: Path) -> None:
         raise ValueError(f'Unexpected patch workspace: {work}')
     # If the quick replacement died before publication, keep all displaced
     # caches recoverable until the legacy dump passes validation again.
+    intent = real_tree(work / 'publish-merge')
+    retired = real_tree(work / 'retire-dumps')
     displaced = _paths(work, f'trade.{key}')
-    if displaced:
+    if intent.exists():
+        staged = real_tree(work / 'merged.mmap')
+        target = real_tree(root / f'trade.{key}.mmap')
+        if staged.exists():
+            _read(staged)
+            for stem in (f'trade_ts.{key}', f'trade.{key}'):
+                for original in _paths(root, stem):
+                    original.rename(work / original.name)
+            fsync_dir(work)
+            fsync_dir(root)
+            staged.rename(target)
+            fsync_dir(root)
+        _read(target)
+    elif displaced and not retired.exists():
+        if not _paths(root, f'trade_ts.{key}'):
+            published = _paths(root, f'trade.{key}')
+            if len(published) != 1:
+                raise ValueError(f'Missing or ambiguous published cache for {key}')
+            legacy = _read(published[0])
+            if any(not _covers(legacy, _read(path)) for path in displaced):
+                published[0].rename(root / f'trade_ts.{key}{published[0].suffix}')
+                fsync_dir(root)
+            else:
+                atomic_json(retired, True)
         if _paths(root, f'trade_ts.{key}'):
             for item in displaced:
                 target = real_tree(root / item.name)
@@ -86,11 +158,6 @@ def _recover(root: Path, key: str, work: Path) -> None:
                     raise FileExistsError(target)
                 item.rename(target)
             fsync_dir(root)
-        else:
-            published = _paths(root, f'trade.{key}')
-            if len(published) != 1:
-                raise ValueError(f'Missing or ambiguous published cache for {key}')
-            _read(published[0])
     previous = _paths(work, 'previous')
     if previous:
         original = previous[0]
@@ -106,12 +173,14 @@ def _recover(root: Path, key: str, work: Path) -> None:
     # Keep the ownership marker until the final unlink, including on a retry
     # after interruption while removing a large retired directory.
     for child in work.iterdir():
-        if child == marker:
+        if child in (marker, intent, retired):
             continue
         if child.is_dir() and not child.is_symlink():
             shutil.rmtree(child)
         else:
             child.unlink()
+    retired.unlink(missing_ok=True)
+    intent.unlink(missing_ok=True)
     marker.unlink()
     work.rmdir()
     fsync_dir(root)
@@ -125,15 +194,18 @@ def _migrate(root: Path, key: str) -> None:
     if len(legacy) != 1:
         raise ValueError(f'Ambiguous legacy cache formats: {legacy}')
     old = legacy[0]
-    _read(old)
+    legacy_block = _read(old)
     target = root / f'trade.{key}{old.suffix}'
     current = _paths(root, f'trade.{key}')
     if current:
         # Retain the displaced dumps until the legacy inode is published.
-        for path in current:
-            _read(path)
+        canonical = [_read(path) for path in reversed(current)]
         work.mkdir()
-        (work / 'owned').write_bytes(b'learndl-0.7.24/001')
+        atomic_bytes(work / 'owned', b'learndl-0.7.24/001')
+        if any(not _covers(legacy_block, block) for block in canonical):
+            _stage_union(work, key, [*canonical, legacy_block])
+            _recover(root, key, work)
+            return
         for path in current:
             path.rename(work / path.name)
         fsync_dir(work)
@@ -141,6 +213,8 @@ def _migrate(root: Path, key: str) -> None:
     old.rename(target)
     fsync_dir(root)
     _read(target)
+    if current:
+        atomic_json(work / 'retire-dumps', True)
     Logger.stdout(f'Renamed {old.name} to {target.name}; newer dates will load on demand', vb_level=0)
     _recover(root, key, work)
 

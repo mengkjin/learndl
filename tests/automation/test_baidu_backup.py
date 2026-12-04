@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from src.automation.baidu_backup.capture import Changed, capture, excluded, fingerprint, group, source_fingerprint
+from src.automation.baidu_backup.capture import Changed, capture, excluded, fingerprint, group, open_source, source_fingerprint
 from src.automation.baidu_backup.cli import main
 from src.automation.baidu_backup.remote import Baidu, RemoteError
 from src.automation.baidu_backup.restore import catalog, restore
@@ -255,6 +255,100 @@ class BackupTest(unittest.TestCase):
                 else:
                     result = capture(base / 'good.zip', [entry], lambda key: base / key, lambda: None)
                     self.assertEqual(result[0]['sha256'], weights['state_dict.pt'])
+
+    def backup_fixture(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        paths = {key: str(base / key) for key in ('data', 'models', 'state', 'runtime')}
+        for path in paths.values():
+            Path(path).mkdir()
+        cloud = Cloud()
+        worker = Worker(paths | {'reserve_bytes': 0}, cloud)
+        self.addCleanup(worker.db.close)
+        return base, worker, cloud
+
+    def test_node_updates_deletions_and_recovery_points(self):
+        base, worker, cloud = self.backup_fixture()
+        model = base / 'models/boost/example'
+        node = model / 'archive/0/20260101/best'
+        node.mkdir(parents=True)
+        weights = node / 'boost_dict.pt'
+        head = node / 'boost_head.pt'
+        weights.write_bytes(b'weights')
+        head.write_bytes(b'head')
+        manifest = model / 'metadata/model_manifest.json'
+        manifest.parent.mkdir()
+
+        def register():
+            hashes = {p.name: sha256(p.read_bytes()).hexdigest() for p in node.iterdir()}
+            manifest.write_text(json.dumps({'0:20260101:best': {'weights': hashes}} if hashes else {}))
+
+        def settle():
+            for _ in range(10):
+                worker.tick()
+
+        def scan():
+            worker.start('weekly', weekly_slot(datetime.now().timestamp()))
+            settle()
+
+        register()
+        settle()
+        prefix = node.relative_to(base).as_posix()
+        weights.write_bytes(b'new weights')
+        register()
+        scan()
+        complete = catalog(cloud, prefix=prefix)
+        self.assertEqual(restore(cloud, complete['files'], base / 'restored'), 2)
+        self.assertEqual((base / 'restored' / prefix / weights.name).read_bytes(), b'new weights')
+        self.assertEqual((base / 'restored' / prefix / head.name).read_bytes(), b'head')
+
+        head.unlink()
+        scan()
+        incomplete = catalog(cloud, prefix=prefix)
+        self.assertEqual(incomplete['files'], complete['files'])
+        self.assertIn(prefix + '/' + head.name, incomplete['gaps'])
+        weights.write_bytes(b'latest')
+        register()
+        scan()
+        for seq in range(incomplete['sequence'] + 1, catalog(cloud)['sequence'] + 1):
+            files = catalog(cloud, seq, prefix)['files']
+            updated = files[prefix + '/' + weights.name]['file_sha256'] == sha256(b'latest').hexdigest()
+            self.assertEqual(prefix + '/' + head.name in files, not updated)
+        self.assertEqual(list(catalog(cloud, prefix=prefix)['files']), [prefix + '/' + weights.name])
+
+        weights.unlink()
+        scan()
+        self.assertIn(prefix, catalog(cloud)['gaps'])
+        self.assertIn(prefix + '/' + weights.name, catalog(cloud)['files'])
+        register()
+        scan()
+        self.assertEqual(catalog(cloud, prefix=prefix)['files'], {})
+        self.assertEqual(len(catalog(cloud, complete['sequence'], prefix)['files']), 2)
+
+    def test_unreadable_later_member_only_defers_its_own_path(self):
+        base, worker, cloud = self.backup_fixture()
+        for name in ('aaa', 'bbb', 'ccc'):
+            (base / 'data' / name).write_bytes(name.encode())
+
+        @contextmanager
+        def read(path):
+            if path.name == 'bbb':
+                raise PermissionError('temporarily unreadable')
+            with open_source(path) as stream:
+                yield stream
+
+        with patch('src.automation.baidu_backup.capture.open_source', side_effect=read):
+            for _ in range(10):
+                worker.tick()
+        snapshot = catalog(cloud)
+        self.assertEqual(set(snapshot['gaps']), {'data/bbb'})
+        self.assertEqual(set(snapshot['files']), {'data/aaa', 'data/ccc'})
+        worker.start('retry', weekly_slot(datetime.now().timestamp()))
+        for _ in range(8):
+            worker.tick()
+        self.assertIn('data/bbb', catalog(cloud)['files'])
+        self.assertFalse(catalog(cloud)['gaps'])
 
     def test_corrupt_readback_keeps_local_archive_and_blocks_publication(self):
         class VerifyingCloud(Cloud):

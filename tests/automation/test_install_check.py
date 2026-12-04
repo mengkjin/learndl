@@ -215,7 +215,7 @@ class InstallationCheckTest(unittest.TestCase):
 class InstallationSnapshotTest(unittest.TestCase):
     def test_real_host_plan_ignores_business_files_and_detects_installed_copy_drift(self):
         import sys
-        from src.automation.scheduling import installer
+        from src.automation.scheduling import backup_service, installer
         from src.automation.scheduling.config import load_config
         from src.automation.scheduling.install_impact import PROTOCOL, sources
         with tempfile.TemporaryDirectory() as temporary:
@@ -228,6 +228,7 @@ class InstallationSnapshotTest(unittest.TestCase):
             with (patch.object(check, 'runtime_dir', return_value=directory),
                   patch.object(installer, 'runtime_dir', return_value=directory),
                   patch.object(check, 'context', return_value=location),
+                  patch.object(backup_service, 'state_dir', return_value=directory / 'baidu_backup'),
                   patch.object(installer, 'UNIT_DIR', units),
                   patch.object(installer, 'desktop_path', return_value=directory / 'desktop'),
                   patch.object(installer, 'command', return_value='UTC'),
@@ -245,9 +246,15 @@ class InstallationSnapshotTest(unittest.TestCase):
                 for source, target in [('worker_bootstrap.py', 'worker_bootstrap.py'), ('autofix_sandbox.py', 'policy.py')]:
                     (controls / target).write_bytes(Path(installer.__file__).with_name(source).read_bytes())
                 (controls / 'worker-settings.json').write_text(json.dumps({'root': str(check.ROOT), 'runtime': str(directory)}))
+                for path, encoded in backup_service.backup_targets().items():
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(bytes.fromhex(encoded))
                 self.assertEqual(check.snapshot()[-1], {})
                 (directory / 'business.py').write_text('business change')
                 self.assertEqual(check.snapshot()[-1], {})
+                backup_config = directory / 'baidu_backup/worker.json'
+                backup_config.write_text('{}')
+                self.assertIn(str(backup_config), check.snapshot()[-1])
                 (controls / 'worker_bootstrap.py').write_text('stale copy')
                 self.assertIn(str(controls / 'worker_bootstrap.py'), check.snapshot()[-1])
 

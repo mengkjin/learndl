@@ -81,6 +81,47 @@ class RawCacheMigrationTest(TestCase):
             source.assert_called_once()
             self.assertEqual(block.values.flatten().tolist(), [1., 2., 4.])
 
+    def test_canonical_only_field_survives_interrupted_publication_and_business_read(self):
+        from types import SimpleNamespace
+        from src.data.util.classes import data_block
+
+        day = 20240102
+        self.write('trade_ts.day.pt', [day], [1.])
+        canonical = self.raw / 'trade.day.feather'
+        pd.DataFrame({'date': [day], 'secid': [1], 'close': [3.], 'market_value': [99.]}).to_feather(canonical)
+        original = Path.rename
+
+        def interrupt(path, target):
+            if path.name == 'merged.mmap':
+                raise OSError('before publication')
+            return original(path, target)
+
+        with patch.object(Path, 'rename', interrupt), self.assertRaisesRegex(OSError, 'before publication'):
+            self.api['apply'](self.ctx)
+        with (patch.object(data_block, 'PATH', SimpleNamespace(datablock=self.raw.parent)),
+              patch.object(data_block, 'FREQUENT_MIN_DATES', 1),
+              patch.object(DataBlock, 'load_from_db', side_effect=AssertionError('unexpected DB read'))):
+            self.run_patch()
+            self.run_patch()
+            block = DataBlock.load_raw('trade', 'day', dates=[day], feature=['close', 'market_value'])
+            self.assertEqual(block.values.flatten().tolist(), [1., 99.])
+
+    def test_divergent_cache_backfills_only_incomplete_dates_and_keeps_inputs_on_failure(self):
+        days = [20240102, 20240103]
+        legacy = self.write('trade_ts.day.pt', days, [5., 6.])
+        canonical = self.raw / 'trade.day.feather'
+        pd.DataFrame({'date': days[1:], 'secid': [1], 'value': [99.]}).to_feather(canonical)
+        with patch.object(DataBlock, 'load_from_db', return_value=DataBlock()), self.assertRaisesRegex(ValueError, '20240102'):
+            self.api['apply'](self.ctx)
+        self.assertTrue(legacy.is_file())
+        self.assertTrue(canonical.is_file())
+        fresh = DataBlock(torch.tensor([70.]).reshape(1, 1, 1, 1), [1], days[:1], ['value'])
+        with patch.object(DataBlock, 'load_from_db', return_value=fresh) as source:
+            self.run_patch()
+            source.assert_called_once_with('trade', 'day', dates=days[:1], vb_level='never')
+        merged = self.api['_read'](self.raw / 'trade.day.mmap')
+        self.assertEqual(merged.values.flatten().tolist(), [5., 70., 6., 99.])
+
     def test_recover_interrupted_canonical_swap(self):
         old = self.write('trade_ts.day.pt', [20240102], [1.])
         new = self.write('trade.day.mmap', [20240102], [9.])
@@ -114,6 +155,8 @@ class RawCacheMigrationTest(TestCase):
         item = version_patch.discover(PATH.main, '0.7.24')['0.7.24/001']
         self.assertTrue(version_patch._matches_success(item, item.relative_path,
                         '10fdd000027f07aba376b13c3af37683d86cf688c562ccb2e368100814bfbbf8'))
+        self.assertTrue(version_patch._matches_success(item, item.relative_path,
+                        '9d871c4eb040d1d254646f52a315dd4c7154ca521b1b6661296b5baa0dcf2014'))
         self.assertFalse(version_patch._matches_success(item, item.relative_path, 'unknown'))
 
     def test_empty_host_does_not_create_any_caches(self):
