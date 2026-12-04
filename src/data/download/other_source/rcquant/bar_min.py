@@ -103,10 +103,14 @@ def load_list(date : int , data_type : MinDataType) -> pd.DataFrame | None:
         return Load.df(path)
     return None
 
-def write_list(df : pd.DataFrame , date : int , data_type : MinDataType) -> None:
+def write_list(df : pd.DataFrame , date : int , data_type : MinDataType , *, atomic: bool = False) -> None:
     path = RQ_PATH.joinpath(f'{data_type}list').joinpath(f'{date}.feather')
-    path.parent.mkdir(exist_ok=True , parents=True)
-    Save.df(df , path , vb_level = 'max' , prefix = f'RcQuant {data_type} list {date}')
+    prefix = f'RcQuant {data_type} list {date}'
+    if atomic:
+        atomic_frame(df, path, vb_level='max', prefix=prefix)
+    else:
+        path.parent.mkdir(exist_ok=True, parents=True)
+        Save.df(df, path, vb_level='max', prefix=prefix)
 
 def raw_min_path(date: int, data_type: MinDataType):
     root = RQ_PATH if sample_size.get() <= 0 else RQ_PATH / '.samples' / str(sample_size.get())
@@ -282,13 +286,15 @@ def rq_call(method, *args, raise_on_quota: bool = False, **kwargs) -> Any:
                 _handle_quota(e , raise_on_quota = raise_on_quota)
                 return None
             raise
-    for w in caught:
-        warnings.showwarning(w.message , w.category , w.filename , w.lineno)
     blob = '\n'.join(filter(None , (
         catcher.contents['stdout'] ,
         catcher.contents['stderr'] ,
         *(str(w.message) for w in caught) ,
     )))
+    if raise_on_quota and is_quota_exceeded(blob):
+        _handle_quota(blob, raise_on_quota=True)
+    for w in caught:
+        warnings.showwarning(w.message , w.category , w.filename , w.lineno)
     if is_quota_exceeded(blob):
         _handle_quota(blob , raise_on_quota = raise_on_quota)
     return data
@@ -311,16 +317,26 @@ def provider_min_frame(data: pd.DataFrame, data_type: MinDataType) -> pd.DataFra
     frame['date'] = frame['datetime'].dt.strftime('%Y%m%d')
     return frame
 
+def _require_rq_init() -> None:
+    """Initialize for backfill and propagate quota or setup errors."""
+    if not rq_call(lambda: RQInitializer.init(raise_on_quota=True), raise_on_quota=True):
+        raise RuntimeError('RCQuant could not initialize the provider')
+
 def rcquant_instrument_list(
-    date: int, data_type: MinDataType, *, raise_on_quota: bool = False,
+    date: int, data_type: MinDataType, *, raise_on_quota: bool = False, strict: bool = False,
 ) -> pd.DataFrame:
     secdf = load_list(date , data_type)
     if secdf is not None: 
         return secdf
-    if not RQInitializer.init(raise_on_quota=raise_on_quota):
+    if strict:
+        _require_rq_init()
+    elif not RQInitializer.init(raise_on_quota=raise_on_quota):
         return pd.DataFrame()
     secdf = rq_call(rqdatac.all_instruments, type=data_type.instrument, date=str(date),
                     raise_on_quota=raise_on_quota)
+    if strict and (not isinstance(secdf, pd.DataFrame)
+                   or (len(secdf.index) > 0 and 'order_book_id' not in secdf)):
+        raise ValueError(f'{date} {data_type}: invalid RCQuant instrument response')
     if not isinstance(secdf, pd.DataFrame) or secdf.empty:
         return pd.DataFrame()
     secdf = secdf.rename(columns = {'order_book_id':'code'})
@@ -328,7 +344,10 @@ def rcquant_instrument_list(
         secdf['is_active'] = secdf['status'] == 'Active'
     else:
         secdf['is_active'] = True
-    write_list(secdf , date , data_type)
+    if strict:
+        write_list(secdf, date, data_type, atomic=True)
+    else:
+        write_list(secdf, date, data_type)
     return secdf
 
 def rcquant_trading_dates(start : int , end : int) -> Dates:

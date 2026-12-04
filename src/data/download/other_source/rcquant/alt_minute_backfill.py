@@ -1,0 +1,156 @@
+"""Backfill missing convertible, futures and ETF one-minute trading sessions."""
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+from pathlib import Path
+from typing import TypedDict
+
+import numpy as np
+import pandas as pd
+
+from src.proj import CALENDAR, DB, Dates, Logger, MACHINE
+from src.shared.file_ops import atomic_json
+
+from . import bar_min
+from .initializer import MinDataType, QuotaExceeded
+from .sec_none_migration import EveningEnded
+from .storage import SpaceDeferred, check_space, date_lock, disk_full, frame_bytes
+
+__all__ = ['ALT_QUOTA_REACHED', 'backfill_alt_minutes']
+
+ALT_QUOTA_REACHED = 'backfill quota reached'
+_FLOOR = 20100101
+_ASSETS = (MinDataType.CB, MinDataType.FUT, MinDataType.ETF)
+_BAR_COLUMNS = {'code', 'datetime', 'open', 'high', 'low', 'close', 'volume', 'amount'}
+
+
+class _Cutoff(TypedDict):
+    date: int
+    reason: str
+
+
+def _load_cutoffs(path: Path) -> dict[str, _Cutoff]:
+    try:
+        cutoffs = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(cutoffs, dict) or any(
+        asset not in _ASSETS or not isinstance(record, dict)
+        or type(record.get('date')) is not int or record['date'] < _FLOOR
+        or not isinstance(record.get('reason'), str)
+        for asset, record in cutoffs.items()
+    ):
+        raise ValueError(f'Invalid RCQuant alternative minute cutoffs at {path}')
+    return cutoffs
+
+
+def _has_valid_prices(frame: pd.DataFrame, codes: pd.Series, date: int, asset: MinDataType) -> bool:
+    if not _BAR_COLUMNS.issubset(frame):
+        raise ValueError(f'{date} {asset}: invalid RCQuant minute columns')
+    timestamps = pd.to_datetime(frame['datetime'], errors='coerce')
+    if timestamps.isna().any() or not frame['code'].isin(codes).all():
+        raise ValueError(f'{date} {asset}: invalid minute timestamps or unexpected instrument codes')
+    if asset == MinDataType.FUT:
+        # Night session timestamps can fall on an earlier calendar day.
+        session = frame.get('trading_date')
+        if session is not None:
+            timestamps = pd.to_datetime(session.astype(str), format='mixed', errors='coerce')
+        else:
+            timestamps = None
+    if timestamps is not None and not timestamps.dt.strftime('%Y%m%d').eq(str(date)).all():
+        raise ValueError(f'{date} {asset}: minute response contains another trading session')
+    close = pd.to_numeric(frame['close'], errors='coerce')
+    return bool((np.isfinite(close) & close.gt(0)).any())
+
+
+def _backfill_day(
+    date: int, asset: MinDataType, guard: Callable[[], None], reserve_bytes: int,
+) -> tuple[bool, str | None]:
+    """Return whether a file was published, or the reason for a confirmed empty day."""
+    root = bar_min.RQ_PATH
+    key = bar_min.src_key(asset)
+    target = DB.path('trade_ts', key, date, use_alt=False)
+    with date_lock(root, asset, date):
+        if target.is_file():
+            return False, None
+        guard()
+        check_space(root / f'{asset}list', 0, reserve_bytes, operation=f'{date} {asset} instrument list')
+        check_space(target, 0, reserve_bytes, operation=f'{date} {asset} minute output')
+        instruments = bar_min.rcquant_instrument_list(date, asset, raise_on_quota=True, strict=True)
+        if len(instruments.index) == 0:
+            return False, 'no listed instruments'
+        # The date-filtered list contains historical contracts whose current status is delisted.
+        if 'code' not in instruments or not instruments['code'].map(
+            lambda code: isinstance(code, str) and bool(code.strip())
+        ).all():
+            raise ValueError(f'{date} {asset}: invalid RCQuant instrument codes')
+        codes = instruments['code'].drop_duplicates()
+        guard()
+        frame = bar_min.load_min(date, asset)
+        if frame is None or frame.empty or not _has_valid_prices(frame, codes, date, asset):
+            bar_min._require_rq_init()
+            guard()
+            response = bar_min.rq_get_price(codes.to_numpy(str), date, raise_on_quota=True)
+            if response is None or (isinstance(response, pd.DataFrame) and len(response.index) == 0):
+                return False, 'no minute rows'
+            if not isinstance(response, pd.DataFrame):
+                raise ValueError(f'{date} {asset}: invalid RCQuant minute response')
+            frame = bar_min.provider_min_frame(response, asset)
+            if not _has_valid_prices(frame, codes, date, asset):
+                return False, 'no finite positive minute closes'
+            guard()
+            raw_path = bar_min.raw_min_path(date, asset)
+            check_space(raw_path, frame_bytes(frame), reserve_bytes, operation=f'{date} {asset} raw minutes')
+            bar_min.write_min(frame, date, asset)
+        guard()
+        check_space(target, frame_bytes(frame), reserve_bytes, operation=f'{date} {asset} minute output')
+        bar_min._save_bar(frame, 'trade_ts', key, date)
+        return True, None
+
+
+def backfill_alt_minutes(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]:
+    """Run under the shared RCQuant execution lock and return a maintenance status."""
+    now = CALENDAR.now(bj_tz=True)
+    if now.hour < 21:
+        return 'skipped', f'{now:%H:%M} Asia/Shanghai is before 21:00'
+    if not MACHINE.updatable:
+        return 'skipped', f'{MACHINE.name} does not update RCQuant minute data'
+
+    path = bar_min.RQ_PATH / '.alt_minute_backfill' / 'cutoffs.json'
+    cutoffs = _load_cutoffs(path)
+    upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}
+    stored = {asset: set(bar_min.stored_dates(asset)) for asset in _ASSETS}
+    filled = dict.fromkeys(_ASSETS, 0)
+    last = 'none'
+    status, reason = 'complete', 'all eligible gaps checked'
+    try:
+        for date in reversed(Dates(_FLOOR, max(upper.values()))):
+            for asset in _ASSETS:
+                cutoff = cutoffs.get(asset)
+                if date > upper[asset] or date in stored[asset] or (cutoff and date <= cutoff['date']):
+                    continue
+                last = f'{date} {asset}'
+                published, empty_reason = _backfill_day(date, asset, guard, reserve_bytes)
+                if published:
+                    filled[asset] += 1
+                    Logger.info(f'RCQuant alternative minute backfill published {last}')
+                if empty_reason is not None:
+                    check_space(path, 0, reserve_bytes, operation=f'{last} history cutoff')
+                    record: _Cutoff = {'date': date, 'reason': empty_reason}
+                    atomic_json(path, cutoffs | {asset: record})
+                    cutoffs[asset] = record
+                    Logger.warning(f'RCQuant alternative minute backfill stopped {asset} at {date}, {empty_reason}')
+    except QuotaExceeded:
+        status, reason = ALT_QUOTA_REACHED, 'RCQuant daily quota exhausted'
+    except EveningEnded:
+        status, reason = 'deadline deferred', 'maintenance cutoff reached'
+    except SpaceDeferred as exc:
+        status, reason = 'space deferred', str(exc)
+    except Exception as exc:
+        if not disk_full(exc):
+            raise RuntimeError(f'RCQuant alternative minute backfill failed at {last}: {exc}') from exc
+        status, reason = 'space deferred', str(exc)
+    counts = ', '.join(f'{asset}={filled[asset]}' for asset in _ASSETS)
+    stops = ', '.join(f'{asset}={record["date"]} ({record["reason"]})' for asset, record in cutoffs.items())
+    return status, f'{reason}; published {counts}; last {last}; history cutoffs {stops or "none"}'

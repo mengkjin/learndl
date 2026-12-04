@@ -105,6 +105,25 @@ is exiting. If the run is active at 21:00,
 the calendar records the slot as skipped. If it has finished, the timer runs
 normally and checks the saved progress.
 
+The first stage, `rcquant_alt_minutes`, fills gaps in `trade_ts/cb_min`,
+`trade_ts/fut_min` and `trade_ts/etf_min`. It walks trading dates newest first
+from the day before each asset's daily update starts (currently 2023-05-31)
+through 2010-01-01, handling CB, FUT and ETF in that order on each date. Futures
+night sessions are filed under their trading date with their original timestamps.
+A confirmed empty session ends the history search for that asset. The date and
+reason are stored in `PATH.miscel/Rcquant/.alt_minute_backfill/cutoffs.json`.
+Other assets and newer gaps remain eligible.
+
+Before 21:00 Beijing time or when RCQuant's daily quota runs out, this stage
+yields to `rcquant_minutes`. The stock stage retains its own rules for yielding
+to factor repair. The existing nightly timer reads the new stage list on its
+next run. To run the backfill by itself, launch `7_rcquant_alt_min_backfill.py`
+in Task Center or run it from the checkout:
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/1_autorun/7_rcquant_alt_min_backfill.py
+```
+
 The `factor_formula_repair` handler runs after `rcquant_minutes` so minute
 inputs can be repaired first. When RCQuant consumes the current window, formula
 repair resumes in a later window. The handler creates its manifest from

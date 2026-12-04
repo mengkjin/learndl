@@ -6,9 +6,11 @@ __all__ = [
     'HISTORY_NOTICE_DEFERRED',
     'HANDLERS',
     'rcquant_minutes',
+    'run_alt_minute_backfill',
     'run',
 ]
 
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
@@ -130,7 +132,46 @@ def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
     return factor_formula_repair(guard, slot, _disk_reserve_gib())
 
 
-HANDLERS = {'rcquant_minutes': rcquant_minutes, 'factor_formula_repair': _factor_formula_repair}
+def _rcquant_alt_minutes(guard: Callable[[], None], _slot: float) -> tuple[str, str]:
+    from src.data.download.other_source.rcquant.alt_minute_backfill import backfill_alt_minutes
+    from src.data.download.other_source.rcquant.storage import GIB
+
+    return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB)
+
+
+HANDLERS = {
+    'rcquant_alt_minutes': _rcquant_alt_minutes,
+    'rcquant_minutes': rcquant_minutes,
+    'factor_formula_repair': _factor_formula_repair,
+}
+
+
+def _check_deadline(cutoff: float) -> None:
+    if time.time() >= cutoff:
+        from src.data.download.other_source.rcquant.sec_none_migration import EveningEnded
+
+        raise EveningEnded
+
+
+def _report_status(name: str, status: str, details: str) -> None:
+    from src.data.download.other_source.rcquant.alt_minute_backfill import ALT_QUOTA_REACHED
+
+    summary = f'Nightly {name} {status}, {details}'
+    if status in (ALT_QUOTA_REACHED, 'quota deferred', 'deadline deferred', 'space deferred',
+                  'waiting on data', HISTORY_NOTICE_DEFERRED):
+        Logger.conclude(summary, level='warning')
+        Logger.warning(summary, vb_level=0)
+    else:
+        Logger.conclude(summary, level='info')
+        Logger.info(summary, vb_level=0)
+
+
+def run_alt_minute_backfill() -> None:
+    """Run only the first nightly stage from the standalone script."""
+    now = time.time()
+    cutoff = load_window(PATH.main, now, manual=True).cutoff
+    status, details = _rcquant_alt_minutes(lambda: _check_deadline(cutoff), now)
+    _report_status('rcquant_alt_minutes', status, details)
 
 
 def run():
@@ -154,8 +195,7 @@ def run():
         raise ValueError('Unknown or duplicate nightly maintenance tasks')
 
     def guard():
-        if time.time() >= cutoff:
-            raise EveningEnded
+        _check_deadline(cutoff)
 
     for name in window.tasks:
         try:
@@ -168,13 +208,7 @@ def run():
                 Logger.conclude(f'Nightly {name} failed: {exc}')
                 raise
             status, details = 'space deferred', str(exc)
-        summary = f'Nightly {name} {status}, {details}'
-        if status in ('quota deferred', 'deadline deferred', 'space deferred', 'waiting on data', HISTORY_NOTICE_DEFERRED):
-            Logger.conclude(summary, level='warning')
-            Logger.warning(summary, vb_level=0)
-        else:
-            Logger.conclude(summary, level='info')
-            Logger.info(summary, vb_level=0)
+        _report_status(name, status, details)
         if status in (HISTORY_COMPLETE, HISTORY_NOTICE_DEFERRED, 'deadline deferred', 'space deferred',
                       'quota deferred'):
             break

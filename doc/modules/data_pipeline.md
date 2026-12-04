@@ -5,6 +5,11 @@ Use `DateDataAccess` singleton classes or the `DATAVENDOR` facade for research q
 **Key source path:** `src/data/`
 **Depends on:** [project infra](project_infra.md)
 
+The nightly maintenance starts by filling historical gaps in the CB, futures
+and ETF `trade_ts` minute tables. See the
+[nightly maintenance runbook](../../configs/automation/README.md#installation-and-maintenance)
+for coverage, cutoff rules and the manual entrypoint.
+
 ---
 
 ## 1. Package Overview & Directory Map
