@@ -4,6 +4,7 @@ Fama-French 3-Factor Model factors for stock level0
 from __future__ import annotations
 import pandas as pd
 import numpy as np
+import polars as pl
 
 from collections import defaultdict
 from dataclasses import dataclass , field
@@ -27,6 +28,33 @@ __all__ = [
 # Lock instances for the same cache key (defaultdict is not thread-safe alone).
 FF3_fit_lock_keeper : Lock = Lock()
 FF3_fit_locks : dict[tuple[int,int],Lock] = defaultdict(Lock)
+
+
+def _portfolio_returns(panel: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """Compute the market, value and size portfolio returns for the aligned panel."""
+    bars = pl.from_pandas(panel[['mv', 'bp', 'mv_add']].reset_index(level='date')).drop_nulls('date')
+    cap, book_to_price, weighted_return = pl.col('mv'), pl.col('bp'), pl.col('mv_add')
+    bars = bars.with_columns(
+        (cap.rank('average').over('date') / cap.count().over('date')).alias('size_rank'),
+        (book_to_price.rank('average').over('date') / book_to_price.count().over('date')).alias('value_rank'),
+    )
+    size, value = pl.col('size_rank'), pl.col('value_rank')
+    small, big = size < 0.5, size >= 0.9
+    high, low = value >= 2 / 3, value < 1 / 3
+
+    def portfolio_return(members: pl.Expr) -> pl.Expr:
+        return weighted_return.filter(members).sum() / cap.filter(members).sum()
+
+    daily = bars.group_by('date').agg(
+        (weighted_return.sum() / cap.sum()).alias('mkt'),
+        (portfolio_return(high) - portfolio_return(low)).alias('hml'),
+        (portfolio_return(small) - portfolio_return(big)).alias('smb'),
+        (high | low).any().alias('has_value'),
+        (small | big).any().alias('has_size'),
+    ).sort('date').to_pandas().set_index('date')
+    # The original spread keeps the union of its two legs' dates, including one-sided NaNs.
+    return daily[['mkt']], daily.loc[daily['has_value'], 'hml'], daily.loc[daily['has_size'], 'smb']
+
 
 @dataclass
 class FF3_Model:
@@ -113,29 +141,6 @@ class FamaFrench3:
         self.date = date
         self.fit()
 
-    @staticmethod
-    def group_ret(df : pd.DataFrame) -> pd.Series:
-        df_new = df.groupby('date')[['mv_add' , 'mv']].sum()
-        return df_new['mv_add'] / df_new['mv']
-
-    @classmethod
-    def mkt(cls , df : pd.DataFrame):
-        return cls.group_ret(df).rename('mkt')
-
-    @classmethod
-    def smb(cls , df : pd.DataFrame) -> pd.Series:
-        mv_rank : pd.Series = df['mv'].groupby('date').rank(pct = True)
-        ret_B = cls.group_ret(df.loc[mv_rank >= 0.9])
-        ret_S = cls.group_ret(df.loc[mv_rank < 0.5])
-        return (ret_S - ret_B).rename('smb')
-    
-    @classmethod
-    def hml(cls , df : pd.DataFrame) -> pd.Series:
-        bp_rank : pd.Series = df['bp'].groupby('date').rank(pct = True)
-        ret_H = cls.group_ret(df.loc[bp_rank >= 2/3])
-        ret_L = cls.group_ret(df.loc[bp_rank < 1/3])
-        return (ret_H - ret_L).rename('hml')
-
     def fit(self):
         start , end = DATAVENDOR.CALENDAR.td_start_end(self.date , self.n_months , 'm')
 
@@ -145,9 +150,7 @@ class FamaFrench3:
         rets = rets.merge(mv , on = ['date' , 'secid']).merge(btop , on = ['date' , 'secid'])
         rets['mv_add']= rets['mv'] * rets['ret']
         stk = rets.pivot_table('ret' , 'date' , 'secid')
-        mkt = self.mkt(rets).to_frame()
-        hml = self.hml(rets)
-        smb = self.smb(rets)
+        mkt, hml, smb = _portfolio_returns(rets)
 
         self.model = FF3_Model(stk , mkt , hml , smb).fit()
         return self

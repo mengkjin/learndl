@@ -7,6 +7,7 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 - `calculator/factor_calc.py` implements `FactorCalculator` and its registry. Follow a sibling definition under `defs/` for the appropriate stock, market, affiliate or pooling calculator and implement `calc_factor(self, date)`. The base machinery wraps and validates results.
 - `FactorCalculator.get(factor_name)` resolves a registered calculator. `Eval(date)` evaluates the calculator for inspection. `Load(date)` and `Loads(dates)` read published values. Keep a dry calculation separate from publication.
 - `calculator/updater.py` owns batch updates. `FactorAPI` exposes distinct market, stock, affiliate, pooling and statistics updates. The [daily update](../workflows/daily_update.md) documents their dependency order.
+- FF3 computes daily market, value and size portfolio returns in one Polars aggregation before the per-stock NumPy regressions. The value and size spreads retain the date union of their two legs before the regression intersects the three series.
 
 ## Point-in-time inputs and undefined ratios
 
