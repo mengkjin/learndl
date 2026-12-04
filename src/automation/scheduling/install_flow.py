@@ -163,6 +163,8 @@ def rollback_plan(backup: dict) -> dict:
             'timer_states': backup.get('timer_states', backup['manifest'].get('timer_states', {}))}
     if 'copies' in backup:
         plan['rollback_copies'] = backup['copies']
+    if 'backup_copies' in backup:
+        plan['rollback_backup_copies'] = backup['backup_copies']
     return plan
 
 

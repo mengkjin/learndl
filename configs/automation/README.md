@@ -1061,3 +1061,7 @@ Revocation removes the root policy and sudoers rule. The remaining installed hel
 has no standing authorization. Subsequent differences produce manual-action emails.
 Linux privilege/systemd integration must be validated on an isolated Linux host.
 macOS unit tests validate classification, notification, locking and helper validation.
+
+## 百度网盘备份
+
+`baidu_backup` 是 watchdog 状态作业和独立 systemd 子服务。每分钟采集子服务状态，持续上传在后台推进。首次盘点、每周增量、样本验证、暂停与恢复见[百度网盘备份运行手册](../../runs/baidu_backup/README.md)。

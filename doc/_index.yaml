@@ -12,6 +12,13 @@
     - src/api/pkgs/update.py
     - src/proj/env/path.py
 
+- doc: runs/baidu_backup/README.md
+  sources:
+    - src/automation/baidu_backup/
+    - src/automation/scheduling/backup_service.py
+    - configs/automation/maintenance.yaml
+    - runs/baidu_backup/main.go
+
 - doc: doc/modules/project_infra.md
   sources:
     - src/proj/

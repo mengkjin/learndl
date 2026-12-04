@@ -222,6 +222,19 @@ def build_plan(config: dict, root: Path, python: Path) -> dict:
                                           [python, '-m', 'src.automation.scheduling.recovery']) + '\n')
             units['learndl-idle-worklist.timer'] = ('[Unit]\nDescription=Learndl queued idle training\n[Timer]\n'
                 'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
+    if config['default_backend'] == 'systemd' and jobs.get('baidu_backup', {}).get('enabled'):
+        from .backup_service import UNIT, state_dir
+
+        backup = state_dir()
+        command_line = ' '.join(unit_quote(str(value)) for value in
+                                (python, '-I', backup / 'worker.pyz', '--config', backup / 'worker.json', 'tick'))
+        units[UNIT + '.service'] = re.sub(
+            r'^ExecStart=.*$', lambda _: 'ExecStart=' + command_line,
+            service(root, python, 'placeholder', []), flags=re.MULTILINE,
+        ) + 'Nice=15\nIOSchedulingClass=idle\n'
+        units[UNIT + '.timer'] = ('[Unit]\nDescription=Learndl Baidu backup dispatcher\n[Timer]\n'
+                                 'OnBootSec=120s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n'
+                                 '[Install]\nWantedBy=timers.target\n')
     desktop = desktop_entry(root, python) if config['watchdog']['jobs'].get('cli_recovery', {}).get('enabled') else None
     plan = {'config': config, 'units': units, 'report': report, 'desktop_autostart': desktop,
             'conflicts': {}, 'global_conflicts': []}
@@ -257,7 +270,7 @@ def validate_unit(name: str, contents: str) -> None:
         'Unit': {'Description', 'Documentation', 'After', 'Wants'},
         'Service': {'Type', 'User', 'Group', 'WorkingDirectory', 'Environment', 'ExecStart', 'ExecStopPost',
                     'TimeoutStartSec', 'TimeoutStopSec', 'KillMode', 'NoNewPrivileges', 'UMask',
-                    'Nice', 'OOMScoreAdjust', 'MemoryMax', 'PrivateTmp', 'RestrictAddressFamilies'},
+                    'Nice', 'IOSchedulingClass', 'OOMScoreAdjust', 'MemoryMax', 'PrivateTmp', 'RestrictAddressFamilies'},
         'Timer': {'OnCalendar', 'OnBootSec', 'OnUnitInactiveSec', 'AccuracySec', 'Persistent', 'Unit'},
         'Install': {'WantedBy'},
     }
@@ -321,6 +334,11 @@ def validate_unit(name: str, contents: str) -> None:
             expected = None
         if name == 'learndl-git-update.service':
             expected = ['-m', 'src.automation.scheduling.git_update']
+        if name == 'learndl-baidu-backup.service':
+            from .backup_service import state_dir as backup_state
+
+            expected = ['-I', str(backup_state() / 'worker.pyz'), '--config',
+                        str(backup_state() / 'worker.json'), 'tick']
         protected = [str(state_dir() / 'worker_bootstrap.py'), kind, *arguments] if kind else None
         # Old snapshots remain valid for upgrades and rollback. Do not normalize
         # arbitrary commands: only the exact historical module spelling is allowed.
@@ -394,7 +412,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     if actual_desktop is not None and actual_desktop not in (previous.get('desktop_autostart'), desired_desktop, interrupted_desktop):
         raise RuntimeError(f'Desktop autostart was externally changed: {desktop}')
     for name in previous['units']:
-        if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name):
+        if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name):
             raise ValueError('Invalid manifest unit name')
     # Do not convert a still-running legacy script whose whole-shell lifetime
     # is not covered by the new runner lock (daily has post-main schedulers).
@@ -417,7 +435,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     if recovering:
         # Include partially installed files when deriving the recovery diff.
         for name in transaction['plan']['units']:
-            if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name):
+            if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name):
                 raise ValueError('Invalid transaction unit name')
             path = UNIT_DIR / name
             if path.exists():
@@ -454,9 +472,14 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     from .autofix_store import state_dir, Store
     from src.shared.file_ops import atomic_bytes
 
+    from .backup_service import backup_targets
+
     targets = control_targets(plan, directory)
     snapshot = {'manifest': prior_manifest, 'config': old_config,
-                'desktop_autostart': actual_desktop, 'copies': {
+                'desktop_autostart': actual_desktop, 'backup_copies': {
+                    path.name: path.read_bytes().hex() if path.is_file() and not path.is_symlink() else None
+                    for path in backup_targets()
+                }, 'copies': {
                     path.name: path.read_bytes().hex() if path.is_file() and not path.is_symlink() else None
                     for path in (state_dir() / name for name in
                                  ('worker_bootstrap.py', 'worker-settings.json', 'policy.py'))}}
@@ -475,7 +498,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         raise MaintenanceBusy('Installed worker files changed after planning; preview again')
     # Explicit allow-list: never manipulate an unrelated unit through a manifest.
     names = set(previous['units']) | set(plan['units'])
-    if any(not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name) for name in names):
+    if any(not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(timer|service)', name) for name in names):
         raise ValueError('Invalid managed unit name')
     with tempfile.TemporaryDirectory(prefix='learndl-install-') as temp:
         stage = Path(temp)
@@ -512,6 +535,11 @@ def _apply_plan(plan: dict, directory: Path) -> None:
                 initialize_channels(Store(control))
             if 'rollback_manifest' not in plan:
                 plan['config']['autofix_initialized'] = True
+        backup_service = 'learndl-baidu-backup.service'
+        if backup_service in previous['units'] and (
+                backup_service not in plan['units'] or backup_service in pending or
+                any(str(path) in pending for path in backup_targets())):
+            command(['sudo', 'systemctl', 'stop', backup_service])
         for path, target in targets.items():
             if str(path) not in pending:
                 continue

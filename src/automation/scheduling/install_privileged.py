@@ -27,7 +27,7 @@ from pathlib import Path
 
 BASE = Path('/run/learndl-install')
 UNITS = Path('/etc/systemd/system')
-NAME = re.compile(r'learndl-(?:(?:schedule|lane)-[a-z][a-z0-9_]*|git-update|watchdog|idle-worklist|autofix|deferred|aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(?:service|timer)')
+NAME = re.compile(r'learndl-(?:(?:schedule|lane)-[a-z][a-z0-9_]*|git-update|watchdog|idle-worklist|autofix|deferred|baidu-backup|aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor))\.(?:service|timer)')
 
 
 def execute(request: dict, approval: dict) -> str:
@@ -37,6 +37,8 @@ def execute(request: dict, approval: dict) -> str:
     allowed = approval['allowed_units']
     if argv == ['sudo', 'systemctl', 'daemon-reload']:
         command = ['/usr/bin/systemctl', 'daemon-reload']
+    elif argv == ['sudo', 'systemctl', 'stop', 'learndl-baidu-backup.service'] and argv[-1] in allowed:
+        command = ['/usr/bin/systemctl', 'stop', argv[-1]]
     elif (len(argv) in (4, 5) and argv[:2] == ['sudo', 'systemctl'] and argv[-1] in allowed
           and argv[-1].endswith('.timer') and argv[2:-1] in
           [['disable', '--now'], ['enable', '--now'], ['enable'], ['disable'], ['start'], ['stop']]):

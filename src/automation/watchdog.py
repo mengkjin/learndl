@@ -253,6 +253,17 @@ def _run_cli_recovery(context: _WatchdogContext) -> JobResult:
     return JobResult(stats=tick())
 
 
+def _run_baidu_backup(_context: _WatchdogContext) -> JobResult:
+    from src.automation.scheduling.backup_service import backup_status
+
+    stats = backup_status()
+    remote = stats.get('remote', {})
+    failure = stats.get('error') if stats.get('failures', 0) >= 3 else None
+    if remote.get('credential_expires_soon'):
+        failure = 'Baidu Backup OAuth credential expires within 24 hours'
+    return JobResult(stats=stats, unit_failures=(('learndl-baidu-backup.service', failure),) if failure else ())
+
+
 def default_jobs(maintenance: dict | None = None) -> tuple[WatchdogJob, ...]:
     """Return the registry; future short maintenance belongs here."""
     defaults = (
@@ -268,6 +279,7 @@ def default_jobs(maintenance: dict | None = None) -> tuple[WatchdogJob, ...]:
     registry = {job.name: job.runner for job in defaults}
     registry['git_auto_update'] = _run_git_auto_update
     registry['autofix'] = _run_autofix
+    registry['baidu_backup'] = _run_baidu_backup
     registry['idle_worklist'] = _run_idle_worklist
     registry['rl_experiment'] = _run_idle_worklist
     options = dict(maintenance['jobs'])
@@ -558,6 +570,9 @@ def run_watchdog(
             state['jobs'][job.name]['scan_through'] = started_at
         pending_tasks.update(result.pending_tasks)
         unit_failures.extend(result.unit_failures)
+        if job.name == 'baidu_backup' and not result.unit_failures:
+            if alerts['unit_alerted'].get('learndl-baidu-backup.service'):
+                _reset_unit_alert(alerts, 'learndl-baidu-backup.service')
         unit_probe_ran = unit_probe_ran or job.name == 'systemd_unit_probe'
 
     unit_alerted = {str(key): bool(value) for key, value in alerts.get('unit_alerted', {}).items()}
