@@ -119,24 +119,22 @@ Other assets and newer gaps remain eligible.
 
 Before 21:00 Beijing time or on hosts where RCQuant updates are disabled, this
 stage skips before opening the quota ledger or creating its state directory.
-When RCQuant's daily quota runs out, this stage
-yields to `rcquant_minutes`. Both download stages share the night's quota
-checkpoint. After exhaustion, stock maintenance can still verify local files
-and replay complete inputs. If a required download remains, it stays pending
-and the next configured handler (factor formula repair) runs within the same window.
-The existing nightly timer reads the new stage list on its
-next run. To run the backfill by itself, launch `7_rcquant_alt_min_backfill.py`
+The plan log lists the count and date range of eligible gaps per asset before
+the first download. A quota limit is recorded for that night and yields to
+`minute_downstream`, which can run from local data.
+The installed nightly timer reads the stage list on each run. To run the backfill by itself, launch `7_rcquant_alt_min_backfill.py`
 in Task Center or run it from the checkout:
 
 ```bash
 PYTHONPATH=. .venv/bin/python scripts/1_autorun/7_rcquant_alt_min_backfill.py
 ```
 
-The `factor_formula_repair` handler runs after `rcquant_minutes` so minute
-inputs can be repaired first. When RCQuant consumes the current window, formula
-repair resumes in a later window. The handler creates its manifest from
-published factor dates and processes formula changes before dependent values,
-existing statistics and existing fit and predict factor DataBlocks. Prior
+The `factor_formula_repair` handler runs after `minute_downstream`. If the
+current window runs out, formula repair resumes in a later window. Its plan
+logs the factor names and historical date ranges from its manifest, followed
+by the statistics and existing fit and predict DataBlocks it will process.
+The execution order is base formulas, dependent values, existing statistics
+and DataBlocks. Prior
 values are kept beside the originals in `.stock_factor_formulas_v2_backup`.
 The manifest and receipts live in
 `.local_resources/<machine>/stock_factor_formulas_v1/progress-v2.sqlite`.
@@ -155,84 +153,34 @@ is keyed by book-closure date, and its output retains the ex-date. Missed
 calendar days resume from their completed batches. The collector and stock
 minute downloader share the dated RCQuant instrument cache.
 
-The migration stores progress in
-`data/Miscellaneous/Rcquant/.sec_none_migration/progress.sqlite`, daily
-factors in `data/Miscellaneous/exfactor` and recoverable original minutes in
-`Rcquant/secmin/.pre_backup`. The evening task logs dates missing their raw
-`secmin/YYYYMMDD.feather` and attempts a native backfill. The backfilled archive
-is retained byte-for-byte when the six minute periods are built. It reports progress
-for completed and pending phases. The Polars repair checks that inverse split
-volumes round to whole shares, multiply back to the old four-decimal precision,
-and match Tushare daily volume. Stocks without a validated inverse use native
-minutes with matching stock-time keys. VWAP outliers are saved separately in
-`vwap_audit/YYYYMMDD.feather` and publication continues. Each successful date
-publishes `min`, `5min`, `10min`, `15min`, `30min` and `60min` with `num_trades`.
+The completed stock-minute reconstruction included the dedicated 2026-06-08
+native repair, the 183 historical volume-warning dates and LZ4 conversion of
+the derived periods. Its audit records remain in
+`data/Miscellaneous/Rcquant/.sec_none_migration/progress.sqlite` and
+`vwap_audit/` under that directory. Original files remain in `.pre_backup`
+or `.native_volume_warning_days_v1_backup` beside the data they back up.
+The known missing `601607.XSHG` minutes for 2008-10-24 and 2008-10-27 follow
+the usual downstream missing-data rules. Daily stock downloads use Polars
+IPC with Zstd for `secmin` and PyArrow Feather V2 with LZ4 for
+`trade/min` and 5/10/15/30/60-minute bars.
 
-The new repair uses checksum-verified source backups for dates written by the
-previous version. The `price_check` checkpoint compares `000001.XSHE`
-OHLC against Tushare and include the previous gate result when available.
-The archive format marker and file checksums govern the source used for repair.
-Interrupted publications resume from their staged files when
-using the same repair version. After the `DB_trade_ts` to `DB_trade` rename,
-nightly resolves both the target and its staged file from the saved receipt.
-Historical period compression also accepts the original publication paths and
-per-file conversion receipts. The existing SQLite ledger can be reused in place.
-A quota interruption resumes on the next
-scheduled evening. The dedicated 2026-06-08 native repair has completed. Its
-`native_20260608_v1` receipt identifies the published day and preserves downstream
-checkpoints across upgrades. Nightly resumes ordinary history directly. An archive
-without that receipt processes the date through the ordinary historical repair.
-
-Before resuming history, nightly removes staged duplicates whose checksums
-match the published output and its receipt. It transcodes published stock
-`secmin` files to Polars Feather IPC with Zstd and records both digests in the
-same ledger. The native-day and downstream receipts retain their original
-identities. Daily downloads also write stock `secmin` with Zstd. Every new stock
-`trade/min` and 5/10/15/30/60-minute output uses PyArrow Feather V2 with LZ4.
-After the native refresh and before downstream replay, nightly converts existing
-stock bar files one at a time under the stock-date lock. Each replacement is
-read back and checked for identical schema, rows and values. Per-file receipts
-preserve the original publication digests across interruptions. Conversion uses
-one temporary sibling file and the same disk-space reserve rules as `secmin`.
-Historical success messages are reported by month. Date-specific warnings and
-errors are emitted when found and VWAP audit details remain on disk.
+`minute_downstream` resumes from `minute_consumers_v1_a15085f58a41f51a`
+in the same ledger. A missing checkpoint reports `waiting on data`. Historical
+stock-minute validation, downloads, staging cleanup and format conversions have
+left the nightly task list. The plan logs the resume checkpoint and latest
+trading date, groups factor names by pending range and count, and lists the
+`fit` and `predict` DataBlocks. Risk tables, minute factors, UMR and factor
+statistics use the saved receipts and extend the target to the latest trading
+date while replay is in progress. Daily update maintains the `min_chars`,
+`min_chars_roll` and `min_chars_tag` source tables. The replay still rebuilds
+`minc` and `mincr` from those tables, and `15mt` and `30mt` include standardized
+trade counts. The replay retires the `60m` model-input cache and its
+normalization statistics. The `trade/60min` quote period remains available.
 
 `disk_reserve_gib` in `configs/automation/nightly.yaml` defaults to 50 GiB.
-Normal nightly writes check the reserve plus temporary output size on the
-destination filesystem. Cleanup can run below the reserve. Space-reclaiming
-`secmin` conversions require room for one temporary archive plus 2 GiB. A
-`space deferred` result leaves checkpoints available for the next scheduled or
-manual run.
-
-When the full history is ready, nightly queues the migration completion email,
-records a handoff checkpoint and exits. The outbox retries delivery independently.
-If the mail cannot be queued, the next run retries the notification first.
-The next run downloads the 183 historical volume-warning dates listed in
-`sec_native_revision.py`, in trading-date order. It publishes the unadjusted
-RCQuant bars and six derived periods after stock-minute coverage and aggregate
-totals pass validation. Publication does not use Tushare comparisons.
-The ledger persists each download batch and each published date. A quota
-interruption stops RCQuant downloads for the current night, and the next
-night resumes from the first incomplete batch. The previous raw and period
-files are retained in `.native_volume_warning_days_v1_backup` where replaced.
-Dates with missing or invalid native minutes stay pending while downloads
-continue for other dates. Later runs prioritize new dates before retrying
-known gaps and retain the live files for each pending date.
-The missing `601607.XSHG` minutes on 2008-10-24 and 2008-10-27 are recorded
-as permanent stock/date exceptions. Native refresh excludes these pairs from
-requests and required coverage, including saved batch manifests. Other stocks
-on both dates still require valid data. Verified publications keep their original
-digests when the trade database directory moves. A failed verification can
-rebuild from saved native batches.
-Downstream consumers apply their usual missing-data rules.
-
-Once all 183 dates are verified, a new downstream revision replays the full
-date range of minute-derived risk tables, minute characteristics, factors
-and factor statistics, then rebuilds affected
-`fit` and `predict` blocks in checkpointed monthly shards. `15mt` and `30mt`
-add standardized trade counts to the corresponding six-feature blocks.
-The replay removes the retired `60m` model-input cache and its normalization
-statistics. The `trade/60min` table remains a published quote period.
+Nightly writes check the reserve plus temporary output size on the destination
+filesystem. A `space deferred` result leaves checkpoints available for the next
+scheduled or manual run.
 
 Downstream table and factor updates publish one atomic file at a time. DataBlock
 publication retains the previous bundle under each frame's

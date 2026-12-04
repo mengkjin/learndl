@@ -2,7 +2,8 @@ import sqlite3
 import unittest
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -210,19 +211,51 @@ class MinuteFactorReplayTest(unittest.TestCase):
             path(src, key, day).touch()
             written.append((key, day))
 
+        def run_values():
+            plan = replay._factor_value_plan(self.job, stage, 'UMR factors', factors, *days)
+            replay._factor_values(self.job, stage, 'UMR factors', plan)
+
         interrupt = True
         with (patch.object(replay.DB, 'path', side_effect=path), patch.object(replay, '_save_daily', side_effect=save),
               patch.object(DATAVENDOR, 'data_storage_control'), patch.object(DATAVENDOR.MKLINE, 'clear_all')):
             with self.assertRaises(EveningEnded):
-                replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
+                run_values()
             self.assertIsNone(umr._current_inputs.get())
             self.assertIsNone(self.job.read(stage, f'{second}/{days[1]}'))
             interrupt = False
-            replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
-            replay._factor_values(self.job, stage, 'UMR factors', factors, *days)
+            run_values()
+            run_values()
         self.assertEqual(written, [(second, days[0]), (first, days[1]), (second, days[1])])
         both = {umr.UMR_FACTORS[first], umr.UMR_FACTORS[second]}
         self.assertEqual(requested, [{umr.UMR_FACTORS[second]}, both, both, {umr.UMR_FACTORS[second]}])
+
+    def test_umr_resumes_the_five_pending_values_on_the_first_day(self):
+        day = 20250425
+        stage = f'{replay.RESUME_REVISION}_factors'
+        completed = {'umr_new_1m', 'umr_new_3m', 'umr_new_6m'}
+        factors = [Mock(factor_name=name, db_src='stock_factor', db_key=name) for name in umr.UMR_FAMILY.members]
+        for factor in factors:
+            factor.target_dates.return_value = [day]
+            if factor.factor_name in completed:
+                self.job.mark(stage, f'{factor.factor_name}/{day}')
+                (self.root / factor.factor_name).touch()
+
+        output = StringIO()
+
+        def save_after_plan(*args):
+            log = output.getvalue()
+            self.assertRegex(log, r'\d{2}:\d{2}:\d{2}\|INFO[^\n]*UMR factors plan')
+            self.assertIn('starting 20250425 | 5 pending', log)
+
+        with (redirect_stderr(output),
+              patch.object(replay.DB, 'path', side_effect=lambda src, name, day: self.root / name),
+              patch.object(replay, '_save_daily', side_effect=save_after_plan) as save,
+              patch.object(DATAVENDOR, 'data_storage_control'),
+              patch.object(DATAVENDOR.MKLINE, 'clear_all')):
+            plan = replay._factor_value_plan(self.job, stage, 'UMR factors', factors, day, day)
+            replay._factor_values(self.job, stage, 'UMR factors', plan)
+        self.assertEqual({call.args[3] for call in save.call_args_list}, set(umr.UMR_FAMILY.members) - completed)
+        self.assertEqual(save.call_count, 5)
 
     def test_stats_reuse_requires_dates_in_the_stored_table(self):
         dates = [20250421, 20250422]

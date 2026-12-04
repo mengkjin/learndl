@@ -1,7 +1,8 @@
 """Verify publication integrity and resume boundaries for historical repairs."""
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+from io import StringIO
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -95,7 +96,16 @@ class NightlyFormulaRepairTest(unittest.TestCase):
         raw = pd.DataFrame({'secid': [1, 1], 'end_date': [20241231, 20241231], 'update_flag': [1, 0],
                             'f_ann_date': [20250301, 20250401], 'total_hldr_eqy_exc_min_int': [20., 40.]})
         btop = nightly.FactorCalculator.get('btop')
-        factors['btop'].side_effect = btop
+        output = StringIO()
+
+        def calculate_base(date):
+            text = output.getvalue()
+            self.assertRegex(text, r'\d{2}:\d{2}:\d{2}\|INFO[^\n]*base formulas \| 20250422–20250422')
+            self.assertIn('dependent formulas level 2', text)
+            self.assertIn('fit/value, predict/value', text)
+            return btop(date)
+
+        factors['btop'].side_effect = calculate_base
         factors['btop_augment'].side_effect = lambda date: pd.read_feather(files['btop']).rename(
             columns={'btop': 'btop_augment'})
         factors['valuation_augment'].side_effect = lambda date: pd.read_feather(files['btop_augment']).rename(
@@ -124,8 +134,13 @@ class NightlyFormulaRepairTest(unittest.TestCase):
         for factor in factors.values():
             factor.update_periodic_stats.side_effect = observe
         self.enterContext(patch.object(nightly, 'rebuild_block', side_effect=observe))
-        self.assertEqual(nightly.factor_formula_repair(Mock(), 0, 0)[0], 'complete')
-        self.assertEqual(nightly.factor_formula_repair(Mock(), 0, 0)[0], 'complete')
+        with redirect_stderr(output):
+            self.assertEqual(nightly.factor_formula_repair(Mock(), 0, 0)[0], 'complete')
+        with redirect_stderr(StringIO()) as skipped:
+            status, message = nightly.factor_formula_repair(Mock(), 0, 0)
+            self.assertEqual(status, 'complete')
+            self.assertIn('previously published, skipping', message)
+        self.assertEqual(skipped.getvalue(), '')
         self.assertEqual(observations, [.4] * 5)
         for name, factor in factors.items():
             factor.assert_called_once_with(day)

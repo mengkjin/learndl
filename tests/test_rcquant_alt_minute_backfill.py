@@ -1,7 +1,9 @@
 """Exercise the nightly alternative backfill with a temporary minute store."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 from datetime import datetime
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,14 +82,17 @@ class AltBackfillTest(unittest.TestCase):
         existing.parent.mkdir(parents=True)
         existing.write_bytes(b'existing')
         original = self._price
+        output = StringIO()
 
         def fetch(codes, *, start_date: str, **kwargs):
+            self.assertRegex(output.getvalue(), r"\d{2}:\d{2}:\d{2}\|INFO[^\n]*2 trading days \| fut")
             if codes[0] == CB.instrument and int(start_date) == DATES[1]:
                 return None
             return original(codes, start_date=start_date, **kwargs)
 
         self.price.side_effect = fetch
-        status, details = self._run()
+        with redirect_stderr(output):
+            status, details = self._run()
         self.assertEqual(status, 'complete')
         self.assertIn('cb=1, fut=2, etf=3', details)
         self.dates.assert_called_once_with(20100101, 20230531)
@@ -205,7 +210,7 @@ class AltBackfillTest(unittest.TestCase):
         factor = Mock(return_value=('complete', 'factor maintenance done'))
         self.dates.return_value = DATES[-1:]
         epoch = datetime(2026, 12, 4, 21, tzinfo=TZ).timestamp()
-        handlers = nightly_maintenance.HANDLERS | {'rcquant_minutes': stock, 'factor_formula_repair': factor}
+        handlers = nightly_maintenance.HANDLERS | {'minute_downstream': stock, 'factor_formula_repair': factor}
         with (
             patch.object(nightly_maintenance, 'MACHINE', SimpleNamespace(name='mengkjin-server')),
             patch.object(nightly_maintenance, 'HANDLERS', handlers),
@@ -222,7 +227,7 @@ class AltBackfillTest(unittest.TestCase):
             factor.assert_called_once()
 
             self.now.return_value = datetime(2026, 12, 4, 21, tzinfo=TZ)
-            stock.return_value = ('quota deferred', 'stock inputs still need downloads')
+            stock.return_value = ('complete', 'stock downstream resumed locally')
             for offset, provider in enumerate((self.init, self.instruments, self.price)):
                 with self.subTest(provider=provider):
                     stock.reset_mock()
@@ -257,7 +262,7 @@ class AltBackfillTest(unittest.TestCase):
     def test_config_and_task_center_entrypoint(self):
         epoch = datetime(2026, 12, 4, 21, tzinfo=TZ).timestamp()
         self.assertEqual(
-            load_window(ROOT, epoch).tasks, ('rcquant_alt_minutes', 'rcquant_minutes', 'factor_formula_repair'),
+            load_window(ROOT, epoch).tasks, ('rcquant_alt_minutes', 'minute_downstream', 'factor_formula_repair'),
         )
         entry = ScriptRunner.from_key('1_autorun/7_rcquant_alt_min_backfill.py')
         self.assertEqual(entry.header.description, 'Backfill RCQuant alternative asset minute bars')

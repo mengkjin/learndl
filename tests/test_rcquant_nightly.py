@@ -2,7 +2,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr
 from datetime import datetime
 from pathlib import Path
-import errno
 from io import StringIO
 import signal
 import sqlite3
@@ -31,6 +30,7 @@ from src.data.preprocess.processors.trade import (
     PrePro_15m, PrePro_15mt, PrePro_30m, PrePro_30mt, standardize_num_trades,
 )
 from src.data.util import DataBlock
+from src.proj import Dates
 from src.proj.db.io.mmap import ArrayMemoryMap
 from tests.test_rcquant_sec_none import minute_frame
 
@@ -74,7 +74,7 @@ class NightlyTest(unittest.TestCase):
         directory = self.root / 'configs/automation'
         directory.mkdir(parents=True)
         (directory / 'nightly.yaml').write_text(
-            "timezone: Asia/Shanghai\ncutoff: '01:30'\ngrace_minutes: 10\ntasks: [rcquant_minutes]\n"
+            "timezone: Asia/Shanghai\ncutoff: '01:30'\ngrace_minutes: 10\ntasks: [minute_downstream]\n"
         )
         cutoff = scheduled + 4.5 * 3600
         with patch('src.automation.scheduling.calendar_lanes.ROOT', self.root):
@@ -348,15 +348,6 @@ class NightlyTest(unittest.TestCase):
         write.assert_not_called()
         self.assertTrue(recovery.published_matches(self.job, date, prepared['outputs'][0]))
 
-    def test_space_error_defers_before_history_or_downstream(self):
-        with patch.object(migration.bar_min, 'RQ_PATH', self.root), \
-                patch.object(recovery, 'recover_storage', side_effect=OSError(errno.ENOSPC, 'disk full')), \
-                patch.object(migration.Migration, 'run') as history:
-            status, message = nightly_maintenance.rcquant_minutes(lambda: None, 0)
-        self.assertEqual(status, 'space deferred')
-        self.assertIn('staging cleanup', message)
-        history.assert_not_called()
-
     def test_history_success_is_logged_by_month(self):
         days = [20250422, 20250423, 20250506]
         self.job.scan = Mock(return_value={'dates': days, 'ids': [], 'missing': [], 'mapping_errors': {}})
@@ -529,43 +520,6 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(pd.read_feather(archive)['close'].unique().tolist(), [10.])
         self.assertEqual(migration.fingerprint(archive.parent / f'.{revision}_backup' / archive.name), before)
 
-    def test_flagged_refresh_blocks_replay_and_respects_the_daily_quota(self):
-        from src.data.download.other_source.rcquant.initializer import QuotaExceeded
-
-        day = 20070122
-        raw = self.job.minute_path(day)
-        raw.parent.mkdir()
-        raw.touch()
-        state = self.root / '.sec_none_migration'
-        state.mkdir()
-        with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
-            job = migration.Migration(self.root, self.root / 'exfactor', db, None)
-            for key in ('dates', 'downstream_handoff'):
-                job.mark(f'{native.REVISION}_history', key, [day])
-        with (patch.object(migration.bar_min, 'RQ_PATH', self.root),
-              patch.object(native, 'redownload_flagged_days',
-                           side_effect=QuotaExceeded('daily quota exceeded')) as refresh,
-              patch.object(recovery, 'transcode_periods') as convert,
-              patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers',
-                    return_value=True) as replay):
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'quota deferred')
-            def refresh_again(_job):
-                migration.RQInitializer.init(raise_on_quota=True)
-                self.fail('provider access should have been deferred')
-
-            refresh.side_effect = refresh_again
-            status, details = nightly_maintenance.rcquant_minutes(lambda: None, 0)
-            self.assertEqual(status, 'quota deferred')
-            self.assertIn('RcQuant quota exceeded earlier on 19700101', details)
-            replay.assert_not_called()
-            convert.assert_not_called()
-            refresh.side_effect = ['complete-id', None]
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'complete')
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 86400)[0], 'waiting on data')
-            convert.assert_called_once()
-            replay.assert_called_once()
-            self.assertEqual(replay.call_args.kwargs, {'refreshed': 'complete-id'})
-
     def test_flagged_refresh_continues_after_a_missing_date_and_retries_only_that_date(self):
         dates = (20081024, 20081027, 20100317)
         previous_hash = {}
@@ -607,26 +561,6 @@ class NightlyTest(unittest.TestCase):
             self.assertEqual(native.redownload_flagged_days(self.job), identity)
         self.assertEqual([call.args for call in self.job.direct_none.call_args_list],
                          [(date, [stock]) for date in (*dates, dates[0])])
-
-    def test_flagged_refresh_restarts_downstream_from_the_historical_start(self):
-        from hashlib import sha256
-        from src.data.download.other_source.rcquant import sec_minute_downstream as downstream
-
-        dates = [20070104, 20261124]
-        old = ','.join(map(str, dates)) + native.REVISION
-        old_revision = 'minute_consumers_v1_' + sha256(old.encode()).hexdigest()[:16]
-        self.job.mark(old_revision, 'complete_v2')
-        with (patch.object(downstream.CALENDAR, 'updated', return_value=20261127),
-              patch.object(downstream, 'retire_60m'),
-              patch.object(downstream, '_tables') as tables,
-              patch.object(downstream, '_factors', return_value=['factor']),
-              patch.object(downstream, 'rebuild_block', return_value=True),
-              patch.object(downstream, '_review_production', return_value={'verified': True})):
-            self.assertTrue(downstream.rebuild_minute_consumers(self.job, dates, None, refreshed='complete-id'))
-            self.assertTrue(downstream.rebuild_minute_consumers(self.job, dates, None, refreshed='complete-id'))
-        tables.assert_called_once()
-        self.assertNotEqual(tables.call_args.args[1], old_revision)
-        self.assertEqual(tables.call_args.args[2:], (20070104, 20261127))
 
     def test_saved_batches_exempt_only_the_two_known_stock_date_pairs(self):
         gap, other = '601607.XSHG', '000001.XSHE'
@@ -757,95 +691,82 @@ class NightlyTest(unittest.TestCase):
         result = pl.read_ipc(self.root / 'daily_comparison.feather')
         self.assertEqual(result['volume_mismatch_transition'].item(), 'no_reference')
 
-    def test_history_without_native_receipt_uses_normal_backfill(self):
-        with (patch.object(migration.bar_min, 'RQ_PATH', self.root),
-              patch.object(native, 'repair_native_day', side_effect=AssertionError('completed repair')),
-              patch.object(migration.Migration, 'run', return_value=None) as history,
-              patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers') as downstream):
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'waiting on data')
-            history.assert_called_once_with(revised_dates=(), rebuild=False)
-            downstream.assert_not_called()
+    def test_minute_downstream_reuses_confirmed_checkpoint_and_skips_history(self):
+        from src.data.download.other_source.rcquant import sec_minute_downstream as replay
 
-    def test_history_completion_exits_once_before_downstream(self):
-        from src.proj.util.web.emailer import Email
-
-        days = [20260608, 20260609]
-        for day in days:
-            path = self.job.minute_path(day)
-            path.parent.mkdir(exist_ok=True)
-            path.touch()
-
-        receipt = {'outputs': [{'digest': 'previously-published'}]}
         state = self.root / '.sec_none_migration'
         state.mkdir()
         with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
-            migration.Migration(self.root, self.root / 'exfactor', db, None).mark(
-                f'{native.REVISION}_done', native.DATE, receipt)
+            job = migration.Migration(self.root, self.root / 'exfactor', db, None)
+            job.mark('minute_consumers_v1_dcfba926090a50ed', 'bounds', [20070104, 20261204])
+            job.mark('quota_exhausted', '19700101')
+            with (patch.object(migration.bar_min, 'RQ_PATH', self.root),
+                  patch.object(native, 'redownload_flagged_days') as refresh,
+                  patch.object(recovery, 'recover_storage') as cleanup,
+                  patch.object(recovery, 'transcode_periods') as transcode,
+                  patch.object(migration.Migration, 'run') as history,
+                  patch.object(replay, 'rebuild_minute_consumers', return_value=True) as downstream):
+                status, message = nightly_maintenance.minute_downstream(lambda: None, 0)
+                self.assertEqual(status, 'waiting on data')
+                self.assertIn(replay.RESUME_REVISION, message)
+                downstream.assert_not_called()
 
-        original_mark = migration.Migration.mark
-        interrupted = False
-        def mark(job, stage, item, value=True):
-            nonlocal interrupted
-            if item == 'downstream_handoff' and not interrupted:
-                interrupted = True
-                raise migration.EveningEnded
-            original_mark(job, stage, item, value)
+                job.mark(replay.RESUME_REVISION, 'bounds', [20070104, 20261202])
+                self.assertEqual(nightly_maintenance.minute_downstream(lambda: None, 0)[0], 'complete')
+                downstream.assert_called_once()
+                self.assertEqual(downstream.call_args.args[1], [20070104, 20261202])
+                for retired in (refresh, cleanup, transcode, history):
+                    retired.assert_not_called()
 
-        with patch.object(migration.bar_min, 'RQ_PATH', self.root), \
-                patch.object(native, 'repair_native_day', side_effect=AssertionError('completed repair')), \
-                patch.object(migration.Migration, 'run', return_value=days) as history, \
-                patch.object(migration.Migration, 'mark', mark), \
-                patch.object(native, 'redownload_flagged_days', return_value='refresh-id'), \
-                patch.object(recovery, 'transcode_periods'), \
-                patch.object(Email, 'enqueue_once', side_effect=[False, True, True]) as enqueue, \
-                patch('src.data.download.other_source.rcquant.sec_minute_downstream.rebuild_minute_consumers',
-                      return_value=True) as downstream:
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0],
-                             nightly_maintenance.HISTORY_NOTICE_DEFERRED)
-            downstream.assert_not_called()
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'deadline deferred')
-            downstream.assert_not_called()
-            status, message = nightly_maintenance.rcquant_minutes(lambda: None, 0)
-            self.assertEqual(status, nightly_maintenance.HISTORY_COMPLETE)
-            self.assertIn('2 个交易日', message)
-            downstream.assert_not_called()
+                job.mark(replay.RESUME_REVISION, 'complete_v2')
+                self.assertEqual(nightly_maintenance.minute_downstream(lambda: None, 0)[0], 'complete')
+                downstream.assert_called_once()
 
-            self.assertEqual(nightly_maintenance.rcquant_minutes(lambda: None, 0)[0], 'complete')
-            history.assert_called_once_with(revised_dates=(native.DATE,), rebuild=False)
-            self.assertEqual(downstream.call_args.args[1:], (days, receipt))
-            self.assertEqual(downstream.call_args.kwargs, {'refreshed': 'refresh-id'})
-            self.assertEqual(enqueue.call_count, 3)
-            self.assertEqual(len({call.kwargs['delivery_id'] for call in enqueue.call_args_list}), 1)
+    def test_downstream_extends_old_bounds_and_keeps_minchars_blocks(self):
+        from src.data.download.other_source.rcquant import sec_minute_downstream as replay
+        from src.data.update.custom.min_chars import daily, rolling, tagged
 
-    def test_history_handoff_ends_dispatch_and_enters_task_mail_summary(self):
-        first = Mock(return_value=(nightly_maintenance.HISTORY_COMPLETE, 'history handoff'))
-        later = Mock()
-        window = SimpleNamespace(cutoff=4_000_000_000, tasks=('rcquant_minutes', 'later'))
-        with patch.object(nightly_maintenance, 'MACHINE', SimpleNamespace(name='mengkjin-server')), \
-                patch.object(nightly_maintenance, 'manual_nightly_slot', return_value=0), \
-                patch.object(nightly_maintenance, 'load_window', return_value=window), \
-                patch.object(nightly_maintenance, 'HANDLERS', {'rcquant_minutes': first, 'later': later}), \
-                patch.object(nightly_maintenance.Logger, 'conclude') as conclusion:
-            nightly_maintenance.run()
-        conclusion.assert_called_once_with('Nightly rcquant_minutes history complete, history handoff', level='info')
-        later.assert_not_called()
+        rev = replay.RESUME_REVISION
+        self.job.mark(rev, 'bounds', [20070104, 20261202])
+        with (patch.object(replay.CALENDAR, 'updated', return_value=20261204),
+              patch.object(replay, '_factor_groups', return_value={'UMR factors': [Mock(factor_name='umr')]}),
+              patch.object(replay, '_factor_value_plan', return_value=({}, {})),
+              patch.object(replay, '_factor_values'),
+              patch.object(replay, '_factor_stats') as stats,
+              patch.object(replay, 'retire_60m'),
+              patch.object(replay.DB, 'dates', return_value=Dates()) as trade_dates,
+              patch.object(replay.DB, 'load', return_value=pd.DataFrame()),
+              patch.object(replay, 'rebuild_block', return_value=True) as blocks,
+              patch.object(replay, '_review_production', return_value={'verified': True}),
+              patch.object(daily, 'calc_min_chars') as daily_calc,
+              patch.object(rolling, 'calc_min_chars_roll') as roll_calc,
+              patch.object(tagged, 'calc_min_chars_tag') as tag_calc):
+            self.assertTrue(replay.rebuild_minute_consumers(self.job, [20070104, 20261202]))
+        trade_dates.assert_called_once_with('trade', '5min', use_alt=True)
+        self.assertEqual(stats.call_args.args[-1], 20261204)
+        self.assertEqual(self.job.read(rev, 'bounds'), [20070104, 20261204])
+        for calculate in (daily_calc, roll_calc, tag_calc):
+            calculate.assert_not_called()
+        for frame in ('fit', 'predict'):
+            for block in ('minc', 'mincr'):
+                blocks.assert_any_call(self.job, rev, frame, block)
 
     def test_nightly_quota_and_cutoff_use_timestamped_stderr(self):
         first = Mock(return_value=('quota deferred', 'RcQuant quota exceeded earlier today'))
         later = Mock(return_value=('complete', 'factor repair done'))
         output = StringIO()
-        window = SimpleNamespace(cutoff=4_000_000_000, tasks=('rcquant_minutes', 'later'))
+        window = SimpleNamespace(cutoff=4_000_000_000, tasks=('minute_downstream', 'later'))
         with (patch.object(nightly_maintenance, 'MACHINE', SimpleNamespace(name='mengkjin-server')),
               patch.object(nightly_maintenance, 'manual_nightly_slot', return_value=0),
               patch.object(nightly_maintenance, 'load_window', return_value=window),
-              patch.object(nightly_maintenance, 'HANDLERS', {'rcquant_minutes': first, 'later': later}),
+              patch.object(nightly_maintenance, 'HANDLERS', {'minute_downstream': first, 'later': later}),
               patch.object(nightly_maintenance.Logger, 'conclude') as conclusion, redirect_stderr(output)):
             nightly_maintenance.run()
         log = output.getvalue()
         self.assertRegex(log, r'\d{2}:\d{2}:\d{2}\|INFO[^\n]*Nightly maintenance checkpoint cutoff')
         self.assertRegex(log, r'\d{2}:\d{2}:\d{2}\|WARNING[^\n]*RcQuant quota exceeded earlier today')
         conclusion.assert_any_call(
-            'Nightly rcquant_minutes quota deferred, RcQuant quota exceeded earlier today', level='warning')
+            'Nightly minute_downstream quota deferred, RcQuant quota exceeded earlier today', level='warning')
         later.assert_called_once()
 
     def test_legacy_rcquant_schedule_uses_the_current_entrypoint(self):

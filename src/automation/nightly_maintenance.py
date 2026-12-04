@@ -2,33 +2,27 @@
 from __future__ import annotations
 
 __all__ = [
-    'HISTORY_COMPLETE',
-    'HISTORY_NOTICE_DEFERRED',
     'HANDLERS',
-    'rcquant_minutes',
+    'log_date_plan',
+    'minute_downstream',
     'run_alt_minute_backfill',
     'run',
 ]
 
-from collections.abc import Callable
-from contextlib import ExitStack, closing
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from datetime import datetime
-from hashlib import sha256
 import os
 import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
-import polars as pl
 import portalocker
 import yaml
 
 from src.automation.scheduling.nightly_window import load_window, manual_nightly_slot
 from src.proj import Logger, MACHINE, PATH
-
-HISTORY_COMPLETE = 'history complete'
-HISTORY_NOTICE_DEFERRED = 'history notice deferred'
-
 
 def _disk_reserve_gib() -> int:
     reserve = yaml.safe_load((PATH.main / 'configs/automation/nightly.yaml').read_text()).get('disk_reserve_gib', 50)
@@ -37,94 +31,54 @@ def _disk_reserve_gib() -> int:
     return reserve
 
 
-def rcquant_minutes(guard, slot: float) -> tuple[str, str]:
-    from src.data.download.other_source.rcquant import bar_min
-    from src.data.download.other_source.rcquant.initializer import QuotaExceeded, download_quota_day
-    from src.data.download.other_source.rcquant.sec_none_migration import EveningEnded, Migration, REPAIR
-    from src.data.download.other_source.rcquant.sec_native_revision import DATE, REVISION, redownload_flagged_days
-    from src.data.download.other_source.rcquant.sec_storage_recovery import recover_storage, transcode_periods
-    from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, disk_full
+def log_date_plan(label: str, dates_by_name: Mapping[str, Sequence[int]], *, unit: str = 'trading days') -> None:
+    """Log targets together when their date ranges and counts match."""
+    ranges: dict[tuple[int, int, int], list[str]] = defaultdict(list)
+    complete = []
+    for name, days in sorted(dates_by_name.items()):
+        if len(days):
+            ranges[min(days), max(days), len(days)].append(name)
+        else:
+            complete.append(name)
+    for (first, last, count), names in sorted(ranges.items()):
+        Logger.info(f'{label} | {first}–{last}, {count} {unit} | {", ".join(names)}', vb_level=0)
+    if complete:
+        Logger.info(f'{label} | no pending dates | {", ".join(complete)}', vb_level=0)
+    elif not ranges:
+        Logger.info(f'{label} | no targets', vb_level=0)
 
-    reserve = _disk_reserve_gib()
+
+def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str]:
+    from src.data.download.other_source.rcquant import bar_min
+    from src.data.download.other_source.rcquant.sec_minute_downstream import (
+        RESUME_REVISION, rebuild_minute_consumers,
+    )
+    from src.data.download.other_source.rcquant.sec_none_migration import Migration
+    from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred
 
     root = bar_min.RQ_PATH
     state = root / '.sec_none_migration'
-    state.mkdir(parents=True, exist_ok=True)
-    night = datetime.fromtimestamp(slot, ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
-    with (portalocker.Lock(state / 'migration.lock', timeout=0), closing(sqlite3.connect(state / 'progress.sqlite')) as db,
-          ExitStack() as scope):
+    ledger = state / 'progress.sqlite'
+    missing = f'missing bounds for {RESUME_REVISION} in {ledger}'
+    if not ledger.is_file():
+        return 'waiting on data', missing
+
+    with (portalocker.Lock(state / 'migration.lock', timeout=0),
+          closing(sqlite3.connect(f'{ledger.as_uri()}?mode=rw', uri=True)) as db):
         job = Migration(root, PATH.miscel / 'exfactor', db, started_at=None)
         job.guard = guard
-        job.reserve_bytes = reserve * GIB
-        Logger.info(f'Nightly RCQuant Polars {pl.__version__}, threads={pl.thread_pool_size()}', vb_level=0)
-        old = job.read('manifest', 'history') or {}
-        published = sum(1 for _ in db.execute('SELECT item FROM checkpoints WHERE stage=?', (f'{REPAIR}_done',)))
-        prepared = db.execute(
-            'SELECT count(*) FROM checkpoints p WHERE p.stage=? AND NOT EXISTS '
-            '(SELECT 1 FROM checkpoints d WHERE d.stage=? AND d.item=p.item)',
-            (f'{REPAIR}_prepared', f'{REPAIR}_done'),
-        ).fetchone()[0]
-        total = len(old.get('dates', [])) + len(old.get('missing', [])) + len(old.get('mapping_errors', {}))
-        job.history_progress = (published, total)
-        Logger.info(f'Nightly RCQuant reused ledger {state / "progress.sqlite"}, '
-                    f'{published} published, {prepared} staged, {max(0, total-published)} pending', vb_level=0)
-        reason = 'staging cleanup and secmin compression'
+        job.reserve_bytes = _disk_reserve_gib() * GIB
+        bounds = job.read(RESUME_REVISION, 'bounds')
+        if bounds is None:
+            return 'waiting on data', missing
+        if job.read(RESUME_REVISION, 'complete_v2'):
+            return 'complete', f'{RESUME_REVISION} previously published, skipping'
         try:
-            recover_storage(job)
-            if job.read('quota_exhausted', night):
-                scope.callback(download_quota_day.reset, download_quota_day.set(night))
-            reason = 'historical minute publication blocks downstream'
-            guard()
-            source_receipt = job.read(f'{REVISION}_done', DATE)
-            history_stage = f'{REVISION}_history'
-            recorded = job.read(history_stage, 'dates')
-            dates = recorded if recorded and all(job.minute_path(day).is_file() for day in recorded) else None
-            if dates is None:
-                dates = job.run(revised_dates=(DATE,) if source_receipt else (), rebuild=False)
-                if dates is None:
-                    return 'waiting on data', f'{reason}, history {job.history_progress}'
-                job.mark(history_stage, 'dates', dates)
-            job.history_progress = (len(dates), len(dates))
-            if job.read(history_stage, 'downstream_handoff') != dates:
-                from src.proj.util.web.emailer import Email
-
-                reason = 'historical minute completion email'
-                message = (
-                    f'已完成 {len(dates)} 个交易日的 RCQuant 历史分钟迁移'
-                    f'（{dates[0]} 至 {dates[-1]}）。本轮在下游重算前退出。'
-                    '下一次手动或定时运行会先补齐专项不复权分钟线，再重算特征、因子和 DataBlock。'
-                )
-                digest = sha256(','.join(map(str, dates)).encode()).hexdigest()
-                if not Email.enqueue_once('RCQuant 历史分钟迁移完成', message,
-                                          delivery_id=f'nightly:{REPAIR}:{REVISION}:{digest}'):
-                    return HISTORY_NOTICE_DEFERRED, '邮件队列尚不可用，下次运行会先重试入队。'
-                job.mark(history_stage, 'downstream_handoff', dates)
-                return HISTORY_COMPLETE, message
-            reason = 'RCQuant flagged-date native refresh blocks downstream'
-            refreshed = redownload_flagged_days(job)
-            if refreshed is None:
-                return 'waiting on data', reason
-            reason = 'trade minute Feather LZ4 conversion before downstream replay'
-            guard()
-            transcode_periods(job, dates)
-            guard()
-            from src.data.download.other_source.rcquant.sec_minute_downstream import rebuild_minute_consumers
-            reason = f'downstream replay, native audit {state / REVISION}'
-            Logger.info('Nightly RCQuant entering downstream replay', vb_level=0)
-            if not rebuild_minute_consumers(job, dates, source_receipt, refreshed=refreshed):
-                return 'waiting on data', reason
-            return 'complete', f'{len(dates)} history dates and all downstream stages complete'
-        except QuotaExceeded as exc:
-            job.mark('quota_exhausted', night)
-            return 'quota deferred', f'{exc}, {reason}, history {job.history_progress}'
-        except EveningEnded:
-            return 'deadline deferred', f'{reason}, history {job.history_progress}'
+            if not rebuild_minute_consumers(job, bounds):
+                return 'waiting on data', f'{RESUME_REVISION} DataBlock publication pending'
         except SpaceDeferred as exc:
-            return 'space deferred', f'{reason}, {exc}, history {job.history_progress}'
-        except Exception as exc:
-            if disk_full(exc):
-                return 'space deferred', f'{reason}, {exc}, history {job.history_progress}'
-            raise
+            return 'space deferred', str(exc)
+        return 'complete', f'{RESUME_REVISION} published'
 
 
 def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
@@ -143,7 +97,7 @@ def _rcquant_alt_minutes(guard: Callable[[], None], slot: float) -> tuple[str, s
 
 HANDLERS = {
     'rcquant_alt_minutes': _rcquant_alt_minutes,
-    'rcquant_minutes': rcquant_minutes,
+    'minute_downstream': minute_downstream,
     'factor_formula_repair': _factor_formula_repair,
 }
 
@@ -160,7 +114,7 @@ def _report_status(name: str, status: str, details: str) -> None:
 
     summary = f'Nightly {name} {status}, {details}'
     if status in (ALT_QUOTA_REACHED, 'quota deferred', 'deadline deferred', 'space deferred',
-                  'waiting on data', HISTORY_NOTICE_DEFERRED):
+                  'waiting on data'):
         Logger.conclude(summary, level='warning')
         Logger.warning(summary, vb_level=0)
     else:
@@ -204,12 +158,12 @@ def run():
             guard()
             status, details = HANDLERS[name](guard, slot)
         except EveningEnded:
-            status, details = 'deadline deferred', 'before starting the next task'
+            status, details = 'deadline deferred', 'maintenance checkpoint cutoff reached'
         except Exception as exc:
             if not disk_full(exc):
                 Logger.conclude(f'Nightly {name} failed: {exc}')
                 raise
             status, details = 'space deferred', str(exc)
         _report_status(name, status, details)
-        if status in (HISTORY_COMPLETE, HISTORY_NOTICE_DEFERRED, 'deadline deferred', 'space deferred'):
+        if status in ('deadline deferred', 'space deferred'):
             break

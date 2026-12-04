@@ -15,6 +15,7 @@ from uuid import uuid4
 import pandas as pd
 import portalocker
 
+from src.automation.nightly_maintenance import log_date_plan
 from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
@@ -188,29 +189,42 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
     with portalocker.Lock(root / 'repair.lock', timeout=0), closing(sqlite3.connect(root / 'progress-v2.sqlite')) as db:
         repair = _Repair(db, guard, reserve_gib * GIB)
         if repair.read('run', 'complete'):
-            return 'complete', f'{_REVISION} previously published'
+            return 'complete', f'{_REVISION} previously published, skipping'
         groups = [[FactorCalculator.get(name) for name in group] for group in _factor_groups()]
         factors = [factor for group in groups for factor in group]
-        manifest = repair.read('run', 'factors')
+        recorded_manifest = repair.read('run', 'factors')
+        manifest = recorded_manifest
         if manifest is None:
             manifest = {factor.factor_name: list(map(int, factor.stored_dates())) for factor in factors}
+        recorded_blocks = repair.read('run', 'blocks')
+        if recorded_blocks is None:
+            keys = sorted({factor.category1 for factor in factors if manifest[factor.factor_name]})
+            blocks = []
+            for frame in ('fit', 'predict'):
+                for key in keys:
+                    with DataBlock.preprocess_lock(key, frame):
+                        if DataBlock.path_preprocess(key, frame).exists():
+                            blocks.append([frame, key])
+        else:
+            blocks = recorded_blocks['targets']
+
+        Logger.info(f'Nightly factor formula repair plan | {_REVISION} | base formulas, '
+                    'dependent formulas, existing statistics, then existing DataBlocks', vb_level=0)
+        for idx, group in enumerate(groups):
+            label = 'base formulas' if idx == 0 else f'dependent formulas level {idx}'
+            log_date_plan(f'Nightly formula repair {label}',
+                          {factor.factor_name: manifest[factor.factor_name] for factor in group})
+        block_names = ', '.join(f'{frame}/{key}' for frame, key in blocks)
+        Logger.info(f'Nightly formula repair DataBlock targets | {block_names or "none"}', vb_level=0)
+
+        if recorded_manifest is None:
             repair.mark('run', 'factors', manifest)
         try:
             for group in groups:
                 _values(repair, group, manifest)
             _stats(repair, factors, manifest)
-            blocks = repair.read('run', 'blocks')
-            if blocks is None:
-                keys = sorted({factor.category1 for factor in factors if manifest[factor.factor_name]})
-                blocks = []
-                for frame in ('fit', 'predict'):
-                    for key in keys:
-                        with DataBlock.preprocess_lock(key, frame):
-                            if DataBlock.path_preprocess(key, frame).exists():
-                                blocks.append([frame, key])
+            if recorded_blocks is None:
                 repair.mark('run', 'blocks', {'targets': blocks})
-            else:
-                blocks = blocks['targets']
             for frame, key in blocks:
                 guard()
                 if not rebuild_block(repair, _REVISION, frame, key):

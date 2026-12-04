@@ -11,6 +11,7 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 
+from src.automation.nightly_maintenance import log_date_plan
 from src.proj import CALENDAR, DB, Dates, Logger, MACHINE, PATH
 from src.shared.file_ops import atomic_json
 
@@ -160,26 +161,36 @@ def _fill_gaps(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]
     cutoffs = _load_cutoffs(path)
     upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}
     stored = {asset: set(bar_min.stored_dates(asset)) for asset in _ASSETS}
+    plan = []
+    dates_by_asset: dict[str, list[int]] = {asset: [] for asset in _ASSETS}
+    for date in reversed(Dates(_FLOOR, max(upper.values()))):
+        for asset in _ASSETS:
+            cutoff = cutoffs.get(asset)
+            if date > upper[asset] or date in stored[asset] or (cutoff and date <= cutoff['date']):
+                continue
+            plan.append((date, asset))
+            dates_by_asset[asset].append(date)
+    log_date_plan('Nightly alternative minute backfill plan (newest first)', dates_by_asset)
+
     filled = dict.fromkeys(_ASSETS, 0)
     last = 'none'
     status, reason = 'complete', 'all eligible gaps checked'
     try:
-        for date in reversed(Dates(_FLOOR, max(upper.values()))):
-            for asset in _ASSETS:
-                cutoff = cutoffs.get(asset)
-                if date > upper[asset] or date in stored[asset] or (cutoff and date <= cutoff['date']):
-                    continue
-                last = f'{date} {asset}'
-                published, empty_reason = _backfill_day(date, asset, guard, reserve_bytes)
-                if published:
-                    filled[asset] += 1
-                    Logger.info(f'RCQuant alternative minute backfill published {last}')
-                if empty_reason is not None:
-                    check_space(path, 0, reserve_bytes, operation=f'{last} history cutoff')
-                    record: _Cutoff = {'date': date, 'reason': empty_reason}
-                    atomic_json(path, cutoffs | {asset: record})
-                    cutoffs[asset] = record
-                    Logger.warning(f'RCQuant alternative minute backfill stopped {asset} at {date}, {empty_reason}')
+        for date, asset in plan:
+            cutoff = cutoffs.get(asset)
+            if cutoff and date <= cutoff['date']:
+                continue
+            last = f'{date} {asset}'
+            published, empty_reason = _backfill_day(date, asset, guard, reserve_bytes)
+            if published:
+                filled[asset] += 1
+                Logger.info(f'RCQuant alternative minute backfill published {last}')
+            if empty_reason is not None:
+                check_space(path, 0, reserve_bytes, operation=f'{last} history cutoff')
+                record: _Cutoff = {'date': date, 'reason': empty_reason}
+                atomic_json(path, cutoffs | {asset: record})
+                cutoffs[asset] = record
+                Logger.warning(f'RCQuant alternative minute backfill stopped {asset} at {date}, {empty_reason}')
     except QuotaExceeded:
         status, reason = ALT_QUOTA_REACHED, 'RCQuant daily quota exhausted'
     except EveningEnded:
