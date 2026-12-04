@@ -300,7 +300,8 @@ class BaseTrainer(BasePipeline):
             status = 'fitting'
         else:
             status = 'unknown'
-        return self.config.base_path.rslt(f'{status}_output.html')
+        name = self.training_run.run_id if self.training_run is not None else f'{status}_output'
+        return self.config.base_path('logs', 'html', f'{name}.html')
     @property
     def is_fitting(self): 
         return self.status.stage == 'fit'

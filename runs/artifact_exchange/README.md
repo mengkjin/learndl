@@ -434,3 +434,11 @@ Mac 接收器校验整包后按项目相对路径原子落盘，保留源文件�
 先更新接收端，再部署发布端。生产权重只在受信任的 Syncthing 设备间共享。
 需要立即补发当前生产目录时，在生产服务器运行
 `.venv/bin/python -m src.automation.artifact_exchange sync-production`。
+
+Since v0.7.23 model build packages also accept the five declared files under
+`metadata/` (property.jsonl, schedule_source.json, lifecycle.yaml,
+model_manifest.json and evaluation_manifest.json). The receiver maps historical
+paths on delivery. The build fingerprint, sequence and run IDs still govern
+deduplication. Per-run captures live under `logs/html/`; the build index remains
+`build.json`. Upgrade receivers before publishers. See the
+[model layout runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).

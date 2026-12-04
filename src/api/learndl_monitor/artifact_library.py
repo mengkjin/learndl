@@ -19,7 +19,7 @@ from src.automation.artifact_exchange.core import (
     Config, archive_target, received_batches, atomic_json, experiment_members, fsync_dir, real_tree, received_member, safe_path,
 )
 from src.automation.artifact_exchange.model_builds import archived_builds
-from src.shared.model_provenance import LOG_PHASES, PROPERTY_FILE, model_id, read_properties
+from src.shared.model_provenance import LOG_PHASES, metadata_path, model_id, read_properties
 from src.automation.artifact_exchange.model_metadata import BACKFILL_TASK, INVENTORY
 from .experiments import Instances
 from .model_catalog import describe_html_logs, html_log_run
@@ -217,7 +217,7 @@ class Library:
                             run = path.stem
                         add(path, path.name, type=kind, relative=name, stamp=item['stamp'],
                             run='' if kind == 'process_log' else run,
-                            readonly=name.startswith(('configs/', 'logs/')), **common)
+                            readonly=name.startswith(('configs/', 'logs/', 'metadata/')), **common)
 
             for folder, manifest in self._batches('model_training'):
                 host = manifest.get('host') or 'unknown'
@@ -235,7 +235,7 @@ class Library:
                     except (OSError, ValueError):
                         continue
                     if path:
-                        metadata = relative.startswith(('configs/', 'logs/'))
+                        metadata = relative.startswith(('configs/', 'logs/', 'metadata/'))
                         add(path, path.name, type=('metadata_index' if relative == INVENTORY
                                                    else experiments.get(relative, 'file')),
                             relative=path.relative_to(folder).as_posix(), sha=item['sha256'],
@@ -258,11 +258,11 @@ class Library:
             studies = list(PATH.optuna.glob('*/*.sqlite3'))
             for model, base, archived in source_models(PATH.model):
                 try:
-                    build = read_properties(base / PROPERTY_FILE).get('build', {}).get('name', '')
+                    build = read_properties(metadata_path(base, 'property.jsonl')).get('build', {}).get('name', '')
                     common = dict(host=self.config.source_host, model=model.full_name, lock=base,
                                   model_root=base, archive_stamp=archived, build=build or archived,
                                   physically_archived=bool(archived))
-                    for relative in ('configs', 'logs', 'run_logs', 'results'):
+                    for relative in ('configs', 'metadata', 'logs', 'run_logs', 'results'):
                         for path in (base / relative).rglob('*'):
                             try:
                                 real_tree(path)
@@ -272,10 +272,9 @@ class Library:
                                 if not path.is_file() or any(part.startswith('.') for part in path.relative_to(base).parts):
                                     continue
                                 phase_log = path.parent.name in ('run_logs', 'logs') and path.name in ('train.md', 'test.md')
-                                html = path.parent == base / 'run_logs/html' and path.suffix == '.html'
                                 add(path, path.name, type='process_log' if phase_log else 'file',
-                                    run=path.stem if html else '', relative=path.relative_to(base).as_posix(),
-                                    readonly=relative in ('configs', 'logs'), **common)
+                                    run='', relative=path.relative_to(base).as_posix(),
+                                    readonly=relative in ('configs', 'logs', 'metadata'), **common)
                             except (OSError, ValueError):
                                 continue
                     events = real_tree(model_tensorboard(base))

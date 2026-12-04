@@ -269,7 +269,7 @@ class ModelPath:
                 Logger.error(f'{self} is resumable and not a short test model, cannot clear , you have to delete it manually')
                 return
             preserve_build(self)
-            for folder in (self.archive(), self.conf(), self.rslt(), self.snapshot(), self('logs'), self('run_logs')):
+            for folder in (self.archive(), self.conf(), self.rslt(), self.snapshot(), self('metadata'), self('logs'), self('run_logs')):
                 if folder.exists():
                     shutil.rmtree(folder)
             self.log_operation('clear_model_path')

@@ -3,18 +3,31 @@ from __future__ import annotations
 from contextlib import suppress
 from collections.abc import Mapping
 from hashlib import sha256
+from pathlib import Path
 import json
 import re
 
 from .file_ops import real_tree
 
-__all__ = ['KINDS', 'PROPERTY_FILE', 'LOG_PHASES', 'model_id', 'read_properties', 'validate_build']
+__all__ = ['KINDS', 'PROPERTY_FILE', 'METADATA_PATHS', 'metadata_path', 'LOG_PHASES', 'model_id', 'read_properties', 'validate_build']
 
 
 KINDS = ('build', 'initial_training', 'resume_training', 'last_test')
+# Released migration scripts use this historical wire path.
 PROPERTY_FILE = 'logs/property.jsonl'
+METADATA_PATHS = {Path(old).name: old for old in (
+    PROPERTY_FILE, 'configs/schedule_source.json', 'configs/lifecycle.yaml',
+    'snapshot/model_manifest.json', 'snapshot/evaluation_manifest.json',
+)}
 LOG_PHASES = ('train', 'test')
 BUILD_NAME = re.compile(r'build[0-9]{8}\.[0-9]{6}\.[0-9]+')
+
+
+def metadata_path(base: Path, name: str) -> Path:
+    """Use the canonical path for new files and keep a legacy file authoritative until migrated."""
+    legacy = base / METADATA_PATHS[name]
+    canonical = base / 'metadata' / name
+    return legacy if not canonical.exists() and legacy.exists() else canonical
 
 
 def model_id(row: Mapping) -> str:

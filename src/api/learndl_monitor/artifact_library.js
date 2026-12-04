@@ -82,7 +82,7 @@ const terms={
  pending:['待处理','Pending'], queued:['已排队','Queued'], prepared:['已准备','Prepared'],
  modelFolder:['打开模型文件夹','Open model folder'], folder:['打开所在文件夹','Open containing folder'],
  confirmFolder:['在运行本服务的电脑打开文件夹？选择取消可查看路径。','Open the folder on the computer running this service? Choose Cancel to display its path.'],
- configurations:['配置','Configuration'], logs:['日志','Logs'], results:['结果文件','Result files'],
+ metadata:['元数据','Metadata'], configurations:['配置','Configuration'], logs:['日志','Logs'], results:['结果文件','Result files'],
  history:['旧配置与日志批次','Legacy configuration and log batch'], build:['模型版本','Model build'], latest:['最新','Latest'],
  htmlRun:['运行日志','Run log'], htmlTraining:['训练','Training'],
  htmlResumeTraining:['恢复训练','Resumed training'], htmlTesting:['测试','Testing'],
@@ -907,9 +907,9 @@ function renderModels(records,query){
   if(snapshot?.missing)picker.append(label('small','incomplete'));
  }
  const sectionOf=r=>r.type==='tensorboard'?'TensorBoard':r.type==='optuna'?'Optuna':
-  r.relative?.startsWith('configs/')?'configurations':
+  r.relative?.startsWith('metadata/')?'metadata':r.relative?.startsWith('configs/')?'configurations':
   /^(logs|run_logs|html)\//.test(r.relative||'')||r.type==='process_log'?'logs':'results';
- for(const key of ['configurations','logs','results','TensorBoard','Optuna']){
+ for(const key of ['configurations','metadata','logs','results','TensorBoard','Optuna']){
   const items=shown.filter(r=>sectionOf(r)===key);
   if(!items.length)continue;
   if(key==='logs')items.sort((a,b)=>{

@@ -305,3 +305,24 @@ and business admission in `status`. The successful attempt writes
 Hosts upgraded from the previous name keep using their existing
 `PATH.runtime/version_autofix/` directory. The new CLI reads the same history
 and backups in place. Use the new CLI and catalog path for new work.
+
+### Model layout in 0.7.23
+
+For a read-only file-by-file preview run
+`PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.23/support/model_layout.py`.
+Upgrade receivers first so they accept the new metadata paths. In an idle window on
+each host run `.venv/bin/python -m src.automation.version_patch plan`, then
+`.venv/bin/python -m src.automation.version_patch apply`. Restart long-running
+model and Monitor processes with the new code. The patch inventories local model
+families, short tests, archived builds (including preview-only copies), and configured
+external active/archived builds. Existing weights and test caches stay in place.
+
+Each attempt records `backup/plan-location.json`. It points to the original
+`model-layout.json` listing old and new relative paths, hashes, missing manifests, and unclassified
+result HTML retained in place. Backup subdirectories keyed by the SHA-256 of the
+absolute build path contain original moved files. The `references/` backup holds changed
+Monitor or exchange records. Each affected external
+`build.json` is saved before replacement. Keep this directory until verification and operator review finish.
+For a conflict, compare the named files before retrying. After interruption use
+`version_patch retry 0.7.23/001` so the runner reuses the recorded inventory
+and checksums. Model deliveries wait for verification and can then be retried.

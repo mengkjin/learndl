@@ -242,6 +242,36 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(last['entry'], 'cli')
         self.assertTrue(Path(last['changes'][0]['target']).is_dir())
 
+    def test_old_property_packet_after_new_layout_uses_the_same_build(self):
+        from src.proj import PATH
+
+        with patch.object(PATH, 'lc_machine', self.root / 'machine'):
+            build = build_identity(self.base)
+        prop = self.base / 'metadata/property.jsonl'
+        old = self.base / 'logs/property.jsonl'
+        old.write_bytes(prop.read_bytes())
+        earlier = self.publish('old-publisher', ['logs/property.jsonl'], build)
+        packet = self.transfer(earlier)
+        content = packet.read_bytes()
+        packet.unlink()
+        prop.write_text(prop.read_text() + '{"kind":"last_test","status":"success"}\n')
+        self.publish('new-publisher', ['metadata/property.jsonl'], build)
+        result, = receive(self.rec)
+        target = Path(result['target'])
+        for _ in range(2):
+            packet.parent.mkdir(parents=True, exist_ok=True)
+            packet.write_bytes(content)
+            outcome, = receive(self.rec)
+            self.assertEqual(outcome['target'], str(target))
+            self.assertEqual((target / 'metadata/property.jsonl').read_bytes(), prop.read_bytes())
+            self.assertFalse((target / 'logs/property.jsonl').exists())
+        self.assertEqual(len(list(archived_builds(self.rec))), 1)
+        library = Library('model_preview', self.rec, self.root / 'monitor')
+        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+            listing = library.model_listing()
+            row, = [f for f in listing['files'] if f['relative'] == 'metadata/property.jsonl']
+            self.assertIn('read-only', library.manage('delete', [row['id']])[0]['error'])
+
     def test_archived_legacy_build_adoption_keeps_location_and_hidden_state(self):
         from src.res.model.workflow.model_management import inventory, manage
         from src.proj import PATH
@@ -267,7 +297,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertTrue(archived.is_dir())
 
         formal = build_identity(self.base)
-        self.publish('adopt', ['logs/property.jsonl'], formal, adopt=True)
+        self.publish('adopt', ['metadata/property.jsonl'], formal, adopt=True)
         outcome, = receive(self.rec)
         self.assertEqual(outcome['status'], 'received', outcome)
         target = archived.with_name(formal['name'])
@@ -377,7 +407,7 @@ class ModelBuildTest(unittest.TestCase):
         atomic_json(self.rec.state / 'model_builds_ready.json', {})
         with patch.object(PATH, 'lc_machine', self.root / 'machine'):
             build = build_identity(self.base)
-        self.publish('adopt', ['logs/property.jsonl'], build, adopt=True)
+        self.publish('adopt', ['metadata/property.jsonl'], build, adopt=True)
         target = Path(receive(self.rec)[0]['target'])
         self.transfer(record).parent.mkdir(parents=True, exist_ok=True)
         self.transfer(record).write_bytes(packet)
@@ -398,7 +428,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
         with patch.object(PATH, 'lc_machine', self.root / 'machine'):
             first = build_identity(self.base)
-            props = 'logs/property.jsonl'
+            props = 'metadata/property.jsonl'
             summary.write_text('new')
             outcome = self.publish('adopt', ['results/summary.txt', props], first, adopt=True)
             self.assertEqual(outcome['status'], 'published', outcome)
@@ -455,6 +485,7 @@ class ModelBuildTest(unittest.TestCase):
             model = ModelPath('st@' + MODEL)
             model.mkdir(exist_ok=True)
             before = build_identity(model.base)
+            model('logs').mkdir(exist_ok=True)
             model('logs', 'train.md').write_text('original training log')
             model.rslt('summary.txt').write_text('original report')
             model.clear_model_path()

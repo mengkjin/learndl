@@ -1,12 +1,15 @@
 """Existing-result comparisons and inference-only FiLM probes. Never fits a model."""
 
 from __future__ import annotations
+
 import json
 from typing import Any, cast
 from pathlib import Path
 import numpy as np
 import pandas as pd
 import yaml
+
+from src.shared.model_provenance import metadata_path
 
 __all__ = [
     'MODES',
@@ -258,11 +261,11 @@ def diagnose_roots(roots, folder):
                     if p.is_file()
                 ],
             )
-            lifecycle = root / "configs/lifecycle.yaml"
+            lifecycle = metadata_path(root, "lifecycle.yaml")
             info["lifecycle"] = (
                 yaml.safe_load(lifecycle.read_text()) if lifecycle.exists() else {}
             )
-            node_manifest = root / "snapshot/model_manifest.json"
+            node_manifest = metadata_path(root, "model_manifest.json")
             info["node_manifest"] = (
                 json.loads(node_manifest.read_text()) if node_manifest.exists() else {}
             )

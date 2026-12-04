@@ -16,3 +16,14 @@ For the daily ASTGNN comparison, use the [three-model worklist](../../configs/sc
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
 [Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning has separate configuration and recovery instructions in `src/res/rl_experimental/README.md`.
+
+### Model directories since v0.7.23
+
+The saved training parameters, schedule and production target live in `configs/`.
+`metadata/` holds build/phase properties, schedule ownership, lifecycle state,
+and the model and evaluation manifests when available. Training weights remain
+under `archive/`. Resume testing reads intermediate predictions and group statistics
+from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/`;
+current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
+External builds follow the same categories for delivered files and keep their
+receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).

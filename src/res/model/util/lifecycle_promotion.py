@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 
+from src.shared.model_provenance import metadata_path
 from .core import ModelPath
 from .lifecycle import ModelLifecycle, _digest, _read, _target_digest, _write
 
@@ -160,7 +161,7 @@ def execute(request, run, *, expected_candidate=None):
                     raise ValueError('Upstream dependencies changed during lifecycle promotion')
                 _check_request(source, request)
                 evaluation = {'request': dict(request), 'artifacts': _digest(_read(staged.manifest_file)), 'status': 'passed'}
-                _write(staged.base / 'snapshot/evaluation_manifest.json', evaluation)
+                _write(metadata_path(staged.base, 'evaluation_manifest.json'), evaluation)
                 staged.save(stage=request['stage'], status='ready', accepted_request=request['version'])
                 source.save(upgrade_accepted=request['version'], upgrade_status='ready', upgrade_error=None)
             except TrainingPaused:

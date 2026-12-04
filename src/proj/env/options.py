@@ -1,7 +1,9 @@
 """Discover models, modules, schedules, ports, and factors; cache lists for Streamlit and CLI."""
 from __future__ import annotations
+
 from datetime import datetime
 import json
+from src.shared.model_provenance import metadata_path
 from src.proj.env import PATH
 from .schedules import is_linear_schedule
 
@@ -19,7 +21,7 @@ class OptionsDefinition:
                     linear_name = (model.name if root == PATH.model_linear else
                                    model.name.removeprefix('linear@') if root == PATH.model_st and model.name.startswith('linear@') else None)
                     if linear_name is not None:
-                        marker = model / 'configs' / 'schedule_source.json'
+                        marker = metadata_path(model, 'schedule_source.json')
                         reference = json.loads(marker.read_text())['reference'] if marker.is_file() else linear_name
                         if not is_linear_schedule(reference):
                             continue

@@ -13,6 +13,7 @@ import time
 import uuid
 
 from src.shared.file_ops import atomic_json
+from src.shared.model_provenance import metadata_path
 from .config import installed_config, resolve_entrypoint, runtime_dir
 
 __all__ = [
@@ -186,7 +187,8 @@ def checkpoint(trainer):
         'node': [date, number], 'completed': completed, 'created_at': time.time(),
         'retrained': [[int(d), int(n)] for d, n in trainer.record.retrained_models],
         'config_files': {str(path.relative_to(manager.base)): _checksum(path)
-                         for path in config.base_path.conf().glob('*.yaml')
+                         for path in {*config.base_path.conf().glob('*.yaml'), manager.file}
+                         if path.is_file()
                          if _promotion.get() is None or path.name != 'lifecycle.yaml'},
         'start': config.beg_date, 'end': config.end_date,
         'stage': 0 if 'test' in config.queue_of_stages else 1,
@@ -336,7 +338,8 @@ def validate_checkpoint(ticket, field='weights'):
     if not base.is_dir():
         raise FileNotFoundError(f'Maintenance resume directory is missing: {base}')
     for relative, digest in ticket[field].items():
-        path = base / relative
+        path = (metadata_path(base, 'lifecycle.yaml') if field == 'config_files'
+                and relative in ('configs/lifecycle.yaml', 'metadata/lifecycle.yaml') else base / relative)
         if not path.is_file() or _checksum(path) != digest:
             raise ValueError(f'Maintenance resume checkpoint is missing or changed: {path}')
 

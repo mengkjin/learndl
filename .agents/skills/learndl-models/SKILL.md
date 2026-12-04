@@ -99,6 +99,8 @@ A YAML assertion that `enabled: true` exists, or Mock callback kwargs alone, doe
 > Use $learndl-models to diagnose and resolve the specified model's training CUDA OOM while preserving modeling semantics and old-weight compatibility. Evaluate ActivationCheckpointing as one recovery mechanism; if selected, integrate pure regions and verify effective configuration, Callback registration and activation after OOM for both fresh and legacy-resume paths. Test outputs, gradients, weight loading and recovery lifecycle. Validate the previously failing workload and memory peak on CUDA, or explicitly report pending acceptance. Respect the requested experiment scope; do not treat enabling the mechanism as resolving the OOM or introduce unrequested changes to chunking, precision, dimensions or server execution.
 
 
+Use `metadata_path(base, name)` for properties, lifecycle state, schedule ownership and node/evaluation manifests. Preserve fingerprints when resuming. Leave training weights and evaluation caches in their native locations. See the [model layout](../../../doc/workflows/training_run.md#model-directories-since-v0723).
+
 ## Research artifact delivery
 
 When adding or changing research result outputs, use

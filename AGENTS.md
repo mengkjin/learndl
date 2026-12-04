@@ -108,3 +108,7 @@ when applicable. Retain prior entries. Release review runs
 - Narrow optional values before using them, including paths and operands. Fix the type at its source instead of adding broad `Any`, blanket ignores or weaker lint settings.
 - Put each statement on its own line and use indented control-flow blocks (`E701/E702`). Remove imports when their callers disappear.
 - Keep one production implementation. Benchmark drivers and profiling hooks belong in diagnostic tools, and reference implementations belong in tests. Removing a diagnostic also requires checking its scripts, scheduled entry points, imports and tests.
+
+### Model directory layout
+
+Use `metadata_path` from `src.shared.model_provenance` for model identity, schedule ownership, lifecycle state and node/evaluation manifests. Keep training configuration under `configs/`, weight nodes under `archive/`, resume data under `snapshot/`, run captures under `logs/html/` and research outputs under `results/`. See [the training workflow](doc/workflows/training_run.md#model-directories-since-v0723).

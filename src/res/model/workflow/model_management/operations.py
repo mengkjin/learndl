@@ -12,7 +12,7 @@ from src.automation.artifact_exchange.archive_paths import update_state
 from src.automation.artifact_exchange.core import locked
 from src.automation.artifact_exchange.model_builds import PENDING, load
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
-from src.shared.model_provenance import PROPERTY_FILE, model_id, read_properties
+from src.shared.model_provenance import metadata_path, model_id, read_properties
 
 from .inventory import inventory, model_views
 from .planning import ACTIONS, destination
@@ -37,7 +37,7 @@ def _hidden(context, row, name, target, hidden):
     if hidden:
         if not row['external']:
             key = model_id(dict(host=row['host'], model=name))
-            if not read_properties(target / PROPERTY_FILE).get('build', {}).get('name'):
+            if not read_properties(metadata_path(target, 'property.jsonl')).get('build', {}).get('name'):
                 build = _fallback_build(context, target)
         views.setdefault(key, {})[build] = 'hidden'
     atomic_json(path, views)

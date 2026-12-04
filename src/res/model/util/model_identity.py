@@ -11,7 +11,7 @@ from uuid import uuid4
 import portalocker
 
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
-from src.shared.model_provenance import PROPERTY_FILE, read_properties, validate_build
+from src.shared.model_provenance import metadata_path, read_properties, validate_build
 from .model_properties import write_properties
 
 __all__ = ['build_identity', 'preserve_build']
@@ -19,7 +19,7 @@ __all__ = ['build_identity', 'preserve_build']
 def build_identity(base, *, fresh=False, reset=False):
     from src.proj import PATH
 
-    path = real_tree(base / PROPERTY_FILE)
+    path = real_tree(metadata_path(base, 'property.jsonl'))
     state = real_tree(PATH.lc_machine / 'model_builds')
     state.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(state / 'identity.lock'), timeout=10):
@@ -65,13 +65,13 @@ def preserve_build(model):
 
     base = model.base
     if not any((base / folder).is_dir() and any((base / folder).iterdir())
-               for folder in ('configs', 'logs', 'run_logs', 'results')):
+               for folder in ('configs', 'metadata', 'logs', 'run_logs', 'results')):
         return
     build = build_identity(base)
     archive = real_tree(PATH.model_archive)
     archive.mkdir(parents=True, exist_ok=True)
     for item in archive.glob(model.full_name + '.*'):
-        original = read_properties(item / PROPERTY_FILE).get('build', {})
+        original = read_properties(metadata_path(item, 'property.jsonl')).get('build', {})
         if original.get('fingerprint') == build['fingerprint']:
             return
 
@@ -83,7 +83,7 @@ def preserve_build(model):
 
         staging = Path(temporary) / 'model'
         staging.mkdir()
-        for folder in ('configs', 'logs', 'run_logs', 'results'):
+        for folder in ('configs', 'metadata', 'logs', 'run_logs', 'results'):
             source = real_tree(base / folder)
             if source.is_dir():
                 shutil.copytree(source, staging / folder, symlinks=True)

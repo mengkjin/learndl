@@ -106,7 +106,7 @@ def versions(rows):
     local = {}
     for row in rows:
         name = row.get('relative', '')
-        if row['type'] == 'metadata_index' or name.startswith(('configs/', 'logs/')):
+        if row['type'] == 'metadata_index' or name.startswith(('configs/', 'logs/', 'metadata/')):
             if row.get('batch'):
                 batches[row['batch']].append(row)
             else:
@@ -152,10 +152,10 @@ def _describe_builds(rows, identifier):
         available = list(versions(files))
         if available:
             _, latest = available[-1]
-            if prop := latest.get(PROPERTY_FILE):
+            if prop := latest.get('metadata/property.jsonl') or latest.get(PROPERTY_FILE):
                 with suppress(OSError, ValueError, TypeError, KeyError):
                     properties = read_properties(prop['path'])
-            if lifecycle := latest.get('configs/lifecycle.yaml'):
+            if lifecycle := latest.get('metadata/lifecycle.yaml') or latest.get('configs/lifecycle.yaml'):
                 from yaml import safe_load, YAMLError
 
                 with suppress(OSError, ValueError, TypeError, AttributeError, YAMLError):

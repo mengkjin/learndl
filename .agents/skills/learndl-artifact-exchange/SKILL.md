@@ -61,6 +61,8 @@ ZIPs remain supported. Do not move historical directories when adding a new rese
 The experiment panel advertises only TensorBoard/Optuna payloads identified by committed
 source.json manifests or model build indexes; a report ZIP is not an experiment. Reuse the importer and shared capacity limits.
 
+Model builds also deliver the five declared `metadata/` files. Keep per-run HTML in `logs/html/`, and preserve the receiver-owned root `build.json`, file sequence numbers and build fingerprint when changing layout. See the [layout migration](../../../scripts/.version_patch/README.md#model-layout-in-0723).
+
 ## Verification
 
 Test a mixed-role round trip, source retention, shared-package removal, two hosts with the same

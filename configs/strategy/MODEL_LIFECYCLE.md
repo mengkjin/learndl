@@ -16,7 +16,7 @@ after these limits and may increase max_epoch. Short tests retain their existing
 short-test settings and cannot be promoted.
 
 The model's `configs/production.yaml` contains the uncompressed, resolved model
-and algorithm configuration. `configs/lifecycle.yaml` contains lifecycle state
+and algorithm configuration. `metadata/lifecycle.yaml` contains lifecycle state
 and the per-model `budget` mapping. Existing models keep their historical budget
 unless explicitly enabled. Editing a live schedule does not update this target.
 
@@ -119,10 +119,10 @@ first update runs. Old indexed candidates remain on disk as historical runs.
 
 Acceptance checks every requested date, model number and submodel. For dates with
 observable out-of-sample trading days it also checks prediction coverage and finite
-values. The update writes `snapshot/evaluation_manifest.json` and releases the
+values. The update writes `metadata/evaluation_manifest.json` and releases the
 model for production use after acceptance. An interrupted in-place update stays
 pending for the next overnight check. Per-node training evidence is stored in
-`snapshot/model_manifest.json` and transitions in `logs/lifecycle.jsonl`.
+`metadata/model_manifest.json` and transitions in `logs/lifecycle.jsonl`.
 
 `manager.update_target(full_snapshot, retrain=True)` explicitly replaces the
 resolved target and invalidates existing weights. The next update archives the

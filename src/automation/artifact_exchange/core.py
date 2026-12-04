@@ -662,6 +662,8 @@ def _receive(archive, config):
             from .production import install, members
 
             members(manifest)
+        if manifest['category'] == 'model_training' and (config.state / 'migrations/model-layout-0.7.23.pending.json').exists():
+            raise ValueError('Model layout migration awaits verification; retry delivery afterwards')
         build_update = 'model_build' in manifest
         if build_update:
             from .model_builds import validate_model_members
@@ -757,7 +759,7 @@ def _receive(archive, config):
                             if folder.is_dir():
                                 stack.enter_context(_file_lock(folder / 'operations.lock'))
                         target = adopt_history(target, manifest, config, monitor, origin)
-                apply_update(target, staging, manifest, mapped, experiments, legacy=legacy_update)
+                apply_update(target, staging, manifest, mapped, experiments, legacy=legacy_update, normalize=True)
                 atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, 'target': str(target)})
                 return _finish_receive(archive, archive_hash, manifest, target)
             atomic_json(staging / 'source.json', manifest)

@@ -3,14 +3,18 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import re
 import shutil
 from tempfile import TemporaryDirectory
 from pathlib import Path
+
+from src.shared.model_provenance import METADATA_PATHS
 
 from .core import ArtifactSpec, atomic_json, component, digest, real_tree
 
 __all__ = [
     'DIRECTORIES',
+    'canonical_member',
     'INVENTORY',
     'BACKFILL_TASK',
     'metadata_files',
@@ -22,10 +26,29 @@ __all__ = [
 
 DIRECTORIES = {
     'configs': {'.yaml', '.yml', '.json', '.toml'},
+    'metadata': {'.json', '.jsonl', '.yaml'},
     'logs': {'.log', '.txt', '.json', '.jsonl', '.md', '.html', '.yaml', '.yml'},
 }
 INVENTORY = '.model-metadata/inventory.json'
 BACKFILL_TASK = 'model_metadata_backfill'
+
+
+def canonical_member(relative: str, source: Path) -> str:
+    """Classify historical members without treating arbitrary research HTML as execution logs."""
+    path = Path(relative)
+    if METADATA_PATHS.get(path.name) == relative:
+        return f'metadata/{path.name}'
+    if path.suffix != '.html':
+        return relative
+    if path.parent.as_posix() in ('html', 'run_logs/html'):
+        return f'logs/html/{path.name}'
+    if path.parent.as_posix() == 'results' and source.is_file():
+        if re.fullmatch(r'(?:.*_)?(?:training|testing|fitting|fitting_testing|unknown)(?:_output)?\.html', path.name):
+            with source.open('rb') as stream:
+                header = stream.read(131072)
+            if b'<div class="add-infos' in header and b'<title>' in header:
+                return f'logs/html/{path.name}'
+    return relative
 
 
 def migrate_model_html(base, *, backup_dir=None):
@@ -64,6 +87,8 @@ def metadata_files(base):
             continue
         for path in sorted(real_tree(folder).rglob('*')):
             relative = path.relative_to(base)
+            if directory == 'metadata' and (len(relative.parts) != 2 or path.name not in METADATA_PATHS):
+                continue
             if (not any(part.startswith('.') for part in relative.parts)
                     and path.suffix.lower() in suffixes and not path.is_symlink() and path.is_file()):
                 yield real_tree(path), relative.as_posix()

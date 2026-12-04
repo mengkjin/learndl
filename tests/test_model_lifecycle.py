@@ -712,7 +712,7 @@ class ModelLifecycleTest(unittest.TestCase):
             files = approved.collect_model_archives()
             self.assertIn(manager.file, files)
             self.assertIn(approved.conf_file('production'), files)
-            self.assertIn(approved.snapshot('model_manifest.json'), files)
+            self.assertIn(approved('metadata', 'model_manifest.json'), files)
             approved.full_path(0, 20200102, 'best').joinpath('state_dict.pt').write_bytes(b'corrupt')
             repaired = ModelLifecycle.inspect_registered()
             self.assertEqual(len(repaired), 1)

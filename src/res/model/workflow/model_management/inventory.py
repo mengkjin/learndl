@@ -12,7 +12,7 @@ from pathlib import Path
 from src.automation.artifact_exchange.core import Config, received_batches
 from src.automation.artifact_exchange.model_builds import archived_builds, load
 from src.shared.file_ops import real_tree
-from src.shared.model_provenance import PROPERTY_FILE, model_id, read_properties
+from src.shared.model_provenance import metadata_path, model_id, read_properties
 
 __all__ = ['ModelManagementContext', 'inventory', 'model_views']
 
@@ -56,7 +56,7 @@ def inventory(context):
     for model, path, stamp in source_models(context.model_root):
         build = stamp
         with suppress(OSError, ValueError, KeyError, TypeError):
-            build = read_properties(path / PROPERTY_FILE).get('build', {}).get('name') or stamp
+            build = read_properties(metadata_path(path, 'property.jsonl')).get('build', {}).get('name') or stamp
         add(context.config.source_host, model.full_name, model.full_name, build, path, bool(stamp),
             False, (path / '.build-preview-only').exists())
     from yaml import safe_load
@@ -74,7 +74,7 @@ def inventory(context):
         base = real_tree(row['path'])
         properties = {}
         with suppress(OSError, ValueError, KeyError, TypeError):
-            properties = read_properties(base / PROPERTY_FILE)
+            properties = read_properties(metadata_path(base, 'property.jsonl'))
         saved_build = properties.get('build', {})
         identity = load(base / 'build.json', {}).get('build', {}) if row['external'] else saved_build
         row['fingerprint'] = identity.get('fingerprint')
@@ -87,6 +87,6 @@ def inventory(context):
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             row['started'] = properties.get('initial_training', {}).get('started_at', '')
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            row['stage'] = safe_load((base / 'configs/lifecycle.yaml').read_text()).get('stage', 'unknown')
+            row['stage'] = safe_load(metadata_path(base, 'lifecycle.yaml').read_text()).get('stage', 'unknown')
         row['stage'] = ModelLifecycle.catalog_stage(row['name'], row['stage'], registered, archived=row['archived'])
     return rows

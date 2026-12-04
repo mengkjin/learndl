@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from src.shared.file_ops import atomic_json, real_tree
+from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
 
 __all__ = ['remap', 'update_state']
 
@@ -22,8 +22,16 @@ def remap(path, mapping):
     return path
 
 
-def update_state(config, monitor, mapping):
+def update_state(config, monitor, mapping, *, backup_dir=None):
     """Retarget receipts, trash, running dashboards and archived file IDs after a move."""
+    def save(path, value):
+        if backup_dir is not None:
+            root, group = (monitor, 'monitor') if path.is_relative_to(monitor) else (config.state, 'exchange')
+            backup = backup_dir / group / path.relative_to(root)
+            if not backup.exists():
+                atomic_bytes(backup, path.read_bytes())
+        atomic_json(path, value)
+
     def update_field(path, keys):
         record = read(path)
         updated = dict(record)
@@ -31,7 +39,7 @@ def update_state(config, monitor, mapping):
             if record.get(key):
                 updated[key] = str(remap(Path(record[key]), mapping))
         if updated != record:
-            atomic_json(path, updated)
+            save(path, updated)
 
     for receipt in (config.state / 'received').glob('*.json'):
         update_field(receipt, ('target',))
@@ -51,4 +59,4 @@ def update_state(config, monitor, mapping):
             old = read(path)
             new = sorted({ids.get(key, key) for key in old})
             if old != new:
-                atomic_json(path, new)
+                save(path, new)

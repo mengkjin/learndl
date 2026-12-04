@@ -86,6 +86,7 @@ class StatusLogger(BaseCallBack):
         if not self.log_available:
             return
         try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with self.log_path.open('a', encoding='utf-8') as stream:
                 stream.write(text)
         except OSError as exc:

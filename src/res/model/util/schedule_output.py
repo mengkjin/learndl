@@ -8,6 +8,7 @@ from pathlib import Path
 
 import portalocker
 
+from src.shared.model_provenance import metadata_path
 from src.proj import PATH
 from src.proj.env.schedules import find_schedule_path, schedule_matches, schedule_source
 
@@ -16,7 +17,7 @@ __all__ = ['saved_reference', 'linear_model_available', 'validate_model_source',
 
 
 def _marker(model):
-    return model.conf() / 'schedule_source.json'
+    return metadata_path(model.base, 'schedule_source.json')
 
 
 def saved_reference(model) -> str | None:

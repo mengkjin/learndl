@@ -4,12 +4,13 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 from uuid import uuid4
 
 from .archive_paths import update_state
 from .core import _copy, atomic_json, digest, fsync_dir, real_tree, safe_path
-from src.shared.model_provenance import LOG_PHASES, PROPERTY_FILE, validate_build
-from .model_metadata import INVENTORY
+from src.shared.model_provenance import LOG_PHASES, METADATA_PATHS, PROPERTY_FILE, validate_build
+from .model_metadata import INVENTORY, canonical_member
 
 __all__ = [
     'ALIAS',
@@ -195,12 +196,14 @@ def legacy_member(relative, kind=None):
     """Return the build-relative destination of an old batch member."""
     if relative in LEGACY_LOG_MEMBERS:
         return 'logs/' + relative.split('/')[-1]
-    if relative.split('/', 1)[0] not in ('configs', 'logs', 'results', 'html'):
+    if Path(relative).parent.as_posix() == 'run_logs/html' and relative.endswith('.html'):
+        return relative
+    if relative.split('/', 1)[0] not in ('configs', 'metadata', 'logs', 'results', 'html'):
         return f'results/{kind}/{relative}' if kind else 'results/' + relative
     return relative
 
 
-def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False, trashed_members=()):
+def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False, trashed_members=(), normalize=False):
     """Apply a validated package with per-file ordering and a restart marker."""
     identity = ({'name': target.name, 'estimated': True, 'legacy_attribution': 'source_and_model_name'}
                 if legacy else validate_build(manifest['model_build']))
@@ -234,6 +237,11 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
         fragment = legacy and relative in LEGACY_LOG_MEMBERS
         if legacy:
             relative = legacy_member(relative, experiments.get(name))
+        if normalize:
+            canonical = index.get('layout_aliases', {}).get(relative) or canonical_member(relative, source)
+            # Before the layout patch, retain the existing sequence history at its indexed location.
+            old = METADATA_PATHS.get(Path(canonical).name) if canonical.startswith('metadata/') else relative
+            relative = old if old and old in index['files'] and canonical not in index['files'] else canonical
         destination = real_tree(target / safe_path(relative))
         previous = index['files'].get(relative, {})
         if previous and (sequence, stamp) < (previous['sequence'], previous['stamp']) and not (
@@ -285,9 +293,13 @@ def archived_builds(config, *, pending=False):
 def validate_model_members(manifest):
     for file in manifest['files']:
         relative = safe_path(file['path'])
-        if len(relative.parts) < 2 or relative.parts[0] not in ('configs', 'logs', 'results', 'html'):
+        legacy_capture = relative.parent.as_posix() == 'run_logs/html' and relative.suffix == '.html'
+        if not legacy_capture and (len(relative.parts) < 2 or relative.parts[0] not in (
+                'configs', 'metadata', 'logs', 'results', 'html')):
             raise ValueError('Unsupported model build member')
+        if relative.parts[0] == 'metadata' and (len(relative.parts) != 2 or relative.name not in METADATA_PATHS):
+            raise ValueError('Unsupported model metadata')
         if any(part.startswith('.') for part in relative.parts):
             raise ValueError('Hidden model build member')
-    if manifest.get('adopt_legacy') and not any(i['path'] == PROPERTY_FILE for i in manifest['files']):
+    if manifest.get('adopt_legacy') and not any(i['path'] in (PROPERTY_FILE, 'metadata/property.jsonl') for i in manifest['files']):
         raise ValueError('Historical adoption requires model properties')

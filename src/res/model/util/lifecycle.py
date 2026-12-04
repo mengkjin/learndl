@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 import portalocker
 import yaml
 
+from src.shared.model_provenance import METADATA_PATHS, metadata_path
 from src.res.model.util.config.status_logger import rename_status_callback
 
 __all__ = ['ModelLifecycle']
@@ -67,9 +68,9 @@ class ModelLifecycle:
 
     def __init__(self, base: Path):
         self.base = Path(base)
-        self.file = self.base / 'configs/lifecycle.yaml'
+        self.file = metadata_path(self.base, 'lifecycle.yaml')
         self.target_file = self.base / 'configs/production.yaml'
-        self.manifest_file = self.base / 'snapshot/model_manifest.json'
+        self.manifest_file = metadata_path(self.base, 'model_manifest.json')
 
     @property
     def state(self) -> dict[str, Any]:
@@ -552,7 +553,7 @@ class ModelLifecycle:
                             manager.save(accepted_request=None)
                     elif accepted:
                         records = _read(manager.manifest_file)
-                        evaluation = _read(active.base / 'snapshot/evaluation_manifest.json')
+                        evaluation = _read(metadata_path(active.base, 'evaluation_manifest.json'))
                         required = {f'{n}:{d}:{s}' for d in grid for n in dependency_config.model_num_list
                                     for s in dependency_config.submodels}
                         if (required.issubset(records) and evaluation.get('artifacts') == _digest(records)
@@ -583,7 +584,7 @@ class ModelLifecycle:
         for root in roots:
             files.extend(root.joinpath('configs').glob('*.yaml'))
             files.extend(path for path in (
-                root / 'snapshot/model_manifest.json', root / 'snapshot/evaluation_manifest.json',
+                *(metadata_path(root, name) for name in METADATA_PATHS),
                 root / 'logs/lifecycle.jsonl') if path.is_file())
         return sorted(set(files))
 
@@ -681,7 +682,7 @@ class ModelLifecycle:
                 self.check_registration(request)
                 evaluation = {'request': dict(request), 'artifacts': _digest(_read(self.manifest_file)),
                               'status': 'passed'}
-                _write(model.snapshot('evaluation_manifest.json'), evaluation)
+                _write(metadata_path(model.base, 'evaluation_manifest.json'), evaluation)
                 self.save(status='ready', accepted_request=request['version'], approved_path=str(self.base),
                           approved_model=model.full_name, candidate_path=None, error=None)
             except BaseException as exc:
