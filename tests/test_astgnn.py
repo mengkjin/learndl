@@ -297,13 +297,16 @@ class AstgnnStandardizedReturnTest(unittest.TestCase):
         self.assertFalse(errors)
         variants = ['alpha_only', 'no_graph', 'full']
         names = [f'astgnn_day_z5_{variant}' for variant in variants]
-        sources = merged['_sources']
-        self.assertEqual([name for name in sources if name.startswith('astgnn')], names)
+        # The z5 file may queue a subset for evaluation retries, alongside other experiments.
+        queued = {name: source['options'] for name, source in merged['_sources'].items()
+                  if Path(source['path']).name == 'astgnn_day_z5.yaml'}
+        self.assertEqual(list(queued), [name for name in names if name in queued])
+        for options in queued.values():
+            self.assertEqual(options['lifecycle'], {'mode': 'sparse', 'step': 2})
         inputs = [torch.randn(32, 5, d) for d in (4, 3)]
         returns = .03 * torch.randn(32, 2)
         for name, variant in zip(names, variants, strict=True):
             with self.subTest(variant=variant):
-                self.assertEqual(sources[name]['options'], sources[names[0]]['options'])
                 cfg = ModelConfig(schedule_name=name, stage=0, resume=0, selection=0,
                                   short_test=False, vb_level='never')
                 self.assertEqual(cfg.labels, ['y_raw5@rtn_lag1_5', 'rtn_lag1_20'])

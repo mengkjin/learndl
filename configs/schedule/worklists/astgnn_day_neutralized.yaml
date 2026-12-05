@@ -1,0 +1,13 @@
+fit:
+  - astgnn/astgnn_day_neu5_mse_full
+  - astgnn/astgnn_day_neu10_mse_full
+  - astgnn/astgnn_day_neu10_ccc_full
+  - astgnn/astgnn_day_neu10_ccc_no_graph
+
+mode: sparse
+lifecycle:
+  step: 2
+stage: 0
+short_test: false
+resume: false
+force: false
