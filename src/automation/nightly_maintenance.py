@@ -153,8 +153,7 @@ def run():
         slot = float(slot_text)
         window = load_window(PATH.main, slot)
     cutoff = float(os.environ.get('LEARNDL_NIGHTLY_CUTOFF', window.cutoff))
-    Logger.info(f'Nightly maintenance checkpoint cutoff {datetime.fromtimestamp(cutoff, ZoneInfo("Asia/Shanghai"))}',
-                vb_level=0)
+    cutoff_message = f'Nightly maintenance checkpoint cutoff {datetime.fromtimestamp(cutoff, ZoneInfo("Asia/Shanghai"))}'
     if set(window.tasks) - HANDLERS.keys() or len(set(window.tasks)) != len(window.tasks):
         raise ValueError('Unknown or duplicate nightly maintenance tasks')
 
@@ -163,13 +162,16 @@ def run():
 
     from src.automation.scheduling.data_maintenance import configured
     if configured():
+        from src.automation.maintenance_logs import capture_night
         from src.automation.maintenance_work import nightly_jobs, run_work
         from src.automation.maintenance_nights import begin
+        from src.automation.scheduling.config import runtime_dir
+
         jobs = nightly_jobs(window.tasks)
 
         manual = slot_text is None or os.environ.get('LEARNDL_NIGHTLY_MANUAL') == '1'
-        reporting = begin(slot, window.hard_deadline, jobs, os.environ.get('LEARNDL_MANAGED_RUN', 'manual'),
-                          manual=manual)
+        run_id = os.environ.get('LEARNDL_MANAGED_RUN', 'manual')
+        reporting = begin(slot, window.hard_deadline, jobs, run_id, manual=manual)
 
         def execute(job):
             try:
@@ -186,9 +188,16 @@ def run():
                 return 'deadline deferred', 'maintenance checkpoint cutoff reached; no download started'
             return execute(job)
 
-        run_work('nightly_maintenance', jobs, attempt, lambda: None, night=slot if reporting else None)
+        if reporting:
+            with capture_night(runtime_dir() / 'data-maintenance' / 'segments', run_id, manual=manual) as capture:
+                Logger.info(cutoff_message, vb_level=0)
+                run_work('nightly_maintenance', jobs, attempt, lambda: None, night=slot, night_capture=capture)
+        else:
+            Logger.info(cutoff_message, vb_level=0)
+            run_work('nightly_maintenance', jobs, attempt, lambda: None)
         return
 
+    Logger.info(cutoff_message, vb_level=0)
     for name in window.tasks:
         try:
             guard()

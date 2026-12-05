@@ -617,9 +617,18 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
                     connection.execute('UPDATE events SET sent=-1 WHERE id=?', (event_id,))
                 continue
         if run.get('checkpoint_timeout') and event['kind'] == 'terminated':
+            from src.api.util.backend.task import TaskDatabase
             from src.automation.maintenance_work import timeout
             try:
-                timeout(run, run.get('last_checkpoint', {}))
+                database = TaskDatabase()
+                logs = []
+                for task_id in store.links(run['id']):
+                    if task := database.get_task(task_id):
+                        logs.extend(Path(path) for path in task.get_crash_protector())
+            except (OSError, sqlite3.Error):
+                logs = []
+            try:
+                timeout(run, run.get('last_checkpoint', {}), crash_logs=list(dict.fromkeys(logs)))
             except (OSError, sqlite3.Error):
                 success = False
             else:
@@ -628,7 +637,7 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             continue
         if 'nightly_slot' in run and event['kind'] == 'terminated':
             from src.automation.maintenance_nights import interrupted
-            if interrupted(run['nightly_slot'], event['detail']):
+            if interrupted(run['nightly_slot'], event['detail'], run_id=run['id']):
                 with store.connect() as connection:
                     connection.execute('UPDATE events SET sent=1 WHERE id=?', (event_id,))
                 continue

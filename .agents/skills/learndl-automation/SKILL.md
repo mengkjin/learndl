@@ -70,7 +70,9 @@ markers. Report stage completion with `maintenance_stages.stage` and cumulative
 persisted progress with `progress`. Keep calculation versions independent of
 date extensions so a verified Git update can reuse earlier receipts. Nightly
 reporting uses one result per Beijing maintenance night, including missed
-windows. Refer to configs/automation/README.md for registration and rollout.
+windows. Both channels attach an offline HTML report to the archived MIME;
+retry delivery from that original MIME. Refer to configs/automation/README.md
+for registration and rollout.
 
 ## Version patches for local project files
 

@@ -4,18 +4,25 @@ from __future__ import annotations
 __all__ = ['Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs', 'nightly_idle', 'timeout', 'reconcile_continuous']
 
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
+from datetime import datetime, timezone
 from hashlib import sha256
 from importlib import import_module
 import json
+from pathlib import Path
 import re
 import sqlite3
+from tempfile import TemporaryDirectory
 import time
-from typing import NamedTuple, TypedDict
+from typing import NamedTuple, TYPE_CHECKING, TypedDict
 
 from src.automation.paths import ROOT
 from src.automation.scheduling.config import read_yaml, runtime_dir
 from src.automation.scheduling.data_maintenance import TASK, MaintenanceYield, checkpoint, report
+
+if TYPE_CHECKING:
+    from src.automation.maintenance_logs import NightCapture
+    from src.automation.maintenance_stages import StageReports
 
 _NIGHT = 'nightly_maintenance'
 _ID = re.compile(r'[a-z][a-z0-9_]*')
@@ -79,6 +86,8 @@ def _db():
             day TEXT PRIMARY KEY, deadline REAL, plan TEXT, run TEXT, result TEXT, closed INT DEFAULT 0);
         CREATE TABLE IF NOT EXISTS night_clock (day TEXT, slots TEXT, pending TEXT, tz TEXT, cutoff TEXT, grace INT);
         CREATE TABLE IF NOT EXISTS notice_logs (id TEXT PRIMARY KEY, path TEXT);
+        CREATE TABLE IF NOT EXISTS notice_context (
+            id TEXT PRIMARY KEY, created REAL, started REAL, source TEXT);
         CREATE TABLE IF NOT EXISTS notice_recent_stages (id TEXT PRIMARY KEY, available REAL);
         CREATE TABLE IF NOT EXISTS continuous_manifest (singleton INT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS continuous_stages (
@@ -118,10 +127,11 @@ def ready(channel):
         return _remaining(_continuous(), _states(db, channel))
 
 
-def _event(db, channel, status, detail, smtp, key, *, log=None):
+def _event(db, channel, status, detail, smtp, key, *, log=None, started=None, source=None):
     identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
     db.execute('INSERT OR IGNORE INTO notices(id,channel,status,detail,smtp) VALUES (?,?,?,?,?)',
                (identity, channel, status, detail, int(smtp)))
+    db.execute('INSERT OR IGNORE INTO notice_context VALUES (?,?,?,?)', (identity, time.time(), started, source))
     if channel == TASK and status == 'stage complete':
         db.execute('INSERT OR IGNORE INTO notice_recent_stages VALUES (?,?)', (identity, time.time() + 10))
     if log is not None:
@@ -163,43 +173,85 @@ def failure(channel, detail):
     report(channel, status='error', reason=detail)
 
 
-def timeout(run, checkpoint_state):
+def timeout(run, checkpoint_state, *, crash_logs: list[Path] | None = None):
+    from src.automation.maintenance_logs import save_crash_log
+
     detail = (f'No safe checkpoint reached within 15 minutes. Git {run["maintenance_head"]}, run {run["id"]}.'
               f'\nLast checkpoint: {json.dumps(checkpoint_state, sort_keys=True, ensure_ascii=False)}')
     with closing(_db()) as db, db:
         archive = db.execute("SELECT detail FROM notices WHERE channel=? AND status LIKE 'stage%complete' "
                              "ORDER BY rowid DESC LIMIT 1", (TASK,)).fetchone()
         detail += '\nLast reported stage: ' + (archive[0] if archive else 'none')
-        _event(db, TASK, 'checkpoint timeout', detail, True, f'timeout:{run["id"]}')
+        segment = save_crash_log(runtime_dir() / 'data-maintenance', run['id'], crash_logs or [])
+        _event(db, TASK, 'checkpoint timeout', detail, True, f'timeout:{run["id"]}',
+               log=segment, started=run.get('started_at'), source='Watchdog timeout protection')
 
 
-def deliver(sender):
-    from src.automation.artifact_exchange.mail_spool import retain
+def _mail_body(machine, task, status, detail, created, started, source):
+    def stamp(value):
+        return datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
+
+    lines = [f'Machine: {machine}', f'Task: {task}', f'Result: {status}']
+    if source:
+        lines.append(f'Source: {source}')
+    if started is not None:
+        lines.append(f'Start time: {stamp(started)}')
+    if created is not None:
+        lines.append(f'Result time: {stamp(created)}')
+    return '\n'.join([*lines, '', 'Key results', detail])
+
+
+def deliver(sender=None):
+    from src.automation.artifact_exchange.mail_spool import retain, retained_message
+    from src.automation.maintenance_logs import html_report
     from src.proj import MACHINE, PATH
     from src.proj.util.web.emailer import Email
 
+    send = sender or Email.send_with_smtplib
+    folder = runtime_dir() / 'data-maintenance'
     with closing(_db()) as db:
         with db:
             db.execute('BEGIN IMMEDIATE')
             rows = db.execute("""
-                SELECT notices.id,channel,status,detail,smtp,path FROM notices
+                SELECT notices.id,channel,status,detail,smtp,path,created,started,source FROM notices
                 LEFT JOIN notice_logs ON notice_logs.id=notices.id
                 LEFT JOIN notice_recent_stages ON notice_recent_stages.id=notices.id
+                LEFT JOIN notice_context ON notice_context.id=notices.id
                 WHERE sent=0 AND (available IS NULL OR available<=?) ORDER BY notices.rowid LIMIT 20
             """, (time.time(),)).fetchall()
             db.executemany('DELETE FROM notice_recent_stages WHERE id=?', ((row[0],) for row in rows))
         all_sent = True
-        for identity, channel, status, detail, smtp, segment in rows:
-            title = f'{status.title()} - {channel.replace("_", " ").title()}'
-            attachments = [runtime_dir() / 'data-maintenance' / 'segments' / segment] if segment else []
-            message = Email.message(title, detail, local_only=not (smtp and MACHINE.emailable),
-                                    attachments=attachments)
-            if not retain(PATH.email_outbox, message, notification_id=identity, task=channel,
-                          smtp=bool(smtp and MACHINE.emailable)):
-                all_sent = False
-                continue
-            if smtp and MACHINE.emailable and not sender(title, detail, delivery_id=identity, already_retained=True,
-                                                          queue_on_failure=False, attachments=attachments):
+        for identity, channel, status, detail, smtp, segment, created, started, source in rows:
+            emailable = bool(smtp and MACHINE.emailable)
+            try:
+                message = retained_message(PATH.email_outbox, identity)
+                if message is None:
+                    task = channel.replace('_', ' ').title()
+                    title = f'{status.title()} - {task}'
+                    body = _mail_body(MACHINE.name, task, status, detail, created, started, source)
+                    with TemporaryDirectory(prefix='.mail-report-', dir=folder) as temporary:
+                        attachment = Path(temporary) / f'{channel}-{identity[:16]}.html'
+                        html_report(folder, attachment, title, body, segment)
+                        candidate = Email.message(title, body, local_only=not emailable, attachments=[attachment])
+                        if not any(part.get_filename() == attachment.name for part in candidate.walk()):
+                            raise OSError(f'Could not attach maintenance report {attachment.name}')
+                    if not retain(PATH.email_outbox, candidate, notification_id=identity, task=channel, smtp=emailable):
+                        all_sent = False
+                        continue
+                    message = retained_message(PATH.email_outbox, identity)
+                    if message is None:
+                        all_sent = False
+                        continue
+                if emailable:
+                    sent = send(message, delivery_id=identity, archive=False)
+                    Email.record_notification_smtp(identity, 'sent' if sent else 'pending')
+                    if not sent:
+                        all_sent = False
+                        continue
+            except (OSError, ValueError) as exc:
+                from src.proj import Logger
+
+                Logger.error(f'Maintenance notice {identity} could not be prepared: {exc}', vb_level=0)
                 all_sent = False
                 continue
             with db:
@@ -208,7 +260,8 @@ def deliver(sender):
     return all_sent
 
 
-def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages=None):
+def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages: StageReports | None = None,
+             night_capture: NightCapture | None = None):
     from src.data.download.other_source.rcquant.storage import SpaceDeferred, disk_full
     from src.proj import Logger
 
@@ -243,20 +296,30 @@ def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages=None
             stops_pass = status in ('space deferred', 'deadline deferred', 'skipped')
             if status == 'complete' and 'previously published' not in detail and not detail.startswith('no work'):
                 completed_work = True
-            with db:
-                if status not in ('deadline deferred', 'skipped'):
-                    db.execute('INSERT OR REPLACE INTO work VALUES (?,?,?,?,?)',
-                           (channel, job.key, status, detail, retry))
-                if channel != _NIGHT and status not in ('complete', 'deadline deferred', 'skipped') and (
-                        changed or (status == 'error' and previous and previous[1] != detail)):
-                    _event(db, channel, status, f'{job.identity}: {detail}', True, f'{job.key}:{status}:{time.time()}')
-                if night is not None:
-                    from src.automation.maintenance_nights import finish
+            with stages.log_lock if stages is not None else nullcontext():
+                with db:
+                    if status not in ('deadline deferred', 'skipped'):
+                        db.execute('INSERT OR REPLACE INTO work VALUES (?,?,?,?,?)',
+                               (channel, job.key, status, detail, retry))
+                    notify = channel != _NIGHT and status not in ('complete', 'deadline deferred', 'skipped') and (
+                            changed or (status == 'error' and previous and previous[1] != detail))
+                    if notify:
+                        notice_detail = f'{job.identity}: {detail}'
+                        key = f'{job.key}:{status}:{time.time()}'
+                        if stages is not None:
+                            stages.seal(db, status, notice_detail, key)
+                        else:
+                            _event(db, channel, status, notice_detail, True, key)
+                    if night is not None:
+                        from src.automation.maintenance_nights import finish
 
-                    later = _remaining(jobs, _states(db, channel))
-                    if stops_pass or not any(later.get(item.key, float('inf')) <= time.time()
-                                             for item in jobs[index + 1:]):
-                        finish(db, night, jobs, '\n'.join(outcomes), previously_complete=not completed_work)
+                        later = _remaining(jobs, _states(db, channel))
+                        if stops_pass or not any(later.get(item.key, float('inf')) <= time.time()
+                                                 for item in jobs[index + 1:]):
+                            finish(db, night, jobs, '\n'.join(outcomes), previously_complete=not completed_work,
+                                   capture=night_capture)
+                if notify and stages is not None:
+                    stages.rotate()
             if stops_pass:
                 break
         remaining = _remaining(jobs, _states(db, channel))

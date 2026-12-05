@@ -5,13 +5,12 @@ __all__ = ['reconcile', 'StageReports', 'stage', 'namespace', 'bounds', 'progres
            'confirm_stage_group', 'stat_receipt_dates']
 
 from bisect import bisect_left, bisect_right
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing, contextmanager
 from datetime import date
 from hashlib import sha256
 import json
 import os
 import re
-import sys
 import threading
 import time
 from uuid import uuid4
@@ -20,6 +19,7 @@ from typing import TYPE_CHECKING, TextIO
 if TYPE_CHECKING:
     from src.automation.maintenance_work import Job
 
+from src.automation.maintenance_logs import mirror_console
 from src.automation.scheduling.config import runtime_dir
 from src.automation.scheduling.data_maintenance import TASK
 
@@ -176,25 +176,6 @@ def _lineage(job, key, trail=()):
                                           for name, version in _lineage(job, parent, (*trail, key)).items()}
 
 
-class _Log:
-    def __init__(self, reports, target):
-        self.reports = reports
-        self.target = target
-
-    def __getattr__(self, name):
-        return getattr(self.target, name)
-
-    def flush(self):
-        self.target.flush()
-
-    def write(self, text):
-        result = self.target.write(text)
-        with self.reports.log_lock:
-            self.reports.stream.write(text)
-            self.reports.stream.flush()
-        return result
-
-
 class StageReports:
     def __init__(self):
         self.log_lock = threading.RLock()
@@ -209,18 +190,23 @@ class StageReports:
         self.segments: dict[str, list[list[int]]] = {}
         self.scope_history: dict[str, list[list[int]]] = {}
         self.position = None
+        self.latest_progress = ''
         self.active_contract: str | None = None
         self.confirmed: set[str] = set()
 
+    @contextmanager
     def capture(self):
-        from contextlib import ExitStack
-
-        stack = ExitStack()
-        stack.callback(self.close)
         self._open()
-        stack.enter_context(redirect_stdout(_Log(self, sys.stdout)))
-        stack.enter_context(redirect_stderr(_Log(self, sys.stderr)))
-        return stack
+        try:
+            with mirror_console(self._record):
+                yield
+        finally:
+            self.close()
+
+    def _record(self, text: str) -> None:
+        with self.log_lock:
+            self.stream.write(text)
+            self.stream.flush()
 
     def _open(self):
         from src.automation.maintenance_work import _db
@@ -240,15 +226,15 @@ class StageReports:
     def close(self):
         self.stream.close()
 
-    def _seal(self, db, status, detail, key):
+    def seal(self, db, status, detail, key, *, started=None):
         from src.automation.maintenance_work import _event
 
         self.stream.flush()
         os.fsync(self.stream.fileno())
-        _event(db, TASK, status, detail, True, key, log=self.segment)
+        _event(db, TASK, status, detail, True, key, log=self.segment, started=started, source='Continuous maintenance worker')
         db.execute('DELETE FROM continuous_log WHERE singleton=1')
 
-    def _rotate(self):
+    def rotate(self):
         self.close()
         self._open()
 
@@ -301,7 +287,7 @@ class StageReports:
         key = key_prefix + self.namespace(contract, legacy)
         location = f'{self.job.identity} / {name}' + (f' / {self.scope[0]}–{self.scope[1]}' if self.scope else '')
         with closing(_db()) as db:
-            row = db.execute('SELECT state FROM continuous_stages WHERE key=?', (key,)).fetchone()
+            row = db.execute('SELECT state,reported_at FROM continuous_stages WHERE key=?', (key,)).fetchone()
             if row and row[0] == 'complete':
                 return True
             for revision in self.receipt_revisions(contract, legacy):
@@ -309,13 +295,15 @@ class StageReports:
                 if prior and prior[0] == 'complete':
                     return True
             existed = recorded()
+            started = row[1] if row else time.time()
             with db:
                 db.execute('INSERT OR IGNORE INTO continuous_stages(key,state,reported_at,position) VALUES (?,?,?,?)',
-                           (key, 'complete' if existed else 'active', time.time(), location))
+                           (key, 'complete' if existed else 'active', started, location))
             if existed and not row:
                 return True
             guard(stage=name, item='', completed=0, total=None)
             self.position = key
+            self.latest_progress = ''
             self.active_contract = contract
             try:
                 if not existed and execute() is False:
@@ -326,9 +314,12 @@ class StageReports:
             with self.log_lock:
                 with db:
                     summary = db.execute('SELECT progress FROM continuous_stages WHERE key=?', (key,)).fetchone()[0]
-                    self._seal(db, 'stage complete', f'{location}\nDurable work units recorded: {summary}', f'stage:{key}')
+                    detail = f'{location}\nDurable work units recorded: {summary}'
+                    if self.latest_progress:
+                        detail += f'\n{self.latest_progress}'
+                    self.seal(db, 'stage complete', detail, f'stage:{key}', started=started)
                     db.execute("UPDATE continuous_stages SET state='complete' WHERE key=?", (key,))
-                self._rotate()
+                self.rotate()
         return True
 
     def progress(self, count, detail):
@@ -336,6 +327,7 @@ class StageReports:
 
         if not self.position or count <= 0:
             return
+        self.latest_progress = detail
         with self.log_lock, closing(_db()) as db:
             with db:
                 row = db.execute('SELECT progress,reported,reported_at,position FROM continuous_stages WHERE key=?',
@@ -346,9 +338,9 @@ class StageReports:
                 db.execute('UPDATE continuous_stages SET progress=max(progress,?) WHERE key=?', (count, self.position))
                 if count <= row[1] or now < row[2] + DAY:
                     return
-                self._seal(db, 'stage progress', f'{row[3]}\n{detail}', f'progress:{self.position}:{count}')
+                self.seal(db, 'stage progress', f'{row[3]}\n{detail}', f'progress:{self.position}:{count}', started=row[2])
                 db.execute('UPDATE continuous_stages SET reported=?,reported_at=? WHERE key=?', (count, now, self.position))
-            self._rotate()
+            self.rotate()
 
 
 def stage(guard, name, contract, legacy, recorded, execute):

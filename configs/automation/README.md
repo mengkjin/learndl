@@ -204,7 +204,10 @@ predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
 Task Center shows recent reports, delivery status and log previews for both
-channels. The mail archive retains the complete sealed log attachment.
+channels. Both maintenance emails put the result, key counts, and retry
+reason in the body and attach an offline HTML report with the captured log.
+When a window never ran or the log is unavailable, the attachment records
+that and includes the result summary.
 Continuous maintenance seals a log when a declared stage completes, or when
 24 hours have elapsed in a stage and new durable progress is available.
 It starts the next log after committing the notice to the durable outbox.

@@ -1,7 +1,7 @@
 """Durable logical mail notifications consumed by the server mail worker."""
 from __future__ import annotations
 
-__all__ = ['retain', 'record_smtp', 'deliver_pending', 'publisher_wants_mail']
+__all__ = ['retain', 'retained_message', 'record_smtp', 'deliver_pending', 'publisher_wants_mail']
 
 import json
 import os
@@ -103,6 +103,19 @@ def record_smtp(root, notification_id, status):
 
 def _read(path):
     return json.loads(real_tree(path).read_text())
+
+
+def retained_message(root, notification_id):
+    """Read the original MIME for a retry, including notices queued by older code."""
+    folder = _directory(root, notification_id)
+    try:
+        metadata = _read(folder / 'notification.json')
+    except FileNotFoundError:
+        return None
+    contents = real_tree(folder / 'message.eml').read_bytes()
+    if metadata['notification_id'] != notification_id or sha256(contents).hexdigest() != metadata['message_sha256']:
+        raise ValueError('Mail notification identity or checksum mismatch')
+    return message_from_bytes(contents, policy=policy.SMTP)
 
 
 def _publish(root, folder, metadata, config):

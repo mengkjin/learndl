@@ -9,6 +9,7 @@ import json
 import time as clock
 from zoneinfo import ZoneInfo
 
+from src.automation.maintenance_logs import NightCapture, night_log
 from src.automation.paths import ROOT
 from src.automation.scheduling.config import installed_config, schedule_slots
 from src.automation.scheduling.nightly_window import load_window
@@ -94,7 +95,7 @@ def _observe(db, now, config, jobs):
             detail = ('Run started but recorded no final result. Published count unknown.'
                       if run else 'No run was recorded for this maintenance window.')
             _event(db, _NIGHT, f'{date} {status}', f'{detail}\nPending at window opening: {", ".join(pending)}',
-                   True, f'night:{date}:result')
+                   True, f'night:{date}:result', log=night_log(run), source='Nightly schedule')
         db.execute('UPDATE maintenance_nights SET closed=1 WHERE day=?', (date,))
 
 
@@ -130,24 +131,24 @@ def begin(slot, deadline, jobs, run, *, manual=False):
     return True
 
 
-def interrupted(slot, detail):
+def interrupted(slot, detail, *, run_id=None):
     """Report supervised termination against the same nightly notification ID."""
     from src.automation.maintenance_work import _db, _event
 
     date = _day(slot)
     with closing(_db()) as db, db:
         db.execute('BEGIN IMMEDIATE')
-        row = db.execute('SELECT plan,closed FROM maintenance_nights WHERE day=?', (date,)).fetchone()
+        row = db.execute('SELECT plan,closed,run FROM maintenance_nights WHERE day=?', (date,)).fetchone()
         if not row:
             return False
         if not row[1] and json.loads(row[0]):
             _event(db, _NIGHT, f'{date} run interrupted', f'{detail}\nPublished count unknown.',
-                   True, f'night:{date}:result')
+                   True, f'night:{date}:result', log=night_log(run_id or row[2]), source='Nightly supervisor')
             db.execute("UPDATE maintenance_nights SET result='pending',closed=1 WHERE day=?", (date,))
     return True
 
 
-def finish(db, slot, jobs, outcome, *, previously_complete=False):
+def finish(db, slot, jobs, outcome, *, previously_complete=False, capture: NightCapture | None = None):
     """Queue one result per maintenance night, plus a later real completion."""
     from src.automation.maintenance_work import _event
 
@@ -160,13 +161,19 @@ def finish(db, slot, jobs, outcome, *, previously_complete=False):
     db.execute('UPDATE night_clock SET pending=? WHERE day=?', (json.dumps(pending), _day(clock.time())))
     if not json.loads(plan):
         return
+
+    def result(status, detail, key):
+        if capture is not None:
+            capture.seal()
+        _event(db, _NIGHT, f'{date} {status}', detail, True, f'night:{date}:{key}',
+               log=capture.segment if capture else None, started=capture.started if capture else None,
+               source=capture.source if capture else 'Nightly schedule')
+
     if not pending:
         if not previously_complete:
-            _event(db, _NIGHT, f'{date} complete', outcome, True,
-                   f'night:{date}:complete' if previous == 'pending' or closed else f'night:{date}:result')
+            result('complete', outcome, 'complete' if previous == 'pending' or closed else 'result')
         db.execute("UPDATE maintenance_nights SET result='complete',closed=1 WHERE day=?", (date,))
     elif not previous and not closed:
         detail = f'{outcome}\nPending: {", ".join(pending)}\nThe next scheduled attempt resumes from saved receipts.'
-        _event(db, _NIGHT, f'{date} incomplete', detail,
-               True, f'night:{date}:result')
+        result('incomplete', detail, 'result')
         db.execute("UPDATE maintenance_nights SET result='pending',closed=1 WHERE day=?", (date,))

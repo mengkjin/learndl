@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime
+from email.message import EmailMessage
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +20,20 @@ BEIJING = ZoneInfo('Asia/Shanghai')
 
 def stamp(value):
     return datetime.fromisoformat(value).replace(tzinfo=BEIJING).timestamp()
+
+
+def body_text(message: EmailMessage) -> str:
+    part = message.get_body(preferencelist=('plain',))
+    assert part is not None
+    body = part.get_content()
+    assert isinstance(body, str)
+    return body
+
+
+def attachment_bytes(part: EmailMessage) -> bytes:
+    payload = part.get_payload(decode=True)
+    assert isinstance(payload, bytes)
+    return payload
 
 
 class MaintenanceReportingTest(unittest.TestCase):
@@ -333,25 +348,112 @@ class MaintenanceReportingTest(unittest.TestCase):
             stages.reconcile([self.job()], 1, 'older-reader')
         self.assertFalse(self.notices(control.TASK))
 
-    def test_mail_retry_reuses_id_and_archived_log(self):
-        from src.automation.artifact_exchange import mail_spool
+    def mail_messages(self, sender):
+        from email import policy
+        from email.parser import BytesParser
+        from src.proj import MACHINE, PATH
         from src.proj.util.web.emailer import Email
+
+        with (patch.object(MACHINE, 'emailable', True), patch.object(PATH, 'email_outbox', self.root / 'outbox'),
+              patch.object(Email, 'sender', 'sender@example.test'),
+              patch.object(work.time, 'time', return_value=4e9)):
+            result = work.deliver(sender)
+        return result, [BytesParser(policy=policy.default).parsebytes(call.args[0].as_bytes())
+                        for call in sender.call_args_list]
+
+    def test_mail_retry_reuses_id_and_archived_html(self):
+        from src.proj import Logger
 
         job = self.job()
         stages.reconcile([job], 1, 'base')
         reports = stages.StageReports()
         reports.job = job
-        with reports.capture():
-            reports.run_stage(Mock(), 'values', 'values', 'v1', lambda: False, lambda: True)
-        sender = Mock(side_effect=[False, True])
-        from src.proj import MACHINE
 
-        with (patch.object(MACHINE, 'emailable', True),
-              patch.object(mail_spool, 'retain', return_value='retained') as retain,
-              patch.object(Email, 'message'), patch.object(work.time, 'time', return_value=4e9)):
-            self.assertFalse(work.deliver(sender))
-            self.assertTrue(work.deliver(sender))
-        self.assertEqual(sender.call_args_list[0], sender.call_args_list[1])
-        self.assertEqual(retain.call_args_list[0].kwargs['notification_id'],
-                         retain.call_args_list[1].kwargs['notification_id'])
-        self.assertEqual(sender.call_args.kwargs['attachments'][0].parent, reports.folder)
+        def execute():
+            Logger.stdout('Completed values <literal> & verified')
+            reports.progress(4, '4 factor values verified')
+            return True
+
+        with reports.capture():
+            reports.run_stage(Mock(), 'values', 'values', 'v1', lambda: False, execute)
+            Logger.stdout('Only the next segment')
+        sender = Mock(side_effect=[False, True])
+        self.assertFalse(self.mail_messages(sender)[0])
+        (reports.folder / self.notices(control.TASK)[0][3]).unlink()
+        delivered, messages = self.mail_messages(sender)
+        self.assertTrue(delivered)
+        self.assertEqual(sender.call_args_list[0].kwargs, sender.call_args_list[1].kwargs)
+        files = [next(message.iter_attachments()) for message in messages]
+        self.assertTrue((files[0].get_filename() or '').endswith('.html'))
+        self.assertEqual(attachment_bytes(files[0]), attachment_bytes(files[1]))
+        report = attachment_bytes(files[0]).decode()
+        self.assertIn('Completed values &lt;literal&gt; &amp; verified', report)
+        self.assertNotIn('Only the next segment', report)
+        body = body_text(messages[0])
+        self.assertIn('Key results', body)
+        self.assertIn('Durable work units recorded: 4', body)
+        self.assertIn('4 factor values verified', body)
+
+    def test_nightly_result_includes_key_counts_and_html_console(self):
+        from src.automation.maintenance_logs import capture_night
+        from src.proj import Logger
+
+        slot = stamp('2026-12-05T21:00')
+        nights.begin(slot, slot + 11400, [self.night_job], 'managed')
+        with capture_night(self.root / 'data-maintenance' / 'segments', 'managed', manual=False) as capture:
+            Logger.stdout('First nightly download: 20220803 cb')
+            work.run_work(NIGHT, [self.night_job], Mock(return_value=('quota deferred', 'published cb=136')),
+                          Mock(), night=slot, night_capture=capture)
+        delivered, [message] = self.mail_messages(Mock(return_value=True))
+        self.assertTrue(delivered)
+        body = body_text(message)
+        self.assertIn('Nightly schedule', body)
+        self.assertIn('published cb=136', body)
+        self.assertIn('Pending: rcquant_alt_minutes', body)
+        [attachment] = message.iter_attachments()
+        self.assertTrue((attachment.get_filename() or '').endswith('.html'))
+        self.assertIn(b'First nightly download: 20220803 cb', attachment_bytes(attachment))
+
+    def test_interrupted_night_uses_captured_output_and_missed_night_uses_summary(self):
+        from src.automation.maintenance_logs import capture_night
+        from src.proj import Logger
+
+        slot = stamp('2026-12-05T21:00')
+        nights.observe(self.config, slot - 300)
+        nights.begin(slot, slot + 11400, [self.night_job], 'managed')
+        with capture_night(self.root / 'data-maintenance' / 'segments', 'managed', manual=False):
+            Logger.stdout('Log before interruption')
+        nights.begin(slot, slot + 11400, [self.night_job], 'new-attempt')
+        self.assertTrue(nights.interrupted(slot, 'Terminated by supervisor', run_id='managed'))
+        nights.observe(self.config, stamp('2026-12-07T01:00'))
+        delivered, messages = self.mail_messages(Mock(return_value=True))
+        self.assertTrue(delivered)
+        self.assertEqual(len(messages), 2)
+        self.assertIn(b'Log before interruption', attachment_bytes(next(messages[0].iter_attachments())))
+        self.assertIn(b'No execution log was recorded', attachment_bytes(next(messages[1].iter_attachments())))
+
+    def test_already_archived_notice_keeps_legacy_retry_payload(self):
+        from hashlib import sha256
+        from src.automation.artifact_exchange.mail_spool import retain
+        from src.proj.util.web.emailer import Email
+
+        key = 'legacy'
+        identity = sha256(f'{NIGHT}:{key}'.encode()).hexdigest()
+        with closing(work._db()) as db, db:
+            work._event(db, NIGHT, 'incomplete', 'new body would differ', True, key)
+        legacy = Email.message('Old result', 'Old body', local_only=True)
+        self.assertTrue(retain(self.root / 'outbox', legacy, notification_id=identity, task=NIGHT))
+        delivered, [message] = self.mail_messages(Mock(return_value=True))
+        self.assertTrue(delivered)
+        self.assertEqual(list(message.iter_attachments()), [])
+        self.assertIn('Old body', body_text(message))
+
+    def test_continuous_timeout_attaches_available_crash_log(self):
+        log = self.root / 'crash-protector.md'
+        log.write_text('Last worker line before timeout', encoding='utf-8')
+        work.timeout({'id': 'test-timeout', 'maintenance_head': 'old', 'started_at': 1000},
+                     {'stage': 'values'}, crash_logs=[log])
+        delivered, [message] = self.mail_messages(Mock(return_value=True))
+        self.assertTrue(delivered)
+        self.assertIn('Last checkpoint', body_text(message))
+        self.assertIn(b'Last worker line before timeout', attachment_bytes(next(message.iter_attachments())))
