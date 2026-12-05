@@ -157,6 +157,13 @@ def render_upgrade_summary(plan: dict) -> str:
         action = change['action']
         if action == 'resolve_conflicts':
             continue
+        before, after = change['actual'], change['expected']
+        if action == 'publish_config' and isinstance(before, dict) and isinstance(after, dict):
+            items.setdefault(action, []).extend(
+                key for key in before.keys() | after.keys()
+                if key not in before or key not in after or before[key] != after[key]
+            )
+            continue
         if action == 'repair_copy':
             name = Path(name).name
         items.setdefault(action, []).append(name)

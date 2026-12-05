@@ -1,5 +1,6 @@
 {
     "r.lsp.promptToInstall": false,
+    "ruff.path": ["${workspaceFolder}/.venv/bin/ruff"],
     "python.analysis.typeCheckingMode": "standard",
     "files.exclude": {
         "**/*.egg-info/": true,

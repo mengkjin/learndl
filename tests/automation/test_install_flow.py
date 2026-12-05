@@ -187,10 +187,10 @@ class InstallationTest(unittest.TestCase):
             sudo.assert_called_with(['sudo', '-v'])
         summary = output.call_args_list[0].args[0]
         self.assertIn('Watchdog installation summary', summary)
-        self.assertIn('Publish scheduling configuration', summary)
+        self.assertIn('Publish scheduling configuration (priority)', summary)
         self.assertIn('Can install while tasks are running', summary)
         self.assertIn('plan --diff', summary)
-        self.assertNotIn('priority', summary)
+        self.assertNotIn('"priority": 10', summary)
         register.assert_called_once()
         transaction.assert_not_called()
 
