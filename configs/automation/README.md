@@ -576,6 +576,7 @@ managed bootstrap to enable migration checks before new business work.
 
 CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行同一个升级命令，命令退出后关闭分屏。
 升级改变 Git HEAD 后，在原 Hub 下次确认选择时会先重载菜单。单独拉取代码可用 **Non-Research Operations → Git Pull**。
+项目机器名为 `Mathews-Mac` 的本机 CLI Hub 第二项 **Project Upgrade (Remote)** 会在新分屏通过 `ssh -t mengkjin-server` 运行同一命令。远程项目目录取自机器配置。需要 sudo 时在分屏中输入服务器密码，SSH 命令退出后分屏自动关闭。
 
 服务器首次取得含 `upgrade` 的代码后，可在项目根目录运行第一行，或从客户端通过 SSH 运行第二行。
 

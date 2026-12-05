@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from shlex import join
 from subprocess import CalledProcessError
 from typing import Type
 
 from src.api.util.backend.script import ScriptRunner, iter_runnable_scripts
 from src.api.util.direct_call import DirectCall, ProcessReload
-from src.proj import Logger
+from src.proj import Logger, MACHINE
 
 __all__ = ['DirectCallHub']
 
@@ -19,6 +20,9 @@ _TOP_LEVEL_LABELS = (
     'Non-Research Operations',
     'Research Operations',
 )
+_REMOTE_UPGRADE = 'Project Upgrade (Remote)'
+_REMOTE_UPGRADE_CLIENT = 'Mathews-Mac'
+_UPGRADE_HOST = 'mengkjin-server'
 
 
 class DirectCallHub(DirectCall):
@@ -58,9 +62,16 @@ class DirectCallHub(DirectCall):
         )
 
     @classmethod
+    def _top_level_labels(cls) -> tuple[str, ...]:
+        if MACHINE.name == _REMOTE_UPGRADE_CLIENT:
+            return (_TOP_LEVEL_LABELS[0], _REMOTE_UPGRADE, *_TOP_LEVEL_LABELS[1:])
+        return _TOP_LEVEL_LABELS
+
+    @classmethod
     def _top_level_help(cls) -> dict[str, str]:
         return {
             'Project Upgrade': 'Pull new code, clearing local changes if an update is available, then check and queue Watchdog installation.',
+            _REMOTE_UPGRADE: 'Run Project Upgrade on the server over SSH. Incoming updates clear local changes on the server.',
             'Train Schedule Model': (
                 'Train a schedule model (schedule_model in scripts/4_train). '
                 'Pick schedule_name, resume, short_test, and optional date range.'
@@ -211,6 +222,17 @@ class DirectCallHub(DirectCall):
         raise ProcessReload('Git Pull completed')
 
     def _dispatch_top_level(self, choice: str) -> None:
+        if choice == _REMOTE_UPGRADE:
+            from src.proj import PATH
+            from src.proj.util.shell import Shell
+
+            remote_root = MACHINE.machine_main_path(_UPGRADE_HOST)
+            installer = PATH.runs.relative_to(PATH.main) / 'install_schedules.sh'
+            command = join(['cd', str(remote_root)]) + ' && ' + join(['bash', str(installer), 'upgrade'])
+            Shell.open(['ssh', '-t', _UPGRADE_HOST, command], cwd=PATH.main,
+                       new_on='pane', title=_REMOTE_UPGRADE, done_action='close')
+            return
+
         if choice == 'Project Upgrade':
             from src.api.calls.app import ManageTaskSchedules
 
@@ -285,7 +307,7 @@ class DirectCallHub(DirectCall):
             menu_idle(True, PATH.main)
             try:
                 flag = AskFor.Options(
-                    list(_TOP_LEVEL_LABELS),
+                    list(self._top_level_labels()),
                     confirm=False,
                     multiple=False,
                     allow_back=False,
