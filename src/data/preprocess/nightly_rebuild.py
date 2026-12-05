@@ -83,6 +83,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     """Return False when publication must wait for shards covering live dates."""
     processor = PrePros.get_processor(key, frame, vb_level=1)
     stage = f'{revision}_block'
+    ledger_stage = job.prefix + stage
     item = f'{frame}/{key}'
     fill = getattr(processor, 'ChunkFillNan', None)
     # Older minchars publications skipped the final fill and listing mask.
@@ -180,7 +181,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     shape = (len(coords['secid']), len(coords['date']), meta.shape[2], len(coords['feature']))
     bundle = ArrayMemoryMap(base / 'publish.mmap')
     finished_bundle = ArrayMemoryMap(canonical)
-    layout = {'version': 2, 'bounds': bounds, 'shape': list(shape)}
+    # Older scoped layouts could retain copy receipts across a truncated bundle.
+    layout = {'version': 3 if job.prefix else 2, 'bounds': bounds, 'shape': list(shape)}
     if repair_bounds is not None:
         layout.update(live=live_identity, fixed=True,
                       coordinates={axis: sha256(np.ascontiguousarray(index.astype(str)).tobytes()).hexdigest()
@@ -205,7 +207,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             with job.db:
                 job.db.execute('DELETE FROM checkpoints WHERE stage=? AND '
                                '(substr(item,1,?)=? OR item IN (?,?))',
-                               (stage, len(prefix), prefix, f'{item}/layout', f'{item}/publish_ready'))
+                               (ledger_stage, len(prefix), prefix, f'{item}/layout', f'{item}/publish_ready'))
             with bundle.data_path.open('wb') as data:
                 data.truncate(size)
             torch_save(coords, bundle.path / 'index.pt')
@@ -270,7 +272,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 for unit, (first, last) in fixed_targets.items():
                     if ((missing >= first) & (missing <= last)).any():
                         job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item IN (?,?)',
-                                       (stage, unit, f'{item}/copy/{unit.rsplit("/", 1)[1]}'))
+                                       (ledger_stage, unit, f'{item}/copy/{unit.rsplit("/", 1)[1]}'))
             return False
         if len(missing):
             # A daily writer can extend the block while private shards are being built.
@@ -281,7 +283,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 for month, days in groups.items():
                     if month in months:
                         job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item=?',
-                                       (stage, f'{item}/{month}-{days[-1]}'))
+                                       (ledger_stage, f'{item}/{month}-{days[-1]}'))
             job.mark(stage, f'{item}/layout', False)
             Logger.stdout(f'Nightly DataBlock {item}: keeping live dates {missing.tolist()}, will retry')
             return False

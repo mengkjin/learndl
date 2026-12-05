@@ -1,11 +1,12 @@
 """Exercise the nightly alternative backfill with a temporary minute store."""
 from __future__ import annotations
 
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr
 from datetime import datetime
 from io import StringIO
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -105,6 +106,50 @@ class AltBackfillTest(unittest.TestCase):
         self.assertEqual(json.loads(self.receipt.read_text())['cb']['date'], DATES[1])
         self.price.reset_mock()
         self._run()
+        self.price.assert_not_called()
+
+    def test_frozen_plan_with_real_dates_resumes_after_quota(self):
+        from src.proj import Dates
+
+        self.dates.return_value = Dates(DATES)
+        kwargs = dict(quota_day='20261204', revision='history_v1')
+        self.price.side_effect = QuotaExceeded('fixture quota')
+        self.assertEqual(alt.backfill_alt_minutes(lambda: None, 0, **kwargs)[0], alt.ALT_QUOTA_REACHED)
+        with closing(sqlite3.connect(self.root / '.sec_none_migration/progress.sqlite')) as db:
+            job = alt.Migration(self.root, self.root, db, started_at=None)
+            self.assertEqual(job.read('alt_minute_history_v1', 'plan'),
+                             [[day, asset.value] for day in reversed(DATES) for asset in (CB, FUT, ETF)])
+        self.price.side_effect = self._price
+        kwargs['quota_day'] = '20261205'
+        self.assertEqual(alt.backfill_alt_minutes(lambda: None, 0, **kwargs)[0], 'complete')
+        self.dates.assert_called_once()
+        self.assertTrue(self._path('trade', 'cb_min', DATES[0]).is_file())
+
+    def test_finding_last_history_cutoff_queues_one_nightly_completion(self):
+        from src.automation import maintenance_nights as nights, maintenance_work as work
+
+        job = work.Job('rcquant_alt_minutes', 'history_v1', '')
+        channel = 'nightly_maintenance'
+        slot = self.now.return_value.timestamp()
+        self.dates.return_value = DATES[-1:]
+        self.instruments.side_effect = lambda **_: pd.DataFrame()
+
+        def execute(_job):
+            return alt.backfill_alt_minutes(lambda: None, 0, quota_day='20261204', revision=job.revision)
+
+        with (patch.object(alt, '_ASSETS', (CB,)),
+              patch.object(work, 'runtime_dir', return_value=self.root),
+              patch('src.automation.scheduling.data_maintenance.runtime_dir', return_value=self.root)):
+            for run in ('initial', 'retry'):
+                nights.begin(slot, slot + 10800, [job], run)
+                work.run_work(channel, [job], execute, lambda: None, night=slot)
+            with closing(work._db()) as db:
+                notices = db.execute('SELECT status,detail FROM notices WHERE channel=? AND smtp=1', (channel,)).fetchall()
+            self.assertTrue(execute(job)[1].startswith('no work'))
+        self.assertEqual(json.loads(self.receipt.read_text())['cb']['date'], DATES[-1])
+        self.assertEqual([row[0] for row in notices], ['2026-12-04 complete'])
+        self.assertIn('no listed instruments', notices[0][1])
+        self.instruments.assert_called_once()
         self.price.assert_not_called()
 
     def test_quota_resumes_same_date_and_futures_night_session_keeps_timestamp(self):

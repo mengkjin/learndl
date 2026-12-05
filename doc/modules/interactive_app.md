@@ -28,6 +28,8 @@ If a legacy controller does not accept a restart, on Linux use `ss -ltnp 'sport 
 
 Project Archive includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters.
 
+Task Center also shows nightly and continuous maintenance for the selected computers. Expand a recent notice to see its delivery state and log excerpt. The Mail Archive retains the full log for notices that include an attachment. See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
+
 Common bookmarks on Project Archive include `/tasks?mode=finished` for finished tasks, `/tasks?computer=remote` for remote tasks, `/mail?mode=manage` for administrator mail management, and `/settings` for settings. Existing source, run and build filters travel with the redirect from the former service address.
 
 Open Project Management from the header or visit `/project-status`. The former `/instances` bookmark opens the same tab. Versions and patches shows the code and applied data versions, Git branch and commit, commit time, last local HEAD reflog change, and pending patch IDs and filenames. Server rows use the existing Syncthing `version-patch.json` snapshots from `remote_monitor`. A sample older than 60 seconds is marked stale. Older publishers still provide the patch summary, with Git and full patch details available when the server publisher runs the updated code.

@@ -176,6 +176,9 @@ def validate_values(frame: pl.DataFrame, date: int) -> None:
 
 
 class Migration:
+    # The original minute ledger stores unscoped stage names.
+    prefix = ''
+
     def __init__(self, root: Path, factor_dir: Path, db: sqlite3.Connection, started_at: datetime | None):
         self.root = root
         self.state = root / '.sec_none_migration'
@@ -188,13 +191,13 @@ class Migration:
 
     def read(self, stage: str, item: int | str):
         row = self.db.execute('SELECT value FROM checkpoints WHERE stage=? AND item=?',
-                              (stage, str(item))).fetchone()
+                              (self.prefix + stage, str(item))).fetchone()
         return json.loads(row[0]) if row else None
 
     def mark(self, stage: str, item: int | str, value: bool | str | list | dict = True) -> None:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO checkpoints VALUES (?,?,?)',
-                            (stage, str(item), json.dumps(value)))
+                            (self.prefix + stage, str(item), json.dumps(value)))
 
     def require_record(self, stage: str, item: int | str) -> dict:
         record = self.read(stage, item)

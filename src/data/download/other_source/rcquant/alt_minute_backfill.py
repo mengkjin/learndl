@@ -164,7 +164,7 @@ def _fill_gaps(guard: Callable[[], None], reserve_bytes: int, *, job=None, revis
     if frozen is None:
         upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}
         stored = {asset: set(bar_min.stored_dates(asset)) for asset in _ASSETS}
-        frozen = [(date, asset) for date in reversed(Dates(_FLOOR, max(upper.values()))) for asset in _ASSETS
+        frozen = [(int(date), asset) for date in reversed(Dates(_FLOOR, max(upper.values()))) for asset in _ASSETS
                   if date <= upper[asset] and date not in stored[asset]
                   and (asset not in cutoffs or date > cutoffs[asset]['date'])]
         if job is not None:
@@ -222,7 +222,7 @@ def _fill_gaps(guard: Callable[[], None], reserve_bytes: int, *, job=None, revis
         status, reason = 'space deferred', str(exc)
     if job is not None and status == 'complete' and unresolved:
         status, reason = 'waiting on data', f'{unresolved} gaps remain pending'
-    if job is not None and status == 'complete' and not any(filled.values()):
+    if job is not None and status == 'complete' and not plan:
         reason = 'no work, all historical gaps resolved'
     counts = ', '.join(f'{asset}={filled[asset]}' for asset in _ASSETS)
     stops = ', '.join(f'{asset}={record["date"]} ({record["reason"]})' for asset, record in cutoffs.items())

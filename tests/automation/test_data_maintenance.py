@@ -174,6 +174,61 @@ class DataMaintenanceTest(unittest.TestCase):
         self.assertEqual(result['index']['date'].tolist(), days)
         self.assertEqual(result['values'].flatten().tolist(), [1., 20., 3., 4.])
 
+    def test_scoped_block_retries_missing_dates_and_recopies_after_daily_replacement(self):
+        import sqlite3
+        from types import SimpleNamespace
+
+        import numpy as np
+        import torch
+
+        from src.automation.nightly_factor_repair import Repair
+        from src.data.preprocess import nightly_rebuild as rebuild
+        from src.data.util import DataBlock
+        from src.proj import Save
+        from src.proj.db.io.mmap import ArrayMemoryMap
+
+        days = np.array([20251031, 20251103, 20251104, 20251105])
+        index = dict(date=days, secid=np.array([1]), feature=np.array(['holding']))
+        target = self.root / 'X_holding.mmap'
+
+        def daily(values):
+            Save.mmap(torch.tensor(values).reshape(1, len(days), 1, 1), target, index=index)
+
+        def block(values):
+            return DataBlock(torch.tensor(values).reshape(1, len(values), 1, 1),
+                             index['secid'], days[1:1 + len(values)], index['feature'])
+
+        daily([1., 2., 3., 4.])
+        processor = SimpleNamespace(load_start=days[0], load_end=days[-1],
+                                    pre_process=Mock(side_effect=[block([20.]), block([20., 30.])]))
+        db = self.enterContext(closing(sqlite3.connect(':memory:')))
+        job = Repair(db, Mock(), 0, revision='subset', scoped=True)
+        with (patch.object(rebuild.PrePros, 'get_processor', return_value=processor),
+              patch.object(DataBlock, 'path_preprocess', return_value=target),
+              patch.object(rebuild, 'Dates', return_value=days[1:3])):
+            def attempt():
+                return rebuild.rebuild_block(job, 'subset', 'predict', 'holding',
+                                             repair_bounds=(int(days[1]), int(days[2])))
+
+            self.assertFalse(attempt())
+            self.assertIsNone(job.read('subset_block', 'predict/holding/202511-20251103-20251104'))
+            publish = ArrayMemoryMap._publish
+
+            def interrupt(live, staging):
+                if live == target:
+                    raise RuntimeError('interrupted before publication')
+                publish(live, staging)
+
+            with patch.object(ArrayMemoryMap, '_publish', side_effect=interrupt), self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                attempt()
+            daily([9., 2., 3., 4.])
+            self.assertTrue(attempt())
+            self.assertTrue(attempt())
+        self.assertEqual(processor.pre_process.call_count, 2)
+        result = ArrayMemoryMap.load(target, index=True)
+        self.assertEqual(result['index']['date'].tolist(), days.tolist())
+        self.assertEqual(result['values'].flatten().tolist(), [9., 20., 30., 4.])
+
     def test_holding_repair_reuses_published_values_and_refreshes_only_changed_stats(self):
         import sqlite3
         from contextlib import nullcontext
