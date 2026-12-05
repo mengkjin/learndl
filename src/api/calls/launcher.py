@@ -12,7 +12,7 @@ from src.proj import Logger
 __all__ = ['DirectCallHub']
 
 _TOP_LEVEL_LABELS = (
-    'Git Pull',
+    'Project Upgrade',
     'Learndl Monitor',
     'Run Pipeline Script',
     'Train Schedule Model',
@@ -53,14 +53,14 @@ class DirectCallHub(DirectCall):
     @classmethod
     def get_description(cls, **kwargs) -> str:
         return (
-            'CLI launcher hub: Learndl Monitor, train schedule model, non-research tools, '
+            'CLI launcher hub: project upgrade, Learndl Monitor, train schedule model, non-research tools, '
             'research workflows, and pipeline scripts. Submenus spawn the selected action in a new pane.'
         )
 
     @classmethod
     def _top_level_help(cls) -> dict[str, str]:
         return {
-            'Git Pull': 'Clear local changes, pull the latest code, then restart this hub.',
+            'Project Upgrade': 'Pull new code, clearing local changes if an update is available, then check and queue Watchdog installation.',
             'Train Schedule Model': (
                 'Train a schedule model (schedule_model in scripts/4_train). '
                 'Pick schedule_name, resume, short_test, and optional date range.'
@@ -76,10 +76,11 @@ class DirectCallHub(DirectCall):
         from src.api.calls.app import ManageTrainingScheduler, WatchdogManager
         from src.api.calls.files import ProjectAutoFix
         from src.api.calls.preview import PreviewProjectFile
-        from src.api.calls.source_code import CheckCodeIssues
+        from src.api.calls.source_code import CheckCodeIssues, GitClearPull
         from src.api.calls.test import TestCode
 
         return [
+            ('Git Pull', GitClearPull, 'Clear local changes, pull the latest code, then restart this hub.'),
             ('Watchdog Manager', WatchdogManager,
              'Manage Watchdog installation and timed pausing in a split pane.'),
             ('Training Scheduler Mode', ManageTrainingScheduler,
@@ -193,21 +194,28 @@ class DirectCallHub(DirectCall):
             return None
         return label_to_runner[flag.result]
 
-    def _dispatch_top_level(self, choice: str) -> None:
-        if choice == 'Git Pull':
-            from src.api.calls.source_code import GitClearPull
+    @staticmethod
+    def _git_pull() -> None:
+        from src.api.calls.source_code import GitClearPull
 
-            Logger.note('Pulling latest code before restarting the hub')
-            try:
-                GitClearPull().run()
-            except CalledProcessError as exc:
-                detail = (exc.stderr or '').strip() or (exc.stdout or '').strip() or str(exc)
-                Logger.error(f'Git Pull failed: {detail}')
-                return
-            except (AssertionError, OSError, ValueError) as exc:
-                Logger.error(f'Git Pull failed: {exc}')
-                return
-            raise ProcessReload('Git Pull completed')
+        Logger.note('Pulling latest code before restarting the hub')
+        try:
+            GitClearPull().run()
+        except CalledProcessError as exc:
+            detail = (exc.stderr or '').strip() or (exc.stdout or '').strip() or str(exc)
+            Logger.error(f'Git Pull failed: {detail}')
+            return
+        except (AssertionError, OSError, ValueError) as exc:
+            Logger.error(f'Git Pull failed: {exc}')
+            return
+        raise ProcessReload('Git Pull completed')
+
+    def _dispatch_top_level(self, choice: str) -> None:
+        if choice == 'Project Upgrade':
+            from src.api.calls.app import ManageTaskSchedules
+
+            ManageTaskSchedules.spawn_in_pane(action='upgrade', done_action='close')
+            return
 
         if choice == 'Train Schedule Model':
             from src.api.calls.research import ScheduleModel
@@ -223,6 +231,8 @@ class DirectCallHub(DirectCall):
             return
 
         if choice == 'Non-Research Operations':
+            from src.api.calls.source_code import GitClearPull
+
             selected_cls = self._pick_direct_call(
                 self._source_code_entries(),
                 title='Which non-research operation to launch?',
@@ -231,7 +241,9 @@ class DirectCallHub(DirectCall):
                     'Select « Back (q) » in the menu to return to the hub.'
                 ),
             )
-            if selected_cls is not None:
+            if selected_cls is GitClearPull:
+                self._git_pull()
+            elif selected_cls is not None:
                 Logger.note(f'Spawning [{selected_cls.__name__}] in new pane')
                 selected_cls.spawn_in_pane()
             return
@@ -266,9 +278,10 @@ class DirectCallHub(DirectCall):
     def run(self) -> None:
         from src.automation.cli_recovery import menu_idle
         from src.proj import PATH
-        from src.proj.util.cli import AskFor
+        from src.proj.util.cli import AskFor, GitHeadWatcher
 
-        for loop in AskFor.LoopTillExit(ask=False, message='Launch another action?'):
+        head = GitHeadWatcher()
+        for loop in AskFor.LoopTillExit(ask=False, message='Launch another action?', watch_git=False):
             menu_idle(True, PATH.main)
             try:
                 flag = AskFor.Options(
@@ -278,7 +291,7 @@ class DirectCallHub(DirectCall):
                     allow_back=False,
                     title='DirectCall Hub — what do you want to do?',
                     help_description=(
-                        'Git Pull runs here and restarts the hub on success. Train Schedule Model opens a split pane; '
+                        'Project Upgrade and Train Schedule Model open split panes. '
                         'Learndl Monitor restarts Project Archive without opening a new terminal pane. '
                         'The remaining entries open submenus. '
                         'Submenus offer « Back (q) » to return here; use /quit to exit the hub.'
@@ -291,6 +304,8 @@ class DirectCallHub(DirectCall):
                 continue
 
             if available:
+                if head.changed():
+                    raise ProcessReload('git HEAD changed')
                 self._dispatch_top_level(flag.result)
             else:
                 Logger.note('Version patch maintenance is in progress. Try again after it finishes.')

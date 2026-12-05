@@ -67,22 +67,24 @@ class SchedulingMenuTest(unittest.TestCase):
 
     def test_git_pull_restarts_only_after_success(self):
         hub = DirectCallHub()
-        with patch.object(GitClearPull, 'run') as pull:
-            with self.assertRaises(ProcessReload):
-                hub._dispatch_top_level('Git Pull')
-            pull.assert_called_once_with()
-        with patch.object(GitClearPull, 'run', side_effect=RuntimeError('pull failed')):
-            with self.assertRaisesRegex(RuntimeError, 'pull failed'):
-                hub._dispatch_top_level('Git Pull')
+        with patch.object(DirectCallHub, '_pick_direct_call', return_value=GitClearPull):
+            with patch.object(GitClearPull, 'run') as pull:
+                with self.assertRaises(ProcessReload):
+                    hub._dispatch_top_level('Non-Research Operations')
+                pull.assert_called_once_with()
+            with (patch.object(GitClearPull, 'run', side_effect=AssertionError('pull failed')),
+                  patch('src.proj.log.Logger.error') as error):
+                hub._dispatch_top_level('Non-Research Operations')
+                error.assert_called_once_with('Git Pull failed: pull failed')
 
     def test_operations_are_grouped_in_non_research_menu(self):
         labels = [label for label, _, _ in DirectCallHub._source_code_entries()]
         self.assertEqual(labels, [
-            'Watchdog Manager', 'Training Scheduler Mode', 'Test Code', 'Project AutoFix',
+            'Git Pull', 'Watchdog Manager', 'Training Scheduler Mode', 'Test Code', 'Project AutoFix',
             'Check Code Issues', 'Preview Project File',
         ])
         self.assertEqual(_TOP_LEVEL_LABELS, (
-            'Git Pull', 'Learndl Monitor', 'Run Pipeline Script',
+            'Project Upgrade', 'Learndl Monitor', 'Run Pipeline Script',
             'Train Schedule Model', 'Non-Research Operations', 'Research Operations',
         ))
         with (patch.object(DirectCallHub, '_pick_direct_call', return_value=WatchdogManager),
@@ -95,6 +97,30 @@ class SchedulingMenuTest(unittest.TestCase):
             self.assertIsNone(window.call_args.kwargs['as_from_workspace'])
             self.assertEqual(window.call_args.kwargs['title'], 'WatchdogManager')
             self.assertIn('WatchdogManager', window.call_args.args[0][-1])
+
+    def test_project_upgrade_opens_a_pane_that_closes_on_exit(self):
+        with patch.object(ManageTaskSchedules, 'spawn_in_pane') as launch:
+            DirectCallHub()._dispatch_top_level('Project Upgrade')
+        launch.assert_called_once_with(action='upgrade', done_action='close')
+        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
+            ManageTaskSchedules(action='upgrade').run()
+        self.assertEqual(execute.call_args.args[0][-1], 'upgrade')
+
+    def test_hub_reloads_before_dispatching_selection_after_head_changes(self):
+        loop = MagicMock()
+        with (
+            patch('src.proj.util.cli.AskFor.LoopTillExit', return_value=iter([loop, loop])),
+            patch('src.proj.util.cli.AskFor.Options', side_effect=[
+                AskFlag('valid').set_result(['Project Upgrade']),
+                AskFlag('valid').set_result(['Run Pipeline Script']),
+            ]),
+            patch('src.automation.cli_recovery.menu_idle', return_value=True),
+            patch('src.proj.util.cli.session.git_head', side_effect=['old', 'old', 'new']),
+            patch.object(DirectCallHub, '_dispatch_top_level') as dispatch,
+        ):
+            with self.assertRaisesRegex(ProcessReload, 'git HEAD changed'):
+                DirectCallHub().run()
+        dispatch.assert_called_once_with('Project Upgrade')
 
     def test_pause_duration_reaches_installer(self):
         with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:

@@ -12,6 +12,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -74,6 +75,31 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual((result['before'], result['after']), (self.before, self.after))
         self.assertEqual((self.checkout / 'code.py').read_text(), 'VALUE = 2\n')
         self.assertEqual(self.update()['status'], 'up_to_date')
+
+    def test_manual_upgrade_checks_advertisement_then_cleans_only_for_pinned_head(self):
+        from src.api.calls import source_code
+
+        paths = SimpleNamespace(**{name: self.checkout / name for name in ('srcs', 'scpt', 'conf', 'resource')})
+        with chdir(self.checkout), patch.object(source_code, 'PATH', paths), \
+                patch.object(source_code, 'MACHINE', SimpleNamespace(platform_coding=False)):
+            pull = source_code.GitClearPull(verbose_level=0)
+            self.assertEqual(pull.incoming_head(), self.after)
+            self.assertEqual(self.git(self.checkout, 'rev-parse', '@{u}'), self.before)
+            (self.checkout / 'code.py').write_text('local edits')
+            scratch = self.checkout / 'scratch'
+            scratch.touch()
+            self.commit('more.py', 'more code')
+            with self.assertRaisesRegex(ValueError, 'Upstream changed'):
+                pull.run(target=self.after)
+            self.assertTrue(scratch.exists())
+            self.assertEqual((self.checkout / 'code.py').read_text(), 'local edits')
+            target = pull.incoming_head()
+            self.assertIsNotNone(target)
+            pull.run(target=target)
+            self.assertFalse(scratch.exists())
+            self.assertIsNone(pull.incoming_head())
+            self.git(self.checkout, 'commit', '--allow-empty', '-m', 'local commit')
+            self.assertIsNone(pull.incoming_head())
 
     def test_post_install_fast_forward_is_verified_before_training_admission(self):
         from src.automation.scheduling import channels, maintenance_gate, priority

@@ -140,6 +140,9 @@ Run relevant tests in `tests/automation`; for monitor interactions also run
 Tests use temporary ledgers and mocked notifications, never real production IDs.
 Linux isolation/service tests are opt-in; macOS passes do not verify systemd/Bubblewrap.
 
+For an operator-requested Git clear pull followed by deferred installation, use
+`bash runs/install_schedules.sh upgrade`. After pulling, the fresh installer checks for Watchdog changes under the upgrade’s code lease. Only an installation request needs sudo. The foreground command returns before version patches run. See the [server upgrade runbook](../../../configs/automation/README.md#一条命令升级服务器) for SSH and version patch timing.
+
 Use `bash runs/install_schedules.sh plan --host <host> --diff`, then the authorized
 `apply` and `status` workflow. The Git maintenance worker publishes only designated online parameters
 when they are the entire difference. Use explicit installation for bootstrap

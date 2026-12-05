@@ -2,6 +2,8 @@
 
 本文件夹包含了用于自动化运行和启动learndl项目的Shell脚本。
 
+服务器项目升级可运行 `bash runs/install_schedules.sh upgrade`。有新提交时先清理拉取，再检查 Watchdog 差异，仅在需要登记安装时使用 sudo。SSH 和 tmux 用法见[服务器升级说明](../configs/automation/README.md#一条命令升级服务器)。
+
 ## 手动训练六个因子时序模型
 
 六个 `factorseq_*_verify` 已直接登记到 `configs/schedule/worklist.yaml`，由普通闲时训练启动，无需准备脚本。对应 schedule 在训练启动时读取服务器 `results/custom/factor_sequence/20261031_factor_sequence_verify_01` 的已审计数据和冻结历史切分，每个候选一个模型根目录，固定种子 17、每期 3 epoch。缺少源数据、审计或切分时明确失败。日期沿用该运行，不自动延长至今天。已有其他 worklist 项保留。

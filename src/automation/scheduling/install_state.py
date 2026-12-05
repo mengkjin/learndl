@@ -9,7 +9,8 @@ from pathlib import Path
 from . import installer
 from .install_impact import PROTOCOL, protected_sources, sources
 
-__all__ = ['control_targets', 'control_differences', 'differences', 'render_changes', 'render_preview']
+__all__ = ['control_targets', 'control_differences', 'differences', 'render_changes', 'render_preview',
+           'render_upgrade_summary']
 
 
 def control_targets(plan, directory):
@@ -130,4 +131,48 @@ def render_preview(plan):
             before, after = (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
                              for value in (before, after))
         lines.extend(('', f"{name} [{change['action']}]", _render_change(name, before, after).rstrip()))
+    return '\n'.join(lines)
+
+
+def render_upgrade_summary(plan: dict) -> str:
+    """Summarize what the installer will change without dumping file contents."""
+    impact = plan['impact']
+    groups = impact['groups']
+    if impact['mode'] != 'exclusive':
+        admission = 'Can install while tasks are running.'
+    elif groups is None:
+        admission = 'Waits for all managed tasks to finish.'
+    else:
+        admission = 'Waits for tasks in these lanes: ' + ', '.join(groups) + '.'
+
+    labels = {
+        'publish_config': 'Publish scheduling configuration',
+        'install': 'Update systemd units and related settings',
+        'repair_copy': 'Refresh installed worker files',
+        'verify_protocol': 'Verify Watchdog framework changes',
+        'record_installation': 'Refresh installation records',
+    }
+    items: dict[str, list[str]] = {}
+    for name, change in plan['differences'].items():
+        action = change['action']
+        if action == 'resolve_conflicts':
+            continue
+        if action == 'repair_copy':
+            name = Path(name).name
+        items.setdefault(action, []).append(name)
+
+    lines = ['Watchdog installation summary', f'  {admission}']
+    for action, names in items.items():
+        sample = ', '.join(sorted(names)[:3])
+        if len(names) > 3:
+            sample += f', +{len(names) - 3} more'
+        lines.append(f"  - {labels.get(action, 'Apply installation changes')} ({sample})")
+    conflicts = [message for messages in plan['conflicts'].values() for message in messages]
+    conflicts.extend(plan['global_conflicts'])
+    if conflicts:
+        lines.append('  Resolve installation conflicts before continuing:')
+        lines.extend(f'  - {message}' for message in conflicts[:3])
+        if len(conflicts) > 3:
+            lines.append(f'  - {len(conflicts) - 3} more conflicts')
+    lines.append('  Full diff: bash runs/install_schedules.sh plan --diff')
     return '\n'.join(lines)

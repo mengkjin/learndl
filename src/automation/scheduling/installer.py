@@ -616,18 +616,76 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         atomic_json(directory / 'transaction.json', {'phase': 'complete'})
 
 
+def _upgrade(host: str, config_dir: Path | None) -> int:
+    """Pull first and check installation needs before admitting version patches."""
+    if sys.platform != 'linux' or os.getuid() == 0:
+        raise ValueError('Run upgrade as the ordinary service user on Linux')
+    if Path.cwd().resolve() != ROOT.resolve():
+        raise ValueError(f'Run upgrade from the project checkout: {ROOT}')
+
+    from src.automation.version_patch import code_lease
+    from . import channels, install_request, priority
+    from .autofix_store import Store, state_dir
+    from .git_update import training_blocker
+    from .maintenance_gate import MaintenanceBusy, pass_fds, permit
+    from src.api.calls.source_code import GitClearPull
+
+    directory = runtime_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+            logger.info('Checking the current branch for upstream updates...')
+            target = GitClearPull.incoming_head()
+            if target is None:
+                logger.info('No new upstream commits. Upgrade skipped.')
+                return 0
+            with permit(exclusive=True, blocking=False, task_class='git'), code_lease(directory) as code_fd:
+                if install_request.reconcile().get('phase') in install_request.ACTIVE:
+                    raise MaintenanceBusy('An installation request is already active. Check installer pending.')
+                if priority.enabled() and (reason := channels.checkout_blocker(
+                        Store(state_dir()), 'manual', unverified_only=True)):
+                    raise MaintenanceBusy(reason)
+                if reason := training_blocker():
+                    raise MaintenanceBusy(reason)
+                logger.info(f'Pulling {target}. Git will discard tracked edits and untracked, non-ignored files.')
+                GitClearPull().run(target=target)
+                logger.info('Pull complete. Checking Watchdog installation changes before version patches...')
+                argv = [sys.executable, '-m', 'src.automation.scheduling.installer', 'defer', '--host', host,
+                        '--approved-head', target]
+                if config_dir is not None:
+                    argv.extend(['--config-dir', str(config_dir)])
+                # Load the new checkout with the patch writer excluded through approval and registration.
+                result = subprocess.run(argv, pass_fds=(code_fd, *pass_fds()))
+                if result.returncode == 0:
+                    logger.info('Watchdog check complete. Git maintenance handles pending version patches in the background.')
+                return result.returncode
+    except portalocker.LockException:
+        raise MaintenanceBusy('Git maintenance is busy. Retry upgrade when idle.') from None
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f'Upgrade failed: {(exc.stderr or exc.stdout or str(exc)).strip()}') from None
+
+
 def main() -> int:
     from .task_pause import DEFAULT_MINUTES, MAX_MINUTES
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming', 'pause-tasks', 'resume-tasks', 'task-pause-status'])
+    parser.add_argument('action', choices=['plan', 'apply', 'defer', 'upgrade', 'force', 'pending', 'cancel', 'status', 'rollback', 'authorize-retiming', 'revoke-retiming', 'pause-tasks', 'resume-tasks', 'task-pause-status'],
+                        help='upgrade clears local Git changes, pulls and starts deferred installation')
     parser.add_argument('--host', default=socket.gethostname().split('.')[0])
     parser.add_argument('--config-dir', type=Path)
+    parser.add_argument('--approved-head', help=argparse.SUPPRESS)
     parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
     parser.add_argument('--minutes', type=int, help=f'Pause duration in minutes (1 to {MAX_MINUTES})')
     args = parser.parse_args()
+    if args.approved_head is not None:
+        if args.action != 'defer' or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', args.approved_head):
+            parser.error('--approved-head requires defer and a full Git commit ID')
     if args.minutes is not None and args.action != 'pause-tasks':
         parser.error('--minutes is only valid with pause-tasks')
+    if args.action == 'upgrade':
+        if args.diff:
+            parser.error('Use plan --diff to preview installation changes')
+        return _upgrade(args.host, args.config_dir)
     if args.action in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
         from src.proj.log import Logger
         from .task_pause import control
@@ -643,7 +701,8 @@ def main() -> int:
         if args.action in {'pending', 'cancel'}:
             logger.info(json.dumps(install_request.cancel() if args.action == 'cancel' else install_request.reconcile(), indent=2))
             return 0
-        return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host, config_dir=args.config_dir)
+        return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host,
+                               config_dir=args.config_dir, approved_head=args.approved_head)
     from src.proj import PATH
     root = Path(PATH.main)
     if args.action in {'plan', 'status'}:

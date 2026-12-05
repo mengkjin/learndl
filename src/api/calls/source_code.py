@@ -68,7 +68,23 @@ class GitClearPull(DirectCall):
     @staticmethod
     def _nlines(text: str) -> int:
         return sum(1 for line in text.splitlines() if line.strip())
-    def run(self) -> None:
+    @classmethod
+    def incoming_head(cls) -> str | None:
+        """Read the upstream advertisement before downloading objects or touching the checkout."""
+        branch = cls._git_out('symbolic-ref', 'HEAD')
+        upstream = cls._git_out('for-each-ref', '--format=%(upstream:remotename)%00%(upstream:remoteref)', branch)
+        remote, _, ref = upstream.partition('\0')
+        if not remote or not ref:
+            raise ValueError('The current branch has no configured upstream')
+        target, advertised_ref = cls._git_out('ls-remote', '--exit-code', '--refs', '--', remote, ref).split('\t')
+        if advertised_ref != ref:
+            raise ValueError('Could not identify the configured upstream branch')
+        known = subprocess.run(['git', 'cat-file', '-e', target], capture_output=True)
+        if known.returncode == 0 and not cls._git_out('rev-list', '-1', target, '--not', 'HEAD'):
+            return None
+        return target
+
+    def run(self, *, target: str | None = None) -> None:
         import shutil
         assert not MACHINE.platform_coding, "Git Pull is not available on coding platform"
 
@@ -78,9 +94,15 @@ class GitClearPull(DirectCall):
         # porcelain -uall: tracked edits plus every untracked file reset/clean will drop
         n_cleared = self._nlines(self._git_out('status', '--porcelain', '--untracked-files=all'))
 
-        subprocess.run(['git', 'fetch'], capture_output=True, text=True, check=True)
+        # The upgrade terminal shows Git transfer progress during a large fetch.
+        subprocess.run(['git', 'fetch'], capture_output=target is None, text=True, check=True)
         remote_branch = self._git_out('rev-parse', '--abbrev-ref', '@{u}')
         remote_sha = self._git_out('rev-parse', '@{u}')
+        if target is not None:
+            if remote_sha != target:
+                raise ValueError('Upstream changed during fetch. Run upgrade again.')
+            if self._git_out('merge-base', 'HEAD', target) != local_sha:
+                raise ValueError('Upgrade requires a fast-forward. Inspect the divergent local branch.')
         remote_head = self._rev_label('@{u}')
         n_behind = int(self._git_out('rev-list', '--count', 'HEAD..@{u}'))
         # triple-dot: files incoming commits touch, excluding commits that exist only locally
@@ -95,7 +117,8 @@ class GitClearPull(DirectCall):
         # discard worktree and untracked files; commit history is left for pull to reconcile
         subprocess.run(['git', 'reset', '--hard', 'HEAD'], capture_output=True, text=True, check=True)
         subprocess.run(['git', 'clean', '-fd'], capture_output=True, text=True, check=True)
-        result = subprocess.run(['git', 'pull'], capture_output=True, text=True, check=True)
+        update_args = ['merge', '--ff-only', target] if target is not None else ['pull']
+        result = subprocess.run(['git', *update_args], capture_output=True, text=True, check=True)
         if self.verbose_level >= 1:
             Logger.stdout_pairs(
                 {

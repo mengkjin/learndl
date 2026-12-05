@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -335,6 +336,67 @@ class InstallerTransactionTest(unittest.TestCase):
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_upgrade_skips_checkout_and_installer_without_incoming_commits(self):
+        from src.api.calls.source_code import GitClearPull
+        from src.automation.scheduling import installer
+
+        with patch.object(sys, 'argv', ['installer', 'upgrade']), patch.object(sys, 'platform', 'linux'), \
+                patch.object(os, 'getuid', return_value=1000), patch.object(sys.stdin, 'isatty', return_value=False), \
+                patch.object(GitClearPull, 'incoming_head', return_value=None), \
+                patch.object(GitClearPull, 'run') as pull, patch.object(subprocess, 'run') as child:
+            self.assertEqual(installer.main(), 0)
+            child.assert_not_called()
+            pull.assert_not_called()
+
+    def test_upgrade_checks_new_installation_before_releasing_patch_lease(self):
+        from src.api.calls.source_code import GitClearPull
+        from src.automation.scheduling import installer
+
+        commit = 'a' * 40
+        events = []
+
+        def pull(*, target):
+            self.assertTrue(version_patch.has_code_lease())
+            self.assertEqual(target, commit)
+            events.append('pull')
+
+        def check_installation(argv, *, pass_fds):
+            self.assertEqual(argv, [sys.executable, '-m', installer.__name__, 'defer', '--host', 'server',
+                                    '--approved-head', commit, '--config-dir', str(self.root)])
+            self.assertTrue(os.path.samestat(os.fstat(pass_fds[0]), (self.state / 'git_update.lock').stat()))
+            with self.assertRaises(version_patch.CodeBusy), version_patch.code_lease(self.state):
+                self.fail('A version patch acquired the lease during the installation check')
+            events.append('installation')
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.object(sys, 'argv', ['installer', 'upgrade', '--host', 'server', '--config-dir', str(self.root)]), \
+                patch.object(sys, 'platform', 'linux'), patch.object(os, 'getuid', return_value=1000), \
+                patch.object(sys.stdin, 'isatty', return_value=False), \
+                patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()), \
+                patch('src.automation.scheduling.install_request.reconcile', return_value={}), \
+                patch('src.automation.scheduling.priority.enabled', return_value=False), \
+                patch('src.automation.scheduling.git_update.training_blocker', return_value=None) as blocker, \
+                patch.object(GitClearPull, 'incoming_head', return_value=commit), \
+                patch.object(subprocess, 'run', side_effect=check_installation) as child, \
+                patch.object(GitClearPull, 'run', side_effect=pull) as git:
+            with version_patch.code_lease(self.state), self.assertRaises(version_patch.CodeBusy):
+                installer.main()
+            blocker.return_value = 'training is active'
+            with self.assertRaisesRegex(MaintenanceBusy, 'training is active'):
+                installer.main()
+            git.assert_not_called()
+            blocker.return_value = None
+            git.side_effect = subprocess.CalledProcessError(1, 'git', stderr='pull diagnostic')
+            with self.assertRaisesRegex(RuntimeError, 'pull diagnostic'):
+                installer.main()
+            child.assert_not_called()
+            git.side_effect = pull
+            self.assertEqual(installer.main(), 0)
+            self.assertEqual(events, ['pull', 'installation'])
+            child.assert_called_once()
+            with version_patch.code_lease(self.state):
+                self.assertTrue(version_patch.has_code_lease())
 
     def execute(self, argv, *, input_text=None):
         self.calls.append(argv)

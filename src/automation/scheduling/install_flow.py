@@ -79,9 +79,9 @@ def baseline(root: Path, config_dir: Path, plan: dict) -> dict:
                       for path in sorted(files)}}
 
 
-def preview(plan: dict) -> None:
-    from .install_state import render_preview
-    logger.info(render_preview(plan))
+def preview(plan: dict, *, concise: bool = False) -> None:
+    from .install_state import render_preview, render_upgrade_summary
+    logger.info(render_upgrade_summary(plan) if concise else render_preview(plan))
     try:
         check_business_tasks(plan)
     except MaintenanceBusy as exc:
@@ -270,10 +270,13 @@ def register(approval: dict) -> str:
         raise
 
 
-def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None, force: bool = False) -> int:
+def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None, force: bool = False,
+                    approved_head: str | None = None) -> int:
     from src.proj import PATH
     if sys.platform != 'linux' or os.getuid() == 0:
         raise RuntimeError('Run installation as the ordinary service user on Linux')
+    if approved_head is not None and (not deferred or force):
+        raise ValueError('Upgrade authorization is valid only for deferred installation')
     existing = requests.reconcile()
     if existing.get('phase') in requests.ACTIVE:
         logger.info(json.dumps(existing, indent=2))
@@ -289,13 +292,15 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         logger.info('Already up to date. No installation required.')
         return 0
     snapshot = baseline(root, config_dir, plan)
+    if approved_head is not None and snapshot['head'] != approved_head:
+        raise ValueError('Git HEAD changed since upgrade authorization. Inspect the checkout and run defer.')
     helper_path = Path(__file__).with_name('install_privileged.py').resolve()
     helper_source = helper_path.read_bytes().decode('utf-8')
     if hashlib.sha256(helper_source.encode()).hexdigest() != snapshot['files'].get(str(helper_path)):
         raise ValueError('Privilege helper changed during planning; preview again')
     from .force_install import targets
     force_targets = targets(plan) if force else []
-    preview(plan)
+    preview(plan, concise=approved_head is not None)
     if force:
         logger.info('Approved scopes to stop (TERM, then KILL after 30 seconds):')
         logger.info(json.dumps(force_targets, indent=2))
@@ -308,10 +313,17 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
               'SSH disconnect is safe; reboot cancels waiting. ' if deferred else 'If busy, exit without installing. ')
     if force:
         notice = 'Authorize stopping the listed managed scopes (TERM then KILL), without automatic retry. '
-    if input(notice + 'Apply these changes? [y/N] ').strip().lower() not in {'y', 'yes'}:
-        logger.info('Installation cancelled.')
-        return 0
-    subprocess.run(['sudo', '-v'], check=True)  # Terminal authentication before any admission change.
+    if approved_head is None:
+        if input(notice + 'Apply these changes? [y/N] ').strip().lower() not in {'y', 'yes'}:
+            logger.info('Installation cancelled.')
+            return 0
+        subprocess.run(['sudo', '-v'], check=True)
+    else:
+        logger.info('Watchdog changes require installation. Authorizing background installation with sudo...')
+        sudo = ['sudo', '-v'] if sys.stdin.isatty() else ['sudo', '-n', '-v']
+        if subprocess.run(sudo).returncode:
+            raise RuntimeError('Could not authorize installation. The code is updated. '
+                               'Run installer defer on the server or via ssh -t to finish.')
     control = state_dir()
     control.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(control.parent / 'initialize.lock'), timeout=10):
@@ -344,8 +356,10 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
                     baseline=snapshot, allowed_units=allowed, boot_id=boot_id(),
                     helper_source=helper_source, force=force, force_targets=force_targets,
                     created_at=time.time(), expires_at=time.time() + 86400)
-    if force and plan.get('impact', {}).get('mode', 'exclusive') == 'exclusive':
-        register(approval)  # Draining survives terminal/SSH closure.
+    if approved_head is not None or (force and plan.get('impact', {}).get('mode', 'exclusive') == 'exclusive'):
+        if approved_head is not None:
+            logger.info('Registering Watchdog installation in the background...')
+        register(approval)
         return 0
     # Only failure to acquire admission / running business tasks permits queuing.
     try:

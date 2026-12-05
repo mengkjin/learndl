@@ -557,6 +557,41 @@ The Git maintenance timer also reconciles [version patches](../../scripts/.versi
 for local data and models after verified updates and manual pulls. Install the updated
 managed bootstrap to enable migration checks before new business work.
 
+### 一条命令升级服务器
+
+CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行同一个升级命令，命令退出后关闭分屏。
+升级改变 Git HEAD 后，在原 Hub 下次确认选择时会先重载菜单。单独拉取代码可用 **Non-Research Operations → Git Pull**。
+
+服务器首次取得含 `upgrade` 的代码后，可在项目根目录运行第一行，或从客户端通过 SSH 运行第二行。
+
+```bash
+bash runs/install_schedules.sh upgrade
+ssh -t mengkjin-server 'cd ~/workspace/learndl && bash runs/install_schedules.sh upgrade'
+```
+
+命令先查询当前分支上游的提交号。没有新提交时直接退出，保留工作区，跳过 sudo 和安装。
+有更新且能取得维护锁和代码写锁时，终端会显示目标提交、Git 拉取进度和拉取后的 Watchdog 安装检查。
+执行 `upgrade` 即同意清除已跟踪文件的未提交修改、清理未忽略的未跟踪文件，并安装该提交的 Watchdog 变更。
+请在允许清理工作区的维护窗口使用。上游在下载期间改变、分支有分叉或 Git 失败时，命令会停止。
+
+拉取成功后，新代码立即检查安装差异。Watchdog 已是最新时直接结束，全程跳过 sudo。
+需要安装时，终端先显示变更摘要和可能需要等待的任务范围，再调用 sudo。完整差异可通过 `bash runs/install_schedules.sh plan --diff` 查看。
+有效凭据或免密策略允许时直接登记，否则此时才提示输入密码，无需输入 `y`。
+命令将安装登记为最长 24 小时的后台请求，有资源就安装，遇忙时等待。普通 SSH 连接保持到输出后台登记成功即可。
+如果希望输完密码就断开，可在装有 tmux 的服务器上用以下命令，认证完成后按 `Ctrl-b` 再按 `d`：
+
+```bash
+ssh -t mengkjin-server 'tmux new-session -s learndl-upgrade "cd ~/workspace/learndl && bash runs/install_schedules.sh upgrade"'
+```
+
+用 `bash runs/install_schedules.sh pending` 查看已登记的安装请求。如果代码已更新但安装登记失败，
+或需要单独处理当前提交的安装差异，运行 `bash runs/install_schedules.sh defer`。
+
+升级命令从拉取开始一直持有代码写锁，直到安装检查结束或后台安装登记完成。
+随后已启用的 Git 维护定时器可取得独占锁，执行和验证待办版本补丁。前台命令无需等待补丁。
+首次启用这套机制时，从安装生效后开始。
+用 `.venv/bin/python -m src.automation.version_patch status` 查看本机数据版本、待办和失败记录。
+
 With automatic Git updates and version patches enabled, a recorded patch
 failure blocks new business work. Git maintenance can still fetch a fix into
 its tracking ref while the write leases are busy. It checks out the fix once

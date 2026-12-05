@@ -67,7 +67,7 @@ class ManageTaskSchedules(DirectCall):
         from src.proj import PATH, Logger
 
         action = self.kwargs.get('action', 'plan')
-        if action not in {'plan', 'status', 'apply', 'defer', 'force', 'pending', 'cancel', 'rollback',
+        if action not in {'plan', 'status', 'apply', 'defer', 'force', 'pending', 'cancel', 'rollback', 'upgrade',
                           'pause-tasks', 'resume-tasks', 'task-pause-status'}:
             raise ValueError(f'Unknown scheduling operation: {action}')
         command = ['bash', str(PATH.runs / 'install_schedules.sh'), action]

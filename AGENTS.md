@@ -93,6 +93,8 @@ Ask the human before any new external scrape or introducing a new data provider.
 ## Repository hygiene
 Do not suggest committing paths under `.local_resources/` or `.secret/` to git.
 
+服务器手动清理拉取并更新 Watchdog 时，使用 `bash runs/install_schedules.sh upgrade`。拉取后、版本补丁前检查安装差异，仅在需要登记 Watchdog 安装时使用 sudo。SSH 调用与版本补丁时序见[升级说明](configs/automation/README.md#一条命令升级服务器)。
+
 ## Post-edit checks (substantive code changes)
 
 Starting with v0.7.11, every version bump must ship a release entry at the top

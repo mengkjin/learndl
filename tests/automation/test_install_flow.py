@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
+from src.automation.scheduling import channels
 from src.automation.scheduling import install_flow as flow
 from src.automation.scheduling import install_request as requests
 from src.automation.scheduling import install_privileged as privileged
@@ -87,13 +88,19 @@ class InstallationTest(unittest.TestCase):
 
     def interactive(self, *, deferred=False, busy=False, accepted=True, failed=False):
         from src.proj import PATH
-        plan: dict[str, Any] = dict(units={}, differences={'installed.json': {}}, conflicts={}, global_conflicts=[], config={}, report={})
-        snapshot: dict[str, Any] = dict(files={}, cron='', timezone='UTC')
+        plan: dict[str, Any] = dict(
+            units={}, conflicts={}, global_conflicts=[], config={}, report={},
+            impact={'mode': 'config', 'groups': [], 'reasons': []},
+            differences={'installed.json': {
+                'action': 'publish_config', 'actual': {'priority': 5}, 'expected': {'priority': 10},
+            }},
+        )
+        snapshot: dict[str, Any] = dict(head='a' * 40, files={}, cron='', timezone='UTC')
         helper = Path(flow.__file__).with_name('install_privileged.py').resolve()
         snapshot['files'][str(helper)] = flow.hashlib.sha256(helper.read_bytes()).hexdigest()
         patches = [patch.object(flow.sys, 'platform', 'linux'), patch.object(flow.os, 'getuid', return_value=1000),
                    patch.object(flow.install, 'command', return_value='UTC'), patch.object(flow, 'load_config', return_value={}),
-                   patch.object(flow.install, 'build_plan', return_value=plan), patch.object(flow, 'preview'),
+                   patch.object(flow.install, 'build_plan', return_value=plan),
                    patch.object(flow, 'baseline', return_value=snapshot), patch('builtins.input', return_value='y' if accepted else 'n'),
                    patch.object(flow.subprocess, 'run'), patch.object(flow, 'initialize'),
                    patch.object(flow, 'verify'), patch.object(PATH, 'main', self.root),
@@ -111,6 +118,7 @@ class InstallationTest(unittest.TestCase):
             'config': {}, 'differences': {}, 'conflicts': {}, 'global_conflicts': []}))
         for deferred in (False, True):
             self.assertEqual(flow.run_interactive(deferred=deferred, host='test'), 0)
+        self.assertEqual(flow.run_interactive(deferred=True, host='test', approved_head='a' * 40), 0)
         flow.subprocess.run.assert_not_called()
         transaction.assert_not_called()
         register.assert_not_called()
@@ -141,9 +149,8 @@ class InstallationTest(unittest.TestCase):
         transaction.assert_not_called()
 
     def test_install_disabling_git_releases_previous_handoff(self):
-        from src.automation.scheduling.channels import set_install_git_check
         from src.automation.scheduling.worker_bootstrap import pending_install_git_check
-        set_install_git_check(Store(self.control), 'previous-install')
+        channels.set_install_git_check(Store(self.control), 'previous-install')
         with patch('src.automation.scheduling.config.installed_config', return_value={
                 'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': False}}}}):
             flow.finish_verified(self.row, {})
@@ -151,10 +158,41 @@ class InstallationTest(unittest.TestCase):
 
     def test_rejected_confirmation_does_not_authorize_or_install(self):
         transaction, register = self.interactive(accepted=False)
-        flow.run_interactive(deferred=True, host='test')
+        with patch.object(flow.logger, 'info') as output:
+            flow.run_interactive(deferred=True, host='test')
+        preview = output.call_args_list[0].args[0]
+        self.assertIn('installed.json [publish_config]', preview)
+        self.assertIn('+  "priority": 10', preview)
         flow.subprocess.run.assert_not_called()
         transaction.assert_not_called()
         register.assert_not_called()
+
+    def test_upgrade_authenticates_only_for_installable_changes_without_yes_prompt(self):
+        transaction, register = self.interactive()
+        with patch('builtins.input', side_effect=AssertionError('Unexpected prompt')), \
+                patch.object(sys.stdin, 'isatty', return_value=False) as tty, \
+                patch.object(flow.logger, 'info') as output, \
+                patch.object(flow.subprocess, 'run') as sudo:
+            with self.assertRaisesRegex(ValueError, 'HEAD changed'):
+                flow.run_interactive(deferred=True, host='test', approved_head='b' * 40)
+            sudo.assert_not_called()
+            sudo.return_value.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, 'ssh -t'):
+                flow.run_interactive(deferred=True, host='test', approved_head='a' * 40)
+            sudo.assert_called_once_with(['sudo', '-n', '-v'])
+            register.assert_not_called()
+            tty.return_value = True
+            sudo.return_value.returncode = 0
+            self.assertEqual(flow.run_interactive(deferred=True, host='test', approved_head='a' * 40), 0)
+            sudo.assert_called_with(['sudo', '-v'])
+        summary = output.call_args_list[0].args[0]
+        self.assertIn('Watchdog installation summary', summary)
+        self.assertIn('Publish scheduling configuration', summary)
+        self.assertIn('Can install while tasks are running', summary)
+        self.assertIn('plan --diff', summary)
+        self.assertNotIn('priority', summary)
+        register.assert_called_once()
+        transaction.assert_not_called()
 
     def test_installation_error_never_queues(self):
         _, register = self.interactive(failed=True)
