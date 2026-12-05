@@ -15,6 +15,7 @@ import pandas as pd
 from .schema import FACTORS, EVENTS
 
 __all__ = [
+    "event_channels",
     'VERSION',
     'RISK_NAMES',
     'PERF_NAMES',
@@ -84,26 +85,31 @@ def dictionary() -> dict[str, Any]:
     return result
 
 
+def event_channels(series):
+    """Return the observed flag and normalized age, resetting at source gaps."""
+    flag = pd.to_numeric(series, errors="coerce")
+    if not flag.dropna().isin([0, 1]).all():
+        raise ValueError(f"Non-binary event {series.name}")
+    age, last = [], None
+    for i, v in enumerate(flag):
+        if pd.isna(v):
+            # An unavailable day may hide a trigger: forget the previous age.
+            last = None
+        elif v == 1:
+            last = i
+        age.append(
+            np.nan if last is None else np.log1p(min(i - last, 252)) / np.log1p(252)
+        )
+    return flag, age
+
+
 def candidate_market(raw):
     """Input must include prehistory; returns ordered 15-channel view, no filling."""
     if not raw.index.is_unique or not raw.index.is_monotonic_increasing:
         raise ValueError("Expected unique increasing trading dates")
     out = pd.DataFrame(index=raw.index)
     for event in EVENTS:
-        flag = pd.to_numeric(raw[event], errors="coerce")
-        if not flag.dropna().isin([0, 1]).all():
-            raise ValueError(f"Non-binary event {event}")
-        age, last = [], None
-        for i, v in enumerate(flag):
-            if pd.isna(v):
-                # An unavailable day may hide a trigger: forget the previous age.
-                last = None
-            elif v == 1:
-                last = i
-            age.append(
-                np.nan if last is None else np.log1p(min(i - last, 252)) / np.log1p(252)
-            )
-        out[event], out[event + "__age"] = flag, age
+        out[event], out[event + "__age"] = event_channels(raw[event])
     ret = pd.to_numeric(raw.market_return, errors="coerce")
     out["market_up"] = (ret > 0).astype(float).where(np.isfinite(ret))
     for name in RISK_NAMES:

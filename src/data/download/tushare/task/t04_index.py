@@ -6,6 +6,7 @@ from typing import Any
 
 from src.data.download.tushare.basic import InfoFetcher , DayFetcher ,MonthFetcher , RollingFetcher , TimeSeriesFetcher , TS
 from src.proj import DB , CALENDAR , PATH , Load , Dates , Base
+from src.proj.db.io.output_lock import output_lock
 
 __all__ = [
     'IndexBasic' , 'IndexDaily' , 'ZXIndexDaily' , 'THSConcept' , 
@@ -117,7 +118,7 @@ class ZXIndexDaily(DayFetcher):
     def get_data(self , date : int , end : int | None = None):
         if end is None:
             end = date
-        df = self.iterate_fetch(self.api.ci_daily , limit = 5000 , start_date = str(date) , end_date = str(end))
+        df = self.iterate_fetch(self.api.ci_daily , limit = 2000 , start_date = str(date) , end_date = str(end))
         if not df.empty:
             df = df.astype({'trade_date':int})
         return df
@@ -160,18 +161,20 @@ class ZXIndexDaily(DayFetcher):
         for segment in segments: 
             date_dfs , index_dfs = self.get_zx_index_quotes(segment.min , segment.max)
             for date , df in date_dfs.items():
-                DB.save(df , self.DB_SRC , self.DB_KEY , date = date , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+                with output_lock(DB.path(self.DB_SRC, self.DB_KEY, date)):
+                    DB.save(df , self.DB_SRC , self.DB_KEY , date = date , indent = self.indent + 1 , vb_level = self.vb_level + 1)
                 updated_dates.append(date)
             for index , df in index_dfs.items():
                 self.update_index_daily_file(index , df)
         return Dates(updated_dates)
     
     def update_index_daily_file(self , index : str , df : pd.DataFrame):
-        df_old = DB.load('index_daily' , index , vb_level = 'never')
-        if not df_old.empty:
-            df = pd.concat([df_old.astype({'trade_date':int}) , df]).drop_duplicates('trade_date' , keep = 'last')
-        df = df.sort_values('trade_date').reset_index(drop = True)
-        DB.save(df , 'index_daily' , index , indent = self.indent + 1 , vb_level = self.vb_level + 5)
+        with output_lock(DB.path('index_daily', index)):
+            df_old = DB.load('index_daily' , index , vb_level = 'never')
+            if not df_old.empty:
+                df = pd.concat([df_old.astype({'trade_date':int}) , df]).drop_duplicates('trade_date' , keep = 'last')
+            df = df.sort_values('trade_date').reset_index(drop = True)
+            DB.save(df , 'index_daily' , index , indent = self.indent + 1 , vb_level = self.vb_level + 5)
     
 class THSConcept(MonthFetcher):
     """Tonghuashun Concept"""

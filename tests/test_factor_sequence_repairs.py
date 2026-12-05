@@ -308,19 +308,23 @@ class RepairTests(unittest.TestCase):
         )
         industry = pd.DataFrame({"trade_date": dates, "close": close})
         full = high_level_switch.from_quotes(
-            quote, {"a": industry, "b": industry}, dates
+            quote, {"a": industry, "b": industry}, dates, {"a": 0, "b": 0}
         )
         prefix = high_level_switch.from_quotes(
             quote.iloc[:350],
             {"a": industry.iloc[:350], "b": industry.iloc[:350]},
-            dates[:350],
+            dates[:350], {"a": 0, "b": 0},
         )
         pd.testing.assert_frame_equal(full.iloc[:350], prefix)
         broken = industry.drop(index=300)
-        gap = high_level_switch.from_quotes(quote, {"a": broken, "b": industry}, dates)
+        gap = high_level_switch.from_quotes(quote, {"a": broken, "b": industry}, dates, {"a": 0, "b": 0})
         self.assertTrue(pd.isna(gap.loc[300, "high_level_switch"]))
         self.assertEqual(gap.loc[300, "source_reason"], "industry_missing")
         self.assertEqual(full.loc[300, "source_valid"], 1)
+        late = high_level_switch.from_quotes(quote, {"a": industry, "b": industry}, dates, {"a": 0, "b": 50})
+        self.assertEqual(late.loc[292, "industry_required"], 1)
+        self.assertEqual(late.loc[293, "industry_required"], 2)
+        self.assertEqual(late.loc[292, "peaking"], 1)
         self.assertTrue(full.loc[:242, "high_level_switch"].isna().all())
 
     def test_event_age_resets(self):

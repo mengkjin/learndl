@@ -1,5 +1,13 @@
 mechanism: 1
 tasks:
+  - id: citic_industry_repair
+    revision: citic_daily_launch_v1
+    handler: src.automation.maintenance_jobs.citic_industry:run
+    stages:
+      quotes: {revision: v1}
+      prices: {revision: v1, after: [quotes]}
+      event: {revision: v1, after: [prices]}
+      factormarket: {revision: v1, after: [event]}
   - id: minute_downstream
     revision: historical_minutes_v1
     handler: src.automation.nightly_maintenance:minute_downstream

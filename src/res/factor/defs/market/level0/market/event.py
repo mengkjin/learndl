@@ -45,11 +45,15 @@ class high_level_switch(MarketEventFactor):
         end = int(end if end is not None else quote.trade_date.max())
         dates = np.asarray(CALENDAR.range(int(quote.trade_date.min()), end, 'td'))
         industries = {code: DB.load('index_daily', code) for code in codes}
-        result = cls.from_quotes(quote, industries, dates)
+        catalog = DB.load('information', 'index_basic').set_index('ts_code')
+        launches = pd.to_numeric(catalog.loc[codes, 'list_date'], errors='raise')
+        if launches.index.has_duplicates or launches.isna().any():
+            raise ValueError('Missing or ambiguous industry index publication dates')
+        result = cls.from_quotes(quote, industries, dates, launches.astype(int).to_dict())
         return result if start is None else result.loc[result.date >= start].reset_index(drop=True)
 
     @staticmethod
-    def from_quotes(quote, industries, dates):
+    def from_quotes(quote, industries, dates, launches):
         """Compute on full prehistory; missing source days never become false events."""
         def align(frame, required):
             if frame.empty:
@@ -62,16 +66,12 @@ class high_level_switch(MarketEventFactor):
             return frame.set_index('trade_date').sort_index().reindex(dates)[required].replace([np.inf, -np.inf], np.nan)
         q = align(quote, ['high', 'low', 'close', 'pct_chg'])
         peaked, peaking, required, available = [], [], [], []
-        for frame in industries.values():
+        for code, frame in industries.items():
             c = align(frame, ['close']).close
-            # Historical industry membership is unavailable. An industry enters the
-            # required universe after its first 244 calendar observations; this is causal.
-            first = np.flatnonzero(c.notna().to_numpy())
-            active = pd.Series(False, index=dates)
-            if len(first):
-                active.iloc[int(first[0]) + 243:] = True
-            else:
-                active[:] = True  # missing entire industry source is not zero contribution
+            # The 244-session window starts at publication, even for backcast indices.
+            published = dates >= launches[code]
+            c = c.where(published)
+            active = pd.Series(published, index=dates).cumsum() >= 244
             high = c.rolling(243, min_periods=243).max()
             valid = c.notna() & c.shift(1).notna() & high.shift(1).notna()
             peaked.append((c.shift(1) >= high.shift(1)).astype(float).where(valid))

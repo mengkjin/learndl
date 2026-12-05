@@ -203,6 +203,17 @@ eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
+The independent `citic_industry_repair` stages fetch CITIC level-one index
+histories in bounded requests, then fill absent keys or null closes in both
+the per-index histories and the daily trade partitions. Existing quote values
+are retained. The frozen scope starts with the benchmark calendar and ends at
+its last available date at first admission. The event requires 244 trading
+sessions from each index's publication date. The last stage creates a sibling
+of the immutable `repaired_20261117` dataset. Its receipt records the new
+dataset path, the 2,319 valid test dates and the 14 trigger dates for
+2017-01-03 through 2026-07-23. Training pins continue to identify the data
+used by their original experiments.
+
 Task Center shows recent reports, delivery status and log previews for both
 channels. Both maintenance emails put the result, key counts, and retry
 reason in the body and attach an offline HTML report with the captured log.
