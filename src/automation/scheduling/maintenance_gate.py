@@ -131,8 +131,8 @@ def child_env():
     return {} if fd is None else {'LEARNDL_MAINTENANCE_FD': str(fd), 'LEARNDL_MAINTENANCE_OWNER': str(os.getpid())}
 
 
-def pending(directory):
-    return (directory / 'pending').exists() or bool(Store(directory).scheduled())
+def pending(directory, *, include_autofix=True):
+    return (include_autofix and (directory / 'pending').exists()) or bool(Store(directory).scheduled())
 
 
 @contextmanager
@@ -187,8 +187,8 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                 if manual_wait and (reason := channels.checkout_blocker(store, task_class, unverified_only=True)):
                     raise MaintenanceBusy(reason)
                 with portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=0):
-                    from .task_pause import PAUSE_REASON, paused
-                    if automatic and paused(directory, admission_locked=True):
+                    from .task_pause import PAUSE_REASON, pause_scope, paused
+                    if automatic and paused(directory, scope=pause_scope(task_class), admission_locked=True):
                         raise MaintenanceBusy(PAUSE_REASON)
                     from .install_request import reconcile
                     installation = reconcile()
@@ -201,7 +201,8 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                         raise MaintenanceBusy('Autofix execution or crash reconciliation is outstanding')
                     from .priority import enabled, blocker
                     modern = enabled()
-                    if not modern and not exclusive and not priority and pending(directory):
+                    if not modern and not exclusive and not priority and pending(
+                            directory, include_autofix=not paused(directory, scope='system', admission_locked=True)):
                         raise MaintenanceBusy('Autofix is waiting for maintenance access')
                     preferred = channels.preferred_maintenance(store, task_class) if modern_channels else None
                     if preferred:

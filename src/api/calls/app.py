@@ -75,6 +75,8 @@ class ManageTaskSchedules(DirectCall):
             command.append('--diff')
         if action == 'pause-tasks' and 'minutes' in self.kwargs:
             command.extend(['--minutes', str(self.kwargs['minutes'])])
+        if action in {'pause-tasks', 'resume-tasks', 'task-pause-status'} and 'scope' in self.kwargs:
+            command.extend(['--scope', self.kwargs['scope']])
         # Inherit the terminal for sudo prompts and installer output.
         result = subprocess.run(command, cwd=PATH.main, check=False)
         if result.returncode:
@@ -92,7 +94,8 @@ class WatchdogManager(DirectCall):
 
         actions = {
             'Deferred Install / Update': 'defer',
-            'Pausing': 'pausing',
+            'Pause Business Tasks': 'business',
+            'Pause System Updates': 'system',
             'Preview Changes': 'plan',
             'View Installation Status': 'status',
             'Manual Install / Update': 'apply',
@@ -102,7 +105,8 @@ class WatchdogManager(DirectCall):
         }
         help_by_action = {
             'Deferred Install / Update': 'Install now when idle or queue a request valid for 24 hours.',
-            'Pausing': 'Pause new automatic task starts and view the scheduled resume time.',
+            'Pause Business Tasks': 'Pause scheduled data, training, continuous maintenance, and Baidu backup.',
+            'Pause System Updates': 'Pause automatic Git updates, version patches, and Autofix.',
             'Preview Changes': 'Show pending Watchdog installation changes.',
             'View Installation Status': 'Inspect installed schedules and timer status.',
             'Manual Install / Update': 'Preview, confirm and authenticate. The installer exits if busy.',
@@ -117,12 +121,12 @@ class WatchdogManager(DirectCall):
             if not selection.valid or selection.result not in actions:
                 return
             action = actions[selection.result]
-            if action == 'pausing':
-                self._pausing()
+            if action in {'business', 'system'}:
+                self._pausing(action, selection.result)
             else:
                 ManageTaskSchedules(action=action).run()
 
-    def _pausing(self) -> None:
+    def _pausing(self, scope: str, title: str) -> None:
         from src.automation.scheduling.autofix_store import state_dir
         from src.automation.scheduling.task_pause import MAX_MINUTES
         from src.proj.log import Logger
@@ -135,14 +139,14 @@ class WatchdogManager(DirectCall):
 
         presets = {'Pause for 10 minutes': 10, 'Pause for 60 minutes': 60}
         while True:
-            ManageTaskSchedules(action='task-pause-status').run()
+            ManageTaskSchedules(action='task-pause-status', scope=scope).run()
             selection = AskFor.Options([*presets, 'Pause for longer', 'Manual Resume'],
-                                       confirm=False, use_checkbox=True, title='Pausing')
+                                       confirm=False, use_checkbox=True, title=title)
             if not selection.valid or selection.result is None:
                 return
             choice = selection.result
             if choice == 'Manual Resume':
-                ManageTaskSchedules(action='resume-tasks').run()
+                ManageTaskSchedules(action='resume-tasks', scope=scope).run()
                 continue
             if choice == 'Pause for longer':
                 value = AskFor.String(title=f'Pause duration in minutes (1 to {MAX_MINUTES})')
@@ -158,7 +162,7 @@ class WatchdogManager(DirectCall):
             if not 1 <= minutes <= MAX_MINUTES:
                 Logger.error(f'Pause duration must be an integer from 1 to {MAX_MINUTES} minutes.')
                 continue
-            ManageTaskSchedules(action='pause-tasks', minutes=minutes).run()
+            ManageTaskSchedules(action='pause-tasks', minutes=minutes, scope=scope).run()
 
 
 class ManageTrainingScheduler(DirectCall):

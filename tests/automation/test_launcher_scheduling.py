@@ -27,12 +27,13 @@ class SchedulingMenuTest(unittest.TestCase):
                        side_effect=[AskFlag('valid').set_result([label]), AskFlag('exit')]) as prompt, \
                  patch('src.api.calls.app.ManageTaskSchedules') as schedules:
                 WatchdogManager().run()
-                self.assertEqual(prompt.call_args.args[0][:2], ['Deferred Install / Update', 'Pausing'])
+                self.assertEqual(prompt.call_args.args[0][:3],
+                                 ['Deferred Install / Update', 'Pause Business Tasks', 'Pause System Updates'])
                 schedules.assert_called_once_with(action=action)
                 schedules.return_value.run.assert_called_once_with()
 
     def test_pause_submenu_runs_only_explicit_valid_choices(self):
-        choices = ['Pausing'] + ['Pause for 10 minutes', 'Pause for 60 minutes'] + ['Pause for longer'] * 8
+        choices = ['Pause Business Tasks'] + ['Pause for 10 minutes', 'Pause for 60 minutes'] + ['Pause for longer'] * 8
         choices.append('Manual Resume')
         selections = [AskFlag('valid').set_result([choice]) for choice in choices] + [AskFlag('exit')] * 2
         values = [AskFlag('valid').set_result([value])
@@ -48,12 +49,27 @@ class SchedulingMenuTest(unittest.TestCase):
                          ['Pause for 10 minutes', 'Pause for 60 minutes', 'Pause for longer', 'Manual Resume'])
         self.assertEqual([invocation for invocation in schedules.call_args_list
                           if invocation.kwargs['action'] != 'task-pause-status'],
-                         [call(action='pause-tasks', minutes=10), call(action='pause-tasks', minutes=60),
-                          call(action='pause-tasks', minutes=240), call(action='resume-tasks')])
+                         [call(action='pause-tasks', minutes=10, scope='business'),
+                          call(action='pause-tasks', minutes=60, scope='business'),
+                          call(action='pause-tasks', minutes=240, scope='business'),
+                          call(action='resume-tasks', scope='business')])
         self.assertEqual(error.call_count, 6)
 
+    def test_system_pause_menu_controls_only_system_scope(self):
+        choices = ['Pause System Updates', 'Pause for 10 minutes', 'Manual Resume']
+        selections = [AskFlag('valid').set_result([choice]) for choice in choices] + [AskFlag('exit')] * 2
+        with (TemporaryDirectory() as directory,
+              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory)),
+              patch('src.proj.util.cli.AskFor.Options', side_effect=selections),
+              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+            WatchdogManager().run()
+        self.assertEqual([invocation for invocation in schedules.call_args_list
+                          if invocation.kwargs['action'] != 'task-pause-status'],
+                         [call(action='pause-tasks', minutes=10, scope='system'),
+                          call(action='resume-tasks', scope='system')])
+
     def test_pausing_without_local_watchdog_returns_to_manager(self):
-        selections = [AskFlag('valid').set_result(['Pausing']), AskFlag('exit')]
+        selections = [AskFlag('valid').set_result(['Pause Business Tasks']), AskFlag('exit')]
         with (TemporaryDirectory() as directory,
               patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory) / 'missing'),
               patch('src.proj.util.cli.AskFor.Options', side_effect=selections) as menu,
@@ -124,19 +140,19 @@ class SchedulingMenuTest(unittest.TestCase):
 
     def test_pause_duration_reaches_installer(self):
         with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
-            ManageTaskSchedules(action='pause-tasks', minutes=60).run()
-        self.assertEqual(execute.call_args.args[0][-3:], ['pause-tasks', '--minutes', '60'])
+            ManageTaskSchedules(action='pause-tasks', minutes=60, scope='system').run()
+        self.assertEqual(execute.call_args.args[0][-5:], ['pause-tasks', '--minutes', '60', '--scope', 'system'])
 
     def test_installer_pause_duration_defaults_and_overrides(self):
         from src.automation.scheduling import installer, task_pause
 
-        for options, minutes in [([], 10), (['--minutes', '240'], 240)]:
+        for options, minutes, scope in [([], 10, 'all'), (['--minutes', '240', '--scope', 'business'], 240, 'business')]:
             with (self.subTest(options=options),
                   patch('sys.argv', ['installer', 'pause-tasks', *options]),
                   patch.object(task_pause, 'control', return_value='PAUSED') as control,
                   patch('src.proj.log.Logger.stdout')):
                 self.assertEqual(installer.main(), 0)
-                control.assert_called_once_with('pause-tasks', minutes=minutes)
+                control.assert_called_once_with('pause-tasks', minutes=minutes, scope=scope)
 
     def test_direct_call_defaults_to_read_only_preview(self):
         with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:

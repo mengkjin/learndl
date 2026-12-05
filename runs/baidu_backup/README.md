@@ -51,7 +51,7 @@
   ```
 
 - 对照原文件核对恢复结果与预期范围，检查网盘配额并执行 `touch "$backup_dir/enabled"`。生产 timer 会在下一轮启动。初始化先收集扫描清单，上传稳定内容，再追补改动。之后周日 03:00 上海时间开始盘点。错过的周期在服务恢复后补一次。存在活跃或读不到的候选时，十分钟后重新观察。
-- 要暂停新一轮，移走 `enabled`。需要立即中止当前批次时停止 `learndl-baidu-backup.service`。进度保存在 SQLite 中，恢复启用后会继续。保留目录中的状态库、上传会话和待核验包。
+- 临时暂停新一轮可使用 Watchdog Manager 的 **Pause Business Tasks**。已经开始的轮次继续运行。长期停用可移走 `enabled`，需要立即中止当前批次时可停止 `learndl-baidu-backup.service`。进度保存在 SQLite 中，恢复启用后会继续。保留目录中的状态库、上传会话和待核验包。参见 [Watchdog 暂停操作](../../configs/automation/README.md#临时暂停-watchdog-自动任务)。
 
 ## 恢复
 

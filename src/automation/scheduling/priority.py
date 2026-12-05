@@ -70,7 +70,9 @@ def blocker(store, task_class):
         return channels.blocker(store, task_class)
     if not enabled() or task_class in {'git', 'installation'}:
         return None
-    if git_due(store):
+    from .task_pause import paused
+    system_paused = paused(store.directory, scope='system', admission_locked=True)
+    if (read(store)['phase'] in {'checkout', 'blocked'} if system_paused else git_due(store)):
         return 'git_auto_update is due or awaiting checkout verification'
     if task_class == 'calendar':
         return None
@@ -78,7 +80,7 @@ def blocker(store, task_class):
         return 'calendar tasks are queued'
     if task_class == 'autofix':
         return None
-    if store.enabled():
+    if not system_paused and store.enabled():
         from .autofix import discover
         with store.connect(readonly=True) as db:
             from pathlib import Path

@@ -388,7 +388,7 @@ def worker():
                 return worker_observation(store, 'waiting', 'An earlier autofix still has an active or uncertain process scope')
             from . import channels
             from .task_pause import PAUSE_REASON, paused
-            if paused(store.directory):
+            if paused(store.directory, scope='system'):
                 return worker_observation(store, 'waiting', PAUSE_REASON)
             if channels.enabled():
                 return _channel_worker(store)

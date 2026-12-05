@@ -55,6 +55,12 @@ configuration files and retain their existing locations.
 
 ## Historical data maintenance
 
+Business and system pauses have independent deadlines. Business pause controls
+calendar and research admission, continuous maintenance, and new Baidu backup
+ticks. System pause controls automatic Git, patch and Autofix admission. Retain
+checkout verification and migration safety gates. Only business resume replays
+calendar slots.
+
 Continuous data maintenance uses a fixed scheduler service and discovers repair
 jobs from configs/automation/continuous.yaml. Ordinary priority lanes make it
 wait in the same process at the next safe checkpoint. Git, version patches and

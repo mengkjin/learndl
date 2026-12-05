@@ -16,6 +16,8 @@ from tempfile import TemporaryDirectory
 import time
 from typing import TextIO
 
+from src.automation.scheduling.pause_state import read_pauses
+
 from .remote import Baidu, RemoteError, atomic_json
 from .restore import catalog, restore
 from .worker import NODE_LIMIT, PackingStopped, Worker
@@ -116,8 +118,13 @@ def main(argv: list[str] | None = None) -> int:
         path = state / 'status.json'
         _emit(json.loads(path.read_text()) if path.exists() else {'phase': 'initial'}, sys.stdout)
         return 0
-    if args.command == 'tick' and not args.sample and not (state / 'enabled').is_file():
-        return 0
+    if args.command == 'tick' and not args.sample:
+        if not (state / 'enabled').is_file():
+            return 0
+        if pause_control := config.get('pause_control'):
+            business = read_pauses(Path(pause_control)).get('business')
+            if business and business['expires_at'] > time.time():
+                return 0
     target = (credential.parent / 'target').read_text().strip()
     if not target.startswith('/') or target == '/' or '..' in target.split('/') or target.endswith('/'):
         raise ValueError('Configure a dedicated absolute Baidu backup directory in target')

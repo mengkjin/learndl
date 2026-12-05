@@ -281,6 +281,72 @@ class ChannelsTest(unittest.TestCase):
             code.assert_not_called()
             update.assert_not_called()
 
+    def test_pause_scopes_admit_the_other_group_and_resume_independently(self):
+        from src.automation.scheduling import task_pause
+
+        def automatic(kind):
+            return maintenance_gate.permit(task_class=kind, directory=self.control, blocking=False, automatic=True)
+
+        def blocked(kind):
+            with self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'paused by operator'), automatic(kind):
+                self.fail('Paused scope admitted automatic work')
+
+        with patch.object(task_pause, 'time', return_value=1000) as clock:
+            task_pause.control('pause-tasks', self.control, scope='business', minutes=60)
+            for kind in ('research', 'data', 'independent'):
+                blocked(kind)
+            for kind in ('git', 'autofix:fix'):
+                with automatic(kind):
+                    pass
+            task_pause.control('pause-tasks', self.control, scope='system', minutes=10)
+            blocked('git')
+            with patch.object(time, 'time', return_value=1001):
+                self.store.enqueue('weekly_update', 100)
+            clock.return_value = 1600
+            self.assertFalse(task_pause.paused(self.control, scope='system'))
+            self.assertEqual(task_pause.replay_slots(self.store), set())
+            blocked('data')
+            task_pause.control('pause-tasks', self.control, scope='system')
+            task_pause.control('resume-tasks', self.control, scope='business')
+            self.assertEqual(task_pause.replay_slots(self.store), {'weekly_update:100'})
+            with automatic('data'):
+                pass
+            blocked('git')
+            blocked('autofix:fix')
+
+    def test_legacy_pause_can_resume_one_scope_without_unpausing_the_other(self):
+        from src.automation.scheduling import task_pause
+
+        marker = self.control / 'automatic-tasks.paused'
+        marker.write_text(json.dumps({'started_at': 1000, 'expires_at': 1600}))
+        with patch.object(task_pause, 'time', return_value=1010):
+            self.assertTrue(task_pause.paused(self.control, scope='business'))
+            self.assertTrue(task_pause.paused(self.control, scope='system'))
+            task_pause.control('resume-tasks', self.control, scope='system')
+            self.assertFalse(marker.exists())
+            self.assertTrue(task_pause.paused(self.control, scope='business'))
+            self.assertFalse(task_pause.paused(self.control, scope='system'))
+
+    def test_system_pause_ignores_waiting_updates_but_keeps_checkout_gate(self):
+        from src.automation.scheduling import data_maintenance, task_pause, training_maintenance
+
+        channels.reserve(self.store, 'git', channels.GROUPS)
+        training_maintenance.publish_request('patch', 'test-version', directory=self.base)
+        with (patch.object(task_pause, 'state_dir', return_value=self.control),
+              patch.object(data_maintenance, 'runtime_dir', return_value=self.base),
+              patch.object(training_maintenance, 'runtime_dir', return_value=self.base),
+              patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control),
+              patch('src.automation.scheduling.install_request.current', return_value={}),
+              patch('src.proj.util.script.fit_lock.FitLock.production_requested', return_value=False)):
+            self.assertEqual(data_maintenance._system_request(), 'patch maintenance')
+            self.assertIsNotNone(training_maintenance.maintenance_request('research'))
+            task_pause.control('pause-tasks', self.control, scope='system')
+            self.assertIsNone(data_maintenance._system_request())
+            self.assertIsNone(training_maintenance.maintenance_request('research'))
+            priority.write(self.store, {'phase': 'checkout', 'target': 'a' * 40, 'last_completed': 0})
+            self.assertEqual(data_maintenance._system_request(), 'Git verification')
+            self.assertEqual(channels.blocker(self.store, 'data'), 'Git checkout requires verification')
+
     def test_operator_pause_preserves_distinct_slots_and_replays_each_once(self):
         from src.automation.scheduling.task_pause import control
 

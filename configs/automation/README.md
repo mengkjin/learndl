@@ -36,22 +36,31 @@ continue to use the exact script path authorized for that request.
 
 在服务器 CLI Hub 选择 **Non-Research Operations → Watchdog Manager**，管理器会在当前终端工作区的分屏打开。
 暂停操作需要在已安装 Watchdog 的主机和项目副本中执行。
-第二项 **Pausing** 显示当前状态和预计恢复时间，可暂停 10 分钟、60 分钟、自定义分钟数，或手动恢复。
-自定义范围为 1 至 240 分钟。同一轮暂停从首次暂停起最多持续 240 分钟，超限时保留原截止时间。
-截止时间在本机保存，关闭 CLI 或重启服务器后依然有效。到期后的下一次调度会恢复自动准入。
+**Pause Business Tasks** 管理日更、强制日更、周更、生产模型更新、夜间维护、持续维护、
+百度网盘备份、闲时训练、自动续训、因子序列验证和 RL 实验。
+**Pause System Updates** 管理自动 Git 更新、自动版本补丁和 Autofix。
+两项各自显示状态和预计恢复时间，支持暂停 10 分钟、60 分钟、自定义 1 至 240 分钟和手动恢复。
+每项从首次暂停起最多延长至 240 分钟。截止时间保存在本机，关闭 CLI 或重启后仍有效。
 
 也可在服务器项目目录运行以下命令。省略 `--minutes` 时默认暂停 10 分钟。
 
 ```bash
-bash runs/install_schedules.sh pause-tasks --minutes 60
+bash runs/install_schedules.sh pause-tasks --scope business --minutes 60
+bash runs/install_schedules.sh pause-tasks --scope system --minutes 10
 bash runs/install_schedules.sh task-pause-status
-bash runs/install_schedules.sh resume-tasks
+bash runs/install_schedules.sh resume-tasks --scope business
+bash runs/install_schedules.sh resume-tasks --scope system
 ```
 
-暂停后，已经获得准入的作业继续执行。处理存档前，检查状态为 `PAUSED` 且共享执行锁为
-`idle`，并确认你手动启动的其他工具已经结束。手动 CLI 始终按原有锁和权限运行。
-Watchdog 的监控、邮件和定时登记继续运行。定时业务、闲时训练、续训、自动 Git 更新、
-版本补丁和 Autofix 的执行等待恢复。手动批准的安装仍按原安装流程执行。
+旧命令省略 `--scope` 时仍同时控制两项。升级前已经生效的全局暂停保留原截止时间，
+随后可分别恢复。
+
+业务暂停后，持续维护在安全断点退出，恢复后从账本续跑。其余已获得准入的业务继续执行，
+包括正在执行的一轮百度网盘备份。处理存档前，可分别检查共享执行锁和备份服务状态。
+Watchdog 的监控、邮件和定时登记继续运行，手动批准的安装仍走原安装流程。
+仅暂停系统更新时，业务可以继续通过正常准入；已切换但待验证的 Git 和未完成的版本迁移仍受原有保护。
+
+首次升级后按安装预览更新 Watchdog，百度网盘备份的独立工作包和本地配置需要一并更新。
 
 恢复后，现有 worker 在下一轮调度中处理仍符合条件的任务。暂停截止前已入队的定时请求保留各自的
 时段和队列身份，按原优先级执行。截止后入队的请求按原重叠策略处理。已关闭的夜间维护、RCQuant 时段仍会过期。工作清单

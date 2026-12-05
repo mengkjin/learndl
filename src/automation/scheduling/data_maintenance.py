@@ -189,11 +189,20 @@ def _yield_reason():
 def _system_request():
     from . import channels, install_request, priority
     from .autofix_store import Store, state_dir
+    from .task_pause import paused
 
     installation = install_request.current()
     if (installation.get('phase') in {'draining', 'installing', 'repair_required'} or
             (installation.get('phase') == 'waiting' and installation.get('expires_at', 0) > time.time())):
         return 'watchdog installation'
+    store = Store(state_dir())
+    if paused(store.directory):
+        return 'scheduled tasks paused'
+    git = priority.read(store)
+    if git['phase'] in {'checkout', 'blocked'}:
+        return 'Git verification'
+    if paused(store.directory, scope='system'):
+        return None
     for kind in ('patch', 'git'):
         try:
             request = json.loads((runtime_dir() / f'training-{kind}-request.json').read_text())
@@ -201,13 +210,11 @@ def _system_request():
             continue
         if request.get('expires_at', 0) > time.time():
             return f'{kind} maintenance'
-    store = Store(state_dir())
-    if priority.read(store)['phase'] in {'draining', 'checkout', 'blocked'}:
+    if git['phase'] == 'draining':
         return 'Git verification'
     if channels.request(store, 'git').get('phase') == 'waiting':
         return 'Git update'
-    from .task_pause import paused
-    return 'scheduled tasks paused' if paused(store.directory) else None
+    return None
 
 
 def _pulse(state):

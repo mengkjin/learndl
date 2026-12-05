@@ -21,6 +21,7 @@ def state_dir() -> Path:
 
 def backup_targets() -> dict[Path, str]:
     from src.proj import PATH
+    from .autofix_store import state_dir as control_state
 
     directory = state_dir()
     buffer = BytesIO()
@@ -28,10 +29,14 @@ def backup_targets() -> dict[Path, str]:
         sources = ROOT / 'src' / 'automation' / 'baidu_backup'
         for path in sorted(sources.glob('*.py')):
             archive.writestr(ZipInfo(f'baidu_backup/{path.name}'), path.read_bytes(), compress_type=ZIP_DEFLATED)
+        for package in ('src', 'src/automation', 'src/automation/scheduling'):
+            archive.writestr(ZipInfo(f'{package}/__init__.py'), b'')
+        archive.writestr(ZipInfo('src/automation/scheduling/pause_state.py'),
+                         Path(__file__).with_name('pause_state.py').read_bytes(), compress_type=ZIP_DEFLATED)
         archive.writestr(ZipInfo('__main__.py'), b'from baidu_backup.cli import main\nraise SystemExit(main())\n')
     config = {'state': str(directory), 'data': str(PATH.data), 'models': str(PATH.model),
               'runtime': str(PATH.runtime), 'reserve_bytes': 5 * 1024**3,
-              'bridge': str(directory / 'baidu-sdk')}
+              'bridge': str(directory / 'baidu-sdk'), 'pause_control': str(control_state())}
     return {directory / 'worker.pyz': buffer.getvalue().hex(),
             directory / 'worker.json': json.dumps(config, sort_keys=True).encode().hex()}
 

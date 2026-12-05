@@ -59,6 +59,7 @@ def publish_request(kind, identity=None, *, directory=None, interval=60):
 def maintenance_request(group):
     from . import install_request
     from .runtime import boot_id
+    from .task_pause import paused
 
     row = install_request.current()
     impact = row.get('admission_plan', {}).get('impact', {})
@@ -68,13 +69,14 @@ def maintenance_request(group):
             and impact.get('mode', 'exclusive') == 'exclusive'
             and (groups is None or group in groups)):
         return {'kind': 'installation', 'id': row['id']}
-    for kind in ('patch', 'git'):
-        try:
-            request = json.loads((runtime_dir() / f'training-{kind}-request.json').read_text())
-            if request['expires_at'] > time.time():
-                return request
-        except FileNotFoundError:
-            continue
+    if not paused(scope='system'):
+        for kind in ('patch', 'git'):
+            try:
+                request = json.loads((runtime_dir() / f'training-{kind}-request.json').read_text())
+                if request['expires_at'] > time.time():
+                    return request
+            except FileNotFoundError:
+                continue
     from src.proj.util.script.fit_lock import FitLock
     if FitLock.production_requested():
         return {'kind': 'production_model_update', 'id': 'production-fit'}

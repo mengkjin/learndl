@@ -676,12 +676,16 @@ def main() -> int:
     parser.add_argument('--approved-head', help=argparse.SUPPRESS)
     parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
     parser.add_argument('--minutes', type=int, help=f'Pause duration in minutes (1 to {MAX_MINUTES})')
+    parser.add_argument('--scope', choices=['business', 'system', 'all'],
+                        help='Pause scope for pause-tasks, resume-tasks or task-pause-status (default: all)')
     args = parser.parse_args()
     if args.approved_head is not None:
         if args.action != 'defer' or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', args.approved_head):
             parser.error('--approved-head requires defer and a full Git commit ID')
     if args.minutes is not None and args.action != 'pause-tasks':
         parser.error('--minutes is only valid with pause-tasks')
+    if args.scope is not None and args.action not in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
+        parser.error('--scope is only valid with a pause or resume operation')
     if args.action == 'upgrade':
         if args.diff:
             parser.error('Use plan --diff to preview installation changes')
@@ -690,7 +694,7 @@ def main() -> int:
         from src.proj.log import Logger
         from .task_pause import control
         minutes = DEFAULT_MINUTES if args.minutes is None else args.minutes
-        Logger.stdout(control(args.action, minutes=minutes), vb_level=0)
+        Logger.stdout(control(args.action, minutes=minutes, scope=args.scope or 'all'), vb_level=0)
         return 0
     if args.action in {'authorize-retiming', 'revoke-retiming'}:
         from .install_check import authorize

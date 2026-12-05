@@ -399,7 +399,7 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     if not MACHINE.platform_server:
         return {'status': 'skipped', 'reason': 'server only'}
     from .task_pause import PAUSE_REASON, paused
-    if paused():
+    if paused(scope='system'):
         return {'status': 'deferred', 'reason': PAUSE_REASON}
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -803,7 +803,7 @@ def main(*, verify_only=False):
     if not channels.enabled():
         return 0
     from .task_pause import paused
-    if paused():
+    if paused(scope='system'):
         return 0
     options = config['watchdog']['jobs'].get('git_auto_update', {})
     try:

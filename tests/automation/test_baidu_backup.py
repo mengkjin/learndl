@@ -8,6 +8,8 @@ from hashlib import md5, sha256
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -66,6 +68,35 @@ class Cloud(Baidu):
 
 
 class BackupTest(unittest.TestCase):
+    def test_packaged_backup_obeys_business_pause_even_without_credentials(self):
+        from src.automation.scheduling import autofix_store, backup_service
+        from src.automation.scheduling.task_pause import control
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            state = base / 'backup'
+            state.mkdir()
+            (state / 'enabled').touch()
+            pauses = base / 'autofix'
+            autofix_store.initialize(pauses, base / 'checkout')
+            control('pause-tasks', pauses, scope='business')
+            with (patch.object(backup_service, 'state_dir', return_value=state),
+                  patch.object(autofix_store, 'state_dir', return_value=pauses)):
+                for path, content in backup_service.backup_targets().items():
+                    path.write_bytes(bytes.fromhex(content))
+            result = subprocess.run([sys.executable, '-I', str(state / 'worker.pyz'),
+                                     '--config', str(state / 'worker.json'), 'tick'],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((state / 'worker.lock').exists())
+
+            control('resume-tasks', pauses, scope='business')
+            control('pause-tasks', pauses, scope='system')
+            (state / 'target').write_text('/backup')
+            with patch('src.automation.baidu_backup.cli._run', return_value=0) as run:
+                self.assertEqual(main(['--config', str(state / 'worker.json'), 'tick']), 0)
+            run.assert_called_once()
+
     def test_initial_catchup_and_weekly_deletion_restore_without_catalog(self):
         with TemporaryDirectory() as directory:
             base = Path(directory).resolve()
