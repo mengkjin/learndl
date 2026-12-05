@@ -1,0 +1,314 @@
+"""Track maintenance worklist outcomes and publish deduplicated notifications."""
+from __future__ import annotations
+
+__all__ = ['Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs', 'nightly_idle', 'timeout', 'reconcile_continuous']
+
+from collections.abc import Callable
+from contextlib import closing
+from hashlib import sha256
+from importlib import import_module
+import json
+import re
+import sqlite3
+import time
+from typing import NamedTuple, TypedDict
+
+from src.automation.paths import ROOT
+from src.automation.scheduling.config import read_yaml, runtime_dir
+from src.automation.scheduling.data_maintenance import TASK, MaintenanceYield, checkpoint, report
+
+_NIGHT = 'nightly_maintenance'
+_ID = re.compile(r'[a-z][a-z0-9_]*')
+
+
+class StageContract(TypedDict):
+    revision: str
+    after: list[str]
+
+
+class Job(NamedTuple):
+    identity: str
+    revision: str
+    handler: str
+    after: tuple[str, ...] = ()
+    stages: dict[str, StageContract] | None = None
+    ranges: list[list[int]] | None = None
+
+    @property
+    def key(self) -> str:
+        return f'{self.identity}/{self.revision}'
+
+
+def _declarations():
+    return read_yaml(ROOT / 'configs/automation/continuous.yaml')
+
+
+def _continuous(config=None):
+    rows = (config or _declarations())['tasks']
+    jobs = [Job(row['id'], row['revision'], row['handler'], tuple(row.get('after', ())),
+                {key: StageContract(revision=value['revision'], after=sorted(value.get('after', [])))
+                 for key, value in row.get('stages', {}).items()}, row.get('ranges', [])) for row in rows]
+    prior = set()
+    for job in jobs:
+        if (job.identity in prior or not _ID.fullmatch(job.identity) or not _ID.fullmatch(job.revision)
+                or not set(job.after) <= prior or not job.handler.startswith('src.') or job.handler.count(':') != 1):
+            raise ValueError(f'Invalid continuous maintenance declaration: {job}')
+        prior.add(job.identity)
+    return jobs
+
+
+def nightly_jobs(names):
+    moved = {'minute_downstream', 'factor_formula_repair'}
+    revisions = read_yaml(ROOT / 'configs/automation/nightly.yaml').get('revisions', {})
+    return [Job(name, revisions.get(name, 'history_v1'), '') for name in names if name not in moved]
+
+
+def nightly_idle(names):
+    jobs = nightly_jobs(names)
+    with closing(_db()) as db:
+        row = db.execute('SELECT state FROM channel_state WHERE channel=?', (_NIGHT,)).fetchone()
+        return bool(row and row[0] == 'idle:' + ','.join(job.key for job in jobs))
+
+
+def _db():
+    path = runtime_dir() / 'data-maintenance' / 'work.sqlite'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=10)
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS maintenance_nights (
+            day TEXT PRIMARY KEY, deadline REAL, plan TEXT, run TEXT, result TEXT, closed INT DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS night_clock (day TEXT, slots TEXT, pending TEXT, tz TEXT, cutoff TEXT, grace INT);
+        CREATE TABLE IF NOT EXISTS notice_logs (id TEXT PRIMARY KEY, path TEXT);
+        CREATE TABLE IF NOT EXISTS notice_recent_stages (id TEXT PRIMARY KEY, available REAL);
+        CREATE TABLE IF NOT EXISTS continuous_manifest (singleton INT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS continuous_stages (
+            key TEXT PRIMARY KEY, state TEXT, progress INT DEFAULT 0, reported INT DEFAULT 0,
+            reported_at REAL, position TEXT);
+        CREATE TABLE IF NOT EXISTS continuous_log (singleton INT PRIMARY KEY, segment TEXT);
+        CREATE TABLE IF NOT EXISTS work (
+            channel TEXT, job TEXT, status TEXT, detail TEXT, retry REAL, PRIMARY KEY(channel,job));
+        CREATE TABLE IF NOT EXISTS notices (
+            id TEXT PRIMARY KEY, channel TEXT, status TEXT, detail TEXT, smtp INT, sent INT DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS channel_state (
+            channel TEXT PRIMARY KEY, state TEXT, sequence INT);
+    """)
+    return db
+
+
+def _states(db, channel):
+    return {key: (status, detail, retry) for key, status, detail, retry in db.execute(
+        'SELECT job,status,detail,retry FROM work WHERE channel=?', (channel,))}
+
+
+def _remaining(jobs, states):
+    done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
+    return {job.key: (states.get(job.key, ('', '', 0.))[2] if set(job.after) <= done else float('inf'))
+            for job in jobs if job.identity not in done}
+
+
+def reconcile_continuous(commit):
+    from src.automation.maintenance_stages import reconcile
+
+    config = _declarations()
+    reconcile(_continuous(config), config.get('mechanism', 1), commit)
+
+
+def ready(channel):
+    with closing(_db()) as db:
+        return _remaining(_continuous(), _states(db, channel))
+
+
+def _event(db, channel, status, detail, smtp, key, *, log=None):
+    identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
+    db.execute('INSERT OR IGNORE INTO notices(id,channel,status,detail,smtp) VALUES (?,?,?,?,?)',
+               (identity, channel, status, detail, int(smtp)))
+    if channel == TASK and status == 'stage complete':
+        db.execute('INSERT OR IGNORE INTO notice_recent_stages VALUES (?,?)', (identity, time.time() + 10))
+    if log is not None:
+        db.execute('INSERT OR IGNORE INTO notice_logs VALUES (?,?)', (identity, log))
+
+
+def _idle(db, channel, jobs, *, email):
+    state = 'idle:' + ','.join(job.key for job in jobs)
+    row = db.execute('SELECT state,sequence FROM channel_state WHERE channel=?', (channel,)).fetchone()
+    if not row or row[0] != state:
+        sequence = row[1] + 1 if row else 1
+        states = _states(db, channel)
+        detail = '\n'.join(f'{job.identity}: {states[job.key][1]}' for job in jobs) or 'No enabled work.'
+        candidate = None
+        if channel == TASK and jobs:
+            candidate = db.execute("""
+                SELECT notices.id FROM notices JOIN notice_recent_stages USING(id)
+                WHERE sent=0 AND available>? ORDER BY notices.rowid DESC LIMIT 1
+            """, (time.time(),)).fetchone()
+        if candidate:
+            db.execute("UPDATE notices SET status='stage and worklist complete',detail=detail||? WHERE id=?",
+                       ('\nAll continuous maintenance work is complete.\n' + detail, candidate[0]))
+            db.execute('DELETE FROM notice_recent_stages WHERE id=?', candidate)
+        else:
+            _event(db, channel, 'complete' if jobs else 'idle', detail, email, f'{state}:{sequence}')
+        db.execute('INSERT OR REPLACE INTO channel_state VALUES (?,?,?)', (channel, state, sequence))
+    report(channel, status='idle', completed=len(jobs), total=len(jobs))
+
+
+def finish_empty(channel):
+    with closing(_db()) as db, db:
+        _idle(db, channel, _continuous(), email=False)
+
+
+def failure(channel, detail):
+    from src.automation.scheduling.data_maintenance import head
+    with closing(_db()) as db, db:
+        _event(db, channel, 'error', detail, True, f'error:{head()}:{detail}')
+    report(channel, status='error', reason=detail)
+
+
+def timeout(run, checkpoint_state):
+    detail = (f'No safe checkpoint reached within 15 minutes. Git {run["maintenance_head"]}, run {run["id"]}.'
+              f'\nLast checkpoint: {json.dumps(checkpoint_state, sort_keys=True, ensure_ascii=False)}')
+    with closing(_db()) as db, db:
+        archive = db.execute("SELECT detail FROM notices WHERE channel=? AND status LIKE 'stage%complete' "
+                             "ORDER BY rowid DESC LIMIT 1", (TASK,)).fetchone()
+        detail += '\nLast reported stage: ' + (archive[0] if archive else 'none')
+        _event(db, TASK, 'checkpoint timeout', detail, True, f'timeout:{run["id"]}')
+
+
+def deliver(sender):
+    from src.automation.artifact_exchange.mail_spool import retain
+    from src.proj import MACHINE, PATH
+    from src.proj.util.web.emailer import Email
+
+    with closing(_db()) as db:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute("""
+                SELECT notices.id,channel,status,detail,smtp,path FROM notices
+                LEFT JOIN notice_logs ON notice_logs.id=notices.id
+                LEFT JOIN notice_recent_stages ON notice_recent_stages.id=notices.id
+                WHERE sent=0 AND (available IS NULL OR available<=?) ORDER BY notices.rowid LIMIT 20
+            """, (time.time(),)).fetchall()
+            db.executemany('DELETE FROM notice_recent_stages WHERE id=?', ((row[0],) for row in rows))
+        all_sent = True
+        for identity, channel, status, detail, smtp, segment in rows:
+            title = f'{status.title()} - {channel.replace("_", " ").title()}'
+            attachments = [runtime_dir() / 'data-maintenance' / 'segments' / segment] if segment else []
+            message = Email.message(title, detail, local_only=not (smtp and MACHINE.emailable),
+                                    attachments=attachments)
+            if not retain(PATH.email_outbox, message, notification_id=identity, task=channel,
+                          smtp=bool(smtp and MACHINE.emailable)):
+                all_sent = False
+                continue
+            if smtp and MACHINE.emailable and not sender(title, detail, delivery_id=identity, already_retained=True,
+                                                          queue_on_failure=False, attachments=attachments):
+                all_sent = False
+                continue
+            with db:
+                db.execute('UPDATE notices SET sent=? WHERE id=?',
+                           (1 if smtp and MACHINE.emailable else -1, identity))
+    return all_sent
+
+
+def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages=None):
+    from src.data.download.other_source.rcquant.storage import SpaceDeferred, disk_full
+    from src.proj import Logger
+
+    completed_work = False
+    outcomes = []
+    errors = []
+    with closing(_db()) as db:
+        for index, job in enumerate(jobs):
+            states = _states(db, channel)
+            remaining = _remaining(jobs, states)
+            if remaining.get(job.key, float('inf')) > time.time():
+                continue
+            previous = states.get(job.key)
+            with db:
+                db.execute("UPDATE channel_state SET state='active' WHERE channel=?", (channel,))
+            report(channel, status='running', task=job.identity, completed=len(jobs) - len(remaining), total=len(jobs))
+            try:
+                guard()
+                status, detail = execute(job)
+            except MaintenanceYield:
+                raise
+            except Exception as exc:
+                if isinstance(exc, SpaceDeferred) or disk_full(exc):
+                    status, detail = 'space deferred', str(exc)
+                else:
+                    status, detail = 'error', f'{type(exc).__name__}: {exc}'
+                    errors.append((job.identity, exc))
+            Logger.info(f'{channel} {job.identity} {status}, {detail}', vb_level=0)
+            outcomes.append(f'{job.identity}: {status} — {detail}')
+            changed = not previous or previous[0] != status
+            retry = 0 if status == 'complete' else time.time() + (60 if channel == _NIGHT else 900)
+            stops_pass = status in ('space deferred', 'deadline deferred', 'skipped')
+            if status == 'complete' and 'previously published' not in detail and not detail.startswith('no work'):
+                completed_work = True
+            with db:
+                if status not in ('deadline deferred', 'skipped'):
+                    db.execute('INSERT OR REPLACE INTO work VALUES (?,?,?,?,?)',
+                           (channel, job.key, status, detail, retry))
+                if channel != _NIGHT and status not in ('complete', 'deadline deferred', 'skipped') and (
+                        changed or (status == 'error' and previous and previous[1] != detail)):
+                    _event(db, channel, status, f'{job.identity}: {detail}', True, f'{job.key}:{status}:{time.time()}')
+                if night is not None:
+                    from src.automation.maintenance_nights import finish
+
+                    later = _remaining(jobs, _states(db, channel))
+                    if stops_pass or not any(later.get(item.key, float('inf')) <= time.time()
+                                             for item in jobs[index + 1:]):
+                        finish(db, night, jobs, '\n'.join(outcomes), previously_complete=not completed_work)
+            if stops_pass:
+                break
+        remaining = _remaining(jobs, _states(db, channel))
+        if not remaining:
+            with db:
+                _idle(db, channel, jobs, email=completed_work and channel != _NIGHT and stages is None)
+        else:
+            pending = _states(db, channel)
+            report(channel, status='error' if errors else 'pending',
+                   completed=len(jobs) - len(remaining), total=len(jobs),
+                   reason='; '.join(f'{key}: {pending[key][0]} ({pending[key][1]})'
+                                    for key in remaining if key in pending))
+    if errors:
+        job_id, cause = errors[0]
+        raise RuntimeError(f'{job_id}: {cause}') from cause
+
+
+def run_continuous():
+    from src.automation.maintenance_stages import StageReports
+
+    lease = checkpoint()
+    reports = StageReports()
+    lease.stage_reports = reports
+    jobs = _continuous()
+    by_id = {job.identity: job for job in jobs}
+    try:
+        def execute(job):
+            from src.proj import CALENDAR
+
+            lease(task=job.identity, stage='initializing', item='')
+            module, name = job.handler.split(':')
+            handler = getattr(import_module(module), name)
+            reports.job = job
+            reports.parents = reports.dependency_contract(job, by_id)
+            details = []
+            scopes = reports.work_scopes(job)
+            for scope in scopes:
+                if scope and CALENDAR.td(scope[1]).as_int() > int(CALENDAR.updated()):
+                    return 'waiting on data', f'Requested historical range {scope[0]}–{scope[1]} exceeds available dates'
+                reports.scope = scope
+                reports.confirmed.clear()
+                status, detail = handler(lease, time.time())
+                if status != 'complete':
+                    return status, detail
+                details.append(detail)
+            return 'complete', '\n'.join(details)
+
+        with reports.capture():
+            run_work(TASK, jobs, execute, lease, stages=reports)
+    except MaintenanceYield as exc:
+        report(TASK, status='waiting', reason=str(exc), **lease.position)
+        from src.proj.util.script import ScriptResult
+        return ScriptResult.deferred(str(exc))
+    finally:
+        lease.close()

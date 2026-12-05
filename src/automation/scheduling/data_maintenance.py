@@ -1,0 +1,344 @@
+"""Coordinate cooperative data maintenance and supervise its safe checkpoints."""
+from __future__ import annotations
+
+__all__ = ['TASK', 'Checkpoint', 'configured', 'enabled', 'priority_scope', 'checkpoint', 'tick', 'head',
+           'read', 'report', 'snapshot', 'priority_fds', 'expired_checkpoint', 'record_timeout', 'MaintenanceYield']
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+import json
+import os
+import sqlite3
+import subprocess
+import time
+
+import portalocker
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.automation.maintenance_stages import StageReports
+
+from src.automation.paths import ROOT
+from src.shared.file_ops import atomic_json
+
+from .config import installed_config, runtime_dir
+
+TASK = 'continuous_maintenance'
+LIMIT = 900
+_PRIORITY = frozenset(('daily_update', 'daily_update_force', 'production_model_update',
+                       'weekly_update', 'nightly_maintenance', 'rcquant_sec_none'))
+_priority_leases: ContextVar[tuple[int, ...]] = ContextVar('data_maintenance_priority', default=())
+
+
+class MaintenanceYield(Exception):
+    """Leave the business process so pending system maintenance can run."""
+
+
+def _jobs(config):
+    config = installed_config() if config is None else config
+    return config.get('watchdog', {}).get('jobs', {}) if config else {}
+
+
+def configured(config=None):
+    return TASK in _jobs(config)
+
+
+def enabled(config=None):
+    return bool(_jobs(config).get(TASK, {}).get('enabled'))
+
+
+def head():
+    return subprocess.check_output(('git', 'rev-parse', 'HEAD'), cwd=ROOT, text=True, timeout=10).strip()
+
+
+def _directory():
+    return runtime_dir() / 'data-maintenance'
+
+
+def read(name):
+    try:
+        return json.loads((_directory() / (name + '.json')).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def report(channel, **row):
+    previous = read(channel)
+    previous.pop('updated_at', None)
+    if previous != row:
+        atomic_json(_directory() / (channel + '.json'), {'updated_at': time.time(), **row})
+
+
+def snapshot(directory):
+    result = {}
+    for channel in ('nightly_maintenance', TASK):
+        try:
+            row = json.loads((directory / 'data-maintenance' / (channel + '.json')).read_text())
+        except (FileNotFoundError, ValueError):
+            continue
+        result[channel] = row
+    active = result.get(TASK)
+    quarantine_path = directory / 'data-maintenance' / 'quarantine.json'
+    try:
+        quarantine = json.loads(quarantine_path.read_text())
+    except (FileNotFoundError, ValueError):
+        quarantine = {}
+    if quarantine and (not active or active.get('head') in (None, quarantine['head'])):
+        result[TASK] = quarantine.get('checkpoint', {}) | {
+            'status': 'stopped', 'reason': '15 minutes without a safe checkpoint',
+            'head': quarantine['head'], 'run': quarantine['run'],
+        }
+    _add_notices(directory / 'data-maintenance', result)
+    return result
+
+
+def _add_notices(folder, channels):
+    from contextlib import closing
+    from pathlib import Path
+
+    database = folder / 'work.sqlite'
+    if not database.is_file():
+        return
+    try:
+        with closing(sqlite3.connect(f'{database.as_uri()}?mode=ro', uri=True, timeout=.2)) as db:
+            for channel in ('nightly_maintenance', TASK):
+                rows = db.execute("""
+                    SELECT notices.id,status,detail,smtp,sent,path FROM notices LEFT JOIN notice_logs USING(id)
+                    WHERE channel=? ORDER BY notices.rowid DESC LIMIT 8
+                """, (channel,)).fetchall()
+                notices = []
+                for identity, status, detail, smtp, sent, segment in rows:
+                    entry = dict(id=identity, status=status, detail=detail[:4000],
+                                 delivery='archived' if sent < 0 or (sent and not smtp) else 'sent' if sent else 'queued')
+                    if segment and Path(segment).name == segment:
+                        try:
+                            with (folder / 'segments' / segment).open('rb') as stream:
+                                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 12000))
+                                entry['log'] = stream.read(12000).decode('utf-8', 'replace')
+                        except OSError:
+                            pass
+                    notices.append(entry)
+                if notices:
+                    channels.setdefault(channel, {'status': 'pending'})['notices'] = notices
+    except sqlite3.Error:
+        # Older workers and transient DB locks still have channel status.
+        return
+
+
+def priority_fds() -> tuple[int, ...]:
+    return _priority_leases.get()
+
+
+def _lock(name, flags):
+    folder = _directory()
+    folder.mkdir(parents=True, exist_ok=True)
+    return portalocker.Lock(folder / (name + '.lock'), mode='a+', timeout=0,
+                            flags=flags | portalocker.LOCK_NB)
+
+
+@contextmanager
+def priority_scope(task, *, wait=True):
+    """Advertise a priority request for the lifetime of its execution lease."""
+    if task not in _PRIORITY or priority_fds() or not enabled():
+        yield
+        return
+    from .maintenance_gate import MaintenanceBusy
+
+    folder = _directory()
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / 'priority.lock').open('a+') as intent, (folder / 'compute.lock').open('a+') as gate:
+        # Closing a descriptor instead of unlocking keeps an inherited
+        # worker's lease valid even if its launcher exits unexpectedly.
+        portalocker.lock(intent, portalocker.LOCK_SH)
+        while True:
+            try:
+                portalocker.lock(gate, portalocker.LOCK_SH | portalocker.LOCK_NB)
+                break
+            except portalocker.LockException as exc:
+                if not wait:
+                    raise MaintenanceBusy('Waiting for a safe continuous-maintenance checkpoint') from exc
+                time.sleep(.5)
+        token = _priority_leases.set((intent.fileno(), gate.fileno()))
+        try:
+            yield
+        finally:
+            _priority_leases.reset(token)
+
+
+def _yield_reason():
+    from .autofix_store import Store, state_dir
+    from .calendar_lanes import eligibility
+    from .task_pause import paused
+
+    store = Store(state_dir())
+    if paused(store.directory):
+        return None
+    config = installed_config()
+    if config:
+        for key, name in store.scheduled():
+            if name in _PRIORITY and name in config['tasks'] and eligibility(name, key, config)[0] == 'ready':
+                return name
+    try:
+        with _lock('priority', portalocker.LOCK_EX):
+            return None
+    except portalocker.LockException:
+        return 'daily, weekly or nightly maintenance'
+
+
+def _system_request():
+    from . import channels, install_request, priority
+    from .autofix_store import Store, state_dir
+
+    installation = install_request.current()
+    if (installation.get('phase') in {'draining', 'installing', 'repair_required'} or
+            (installation.get('phase') == 'waiting' and installation.get('expires_at', 0) > time.time())):
+        return 'watchdog installation'
+    for kind in ('patch', 'git'):
+        try:
+            request = json.loads((runtime_dir() / f'training-{kind}-request.json').read_text())
+        except FileNotFoundError:
+            continue
+        if request.get('expires_at', 0) > time.time():
+            return f'{kind} maintenance'
+    store = Store(state_dir())
+    if priority.read(store)['phase'] in {'draining', 'checkout', 'blocked'}:
+        return 'Git verification'
+    if channels.request(store, 'git').get('phase') == 'waiting':
+        return 'Git update'
+    from .task_pause import paused
+    return 'scheduled tasks paused' if paused(store.directory) else None
+
+
+def _pulse(state):
+    run = os.environ['LEARNDL_MANAGED_RUN']
+    atomic_json(_directory() / f'checkpoint-{run}.json', {'checkpoint_at': time.time(), **state, 'monotonic': time.monotonic()})
+
+
+class Checkpoint:
+    def __init__(self):
+        self.gate = _lock('compute', portalocker.LOCK_EX)
+        self.acquired = False
+        self.position = {}
+        self.last_report = 0.
+        self.last_probe = 0.
+        self.stage_reports: StageReports | None = None
+
+    def __call__(self, **position):
+        self.position.update(position)
+        now = time.monotonic()
+        if self.acquired and now - self.last_probe < .5:
+            return
+        self.last_probe = now
+        reached_at = time.time()
+        if reason := _system_request():
+            raise MaintenanceYield(reason)
+        reason = _yield_reason()
+        if self.acquired and not reason:
+            _pulse(self.position | {'status': 'running', 'checkpoint_at': reached_at})
+            if time.monotonic() - self.last_report >= 2:
+                report(TASK, status='running', checkpoint_at=reached_at, **self.position)
+                self.last_report = time.monotonic()
+            return
+        self.close()
+        while True:
+            if reason := _system_request():
+                raise MaintenanceYield(reason)
+            reason = _yield_reason()
+            if not reason:
+                try:
+                    self.gate.acquire()
+                    self.acquired = True
+                except portalocker.LockException:
+                    reason = 'priority work still holds the compute lease'
+                else:
+                    if not _yield_reason():
+                        _pulse(self.position | {'status': 'running', 'checkpoint_at': reached_at})
+                        report(TASK, status='running', checkpoint_at=reached_at, **self.position)
+                        return
+                    self.close()
+                    reason = 'priority work just became ready'
+            _pulse(self.position | {'status': 'waiting', 'reason': reason, 'checkpoint_at': reached_at})
+            report(TASK, status='waiting', reason=reason, checkpoint_at=reached_at, **self.position)
+            time.sleep(2)
+
+    def close(self):
+        if self.acquired:
+            self.gate.release()
+            self.acquired = False
+
+
+def checkpoint():
+    return Checkpoint()
+
+
+def expired_checkpoint(run):
+    if run.get('task') != TASK or not run.get('checkpoint_started'):
+        return False
+    latest = read('checkpoint-' + run['id']).get('monotonic', run['checkpoint_started'])
+    return time.monotonic() - latest >= LIMIT
+
+
+def record_timeout(run):
+    last = read('checkpoint-' + run['id'])
+    report('quarantine', head=run['maintenance_head'], run=run['id'], checkpoint=last)
+    report(TASK, **(last | {'status': 'stopped', 'reason': '15 minutes without a safe checkpoint',
+                            'head': run['maintenance_head'], 'run': run['id']}))
+
+
+def tick():
+    """Run the installed one-shot supervisor. The timer owns idle polling."""
+    from .maintenance_gate import MaintenanceBusy, permit
+    from .runtime import RunStore, members
+    from .runner import _run
+    from src.automation import version_patch
+    from src.automation.maintenance_work import ready, finish_empty, reconcile_continuous
+
+    config = installed_config()
+    if not enabled(config):
+        return 0
+    try:
+        with (_lock('supervisor', portalocker.LOCK_EX), permit(blocking=False, task_class='data', automatic=True),
+              version_patch.business_lease(runtime_dir()) as fd):
+            commit = head()
+            store = RunStore()
+            quarantine = read('quarantine')
+            if quarantine.get('head') == commit or any(
+                    run.get('checkpoint_timeout') and run.get('maintenance_head') == commit
+                    for run in store.owned(TASK)):
+                return 0
+            if quarantine:
+                # A verified new revision clears the public stop state. The run
+                # ledger keeps the old failure and notification independently.
+                (_directory() / 'quarantine.json').unlink(missing_ok=True)
+            active = [run for run in store.active() if run.get('task') == TASK]
+            if any(run['phase'] == 'starting' or members(run) for run in active):
+                return 0
+            if reason := _system_request():
+                report(TASK, status='waiting', reason=reason)
+                return 0
+            try:
+                reconcile_continuous(commit)
+            except ValueError as exc:
+                from src.automation.maintenance_work import failure
+                failure(TASK, str(exc))
+                return 0
+            remaining = ready(TASK)
+            if not remaining:
+                finish_empty(TASK)
+                return 0
+            if reason := _system_request() or _yield_reason():
+                report(TASK, status='waiting', reason=reason)
+                return 0
+            if not any(delay <= time.time() for delay in remaining.values()):
+                return 0
+            result = _run(TASK, code_fd=fd, config_snapshot=config, maintenance_head=commit)
+            # The run ledger and notification outbox own task failures.
+            if result.code not in (0, 75) and read('quarantine').get('head') != commit and read(TASK).get('status') != 'error':
+                from src.automation.maintenance_work import failure
+                failure(TASK, result.reason or f'Business process returned {result.code}')
+    except (MaintenanceBusy, version_patch.CodeBusy) as exc:
+        report(TASK, status='waiting', reason=str(exc))
+    except portalocker.LockException:
+        pass
+    return 0

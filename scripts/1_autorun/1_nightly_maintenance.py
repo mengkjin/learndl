@@ -18,4 +18,4 @@ def main(**kwargs):
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main().exit_code)

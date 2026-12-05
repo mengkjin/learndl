@@ -327,6 +327,10 @@ def timeout_message(run: dict) -> str:
         return f"Stopped by {run['operator_stop']}; automatic recovery disabled"
     if run.get('installation_stop'):
         return f"Stopped for installation {run['installation_stop']}; automatic recovery disabled"
+    if run.get('maintenance_head') and run.get('checkpoint_timeout'):
+        last = run.get('last_checkpoint', {})
+        return (f'Continuous maintenance exceeded 15 minutes without a safe checkpoint. '
+                f'Git {run["maintenance_head"]}, run {run["id"]}, last checkpoint {last}')
     if nightly_hard_deadline(run) is not None:
         return f'Nightly maintenance forcibly stopped after its checkpoint grace period; run {run["id"]}'
     limit = run.get('progress_timeout_seconds') or run.get('timeout_seconds')
@@ -340,6 +344,9 @@ def timeout_due(run: dict, now: float) -> bool:
     deadline = nightly_hard_deadline(run)
     if deadline is not None:
         return now >= deadline
+    if run.get('maintenance_head'):
+        from .data_maintenance import expired_checkpoint
+        return expired_checkpoint(run)
     if limit := run.get('progress_timeout_seconds'):
         last = run['started_at']
         if run.get('log_path'):
@@ -489,8 +496,19 @@ def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
             if not timeout_due(run, now):
                 continue
             if 'term_at' not in run:
+                if run.get('maintenance_head'):
+                    from .data_maintenance import read, record_timeout
+                    run['checkpoint_timeout'] = True
+                    run['last_checkpoint'] = read('checkpoint-' + run['id'])
                 run.update(phase='terminating', term_at=now)
                 store.put(run)  # Persist intent before sending any signal.
+                if run.get('checkpoint_timeout'):
+                    try:
+                        record_timeout(run)
+                    except OSError:
+                        # RunStore is the fallback quarantine authority. UI
+                        # state and notification delivery must not delay signals.
+                        pass
             deadline = nightly_hard_deadline(run)
             hard_timeout = deadline is not None and now >= deadline
             if not hard_timeout and now - run['term_at'] < 30:
@@ -597,6 +615,22 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             if not idle_exit_needs_email(store, current):
                 with store.connect() as connection:
                     connection.execute('UPDATE events SET sent=-1 WHERE id=?', (event_id,))
+                continue
+        if run.get('checkpoint_timeout') and event['kind'] == 'terminated':
+            from src.automation.maintenance_work import timeout
+            try:
+                timeout(run, run.get('last_checkpoint', {}))
+            except (OSError, sqlite3.Error):
+                success = False
+            else:
+                with store.connect() as connection:
+                    connection.execute('UPDATE events SET sent=1 WHERE id=?', (event_id,))
+            continue
+        if 'nightly_slot' in run and event['kind'] == 'terminated':
+            from src.automation.maintenance_nights import interrupted
+            if interrupted(run['nightly_slot'], event['detail']):
+                with store.connect() as connection:
+                    connection.execute('UPDATE events SET sent=1 WHERE id=?', (event_id,))
                 continue
         from src.api.util.backend.task import TaskDatabase
         database = TaskDatabase()

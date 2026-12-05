@@ -53,6 +53,19 @@ configuration files and retain their existing locations.
   maintenance context variables. Keep old installed startup commands working until
   explicit installer apply replaces them.
 
+## Historical data maintenance
+
+Continuous data maintenance uses a fixed scheduler service and discovers repair
+jobs from configs/automation/continuous.yaml. Ordinary priority lanes make it
+wait in the same process at the next safe checkpoint. Git, version patches and
+Watchdog installation make it exit and later resume. Place checkpoints outside
+data writer locks. Persist a fixed target, per-item receipts and stage completion
+markers. Report stage completion with `maintenance_stages.stage` and cumulative
+persisted progress with `progress`. Keep calculation versions independent of
+date extensions so a verified Git update can reuse earlier receipts. Nightly
+reporting uses one result per Beijing maintenance night, including missed
+windows. Refer to configs/automation/README.md for registration and rollout.
+
 ## Version patches for local project files
 
 When a release changes Git-ignored data, model configs, or directory layouts,

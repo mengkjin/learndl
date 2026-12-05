@@ -122,7 +122,10 @@ def deliver(context, sender):
     from src.api.task_monitor.interactive import maintain
     from src.automation.cli_recovery import deliver as deliver_cli
     # An unavailable queue must not prevent delivery from the remaining queues.
-    callbacks = [lambda: deliver_timeout_events(sender), lambda: deliver_installation(sender),
+    from src.automation.maintenance_work import deliver as deliver_data_maintenance
+    from src.automation.maintenance_nights import observe
+
+    callbacks = [observe, lambda: deliver_data_maintenance(sender), lambda: deliver_timeout_events(sender), lambda: deliver_installation(sender),
                  lambda: deliver_update_emails(sender), lambda: maintain(context.task_db, sender),
                  lambda: deliver_cli(sender), lambda: deliver_autofix(sender) if configured() else True]
     for callback in callbacks:

@@ -7,20 +7,79 @@ __all__ = [
 ]
 
 import os
+from hashlib import sha256
+from itertools import batched
 import shutil
 
 import numpy as np
 
+from src.automation.maintenance_stages import progress
 from src.data.preprocess.core import FactorPreProcessor
 from src.data.preprocess.processors import PrePros
 from src.data.util import DataBlock
 from src.proj import Base, Dates, Logger, Save
 from src.proj.db.io.mmap import ArrayMemoryMap, ArrayMeta
-from src.proj.db.io.torch import torch_save
+from src.proj.db.io.torch import torch_load, torch_save
+from src.shared.file_ops import fsync_dir
 from src.shared.numeric.basic import index_merge
 
 
-def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: str) -> bool:
+def _identity(path):
+    if not path.exists():
+        return None
+    stat = path.stat()
+    return [stat.st_dev, stat.st_ino, stat.st_mtime_ns]
+
+
+def _preserve_live(job, frame, key, base, bounds, live):
+    """Snapshot the published dates outside the repair interval in bounded slices."""
+    if not live.exists():
+        return [], None
+    with DataBlock.preprocess_lock(key, frame):
+        identity = _identity(live)
+        if identity is None:
+            return [], None
+        if live.suffix == '.mmap':
+            block = DataBlock(ArrayMemoryMap(live).view(),
+                              **ArrayMemoryMap.load(live, values=False, index=True)['index'])
+        else:
+            block = DataBlock.load_preprocess(key, frame=frame)
+    path_base = base / ('live-' + '-'.join(map(str, identity)))
+    if identity != job.read(f'live/{frame}/{key}', 'identity'):
+        for path in base.glob('live-*'):
+            if path != path_base:
+                shutil.rmtree(path)
+        job.mark(f'live/{frame}/{key}', 'identity', identity)
+    shards = []
+    intervals = ((None, bounds[0] - 1), (bounds[1] + 1, None))
+    bytes_per_day = max(1, block.values.element_size() * block.shape[0] * block.shape[2] * block.shape[3])
+    for first, last in intervals:
+        # Limit each copy independently of intraday frequency and universe size.
+        dates = block.date[(block.date >= (first or 0)) & (block.date <= (last or 99999999))]
+        for days in batched(dates, max(1, (128 << 20) // bytes_per_day)):
+            job.guard()
+            path = path_base / f'{days[0]}-{days[-1]}.mmap'
+            if not path.is_dir():
+                start = int(np.searchsorted(block.date, days[0]))
+                stop = start + len(days)
+                values = block.values[:, start:stop]
+                job.check_space(path.parent, values.numel() * values.element_size(),
+                                operation=f'preserve live DataBlock {key}')
+                Save.mmap(values, path, index={'date': block.date[start:stop], 'secid': block.secid,
+                                              'feature': block.feature})
+            shards.append(path)
+    return shards, identity
+
+
+def _finish_norm(path, key):
+    from src.data.preprocess.hist_norm import PreProHistNorm
+
+    norm = torch_load(path, weights_only=True)
+    PreProHistNorm(norm['avg'], norm['std']).save(key)
+
+
+def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: str,
+                  *, repair_bounds: tuple[int, int] | None = None) -> bool:
     """Return False when publication must wait for shards covering live dates."""
     processor = PrePros.get_processor(key, frame, vb_level=1)
     stage = f'{revision}_block'
@@ -28,13 +87,38 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     fill = getattr(processor, 'ChunkFillNan', None)
     # Older minchars publications skipped the final fill and listing mask.
     completion = item if fill is None else f'{item}/masked'
+    if repair_bounds is not None:
+        job.guard()
     with DataBlock.preprocess_lock(key, frame):
         canonical = DataBlock.path_preprocess(key, frame, find_if_not_exists=False)
+        base = canonical.parent / f'.{revision}.{key}'
+        pending_norm = base / 'publish-norm.pt'
+        old = canonical.with_name(canonical.name + '.old')
+        if repair_bounds is not None and not canonical.exists() and old.is_dir():
+            old.rename(canonical)
+            fsync_dir(canonical.parent)
         if job.read(stage, completion) and canonical.is_dir():
             return True
-    base = canonical.parent / f'.{revision}.{key}'
+        receipt = job.read(stage, f'{item}/publish_ready')
+        if (repair_bounds is not None and receipt and receipt.get('fixed')
+                and canonical.is_dir() and receipt['inode'] == canonical.stat().st_ino):
+            if receipt.get('norm'):
+                _finish_norm(pending_norm, key)
+            index = ArrayMemoryMap.load(canonical, values=False, index=True)['index']
+            job.mark(stage, completion, {'path': str(canonical), 'dates': len(index['date'])})
+            shutil.rmtree(base, ignore_errors=True)
+            return True
     bounds = job.read(stage, f'{item}/bounds')
-    if bounds is None:
+    if repair_bounds is not None:
+        end = min(repair_bounds[1], int(processor.load_end))
+        slot = f'{item}/fixed_bounds'
+        bounds = job.read(stage, slot)
+        if bounds is None:
+            bounds = [max(repair_bounds[0], int(processor.load_start)), end]
+            job.mark(stage, slot, bounds)
+        if bounds[0] > bounds[1]:
+            return True
+    elif bounds is None:
         bounds = [int(processor.load_start), int(processor.load_end)]
         job.mark(stage, f'{item}/bounds', bounds)
     elif processor.load_end > bounds[1]:
@@ -46,25 +130,41 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         groups.setdefault(day // 100, []).append(day)
 
     shards = []
+    fixed_targets = {}
     for month, days in groups.items():
         job.guard()
-        path = base / f'{month}-{days[-1]}.mmap'
-        unit = f'{item}/{path.stem}'
-        record = job.read(stage, unit)
-        if record is None or (record and not path.is_dir()):
-            block = processor.pre_process(days[0], days[-1])
-            record = not block.empty
+        month_path = base / f'{month}-{days[-1]}.mmap'
+        old = job.read(stage, f'{item}/{month_path.stem}')
+        if repair_bounds is None or (old is not None and bounds[0] <= month * 100 + 1):
+            pieces = (days,)
+        else:
+            pieces = batched(days, 5)
+        for dates_part in pieces:
+            if repair_bounds is not None:
+                job.guard()
+            path = month_path if dates_part is days else base / f'{month}-{dates_part[0]}-{dates_part[-1]}.mmap'
+            unit = f'{item}/{path.stem}'
+            fixed_targets[unit] = (dates_part[0], dates_part[-1])
+            record = job.read(stage, unit)
+            if record is None or (record and not path.is_dir()):
+                block = processor.pre_process(dates_part[0], dates_part[-1])
+                record = not block.empty
+                if record:
+                    job.check_space(path.parent, block.values.numel() * block.values.element_size() + (1 << 20),
+                                    operation=f'DataBlock {item} {dates_part[0]}–{dates_part[-1]}')
+                    Save.mmap(block.values, path, index={'date': block.date, 'secid': block.secid,
+                                                        'feature': block.feature})
+                job.mark(stage, unit, record)
+                Logger.stdout(f'Maintenance DataBlock {item}: prepared through {dates_part[-1]}')
+                progress(job.guard, len(fixed_targets), f'{len(fixed_targets)} DataBlock shards verified or prepared')
             if record:
-                job.check_space(path.parent, block.values.numel() * block.values.element_size() + (1 << 20),
-                                operation=f'DataBlock {item} month {month}')
-                Save.mmap(block.values, path, index={'date': block.date, 'secid': block.secid,
-                                                    'feature': block.feature})
-            job.mark(stage, unit, record)
-            Logger.stdout(f'Nightly DataBlock {item}: prepared {month}')
-        if record:
-            shards.append(path)
+                shards.append(path)
     if not shards:
-        raise RuntimeError(f'Nightly DataBlock {item}: no output')
+        raise RuntimeError(f'Maintenance DataBlock {item}: no output')
+    live_path = DataBlock.path_preprocess(key, frame)
+    preserved, live_identity = _preserve_live(job, frame, key, base, bounds, live_path) if repair_bounds else ([], None)
+    preserved_paths = set(preserved)
+    shards = sorted([*shards, *preserved], key=lambda path: int(path.stem.split('-')[-1]))
 
     indexes = [ArrayMemoryMap.load(path, values=False, index=True)['index'] for path in shards]
     coords = {
@@ -81,6 +181,10 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     bundle = ArrayMemoryMap(base / 'publish.mmap')
     finished_bundle = ArrayMemoryMap(canonical)
     layout = {'version': 2, 'bounds': bounds, 'shape': list(shape)}
+    if repair_bounds is not None:
+        layout.update(live=live_identity, fixed=True,
+                      coordinates={axis: sha256(np.ascontiguousarray(index.astype(str)).tobytes()).hexdigest()
+                                   for axis, index in coords.items()})
     same_layout = job.read(stage, f'{item}/layout') == layout
     with DataBlock.preprocess_lock(key, frame):
         receipt = job.read(stage, f'{item}/publish_ready')
@@ -112,7 +216,11 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         allocate = getattr(os, 'posix_fallocate', None)
         if allocate is not None:
             with bundle.data_path.open('r+b') as data:
-                allocate(data.fileno(), 0, size)
+                step = 512 << 20 if repair_bounds is not None else size
+                for offset in range(0, size, step):
+                    if repair_bounds is not None:
+                        job.guard()
+                    allocate(data.fileno(), offset, min(step, size - offset))
         values = np.memmap(bundle.data_path, mode='r+', dtype=meta.dtype, shape=shape)
         for path, index in zip(shards, indexes):
             job.guard()
@@ -124,7 +232,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             if block.shape[2] != shape[2]:
                 raise ValueError(f'Nightly DataBlock {item}: inconsistent intraday axis at {path.stem}')
             block = block.align_feature(coords['feature'], inplace=True)
-            if fill is None:
+            if fill is None or path in preserved_paths:
                 rows = np.searchsorted(coords['secid'], block.secid)
                 values[:, start:end] = np.nan
                 values[rows, start:end] = block.values
@@ -136,13 +244,34 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 os.fsync(handle.fileno())
             job.mark(stage, f'{item}/copy/{path.stem}')
         del values
-    with DataBlock.preprocess_lock(key, frame):
+    norm = None
+    norm_key = frame == 'fit' and key in ('15m', '30m', '30mcont', '15mt', '30mt')
+    if repair_bounds is not None and norm_key:
+        from src.data.preprocess.hist_norm import PreProHistNorm
         job.guard()
+        historical = DataBlock(bundle.view(), **coords).slice_date(processor.hist_start, processor.hist_end)
+        norm = PreProHistNorm.calculate(historical, key, processor.hist_start, processor.hist_end,
+                                       persist=False, checkpoint=job.guard)
+        if norm is not None:
+            job.check_space(pending_norm.parent, 1 << 20, operation=f'DataBlock {item} stage norm')
+            torch_save({'avg': norm.avg, 'std': norm.std}, pending_norm)
+    job.guard()
+    with DataBlock.preprocess_lock(key, frame):
         original = DataBlock.path_preprocess(key, frame)
         if published and (not canonical.is_dir() or receipt != {'inode': canonical.stat().st_ino}):
             return False
+        if repair_bounds is not None and _identity(original) != live_identity:
+            return False
         live_dates = DataBlock.preprocess_dates(key, frame)
-        missing = np.setdiff1d(live_dates[live_dates >= bounds[0]], coords['date'])
+        required = live_dates if repair_bounds is not None else live_dates[live_dates >= bounds[0]]
+        missing = np.setdiff1d(required, coords['date'])
+        if repair_bounds is not None and len(missing):
+            with job.db:
+                for unit, (first, last) in fixed_targets.items():
+                    if ((missing >= first) & (missing <= last)).any():
+                        job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item IN (?,?)',
+                                       (stage, unit, f'{item}/copy/{unit.rsplit("/", 1)[1]}'))
+            return False
         if len(missing):
             # A daily writer can extend the block while private shards are being built.
             # Keep the live file and reuse every unaffected month on the next pass.
@@ -168,12 +297,19 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                     staged.rename(backup)
                 else:
                     os.link(original, backup)
-            job.mark(stage, f'{item}/publish_ready', {'inode': bundle.path.stat().st_ino})
+            receipt = {'inode': bundle.path.stat().st_ino}
+            if repair_bounds is not None:
+                receipt.update(fixed=True, norm=norm is not None)
+            job.mark(stage, f'{item}/publish_ready', receipt)
             ArrayMemoryMap._publish(canonical, bundle.path)
+            if repair_bounds is not None:
+                fsync_dir(canonical.parent)
+            if norm is not None:
+                _finish_norm(pending_norm, key)
         index = ArrayMemoryMap.load(canonical, values=False, index=True)['index']
         if not all(np.array_equal(coords[axis], index[axis]) for axis in coords):
             raise ValueError(f'Nightly DataBlock {item}: published coordinates differ from shards')
-        if frame == 'fit' and key in ('15m', '30m', '30mcont', '15mt', '30mt'):
+        if norm_key and repair_bounds is None:
             job.guard()
             values = finished_bundle.view()
             historical = DataBlock(values, **index).slice_date(processor.hist_start, processor.hist_end)

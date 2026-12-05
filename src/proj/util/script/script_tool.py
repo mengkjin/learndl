@@ -179,7 +179,11 @@ class ScriptTool:
             if not is_main_process():
                 return inner(*args, **kwargs)
             from src.automation.scheduling.maintenance_gate import script_permit
-            with script_permit():
+            from src.automation.scheduling.data_maintenance import priority_scope
+            from src.automation.scheduling.runner import inherited_lock
+            from contextlib import nullcontext
+            scope = nullcontext() if inherited_lock(self.lock_name or self.task_name) else priority_scope(self.task_name)
+            with scope, script_permit():
                 return admitted(*args, **kwargs)
         return wrapper
 

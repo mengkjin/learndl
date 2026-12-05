@@ -101,6 +101,14 @@ def publish_once() -> int:
             try:
                 sampled_at = time.time()
                 publish(ROOT, repository.runtime_dir, config)
+                from src.automation.artifact_exchange.share import RUNTIME_STATE
+                from src.automation.scheduling.data_maintenance import snapshot
+                maintenance = snapshot(repository.runtime_dir / 'scheduling')
+                if maintenance:
+                    RUNTIME_STATE.publish_json(
+                        RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host) / 'data-maintenance.json',
+                        maintenance,
+                    )
                 hidden = set()
                 collected_at = state.get('collected_at') if state.get('run_links') else None
                 since = collected_at if isinstance(collected_at, (int, float)) else sampled_at - RETENTION

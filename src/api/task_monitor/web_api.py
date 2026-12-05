@@ -284,6 +284,16 @@ class TaskCenter:
         total = sum(category_counts) if category_counts is not None else local_total + len(remote_rows)
         result = dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
                       servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
+        from src.automation.scheduling.data_maintenance import snapshot
+        maintenance = []
+        local_maintenance = snapshot(self.repository.runtime_dir / 'scheduling') if include_local else {}
+        if local_maintenance:
+            maintenance.append(dict(name=local_host, channels=local_maintenance))
+        for host in hosts:
+            if source in {'all', 'remote', host['id']} and (source != 'all' or not local_maintenance or host not in own_snapshots):
+                if host.get('data_maintenance'):
+                    maintenance.append(dict(name=host['name'], channels=host['data_maintenance']))
+        result['data_maintenance'] = maintenance
         if category_counts is not None:
             result.update(categories=category_counts, active_category=category)
         return result
@@ -441,7 +451,8 @@ class TaskCenter:
                 progress = self.remote_cache.document(root / patch_progress.FILENAME) if root else None
                 hosts.append(dict(id=identity, name=packet['host'], sampled_at=(heartbeat or {}).get('sampled_at'),
                                   live=root is not None, tasks=[row for key, row in summaries.items() if key not in hidden],
-                                  version_patch=progress))
+                                  version_patch=progress, data_maintenance=(
+                                      self.remote_cache.document(root / 'data-maintenance.json') if root else None)))
             return hosts
 
     def remote_task(self, host, task_id):

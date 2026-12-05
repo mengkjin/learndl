@@ -8,6 +8,7 @@ import torch
 import numpy as np
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -74,7 +75,7 @@ class PreProHistNorm:
     def calculate(
         cls , block : DataBlock , key : str ,
         start : int | None = None , end : int | None  = 20161231 ,
-        calculate_interval = 5 , **kwargs
+        calculate_interval = 5 , *, persist: bool = True, checkpoint: Callable[[], None] | None = None, **kwargs
     ) -> PreProHistNorm | None:
         """
         Compute and persist historical normalisation statistics for a DataBlock.
@@ -132,11 +133,15 @@ class PreProHistNorm:
         nan_sample = (x_div == 0).reshape(*re_shape).any(dim = -1)
         nan_sample += (~x_div.isfinite()).reshape(*re_shape).any(dim = -1)
         for i in range(seq_len):
+            if checkpoint is not None:
+                checkpoint()
             nan_sample += (~x[:,x_endpoint-i*seq_step].reshape(*re_shape).isfinite()).any(dim=-1)
 
         if int((nan_sample == 0).sum()) < 2:
             raise ValueError(f'{key}: at least two valid historical samples required')
         for i in range(seq_len):
+            if checkpoint is not None:
+                checkpoint()
             vijs = (x[:,x_endpoint - (seq_len - 1 - i)*seq_step] / (x_div + 1e-6) if cls.is_divlast(key) else x[:,x_endpoint - (seq_len - 1 - i)*seq_step])[nan_sample == 0]
             avg_x[i*inday:(i+1)*inday] = vijs.mean(dim = 0)
             std_x[i*inday:(i+1)*inday] = vijs.std(dim = 0)
@@ -149,7 +154,8 @@ class PreProHistNorm:
             avg_x = torch.cat([avg_x, torch.zeros_like(avg_x[:, :1])], dim=1)
             std_x = torch.cat([std_x, torch.ones_like(std_x[:, :1])], dim=1)
         data = cls(avg_x , std_x)
-        data.save(key)
+        if persist:
+            data.save(key)
         return data
 
     def save(self , key : str) -> None:

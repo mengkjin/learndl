@@ -3,6 +3,8 @@ from __future__ import annotations
 
 __all__ = [
     'HANDLERS',
+    'disk_reserve_gib',
+    'run_formula_repair',
     'log_date_plan',
     'minute_downstream',
     'run_alt_minute_backfill',
@@ -31,6 +33,9 @@ def _disk_reserve_gib() -> int:
     return reserve
 
 
+disk_reserve_gib = _disk_reserve_gib
+
+
 def log_date_plan(label: str, dates_by_name: Mapping[str, Sequence[int]], *, unit: str = 'trading days') -> None:
     """Log targets together when their date ranges and counts match."""
     ranges: dict[tuple[int, int, int], list[str]] = defaultdict(list)
@@ -49,6 +54,7 @@ def log_date_plan(label: str, dates_by_name: Mapping[str, Sequence[int]], *, uni
 
 
 def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str]:
+    from src.automation.maintenance_stages import StageReports
     from src.data.download.other_source.rcquant import bar_min
     from src.data.download.other_source.rcquant.sec_minute_downstream import (
         RESUME_REVISION, rebuild_minute_consumers,
@@ -71,7 +77,7 @@ def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str
         bounds = job.read(RESUME_REVISION, 'bounds')
         if bounds is None:
             return 'waiting on data', missing
-        if job.read(RESUME_REVISION, 'complete_v2'):
+        if job.read(RESUME_REVISION, 'complete_v2') and not isinstance(getattr(guard, 'stage_reports', None), StageReports):
             return 'complete', f'{RESUME_REVISION} previously published, skipping'
         try:
             if not rebuild_minute_consumers(job, bounds):
@@ -81,24 +87,26 @@ def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str
         return 'complete', f'{RESUME_REVISION} published'
 
 
-def _factor_formula_repair(guard, slot: float) -> tuple[str, str]:
+def run_formula_repair(guard, slot: float) -> tuple[str, str]:
     from src.automation.nightly_factor_repair import factor_formula_repair
 
     return factor_formula_repair(guard, slot, _disk_reserve_gib())
 
 
-def _rcquant_alt_minutes(guard: Callable[[], None], slot: float) -> tuple[str, str]:
+def _rcquant_alt_minutes(guard: Callable[[], None], slot: float, *, revision: str | None = None) -> tuple[str, str]:
     from src.data.download.other_source.rcquant.alt_minute_backfill import backfill_alt_minutes
     from src.data.download.other_source.rcquant.storage import GIB
 
     night = datetime.fromtimestamp(slot, ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d')
-    return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB, quota_day=night)
+    if revision is None:
+        return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB, quota_day=night)
+    return backfill_alt_minutes(guard, _disk_reserve_gib() * GIB, quota_day=night, revision=revision)
 
 
 HANDLERS = {
     'rcquant_alt_minutes': _rcquant_alt_minutes,
     'minute_downstream': minute_downstream,
-    'factor_formula_repair': _factor_formula_repair,
+    'factor_formula_repair': run_formula_repair,
 }
 
 
@@ -152,6 +160,34 @@ def run():
 
     def guard():
         _check_deadline(cutoff)
+
+    from src.automation.scheduling.data_maintenance import configured
+    if configured():
+        from src.automation.maintenance_work import nightly_jobs, run_work
+        from src.automation.maintenance_nights import begin
+        jobs = nightly_jobs(window.tasks)
+
+        manual = slot_text is None or os.environ.get('LEARNDL_NIGHTLY_MANUAL') == '1'
+        reporting = begin(slot, window.hard_deadline, jobs, os.environ.get('LEARNDL_MANAGED_RUN', 'manual'),
+                          manual=manual)
+
+        def execute(job):
+            try:
+                if job.identity == 'rcquant_alt_minutes':
+                    return _rcquant_alt_minutes(guard, slot, revision=job.revision)
+                return HANDLERS[job.identity](guard, slot)
+            except EveningEnded:
+                return 'deadline deferred', 'maintenance checkpoint cutoff reached'
+
+        def attempt(job):
+            try:
+                guard()
+            except EveningEnded:
+                return 'deadline deferred', 'maintenance checkpoint cutoff reached; no download started'
+            return execute(job)
+
+        run_work('nightly_maintenance', jobs, attempt, lambda: None, night=slot if reporting else None)
+        return
 
     for name in window.tasks:
         try:

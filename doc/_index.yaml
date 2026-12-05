@@ -35,6 +35,8 @@
 - doc: doc/modules/data_pipeline.md
   sources:
     - configs/automation/nightly.yaml
+    - configs/automation/continuous.yaml
+    - src/automation/scheduling/data_maintenance.py
     - src/automation/nightly_maintenance.py
     - src/data/
     - src/api/pkgs/data.py
@@ -46,6 +48,7 @@
 - doc: doc/modules/factor_engine.md
   sources:
     - src/automation/nightly_factor_repair.py
+    - src/automation/maintenance_jobs/
     - src/data/loader/financial_data.py
     - src/shared/numeric/ratios.py
     - src/res/factor/

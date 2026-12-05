@@ -94,8 +94,15 @@ def eligibility(task_id, key, config, now=None):
     task = config['tasks'][task_id]
     if not task['enabled']:
         return 'expired', 'task disabled'
-    if task.get('entrypoint') in NIGHTLY_ENTRYPOINTS and now >= load_window(ROOT, planned).cutoff:
-        return 'expired', 'nightly maintenance cutoff passed'
+    if task.get('entrypoint') in NIGHTLY_ENTRYPOINTS:
+        window = load_window(ROOT, planned)
+        if now >= window.cutoff:
+            return 'expired', 'nightly maintenance cutoff passed'
+        from .data_maintenance import configured
+        if configured(config):
+            from src.automation.maintenance_work import nightly_idle
+            if nightly_idle(window.tasks):
+                return 'skipped', 'nightly maintenance worklist is complete'
     if task.get('window') == 'rcquant_evening':
         if scheduled.date() != local.date():
             return 'expired', 'RCQuant request passed its calendar day'
@@ -143,6 +150,7 @@ def _finish_before_launch(store, key, status, **details):
 def worker(task_id):
     from .maintenance_gate import permit, MaintenanceBusy
     from .runner import _run
+    from .data_maintenance import priority_scope
     config = require_installed_config()
     task = config['tasks'][task_id]
     store = Store(state_dir())
@@ -169,7 +177,7 @@ def worker(task_id):
                                     or key in replay_slots(store))
                 status, reason = eligibility(task_id, key, config)
                 if status != 'ready':
-                    if status == 'expired':
+                    if status in ('expired', 'skipped'):
                         _finish_before_launch(store, key, status, reason=reason)
                     else:
                         observation(store, key, status=status, reason=reason)
@@ -190,7 +198,8 @@ def worker(task_id):
                         _finish_before_launch(store, key, 'skipped_overlap', blocked_by=current['id'])
                     continue
                 try:
-                    with permit(blocking=False, task_class=task['channel'], automatic=True):
+                    with (priority_scope(task_id, wait=False),
+                          permit(blocking=False, task_class=task['channel'], automatic=True)):
                         # Resolve overlap atomically at the underlying script lock too.
                         # Publication may cancel a queue while admission is being acquired.
                         with portalocker.Lock(str(store.directory / 'admission.lock'), mode='r+', timeout=0):

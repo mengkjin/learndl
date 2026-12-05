@@ -129,20 +129,85 @@ in Task Center or run it from the checkout:
 PYTHONPATH=. .venv/bin/python scripts/1_autorun/7_rcquant_alt_min_backfill.py
 ```
 
-The `factor_formula_repair` handler runs after `minute_downstream`. If the
-current window runs out, formula repair resumes in a later window. Its plan
-logs the factor names and historical date ranges from its manifest, followed
-by the statistics and existing fit and predict DataBlocks it will process.
-The execution order is base formulas, dependent values, existing statistics
-and DataBlocks. Prior
-values are kept beside the originals in `.stock_factor_formulas_v2_backup`.
-The manifest and receipts live in
-`.local_resources/<machine>/stock_factor_formulas_v1/progress-v2.sqlite`.
-Hosts with an earlier manifest (including a completed run) automatically start
-the revised pass under the same lock and retain their v1 backups and receipts.
-The existing cutoff and disk reserve apply. Subsequent runs reuse verified
-work and invalidate dependent receipts if a published input is replaced while
-the repair is in progress.
+### Continuous data maintenance
+
+The server installs `learndl-aux-continuous-maintenance.timer` and its worker
+with the scheduling installer. Run `plan --host mengkjin-server --diff`,
+`apply` and `status` in an idle installation window. The old nightly
+worker can still resume local maintenance until the new installed snapshot
+enables the continuous worker. When the switch takes effect, recheck the
+historical bounds and first pending items in each ledger.
+
+The worker checks for work every minute and has no time window. The numbered
+`8_continuous_maintenance.py` script uses the same supervisor. When daily,
+weekly or nightly work is ready, continuous maintenance waits at the next
+safe checkpoint. Its process and in-memory state remain alive, and it resumes
+after the priority workers release their compute leases. It exits at a
+checkpoint for Git updates, version patches and Watchdog installation, then
+resumes from the ledger once admission reopens. Ordinary research training may
+run in parallel. A separate supervisor stops the managed process group after
+15 minutes without a checkpoint, persists the failing Git commit in the
+scheduling runtime and alerts once. A verified different commit reopens the lane.
+
+The checkout worklist in [continuous.yaml](continuous.yaml) declares the stable
+task ID, handler, task revision, stage revisions and dependencies. Add new
+handlers under `src/automation/maintenance_jobs/`. The supervisor compares
+the previous effective worklist with the verified checkout before admitting
+compute or reporting idle. It sends a single change report when tasks, dates
+or calculation contracts change, including changes that leave an empty list.
+Keep task and stage IDs across renames, moves and implementation-only changes.
+Increment an affected stage revision when its inputs or outputs change.
+Downstream stage contracts inherit that revision through `after`. Use a new
+task revision when its whole output contract changes and a new top-level
+`mechanism` when changing the maintenance protocol. The ledger also records
+changes made by a rollback, so prior output receipts cannot mask an incompatible
+revision that has already published to the same path.
+
+Call the supplied safe checkpoint outside writer locks. Each task chooses its
+reporting boundaries via `maintenance_stages.stage`, with a predicate reading
+its durable completion receipt and a callback committing outputs and that
+receipt. Call `progress` with cumulative durable work inside long stages.
+Use distinct IDs for individual DataBlocks. A discovered DataBlock with
+its own declaration can use `revision: retired` to stop pending work;
+keep the original ID to preserve historical reports. A handler returns
+a status and detail.
+
+Keep the original manifest frozen. Add closed historical date intervals as
+`ranges: [[20261130, 20261204]]` on the same task. Later extensions preserve any
+fully retained intervals. A contraction stops processing withdrawn dates and
+keeps completed stage receipts and reusable dated receipts inside the retained
+interval. An unfinished DataBlock can rebuild against the shortened target
+before publishing. Dependencies process additional upstream intervals with
+their own historical outputs. Daily update continues to own dates beyond the
+repair scope. Declare prerequisites in the order the handler can verify them;
+the runner stops a stage if its prerequisites have not reached completion.
+
+The minute downstream and formula repairs reuse their existing ledgers and
+backup files. The formula repair processes base values, dependent values,
+statistics and DataBlocks under `stock_factor_formulas_v1/progress-v2.sqlite`.
+The separate fund holding job audits all expected historical dates for the
+12 holding factors, rewrites changed values, fills recoverable gaps, updates
+eligible daily and weekly statistics and refreshes existing `holding` fit and
+predict DataBlocks. Its receipts are in the machine-local
+`holding_disclosures_v1/progress.sqlite`.
+
+Task Center shows recent reports, delivery status and log previews for both
+channels. The mail archive retains the complete sealed log attachment.
+Continuous maintenance seals a log when a declared stage completes, or when
+24 hours have elapsed in a stage and new durable progress is available.
+It starts the next log after committing the notice to the durable outbox.
+SMTP retries reuse that notice and attachment. Priority-lane waits alone send
+no mail. The final stage report includes worklist completion when the whole
+worklist finishes with it. Later idle checks remain quiet.
+
+Nightly maintenance sends one result for each Beijing maintenance night with
+outstanding work, including startup quota exhaustion with zero downloads,
+disk deferral and missed windows. The night is keyed by its scheduled date,
+including work in the grace period after midnight. Multiple attempts that
+night share the result, with a separate follow-up if a later attempt completes
+the worklist. Upon recovery from an outage, the scheduler reports each
+missed enabled night individually based on the last recorded plan. It begins
+tracking at the rollout baseline. Completed or disabled windows stay quiet.
 
 From 2026-11-25, the server's `daily_update` archives the dated RQData stock
 universe and that day's `get_ex_factor` and `get_split` events before the
@@ -169,9 +234,8 @@ in the same ledger. A missing checkpoint reports `waiting on data`. Historical
 stock-minute validation, downloads, staging cleanup and format conversions have
 left the nightly task list. The plan logs the resume checkpoint and latest
 trading date, groups factor names by pending range and count, and lists the
-`fit` and `predict` DataBlocks. Risk tables, minute factors, UMR and factor
-statistics use the saved receipts and extend the target to the latest trading
-date while replay is in progress. Daily update maintains the `min_chars`,
+`fit` and `predict` DataBlocks. Risk tables, minute factors, UMR and statistics reuse saved receipts and freeze
+the target at the historical upper bound already in the ledger. Daily update maintains the `min_chars`,
 `min_chars_roll` and `min_chars_tag` source tables. The replay still rebuilds
 `minc` and `mincr` from those tables, and `15mt` and `30mt` include standardized
 trade counts. The replay retires the `60m` model-input cache and its
@@ -189,12 +253,12 @@ bytes remain allocated after the live bundle is replaced. While a block rebuilds
 its monthly shards and merged bundle also occupy space. The normal finish
 removes the shards and keeps the rollback backup.
 
-Daily and weekly updates can run throughout downstream replay. Writers serialize
+Continuous maintenance waits at safe checkpoints for daily and weekly updates. Writers serialize
 each dated file separately and merge shared market-risk and factor-statistics
 tables under a lock on that table. Nightly prepares DataBlock shards privately.
-Publication and incremental updates share a lock per block and frame. If daily
-has already added dates missing from the staged block, nightly keeps the live
-block and retries from its checkpoints on the next run.
+Publication and incremental updates share a lock per block and frame. Historical publication copies live dates outside the repair range. If a writer
+changes the live block before publication, the next attempt reuses historical
+shards and refreshes the affected live slices.
 
 The old built-in `--config-dir runs/scheduling` resolves to this directory;
 custom config directories retain their original meaning. Old Python entrypoints
@@ -1006,7 +1070,7 @@ until their next installation records the exact location.
 
 The check compares effective host configuration, installed framework source hashes,
 bootstrap/policy copies, live unit contents, timer state and desktop autostart. Plain business source changes that require no publication are silent.
-This includes the nightly maintenance workflow and its factor repair implementation
+This includes the nightly workflow and its historical factor repair implementation
 (`src/automation/nightly_maintenance.py` and `src/automation/nightly_factor_repair.py`).
 The scheduler's nightly admission window and training pause/resume protocol remain protected.
 The v0.7.23 lifecycle-path transition in `training_maintenance.py` is registered

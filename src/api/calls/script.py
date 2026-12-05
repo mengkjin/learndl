@@ -34,6 +34,7 @@ class RunPipelineScript(DirectCall):
 
     def run(self) -> None:
         from src.automation.scheduling.maintenance_gate import ScriptStartDeferred, script_permit
+        from src.automation.scheduling.data_maintenance import priority_scope
         from src.proj.util.cli import AskFor
         from src.proj.util.cli.script_session import as_script_main
         from src.proj.util.script.param_schema import ScriptParamSchema
@@ -98,7 +99,7 @@ class RunPipelineScript(DirectCall):
                     kwargs = previous_kwargs
                 Logger.note(f'Running [{runner.script_key}] with {kwargs}')
                 try:
-                    with script_permit():
+                    with priority_scope(runner.script.stem.partition('_')[2]), script_permit():
                         if main is None:
                             main = self._load_main(runner)
                         try:

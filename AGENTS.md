@@ -35,6 +35,12 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Respect existing cleaning choices: forward-fill → winsorize → industry neutralize → z-score.
 - Point-in-time discipline for fundamental data: use `BS.qtr()` / `BS.ttm()`, never period-end raw values.
 
+## Historical data maintenance
+
+- Register local historical repairs in `configs/automation/continuous.yaml`. Keep the task ID, stage IDs and explicit data revision stable across code-only updates. Freeze the repair scope, persist item receipts and mark finished stages.
+- Call continuous-maintenance checkpoints outside writer locks. A checkpoint may wait in the same process for daily, weekly or nightly work, or unwind for a code update, version patch or Watchdog installation. See the [maintenance runbook](configs/automation/README.md#continuous-data-maintenance).
+- Report durable stage completion with `maintenance_stages.stage`; use `progress` for cumulative persisted work in long stages. Keep report identities stable when extending a historical date range.
+
 ## Model training
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
 - Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.

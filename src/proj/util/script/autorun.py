@@ -478,6 +478,12 @@ class AutoRunTask(BoundLogger):
             return
         from src.automation.scheduling.recovery import script_result
         script_result(self.execution_status)
+        if self.task_name == 'continuous_maintenance':
+            return
+        if self.task_name == 'nightly_maintenance':
+            from src.automation.scheduling.data_maintenance import configured
+            if configured():
+                return
         from src.automation.artifact_exchange.mail_archive import enabled
         skipped = self.execution_status == 'Skipped'
         archive_only = self.kwargs.get('mail_sync') is not None and enabled(self)

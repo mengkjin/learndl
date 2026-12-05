@@ -99,6 +99,33 @@ class DashboardTest(unittest.TestCase):
             self.request('/api/running', token=False)
         self.assertEqual(missing.exception.code, 403)
 
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_displays_idle_and_parked_data_maintenance(self):
+        from src.shared.file_ops import atomic_json
+
+        atomic_json(self.repository.runtime_dir / 'scheduling/data-maintenance/nightly_maintenance.json',
+                    {'status': 'idle', 'completed': 1, 'total': 1})
+        atomic_json(self.publisher.shared / 'data-maintenance.json',
+                    {'continuous_maintenance': {'status': 'waiting', 'task': 'fund_holding_repair',
+                                                'stage': 'values', 'reason': 'weekly_update',
+                                                'notices': [{'id': 'stage-a', 'status': 'stage complete',
+                                                             'delivery': 'sent', 'detail': 'Values verified',
+                                                             'log': '<script>sealed output</script>'}]}})
+        packet = self.get_json('/api/running', query={'view': 'combined'})
+        self.assertEqual(len(packet['data_maintenance']), 2)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.goto(self.base + '/?lang=en')
+            status = page.locator('#data-maintenance')
+            expect(status).to_contain_text('Nightly maintenance · Idle')
+            expect(status).to_contain_text('Continuous maintenance · Waiting')
+            expect(status).to_contain_text('fund_holding_repair · values · weekly_update')
+            status.get_by_text('Recent notices and logs', exact=True).click()
+            status.get_by_text('stage complete · sent', exact=True).click()
+            expect(status.get_by_text('<script>sealed output</script>')).to_be_visible()
+            browser.close()
+
     def test_local_running_output_and_finished_filters(self):
         self.assertEqual(self.get_json('/api/running')['tasks'][0]['task_id'], 'run')
         query = {'task': 'run', 'style': 'colored'}

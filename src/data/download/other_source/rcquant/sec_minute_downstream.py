@@ -11,12 +11,18 @@ from contextlib import contextmanager, nullcontext
 from functools import partial
 from itertools import batched, groupby
 from time import perf_counter
+from typing import Literal, cast
 
 import pandas as pd
 
+from src.automation.maintenance_stages import (
+    bounds as maintenance_bounds, confirm_stage_group, namespace, progress, receipt_revisions, stage as report_stage,
+    stat_receipt_dates,
+)
 from src.automation.nightly_maintenance import log_date_plan
 from src.data.preprocess.nightly_rebuild import rebuild_block, retire_60m
 from src.proj import CALENDAR, DB, Logger
+from src.automation.scheduling.data_maintenance import Checkpoint
 from src.proj.db.basic import dfHandler
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.output_lock import output_lock
@@ -54,31 +60,54 @@ def _month_progress(label, month):
                           f'{counts["reused"]} reused, {perf_counter()-start:.1f}s')
 
 
+def _checkpoint(job, item):
+    if isinstance(job.guard, Checkpoint):
+        job.guard(item=item)
+    else:
+        job.guard()
+
+
+def _receipt(job, stage, item):
+    if job.read(stage, item):
+        return True
+    suffix = stage.rsplit('_', 1)[-1]
+    return any(job.read(f'{revision}_{suffix}', item) for revision in receipt_revisions(job.guard, RESUME_REVISION))
+
+
 def _tables(job, stage, start, end):
     from src.data.update.custom.daily_risk import DailyRiskUpdater as DailyRisk, calc_daily_risk
     from src.data.update.custom.market_daily_risk import MarketDailyRiskUpdater as MarketRisk
 
-    source_dates = DB.dates('trade', '5min', use_alt=True)
-    daily = [int(day) for day in source_dates.slice(start=max(start, DailyRisk.START_DATE), end=end)
-             if not (job.read(stage, f'exposure/daily_risk/{day}') and
+    plan = job.read(stage, 'targets') if isinstance(job.guard, Checkpoint) else None
+    if plan is None:
+        source_dates = DB.dates('trade', '5min', use_alt=True)
+        plan = {'daily': list(map(int, source_dates.slice(start=max(start, DailyRisk.START_DATE), end=end))),
+                'market': list(map(int, source_dates.slice(start=max(start, MarketRisk.START_DATE), end=end)))}
+        if isinstance(job.guard, Checkpoint):
+            job.mark(stage, 'targets', plan)
+    daily = [day for day in plan['daily']
+             if not (_receipt(job, stage, f'exposure/daily_risk/{day}') and
                      DB.path(DailyRisk.DB_SRC, DailyRisk.DB_KEY, day).is_file())]
     market_frame = DB.load(MarketRisk.DB_SRC, MarketRisk.DB_KEY, vb_level='never')
     market_present = set() if market_frame.empty else set(dfHandler.reset_index_pandas(market_frame)['date'])
-    market = [int(day) for day in source_dates.slice(start=max(start, MarketRisk.START_DATE), end=end)
-              if not (job.read(stage, f'market_daily/risk/{day}') and day in market_present)]
+    market = [day for day in plan['market']
+              if not (_receipt(job, stage, f'market_daily/risk/{day}') and day in market_present)]
     log_date_plan('Nightly risk plan', {'exposure/daily_risk': daily, 'market_daily/risk': market})
 
+    done = len(plan['daily']) + len(plan['market']) - len(daily) - len(market)
     for month, days in groupby(daily, key=lambda day: day // 100):
         with _month_progress('exposure/daily_risk', month) as counts:
             for day in days:
-                job.guard()
+                _checkpoint(job, f'exposure/daily_risk/{day}')
                 _save_daily(job, calc_daily_risk(day), DailyRisk.DB_SRC, DailyRisk.DB_KEY, day)
                 job.mark(stage, f'exposure/daily_risk/{day}')
                 counts['written'] += 1
+                done += 1
+                progress(job.guard, done, f'{done} risk table dates persisted')
     for month, days in groupby(market, key=lambda day: day // 100):
         with _month_progress('market_daily/risk', month) as counts:
             for dates in batched(days, 10):
-                job.guard()
+                _checkpoint(job, f'market_daily/risk/{dates[0]}–{dates[-1]}')
                 data = pd.concat([MarketRisk.calculate(day, backend='polars') for day in dates])
                 if set(data['date']) != set(dates):
                     raise ValueError(f'Market risk did not cover all required dates {dates}')
@@ -86,6 +115,8 @@ def _tables(job, stage, start, end):
                 for day in dates:
                     job.mark(stage, f'market_daily/risk/{day}')
                 counts['written'] += len(dates)
+                done += len(dates)
+                progress(job.guard, done, f'{done} risk table dates persisted')
 
 
 def _factor_value_plan(job, stage, label, factors, start, end):
@@ -96,9 +127,15 @@ def _factor_value_plan(job, stage, label, factors, start, end):
         job.guard()
         name = factor.factor_name
         dates_by_name[name] = pending_dates = []
-        for day in map(int, factor.target_dates(start=start, end=end, overwrite=True)):
+        target_key = f'targets/{name}'
+        targets = job.read(stage, target_key) if isinstance(job.guard, Checkpoint) else None
+        if targets is None:
+            targets = list(map(int, factor.target_dates(start=start, end=end, overwrite=True)))
+            if isinstance(job.guard, Checkpoint):
+                job.mark(stage, target_key, targets)
+        for day in targets:
             item = f'{name}/{day}'
-            if job.read(stage, item) and DB.path(factor.db_src, factor.db_key, day).is_file():
+            if _receipt(job, stage, item) and DB.path(factor.db_src, factor.db_key, day).is_file():
                 reused[day // 100] += 1
             else:
                 pending_dates.append(day)
@@ -119,6 +156,7 @@ def _factor_values(job, stage, label, plan):
         Logger.info(f'Nightly {label} starting {first} | {len(by_date[first])} pending | {names}', vb_level=0)
 
     summaries = {}
+    done = sum(reused.values())
     try:
         for month, days in groupby(sorted(by_date), key=lambda d: d // 100):
             with _month_progress(label, month) as counts:
@@ -138,35 +176,54 @@ def _factor_values(job, stage, label, plan):
                         for family, members in group_factor_families(pending, lambda factor: factor.factor_name).items():
                             with family.context(day, tuple(factor.factor_name for factor in members)):
                                 for factor in members:
-                                    job.guard()
+                                    _checkpoint(job, f'{factor.factor_name}/{day}')
                                     data = factor.validate_value(factor(day), day, strict=True)
                                     _save_daily(job, data, factor.db_src, factor.db_key, day)
                                     job.mark(stage, f'{factor.factor_name}/{day}')
                                     counts['written'] += 1
+                                    done += 1
+                                    progress(job.guard, done, f'{done} factor dates persisted')
                     DATAVENDOR.data_storage_control()
     finally:
         DATAVENDOR.MKLINE.clear_all()
 
 
-def _factor_stats(job, stage, factor, start, end):
+def _factor_stats(job, stage, factor, start, end, done=0):
     name = factor.factor_name
     stored = factor.stats_stored_dates()
-    for period, dates in factor.stats_target_dates(start, end, overwrite=True).items():
+    target_key = f'stats_targets/{name}'
+    targets = job.read(stage, target_key) if isinstance(job.guard, Checkpoint) else None
+    if targets is None:
+        targets = {period: list(map(int, dates))
+                   for period, dates in factor.stats_target_dates(start, end, overwrite=True).items()}
+        if isinstance(job.guard, Checkpoint):
+            job.mark(stage, target_key, targets)
+    for period, dates in targets.items():
         present = set(stored[period])
+        sources = [(f'{revision}_factors', f'{revision}_factors', target_key)
+                   for revision in receipt_revisions(job.guard, RESUME_REVISION)]
+        covered = stat_receipt_dates(job.db, sources, name, period) & present if sources else set()
         # Preserve the existing 40-date keys. A receipt alone cannot restore a missing stats file.
         batches = batched(map(int, dates), 40)
         for month, month_batches in groupby(batches, key=lambda batch: batch[-1] // 100):
             with _month_progress(f'{name} {period} stats', month) as counts:
                 for batch in month_batches:
-                    job.guard()
                     item = f'{name}/{period}/{batch[0]}-{batch[-1]}'
+                    _checkpoint(job, item)
                     if job.read(stage, item) and present.issuperset(batch):
                         counts['reused'] += len(batch)
+                        done += len(batch)
                         continue
-                    factor.update_periodic_stats(period, list(batch), overwrite=True,
-                                                 save=partial(_save_frame, job), log_success=False, require_complete=True)
+                    pending = [day for day in batch if day not in covered]
+                    if pending:
+                        factor.update_periodic_stats(period, pending, overwrite=True,
+                                                     save=partial(_save_frame, job), log_success=False, require_complete=True)
                     job.mark(stage, item)
-                    counts['written'] += len(batch)
+                    counts['written'] += len(pending)
+                    counts['reused'] += len(batch) - len(pending)
+                    done += len(batch)
+                    progress(job.guard, done, f'{done} factor statistics dates persisted')
+    return done
 
 
 def _factor_groups():
@@ -222,37 +279,75 @@ def _review_production(factors):
 def rebuild_minute_consumers(job, bounds):
     revision = RESUME_REVISION
     start, previous_end = bounds
-    end = max(previous_end, int(CALENDAR.updated()))
-    Logger.info(f'Nightly minute downstream plan | {revision} | {start}–{end} '
-                f'(previous target {previous_end}) | risk tables, minute correlations and stats, '
-                'minute factors and stats, UMR and stats, then DataBlocks', vb_level=0)
+    tracked = isinstance(job.guard, Checkpoint)
+    start, end = maintenance_bounds(job.guard, start, previous_end if tracked else max(previous_end, int(CALENDAR.updated())))
+    Logger.info(f'Minute downstream plan | {revision} | {start}–{end}', vb_level=0)
     keys = (*MINUTE_DATABLOCKS, 'market', 'minc', 'mincr', *HF_KEYS, 'momentum')
-    Logger.info(f'Nightly minute DataBlock targets | fit and predict | {", ".join(keys)}', vb_level=0)
-
-    stage = f'{revision}_factors'
     groups = _factor_groups()
     if not any(groups.values()):
         raise RuntimeError('Nightly factor registry contains no minute-derived factors')
-    plans = {label: _factor_value_plan(job, stage, label, factors, start, end)
-             for label, factors in groups.items() if factors}
 
-    if end > previous_end:
+    def checked(identity, contract, execute):
+        stage_revision = namespace(job.guard, contract, revision, name=identity)
+        flags = f'{stage_revision}_stage_complete'
+        legacy_identity = identity.replace('_', ' ', 2) if identity.startswith(('minute_', 'umr_')) else identity
+        if identity.startswith('block_'):
+            legacy_identity = identity.removeprefix('block_')
+        if identity.startswith('umr_'):
+            legacy_identity = legacy_identity.replace('umr', 'UMR', 1)
+
+        def run():
+            if execute(stage_revision) is False:
+                return False
+            if tracked:
+                job.mark(flags, identity)
+            return True
+
+        def recorded():
+            if not tracked:
+                return False
+            if job.read(flags, identity) or job.read(flags, legacy_identity):
+                return True
+            return (stage_revision == revision or identity == 'production_review') and job.read(stage_revision, 'complete_v2')
+
+        return report_stage(job.guard, identity, contract, revision, recorded, run)
+
+    if not tracked and end > previous_end:
         job.mark(revision, 'bounds', [start, end])
-    _tables(job, f'{revision}_tables', start, end)
-    retire_60m(job, revision)
-    for label, plan in plans.items():
-        _factor_values(job, stage, label, plan)
-        Logger.info(f'Nightly {label} statistics | checking daily and weekly targets for {start}–{end}', vb_level=0)
-        for factor in groups[label]:
-            _factor_stats(job, stage, factor, start, end)
+    if tracked and not job.read(f'{revision}_stage_complete', 'unadjusted_source'):
+        job.mark(f'{revision}_stage_complete', 'unadjusted_source')
+    checked('risk_tables', 'risk_tables', lambda rev: _tables(job, f'{rev}_tables', start, end))
+    if (start, end) == tuple(bounds) or not tracked:
+        checked('retire_60m', 'retire_60m', lambda rev: retire_60m(job, rev))
+    for label, factors in groups.items():
+        name = label.lower().replace(' ', '_')
+        if not factors:
+            confirm_stage_group(job.guard, f'{name}/values')
+            confirm_stage_group(job.guard, f'{name}/statistics')
+            continue
+        checked(f'{name}/values', f'{name}/values', lambda rev: _factor_values(
+            job, f'{rev}_factors', label, _factor_value_plan(job, f'{rev}_factors', label, factors, start, end)))
+
+        def statistics(rev):
+            done = 0
+            for factor in factors:
+                if tracked:
+                    done = _factor_stats(job, f'{rev}_factors', factor, start, end, done)
+                else:
+                    _factor_stats(job, f'{rev}_factors', factor, start, end)
+
+        checked(f'{name}/statistics', f'{name}/statistics', statistics)
     all_published = True
-    for frame in ('fit', 'predict'):
+    frames: tuple[Literal['fit'], Literal['predict']] = ('fit', 'predict')
+    for frame in frames:
         for key in keys:
-            job.guard()
-            if not rebuild_block(job, revision, frame, key):
+            options = {'repair_bounds': (start, end)} if tracked else {}
+            if not checked(f'block_{frame}/{key}', 'datablocks', lambda rev: rebuild_block(
+                    job, rev, cast(Literal['fit', 'predict'], frame), key, **options)):
                 all_published = False
     if not all_published:
         return False
+    confirm_stage_group(job.guard, 'datablocks')
     factors = [factor.factor_name for group in groups.values() for factor in group]
-    job.mark(revision, 'complete_v2', _review_production(factors))
+    checked('production_review', 'production_review', lambda rev: job.mark(rev, 'complete_v2', _review_production(factors)))
     return True

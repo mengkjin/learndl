@@ -1,4 +1,10 @@
 tasks:
+  continuous_maintenance:
+    entrypoint: continuous_maintenance
+    args: []
+    lock_group: continuous_maintenance
+    overlap: skip
+    timeout: null
   daily_update:
     entrypoint: daily_update
     args: []

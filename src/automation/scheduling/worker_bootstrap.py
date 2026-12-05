@@ -97,6 +97,7 @@ def main():
     if kind == 'calendar':
         os.environ['LEARNDL_SCHEDULE_SLOT'] = str(int(time.time() // 60))
     targets = {
+        'continuous_maintenance': ('src.automation.scheduling.runner', ['continuous_maintenance']),
         'watchdog': ('src.automation.watchdog', []),
         'autofix': ('src.automation.scheduling.autofix', ['worker']),
         'deferred': ('src.automation.scheduling.runner', ['deferred']),

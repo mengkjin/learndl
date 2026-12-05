@@ -2,6 +2,7 @@ watchdog:
   tick_seconds: 60
   units: []
   jobs:
+    continuous_maintenance: {enabled: true, interval_seconds: 60}
     remote_monitor: {enabled: true, interval_seconds: 15}
     task_lifecycle: {enabled: true, interval_seconds: 60}
     task_timeouts: {enabled: true, interval_seconds: 60}

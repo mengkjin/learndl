@@ -133,7 +133,7 @@ def _backfill_day(
 
 
 def backfill_alt_minutes(
-    guard: Callable[[], None], reserve_bytes: int, *, quota_day: str | None = None,
+    guard: Callable[[], None], reserve_bytes: int, *, quota_day: str | None = None, revision: str | None = None,
 ) -> tuple[str, str]:
     """Run under the shared RCQuant execution lock and return a maintenance status."""
     now = CALENDAR.now(bj_tz=True)
@@ -149,31 +149,38 @@ def backfill_alt_minutes(
     with closing(sqlite3.connect(state / 'progress.sqlite')) as db:
         job = Migration(bar_min.RQ_PATH, PATH.miscel / 'exfactor', db, started_at=None)
         if job.read('quota_exhausted', quota_day):
-            return ALT_QUOTA_REACHED, f'RcQuant quota exceeded earlier on {quota_day} (Asia/Shanghai)'
-        status, details = _fill_gaps(guard, reserve_bytes)
+            return ALT_QUOTA_REACHED, f'RCQuant quota exceeded earlier on {quota_day} (Asia/Shanghai); this attempt published 0'
+        status, details = _fill_gaps(guard, reserve_bytes, job=job if revision is not None else None, revision=revision)
         if status == ALT_QUOTA_REACHED:
             job.mark('quota_exhausted', quota_day)
         return status, details
 
 
-def _fill_gaps(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]:
+def _fill_gaps(guard: Callable[[], None], reserve_bytes: int, *, job=None, revision: str | None = None) -> tuple[str, str]:
     path = bar_min.RQ_PATH / '.alt_minute_backfill' / 'cutoffs.json'
     cutoffs = _load_cutoffs(path)
-    upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}
-    stored = {asset: set(bar_min.stored_dates(asset)) for asset in _ASSETS}
-    plan = []
+    stage = f'alt_minute_{revision}'
+    frozen = job.read(stage, 'plan') if job is not None else None
+    if frozen is None:
+        upper = {asset: CALENDAR.cd(bar_min.src_start_date(asset), -1) for asset in _ASSETS}
+        stored = {asset: set(bar_min.stored_dates(asset)) for asset in _ASSETS}
+        frozen = [(date, asset) for date in reversed(Dates(_FLOOR, max(upper.values()))) for asset in _ASSETS
+                  if date <= upper[asset] and date not in stored[asset]
+                  and (asset not in cutoffs or date > cutoffs[asset]['date'])]
+        if job is not None:
+            job.mark(stage, 'plan', frozen)
+    plan = [(date, asset) for date, asset in ((date, MinDataType(asset)) for date, asset in frozen) if
+            (asset not in cutoffs or date > cutoffs[asset]['date'])
+            and (job is None or not job.read(stage, f'{asset}/{date}'))]
     dates_by_asset: dict[str, list[int]] = {asset: [] for asset in _ASSETS}
-    for date in reversed(Dates(_FLOOR, max(upper.values()))):
-        for asset in _ASSETS:
-            cutoff = cutoffs.get(asset)
-            if date > upper[asset] or date in stored[asset] or (cutoff and date <= cutoff['date']):
-                continue
-            plan.append((date, asset))
-            dates_by_asset[asset].append(date)
+    for date, asset in plan:
+        dates_by_asset[asset].append(date)
     log_date_plan('Nightly alternative minute backfill plan (newest first)', dates_by_asset)
 
-    filled = dict.fromkeys(_ASSETS, 0)
+    filled: dict[MinDataType, int] = dict.fromkeys(_ASSETS, 0)
+    resolved = set()
     last = 'none'
+    unresolved = 0
     status, reason = 'complete', 'all eligible gaps checked'
     try:
         for date, asset in plan:
@@ -181,7 +188,19 @@ def _fill_gaps(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]
             if cutoff and date <= cutoff['date']:
                 continue
             last = f'{date} {asset}'
+            if job is not None:
+                guard()
+                if DB.path('trade', bar_min.src_key(asset), date, use_alt=False).is_file():
+                    job.mark(stage, f'{asset}/{date}')
+                    resolved.add((date, asset))
+                    continue
             published, empty_reason = _backfill_day(date, asset, guard, reserve_bytes)
+            if job is not None:
+                if published:
+                    job.mark(stage, f'{asset}/{date}')
+                    resolved.add((date, asset))
+                elif empty_reason is None:
+                    unresolved += 1
             if published:
                 filled[asset] += 1
                 Logger.info(f'RCQuant alternative minute backfill published {last}')
@@ -201,6 +220,16 @@ def _fill_gaps(guard: Callable[[], None], reserve_bytes: int) -> tuple[str, str]
         if not disk_full(exc):
             raise RuntimeError(f'RCQuant alternative minute backfill failed at {last}: {exc}') from exc
         status, reason = 'space deferred', str(exc)
+    if job is not None and status == 'complete' and unresolved:
+        status, reason = 'waiting on data', f'{unresolved} gaps remain pending'
+    if job is not None and status == 'complete' and not any(filled.values()):
+        reason = 'no work, all historical gaps resolved'
     counts = ', '.join(f'{asset}={filled[asset]}' for asset in _ASSETS)
     stops = ', '.join(f'{asset}={record["date"]} ({record["reason"]})' for asset, record in cutoffs.items())
-    return status, f'{reason}; published {counts}; last {last}; history cutoffs {stops or "none"}'
+    detail = f'{reason}; published {counts}; last {last}; history cutoffs {stops or "none"}'
+    if job is not None:
+        remaining = sum(1 for date, asset in plan if
+                        (asset not in cutoffs or date > cutoffs[asset]['date'])
+                        and (date, asset) not in resolved)
+        detail += f'; remaining {remaining} asset dates'
+    return status, detail

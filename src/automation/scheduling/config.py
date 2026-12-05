@@ -40,6 +40,7 @@ _ENTRYPOINT_NAMES = {
     'rcquant_sec_backfill': 'rcquant_sec_backfill',
     'rcquant_sec_none': 'nightly_maintenance',
     'nightly_maintenance': 'nightly_maintenance',
+    'continuous_maintenance': 'continuous_maintenance',
 }
 
 
@@ -105,7 +106,7 @@ class _Entrypoints(Mapping[str, str]):
 
 ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
-JOB_NAMES = {'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup'}
+JOB_NAMES = {'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
 
 

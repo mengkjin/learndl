@@ -124,10 +124,16 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
     from src.proj import MACHINE, PATH
     from .config import load_config
     from .maintenance_gate import MaintenanceBusy, permit
+    from .data_maintenance import configured as continuous_configured, priority_scope
     if MACHINE.name != 'mengkjin-server':
         raise RuntimeError('Nightly maintenance is configured for mengkjin-server')
+    if continuous_configured():
+        from src.automation.maintenance_work import nightly_idle
+        if nightly_idle(load_window(PATH.main, time.time(), manual=True).tasks):
+            raise SystemExit(0)
     try:
-        with version_patch.business_lease(runtime_dir()) as fd, permit(blocking=False, task_class='independent'):
+        with (priority_scope(entrypoint), version_patch.business_lease(runtime_dir()) as fd,
+              permit(blocking=False, task_class='independent')):
             config = installed_config() or {}
             # Honor the active policy during the one-time timer rename.
             registered = config.get('tasks', {})
@@ -145,7 +151,7 @@ def supervise_nightly_script(entrypoint: str, *, script_args: list[str] | None =
 
 def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: str | None = None,
          config_snapshot: dict | None = None, scheduled_at: float | None = None,
-         script_args: list[str] | None = None) -> CalendarExit:
+         script_args: list[str] | None = None, maintenance_head: str | None = None) -> CalendarExit:
     from src.proj import PATH
     from src.proj.util.script.script_lock import ScriptLockMultiple
     config = config_snapshot or installed_config()
@@ -185,6 +191,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                       'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data')}
         run_record['registered_at'] = run_record['started_at']
         nightly_env = {}
+        if maintenance_head is not None:
+            run_record.update(owner=task_id, maintenance_head=maintenance_head, checkpoint_started=time.monotonic())
         if task['entrypoint'] in NIGHTLY_ENTRYPOINTS:
             now = time.time()
             manual = script_args is not None and request_id is None
@@ -201,6 +209,15 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                 return CalendarExit(0)
             run_record.update(nightly_admitted_at=admitted_at, nightly_cutoff=window.cutoff,
                               hard_deadline=window.hard_deadline)
+            if task_id == 'nightly_maintenance':
+                from .data_maintenance import configured
+                if configured(config):
+                    from src.automation.maintenance_nights import begin
+                    from src.automation.maintenance_work import nightly_jobs
+
+                    if begin(slot, window.hard_deadline, nightly_jobs(window.tasks), run_id, manual=manual):
+                        run_record['nightly_slot'] = slot
+                    nightly_env['LEARNDL_NIGHTLY_MANUAL'] = '1' if manual else '0'
             nightly_env.update(LEARNDL_NIGHTLY_SLOT=str(slot), LEARNDL_NIGHTLY_CUTOFF=str(window.cutoff))
         script = str(resolve_entrypoint(task['entrypoint'], PATH.main))
         store.put(run_record)
@@ -212,9 +229,10 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         arguments = ['--source=bash', '--email=1', *task['args']] if script_args is None else script_args
         command = [sys.executable, '-m', 'src.automation.scheduling.runner', '_child', script, *arguments]
         from .maintenance_gate import pass_fds, child_env
+        from .data_maintenance import priority_fds
         env.update(child_env())
         child = subprocess.Popen(command, cwd=PATH.main, env=env, start_new_session=True,
-                                 pass_fds=(read_fd, lock_fd, code_fd, *pass_fds()))
+                                 pass_fds=(read_fd, lock_fd, code_fd, *pass_fds(), *priority_fds()))
         os.close(read_fd)
         try:
             from .runtime import process_cgroup
@@ -227,7 +245,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         finally:
             os.close(write_fd)
         hard_deadline = nightly_hard_deadline(run_record)
-        wait = None if hard_deadline is None else max(0., hard_deadline - time.time())
+        wait = 2 if maintenance_head is not None else (
+            None if hard_deadline is None else max(0., hard_deadline - time.time()))
         while True:
             try:
                 returncode = child.wait(timeout=wait)
@@ -298,6 +317,9 @@ def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == 'lane':
         from .calendar_lanes import worker
         return worker(sys.argv[2])
+    if sys.argv[1:] == ['continuous_maintenance']:
+        from .data_maintenance import tick
+        return tick()
     if sys.argv[1:] == ['deferred']:
         return deferred_worker()
     if len(sys.argv) > 2 and sys.argv[1] == 'legacy':

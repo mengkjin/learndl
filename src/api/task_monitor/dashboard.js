@@ -13,7 +13,7 @@ const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
 const viewKey = 'learndl-tasks-list-view';
 const keywordsKey = 'learndl-tasks-category-keywords';
-const defaultKeywords = ['schedule_mode', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update'];
+const defaultKeywords = ['schedule_mode', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
 const maxKeywords = 32;
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
@@ -71,6 +71,12 @@ const words = {
   noOutput: ['暂无输出', 'No output yet'],
   unavailable: ['输出文件或缓存不可用', 'Output source or cache unavailable'],
   records: ['条记录', 'records'], results: ['条任务', 'tasks'],
+  nightly_maintenance: ['夜间维护', 'Nightly maintenance'],
+  continuous_maintenance: ['持续维护', 'Continuous maintenance'],
+  idle: ['空闲', 'Idle'], waiting: ['等待中', 'Waiting'],
+  pending: ['待处理', 'Pending'], stopped: ['已停用', 'Stopped'],
+  maintenanceNotices: ['近期通知与日志', 'Recent notices and logs'],
+  error: ['错误', 'Error'], checkpoint: ['断点', 'Checkpoint'],
   lifecycle: ['生命周期检查', 'Lifecycle check'],
   cacheHealth: ['输出缓存维护', 'Output cache maintenance'],
   timeoutProtection: ['超时保护', 'Timeout protection'],
@@ -617,6 +623,49 @@ async function loadOutput(version) {
   }
 }
 
+function renderMaintenance(hosts) {
+  const panel = $('data-maintenance');
+  if (!panel) return;
+  const opened = new Set(Array.from(panel.querySelectorAll('details[open]'), element => element.dataset.noticeKey));
+  const rows = [];
+  for (const host of hosts || []) {
+    for (const [name, run] of Object.entries(host.channels)) {
+      const row = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = [host.name, t(name), t(run.status)].join(' · ');
+      row.append(title);
+      const detail = [run.task, run.stage, run.item,
+        Number.isInteger(run.completed) && Number.isInteger(run.total) ? `${run.completed}/${run.total}` : '',
+        run.reason, run.checkpoint_at ? `${t('checkpoint')} ${new Date(run.checkpoint_at * 1000).toLocaleString()}` : ''];
+      row.append(document.createTextNode('  ' + detail.filter(Boolean).join(' · ')));
+      if (run.notices?.length) {
+        const notices = document.createElement('details');
+        const label = document.createElement('summary');
+        label.textContent = t('maintenanceNotices');
+        notices.dataset.noticeKey = JSON.stringify([host.name, name]);
+        notices.open = opened.has(notices.dataset.noticeKey);
+        notices.append(label);
+        for (const notice of run.notices) {
+          const item = document.createElement('details');
+          item.dataset.noticeKey = JSON.stringify([host.name, name, notice.id]);
+          item.open = opened.has(item.dataset.noticeKey);
+          const title = document.createElement('summary');
+          title.textContent = [notice.status, notice.delivery].join(' · ');
+          const report = document.createElement('pre');
+          report.style.whiteSpace = 'pre-wrap';
+          report.textContent = [notice.detail, notice.log].filter(Boolean).join('\n\n');
+          item.append(title, report);
+          notices.append(item);
+        }
+        row.append(notices);
+      }
+      rows.push(row);
+    }
+  }
+  panel.replaceChildren(...rows);
+  panel.hidden = !rows.length;
+}
+
 async function refresh() {
   const version = ++revision;
   try {
@@ -629,6 +678,7 @@ async function refresh() {
     renderComputers(packet.local_computer);
     if (finished) renderFinishedSummary(packet);
     renderHealth(packet.health);
+    renderMaintenance(packet.data_maintenance);
     const pinKey = categorized ? JSON.stringify([computer, openCategory]) : computer;
     if (!rows.some(row => taskKey(row) === pinned.get(pinKey))) pinned.delete(pinKey);
     if (finished && !rows.some(row => taskKey(row) === selectedFinished)) selectedFinished = null;
