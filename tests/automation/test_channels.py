@@ -7,8 +7,10 @@ __all__ = [
 import os
 import json
 from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
+from threading import Barrier
 import time
 import unittest
 from unittest.mock import ANY, patch
@@ -313,6 +315,42 @@ class ChannelsTest(unittest.TestCase):
                 pass
             blocked('git')
             blocked('autofix:fix')
+
+    def test_combined_operator_pause_serializes_with_cli_and_keeps_later_deadlines(self):
+        from src.automation.scheduling import task_pause
+        from src.automation.scheduling.pause_state import read_pauses
+
+        barrier = Barrier(2)
+
+        def cli():
+            barrier.wait(timeout=5)
+            task_pause.control('pause-tasks', self.control, scope='business', minutes=60)
+
+        def combined():
+            barrier.wait(timeout=5)
+            task_pause.control('pause-tasks', self.control, scope='all', minutes=10, keep_later=True)
+
+        with patch.object(task_pause, 'time', return_value=1000), ThreadPoolExecutor(max_workers=2) as pool:
+            cli_request, combined_request = pool.submit(cli), pool.submit(combined)
+            cli_request.result(timeout=8)
+            combined_request.result(timeout=8)
+        self.assertEqual(read_pauses(self.control), {
+            'business': {'started_at': 1000, 'expires_at': 4600},
+            'system': {'started_at': 1000, 'expires_at': 1600},
+        })
+
+    def test_combined_pause_cap_leaves_both_active_deadlines_unchanged(self):
+        from src.automation.scheduling import task_pause
+        from src.automation.scheduling.pause_state import read_pauses
+
+        with patch.object(task_pause, 'time', return_value=1000) as now:
+            task_pause.control('pause-tasks', self.control, scope='system', minutes=240)
+            now.return_value = 15000
+            task_pause.control('pause-tasks', self.control, scope='business', minutes=10)
+            before = read_pauses(self.control)
+            with self.assertRaisesRegex(ValueError, 'deadline exceeds'):
+                task_pause.control('pause-tasks', self.control, scope='all', minutes=20, keep_later=True)
+            self.assertEqual(read_pauses(self.control), before)
 
     def test_legacy_pause_can_resume_one_scope_without_unpausing_the_other(self):
         from src.automation.scheduling import task_pause

@@ -235,6 +235,44 @@ class GuestAccessTest(unittest.TestCase):
             self.assertTrue(options['guest'])
             self.assertEqual(request('/api/tasks/remote/unknown')[0], 404)
 
+    def test_watchdog_pause_requires_local_server_admin_for_changes(self):
+        from src.api.learndl_monitor.archive import watchdog_pause
+        from src.automation.scheduling.autofix_store import initialize
+        from src.proj import MACHINE
+
+        control = self.state.resolve() / 'control'
+        root = self.state.resolve() / 'checkout'
+        root.mkdir()
+        initialize(control, root)
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'STATE', self.state)):
+            request = self.handler(experiments, 8505, experiments.main)
+        api = '/api/watchdog-pause'
+        both = {'action': 'pause', 'scope': 'all', 'minutes': 10}
+        with (patch.object(watchdog_pause, 'state_dir', return_value=control),
+              patch.object(MACHINE, 'platform_server', False)):
+            self.assertEqual(json.loads(request(api)[1]), {'server':False})
+            self.assertEqual(request(api, both, guest=False)[0], 403)
+        marker = control / 'automatic-task-pauses.json'
+        with (patch.object(watchdog_pause, 'state_dir', return_value=control),
+              patch.object(MACHINE, 'platform_server', True)):
+            self.assertFalse(json.loads(request(api)[1])['can_control'])
+            self.assertEqual(request(api, both)[0], 403)
+            for headers in ({'Origin':'https://other.test'}, {'Authorization':'Bearer invalid'}):
+                self.assertEqual(request(api, both, guest=False, extra_headers=headers)[0], 403)
+            for invalid in (dict(both, minutes=True), dict(both, minutes=241), dict(both, scope='other')):
+                self.assertEqual(request(api, invalid, guest=False)[0], 409)
+            self.assertFalse(marker.exists())
+            self.assertEqual(request(api, dict(both, scope='business', minutes=60), guest=False)[0], 200)
+            before = json.loads(marker.read_text())
+            status, response = request(api, both, guest=False)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(response)['business'], before['business'])
+            self.assertEqual(request(api, {'action':'resume','scope':'system'}, guest=False)[0], 200)
+            self.assertEqual(json.loads(marker.read_text()), before)
+
     def test_archive_resource_totals_use_visible_services(self):
         from src.api.learndl_monitor.archive.resources import ServiceUsage
         from src.api.task_monitor.resources import ResourceSnapshot

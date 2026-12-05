@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.api.learndl_monitor.archive import version_status, watchdog_status
+from src.api.learndl_monitor.archive import version_status, watchdog_pause, watchdog_status
 from src.api.task_monitor import patch_progress
 from src.api.task_monitor.remote_transport import task_key
 from src.automation.artifact_exchange.core import Config
@@ -153,6 +153,28 @@ class WatchdogStatusTest(unittest.TestCase):
             result = watchdog_status.watchdog_status(Path('/example'), local_server=True)
         self.assertIs(result.get('registered'), False)
         self.assertEqual(result.get('installation'), {'phase':None,'checked':False,'changes':[]})
+
+
+    def test_pause_status_reads_legacy_and_expired_state_without_mutating_it(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            (directory / 'admission.lock').touch()
+            legacy = directory / 'automatic-tasks.paused'
+            recorded = {'started_at': 1000, 'expires_at': 1600}
+            legacy.write_text(json.dumps(recorded))
+            with (patch.object(watchdog_pause, 'state_dir', return_value=directory),
+                  patch.object(watchdog_pause, 'time', return_value=1100) as clock):
+                guest = watchdog_pause.pause_status(local_server=True, guest=True)
+                self.assertEqual(guest.get('business'), recorded)
+                self.assertEqual(guest.get('system'), recorded)
+                self.assertFalse(guest.get('can_control'))
+                clock.return_value = 2000
+                expired = watchdog_pause.pause_status(local_server=True, guest=False)
+                self.assertIsNone(expired.get('business'))
+                self.assertIsNone(expired.get('system'))
+                self.assertTrue(expired.get('can_control'))
+            self.assertEqual(json.loads(legacy.read_text()), recorded)
+            self.assertFalse((directory / 'automatic-task-pauses.json').exists())
 
 
 if __name__ == '__main__':

@@ -124,13 +124,28 @@ body {max-width:1640px;margin:16px auto}
 .archive-settings .row button {white-space:normal}
 .archive-settings .preference-item {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:5px 0}
 .archive-project-management pre {max-height:24em;overflow:auto}
-.archive-watchdog > p {margin:0}
+.archive-watchdog > div > p {margin:0}
 .archive-watchdog :is(h3,ul) {margin:10px 0 6px}
 .archive-watchdog h3 {font-size:15px}
 .archive-watchdog ul {padding-inline-start:24px}
 .archive-watchdog li {padding-block:3px;overflow-wrap:anywhere}
 .archive-watchdog li small {display:block}
 .archive-watchdog details {margin-top:8px}
+.archive-watchdog .watchdog-entries {list-style:none;padding-inline-start:0}
+.archive-watchdog .watchdog-entries > li {border-top:1px solid #344355;padding:6px 4px}
+.archive-watchdog .watchdog-entries > li > p {margin:3px 0 0;color:#a6b8cc}
+.archive-watchdog .watchdog-entries summary > small {display:inline;margin-inline-start:8px}
+.archive-watchdog-pause {border-block:1px solid #344355;padding:10px 0;margin:12px 0}
+.archive-watchdog-pause h3 {margin-top:0}
+.archive-watchdog-pause .pause-scopes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16em,100%),1fr));gap:8px}
+.archive-watchdog-pause .pause-scopes > div {padding:8px;border:1px solid #344355;border-radius:6px}
+.archive-watchdog-pause .pause-scopes p {margin:4px 0;overflow-wrap:anywhere}
+.archive-watchdog-pause .pause-actions {margin:8px 0}
+.watchdog-pause-dialog form {display:grid;justify-content:stretch}
+.watchdog-pause-dialog p {white-space:pre-line;overflow-wrap:anywhere;margin:0}
+.watchdog-pause-dialog [role=alert] {color:#ffb0a3}
+.watchdog-pause-dialog .row {justify-content:flex-end}
+
 #archive-service-logs pre {padding:10px;background:#10161e;border:1px solid #344355;border-radius:6px}
 #archive-service-logs select {min-width:0;max-width:100%}
 .archive-maintenance {display:grid;gap:8px}
@@ -267,6 +282,7 @@ body {max-width:1640px;margin:16px auto}
 <script src="/monitor-compare-view.js"></script>
 <script src="/monitor-archive-settings.js"></script>
 <script src="/monitor-archive-project-status.js"></script>
+<script src="/monitor-archive-watchdog-pause.js"></script>
 <script src="/monitor-archive-watchdog-status.js"></script>
 <script src="/monitor-project-archive.js"></script>
 <script type="module" src="/monitor-archive-instances.js"></script>

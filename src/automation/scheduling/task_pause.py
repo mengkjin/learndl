@@ -80,7 +80,7 @@ def _description(state: Pause | None, now: float) -> str:
 
 
 def control(action: str, directory: Path | None = None, *, minutes: int = DEFAULT_MINUTES,
-            scope: PauseScope | Literal['all'] = 'all') -> str:
+            scope: PauseScope | Literal['all'] = 'all', keep_later: bool = False) -> str:
     if action not in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
         raise ValueError(f'Unknown automatic task operation: {action}')
     if scope not in (*SCOPES, 'all'):
@@ -108,9 +108,11 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
             for name in scopes:
                 states.pop(name, None)
         elif action == 'pause-tasks':
-            expires_at = now + minutes * 60
+            requested_deadline = now + minutes * 60
             for name in scopes:
-                started_at = states[name]['started_at'] if name in states else now
+                previous = states.get(name)
+                started_at = previous['started_at'] if previous else now
+                expires_at = max(requested_deadline, previous['expires_at']) if keep_later and previous else requested_deadline
                 if expires_at > started_at + MAX_MINUTES * 60:
                     raise ValueError(f'{_LABELS[name]} deadline exceeds {MAX_MINUTES} minutes from its first pause. '
                                      'The current deadlines are unchanged.')

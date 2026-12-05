@@ -36,6 +36,9 @@ continue to use the exact script path authorized for that request.
 
 在服务器 CLI Hub 选择 **Non-Research Operations → Watchdog Manager**，管理器会在当前终端工作区的分屏打开。
 暂停操作需要在已安装 Watchdog 的主机和项目副本中执行。
+
+服务器本机管理员也可从「项目管理 → Watchdog」暂停任一类或两类，并分别恢复。网页的「两类都暂停」会各自保留较晚的截止时间。
+如果任一项会超过首次暂停起的上限，两类的有效截止时间都保持原值。访客可以查看两类暂停状态及其预计恢复时间。
 **Pause Business Tasks** 管理日更、强制日更、周更、生产模型更新、夜间维护、持续维护、
 百度网盘备份、闲时训练、自动续训、因子序列验证和 RL 实验。
 **Pause System Updates** 管理自动 Git 更新、自动版本补丁和 Autofix。

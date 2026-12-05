@@ -615,6 +615,11 @@ def main():
                 from src.proj import MACHINE
 
                 self.reply(watchdog_status(runtime_dir(), local_server=MACHINE.platform_server))
+            elif self.path == '/api/watchdog-pause':
+                from src.api.learndl_monitor.archive.watchdog_pause import pause_status
+                from src.proj import MACHINE
+
+                self.reply(pause_status(local_server=MACHINE.platform_server, guest=is_guest(self.headers)))
             elif self.path == '/api/resources':
                 self.archive_resources()
             elif self.path == '/api/status':
@@ -671,7 +676,7 @@ def main():
             control_write = self.path.startswith('/api/control/') and control_path in (
                 'preferences', 'restart-services', 'restart', 'action')
             if (not self.local() or not (task_write or control_write or self.path in (
-                    '/api/action', '/api/storage/scan', '/api/storage/email', *model_actions))
+                    '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', *model_actions))
                     or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
@@ -684,6 +689,13 @@ def main():
                 if not isinstance(data, dict):
                     raise ValueError('Expected object')
                 guest = is_guest(self.headers)
+                if self.path == '/api/watchdog-pause':
+                    from src.api.learndl_monitor.archive.watchdog_pause import change_pause
+                    from src.proj import MACHINE
+
+                    if guest or not MACHINE.platform_server:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    return self.reply(change_pause(data))
                 if control_write:
                     if guest:
                         return self.reply({'error': ADMIN_REQUIRED}, 403)
