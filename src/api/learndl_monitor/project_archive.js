@@ -26,7 +26,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   let selected = '', availableInstances;
   const tabStorage = 'learndl-archive-tabs-' + (guest ? 'guest' : 'admin');
   const managementPage = {key:managementKey, panel:find('archive-project-management')};
-  const versions = find('archive-versions');
+  const versions = find('archive-versions'), watchdog = find('archive-watchdog');
   const modelStatus = new Map(), modelOperations = new Map(), savedModels = new Map();
   const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels,onResearch,openResearch});
   const taskModes = new Map(), mailStates = new Map();
@@ -84,8 +84,8 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
     return {key, query:location.search};
   }
-  function loadVersions(force = false) {
-    if (!managementPage.panel.hidden && versions.open && !document.hidden) return managementPage.catalog?.load(force);
+  function loadManagement(force = false) {
+    if (!managementPage.panel.hidden && !document.hidden) return managementPage.catalog?.load(force);
   }
   function saveTabs() {
     try {
@@ -187,8 +187,16 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       bindSettings();
     }
     if (key === managementKey) {
-      page.catalog ||= mountArchiveProjectStatus(find('archive-version-status'), {api, language:language()});
-      loadVersions();
+      if (!page.catalog) {
+        const options = {api, language:language()};
+        const versionStatus = mountArchiveProjectStatus(find('archive-version-status'), options);
+        const watchdogStatus = mountArchiveWatchdogStatus(find('archive-watchdog-status'), options);
+        page.catalog = {
+          load:force => Promise.all([versions.open && versionStatus.load(force), watchdog.open && watchdogStatus.load(force)]),
+          display:lang => { versionStatus.display(lang); watchdogStatus.display(lang); },
+        };
+      }
+      loadManagement();
       onManagement();
     }
     if (model) {
@@ -704,7 +712,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       current.lastMailPoll = Date.now();
       current.catalog.load();
     }
-    loadVersions();
+    loadManagement();
     settings.update(status);
     settings.poll();
     for (const [key, id] of Object.entries(serviceIds)) {
@@ -805,14 +813,14 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     else addEventListener('monitor-warnings-ready', bindWarnings, {once:true});
     find('project-status-toggle').onclick = () => show(managementKey);
     find('settings-toggle').onclick = () => show('settings');
-    versions.ontoggle = () => loadVersions();
+    versions.ontoggle = watchdog.ontoggle = () => loadManagement();
     restoreTabs();
     navigate();
   }
   return {init, labels, launch, openInstance, openModel, operateModel, closeStopped, reconnect, restartMessage, update,
     refreshModel:() => {
       const page = pages.get(selected);
-      if (selected === managementKey) return loadVersions(true);
+      if (selected === managementKey) return loadManagement(true);
       return page?.view && !page.view.hidden ? page.catalog.load() : undefined;
     }};
 }

@@ -604,8 +604,17 @@ def main():
             elif self.path == '/api/project-status':
                 from src.api.learndl_monitor.archive.version_status import project_status
                 from src.automation.scheduling.config import runtime_dir
+                from src.proj import MACHINE
 
-                self.reply({'hosts': project_status(ROOT, runtime_dir().parent, guest=is_guest(self.headers))})
+                local_server = MACHINE.platform_server
+                hosts = project_status(ROOT, runtime_dir().parent, guest=is_guest(self.headers), local_server=local_server)
+                self.reply({'hosts': hosts, 'local_server': local_server})
+            elif self.path == '/api/watchdog-status':
+                from src.api.learndl_monitor.archive.watchdog_status import watchdog_status
+                from src.automation.scheduling.config import runtime_dir
+                from src.proj import MACHINE
+
+                self.reply(watchdog_status(runtime_dir(), local_server=MACHINE.platform_server))
             elif self.path == '/api/resources':
                 self.archive_resources()
             elif self.path == '/api/status':

@@ -45,7 +45,7 @@ def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
     return result
 
 
-def project_status(root: Path, runtime: Path, *, guest: bool = False) -> list[HostVersion]:
+def project_status(root: Path, runtime: Path, *, guest: bool = False, local_server: bool = False) -> list[HostVersion]:
     """Return host snapshots with stale remote data explicitly identified."""
     try:
         config = Config.load()
@@ -55,7 +55,7 @@ def project_status(root: Path, runtime: Path, *, guest: bool = False) -> list[Ho
     local = project_snapshot(root, runtime)
     rows: list[HostVersion] = [{'host': local_host, 'local': True, 'stale': False,
                                'version': _visible_fields(dict(local), guest)}]
-    if config is None:
+    if local_server or config is None:
         return rows
     now = time.time()
     for path in sorted(RUNTIME_STATE.root(config.shared_root).glob('*/' + FILENAME)):

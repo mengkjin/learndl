@@ -1,12 +1,14 @@
 """Project version snapshots, including compatibility with older publishers."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.api.learndl_monitor.archive import version_status
+from src.api.learndl_monitor.archive import version_status, watchdog_status
 from src.api.task_monitor import patch_progress
 from src.api.task_monitor.remote_transport import task_key
 from src.automation.artifact_exchange.core import Config
@@ -64,6 +66,93 @@ class ProjectStatusTest(unittest.TestCase):
             self.assertEqual(server['version']['remaining'], 3)
             self.assertNotIn('git', server['version'])
             self.assertNotIn('error', server['version'])
+
+
+    def test_platform_server_reads_its_own_version_without_remote_snapshots(self):
+        root = Path('/example')
+        config = Config(shared_root=root / 'share', state=root / 'state', results=root / 'output',
+                        source_host='mengkjin-server')
+        with (patch.object(version_status.Config, 'load', return_value=config),
+              patch.object(version_status, 'project_snapshot', return_value={'target': '0.7.26'}),
+              patch.object(version_status, 'RUNTIME_STATE') as synced):
+            rows = version_status.project_status(root, root, local_server=True)
+        self.assertEqual([row['host'] for row in rows], ['mengkjin-server'])
+        self.assertTrue(rows[0]['local'])
+        synced.root.assert_not_called()
+
+
+class WatchdogStatusTest(unittest.TestCase):
+    def test_non_server_skips_all_watchdog_observations(self):
+        with (patch.object(watchdog_status, '_read') as read,
+              patch.object(watchdog_status.install_check, 'snapshot') as plan):
+            self.assertEqual(watchdog_status.watchdog_status(Path('/example'), local_server=False), {'server': False})
+        read.assert_not_called()
+        plan.assert_not_called()
+
+    def test_server_projects_registry_execution_and_pending_installation(self):
+        with TemporaryDirectory() as temp:
+            runtime = Path(temp).resolve()
+            directory = runtime / 'scheduling'
+            directory.mkdir()
+            state = runtime / 'task_watchdog'
+            state.mkdir()
+            (state / 'state.json').write_text(json.dumps({'last_run_at':100, 'last_job_errors':['details'],
+                'jobs':{'task_timeouts':{'last_finished_at':98,'last_error':'internal detail'}}}))
+            (directory / 'installed.json').write_text(json.dumps({'watchdog':{
+                'tick_seconds':60, 'units':['syncthing.service'], 'jobs':{
+                    'task_timeouts':{'enabled':True,'interval_seconds':60},
+                    'email_outbox':{'enabled':True,'interval_seconds':60},
+                },
+            }}))
+            units = {'learndl-watchdog.service':'content','learndl-watchdog.timer':'content',
+                     'learndl-aux-email-outbox.service':'content'}
+            (directory / 'manifest.json').write_text(json.dumps({'units':units}))
+            changes = {
+                'learndl-aux-continuous-maintenance.service':{'actual':None,'expected':'new','action':'install'},
+                'learndl-aux-continuous-maintenance.timer':{'actual':None,'expected':'new','action':'install'},
+                'learndl-watchdog.timer state':{'actual':{'ActiveState':'inactive'},'expected':{'ActiveState':'active'},'action':'install'},
+                'learndl-aux-email-outbox.service':{'actual':'old','expected':'new','action':'install'},
+                '/private/control/worker.json':{'actual':'hidden','expected':'hidden','action':'repair_copy'},
+            }
+            systemd = (
+                'Id=learndl-watchdog.service\nLoadState=loaded\nActiveState=inactive\n'
+                'Result=success\nExecMainExitTimestamp=Sat 2026-12-05 15:22:00 CST\n\n'
+                'Id=learndl-watchdog.timer\nActiveState=active\nUnitFileState=enabled\n\n'
+                'Id=syncthing.service\nActiveState=active\n'
+            )
+            with (patch.object(watchdog_status.install_check, 'snapshot', return_value=({}, {'differences':changes})),
+                  patch.object(watchdog_status.install_request, 'current', return_value={'phase':'waiting'}),
+                  patch.object(watchdog_status.subprocess, 'run', return_value=CompletedProcess([], 0, systemd)) as probe,
+                  patch.object(watchdog_status.time, 'time', return_value=400)):
+                result = watchdog_status.watchdog_status(directory, local_server=True)
+        self.assertTrue(result.get('registered'))
+        self.assertEqual(result.get('heartbeat_at'), 100)
+        self.assertTrue(result.get('heartbeat_stale'))
+        self.assertTrue(result.get('heartbeat_errors'))
+        self.assertNotIn('internal detail', json.dumps(result))
+        services = {row['unit']:row for row in result.get('services', [])}
+        self.assertEqual(services['learndl-watchdog.service']['timer_state'], 'active')
+        self.assertTrue(services['learndl-watchdog.service']['last_exit'])
+        self.assertIsNone(services['learndl-aux-email-outbox.service']['state'])
+        self.assertTrue(services['syncthing.service']['monitored'])
+        jobs = result.get('jobs', [])
+        self.assertEqual([row['name'] for row in jobs], ['task_timeouts'])
+        self.assertTrue(jobs[0]['failed'])
+        self.assertEqual(result.get('installation'), {'phase':'waiting','checked':True,'changes':[
+            {'name':'','action':'repair_copy'},
+            {'name':'learndl-aux-continuous-maintenance.service','action':'add'},
+            {'name':'learndl-aux-email-outbox.service','action':'update'},
+            {'name':'learndl-watchdog.service','action':'timer_state'},
+        ]})
+        probe.assert_called_once()
+
+    def test_unverified_installation_does_not_imply_up_to_date(self):
+        with (patch.object(watchdog_status, '_read', return_value={}),
+              patch.object(watchdog_status.install_check, 'snapshot', side_effect=OSError),
+              patch.object(watchdog_status.install_request, 'current', return_value={})):
+            result = watchdog_status.watchdog_status(Path('/example'), local_server=True)
+        self.assertIs(result.get('registered'), False)
+        self.assertEqual(result.get('installation'), {'phase':None,'checked':False,'changes':[]})
 
 
 if __name__ == '__main__':

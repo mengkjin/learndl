@@ -124,6 +124,13 @@ body {max-width:1640px;margin:16px auto}
 .archive-settings .row button {white-space:normal}
 .archive-settings .preference-item {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:5px 0}
 .archive-project-management pre {max-height:24em;overflow:auto}
+.archive-watchdog > p {margin:0}
+.archive-watchdog :is(h3,ul) {margin:10px 0 6px}
+.archive-watchdog h3 {font-size:15px}
+.archive-watchdog ul {padding-inline-start:24px}
+.archive-watchdog li {padding-block:3px;overflow-wrap:anywhere}
+.archive-watchdog li small {display:block}
+.archive-watchdog details {margin-top:8px}
 #archive-service-logs pre {padding:10px;background:#10161e;border:1px solid #344355;border-radius:6px}
 #archive-service-logs select {min-width:0;max-width:100%}
 .archive-maintenance {display:grid;gap:8px}
@@ -200,6 +207,10 @@ body {max-width:1640px;margin:16px auto}
     <summary><h2 id="archive-versions-heading"></h2></summary>
     <div class="archive-management-section-body" id="archive-version-status"></div>
   </details>
+  <details class="archive-management-section" id="archive-watchdog" open>
+    <summary><h2 id="archive-watchdog-heading">Watchdog</h2></summary>
+    <div class="archive-management-section-body archive-watchdog" id="archive-watchdog-status"></div>
+  </details>
   <details class="archive-management-section" id="archive-project-logs" hidden>
     <summary><h2 id="archive-logs-heading"></h2></summary>
     <div class="archive-management-section-body">
@@ -256,6 +267,7 @@ body {max-width:1640px;margin:16px auto}
 <script src="/monitor-compare-view.js"></script>
 <script src="/monitor-archive-settings.js"></script>
 <script src="/monitor-archive-project-status.js"></script>
+<script src="/monitor-archive-watchdog-status.js"></script>
 <script src="/monitor-project-archive.js"></script>
 <script type="module" src="/monitor-archive-instances.js"></script>
 

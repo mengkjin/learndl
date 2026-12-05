@@ -1,6 +1,6 @@
 /* Read-only code and patch status for the local checkout and synced hosts. */
 function mountArchiveProjectStatus(root, {api, language}) {
-  let data, error, pending, sampled = -Infinity, lang = language;
+  let data, localServer, error, pending, sampled = -Infinity, lang = language;
   const expanded = new Set();
   const tr = (zh, en) => lang === 'en' ? en : zh;
   const element = (tag, text) => {
@@ -15,7 +15,8 @@ function mountArchiveProjectStatus(root, {api, language}) {
   };
   function hostCard({host, local, stale, version}) {
     const card = element('section'), header = element('header');
-    const heading = element('h3', tr(local ? '本机' : '服务器', local ? 'Local computer' : 'Server') + ' · ' + host);
+    const role = local ? (localServer ? tr('本机服务器','Local server') : tr('本机','Local computer')) : tr('服务器','Server');
+    const heading = element('h3', role + ' · ' + host);
     header.append(heading);
     if (stale) header.append(element('small', tr('同步状态过期', 'Stale snapshot')));
     const fields = element('dl');
@@ -87,7 +88,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
       const list = element('div');
       list.className = 'archive-project-hosts';
       list.append(...data.map(hostCard));
-      if (!data.some(host => !host.local)) {
+      if (!localServer && !data.some(host => !host.local)) {
         const empty = element('section');
         empty.append(element('h3',tr('服务器','Server')),
           element('p',tr('等待 Syncthing 同步服务器的版本快照。','Waiting for the server version snapshot from Syncthing.')));
@@ -105,6 +106,7 @@ function mountArchiveProjectStatus(root, {api, language}) {
     try {
       const result = await api('project-status');
       data = result.hosts;
+      localServer = result.local_server === true;
       error = '';
     } catch (failure) {
       error = tr('读取版本信息失败。','Could not load version information.') + ' ' + failure.message;
