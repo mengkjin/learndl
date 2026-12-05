@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from src.api.task_monitor.actions import KillResult, KillTarget
+from src.api.task_monitor import business_schedule
 from src.api.task_monitor.core import TaskMonitorRepository, TaskPage, TaskSnapshot, WatchdogHealth
 from src.api.task_monitor.launch import create_server
 from src.api.task_monitor.remote import Publisher, task_key
@@ -98,6 +99,55 @@ class DashboardTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as missing:
             self.request('/api/running', token=False)
         self.assertEqual(missing.exception.code, 403)
+
+    def test_business_schedule_uses_selected_host_and_preserves_older_maintenance_payload(self):
+        from src.shared.file_ops import atomic_json
+
+        atomic_json(self.publisher.shared / business_schedule.FILENAME, {
+            'sampled_at': time.time(), 'services': {'production_model_update': {'enabled': True, 'status': 'idle'}},
+        })
+        atomic_json(self.publisher.shared / 'data-maintenance.json', {'nightly_maintenance': {'status': 'waiting'}})
+        packet = self.get_json('/api/running', query={'view': 'combined', 'computer': self.host})
+        self.assertEqual([row['name'] for row in packet['business_schedule']], ['test server'])
+        self.assertIn('production_model_update', packet['business_schedule'][0]['services'])
+        self.assertEqual(packet['data_maintenance'][0]['channels']['nightly_maintenance']['status'], 'waiting')
+        local = self.get_json('/api/running', query={'view': 'combined', 'computer': 'local'})
+        self.assertEqual(local['business_schedule'], [])
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_business_schedule_can_fold_and_show_training_details(self):
+        from src.shared.file_ops import atomic_json
+
+        now = time.time()
+        atomic_json(self.publisher.shared / business_schedule.FILENAME, {
+            'sampled_at': now, 'services': {
+                name: {'enabled': True, 'status': 'idle', 'next_at': now + 3600, 'last_completed_at': now - 120}
+                for name in ('daily_update', 'weekly_update', 'production_model_update', 'nightly_maintenance')
+            } | {
+                'continuous_maintenance': {'enabled': True, 'status': 'waiting', 'interval_seconds': 60},
+                'idle_worklist': {'enabled': True, 'status': 'waiting', 'last_completed_at': now - 180,
+                                  'last_training': {'schedule': 'gru_daily', 'model': 'nn@gru_daily'},
+                                  'training': [{'schedule': 'astgnn_15m', 'phase': 'queued'}],
+                                  'planned': ['gru_weekly']},
+            },
+        })
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page(viewport={'width': 390, 'height': 844})
+            page.goto(self.base + '/?lang=en')
+            panel = page.locator('#data-maintenance')
+            expect(panel.get_by_text('Production model update · Idle')).to_be_visible()
+            expect(panel.get_by_text('Next scheduled trigger', exact=False)).to_have_count(4)
+            expect(panel.get_by_text('Next start · Starts when eligible')).to_have_count(2)
+            panel.get_by_text('Model training · Waiting').click()
+            expect(panel.get_by_text('Last completed model · nn@gru_daily')).to_be_visible()
+            expect(panel.get_by_text('astgnn_15m · Waiting')).to_be_visible()
+            expect(panel.get_by_text('gru_weekly')).to_be_visible()
+            panel.get_by_text('Watchdog business schedule', exact=True).click()
+            expect(panel.get_by_text('gru_weekly')).to_be_hidden()
+            panel.get_by_text('Watchdog business schedule', exact=True).click()
+            expect(panel.get_by_text('gru_weekly')).to_be_visible()
+            browser.close()
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_displays_idle_and_parked_data_maintenance(self):

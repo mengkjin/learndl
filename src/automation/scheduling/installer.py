@@ -144,7 +144,8 @@ def next_times(slots: set, timezone: str) -> list[str]:
     return result
 
 
-def build_plan(config: dict, root: Path, python: Path) -> dict:
+def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) -> dict:
+    """Build the desired registration, optionally comparing it with the local installation."""
     # CLI, Git worker and Monitor can enter the same venv through different
     # launcher names. Keep the venv path in ExecStart (resolve would escape it).
     canonical = python.with_name('python')
@@ -245,7 +246,7 @@ def build_plan(config: dict, root: Path, python: Path) -> dict:
     desktop = desktop_entry(root, python) if config['watchdog']['jobs'].get('cli_recovery', {}).get('enabled') else None
     plan = {'config': config, 'units': units, 'report': report, 'desktop_autostart': desktop,
             'conflicts': {}, 'global_conflicts': []}
-    return inspect_plan(plan, runtime_dir())
+    return inspect_plan(plan, runtime_dir()) if inspect else plan
 
 
 def inspect_plan(plan, directory):

@@ -19,7 +19,7 @@ from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
 from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
 from .output import OutputCache, format_live_output, parse_live_output
-from . import patch_progress
+from . import business_schedule, patch_progress
 from .remote import CHUNK_BYTES, task_key
 from .remote_archive import MANIFEST, TaskArchive
 from .remote_reader import RemoteCache
@@ -117,6 +117,9 @@ class TaskCenter:
         self.training_lock = threading.Lock()
         self.resource_lock = threading.Lock()
         self.resources = None
+        self.business_lock = threading.Lock()
+        self.business_sampled = -math.inf
+        self.business = None
         self.confirmations = {}
         self.confirmation_lock = threading.Lock()
 
@@ -135,6 +138,13 @@ class TaskCenter:
             if self.resources is None or time.time() - self.resources.sampled_at >= 3:
                 self.resources = sample_resources(PATH.main)
             return asdict(self.resources)
+
+    def business_snapshot(self):
+        with self.business_lock:
+            if time.monotonic() - self.business_sampled >= 30:
+                self.business = business_schedule.snapshot(self.repository.runtime_dir / 'scheduling')
+                self.business_sampled = time.monotonic()
+            return self.business
 
     def local_list(self, mode, params):
         cursor = None
@@ -294,6 +304,15 @@ class TaskCenter:
                 if host.get('data_maintenance'):
                     maintenance.append(dict(name=host['name'], channels=host['data_maintenance']))
         result['data_maintenance'] = maintenance
+        local_business = self.business_snapshot() if include_local else None
+        business = [dict(id='local', name=local_host, **local_business)] if local_business else []
+        for host in hosts:
+            if source not in {'all', 'remote', host['id']} or (source == 'all' and local_business and host in own_snapshots):
+                continue
+            if snapshot := host.get('business_schedule'):
+                if isinstance(snapshot.get('services'), dict):
+                    business.append(dict(snapshot, id=host['id'], name=host['name']))
+        result['business_schedule'] = business
         if category_counts is not None:
             result.update(categories=category_counts, active_category=category)
         return result
@@ -451,7 +470,9 @@ class TaskCenter:
                 progress = self.remote_cache.document(root / patch_progress.FILENAME) if root else None
                 hosts.append(dict(id=identity, name=packet['host'], sampled_at=(heartbeat or {}).get('sampled_at'),
                                   live=root is not None, tasks=[row for key, row in summaries.items() if key not in hidden],
-                                  version_patch=progress, data_maintenance=(
+                                  version_patch=progress, business_schedule=(
+                                      self.remote_cache.document(root / business_schedule.FILENAME) if root else None),
+                                  data_maintenance=(
                                       self.remote_cache.document(root / 'data-maintenance.json') if root else None)))
             return hosts
 

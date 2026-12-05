@@ -113,24 +113,25 @@ function mountArchiveWatchdogPause(root, {api, language}) {
     updatePreview();
   }
   function render() {
-    root.hidden = !state?.server;
+    const preview = state?.server === false;
+    root.hidden = !state;
     heading.textContent = tr('自动任务暂停','Pause automatic tasks');
-    status.hidden = !state?.available;
-    actions.hidden = !state?.can_control;
+    status.hidden = !preview && !state?.available;
+    actions.hidden = !preview && !state?.can_control;
     notice.hidden = Boolean(state?.can_control);
-    notice.textContent = state?.available ? tr('暂停与恢复仅供服务器本机管理员操作。','Pause and resume are available to local server administrators.')
+    notice.textContent = preview || state?.available ? tr('暂停与恢复仅供服务器本机管理员操作。','Pause and resume are available to local server administrators.')
       : tr('暂无法读取服务器的暂停状态。','The server pause status is unavailable.');
     for (const scope of scopes) {
       const {label,deadline,resume} = rows[scope];
       label.textContent = tr(...names[scope]);
-      deadline.textContent = scopeStatus(scope);
+      deadline.textContent = preview ? tr('由服务器管理','Managed on the server') : scopeStatus(scope);
       resume.hidden = !state?.can_control || !runningDeadline(scope);
       resume.disabled = saving;
       resume.textContent = tr('恢复' + names[scope][0], 'Resume ' + names[scope][1].toLowerCase());
     }
     for (const [scope, button] of Object.entries(pauseButtons)) {
       button.textContent = actionTitle(scope);
-      button.disabled = saving;
+      button.disabled = saving || !state?.can_control;
     }
     renderDialog();
   }

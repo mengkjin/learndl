@@ -82,12 +82,26 @@ class ProjectStatusTest(unittest.TestCase):
 
 
 class WatchdogStatusTest(unittest.TestCase):
-    def test_non_server_skips_all_watchdog_observations(self):
+    def test_non_server_previews_configuration_without_probing_installed_state(self):
         with (patch.object(watchdog_status, '_read') as read,
-              patch.object(watchdog_status.install_check, 'snapshot') as plan):
-            self.assertEqual(watchdog_status.watchdog_status(Path('/example'), local_server=False), {'server': False})
+              patch.object(watchdog_status.install_check, 'snapshot') as plan,
+              patch.object(watchdog_status, '_systemd_states') as probe):
+            data = watchdog_status.watchdog_status(Path('/example'), local_server=False)
+        self.assertFalse(data['server'])
+        self.assertEqual(data.get('configuration_host'), 'mengkjin-server')
+        self.assertTrue(data.get('registry_readable'))
+        services = {row['unit']: row for row in data.get('services', [])}
+        for unit in ('learndl-schedule-production_model_update', 'learndl-lane-production_model_update'):
+            service = services[unit + '.service']
+            self.assertEqual(service['timer'], unit + '.timer')
+            self.assertIsNone(service['state'])
+            self.assertIsNone(service['last_exit'])
+        self.assertTrue(any(job['name'] == 'task_lifecycle' for job in data.get('jobs', [])))
+        self.assertNotIn('installation', data)
+        self.assertNotIn('heartbeat_at', data)
         read.assert_not_called()
         plan.assert_not_called()
+        probe.assert_not_called()
 
     def test_server_projects_registry_execution_and_pending_installation(self):
         with TemporaryDirectory() as temp:

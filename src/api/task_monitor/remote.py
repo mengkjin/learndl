@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from src.shared.file_ops import atomic_json
+from . import business_schedule
 from .remote_transport import CHUNK_BYTES, ROUND_BYTES, RETENTION, Publisher, task_key
 
 __all__ = [
@@ -103,12 +104,13 @@ def publish_once() -> int:
                 publish(ROOT, repository.runtime_dir, config)
                 from src.automation.artifact_exchange.share import RUNTIME_STATE
                 from src.automation.scheduling.data_maintenance import snapshot
+                destination = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host)
                 maintenance = snapshot(repository.runtime_dir / 'scheduling')
                 if maintenance:
-                    RUNTIME_STATE.publish_json(
-                        RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host) / 'data-maintenance.json',
-                        maintenance,
-                    )
+                    RUNTIME_STATE.publish_json(destination / 'data-maintenance.json', maintenance)
+                business = business_schedule.snapshot(repository.runtime_dir / 'scheduling', now=sampled_at)
+                if business:
+                    RUNTIME_STATE.publish_json(destination / business_schedule.FILENAME, dict(business))
                 hidden = set()
                 collected_at = state.get('collected_at') if state.get('run_links') else None
                 since = collected_at if isinstance(collected_at, (int, float)) else sampled_at - RETENTION

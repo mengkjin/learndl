@@ -7,11 +7,16 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from typing import NotRequired, TypedDict
 
+from yaml import YAMLError
+
 from src.automation import version_patch
-from src.automation.scheduling import install_check, install_request
+from src.automation.paths import ROOT, config_directory
+from src.automation.scheduling import install_check, install_request, installer
+from src.automation.scheduling.config import load_config
 
 __all__ = ['WatchdogStatus', 'watchdog_status']
 
@@ -51,6 +56,7 @@ class _Installation(TypedDict):
 
 class WatchdogStatus(TypedDict):
     server: bool
+    configuration_host: NotRequired[str]
     registered: NotRequired[bool]
     registry_readable: NotRequired[bool]
     heartbeat_at: NotRequired[float | None]
@@ -100,11 +106,11 @@ def _active_state(state: dict[str, str]) -> str | None:
     return state.get('ActiveState') or None
 
 
-def _registered_services(units: set[str], watched: set[str]) -> list[_Service]:
+def _registered_services(units: set[str], watched: set[str], *, live: bool = True) -> list[_Service]:
     services = {name for name in units if name.endswith('.service')} | watched
     # A registered timer can still be inspected if its service is missing.
     services.update(name.removesuffix('.timer') + '.service' for name in units if name.endswith('.timer'))
-    states = _systemd_states(units | services)
+    states = _systemd_states(units | services) if live else {}
     rows: list[_Service] = []
     for unit in sorted(services, key=lambda name: (name != 'learndl-watchdog.service', name)):
         service_state = states.get(unit, {})
@@ -173,10 +179,24 @@ def _installation(directory: Path) -> _Installation:
     return result
 
 
+def _configuration_preview() -> WatchdogStatus:
+    host = 'mengkjin-server'
+    preview: WatchdogStatus = {'server': False, 'configuration_host': host, 'registry_readable': False}
+    try:
+        config = load_config(config_directory(), host)
+        units = set(installer.build_plan(config, ROOT, Path(sys.executable), inspect=False)['units'])
+        watchdog = config['watchdog']
+        preview.update(registry_readable=True, services=_registered_services(units, set(watchdog['units']), live=False),
+                       jobs=_inline_jobs(watchdog['jobs'], {}, units))
+    except (*_READ_ERRORS, YAMLError):
+        pass
+    return preview
+
+
 def watchdog_status(directory: Path, *, local_server: bool) -> WatchdogStatus:
-    """Return local readings only on the platform server."""
+    """Read the local server or preview its declared registration from this checkout."""
     if not local_server:
-        return {'server': False}
+        return _configuration_preview()
     response: WatchdogStatus = {'server': True}
     try:
         config = _read(directory / 'installed.json')

@@ -3,6 +3,10 @@ function mountArchiveWatchdogStatus(root, {api, language}) {
   let data, error = false, pending = false, sampled = -Infinity, lang = language;
   const expanded = new Set();
   const overview = document.createElement('div'), pause = document.createElement('section'), registry = document.createElement('div');
+  const badge = document.createElement('span');
+  badge.className = 'watchdog-preview-badge';
+  badge.hidden = true;
+  root.previousElementSibling?.querySelector('h2')?.append(badge);
   const pausing = mountArchiveWatchdogPause(pause, {api, language});
   root.append(overview, pause, registry);
   const tr = (zh, en) => lang === 'en' ? en : zh;
@@ -131,18 +135,21 @@ function mountArchiveWatchdogStatus(root, {api, language}) {
     caption.append(element('strong',tr(...label)));
     const details = expandable('entry:' + key, caption);
     const statuses = element('ul');
+    const preview = !data.server;
     caption.title = records.map(({service, job}) => service?.unit ?? job.name).join(' · ');
+    if (preview) caption.append(element('small', tr('仅在服务器运行','Runs on the server')));
     for (const {service, job} of records) {
       const role = service ? registrationRole(service) : tr('Watchdog 内部检查','Watchdog check');
       const status = service ? serviceState(service) : jobState(job);
       const line = element('li');
-      line.append(element('span', role + ' · ' + status),
+      line.append(element('span', preview ? role : role + ' · ' + status),
         element('small', service ? service.unit : job.name));
-      if (service?.timer) line.append(element('small', service.timer + ' · ' + timerState(service)));
+      if (service?.timer) line.append(element('small', preview ? service.timer : service.timer + ' · ' + timerState(service)));
       if (service?.last_exit) line.append(element('small', tr('上次退出','Last exit') + ' · ' + service.last_exit));
       if (job?.interval) line.append(element('small', tr('检查间隔','Check interval') + ' · ' + job.interval + tr(' 秒',' seconds')));
       if (job?.finished_at) line.append(element('small', date(job.finished_at)));
       statuses.append(line);
+      if (preview) continue;
       if (records.length > 1) {
         caption.append(element('small', role + ' · ' + status));
       } else {
@@ -245,16 +252,37 @@ function mountArchiveWatchdogStatus(root, {api, language}) {
     return section;
   }
   function render() {
-    if (error || !data || !data.server) {
+    badge.hidden = error || !data?.configuration_host;
+    badge.textContent = tr('服务器配置预览','Server configuration preview');
+    if (error || !data) {
       const text = error ? tr('Watchdog 状态暂不可用。','Watchdog status is temporarily unavailable.')
-        : !data ? tr('正在读取 Watchdog 状态…','Loading Watchdog status…')
-        : tr('请在服务器的项目管理页面查看 Watchdog 运行状态。','Open Project Management on the server to view Watchdog status.');
+        : tr('正在读取 Watchdog 状态…','Loading Watchdog status…');
       const notice = element('p', text);
       notice.setAttribute('role','status');
       overview.replaceChildren(notice);
       registry.replaceChildren();
       return;
     }
+    if (!data.server) {
+      const box = element('section');
+      box.className = 'watchdog-preview-source';
+      const source = element('strong', tr('配置来源','Configuration source') + ' · ' + data.configuration_host);
+      const note = element('p', data.registry_readable
+        ? tr('本机未运行 Watchdog。这里可以查阅服务用途和登记方式。','Watchdog runs on the server. Browse service descriptions and registrations here.')
+        : tr('暂无法读取服务器配置。','The server configuration is unavailable.'));
+      const pending = element('p', tr('待安装与变更 · 请在服务器核对','Pending installation · Check on the server'));
+      box.append(source, note, pending);
+      overview.replaceChildren(box);
+    } else {
+      renderLiveOverview();
+    }
+    for (const details of registry.querySelectorAll('details[data-watchdog-key]')) {
+      if (details.open) expanded.add(details.dataset.watchdogKey);
+      else expanded.delete(details.dataset.watchdogKey);
+    }
+    registry.replaceChildren(...registered());
+  }
+  function renderLiveOverview() {
     const heartbeat = data.heartbeat_at;
     const state = !data.registry_readable ? tr('暂无法读取 Watchdog 的安装登记。','The Watchdog registration could not be read.')
       : !data.registered ? tr('本机尚未登记 Watchdog 服务。','Watchdog services have not been registered here.')
@@ -265,11 +293,6 @@ function mountArchiveWatchdogStatus(root, {api, language}) {
     const summary = element('p', state);
     if (heartbeat) summary.append(' ', tr('最近心跳','Last heartbeat'), ' · ', date(heartbeat));
     overview.replaceChildren(summary, installation(data.installation));
-    for (const details of registry.querySelectorAll('details[data-watchdog-key]')) {
-      if (details.open) expanded.add(details.dataset.watchdogKey);
-      else expanded.delete(details.dataset.watchdogKey);
-    }
-    registry.replaceChildren(...registered());
   }
   async function loadRegistry(force) {
     if (pending || (!force && performance.now() - sampled < 60000)) return;

@@ -1063,6 +1063,9 @@ its migration manifest together in the same commit.
 
 共享目录为 `runtime/<SHA256(source_host)>/`，主机 `heartbeat.json` 每轮更新，
 `index.json` 只在任务列表或状态变化时更新。各任务的 `manifest.json` 单独描述日志代次和字节范围。
+`business-schedule.json` 同步已安装的日历排期、调度账本中的完成时间及闲时训练的排期清单。
+日历时间是下一次计划触发时间，队列和暂停可能推迟实际启动。持续维护和闲时训练在条件满足后启动。
+旧发布端的 `data-maintenance.json` 仍可用于展示夜间和持续维护。
 新版协议为 v2，本机读端同时支持 v1；切换发布器时直接承接 v1 卷和偏移，保留原字节。
 永久归档升级先更新 Mac 接收端，再更新服务器发布端。已有采样 timer 和接收 LaunchAgent 直接使用新版代码。
 接收端会提前归档旧版发布器仍留在共享目录中的已完成任务。

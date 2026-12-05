@@ -73,6 +73,22 @@ const words = {
   records: ['条记录', 'records'], results: ['条任务', 'tasks'],
   nightly_maintenance: ['夜间维护', 'Nightly maintenance'],
   continuous_maintenance: ['持续维护', 'Continuous maintenance'],
+  daily_update: ['日更', 'Daily update'], weekly_update: ['周更', 'Weekly update'],
+  production_model_update: ['生产模型更新', 'Production model update'],
+  idle_worklist: ['模型训练', 'Model training'],
+  businessSchedule: ['Watchdog 业务调度', 'Watchdog business schedule'],
+  lastCompleted: ['上次完成', 'Last completed'], nextTrigger: ['下次计划触发', 'Next scheduled trigger'],
+  nextStart: ['下次启动', 'Next start'], lastAttempt: ['最近一次结束', 'Last attempt ended'],
+  whenReady: ['条件满足后启动', 'Starts when eligible'], noFixedStart: ['暂无固定时间', 'No fixed time'],
+  checkEvery: ['检查间隔（秒）', 'Check interval (seconds)'],
+  pausedUntil: ['业务暂停至', 'Business tasks paused until'],
+  latestModel: ['最近完成模型', 'Last completed model'], latestSchedule: ['最近完成排期', 'Last completed schedule'],
+  trainingQueue: ['运行及已入队', 'Active and queued'], futureTraining: ['工作清单待排期', 'Pending worklist schedules'],
+  noTrainingQueued: ['暂无运行中或已入队的模型', 'No active or queued models'],
+  noTrainingPlanned: ['工作清单暂无待排期模型', 'No pending worklist schedules'],
+  trainingPlannedUnavailable: ['暂无法读取训练工作清单', 'Training worklist unavailable'],
+  retryFrom: ['最早重试', 'Earliest retry'],
+  scheduledPassed: ['计划时间已到，等待新采样', 'Scheduled time reached, awaiting a new sample'],
   idle: ['空闲', 'Idle'], waiting: ['等待中', 'Waiting'],
   pending: ['待处理', 'Pending'], stopped: ['已停用', 'Stopped'],
   maintenanceNotices: ['近期通知与日志', 'Recent notices and logs'],
@@ -623,47 +639,138 @@ async function loadOutput(version) {
   }
 }
 
-function renderMaintenance(hosts) {
-  const panel = $('data-maintenance');
-  if (!panel) return;
-  const opened = new Set(Array.from(panel.querySelectorAll('details[open]'), element => element.dataset.noticeKey));
-  const rows = [];
-  for (const host of hosts || []) {
-    for (const [name, run] of Object.entries(host.channels)) {
-      const row = document.createElement('div');
-      const title = document.createElement('strong');
-      title.textContent = [host.name, t(name), t(run.status)].join(' · ');
-      row.append(title);
-      const detail = [run.task, run.stage, run.item,
-        Number.isInteger(run.completed) && Number.isInteger(run.total) ? `${run.completed}/${run.total}` : '',
-        run.reason, run.checkpoint_at ? `${t('checkpoint')} ${new Date(run.checkpoint_at * 1000).toLocaleString()}` : ''];
-      row.append(document.createTextNode('  ' + detail.filter(Boolean).join(' · ')));
-      if (run.notices?.length) {
-        const notices = document.createElement('details');
-        const label = document.createElement('summary');
-        label.textContent = t('maintenanceNotices');
-        notices.dataset.noticeKey = JSON.stringify([host.name, name]);
-        notices.open = opened.has(notices.dataset.noticeKey);
-        notices.append(label);
-        for (const notice of run.notices) {
-          const item = document.createElement('details');
-          item.dataset.noticeKey = JSON.stringify([host.name, name, notice.id]);
-          item.open = opened.has(item.dataset.noticeKey);
-          const title = document.createElement('summary');
-          title.textContent = [notice.status, notice.delivery].join(' · ');
-          const report = document.createElement('pre');
-          report.style.whiteSpace = 'pre-wrap';
-          report.textContent = [notice.detail, notice.log].filter(Boolean).join('\n\n');
-          item.append(title, report);
-          notices.append(item);
-        }
-        row.append(notices);
-      }
-      rows.push(row);
+const openBusinessDetails = new Set();
+let businessRenderKey;
+const businessDate = value => Number.isFinite(value) ? new Date(value * 1000).toLocaleString(lang === 'en' ? 'en' : 'zh-CN') : '—';
+const businessOutcome = value => t(({success:'complete', failed:'error', timed_out:'error', cancelled:'killed'})[value] ?? value);
+
+function businessDetails(host, name, item) {
+  const details = element('details');
+  details.dataset.businessKey = JSON.stringify([host, name, item]);
+  details.open = openBusinessDetails.has(details.dataset.businessKey);
+  return details;
+}
+
+function maintenanceDetail(host, name, run) {
+  const content = element('div');
+  const detail = [run.task, run.stage, run.item,
+    Number.isInteger(run.completed) && Number.isInteger(run.total) ? `${run.completed}/${run.total}` : '',
+    run.reason, run.checkpoint_at ? `${t('checkpoint')} ${businessDate(run.checkpoint_at)}` : ''].filter(Boolean);
+  if (detail.length) content.append(element('p', detail.join(' · ')));
+  if (run.notices?.length) {
+    const notices = businessDetails(host, name, 'notices');
+    notices.append(element('summary', t('maintenanceNotices')));
+    for (const notice of run.notices) {
+      const item = businessDetails(host, name, notice.id);
+      const report = element('pre', [notice.detail, notice.log].filter(Boolean).join('\n\n'));
+      report.style.whiteSpace = 'pre-wrap';
+      item.append(element('summary', [notice.status, notice.delivery].join(' · ')), report);
+      notices.append(item);
+    }
+    content.append(notices);
+  }
+  return content;
+}
+
+function trainingDetail(run) {
+  const content = element('div');
+  const last = run.last_training;
+  if (last) {
+    if (last.model) content.append(element('p', [t('latestModel'), last.model].join(' · ')));
+    content.append(element('p', [t('latestSchedule'), last.schedule].join(' · ')));
+  }
+  const queue = (run.training ?? []).map(item => [
+    item.model && item.model !== item.schedule ? `${item.model} (${item.schedule})` : item.schedule,
+    t(item.phase === 'queued' ? 'waiting' : 'running'),
+    item.retry_at ? `${t('retryFrom')} ${businessDate(item.retry_at)}` : '',
+  ].filter(Boolean).join(' · '));
+  for (const [label, entries, empty] of [
+    ['trainingQueue', queue, 'noTrainingQueued'],
+    ['futureTraining', run.planned, run.planned ? 'noTrainingPlanned' : 'trainingPlannedUnavailable'],
+  ]) {
+    content.append(element('strong', t(label)));
+    if (entries?.length) {
+      const list = element('ul');
+      list.append(...entries.map(entry => element('li', entry)));
+      content.append(list);
+    } else {
+      content.append(element('p', t(empty), 'muted'));
     }
   }
-  panel.replaceChildren(...rows);
-  panel.hidden = !rows.length;
+  return content;
+}
+
+function businessService(host, name, run, maintenance) {
+  const title = element('span', undefined, 'business-row');
+  const status = !run.enabled ? 'disabled' : maintenance?.status ?? run.status;
+  let next = '—';
+  if (run.enabled) {
+    next = run.next_at ? businessDate(run.next_at)
+      : t(name === 'continuous_maintenance' || name === 'idle_worklist' ? 'whenReady' : 'noFixedStart');
+    if (run.next_at && run.next_at <= Date.now() / 1000) next += ` (${t('scheduledPassed')})`;
+  }
+  title.append(element('strong', [t(name), t(status)].join(' · ')),
+    element('span', [t('lastCompleted'), businessDate(run.last_completed_at)].join(' · ')),
+    element('span', [t(run.next_at ? 'nextTrigger' : 'nextStart'), next].join(' · ')));
+  const extra = element('div');
+  if (run.last_ended_at && run.last_ended_at !== run.last_completed_at) {
+    extra.append(element('p', [t('lastAttempt'), businessDate(run.last_ended_at), businessOutcome(run.last_outcome)].join(' · ')));
+  }
+  if (run.interval_seconds) extra.append(element('p', [t('checkEvery'), run.interval_seconds].join(' · ')));
+  if (maintenance) extra.append(maintenanceDetail(host, name, maintenance));
+  if (name === 'idle_worklist' && (run.enabled || run.last_training)) extra.append(trainingDetail(run));
+  if (!extra.textContent) {
+    const row = element('div', undefined, 'business-service');
+    row.append(title);
+    return row;
+  }
+  const row = businessDetails(host, name, 'service');
+  row.className = 'business-service';
+  const summary = element('summary');
+  summary.append(title);
+  row.append(summary, extra);
+  return row;
+}
+
+function renderMaintenance(hosts = [], schedules = []) {
+  const panel = $('data-maintenance');
+  const container = $('business-status-rows');
+  if (!container) return;
+  const key = JSON.stringify([lang, hosts, schedules]);
+  if (key === businessRenderKey) return;
+  businessRenderKey = key;
+  for (const details of container.querySelectorAll('details[data-business-key]')) {
+    if (details.open) openBusinessDetails.add(details.dataset.businessKey);
+    else openBusinessDetails.delete(details.dataset.businessKey);
+  }
+  const maintenance = new Map(hosts.map(host => [host.name, host.channels]));
+  const sections = [];
+  for (const host of schedules) {
+    const section = element('section', undefined, 'business-host');
+    const header = element('header');
+    header.append(element('strong', host.name), element('span', [t('sampled'), businessDate(host.sampled_at)].join(' · '), 'muted'));
+    if (host.paused_until > Date.now() / 1000) {
+      header.append(element('span', [t('pausedUntil'), businessDate(host.paused_until)].join(' · ')));
+    }
+    const channels = maintenance.get(host.name);
+    section.append(header);
+    for (const [name, run] of Object.entries(host.services)) {
+      section.append(businessService(host.name, name, run, channels?.[name]));
+    }
+    maintenance.delete(host.name);
+    sections.push(section);
+  }
+  for (const [host, channels] of maintenance) {
+    const section = element('section', undefined, 'business-host');
+    for (const [name, run] of Object.entries(channels)) {
+      const row = element('div', undefined, 'business-service');
+      row.append(element('strong', [host, t(name), t(run.status)].join(' · ')), maintenanceDetail(host, name, run));
+      section.append(row);
+    }
+    sections.push(section);
+  }
+  container.replaceChildren(...sections);
+  panel.hidden = !sections.length;
 }
 
 async function refresh() {
@@ -678,7 +785,7 @@ async function refresh() {
     renderComputers(packet.local_computer);
     if (finished) renderFinishedSummary(packet);
     renderHealth(packet.health);
-    renderMaintenance(packet.data_maintenance);
+    renderMaintenance(packet.data_maintenance, packet.business_schedule);
     const pinKey = categorized ? JSON.stringify([computer, openCategory]) : computer;
     if (!rows.some(row => taskKey(row) === pinned.get(pinKey))) pinned.delete(pinKey);
     if (finished && !rows.some(row => taskKey(row) === selectedFinished)) selectedFinished = null;

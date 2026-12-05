@@ -1,4 +1,10 @@
 {
+  "src/automation/scheduling/installer.py": [
+    [
+      "2368e10370036b043c0ea80334de2a355b96d4ea5776ccbac11f35ea012aa6b0",
+      "4c339a10155ff8f59c8e5aa8f0653b9926f9b9e5c4083ba1e0579c41fef1ede1"
+    ]
+  ],
   "src/automation/scheduling/training_maintenance.py": [
     [
       "50e72e441b691b44a03b93dad7aa2296024540d9606dd67239f4fd36f93ba67c",
