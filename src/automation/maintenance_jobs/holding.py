@@ -15,6 +15,7 @@ from src.automation.maintenance_stages import (
     stage_changed,
 )
 from src.automation.nightly_factor_repair import Repair
+from src.automation.scheduling.data_maintenance import show_progress
 from src.automation.nightly_maintenance import disk_reserve_gib
 from src.data.preprocess.nightly_rebuild import rebuild_block
 from src.data.util import DataBlock
@@ -47,6 +48,7 @@ def _values(repair, guard, manifest, factors):
         receipts = repair.receipts('values', exclude='complete')
         done = {f'{name}/{day}': receipts[f'{name}/{day}'] for day, names in values for name in names
                 if f'{name}/{day}' in receipts and factors[name].target_path(day).is_file()}
+        show_progress(guard, 'factor_values', len(done), total, 'factor_dates')
         unavailable = []
         for day, names in values:
             pending = [name for name in names if f'{name}/{day}' not in done]
@@ -74,6 +76,7 @@ def _values(repair, guard, manifest, factors):
                             repair.publish(current, factor.db_src, factor.db_key, day, guard=False)
                         repair.mark('values', f'{name}/{day}', status)
                     done[f'{name}/{day}'] = status
+                    show_progress(guard, 'factor_values', len(done), total, 'factor_dates', last_completed=f'{name}/{day}')
                     progress(guard, len(done), f'{len(done)}/{total} holding values verified')
         if unavailable:
             Logger.warning(f'{len(unavailable)} holding factor dates remain pending; first {unavailable[:10]}')
@@ -98,18 +101,25 @@ def _stats(repair, guard, manifest, factors, changed):
             for period in ('daily', 'weekly'):
                 dates = targets.get(period, [])
                 covered = repair.covered_stats(factor, period)
+                step = f'{name}/{period}'
+                completed = 0
+                show_progress(guard, step, completed, len(dates), 'stat_dates')
                 for batch in batched(dates, 20):
                     key = f'{name}/{period}/{batch[0]}-{batch[-1]}'
+                    guard(stage='stats', item=key)
                     if repair.read('stats', key):
                         done += len(batch)
+                        completed += len(batch)
+                        show_progress(guard, step, completed, len(dates), 'stat_dates', last_completed=key)
                         continue
-                    guard(stage='stats', item=key)
                     missing = [day for day in batch if day not in covered]
                     if missing:
                         factor.update_periodic_stats(period, missing, overwrite=True, save=partial(repair.publish, guard=False),
                                                      log_success=False, require_complete=True)
                     repair.mark('stats', key)
                     done += len(batch)
+                    completed += len(batch)
+                    show_progress(guard, step, completed, len(dates), 'stat_dates', last_completed=key)
                     progress(guard, done, f'{done} holding statistics dates persisted')
         repair.mark('stats', 'complete')
 

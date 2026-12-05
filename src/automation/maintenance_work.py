@@ -18,7 +18,7 @@ from typing import NamedTuple, TYPE_CHECKING, TypedDict
 
 from src.automation.paths import ROOT
 from src.automation.scheduling.config import read_yaml, runtime_dir
-from src.automation.scheduling.data_maintenance import TASK, MaintenanceYield, checkpoint, report
+from src.automation.scheduling.data_maintenance import TASK, Checkpoint, MaintenanceYield, checkpoint, report
 
 if TYPE_CHECKING:
     from src.automation.maintenance_logs import NightCapture
@@ -328,10 +328,13 @@ def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages: Sta
                 _idle(db, channel, jobs, email=completed_work and channel != _NIGHT and stages is None)
         else:
             pending = _states(db, channel)
+            position = ({key: guard.position[key] for key in
+                         ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress')
+                         if key in guard.position} if isinstance(guard, Checkpoint) else {})
             report(channel, status='error' if errors else 'pending',
                    completed=len(jobs) - len(remaining), total=len(jobs),
                    reason='; '.join(f'{key}: {pending[key][0]} ({pending[key][1]})'
-                                    for key in remaining if key in pending))
+                                    for key in remaining if key in pending), **position)
     if errors:
         job_id, cause = errors[0]
         raise RuntimeError(f'{job_id}: {cause}') from cause

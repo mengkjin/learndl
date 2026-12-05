@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 from src.automation.maintenance_logs import mirror_console
 from src.automation.scheduling.config import runtime_dir
-from src.automation.scheduling.data_maintenance import TASK
+from src.automation.scheduling.data_maintenance import TASK, Checkpoint
 
 DAY = 86400
 SCHEMA = 1
@@ -276,6 +276,7 @@ class StageReports:
 
     def run_stage(self, guard, name, contract, legacy, recorded, execute):
         from src.automation.maintenance_work import _db
+        from src.proj import Logger
 
         contract = _contract(self.job, name, contract)
         declaration = (self.job.stages or {}).get(contract)
@@ -300,13 +301,18 @@ class StageReports:
                 db.execute('INSERT OR IGNORE INTO continuous_stages(key,state,reported_at,position) VALUES (?,?,?,?)',
                            (key, 'complete' if existed else 'active', started, location))
             if existed and not row:
+                Logger.info(f'Maintenance stage reused | {location}', vb_level=0)
                 return True
+            if isinstance(guard, Checkpoint):
+                guard.work_progress = None
             guard(stage=name, item='', completed=0, total=None)
             self.position = key
             self.latest_progress = ''
             self.active_contract = contract
             try:
+                Logger.info(f'Maintenance stage started | {location}', vb_level=0)
                 if not existed and execute() is False:
+                    Logger.info(f'Maintenance stage pending | {location}', vb_level=0)
                     return False
             finally:
                 self.position = None
@@ -317,6 +323,8 @@ class StageReports:
                     detail = f'{location}\nDurable work units recorded: {summary}'
                     if self.latest_progress:
                         detail += f'\n{self.latest_progress}'
+                    Logger.info(f'Maintenance stage complete | {location} | {summary:,} recorded work units',
+                                vb_level=0)
                     self.seal(db, 'stage complete', detail, f'stage:{key}', started=started)
                     db.execute("UPDATE continuous_stages SET state='complete' WHERE key=?", (key,))
                 self.rotate()

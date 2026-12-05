@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 __all__ = ['TASK', 'Checkpoint', 'configured', 'enabled', 'priority_scope', 'checkpoint', 'tick', 'head',
-           'read', 'report', 'snapshot', 'priority_fds', 'expired_checkpoint', 'record_timeout', 'MaintenanceYield']
+           'read', 'report', 'snapshot', 'priority_fds', 'expired_checkpoint', 'record_timeout', 'MaintenanceYield',
+           'checkpoint_item', 'show_progress']
 
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,7 +15,7 @@ import time
 
 import portalocker
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from src.automation.maintenance_stages import StageReports
@@ -33,6 +34,21 @@ _priority_leases: ContextVar[tuple[int, ...]] = ContextVar('data_maintenance_pri
 
 class MaintenanceYield(Exception):
     """Leave the business process so pending system maintenance can run."""
+
+
+class WorkProgress(TypedDict):
+    step: str
+    done: int
+    total: int
+    unit: str
+    last_completed: str
+
+
+def _report_awaiting(reason):
+    previous = read(TASK)
+    position = {key: previous[key] for key in
+                ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress') if key in previous}
+    report(TASK, status='waiting', reason=reason, **position)
 
 
 def _jobs(config):
@@ -229,23 +245,30 @@ class Checkpoint:
         self.position = {}
         self.last_report = 0.
         self.last_probe = 0.
+        self.last_log = float('-inf')
+        self.log_position: tuple[object, ...] = ()
+        self.checkpoints = 0
+        self.work_progress: WorkProgress | None = None
         self.stage_reports: StageReports | None = None
 
     def __call__(self, **position):
+        changed_scope = any(key in position and position[key] != self.position.get(key) for key in ('task', 'stage'))
+        if changed_scope:
+            self.work_progress = None
+        self.checkpoints += 1
         self.position.update(position)
+        self.position.update(checkpoint_count=self.checkpoints, work_progress=self.work_progress)
         now = time.monotonic()
-        if self.acquired and now - self.last_probe < .5:
+        if self.acquired and not changed_scope and now - self.last_probe < .5:
             return
         self.last_probe = now
         reached_at = time.time()
+        self.position['checkpoint_at'] = reached_at
         if reason := _system_request():
             raise MaintenanceYield(reason)
         reason = _yield_reason()
         if self.acquired and not reason:
-            _pulse(self.position | {'status': 'running', 'checkpoint_at': reached_at})
-            if time.monotonic() - self.last_report >= 2:
-                report(TASK, status='running', checkpoint_at=reached_at, **self.position)
-                self.last_report = time.monotonic()
+            self._publish('running', reached_at)
             return
         self.close()
         while True:
@@ -260,14 +283,39 @@ class Checkpoint:
                     reason = 'priority work still holds the compute lease'
                 else:
                     if not _yield_reason():
-                        _pulse(self.position | {'status': 'running', 'checkpoint_at': reached_at})
-                        report(TASK, status='running', checkpoint_at=reached_at, **self.position)
+                        self._publish('running', reached_at, force=True)
                         return
                     self.close()
                     reason = 'priority work just became ready'
-            _pulse(self.position | {'status': 'waiting', 'reason': reason, 'checkpoint_at': reached_at})
-            report(TASK, status='waiting', reason=reason, checkpoint_at=reached_at, **self.position)
+            self._publish('waiting', reached_at, reason=reason)
             time.sleep(2)
+
+    def _publish(self, status, reached_at, *, reason=None, force=False):
+        state = self.position | {'status': status, 'checkpoint_at': reached_at}
+        if reason:
+            state['reason'] = reason
+        _pulse(state)
+        now = time.monotonic()
+        progress = self.work_progress
+        location = (status, self.position.get('task'), self.position.get('stage'), reason)
+        changed = location != self.log_position
+        if changed or force or now - self.last_report >= 2:
+            report(TASK, **state)
+            self.last_report = now
+        if changed or (status == 'running' and now - self.last_log >= 60):
+            from src.proj import Logger
+
+            task, stage, item = (self.position.get(key) for key in ('task', 'stage', 'item'))
+            details = [status, task, stage, item, f'safe checkpoint #{self.checkpoints}']
+            if progress:
+                details.append(f'{progress["step"]}: {progress["done"]:,}/{progress["total"]:,} {progress["unit"]}')
+                if progress['last_completed']:
+                    details.append(f'last recorded {progress["last_completed"]}')
+            if reason:
+                details.append(reason)
+            Logger.info('Maintenance progress | ' + ' | '.join(str(value) for value in details if value), vb_level=0)
+            self.log_position = location
+            self.last_log = now
 
     def close(self):
         if self.acquired:
@@ -277,6 +325,24 @@ class Checkpoint:
 
 def checkpoint():
     return Checkpoint()
+
+
+def checkpoint_item(guard, item: str) -> None:
+    if isinstance(guard, Checkpoint):
+        guard(item=item)
+    else:
+        guard()
+
+
+def show_progress(guard, step: str, done: int, total: int, unit: str, *, last_completed: str = '') -> None:
+    """Record validated progress for the next safe heartbeat, without waiting or taking leases."""
+    if isinstance(guard, Checkpoint):
+        previous = guard.work_progress
+        if not last_completed and previous and previous['step'] == step and done >= previous['done']:
+            last_completed = previous['last_completed']
+        guard.work_progress = WorkProgress(step=step, done=done, total=total, unit=unit,
+                                          last_completed=last_completed)
+        guard.position['work_progress'] = guard.work_progress
 
 
 def expired_checkpoint(run):
@@ -322,7 +388,7 @@ def tick():
             if any(run['phase'] == 'starting' or members(run) for run in active):
                 return 0
             if reason := _system_request():
-                report(TASK, status='waiting', reason=reason)
+                _report_awaiting(reason)
                 return 0
             try:
                 reconcile_continuous(commit)
@@ -335,7 +401,7 @@ def tick():
                 finish_empty(TASK)
                 return 0
             if reason := _system_request() or _yield_reason():
-                report(TASK, status='waiting', reason=reason)
+                _report_awaiting(reason)
                 return 0
             if not any(delay <= time.time() for delay in remaining.values()):
                 return 0
@@ -345,7 +411,7 @@ def tick():
                 from src.automation.maintenance_work import failure
                 failure(TASK, result.reason or f'Business process returned {result.code}')
     except (MaintenanceBusy, version_patch.CodeBusy) as exc:
-        report(TASK, status='waiting', reason=str(exc))
+        _report_awaiting(str(exc))
     except portalocker.LockException:
         pass
     return 0

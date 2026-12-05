@@ -208,6 +208,11 @@ channels. Both maintenance emails put the result, key counts, and retry
 reason in the body and attach an offline HTML report with the captured log.
 When a window never ran or the log is unavailable, the attachment records
 that and includes the result summary.
+Continuous maintenance shows the current safe checkpoint and a separate work
+counter with the last verified item. The counter is scoped to the current
+stage or substep and includes reused receipts. A current item may still be
+computing. Each run's log records stage boundaries and a checkpoint summary
+at most once a minute during a long stage.
 Continuous maintenance seals a log when a declared stage completes, or when
 24 hours have elapsed in a stage and new durable progress is available.
 It starts the next log after committing the notice to the durable outbox.

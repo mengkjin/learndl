@@ -92,6 +92,17 @@ const words = {
   idle: ['空闲', 'Idle'], waiting: ['等待中', 'Waiting'],
   pending: ['待处理', 'Pending'], stopped: ['已停用', 'Stopped'],
   maintenanceNotices: ['近期通知与日志', 'Recent notices and logs'],
+  maintenanceWork: ['断点进度', 'Checkpoint progress'],
+  checkpointCount: ['本轮断点数', 'Checkpoints this run'],
+  lastConfirmed: ['最近确认项', 'Last verified item'],
+  factor_values: ['因子值', 'Factor values'],
+  risk_tables: ['风险表', 'Risk tables'],
+  prepare_shards: ['准备分片', 'Preparing shards'],
+  merge_shards: ['合并分片', 'Merging shards'],
+  factor_dates: ['因子日期', 'factor dates'],
+  stat_dates: ['统计日期', 'statistics dates'],
+  table_dates: ['表日期', 'table dates'],
+  shards: ['分片', 'shards'],
   error: ['错误', 'Error'], checkpoint: ['断点', 'Checkpoint'],
   lifecycle: ['生命周期检查', 'Lifecycle check'],
   cacheHealth: ['输出缓存维护', 'Output cache maintenance'],
@@ -651,12 +662,36 @@ function businessDetails(host, name, item) {
   return details;
 }
 
+function workProgressLabel(progress) {
+  if (!progress || !Number.isInteger(progress.done) || !Number.isInteger(progress.total)) return '';
+  return `${t(progress.step)} · ${progress.done.toLocaleString()}/${progress.total.toLocaleString()} ${t(progress.unit)}`;
+}
+
 function maintenanceDetail(host, name, run) {
   const content = element('div');
+  const progress = run.work_progress;
+  const work = workProgressLabel(progress);
   const detail = [run.task, run.stage, run.item,
-    Number.isInteger(run.completed) && Number.isInteger(run.total) ? `${run.completed}/${run.total}` : '',
+    !work && Number.isInteger(run.completed) && Number.isInteger(run.total) ? `${run.completed}/${run.total}` : '',
     run.reason, run.checkpoint_at ? `${t('checkpoint')} ${businessDate(run.checkpoint_at)}` : ''].filter(Boolean);
   if (detail.length) content.append(element('p', detail.join(' · ')));
+  if (work) {
+    const label = `${t('maintenanceWork')} · ${work}`;
+    content.append(element('p', label, 'maintenance-work-label'));
+    if (progress.total > 0) {
+      const meter = element('progress', undefined, 'maintenance-work-meter');
+      meter.max = progress.total;
+      meter.value = progress.done;
+      meter.setAttribute('aria-label', label);
+      content.append(meter);
+    }
+    if (progress.last_completed) {
+      content.append(element('p', `${t('lastConfirmed')} · ${progress.last_completed}`, 'muted'));
+    }
+  }
+  if (Number.isInteger(run.checkpoint_count)) {
+    content.append(element('p', `${t('checkpointCount')} · ${run.checkpoint_count.toLocaleString()}`, 'muted'));
+  }
   if (run.notices?.length) {
     const notices = businessDetails(host, name, 'notices');
     notices.append(element('summary', t('maintenanceNotices')));
@@ -712,6 +747,8 @@ function businessService(host, name, run, maintenance) {
   title.append(element('strong', [t(name), t(status)].join(' · ')),
     element('span', [t('lastCompleted'), businessDate(run.last_completed_at)].join(' · ')),
     element('span', [t(run.next_at ? 'nextTrigger' : 'nextStart'), next].join(' · ')));
+  const work = workProgressLabel(maintenance?.work_progress);
+  if (work) title.append(element('span', work, 'business-progress-summary'));
   const extra = element('div');
   if (run.last_ended_at && run.last_ended_at !== run.last_completed_at) {
     extra.append(element('p', [t('lastAttempt'), businessDate(run.last_ended_at), businessOutcome(run.last_outcome)].join(' · ')));

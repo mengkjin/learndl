@@ -74,6 +74,10 @@ windows. Both channels attach an offline HTML report to the archived MIME;
 retry delivery from that original MIME. Refer to configs/automation/README.md
 for registration and rollout.
 
+Use `checkpoint_item` to identify the next safe work item and `show_progress`
+for validated counts after a receipt is written or verified. Task Center
+shows them separately. Routine checkpoint log summaries are rate limited.
+
 ## Version patches for local project files
 
 When a release changes Git-ignored data, model configs, or directory layouts,

@@ -22,7 +22,7 @@ from src.automation.maintenance_stages import (
     stat_receipt_dates,
 )
 from src.automation.nightly_maintenance import log_date_plan
-from src.automation.scheduling.data_maintenance import Checkpoint
+from src.automation.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
 from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
@@ -167,9 +167,11 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
 
     written = 0
     done = 0
+    total = sum(len(factors) for factors in by_date.values())
+    show_progress(repair.guard, 'factor_values', done, total, 'factor_dates')
     with financial_observation_cache():
         for day, factors in sorted(by_date.items()):
-            repair.guard()
+            checkpoint_item(repair.guard, str(day))
             pending = []
             for factor in factors:
                 key = f'{factor.factor_name}/{day}'
@@ -177,6 +179,7 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
                 if _fingerprint(path) != repair.read('factor', key) or not path.is_file():
                     pending.append(factor)
             done += len(factors) - len(pending)
+            show_progress(repair.guard, 'factor_values', done, total, 'factor_dates')
             if not pending:
                 continue
             minute_dates = set(map(int, CALENDAR.trailing(day, 20, 'td')))
@@ -184,10 +187,7 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
                 collection.retain_dates(minute_dates)
             for factor in pending:
                 key = f'{factor.factor_name}/{day}'
-                if isinstance(repair.guard, Checkpoint):
-                    repair.guard(item=key)
-                else:
-                    repair.guard()
+                checkpoint_item(repair.guard, key)
                 path = factor.target_path(day)
                 with output_lock(path):
                     if not path.is_file():
@@ -199,6 +199,7 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
                     repair.mark('factor', key, _fingerprint(path))
                     written += 1
                 done += 1
+                show_progress(repair.guard, 'factor_values', done, total, 'factor_dates', last_completed=key)
                 progress(repair.guard, done, f'{done} formula values persisted')
             DATAVENDOR.data_storage_control()
     if written:
@@ -219,19 +220,24 @@ def _stats(repair: Repair, factors, manifest: dict[str, list[int]]) -> None:
             src = f'factor_stats_{period}'
             path = DB.path(src, factor.db_key)
             covered = repair.covered_stats(factor, period)
+            step = f'{name}/{period}'
+            completed = 0
+            show_progress(repair.guard, step, completed, len(target), 'stat_dates')
             for batch in batched(map(int, target), 40):
-                repair.guard()
                 key = f'{name}/{period}/{batch[0]}-{batch[-1]}'
-                if repair.read('stats', key) and path.is_file():
-                    done += len(batch)
-                    continue
-                missing = [day for day in batch if day not in covered]
-                if missing:
-                    factor.update_periodic_stats(period, missing, overwrite=True,
-                                                 save=partial(repair.publish, guard=False), log_success=False, require_complete=True)
-                repair.mark('stats', key)
+                checkpoint_item(repair.guard, key)
+                reused = repair.read('stats', key) and path.is_file()
+                if not reused:
+                    missing = [day for day in batch if day not in covered]
+                    if missing:
+                        factor.update_periodic_stats(period, missing, overwrite=True,
+                                                     save=partial(repair.publish, guard=False), log_success=False, require_complete=True)
+                    repair.mark('stats', key)
                 done += len(batch)
-                progress(repair.guard, done, f'{done} statistics dates persisted')
+                completed += len(batch)
+                show_progress(repair.guard, step, completed, len(target), 'stat_dates', last_completed=key)
+                if not reused:
+                    progress(repair.guard, done, f'{done} statistics dates persisted')
 
 
 def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, str]:

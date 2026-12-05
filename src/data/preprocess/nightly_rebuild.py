@@ -14,6 +14,7 @@ import shutil
 import numpy as np
 
 from src.automation.maintenance_stages import progress
+from src.automation.scheduling.data_maintenance import checkpoint_item, show_progress
 from src.data.preprocess.core import FactorPreProcessor
 from src.data.preprocess.processors import PrePros
 from src.data.util import DataBlock
@@ -89,7 +90,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     # Older minchars publications skipped the final fill and listing mask.
     completion = item if fill is None else f'{item}/masked'
     if repair_bounds is not None:
-        job.guard()
+        checkpoint_item(job.guard, f'{item}/check_existing')
     with DataBlock.preprocess_lock(key, frame):
         canonical = DataBlock.path_preprocess(key, frame, find_if_not_exists=False)
         base = canonical.parent / f'.{revision}.{key}'
@@ -130,36 +131,40 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     for day in dates:
         groups.setdefault(day // 100, []).append(day)
 
-    shards = []
-    fixed_targets = {}
+    plan = []
     for month, days in groups.items():
-        job.guard()
+        if repair_bounds is not None:
+            checkpoint_item(job.guard, f'{item}/plan/{month}')
         month_path = base / f'{month}-{days[-1]}.mmap'
         old = job.read(stage, f'{item}/{month_path.stem}')
         if repair_bounds is None or (old is not None and bounds[0] <= month * 100 + 1):
-            pieces = (days,)
+            plan.append((month_path, days))
         else:
-            pieces = batched(days, 5)
-        for dates_part in pieces:
-            if repair_bounds is not None:
-                job.guard()
-            path = month_path if dates_part is days else base / f'{month}-{dates_part[0]}-{dates_part[-1]}.mmap'
-            unit = f'{item}/{path.stem}'
-            fixed_targets[unit] = (dates_part[0], dates_part[-1])
-            record = job.read(stage, unit)
-            if record is None or (record and not path.is_dir()):
-                block = processor.pre_process(dates_part[0], dates_part[-1])
-                record = not block.empty
-                if record:
-                    job.check_space(path.parent, block.values.numel() * block.values.element_size() + (1 << 20),
-                                    operation=f'DataBlock {item} {dates_part[0]}–{dates_part[-1]}')
-                    Save.mmap(block.values, path, index={'date': block.date, 'secid': block.secid,
-                                                        'feature': block.feature})
-                job.mark(stage, unit, record)
-                Logger.stdout(f'Maintenance DataBlock {item}: prepared through {dates_part[-1]}')
-                progress(job.guard, len(fixed_targets), f'{len(fixed_targets)} DataBlock shards verified or prepared')
+            for piece in batched(days, 5):
+                plan.append((base / f'{month}-{piece[0]}-{piece[-1]}.mmap', piece))
+
+    shards = []
+    fixed_targets = {}
+    show_progress(job.guard, 'prepare_shards', 0, len(plan), 'shards')
+    for done, (path, dates_part) in enumerate(plan, 1):
+        unit = f'{item}/{path.stem}'
+        checkpoint_item(job.guard, unit)
+        fixed_targets[unit] = (dates_part[0], dates_part[-1])
+        record = job.read(stage, unit)
+        if record is None or (record and not path.is_dir()):
+            block = processor.pre_process(dates_part[0], dates_part[-1])
+            record = not block.empty
             if record:
-                shards.append(path)
+                job.check_space(path.parent, block.values.numel() * block.values.element_size() + (1 << 20),
+                                operation=f'DataBlock {item} {dates_part[0]}–{dates_part[-1]}')
+                Save.mmap(block.values, path, index={'date': block.date, 'secid': block.secid,
+                                                    'feature': block.feature})
+            job.mark(stage, unit, record)
+            Logger.stdout(f'Maintenance DataBlock {item}: prepared through {dates_part[-1]}')
+            progress(job.guard, done, f'{done} DataBlock shards verified or prepared')
+        show_progress(job.guard, 'prepare_shards', done, len(plan), 'shards', last_completed=unit)
+        if record:
+            shards.append(path)
     if not shards:
         raise RuntimeError(f'Maintenance DataBlock {item}: no output')
     live_path = DataBlock.path_preprocess(key, frame)
@@ -221,12 +226,15 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 step = 512 << 20 if repair_bounds is not None else size
                 for offset in range(0, size, step):
                     if repair_bounds is not None:
-                        job.guard()
+                        checkpoint_item(job.guard, f'{item}/allocate/{offset >> 20} MiB')
                     allocate(data.fileno(), offset, min(step, size - offset))
         values = np.memmap(bundle.data_path, mode='r+', dtype=meta.dtype, shape=shape)
-        for path, index in zip(shards, indexes):
-            job.guard()
-            if job.read(stage, f'{item}/copy/{path.stem}'):
+        show_progress(job.guard, 'merge_shards', 0, len(shards), 'shards')
+        for copied, (path, index) in enumerate(zip(shards, indexes), 1):
+            unit = f'{item}/copy/{path.stem}'
+            checkpoint_item(job.guard, unit)
+            if job.read(stage, unit):
+                show_progress(job.guard, 'merge_shards', copied, len(shards), 'shards', last_completed=unit)
                 continue
             start = np.searchsorted(coords['date'], index['date'][0])
             end = start + len(index['date'])
@@ -244,20 +252,21 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             values.flush()
             with bundle.data_path.open('rb') as handle:
                 os.fsync(handle.fileno())
-            job.mark(stage, f'{item}/copy/{path.stem}')
+            job.mark(stage, unit)
+            show_progress(job.guard, 'merge_shards', copied, len(shards), 'shards', last_completed=unit)
         del values
     norm = None
     norm_key = frame == 'fit' and key in ('15m', '30m', '30mcont', '15mt', '30mt')
     if repair_bounds is not None and norm_key:
         from src.data.preprocess.hist_norm import PreProHistNorm
-        job.guard()
+        checkpoint_item(job.guard, f'{item}/normalization')
         historical = DataBlock(bundle.view(), **coords).slice_date(processor.hist_start, processor.hist_end)
         norm = PreProHistNorm.calculate(historical, key, processor.hist_start, processor.hist_end,
                                        persist=False, checkpoint=job.guard)
         if norm is not None:
             job.check_space(pending_norm.parent, 1 << 20, operation=f'DataBlock {item} stage norm')
             torch_save({'avg': norm.avg, 'std': norm.std}, pending_norm)
-    job.guard()
+    checkpoint_item(job.guard, f'{item}/publish')
     with DataBlock.preprocess_lock(key, frame):
         original = DataBlock.path_preprocess(key, frame)
         if published and (not canonical.is_dir() or receipt != {'inode': canonical.stat().st_ino}):

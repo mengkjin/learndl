@@ -44,6 +44,8 @@ input { accent-color: var(--accent); }
 .business-service :is(p,ul) { margin: 4px 0; overflow-wrap: anywhere; }
 .business-row { display: inline-grid; width: calc(100% - 22px); grid-template-columns: minmax(135px, 1fr) minmax(170px, 1fr) minmax(190px, 1fr); gap: 2px 12px; vertical-align: top; }
 .business-row span { color: var(--muted); font-size: 13px; }
+.business-row .business-progress-summary { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.maintenance-work-meter { width: min(100%, 24rem); height: .7rem; }
 @media (max-width: 720px) {
   .business-row { grid-template-columns: minmax(0, 1fr); }
 }

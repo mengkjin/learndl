@@ -22,7 +22,7 @@ from src.automation.maintenance_stages import (
 from src.automation.nightly_maintenance import log_date_plan
 from src.data.preprocess.nightly_rebuild import rebuild_block, retire_60m
 from src.proj import CALENDAR, DB, Logger
-from src.automation.scheduling.data_maintenance import Checkpoint
+from src.automation.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
 from src.proj.db.basic import dfHandler
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.output_lock import output_lock
@@ -60,13 +60,6 @@ def _month_progress(label, month):
                           f'{counts["reused"]} reused, {perf_counter()-start:.1f}s')
 
 
-def _checkpoint(job, item):
-    if isinstance(job.guard, Checkpoint):
-        job.guard(item=item)
-    else:
-        job.guard()
-
-
 def _receipt(job, stage, item):
     if job.read(stage, item):
         return True
@@ -94,20 +87,25 @@ def _tables(job, stage, start, end):
               if not (_receipt(job, stage, f'market_daily/risk/{day}') and day in market_present)]
     log_date_plan('Nightly risk plan', {'exposure/daily_risk': daily, 'market_daily/risk': market})
 
-    done = len(plan['daily']) + len(plan['market']) - len(daily) - len(market)
+    total = len(plan['daily']) + len(plan['market'])
+    done = total - len(daily) - len(market)
+    show_progress(job.guard, 'risk_tables', done, total, 'table_dates')
     for month, days in groupby(daily, key=lambda day: day // 100):
         with _month_progress('exposure/daily_risk', month) as counts:
             for day in days:
-                _checkpoint(job, f'exposure/daily_risk/{day}')
+                item = f'exposure/daily_risk/{day}'
+                checkpoint_item(job.guard, item)
                 _save_daily(job, calc_daily_risk(day), DailyRisk.DB_SRC, DailyRisk.DB_KEY, day)
                 job.mark(stage, f'exposure/daily_risk/{day}')
                 counts['written'] += 1
                 done += 1
+                show_progress(job.guard, 'risk_tables', done, total, 'table_dates', last_completed=item)
                 progress(job.guard, done, f'{done} risk table dates persisted')
     for month, days in groupby(market, key=lambda day: day // 100):
         with _month_progress('market_daily/risk', month) as counts:
             for dates in batched(days, 10):
-                _checkpoint(job, f'market_daily/risk/{dates[0]}–{dates[-1]}')
+                item = f'market_daily/risk/{dates[0]}–{dates[-1]}'
+                checkpoint_item(job.guard, item)
                 data = pd.concat([MarketRisk.calculate(day, backend='polars') for day in dates])
                 if set(data['date']) != set(dates):
                     raise ValueError(f'Market risk did not cover all required dates {dates}')
@@ -116,6 +114,7 @@ def _tables(job, stage, start, end):
                     job.mark(stage, f'market_daily/risk/{day}')
                 counts['written'] += len(dates)
                 done += len(dates)
+                show_progress(job.guard, 'risk_tables', done, total, 'table_dates', last_completed=item)
                 progress(job.guard, done, f'{done} risk table dates persisted')
 
 
@@ -157,6 +156,8 @@ def _factor_values(job, stage, label, plan):
 
     summaries = {}
     done = sum(reused.values())
+    total = done + sum(map(len, by_date.values()))
+    show_progress(job.guard, 'factor_values', done, total, 'factor_dates')
     try:
         for month, days in groupby(sorted(by_date), key=lambda d: d // 100):
             with _month_progress(label, month) as counts:
@@ -176,12 +177,14 @@ def _factor_values(job, stage, label, plan):
                         for family, members in group_factor_families(pending, lambda factor: factor.factor_name).items():
                             with family.context(day, tuple(factor.factor_name for factor in members)):
                                 for factor in members:
-                                    _checkpoint(job, f'{factor.factor_name}/{day}')
+                                    item = f'{factor.factor_name}/{day}'
+                                    checkpoint_item(job.guard, item)
                                     data = factor.validate_value(factor(day), day, strict=True)
                                     _save_daily(job, data, factor.db_src, factor.db_key, day)
                                     job.mark(stage, f'{factor.factor_name}/{day}')
                                     counts['written'] += 1
                                     done += 1
+                                    show_progress(job.guard, 'factor_values', done, total, 'factor_dates', last_completed=item)
                                     progress(job.guard, done, f'{done} factor dates persisted')
                     DATAVENDOR.data_storage_control()
     finally:
@@ -205,14 +208,19 @@ def _factor_stats(job, stage, factor, start, end, done=0):
         covered = stat_receipt_dates(job.db, sources, name, period) & present if sources else set()
         # Preserve the existing 40-date keys. A receipt alone cannot restore a missing stats file.
         batches = batched(map(int, dates), 40)
+        step = f'{name}/{period}'
+        completed = 0
+        show_progress(job.guard, step, completed, len(dates), 'stat_dates')
         for month, month_batches in groupby(batches, key=lambda batch: batch[-1] // 100):
             with _month_progress(f'{name} {period} stats', month) as counts:
                 for batch in month_batches:
                     item = f'{name}/{period}/{batch[0]}-{batch[-1]}'
-                    _checkpoint(job, item)
+                    checkpoint_item(job.guard, item)
                     if job.read(stage, item) and present.issuperset(batch):
                         counts['reused'] += len(batch)
                         done += len(batch)
+                        completed += len(batch)
+                        show_progress(job.guard, step, completed, len(dates), 'stat_dates', last_completed=item)
                         continue
                     pending = [day for day in batch if day not in covered]
                     if pending:
@@ -222,6 +230,8 @@ def _factor_stats(job, stage, factor, start, end, done=0):
                     counts['written'] += len(pending)
                     counts['reused'] += len(batch) - len(pending)
                     done += len(batch)
+                    completed += len(batch)
+                    show_progress(job.guard, step, completed, len(dates), 'stat_dates', last_completed=item)
                     progress(job.guard, done, f'{done} factor statistics dates persisted')
     return done
 

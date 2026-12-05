@@ -158,6 +158,9 @@ class DashboardTest(unittest.TestCase):
         atomic_json(self.publisher.shared / 'data-maintenance.json',
                     {'continuous_maintenance': {'status': 'waiting', 'task': 'fund_holding_repair',
                                                 'stage': 'values', 'reason': 'weekly_update',
+                                                'checkpoint_count': 42,
+                                                'work_progress': {'step': 'factor_values', 'done': 12, 'total': 20,
+                                                                  'unit': 'factor_dates', 'last_completed': 'holding/20261202'},
                                                 'notices': [{'id': 'stage-a', 'status': 'stage complete',
                                                              'delivery': 'sent', 'detail': 'Values verified',
                                                              'log': '<script>sealed output</script>'}]}})
@@ -171,6 +174,11 @@ class DashboardTest(unittest.TestCase):
             expect(status).to_contain_text('Nightly maintenance · Idle')
             expect(status).to_contain_text('Continuous maintenance · Waiting')
             expect(status).to_contain_text('fund_holding_repair · values · weekly_update')
+            meter = status.get_by_role('progressbar', name='Checkpoint progress · Factor values · 12/20 factor dates')
+            expect(meter).to_have_attribute('value', '12')
+            expect(meter).to_have_attribute('max', '20')
+            expect(status).to_contain_text('Last verified item · holding/20261202')
+            expect(status).to_contain_text('Checkpoints this run · 42')
             status.get_by_text('Recent notices and logs', exact=True).click()
             status.get_by_text('stage complete · sent', exact=True).click()
             expect(status.get_by_text('<script>sealed output</script>')).to_be_visible()

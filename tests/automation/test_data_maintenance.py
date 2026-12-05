@@ -52,6 +52,8 @@ class DataMaintenanceTest(unittest.TestCase):
               ThreadPoolExecutor(2) as pool):
             worker = control.checkpoint()
             worker(task='holding', stage='values')
+            control.show_progress(worker, 'factor_values', 12, 20, 'factor_dates',
+                                  last_completed='holding_top_addnum/20261202')
             try:
                 priority_run = pool.submit(priority)
                 self.assertTrue(requested.wait(3))
@@ -60,12 +62,43 @@ class DataMaintenanceTest(unittest.TestCase):
                 self.assertTrue(published.wait(3))
                 self.assertFalse(parked.done())
                 self.assertEqual(control.read('checkpoint-fixture')['status'], 'waiting')
+                row = control.read('checkpoint-fixture')
+                self.assertEqual(row['work_progress']['done'], 12)
+                self.assertEqual(row['work_progress']['last_completed'], 'holding_top_addnum/20261202')
                 release.set()
                 self.assertEqual(parked.result(timeout=5), os.getpid())
                 self.assertIsNone(priority_run.result(timeout=5))
                 self.assertEqual(control.read('checkpoint-fixture')['status'], 'running')
             finally:
                 release.set()
+                worker.close()
+
+    def test_checkpoint_logs_progress_without_counting_uncommitted_current_item(self):
+        from src.proj import Logger
+
+        with (patch.object(control, '_system_request', return_value=None),
+              patch.object(control, '_yield_reason', return_value=None),
+              patch.object(control.time, 'monotonic', return_value=1000) as now,
+              patch.object(Logger, 'info') as info,
+              patch.dict(os.environ, LEARNDL_MANAGED_RUN='fixture')):
+            worker = control.checkpoint()
+            try:
+                worker(task='formula', stage='values')
+                control.show_progress(worker, 'factor_values', 8, 20, 'factor_dates', last_completed='factor/20261202')
+                now.return_value += 3
+                worker(item='factor/20261203')
+                row = control.read(control.TASK)
+                self.assertEqual(row['checkpoint_count'], 2)
+                self.assertEqual(row['item'], 'factor/20261203')
+                self.assertEqual(row['work_progress']['done'], 8)
+                self.assertEqual(info.call_count, 1)
+                now.return_value += 60
+                worker(item='factor/20261204')
+                self.assertIn('8/20 factor_dates', info.call_args.args[0])
+                self.assertIn('last recorded factor/20261202', info.call_args.args[0])
+                worker(stage='statistics', item='')
+                self.assertIsNone(control.read(control.TASK)['work_progress'])
+            finally:
                 worker.close()
 
     def test_system_request_aborts_even_while_parked(self):
