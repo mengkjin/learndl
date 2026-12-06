@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import numpy as np
 
-from src.proj import DB
+from src.proj import DB, MACHINE
 from src.data import DATAVENDOR
 from src.res.factor.calculator import MarketEventFactor
 
@@ -23,6 +23,32 @@ def slice_quote(df : pd.DataFrame , start : int | None = None , end : int | None
         df = df.query('trade_date <= @end')
     df = df.sort_values('trade_date').reset_index(drop = True)
     return df
+
+def _publication_dates(codes, catalog: pd.DataFrame) -> dict[str, int]:
+    """Prefer local publication records, filling legacy gaps from the verified CI catalog."""
+    launches = pd.Series(MACHINE.dfdata.get('mapping/industry/citic_publication_dates')).reindex(codes)
+    if not catalog.empty:
+        rows = catalog.loc[catalog.ts_code.isin(codes), ['ts_code', 'list_date']].dropna()
+        dates = pd.to_numeric(rows.list_date, errors='raise')
+        rows = rows.assign(list_date=dates).drop_duplicates().set_index('ts_code')
+        if rows.index.has_duplicates:
+            raise ValueError('Conflicting industry index publication dates')
+        launches.update(rows.list_date)
+    if launches.isna().any():
+        raise ValueError(f'Missing industry publication dates: {list(launches[launches.isna()].index)}')
+    integers = launches.astype('int64')
+    if not integers.eq(launches).all():
+        raise ValueError('Invalid industry index publication dates')
+    pd.to_datetime(integers.astype(str), format='%Y%m%d', errors='raise')
+    return {str(code): int(day) for code, day in integers.items()}
+
+
+def _trade_dates(frame: pd.DataFrame) -> pd.Series:
+    dates = pd.to_numeric(frame.trade_date, errors='raise')
+    if dates.isna().any() or not dates.mod(1).eq(0).all():
+        raise ValueError('Invalid market event trade dates')
+    return dates.astype('int64')
+
 
 class high_level_switch(MarketEventFactor):
     """
@@ -42,14 +68,12 @@ class high_level_switch(MarketEventFactor):
         quote = DB.load('index_daily', '000985.CSI')
         if quote.empty or not len(codes):
             raise ValueError('high_level_switch: missing index/industry master')
-        end = int(end if end is not None else quote.trade_date.max())
-        dates = np.asarray(CALENDAR.range(int(quote.trade_date.min()), end, 'td'))
+        trade_dates = _trade_dates(quote)
+        end = int(end if end is not None else trade_dates.max())
+        dates = np.asarray(CALENDAR.range(int(trade_dates.min()), end, 'td'))
         industries = {code: DB.load('index_daily', code) for code in codes}
-        catalog = DB.load('information', 'index_basic').set_index('ts_code')
-        launches = pd.to_numeric(catalog.loc[codes, 'list_date'], errors='raise')
-        if launches.index.has_duplicates or launches.isna().any():
-            raise ValueError('Missing or ambiguous industry index publication dates')
-        result = cls.from_quotes(quote, industries, dates, launches.astype(int).to_dict())
+        launches = _publication_dates(codes, DB.load('information', 'index_basic'))
+        result = cls.from_quotes(quote, industries, dates, launches)
         return result if start is None else result.loc[result.date >= start].reset_index(drop=True)
 
     @staticmethod
@@ -61,7 +85,8 @@ class high_level_switch(MarketEventFactor):
             if not {'trade_date', *required} <= set(frame):
                 raise ValueError('Malformed market event source')
             frame = frame.drop_duplicates().copy()
-            if frame.trade_date.isna().any() or frame.trade_date.duplicated().any():
+            frame['trade_date'] = _trade_dates(frame)
+            if frame.trade_date.duplicated().any():
                 raise ValueError('Conflicting/invalid market event dates')
             return frame.set_index('trade_date').sort_index().reindex(dates)[required].replace([np.inf, -np.inf], np.nan)
         q = align(quote, ['high', 'low', 'close', 'pct_chg'])

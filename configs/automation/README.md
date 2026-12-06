@@ -208,11 +208,17 @@ histories in bounded requests, then fill absent keys or null closes in both
 the per-index histories and the daily trade partitions. Existing quote values
 are retained. The frozen scope starts with the benchmark calendar and ends at
 its last available date at first admission. The event requires 244 trading
-sessions from each index's publication date. The last stage creates a sibling
+sessions from each index's publication date. Use local `index_basic.list_date`
+first. The [CI publication-date snapshot](../../.resources/default_data/mapping/industry/citic_publication_dates.yaml)
+supplies missing entries from the server's 2026-12-05 catalog. New codes
+require a documented publication date. Quote dates are normalized before
+alignment. Event stage v2 reuses quote and price receipts from earlier runs.
+The last stage creates a sibling
 of the immutable `repaired_20261117` dataset. Its receipt records the new
 dataset path, the 2,319 valid test dates and the 14 trigger dates for
 2017-01-03 through 2026-07-23. Training pins continue to identify the data
-used by their original experiments.
+used by their original experiments. Both staged and reused bundles must pass
+full file checksum verification before this stage can record completion.
 
 Task Center shows recent reports, delivery status and log previews for both
 channels. Both maintenance emails put the result, key counts, and retry

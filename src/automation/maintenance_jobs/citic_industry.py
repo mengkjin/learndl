@@ -201,17 +201,18 @@ def _market(ledger, manifest, **_):
         identity = {'parent': meta['version'], 'revision': REVISION, 'factormarket': digest}
         version = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
         target = parent.parent / version
+        expected = meta | {'version': version, 'market_repair': identity,
+                           'files': meta['files'] | {'factormarket.npy': digest}}
         if not target.exists():
             for filename in meta['files']:
                 if filename != 'factormarket.npy':
                     os.link(parent / filename, staged / filename)
-            write_json(staged / 'manifest.json', meta | {'version': version, 'market_repair': identity,
-                       'files': meta['files'] | {'factormarket.npy': digest}})
+            write_json(staged / 'manifest.json', expected)
+            load_repaired_manifest(staged)
             staged.rename(target)
-    published = load_repaired_manifest(target, verify=False)
-    if published.get('market_repair') != identity or published['files']['factormarket.npy'] != digest:
-        raise ValueError('Published factormarket manifest differs')
-    if file_digest(target / 'factormarket.npy') != digest or check(np.load(target / 'factormarket.npy')) != triggers:
+        elif load_repaired_manifest(target) != expected:
+            raise ValueError('Published factormarket manifest differs')
+    if check(np.load(target / 'factormarket.npy')) != triggers:
         raise ValueError('Published factormarket failed verification')
     return {'dataset': str(target), 'valid': 2319, 'triggers': triggers}
 

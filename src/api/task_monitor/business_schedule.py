@@ -10,6 +10,7 @@ from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.automation.scheduling.config import schedule_slots
+from src.automation.scheduling import data_maintenance
 from .managed import rows
 
 __all__ = ['FILENAME', 'snapshot']
@@ -168,8 +169,11 @@ def snapshot(directory: Path, *, now: float | None = None) -> _Snapshot | None:
     calendars['nightly_maintenance'].update(calendars['rcquant_sec_none'])
     services: dict[str, _Status] = {}
     for name in _SERVICES:
-        enabled = bool(jobs.get(name, {}).get('enabled') or tasks.get(name, {}).get('enabled')
-                       or calendars.get(name))
+        if name == data_maintenance.TASK:
+            enabled = data_maintenance.enabled(config)
+        else:
+            enabled = bool(jobs.get(name, {}).get('enabled') or tasks.get(name, {}).get('enabled')
+                           or calendars.get(name))
         services[name] = {'enabled': enabled, 'status': 'idle' if enabled else 'disabled'}
         if next_at := _next(calendars.get(name, set()), timezone, now):
             services[name]['next_at'] = next_at

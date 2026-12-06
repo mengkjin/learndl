@@ -6,7 +6,7 @@ tasks:
     stages:
       quotes: {revision: v1}
       prices: {revision: v1, after: [quotes]}
-      event: {revision: v1, after: [prices]}
+      event: {revision: v2, after: [prices]}
       factormarket: {revision: v1, after: [event]}
   - id: minute_downstream
     revision: historical_minutes_v1

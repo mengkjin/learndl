@@ -17,6 +17,21 @@ from src.automation.scheduling.runtime import RunStore
 
 
 class BusinessScheduleTest(unittest.TestCase):
+    def test_continuous_maintenance_uses_job_switch_with_task_still_enabled(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            config = load_config(config_directory(), 'mengkjin-server')
+            config['tasks']['continuous_maintenance']['enabled'] = True
+            with (patch.object(business_schedule, '_planned_training', return_value=[]),
+                  patch.object(business_schedule, '_control_state', return_value=(None, {'continuous_maintenance'}))):
+                for enabled, status in [(False, 'disabled'), (True, 'waiting')]:
+                    config['watchdog']['jobs']['continuous_maintenance']['enabled'] = enabled
+                    (directory / 'installed.json').write_text(json.dumps(config))
+                    result = business_schedule.snapshot(directory)
+                    assert result is not None
+                    service = result['services']['continuous_maintenance']
+                    self.assertEqual((service['enabled'], service['status']), (enabled, status))
+
     def test_missing_schedule_does_not_create_runtime_state(self):
         with TemporaryDirectory() as temp:
             directory = Path(temp) / 'scheduling'
