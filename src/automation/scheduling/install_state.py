@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from . import installer
-from .install_impact import PROTOCOL, protected_sources, sources
+from .install_impact import PROTOCOL
 
 __all__ = ['control_targets', 'control_differences', 'differences', 'render_changes', 'render_preview',
            'render_upgrade_summary']
@@ -90,10 +90,6 @@ def differences(plan, directory, manifest, *, retired_units=()):
         compare(path, _digest(actual), _digest(expected), 'repair_copy')
     if 'rollback_manifest' not in plan:
         compare('install_protocol', manifest.get('install_protocol'), PROTOCOL, 'verify_protocol')
-        before = manifest.get('sources', {})
-        after = sources()
-        for name in sorted(protected_sources(before.keys() | after.keys())):
-            compare(name, before.get(name), after.get(name), 'verify_protocol')
         if not any(change['action'] == 'install' for change in changes.values()):
             for name in sorted(set(manifest.get('units', {})) | set(units)):
                 compare('manifest: ' + name, manifest.get('units', {}).get(name), units.get(name), 'record_installation')
@@ -149,7 +145,7 @@ def render_upgrade_summary(plan: dict) -> str:
         'publish_config': 'Publish scheduling configuration',
         'install': 'Update systemd units and related settings',
         'repair_copy': 'Refresh installed worker files',
-        'verify_protocol': 'Verify Watchdog framework changes',
+        'verify_protocol': 'Update installation manifest protocol',
         'record_installation': 'Refresh installation records',
     }
     items: dict[str, list[str]] = {}

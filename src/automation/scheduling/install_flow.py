@@ -62,10 +62,8 @@ def baseline(root: Path, config_dir: Path, plan: dict) -> dict:
     """Only installation inputs; runtime task history may continue to change."""
     files = set(config_dir.rglob('*.yaml')) | set(Path(__file__).parent.glob('*.py'))
     files.update(Path(__file__).parent.parent.glob('*.py'))
-    from .install_impact import COMPATIBILITY_FILE, sources
-    files.add(COMPATIBILITY_FILE)
-    files.update(root / path for path in sources())
     files.update(root / path for path in ('src/api/calls/app.py', 'src/api/calls/launcher.py',
+                                         'src/proj/util/script/code_update_lock.py', 'src/proj/util/script/script_lock.py',
                                          'runs/install_schedules.sh'))
     files.update(runtime_dir() / name for name in ('manifest.json', 'installed.json'))
     files.add(install.desktop_path())

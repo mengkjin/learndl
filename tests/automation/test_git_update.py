@@ -76,6 +76,38 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual((self.checkout / 'code.py').read_text(), 'VALUE = 2\n')
         self.assertEqual(self.update()['status'], 'up_to_date')
 
+    def test_git_notice_reads_installation_decision_from_new_checkout(self):
+        self.commit('configs/automation/README.md', 'Updated documentation')
+        self.commit('src/automation/maintenance_logs.py', '# New HTML attachment renderer')
+        for part in ('src', 'src/automation', 'src/automation/scheduling'):
+            self.commit(part + '/__init__.py', '')
+        self.commit('src/automation/scheduling/install_check.py',
+                    'import sys\nassert sys.argv[1:] == ["--summary"]\nsys.stdout.write("Watchdog installation: current")')
+        updated = self.update()
+        self.assertEqual(updated['follow_up'], ['Watchdog installation: current'])
+        self.assertEqual(self.git(self.checkout, 'status', '--porcelain'), '')
+        sender = Mock(return_value=True)
+        self.assertTrue(updater.deliver_update_emails(sender, notice_id=updated['notification_id']))
+        self.assertIn('Follow-up: Watchdog installation: current', sender.call_args.args[1])
+
+    def test_incompatible_process_contract_blocks_checkout_before_switching_files(self):
+        path = 'configs/automation/process_contracts.json'
+        versions = dict(leases=1, queue=1, ledger=1, resume_ticket=1)
+        self.commit(path, json.dumps(versions))
+        self.assertEqual(self.update()['status'], 'updated')
+        before = self.git(self.checkout, 'rev-parse', 'HEAD')
+        for contents, reason in ((json.dumps(dict(versions, queue=2)), 'queue (1 -> 2)'),
+                                 ('{}', 'Invalid worker contract')):
+            self.commit(path, contents)
+            result = self.update()
+            self.assertEqual(result['status'], 'blocked')
+            self.assertIn(reason, result['reason'])
+            self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), before)
+        self.git(self.source, 'rm', path)
+        self.git(self.source, 'commit', '-m', 'remove declaration')
+        self.assertIn('declaration removed', self.update()['reason'])
+        self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), before)
+
     def test_manual_upgrade_checks_advertisement_then_cleans_only_for_pinned_head(self):
         from src.api.calls import source_code
 
@@ -98,6 +130,14 @@ class GitUpdateTest(unittest.TestCase):
             pull.run(target=target)
             self.assertFalse(scratch.exists())
             self.assertIsNone(pull.incoming_head())
+            self.commit('configs/automation/process_contracts.json',
+                        json.dumps(dict(leases=2, queue=1, ledger=1, resume_ticket=1)))
+            scratch.touch()
+            with self.assertRaisesRegex(ValueError, 'leases'):
+                pull.run(target=pull.incoming_head())
+            self.assertTrue(scratch.exists())
+            self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), target)
+            self.git(self.checkout, 'merge', '--ff-only', '@{u}')
             self.git(self.checkout, 'commit', '--allow-empty', '-m', 'local commit')
             self.assertIsNone(pull.incoming_head())
 
@@ -286,7 +326,8 @@ class GitUpdateTest(unittest.TestCase):
         self.commit('configs/automation/maintenance.yaml', '# config change\n')
         result = self.update()
         self.assertEqual(result['status'], 'updated')
-        self.assertEqual(len(result['follow_up']), 2)
+        self.assertTrue(any('environment synchronization' in item for item in result['follow_up']))
+        self.assertFalse(any('scheduling definitions changed' in item for item in result['follow_up']))
         self.assertFalse(marker.exists())
 
     def test_shared_pipeline_guard_prevents_update_without_serializing_training(self):

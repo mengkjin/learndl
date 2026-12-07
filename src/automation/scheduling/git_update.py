@@ -478,6 +478,34 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None):
         priority.write(store, {'phase': 'idle', 'last_completed': time.time(), 'result': result})
     return result
 
+
+def _contract_blocker(root: Path, before: str, target: str) -> str | None:
+    from .process_contracts import check_transition
+
+    try:
+        check_transition(root, before, target)
+    except (ValueError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    return None
+
+
+def _installation_summary(root: Path, deadline: float) -> str:
+    """Read the new checkout's installation decision while the updater holds admission."""
+    unavailable = 'Watchdog installation: check unavailable. Inspect installer plan --diff.'
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or not (root / 'src/automation/scheduling/install_check.py').is_file():
+        return unavailable
+    try:
+        completed = subprocess.run([sys.executable, '-B', '-m', 'src.automation.scheduling.install_check', '--summary'],
+                                   cwd=root, capture_output=True, text=True, check=True, timeout=remaining)
+        summary = completed.stdout.rstrip().splitlines()
+        if summary and summary[-1].startswith('Watchdog installation: '):
+            return summary[-1]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return unavailable
+
+
 def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
     deadline = time.monotonic() + options.get('max_seconds', 45)
     result: dict = {}
@@ -506,6 +534,8 @@ def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
             return dict(result, status='deferred', reason='local commits or divergent master; manual review required')
         if reason := training_blocker():
             return dict(result, status='deferred', reason=reason)
+        if target_snapshot is None and (reason := _contract_blocker(root, before, target)):
+            return dict(result, status='blocked', reason=reason)
         changed = _git(root, ['diff', '--name-only', before, target], deadline).splitlines()
         # Recheck after network access, immediately before replacing any files.
         if reason := repository_blocker(root, deadline):
@@ -532,11 +562,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
         follow_up = []
         if any(path in {'pyproject.toml', 'uv.lock', '.python-version'} or path.startswith('requirements') for path in changed):
             follow_up.append('dependency/runtime files changed; environment synchronization may be required')
-        installed_sources = {'src/automation/scheduling/' + name + '.py'
-                             for name in ('installer', 'worker_bootstrap', 'autofix_sandbox', 'install_privileged')}
-        if any(path.startswith(('configs/automation/', 'runs/scheduling/', 'runs/systemd/')) or
-               path in installed_sources or path == 'src/automation/scheduling/installer.py' for path in changed):
-            follow_up.append('scheduling definitions changed; inspect plan/apply separately')
+        follow_up.append(_installation_summary(root, deadline))
         if any(path in {'configs/automation/autofix.yaml', 'runs/autofix/tasks.yaml'} or path.startswith('scripts/.autofix/') for path in changed):
             follow_up.append('autofix definitions changed; the separate worker validates new enabled IDs; '
                              'this Git notification does not confirm Autofix startup or completion')
@@ -725,6 +751,9 @@ def _channel_update(root, options, *, verify_only=False):
                 return result
             if _git(root, ['merge-base', before, target], deadline, allow_failure=True) != before:
                 result = {'status': 'deferred', 'reason': 'local commits or divergent master'}
+                return result
+            if reason := _contract_blocker(root, before, target):
+                result = dict(result, status='blocked', reason=reason)
                 return result
             if result.get('attempt_id'):
                 result['repair_head'] = target

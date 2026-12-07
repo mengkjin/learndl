@@ -1,12 +1,9 @@
-"""Conservative installation classification; compatibility is explicitly reviewed."""
+"""Classify admission for effective scheduling policy and installed host resources."""
 from __future__ import annotations
 
 __all__ = [
     'PROTOCOL',
-    'COMPATIBILITY_FILE',
-    'reviewed_transitions',
-    'COMPATIBLE_SOURCE_UPGRADES',
-    'sources', 'protected_sources', 'safe_parameters',
+    'safe_parameters',
     'classify',
     'publish', 'generation',
 ]
@@ -14,29 +11,11 @@ __all__ = [
 import hashlib
 import json
 from pathlib import Path
-import re
-
-from src.automation.paths import ROOT
 
 PROTOCOL = 2
-# The remaining scheduling/automation files, including new files, default to
-# protected. These modules contain implementation details behind existing entrypoints.
-BUSINESS_SOURCES = frozenset({
-    'src/automation/console.py',
-    'src/automation/nightly_maintenance.py',
-    'src/automation/nightly_factor_repair.py',
-    'src/automation/patch_diagnostics.py',
-    'src/automation/scheduling/maintenance_notice.py',
-    'src/automation/scheduling/notification_content.py',
-    'src/automation/scheduling/factor_sequence_progress.py',
-})
 SAFE_IDLE_PARAMETERS = frozenset({
     'max_gpu_memory_percent', 'recovery_delay_seconds', 'recovery_min_available_memory_percent',
 })
-
-
-def protected_sources(paths):
-    return set(paths) - BUSINESS_SOURCES
 
 
 def safe_parameters(old, new):
@@ -53,35 +32,6 @@ def safe_parameters(old, new):
     return {key: {'old': values[0].get(key), 'new': values[1].get(key)}
             for key in sorted(values[0].keys() | values[1].keys()) if values[0].get(key) != values[1].get(key)}
 
-# Reviewed transitions only: relative source path -> {(old SHA256, new SHA256)}.
-# Changing a Python file is never implicitly considered a compatible upgrade.
-COMPATIBILITY_FILE = ROOT / 'configs/automation/framework_compatibility.json'
-
-
-def reviewed_transitions():
-    document = json.loads(COMPATIBILITY_FILE.read_text())
-    if not isinstance(document, dict):
-        raise ValueError('Framework compatibility registry must be an object')
-    transitions = {}
-    for name, pairs in document.items():
-        if not isinstance(pairs, list) or any(not isinstance(pair, list) or len(pair) != 2 or
-                any(not isinstance(value, str) or not re.fullmatch('[a-f0-9]{64}', value) for value in pair) for pair in pairs):
-            raise ValueError('Invalid reviewed source transition: ' + name)
-        transitions[name] = {tuple(pair) for pair in pairs}
-    return transitions
-
-
-COMPATIBLE_SOURCE_UPGRADES = reviewed_transitions()
-
-
-def sources():
-    directory = Path(__file__).parent
-    files = list(directory.glob('*.py')) + list(directory.parent.glob('*.py'))
-    root = directory.parents[2]
-    files += [root / 'src/proj/util/script/code_update_lock.py', root / 'src/proj/util/script/script_lock.py']
-    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(files) if path.exists()}
-
 
 def _service_drift(changes, manifest):
     for name, change in changes.items():
@@ -93,8 +43,7 @@ def _service_drift(changes, manifest):
 
 def classify(plan, directory, *, changes=None):
     old_path, manifest_path = directory / 'installed.json', directory / 'manifest.json'
-    current_sources = sources()
-    result = dict(mode='exclusive', groups=None, reasons=[], protocol=PROTOCOL, sources=current_sources)
+    result = dict(mode='exclusive', groups=None, reasons=[], protocol=PROTOCOL)
     def exclusive(reason):
         return dict(result, reasons=[reason])
     if not old_path.exists() or not manifest_path.exists():
@@ -108,13 +57,6 @@ def classify(plan, directory, *, changes=None):
         return exclusive('Installed worker files require repair')
     if name := _service_drift(changes, manifest):
         return exclusive('Installed service requires repair: ' + name)
-    previous_sources = manifest.get('sources', {})
-    changed = {key for key in protected_sources(previous_sources.keys() | current_sources.keys())
-               if previous_sources.get(key) != current_sources.get(key)}
-    compatible = all((previous_sources.get(key), current_sources.get(key)) in
-                     COMPATIBLE_SOURCE_UPGRADES.get(key, set()) for key in changed)
-    if changed and not compatible:
-        return exclusive('Unreviewed framework source changes: ' + ', '.join(sorted(changed)))
     for name, before in manifest.get('units', {}).items():
         after = plan['units'].get(name)
         if name.endswith('.service') and after is not None:
@@ -150,8 +92,7 @@ def classify(plan, directory, *, changes=None):
             groups.update((before.get('channel', 'data'), after.get('channel', 'data'), 'manual'))
     if groups:
         return dict(result, groups=sorted(groups), reasons=['Task execution/lock policy changed'])
-    return dict(result, mode='compatible' if changed else 'config', groups=[],
-                reasons=['Reviewed compatible source transitions' if changed else 'Only future scheduling policy changes'])
+    return dict(result, mode='config', groups=[], reasons=['Only future scheduling policy changes'])
 
 
 def generation(config):

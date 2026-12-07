@@ -585,8 +585,9 @@ concurrently. Killing Git during checkout can leave a partial/dirty checkout tha
 requires inspection; no automatic reset/rollback is attempted.
 
 Dependencies are not installed and systemd settings are not applied automatically.
-Changes to dependency/runtime files or scheduling definitions are recorded as
-follow-up items. New master code can contain bugs or require newer dependencies;
+The Git notice lists dependency changes and reads the installation decision from
+a fresh interpreter in the updated checkout. A failed preview is reported as unavailable.
+New master code can contain bugs or require newer dependencies;
 it can even prevent the next watchdog from starting, removing timeout and mail
 coverage until repaired. Use a tested master and retain an external way to inspect
 systemd failures. Updating worklist/schedule contents also invalidates completion
@@ -888,18 +889,22 @@ PID 已复用或退出显示 stale，Monitor 不负责修改调度状态。受�
 ## 在线发布与安装分级
 
 CLI 的 `Preview Changes` 执行只读的 `plan --diff`。差异为空时只显示一行“Already up to date”。
-有差异时列出待变更项、原因及需要排空的通道。`config` 表示普通在线配置，
-`compatible` 表示明确审阅过的框架兼容升级，`exclusive` 表示必须排空相关任务。
-`groups: null` 为全局，数组为受影响通道。首次安装及旧安装没有兼容协议记录时需要一次独占窗口。
-受保护源码的 SHA256 变化默认不兼容；只有 `framework_compatibility.json`（相对源码路径映射到旧/新 SHA256 二元数组列表）明确登记并通过测试的
-旧/新哈希对才可兼容发布，不自动信任文件名、版本号相同或“改动很小”。
+有差异时列出待变更项、原因及需要排空的通道。有效任务、日程和监视规则从该主机合并后的配置读取。
+`config` 表示可在线发布，`exclusive` 表示必须排空相关任务。`groups: null` 为全局，数组为受影响通道。
+
+Git 更新另行检查[跨进程协议版本](process_contracts.json)。自动拉取和 `upgrade` 在切换到固定提交前读取两个提交中
+租约、队列、账本和恢复票据的版本。兼容改动保持版本，破坏兼容性时提升对应版本，并随变更提供迁移步骤及旧数据测试。
+版本不一致、声明损坏或删除时，受管升级在替换文件前停止，原因写入 Git 状态或显示在升级终端。
+操作员应按该版本的迁移说明排空进程并处理持久状态；安装授权不能解决协议不兼容。
+首次引入该声明时，旧提交的四项版本按 1 读取。
 
 安装清单协议 2 首次需要一次经授权的迁移。预览和巡检使用相同的
 `differences`，包含实际值、期望值、动作和通道。安装器验证生效配置、unit、
 timer、仓库外 bootstrap、policy 及 worker 设置后才发送成功通知，其中
 包含批准的 Git HEAD 和配置代次。已安装服务文件的执行入口发生漂移时，修复需全局独占。缺失的 policy 可由安装器恢复，Autofix
 执行前仍必须检查实际 policy 文件。回滚保存旧安装清单和原副本。
-业务实现模块的哈希保留作审计。新增或未分类的调度模块仍参与保护性分类。
+已有协议 2 的安装可以直接沿用。旧清单中的源码哈希无需刷新，历史登记表保留供旧版本读取。
+日志、邮件和进度代码由下一次启动的进程加载。新增受管任务或改变监视范围时，把规则写入有效配置，使安装预览能显示差异。
 
 Git worker 只在没有其他差异且没有进行中的安装或版本补丁时，自动发布
 `idle_worklist` 的 `max_gpu_memory_percent`、`recovery_delay_seconds`
@@ -1021,7 +1026,7 @@ Git service logs identify the requested lock and report holder PIDs visible in
 Linux `/proc/locks` at observation time. Manual starts wait outside admission
 while verification is pending and recheck under the admission lock before running.
 The existing Git service loads these changes from the checkout on its next start.
-The installer tracks protected-source fingerprints separately in its manifest.
+The Git notice and periodic installation check use the same host plan and authorization rules.
 
 ### Multiple model worklists
 
@@ -1146,14 +1151,10 @@ That installation records the host and configuration directory for future checks
 Older installations use the installed host and the standard configuration directory
 until their next installation records the exact location.
 
-The check compares effective host configuration, installed framework source hashes,
-bootstrap/policy copies, live unit contents, timer state and desktop autostart. Plain business source changes that require no publication are silent.
-This includes the nightly workflow and its historical factor repair implementation
-(`src/automation/nightly_maintenance.py` and `src/automation/nightly_factor_repair.py`).
-The scheduler's nightly admission window and training pause/resume protocol remain protected.
-The v0.7.23 lifecycle-path transition in `training_maintenance.py` is registered
-in `framework_compatibility.json`. Tickets with either lifecycle path validate
-the migrated file's checksum. Only the reviewed old-to-new digest pair qualifies.
+The check compares effective tasks, schedules and supervision policy, the installation manifest protocol,
+live service and timer files, timer state, desktop autostart and installed worker copies.
+The Git notice snapshots that decision, including existing automatic parameter publication and timer permissions.
+Checkout-only changes to logging, mail, progress reporting and documentation take effect on the next invocation.
 Installation drift produces one durable email per observed difference episode,
 with file/configuration differences and the exact preview and deferred-installation
 commands. Unrelated commits do not repeat the notice. SMTP failures retry through
@@ -1179,7 +1180,7 @@ in the existing timezone. The operator schedules external cron entries separatel
 Only weekdays, times and frequency on existing schedules for authorized tasks may
 change automatically. The entire effective change must qualify. New/removed tasks
 or schedules, enabling/disabling tasks, entrypoints, arguments, timeouts, timezone,
-backend, internal maintenance frequency and installed framework changes require the
+backend, internal maintenance frequency and installed worker copy changes require the
 normal manual preview and authorization. A mixed change also uses manual installation.
 Manual installation of new tasks does not silently expand the grant. The command
 above explicitly refreshes it after that installation.

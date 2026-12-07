@@ -26,7 +26,7 @@ from .install_impact import generation, publish, safe_parameters
 from .install_state import render_changes
 from . import retiming_privileged as privileged
 
-__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize']
+__all__ = ['RETIMING', 'privileged_command', 'check', 'authorize', 'installation_summary']
 
 RETIMING: ContextVar[bool] = ContextVar('authorized_retiming', default=False)
 
@@ -205,6 +205,46 @@ def publish_parameters(directory, data, parameters):
     installer.atomic_json(path, dict(record, status='verified'))
 
 
+def _decision(data, directory):
+    """Classify a single read-only snapshot for both the Git notice and reconciliation."""
+    if not data[-1]:
+        return 'current', {}, None
+    transaction = directory / 'transaction.json'
+    if ((transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete')
+            or install_request.current().get('phase') in install_request.ACTIVE):
+        return 'blocked by installation transaction', {}, None
+    parameters = online_parameters(data)
+    if not parameters and not authorized(data, permission()):
+        return 'authorization required', {}, None
+    if version_patch.needs_migration(ROOT, directory.parent):
+        return 'blocked by version patch', {}, None
+    failure_path = directory / 'automatic-retiming-failure.json'
+    if failure_path.exists():
+        failure = json.loads(failure_path.read_text())
+        if failure.get('fingerprint') == _change_digest(data[-1]):
+            return 'automatic retiming failed; manual recovery required', {}, failure['error']
+    return ('automatic parameter publication' if parameters else 'authorized retiming'), parameters, None
+
+
+def _change_digest(changes):
+    return hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
+
+
+def installation_summary() -> str:
+    data = snapshot()
+    event, _, _ = _decision(data, runtime_dir())
+    changes = data[1]['differences']
+    names = []
+    for name, change in sorted(changes.items()):
+        if name == 'installed.json' and isinstance(change['actual'], dict) and isinstance(change['expected'], dict):
+            old, new = change['actual'], change['expected']
+            fields = sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
+            names.append('installed.json (' + ', '.join(fields) + ')')
+        else:
+            names.append(name)
+    return 'Watchdog installation: ' + event + ('. ' + ', '.join(names) if names else '')
+
+
 def check():
     directory = runtime_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -215,29 +255,12 @@ def check():
             with version_patch.code_lease(directory, shared=True):
                 data = snapshot()
                 location, plan, old, manifest, actual, changes = data
-                if not changes:
+                event, parameters, error = _decision(data, directory)
+                if event == 'current':
                     clear_episode()
                     return
-                transaction = directory / 'transaction.json'
-                pending = install_request.current()
-                if ((transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete')
-                        or pending.get('phase') in install_request.ACTIVE):
-                    report('blocked by installation transaction', changes, location)
-                    return
-                parameters = online_parameters(data)
-                grant = None if parameters else permission()
-                if not parameters and not authorized(data, grant):
-                    report('authorization required', changes, location)
-                    return
-                if version_patch.needs_migration(ROOT, directory.parent):
-                    report('blocked by version patch', changes, location)
-                    return
-                fingerprint = hashlib.sha256(json.dumps(changes, sort_keys=True).encode()).hexdigest()
-                failure_path = directory / 'automatic-retiming-failure.json'
-                failure = json.loads(failure_path.read_text()) if failure_path.exists() else {}
-                if failure.get('fingerprint') == fingerprint:
-                    report('automatic retiming failed; manual recovery required',
-                           dict(changes, error=failure['error']), location)
+                if event not in {'automatic parameter publication', 'authorized retiming'}:
+                    report(event, dict(changes, error=error) if error else changes, location)
                     return
                 # The existing installer owns publication, catch-up and rollback.
                 with install_flow.admission(plan=plan):
@@ -259,7 +282,8 @@ def check():
                         install_flow.transact(approval)
                     except Exception as exc:
                         error = f'{type(exc).__name__}: {exc}'
-                        installer.atomic_json(failure_path, {'fingerprint': fingerprint, 'error': error})
+                        installer.atomic_json(directory / 'automatic-retiming-failure.json',
+                                              {'fingerprint': _change_digest(changes), 'error': error})
                         report('automatic retiming failed; manual recovery required', dict(changes, error=error), location)
                         return
                     finally:
@@ -301,3 +325,9 @@ def authorize(action, host, config_dir):
         installer.atomic_json(directory / 'installation-context.json', location)
     logger.info('Retiming permission %s complete', action)
     return 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] != ['--summary']:
+        raise SystemExit('Usage: python -m src.automation.scheduling.install_check --summary')
+    logger.info(installation_summary())

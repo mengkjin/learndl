@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -104,7 +105,6 @@ class InstallationCheckTest(unittest.TestCase):
             self.assertNotEqual(sender.call_args_list[1].kwargs['delivery_id'], sender.call_args_list[2].kwargs['delivery_id'])
 
     def test_pending_patch_blocks_automatic_publication_but_still_notifies(self):
-        from contextlib import nullcontext
         with (patch.object(check, 'context', return_value=self.location),
               patch.object(check, 'snapshot', return_value=self.data),
               patch.object(check, 'permission', return_value=self.grant),
@@ -118,7 +118,6 @@ class InstallationCheckTest(unittest.TestCase):
             self.assertIn('version patch', notify.call_args.args[0])
 
     def test_automatic_transaction_uses_restricted_commands_and_stops_after_failure(self):
-        from contextlib import nullcontext
         transact = Mock(side_effect=RuntimeError('publication failed'))
         with (patch.object(check, 'context', return_value=self.location),
               patch.object(check, 'snapshot', return_value=self.data),
@@ -140,7 +139,6 @@ class InstallationCheckTest(unittest.TestCase):
             self.assertFalse(check.RETIMING.get())
 
     def test_safe_idle_parameters_auto_publish_only_without_other_changes(self):
-        from contextlib import nullcontext
         from src.automation.scheduling.install_impact import generation
 
         old = {**self.old, 'watchdog': {'jobs': {'idle_worklist': {'max_gpu_memory_percent': 20}}}}
@@ -213,11 +211,11 @@ class InstallationCheckTest(unittest.TestCase):
 
 
 class InstallationSnapshotTest(unittest.TestCase):
-    def test_real_host_plan_ignores_business_files_and_detects_installed_copy_drift(self):
+    def test_december_7_notice_sources_are_current_but_real_installation_drift_requires_authorization(self):
         import sys
         from src.automation.scheduling import backup_service, installer
         from src.automation.scheduling.config import load_config
-        from src.automation.scheduling.install_impact import PROTOCOL, sources
+        from src.automation.scheduling.install_impact import PROTOCOL
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             units, controls = directory / 'units', directory / 'controls'
@@ -241,7 +239,15 @@ class InstallationSnapshotTest(unittest.TestCase):
                 if plan['desktop_autostart']:
                     (directory / 'desktop').write_text(plan['desktop_autostart'])
                 (directory / 'installed.json').write_text(json.dumps(plan['config']))
-                (directory / 'manifest.json').write_text(json.dumps(dict(units=plan['units'], cron='legacy user-owned entries', sources=sources(),
+                # Installed SHA-256 values in the December 7 authorization notice at e212eeec.
+                legacy_sources = {
+                    'src/automation/maintenance_logs.py': '12559c176e9cccb4dc36d44bf98e8a2bea17deb84c19b6052a5a177d219561e8',
+                    'src/automation/maintenance_stages.py': '22dfc0fa2147f9f06e33860f69597cb9742859bb53f98a3f77a06b821eca2adc',
+                    'src/automation/maintenance_work.py': '94c49088bd362d2d38c8c4b9ab396a35270aa57f85f9739671c51230fa0fb403',
+                    'src/automation/scheduling/data_maintenance.py': '3c5c6322a4a3cbdc81294e32275671204f068c7cd5360e989af2d5500f594d7c',
+                }
+                (directory / 'manifest.json').write_text(json.dumps(dict(
+                    units=plan['units'], sources=legacy_sources, cron='legacy user-owned entries',
                     desktop_autostart=plan['desktop_autostart'], install_protocol=PROTOCOL)))
                 for source, target in [('worker_bootstrap.py', 'worker_bootstrap.py'), ('autofix_sandbox.py', 'policy.py')]:
                     (controls / target).write_bytes(Path(installer.__file__).with_name(source).read_bytes())
@@ -250,8 +256,25 @@ class InstallationSnapshotTest(unittest.TestCase):
                     path.parent.mkdir(exist_ok=True)
                     path.write_bytes(bytes.fromhex(encoded))
                 self.assertEqual(check.snapshot()[-1], {})
-                (directory / 'business.py').write_text('business change')
-                self.assertEqual(check.snapshot()[-1], {})
+                self.assertEqual(check.installation_summary(), 'Watchdog installation: current')
+                with (patch.object(check.version_patch, 'code_lease', return_value=nullcontext()),
+                      patch.object(check, 'clear_episode') as clear, patch.object(check, 'notify') as notify):
+                    check.check()
+                    clear.assert_called_once()
+                    notify.assert_not_called()
+                with (patch.object(check.install_request, 'current', return_value={}),
+                      patch.object(check, 'permission', return_value=None)):
+                    config = plan['config']
+                    for group, edit in (
+                        ('tasks', lambda c: c['tasks'].pop('daily_update')),
+                        ('watchdog', lambda c: c['watchdog'].update(units=['old-probe.service'])),
+                    ):
+                        installed = copy.deepcopy(config)
+                        edit(installed)
+                        (directory / 'installed.json').write_text(json.dumps(installed))
+                        self.assertEqual(check.installation_summary(),
+                                         f'Watchdog installation: authorization required. installed.json ({group})')
+                    (directory / 'installed.json').write_text(json.dumps(config))
                 backup_config = directory / 'baidu_backup/worker.json'
                 backup_config.write_text('{}')
                 self.assertIn(str(backup_config), check.snapshot()[-1])

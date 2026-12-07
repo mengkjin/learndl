@@ -475,7 +475,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     for key in plan['conflicts']:
         if not old_config or key not in old_config['tasks']:
             plan['config']['tasks'][key]['enabled'] = False
-    from .install_impact import PROTOCOL, sources, _service_drift
+    from .install_impact import PROTOCOL, _service_drift
     from .install_state import control_targets, differences
     from .autofix_store import state_dir, Store
     from src.shared.file_ops import atomic_bytes
@@ -602,7 +602,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
                     command(['sudo', 'systemctl', 'start' if restore_state.get('ActiveState') == 'active' else 'stop', name])
         manifest = plan.get('rollback_manifest', {
             'units': plan['units'], 'desktop_autostart': desired_desktop,
-            'install_protocol': PROTOCOL, 'sources': sources(),
+            'install_protocol': PROTOCOL,
         })
         atomic_json(manifest_path, manifest)
         actual_manifest = json.loads(manifest_path.read_text())

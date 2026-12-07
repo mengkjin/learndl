@@ -747,11 +747,18 @@ class ChannelsTest(unittest.TestCase):
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
              patch.object(git_update, '_git', side_effect=git), \
+             patch.object(git_update, '_contract_blocker', return_value=None) as compatibility, \
              patch.object(git_update, '_admitted_update') as update, \
              (self.control/'gate.lock').open('r+') as stream:
             channels.set_install_git_check(self.store, 'installation')
             portalocker.lock(stream, portalocker.LOCK_SH)
             marker = self.base / 'training-git-request.json'
+            compatibility.return_value = 'Worker contract migration required before checkout: queue (1 -> 2)'
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], 'blocked')
+            self.assertFalse(marker.exists())
+            self.assertEqual(channels.read(self.store)['phase'], 'idle')
+            compatibility.return_value = None
+            channels.set_install_git_check(self.store, 'installation')
             for new, stop in [('0.7.3', True), ('0.7.2', False), ('0.7.1', False), (None, False)]:
                 with self.subTest(version=new):
                     if new is None:

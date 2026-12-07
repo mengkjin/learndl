@@ -126,9 +126,12 @@ Before changing Watchdog, name the affected host artifact or cross-process
 contract. Review the service command and resources, locks and inherited FDs,
 queue and ledger fields, exit evidence and resume tickets where relevant.
 Cover old/new processes and in-flight requests when changing a contract.
-Keep business modules separate from protected interfaces in
-`install_impact.py`. New or unclassified framework modules are protected by
-default. Keep the review scoped to the affected files and channel.
+Use effective tasks, supervision settings and installed host targets to determine
+installation drift. Source-only edits take effect on the next process start.
+Keep compatible worker contract versions stable in `configs/automation/process_contracts.json`.
+Change the affected version when breaking compatibility and provide a migration
+for in-flight requests and persisted state. Managed Git upgrades check the two
+pinned revisions before switching files.
 
 Use the shared installation diff in `install_state.py` for preview, application
 and post-apply verification. Report required actions and whether the affected

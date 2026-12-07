@@ -103,6 +103,8 @@ class GitClearPull(DirectCall):
                 raise ValueError('Upstream changed during fetch. Run upgrade again.')
             if self._git_out('merge-base', 'HEAD', target) != local_sha:
                 raise ValueError('Upgrade requires a fast-forward. Inspect the divergent local branch.')
+            from src.automation.scheduling.process_contracts import check_transition
+            check_transition(Path.cwd(), local_sha, target)
         remote_head = self._rev_label('@{u}')
         n_behind = int(self._git_out('rev-list', '--count', 'HEAD..@{u}'))
         # triple-dot: files incoming commits touch, excluding commits that exist only locally

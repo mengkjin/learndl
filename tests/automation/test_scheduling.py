@@ -435,7 +435,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertFalse(list(self.units.glob('*.timer')))
         self.assertTrue(list(self.units.glob('*.learndl-disabled')))
 
-    def test_framework_fingerprint_migration_reconciles_without_system_commands(self):
+    def test_installation_manifest_protocol_migration_reconciles_without_system_commands(self):
         from src.automation.scheduling.install_impact import PROTOCOL
 
         apply_plan(self.plan(), self.state)
@@ -450,14 +450,6 @@ class InstallerTransactionTest(unittest.TestCase):
         apply_plan(plan, self.state)
         self.assertEqual(self.plan()['differences'], {})
         self.assertFalse(any(cmd[0] == 'sudo' for cmd in self.calls))
-
-        document = json.loads(manifest.read_text())
-        name = 'src/automation/scheduling/runtime.py'
-        document['sources'][name] = 'old'
-        manifest.write_text(json.dumps(document))
-        self.assertEqual(self.plan()['differences'][name]['action'], 'verify_protocol')
-        apply_plan(self.plan(), self.state)
-        self.assertEqual(self.plan()['differences'], {})
 
     def test_cli_preview_changes_shows_only_drift_and_does_not_apply(self):
         from src.automation.scheduling import installer

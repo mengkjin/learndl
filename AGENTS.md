@@ -93,6 +93,8 @@ Ask the human before any new external scrape or introducing a new data provider.
 ## Repository hygiene
 Do not suggest committing paths under `.local_resources/` or `.secret/` to git.
 
+Watchdog 手动安装按生效任务、监视配置和实际安装目标的差异判定。Git 邮件与定期巡检共用同一判定。更改租约、队列、账本或恢复票据时，检查新旧进程和持久状态的兼容性；破坏兼容性的变更需更新 `configs/automation/process_contracts.json` 并提供迁移步骤。
+
 服务器手动清理拉取并更新 Watchdog 时，使用 `bash runs/install_schedules.sh upgrade`。拉取后、版本补丁前检查安装差异，仅在需要登记 Watchdog 安装时使用 sudo。SSH 调用与版本补丁时序见[升级说明](configs/automation/README.md#一条命令升级服务器)。
 
 ## Post-edit checks (substantive code changes)
