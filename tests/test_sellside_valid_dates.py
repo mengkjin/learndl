@@ -388,7 +388,11 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
                     patch.object(backtest, 'get_last_port'), \
                     patch.object(backtest.Universe, 'get'), \
                     patch('src.res.trading.trading_port.PortfolioBuilder') as builder:
-                backtest.build_backward(20240402, export=False)
+                portfolio = pd.DataFrame({'date': [20240402], 'secid': [1], 'weight': [1.]})
+                builder.return_value.setup.return_value.port.to_dataframe.return_value = portfolio
+                pd.testing.assert_frame_equal(backtest.build_backward(20240402, export=False), portfolio)
+                with patch.object(backtest, 'end_date', return_value=20240402):
+                    self.assertTrue(backtest.build_backward(20240402, export=False).empty)
                 builds = builder.return_value.setup.return_value.build.call_args_list
                 self.assertEqual([call.args[0] for call in builds], [20240329, 20240402])
 

@@ -49,9 +49,9 @@ def listing_description() -> pd.DataFrame:
     return description[columns]
 
 
-def exclude_inactive(frame: pd.DataFrame, date: int) -> pd.DataFrame:
+def exclude_inactive(frame: pd.DataFrame, date: int, *, description: pd.DataFrame | None = None) -> pd.DataFrame:
     """Unknown metadata is not an exclusion; known IPO/delisting bounds are."""
-    desc = listing_description()
+    desc = listing_description() if description is None else description
     # A code may have several listing intervals (e.g. 600018). Exclude it
     # only when every record is inactive, not when any single record is.
     outside = ((desc.list_dt > 0) & (desc.list_dt > int(date))) | \

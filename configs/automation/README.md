@@ -203,6 +203,17 @@ eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
+The `financial_pit_920985` job replays stored outputs affected by the
+2025-06-30 indicator conflict. It starts on the original disclosure date and
+freezes its scope before the next complete indicator disclosure, with a latest
+audit date of 2026-12-07. It repairs the three quality factors and their stored
+statistics, CNE5 leverage exposure, next-session factor returns and residuals,
+and covariance and specific risk whose 504-session windows use those returns.
+It refreshes existing `quality` and `style` DataBlocks for fitting and
+prediction. The weekly training-analysis snapshot detects changed exposure
+inputs. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
+machine-local maintenance root.
+
 The independent `citic_industry_repair` stages fetch CITIC level-one index
 histories in bounded requests, then fill absent keys or null closes in both
 the per-index histories and the daily trade partitions. Existing quote values

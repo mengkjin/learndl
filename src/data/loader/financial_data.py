@@ -92,6 +92,44 @@ def _resolve_pit_tie(candidates: pd.DataFrame, visible: pd.DataFrame) -> pd.Data
     return candidates
 
 
+# TuShare publishes these indicator values to four decimal places.
+_BALANCE_RATIOS = {
+    'bps': ('total_hldr_eqy_exc_min_int', 'total_share', 1),
+    'debt_to_assets': ('total_liab', 'total_assets', 100),
+    'assets_to_eqt': ('total_assets', 'total_hldr_eqy_inc_min_int', 1),
+    'debt_to_eqt': ('total_liab', 'total_hldr_eqy_inc_min_int', 1),
+    'longdeb_to_debt': ('total_ncl', 'total_liab', 100),
+}
+
+
+def _match_balance_ratio(candidates: pd.DataFrame, field: str, date: int) -> pd.DataFrame:
+    """Corroborate a disputed indicator against the visible consolidated statement."""
+    if 'ts_code' in candidates and (candidates.ts_code.nunique(dropna=False) != 1 or candidates.ts_code.isna().any()):
+        return candidates
+    first = candidates.iloc[0]
+    balance = BS.get(int(first.end_date), 'balance')
+    numerator, denominator, scale = _BALANCE_RATIOS[field]
+    required = {'secid', 'ann_date', 'f_ann_date', 'report_type', 'update_flag', numerator, denominator}
+    if not required.issubset(balance.columns):
+        return candidates
+    filings = balance.loc[balance.secid.eq(first.secid) & pd.to_numeric(balance.report_type, errors='coerce').eq(1)
+                          & pd.to_numeric(balance.ann_date, errors='coerce').eq(first.ann_date)]
+    if 'ts_code' in candidates and 'ts_code' in filings:
+        filings = filings.loc[filings.ts_code.isin(candidates.ts_code)]
+    actual = pd.to_numeric(filings.f_ann_date, errors='coerce')
+    latest = actual[actual.between(int(first.ann_date), date)].max()
+    filings = filings.loc[actual.eq(latest)]
+    flags = pd.to_numeric(filings.update_flag, errors='coerce').fillna(-1)
+    filings = filings.loc[flags.eq(flags.max())]
+    ratios = filings[numerator].div(filings[denominator].replace(0, np.nan)).mul(scale).unique()
+    if len(ratios) == 1 and np.isfinite(ratios[0]):
+        match = candidates.loc[np.isclose(candidates[field].to_numpy(dtype=float, na_value=np.nan),
+                                          ratios[0], rtol=0, atol=0.00005)]
+        if not match.empty:
+            return match
+    return candidates
+
+
 def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.DataFrame:
     """Select the value available at the cutoff and record unresolved field conflicts."""
     rows = rows.loc[rows.ann_date.le(date) & rows.secid.ge(0)]
@@ -108,6 +146,8 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         secid, end_date = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
         earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
         remaining = _resolve_pit_tie(group, earlier)
+        if table == 'indicator' and val in _BALANCE_RATIOS and remaining[val].nunique(dropna=False) > 1:
+            remaining = _match_balance_ratio(remaining, val, date)
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:
@@ -821,6 +861,8 @@ class FinData:
             reprs[item] = fval
             assert fstatement in get_args(FSType) , fstatement
             assert ftype in get_args(FsOper) , ftype
+            if ftype == 'acc':
+                kwgs.pop('qtr_method', None)
             df = self._f_func(fstatement , ftype , category)(fval , date , **kwgs)
             if isinstance(df , pd.DataFrame) and df.shape[1] == 1 and isinstance(df.columns[0] , str): 
                 df = df.iloc[:,0]
@@ -887,7 +929,7 @@ class FinData:
         if dates.empty:
             return pd.DataFrame(index=dates)
         resolved, _ = cls.reserved_numerator(expression, {})
-        source, _, transform = resolved.split('@')
+        source, field, transform = resolved.split('@')
         access = {'is': IS, 'cf': CF, 'indi': INDI, 'bs': BS}[source]
         # The latest transforms request three outputs plus their interpolation and rolling warm-up.
         depth = {'acc': 7, 'qtr': 11, 'ttm': 19}[transform]
@@ -895,6 +937,8 @@ class FinData:
         cache = _observation_cache.get()
         latest, disclosure = cache[:2] if cache is not None else (_latest_observation, _disclosure_dates)
         events = disclosure(access, tuple(map(int, quarters)))
+        if source == 'indi' and field in _BALANCE_RATIOS:
+            events = np.union1d(events, disclosure(BS, tuple(map(int, quarters))))
         if len(events) == 0:
             return pd.DataFrame(index=dates)
         previous = events.searchsorted(dates, side='right') - 1

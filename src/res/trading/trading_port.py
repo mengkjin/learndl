@@ -506,4 +506,4 @@ class BacktestPort(TradingPort):
                     df = builder.port.to_dataframe()
                     self.save_port(df , date)
 
-        return pd.DataFrame()
+        return builder.port.to_dataframe(preserve_cash=True)

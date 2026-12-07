@@ -52,6 +52,37 @@ class AdjpriceCoverageTest(unittest.TestCase):
             self.assertEqual(trade.get_adjprice_with_ensure(20050104, [1]).close.item(), 10.)
             cached.assert_not_called()
 
+    def test_index_projection_drops_inactive_members_before_requesting_returns(self):
+        from src.proj import Dates
+        from src.res.factor.util.classes.benchmark import Benchmark
+        from src.res.factor.util.classes.port import Port
+
+        base = pd.DataFrame({'secid': [600270, 2], 'weight': [.25, .75]})
+        desc = pd.DataFrame({'secid': [600270, 2], 'list_dt': [20001228, 20000101],
+                             'delist_dt': [20181228, 0]})
+        def evolve(port, date, inplace=False):
+            self.assertEqual(port.secid.tolist(), [2])
+            if inplace:
+                self.assertEqual(port.port.weight.tolist(), [.75])
+                port.date = date
+                return port
+            return port.with_date(date)
+
+        with (patch('src.res.factor.util.classes.benchmark.cached_listing_description', return_value=desc),
+              patch.object(adjprice.DB, 'dates', return_value=Dates(20181227)),
+              patch.object(adjprice.DB, 'load', return_value=base),
+              patch.object(adjprice.DB, 'save'), patch.object(Port, 'evolve_to_date', evolve),
+              patch.dict(Benchmark._instance_dict, clear=True), tempfile.TemporaryDirectory() as folder,
+              patch.object(adjprice.DB, 'path', return_value=Path(folder) / 'projected')):
+            bench = Benchmark('csi500')
+            for date in (20190122, 20190129):
+                port = bench.get(date)
+                self.assertEqual(port.secid.tolist(), [2])
+                self.assertEqual(port.port.weight.tolist(), [1.])
+            self.assertEqual(bench.get(20181227).secid.tolist(), [600270, 2])
+            (Path(folder) / 'projected').touch()
+            self.assertEqual(bench.get(20190130).secid.tolist(), [2])
+
     def test_weekly_delisting_warning_window_and_relisting(self):
         from src.data.loader.trade_data import _missing_price_warnings, _warn_missing_price, delisted_price_grace
 

@@ -16,4 +16,6 @@ Portfolio definitions live in `configs/strategy/trading_port.yaml`. The `trading
 
 For weekly portfolios (five trading sessions), a missing held price uses a zero return. The warning is suppressed from the recorded delisting date through seven calendar days afterward. It resumes on day eight. Active listings and unknown listing histories still warn immediately. The same window applies to the weekly factor-performance sample in model training.
 
+The backtest update count includes portfolios that built a new dated position, including an all-cash position. The subsequent analysis runs for every configured backtest portfolio.
+
 Check the configured signal, point-in-time availability, returns benchmark, costs, suspension handling and actual rebalance dates before comparing account curves. See the [strategy workflow](../workflows/strategy_dev.md) for the research sequence.

@@ -63,6 +63,28 @@ class DisclosureTest(unittest.TestCase):
                 self.assertTrue(pd.isna(ttm.loc[(1, 20250331), 'revenue']))
                 np.testing.assert_allclose(ttm['revenue'].tail(1).to_numpy(), [np.nan if missing_q2 else 93.])
 
+    def test_indicator_versions_follow_actual_balance_disclosures(self):
+        indicators = pd.DataFrame(dict(secid=1, end_date=20250630, ann_date=20250829,
+                                       update_flag=1, bps=[4.1417, 4.1917]))
+        balance = pd.DataFrame(dict(secid=1, ann_date='20250829', report_type='1', update_flag='1',
+                                    f_ann_date=['20260228', '20250829'], total_share=100,
+                                    total_hldr_eqy_exc_min_int=[414.17, 419.17]))
+        with patch.object(fin.BS, 'get', return_value=balance):
+            for day, expected in [(20250829, 4.1917), (20260227, 4.1917), (20260228, 4.1417)]:
+                actual = fin._select_pit_rows(indicators, 'bps', day, 'indicator')
+                self.assertEqual(actual.iloc[0, 0], expected)
+            with (patch.object(fin.INDI, 'gets', return_value=indicators.set_index('end_date')),
+                  patch.object(fin, '_disclosure_dates', side_effect=lambda access, _: np.array(
+                      [20250829, 20260228] if access is fin.BS else [20250829]))):
+                dates = pd.Index([20250829, 20260227, 20260228])
+                panel = fin.FinData.latest_panel('indi@bps@acc', dates)
+                self.assertEqual(panel[1].tolist(), [4.1917, 4.1917, 4.1417])
+            ambiguous = indicators.assign(ts_code=['000001.SZ', '000002.SZ'])
+            with patch.object(fin.INFO, 'get_desc', return_value=pd.DataFrame()):
+                self.assertTrue(fin._select_pit_rows(ambiguous, 'bps', 20250829, 'indicator').bps.isna().all())
+            balance.loc[1, 'total_share'] = 0
+            self.assertTrue(fin._select_pit_rows(indicators, 'bps', 20250829, 'indicator').bps.isna().all())
+
     def test_resolve_original_code_and_company_type(self):
         raw = self.raw.loc[self.raw.secid.eq(3)].assign(
             ts_code=['000002.SZ', '000003.SZ', '000002.SZ'], comp_type=['1', '2', '1'])

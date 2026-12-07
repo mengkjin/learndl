@@ -41,3 +41,16 @@ tasks:
       values: {revision: v1}
       stats: {revision: v1, after: [values]}
       blocks: {revision: v1, after: [stats]}
+  - id: financial_pit_920985
+    revision: financial_pit_920985_v1
+    handler: src.automation.maintenance_jobs.financial_pit:run
+    stages:
+      values: {revision: v1}
+      statistics: {revision: v1, after: [values]}
+      exposure: {revision: v1}
+      regression: {revision: v1, after: [exposure]}
+      risk: {revision: v1, after: [regression]}
+      blocks/fit/quality: {revision: v1, after: [values]}
+      blocks/predict/quality: {revision: v1, after: [values]}
+      blocks/fit/style: {revision: v1, after: [exposure]}
+      blocks/predict/style: {revision: v1, after: [exposure]}

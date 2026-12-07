@@ -10,6 +10,7 @@ from collections.abc import Iterable
 
 from src.proj import DB , Const , Base , Dates
 from src.data import DataBlock , DATAVENDOR
+from src.data.util.prices.adjusted import cached_listing_description, exclude_inactive
 
 from .portfolio import Port , Portfolio
 
@@ -65,6 +66,17 @@ class Benchmark(Portfolio):
         self.benchmark_attempted_dates.clear()
         return self
 
+    @staticmethod
+    def _project_listed(port: Port, date: int) -> Port:
+        """Project eligible weights, then reallocate the inactive sleeve at the target date."""
+        eligible = exclude_inactive(port.port, date, description=cached_listing_description())
+        if len(eligible) == len(port):
+            return port.evolve_to_date(date) if date != port.date else port
+        result = Port(eligible, port.date, port.name, port.value)
+        if date != port.date:
+            result.evolve_to_date(date, inplace=True)
+        return result.rebalance(port.long_position, port.short_position)
+
     def get(self , date : int , closest = True):
         if self.name in self.NONE: 
             return Port.none_port(date , self.name)
@@ -74,17 +86,19 @@ class Benchmark(Portfolio):
         if not closest: 
             return Port.none_port(date , self.name)
         if DB.path('benchmark' , f'{self.name}_projected' , date , use_alt = True).exists():
-            port = Port(DB.load('benchmark' , f'{self.name}_projected' , date) , date , self.name)
+            port = self._project_listed(Port(DB.load('benchmark', f'{self.name}_projected', date, use_alt=True),
+                                          date, self.name), date)
         else:
             use_date = self.closest_avail_date(date)
             if use_date in self.ports:
-                port = self.ports[use_date].evolve_to_date(date)
+                port = self._project_listed(self.ports[use_date], date)
             elif use_date in self.available_dates():
                 port = Port(DB.load('benchmark' , self.name , use_date , use_alt = True) , use_date , self.name)
-                if use_date != date: 
+                port = self._project_listed(port, use_date)
+                if use_date != date:
                     self.append(port)
+                    port = self._project_listed(port, date)
                 self.benchmark_attempted_dates.append(use_date)
-                port = port.evolve_to_date(date)
                 if not port.emtpy:
                     DB.save(port.to_dataframe() , 'benchmark' , f'{self.name}_projected' , date , vb_level = 'max')
             else:
