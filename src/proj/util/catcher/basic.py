@@ -361,8 +361,8 @@ class TimedOutput:
             type_str=self.type_str,
             vb_level_fmt=self.type_fmt,
             vb_level_str=self.vb_level_str,
-            time_str=self.time_str,
-            text=text,
+            time_str=self.infos.get('display_time', self.time_str),
+            text=text.replace('$', '$$'),
         ))
         return template
 

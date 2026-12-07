@@ -1,5 +1,7 @@
 """Stdout/stderr capture to memory, logs, HTML, markdown, and warning interception."""
 from __future__ import annotations
+from collections.abc import Mapping, Sequence
+from html import escape
 import sys , platform
 import pandas as pd
 
@@ -166,11 +168,14 @@ class HtmlCatcher(OutputCatcher):
             start_point = 0
         else:
             start_point = self.PrimaryInstance.outputs.index(self.start_cursor) + 1
-        templates = [output.to_template() for output in self.PrimaryInstance.outputs[start_point:]]
-        templates = [template for template in templates if template is not None]
-        rows = [templates.substitute(index=i) for i, templates in enumerate(templates)]
+        return self.render_report(self.PrimaryInstance.outputs[start_point:])
 
-        return ''.join([self.html_head() , *rows , self.html_tail()])
+    def render_report(self, outputs: Sequence[TimedOutput], *, script_infos: Mapping[str, str] | None = None) -> str:
+        """Render captured or archived outputs without entering a capture session."""
+        templates = (output.to_template() for output in outputs)
+        rows = [template.substitute(index=i)
+                for i, template in enumerate(template for template in templates if template is not None)]
+        return ''.join([self.html_head(outputs=outputs, script_infos=script_infos), *rows, self.html_tail()])
  
     def add_output(self, content: str | pd.DataFrame | pd.Series | Figure | Any | None , output_type: str | None = None):
         """add output to time ordered list"""
@@ -207,45 +212,48 @@ class HtmlCatcher(OutputCatcher):
         """Get the contents of the html catcher"""
         return self.generate_html()
        
-    def html_head(self) -> str:
+    def html_head(self, *, outputs: Sequence[TimedOutput] | None = None,
+                  script_infos: Mapping[str, str] | None = None) -> str:
         """Generate the html head , including the styles of the html file, and basic information of the catcher"""
         title = self.full_title.title()
         
         key_width = 80
         if self.kwargs:
             key_width = max(int(max(len(key) for key in list(self.kwargs.keys())) * 5.5) + 10 , key_width)
-        finish_time = datetime.now()
-
-        script_infos = {
-            'Machine' : MACHINE.name,
-            'Python' : f"{platform.python_version()}-{platform.machine()}",
-            'Git HEAD' : self.git_head or 'Unavailable',
-            'Command' : ' '.join(sys.argv),
-            'Start at' : f'{self.start_time.strftime("%Y-%m-%d %H:%M:%S")}',
-            'Finish at' : f'{finish_time.strftime("%Y-%m-%d %H:%M:%S")}',
-            'Duration' : Elapsed(finish_time - self.start_time).fmtstr,
-        }
-        other_types : list[str] = list(set([output.type_str for output in self.outputs if output.type not in ['stdout' , 'stderr' , 'dataframe' , 'image']]))
+        if script_infos is None:
+            finish_time = datetime.now()
+            script_infos = {
+                'Machine': MACHINE.name,
+                'Python': f'{platform.python_version()}-{platform.machine()}',
+                'Git HEAD': self.git_head or 'Unavailable',
+                'Command': ' '.join(sys.argv),
+                'Start at': self.start_time.strftime('%Y-%m-%d %H:%M:%S'),
+                'Finish at': finish_time.strftime('%Y-%m-%d %H:%M:%S'),
+                'Duration': Elapsed(finish_time - self.start_time).fmtstr,
+            }
+        outputs = self.outputs if outputs is None else outputs
+        other_types = sorted({output.type_str for output in outputs if output.type_fmt == 'other'})
         output_infos = {
-            'Total #' : len(self.outputs),
-            'Stdout #' : sum(1 for output in self.outputs if output.type == 'stdout'),
-            'Stderr #' : sum(1 for output in self.outputs if output.type == 'stderr'),
-            'Dataframe #' : sum(1 for output in self.outputs if output.type == 'dataframe'),
-            'Image #' : sum(1 for output in self.outputs if output.type == 'image'),
-            **{type.title() + ' #' : sum(1 for output in self.outputs if output.type_str == type) for type in other_types},
+            'Total #': len(outputs),
+            'Stdout #': sum(1 for output in outputs if output.type_fmt == 'stdout'),
+            'Stderr #': sum(1 for output in outputs if output.type_fmt == 'stderr'),
+            'Dataframe #': sum(1 for output in outputs if output.type_fmt == 'dataframe'),
+            'Image #': sum(1 for output in outputs if output.type_fmt == 'image'),
+            **{name.title() + ' #': sum(1 for output in outputs if output.type_str == name) for name in other_types},
         }
         output_infos = {key: value for key, value in output_infos.items() if value > 0}
-        infos_script = '<div class="add-infos add-title"> INFORMATION </div>' + \
-            '\n'.join([f'<div class="add-infos"><span class="add-key">{key}</span><span class="add-seperator">:</span><span class="add-value">{value}</span></div>' 
-                       for key, value in script_infos.items()])
-        infos_outputs = '<div class="add-infos add-title"> NUMBER OF OUTPUTS </div>' + \
-            '\n'.join([f'<div class="add-infos"><span class="add-key">{key}</span><span class="add-seperator">:</span><span class="add-value">{value}</span></div>' 
-                        for key, value in output_infos.items()])
+        def information(label: str, fields: Mapping[str, str | int]) -> str:
+            rows = [f'<div class="add-infos add-title"> {label} </div>']
+            rows.extend(f'<div class="add-infos"><span class="add-key">{escape(key)}</span>'
+                        f'<span class="add-seperator">:</span><span class="add-value">{escape(str(value))}</span></div>'
+                        for key, value in fields.items())
+            return '\n'.join(rows)
+
         head = _get_html_templates('head').substitute(
-            title=title,
+            title=escape(title),
             key_width=key_width,
-            infos_script=infos_script,
-            infos_outputs=infos_outputs,
+            infos_script=information("INFORMATION", script_infos),
+            infos_outputs=information("NUMBER OF OUTPUTS", output_infos),
         )
         return head
 

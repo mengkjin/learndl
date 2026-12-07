@@ -370,7 +370,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         reports.job = job
 
         def execute():
-            Logger.stdout('Completed values <literal> & verified')
+            Logger.stdout('Completed values <literal> & verified at $HOME')
             reports.progress(4, '4 factor values verified')
             return True
 
@@ -387,7 +387,8 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertTrue((files[0].get_filename() or '').endswith('.html'))
         self.assertEqual(attachment_bytes(files[0]), attachment_bytes(files[1]))
         report = attachment_bytes(files[0]).decode()
-        self.assertIn('Completed values &lt;literal&gt; &amp; verified', report)
+        self.assertIn('class="output-table"', report)
+        self.assertIn('Completed values &lt;literal&gt; &amp; verified at $HOME', report)
         self.assertNotIn('Only the next segment', report)
         body = body_text(messages[0])
         self.assertIn('Key results', body)
@@ -397,11 +398,15 @@ class MaintenanceReportingTest(unittest.TestCase):
     def test_nightly_result_includes_key_counts_and_html_console(self):
         from src.automation.maintenance_logs import capture_night
         from src.proj import Logger
+        from src.proj.util.catcher import HtmlCatcher
 
         slot = stamp('2026-12-05T21:00')
         nights.begin(slot, slot + 11400, [self.night_job], 'managed')
-        with capture_night(self.root / 'data-maintenance' / 'segments', 'managed', manual=False) as capture:
-            Logger.stdout('First nightly download: 20220803 cb')
+        folder = self.root / 'data-maintenance' / 'segments'
+        catcher = HtmlCatcher(title='Native nightly report', category=NIGHT)
+        catcher.set_export_files(None)
+        with catcher, capture_night(folder, 'managed', manual=False) as capture:
+            Logger.info('First nightly download: 20220803 cb', vb_level=0)
             work.run_work(NIGHT, [self.night_job], Mock(return_value=('quota deferred', 'published cb=136')),
                           Mock(), night=slot, night_capture=capture)
         delivered, [message] = self.mail_messages(Mock(return_value=True))
@@ -412,7 +417,11 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn('Pending: rcquant_alt_minutes', body)
         [attachment] = message.iter_attachments()
         self.assertTrue((attachment.get_filename() or '').endswith('.html'))
-        self.assertIn(b'First nightly download: 20220803 cb', attachment_bytes(attachment))
+        report = attachment_bytes(attachment)
+        self.assertEqual(report, (folder / capture.segment).with_suffix('.html').read_bytes())
+        self.assertIn(b'class="output-table"', report)
+        self.assertIn(b'First nightly download: 20220803 cb', report)
+        self.assertIn(b'STDERR', report)
 
     def test_interrupted_night_uses_captured_output_and_missed_night_uses_summary(self):
         from src.automation.maintenance_logs import capture_night
@@ -430,7 +439,9 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertTrue(delivered)
         self.assertEqual(len(messages), 2)
         self.assertIn(b'Log before interruption', attachment_bytes(next(messages[0].iter_attachments())))
-        self.assertIn(b'No execution log was recorded', attachment_bytes(next(messages[1].iter_attachments())))
+        missed = attachment_bytes(next(messages[1].iter_attachments()))
+        self.assertIn(b'class="output-table"', missed)
+        self.assertIn(b'No execution log was recorded', missed)
 
     def test_already_archived_notice_keeps_legacy_retry_payload(self):
         from hashlib import sha256

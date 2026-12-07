@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from hashlib import sha256
-from html import escape
 import os
 from pathlib import Path
 import sys
@@ -65,8 +64,18 @@ def capture_night(folder: Path, run: str, *, manual: bool) -> Iterator[NightCapt
             stream.flush()
 
         def seal() -> None:
+            from src.proj.util.catcher import HtmlCatcher
+
             stream.flush()
             os.fsync(stream.fileno())
+            catcher = HtmlCatcher.PrimaryInstance
+            if catcher is not None and catcher.category == 'nightly_maintenance':
+                try:
+                    atomic_bytes((folder / segment).with_suffix('.html'), catcher.generate_html().encode('utf-8'))
+                except (OSError, ValueError) as exc:
+                    from src.proj import Logger
+
+                    Logger.warning(f'Nightly HTML snapshot unavailable: {exc}', vb_level=0)
 
         with mirror_console(record):
             yield NightCapture(segment, seal, time(), 'Manual launch' if manual else 'Nightly schedule')
@@ -87,35 +96,28 @@ def save_crash_log(folder: Path, run: str, files: list[Path]) -> str | None:
 
 
 def html_report(folder: Path, attachment: Path, title: str, body: str, segment: str | None) -> None:
-    from src.proj.core import str_to_html
+    from src.proj.util.catcher import HtmlCatcher
+    from src.proj.util.catcher.basic import TimedOutput
 
     text = ''
     if segment and Path(segment).name == segment:
+        log = folder / 'segments' / segment
         try:
-            text = (folder / 'segments' / segment).read_text(encoding='utf-8', errors='replace')
+            archived = log.with_suffix('.html').read_bytes()
         except FileNotFoundError:
             pass
-    heading = escape(title)
-    summary = escape(body)
-    log = str_to_html(text) if text else 'No execution log was recorded for this notification.'
-    document = f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{heading}</title>
-<style>
-body {{ font-family: system-ui, sans-serif; margin: 1.5rem auto; padding: 0 1rem; max-width: 82rem; color: #202932; }}
-h1 {{ font-size: 1.45rem; }} h2 {{ font-size: 1.15rem; }}
-pre {{ padding: 1rem; background: #f4f6f8; white-space: pre-wrap; overflow-wrap: anywhere; }}
-</style>
-</head>
-<body>
-<h1>{heading}</h1>
-<pre>{summary}</pre>
-<h2>Execution log</h2>
-<pre>{log}</pre>
-</body>
-</html>
-"""
+        else:
+            atomic_bytes(attachment, archived)
+            return
+        try:
+            text = log.read_text(encoding='utf-8', errors='replace')
+        except FileNotFoundError:
+            pass
+    outputs = [
+        TimedOutput('summary', body, {'display_time': '—'}),
+        TimedOutput('log', text or 'No execution log was recorded for this notification.', {'display_time': '—'}),
+    ]
+    document = HtmlCatcher(title=title, add_time_to_title=False).render_report(
+        outputs, script_infos={'Source': 'Maintenance notification archive'},
+    )
     atomic_bytes(attachment, document.encode('utf-8'))

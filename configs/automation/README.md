@@ -222,7 +222,9 @@ full file checksum verification before this stage can record completion.
 
 Task Center shows recent reports, delivery status and log previews for both
 channels. Both maintenance emails put the result, key counts, and retry
-reason in the body and attach an offline HTML report with the captured log.
+reason in the body and attach an offline report in the standard `HtmlCatcher`
+format. Nightly maintenance uses the live catcher report when available.
+Continuous maintenance renders the sealed checkpoint log with the same template.
 When a window never ran or the log is unavailable, the attachment records
 that and includes the result summary.
 Continuous maintenance shows the current safe checkpoint and a separate work
