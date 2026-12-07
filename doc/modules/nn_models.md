@@ -27,7 +27,7 @@ Alongside the standard 10-day basic evaluation and Top50 report, `results/z5_dai
 
 ### Daily ASTGNN neutralized-label experiments
 
-The [neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) starts four fresh daily builds with fit and test, using sparse mode and step 2. Beginning with `astgnn_day_z5_full`, each successive schedule changes one setting. The order is `astgnn_day_neu5_mse_full` (switch to the processed industry/size-neutralized label), `astgnn_day_neu10_mse_full` (extend that label to ten days), `astgnn_day_neu10_ccc_full` (change the alpha fit to CCC), and `astgnn_day_neu10_ccc_no_graph` (use per-stock beta factors). All keep the processed 20-day joint target. The first label is standardized on the effective cross section. Validation Spearman follows that first label. Use the common ten-day basic evaluation and the same Top50 portfolio for cross-run comparisons. The five-day raw-return diagnostics apply only to the earlier z5 schedules.
+The [neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) starts four fresh daily builds with fit and test, using sparse mode and step 2. Beginning with `astgnn_day_z5_full`, each successive schedule changes one setting. The order is `astgnn_day_neu5_mse_full` (switch to the processed industry/size-neutralized label), `astgnn_day_neu10_mse_full` (extend that label to ten days), `astgnn_day_neu10_ccc_full` (change the alpha fit to CCC), and `astgnn_day_neu10_ccc_no_graph` (use per-stock beta factors). All keep the processed 20-day joint target. The first label is standardized on the effective cross section. Validation Spearman follows that first label. Use the common ten-day basic evaluation and the same Top50 portfolio for cross-run comparisons. Schedules with the five-day z-score target can enable the dedicated raw-return diagnostics through `model.special.astgnn_z5`.
 
 Use the sparse lifecycle and the same date step for each schedule, for example:
 
@@ -39,3 +39,19 @@ ModelAPI.schedule_model(
     training_mode="sparse", lifecycle_options={"step": 2},
 )
 ```
+
+### Daily Top50 candidates against the new GRU baseline
+
+The [Top50 worklist](../../configs/schedule/worklists/astgnn_day_top50.yaml) uses the archived `nn@gru@gru_day_new_best@2/build20261125.074543.0`, submodel `best`, as its primary benchmark. In the historical comparison the GRU earned 29.80% annualized Top50 excess with a 44.40% maximum excess drawdown. The preceding neutralized ten-day CCC model without a graph (D) had a higher ten-day RankIC, but earned 24.77% with a 56.54% drawdown. This round tests which parts of the GRU's training transfer to the ASTGNN alpha prediction.
+
+| Schedule | Direct comparison | Change under test |
+| --- | --- | --- |
+| `astgnn_day_neu10_polar` | D, `astgnn_day_neu10_ccc_no_graph` | Apply polar weights, emphasizing both tails of the ten-day label in CCC. |
+| `astgnn_day_neu10_polar_mlp` | Previous row | Insert a 64-unit linear layer, LeakyReLU and 0.1 dropout before the alpha factor projection. |
+| `astgnn_day_neu10_polar_mlp_top` | Previous row | Add 0.1 times SoftTopK on the first standardized label from the first epoch. |
+| `astgnn_day_neu10_polar_mlp_top_graph` | Previous row | Enable the directed beta graph. Both models use the alpha prediction for stock selection. |
+| `astgnn_day_z5_polar` | `astgnn_day_z5_no_graph` | Apply polar weights to the five-day standardized-return MSE. |
+
+Polar weights follow the observed label rank. SoftTopK allocates a daily softmax portfolio using prediction scores, with temperature equal to half the cross-sectional prediction standard deviation. Its loss is the negative portfolio-weighted first label. The fixed coefficient isolates this auxiliary objective while retaining the ASTGNN joint explanation, correlation and beta stability terms. The GRU's adaptive Global2Top phase and checkpoint rules are separate mechanisms.
+
+All five candidates use the previous daily experiment window, seed 42, 200-epoch cap, sparse mode and step 2. They select `best` by validation Spearman on the first label. The loader carries the fit-stage polar weights into both training and validation batches, so comparisons with historical equal-weight controls include the effect on checkpoint selection. Test weights are equal. Compare annualized excess **and** maximum excess drawdown on `best / univ / Top_50 / lag0` with identical costs and common dates (historical reference 2017-01-04 through 2026-11-13). Use common-date ten-day raw and neutralized RankIC and the realized return score of the top 5% to distinguish a broad ranking improvement from a head-of-book improvement.

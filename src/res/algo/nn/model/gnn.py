@@ -287,8 +287,8 @@ class Astgnn(AstgnnLegacy):
 
     Each batch must contain one date's complete effective stock universe.
     Labels are two schedule-selected returns (fit, joint explanation). Alpha
-    alone receives the fit loss; the optional beta output mapping affects only
-    the returned prediction and is not trained by this four-term objective.
+    receives the fit loss and optional SoftTopK loss. The optional beta output
+    mapping affects only the returned prediction.
     Window-start and window-end beta factors share the same graph head.
     """
 
@@ -297,13 +297,14 @@ class Astgnn(AstgnnLegacy):
         beta_num: int = 10, hidden_as_factors: bool = True,
         pred_batchnorm: bool = False, loss_fit_weight: float = 1.,
         loss_rsquare_weight: float = 1., loss_turnover_lamb: float = 1.,
-        variant: str = 'full', **kwargs,
+        variant: str = 'full', alpha_mlp: bool = False, loss_top_weight: float = 0.,
+        dropout: float = 0.1, act_type: str = 'leaky', **kwargs,
     ):
         if alpha_num < 1 or beta_num < 1:
             raise ValueError('alpha_num and beta_num must be positive')
         super().__init__(
             input_dim=input_dim, hidden_dim=hidden_dim, alpha_num=alpha_num,
-            beta_num=beta_num, hidden_as_factors=False, **kwargs,
+            beta_num=beta_num, hidden_as_factors=False, dropout=dropout, act_type=act_type, **kwargs,
         )
         if variant not in ('alpha_only', 'no_graph', 'full'):
             raise ValueError(f'Unknown ASTGNN variant: {variant}')
@@ -318,6 +319,10 @@ class Astgnn(AstgnnLegacy):
             else:
                 # Preserve the graph head's post-residual readout on the local X.
                 self.beta_net.append(nn.Linear(beta_num, beta_num))
+        if alpha_mlp:
+            self.alpha_net.insert(0, nn.Sequential(
+                nn.Linear(hidden_dim, hidden_dim), Layer.Act.get_activation_fn(act_type), nn.Dropout(dropout),
+            ))
         if hidden_as_factors:
             self.alpha_net.append(_SingletonBatchNorm1d(alpha_num))
             if variant != 'alpha_only':
@@ -326,10 +331,12 @@ class Astgnn(AstgnnLegacy):
         self.loss_fit_weight = loss_fit_weight
         self.loss_rsquare_weight = loss_rsquare_weight
         self.loss_turnover_lamb = loss_turnover_lamb
-        for name in ('loss_fit_weight', 'loss_rsquare_weight', 'loss_corr_lamb', 'loss_turnover_lamb'):
+        self.loss_top_weight = loss_top_weight
+        for name in ('loss_fit_weight', 'loss_rsquare_weight', 'loss_corr_lamb', 'loss_turnover_lamb', 'loss_top_weight'):
             value = getattr(self, name)
             if not 0 <= value < float('inf'):
                 raise ValueError(f'{name} must be finite and nonnegative')
+        self.top_criterion = Loss.get('soft_topk') if loss_top_weight else None
 
     def _heads(self, h_alpha: Tensor, h_beta: Tensor, h_beta_0: Tensor):
         if self.variant == 'alpha_only':
@@ -360,12 +367,16 @@ class Astgnn(AstgnnLegacy):
             raise ValueError('ASTGNN fitting requires pred_alpha from the forward pass')
         fit = self.fit_criterion(pred_alpha, label[:, :1], weight=_fit_weight(weight))
         fit = self.loss_fit_weight * (fit if isinstance(fit, Tensor) else fit[self.fit_loss])
+        losses = {self.fit_loss: fit}
+        if self.top_criterion is not None:
+            top = self.top_criterion(pred_alpha, label[:, :1])
+            assert isinstance(top, Tensor)
+            losses['soft_topk'] = self.loss_top_weight * top
         if self.variant == 'alpha_only':
-            return {self.fit_loss: fit}
+            return losses
         assert betas is not None and betas_peer is not None
         factors = torch.cat((alphas, betas), dim=-1)
-        return {
-            self.fit_loss: fit,
+        return losses | {
             'rsquare': self.loss_rsquare_weight * self.rsquare_loss(factors, label[:, 1]),
             'corr': self.loss_corr_lamb * self.corr_loss(factors),
             'turnover': self.loss_turnover_lamb * self.turnover_loss(betas, betas_peer),

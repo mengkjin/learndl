@@ -315,10 +315,13 @@ class SoftTopKLoss(BaseLoss):
         self, pred : torch.Tensor , label : torch.Tensor , dim : int | None = None , **kwargs
     ) -> torch.Tensor:
         # should not use label weight for long-only purpose
-        std = pred.std(dim = dim , keepdim=True) + 1e-8
-        temperature = std * (self.target_ratio * 10) 
-        
-        weights = F.softmax(pred / temperature, dim=0)
+        if pred.size(0) == 1:
+            # One eligible stock has unit weight and zero allocation gradient.
+            weights = 1 + pred * 0
+        else:
+            std = pred.std(dim=dim, keepdim=True) + 1e-8
+            temperature = std * (self.target_ratio * 10)
+            weights = F.softmax(pred / temperature, dim=0)
         self.last_weight_diagnostics = {
             "MaxWeight": weights.detach().amax(),
             "EffectiveStocks": weights.detach().square().sum(dim=0).reciprocal().mean(),

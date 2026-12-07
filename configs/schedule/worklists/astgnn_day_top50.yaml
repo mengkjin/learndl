@@ -1,0 +1,15 @@
+# Primary reference: nn@gru@gru_day_new_best@2 / build20261125.074543.0 / best
+fit:
+  - astgnn/astgnn_day_neu10_polar
+  - astgnn/astgnn_day_neu10_polar_mlp
+  - astgnn/astgnn_day_neu10_polar_mlp_top
+  - astgnn/astgnn_day_neu10_polar_mlp_top_graph
+  - astgnn/astgnn_day_z5_polar
+
+mode: sparse
+lifecycle:
+  step: 2
+stage: 0
+short_test: false
+resume: false
+force: false

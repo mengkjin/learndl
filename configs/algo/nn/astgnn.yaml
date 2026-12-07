@@ -14,6 +14,8 @@ ab_split_pos:   1
 resnet_projector: false
 dim_med:        [null] # ResNet projector width; null: max(1, enc_in_dim // 4)
 fit_loss:       mse # mse , ccc , pearson
+alpha_mlp: false # Add a hidden layer before the alpha factors.
+loss_top_weight: 0.0 # SoftTopK on the first label, independent of fit sample weights.
 # Raw-return prediction: leave output normalization disabled.
 pred_batchnorm: false
 loss_fit_weight: 1.0
