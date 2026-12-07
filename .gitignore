@@ -209,3 +209,4 @@ cython_debug/
 # Local Obsidian window state
 /doc/.obsidian/workspace.json
 /doc/.obsidian/workspace-mobile.json
+.orca
