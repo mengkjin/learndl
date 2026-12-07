@@ -45,6 +45,16 @@ def parent_checkpoint(folder, output):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_cashflow_empty_warning_starts_at_continuous_quarterly_coverage(self):
+        import polars as pl
+
+        with patch('src.proj.db.basic.df_handler.Logger.only_once') as log:
+            for syntax in ('financial.cashflow.20050331', 'financial.cashflow.20050630', 'financial.income.20050331'):
+                dfHandler.load_process_pandas(pd.DataFrame(), syntax=syntax)
+                dfHandler.load_process_polars(pl.DataFrame(), syntax=syntax)
+            self.assertEqual([call.args[0] for call in log.call_args_list],
+                             ['financial.cashflow.20050630 is empty'] * 2 + ['financial.income.20050331 is empty'] * 2)
+
     def test_snapshot_survives_daily_replacement_and_restart(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

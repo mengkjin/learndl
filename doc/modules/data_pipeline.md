@@ -230,6 +230,9 @@ RISK.get_exret(start, end)     # cumulative residual (alpha) returns
 ```
 
 ### Financial statement singletons (`loader/financial_data.py`)
+
+Early cash-flow filings are sparse in the local archive. A single-period read of an empty `financial.cashflow` table raises the usual empty-table diagnostic starting with the 2005-06-30 reporting period. Earlier filings are returned whenever available.
+
 ```python
 from src.data.loader import BS, IS, CF, INDI, FINA
 
@@ -498,7 +501,7 @@ This means adding a short-history block will trim dates from all other blocks. B
 - DailyQuote publishes validated `trade/day` first, then builds adjusted prices under the same cross-process price lock. Download does not import custom updater classes.
 - Day publication reports create/replace/skip explicitly. An unchanged response may still repair missing adjusted prices, but it does not count as newly downloaded raw data; an empty updated-date set reports `SKIPPED`.
 - Only the first trading date on/after the fixed `START_DATE=19970101` may omit a previous adjusted-price panel. A missing predecessor triggers iterative backward discovery followed by chronological construction. A gap in raw trading-day data fails explicitly; a per-run start date never creates a new seed boundary.
-- `AdjPriceUpdater` checks source/output receipts and skips unchanged files. Ordinary price reads use the existing panel. An explicit portfolio holding missing from an endpoint triggers a repair attempt on live data. Frozen snapshots read their own panel. Holdings still missing an endpoint keep their weight with zero return. Source revisions propagate forward through stored adjusted-price dates when the raw day is published.
+- `AdjPriceUpdater` checks source/output receipts and skips unchanged files. Ordinary price reads use the existing panel. If a live endpoint lacks a held price, the reader reloads the adjusted panel from disk when the file exists. Frozen snapshots read their own panel. Holdings still missing an endpoint keep their weight with zero return. Source revisions propagate forward through stored adjusted-price dates when the raw day is published.
 - `ListingPriceUpdater` is registered, follows AdjPriceUpdater, and refreshes changed listing-day sources. It owns the full `information/list_day_price` table.
 - Custom updater dependencies are validated before execution. Full and selective updates both use dependency order, with `UPDATE_ORDER` breaking ties among ready tasks; selection still limits which updaters run.
 - Derived `.source.json` receipts record input/output file size and nanosecond modification time, not content hashes. They are internal invalidation metadata, not immutable research provenance. Missing receipts require verification/reconstruction; database schemas remain unchanged.

@@ -7,6 +7,8 @@ Provides adjusted OHLCV, valuation, moneyflow, and limit data from the
 from __future__ import annotations
 import numpy as np
 import pandas as pd
+from contextlib import contextmanager
+from contextvars import ContextVar
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
@@ -18,7 +20,7 @@ from src.data.util import INFO
 
 from .access import DateDataAccess
 
-__all__ = ['TRADE']
+__all__ = ['TRADE', 'delisted_price_grace']
 
 QuoteField = Literal['adjfactor','open','high','low','close','amount','volume', 
 'vwap','status','limit','pctchange','preclose','turn_tt', 'turn_fl','turn_fr'] | str
@@ -39,9 +41,37 @@ _missing_price_warnings: OrderedDict = OrderedDict()
 _missing_price_lock = Lock()
 
 
+_delisted_grace: ContextVar[int | None] = ContextVar('delisted_price_grace', default=None)
+
+
+@contextmanager
+def delisted_price_grace(days: int | None):
+    """Allow missing held prices from delisting through day N (calendar days, inclusive)."""
+    if days is not None and days < 0:
+        raise ValueError('delisted price grace must be nonnegative')
+    token = _delisted_grace.set(days)
+    try:
+        yield
+    finally:
+        _delisted_grace.reset(token)
+
+
 def _warn_missing_price(date, secid, path, version, field):
     from src.data.util.prices.adjusted import cached_listing_description
 
+    try:
+        desc = cached_listing_description()
+        records = desc.loc[desc.secid.eq(secid), ['list_dt', 'delist_dt']]
+        days = _delisted_grace.get()
+        if days is not None:
+            started = records.loc[~records.list_dt.gt(date).fillna(False)]
+            ends = started.delist_dt
+            if (not ends.empty and ends.notna().all() and ends.between(1, date).all()
+                    and int(ends.max()) >= CALENDAR.cd(date, -days)):
+                return
+        intervals = records.to_dict('records')
+    except (ValueError, OSError):
+        intervals = []
     key = date, secid, path, version
     with _missing_price_lock:
         if key in _missing_price_warnings:
@@ -50,11 +80,6 @@ def _warn_missing_price(date, secid, path, version, field):
         _missing_price_warnings[key] = None
         if len(_missing_price_warnings) > 32768:
             _missing_price_warnings.popitem(last=False)
-    try:
-        desc = cached_listing_description()
-        intervals = desc.loc[desc.secid.eq(secid), ['list_dt', 'delist_dt']].to_dict('records')
-    except (ValueError, OSError):
-        intervals = []
     Logger.warning(f'adjprice date={date} missing holdings secid={secid} endpoint={field} '
                    f'listing_intervals={intervals}; portfolio return uses zero')
 

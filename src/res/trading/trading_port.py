@@ -11,6 +11,7 @@ from typing import Any , ClassVar , Literal , TypeAlias
 from src.automation.artifact_exchange.production import batched , saved as publish_saved
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
+from src.data.loader.trade_data import delisted_price_grace
 from src.res.factor.util import Benchmark , Portfolio , AlphaComposite , Universe , Port , PortfolioAccount
 from src.res.factor.fmp import PortfolioBuilder
 from src.res.factor.analytic.fmp_top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
@@ -284,9 +285,10 @@ class TradingPort(Base.BoundLogger):
             'benchmark'   : benchmark.name ,
             'strategy'    : f'top{self.top_num}' ,
         }
-        self.portfolio.accounting(benchmark , start , end , analytic , attribution , trade_engine = trade_engine ,
-                                  with_index = index , resume_path = self.result_path_account , resume_drop_last = True , 
-                                  save_after = True , indent = self.indent + 1 , vb_level = self.vb_level + 2)
+        with delisted_price_grace(7 if self.step == 5 else None):
+            self.portfolio.accounting(benchmark , start , end , analytic , attribution , trade_engine = trade_engine ,
+                                      with_index = index , resume_path = self.result_path_account , resume_drop_last = True ,
+                                      save_after = True , indent = self.indent + 1 , vb_level = self.vb_level + 2)
         return self.portfolio.account
 
     @batched
@@ -386,20 +388,21 @@ class TrackingPort(TradingPort):
         alpha = self.Alpha.get(date)
         if alpha.empty:
             return pd.DataFrame()
-        universe = self.Universe.get(date , self.exclusion)
-        if last_port is None:
-            last_port = self.get_last_port(date , reset)
+        with delisted_price_grace(7 if self.step == 5 else None):
+            universe = self.Universe.get(date , self.exclusion)
+            if last_port is None:
+                last_port = self.get_last_port(date , reset)
 
-        self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date)}')
-        builder = PortfolioBuilder(
-            self.category , alpha , universe , build_on = last_port , 
-            n_best = self.top_num , turn_control = self.turn_control , 
-            buffer_zone = self.buffer_zone , no_zone = self.no_zone , 
-            indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
-            screen_ratio = self.screen_ratio , indent = self.indent + 1 , vb_level = self.vb_level + 1
-        ).setup()
+            self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date)}')
+            builder = PortfolioBuilder(
+                self.category , alpha , universe , build_on = last_port ,
+                n_best = self.top_num , turn_control = self.turn_control ,
+                buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
+                indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
+                screen_ratio = self.screen_ratio , indent = self.indent + 1 , vb_level = self.vb_level + 1
+            ).setup()
 
-        pf = builder.build(date).port.to_dataframe()
+            pf = builder.build(date).port.to_dataframe()
 
         if pf.empty: 
             return pf
@@ -487,19 +490,20 @@ class BacktestPort(TradingPort):
             return pd.DataFrame()
         alpha = alpha.subset(date_list)
         self.logger.stdout(f'Loading universe for {self.name} at {Dates(date_list)}')
-        univ_port = self.Universe.get(date_list , self.exclusion)
-        last_port = self.get_last_port(date_list[0])
-        self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date_list)}')
-        builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port , 
-                                   n_best = self.top_num , turn_control = self.turn_control , 
-                                   buffer_zone = self.buffer_zone , no_zone = self.no_zone , 
-                                   indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
-                                   screen_ratio = self.screen_ratio , indent = self.indent + 1 , vb_level = self.vb_level + 1).setup()
+        with delisted_price_grace(7 if self.step == 5 else None):
+            univ_port = self.Universe.get(date_list , self.exclusion)
+            last_port = self.get_last_port(date_list[0])
+            self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date_list)}')
+            builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port ,
+                                       n_best = self.top_num , turn_control = self.turn_control ,
+                                       buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
+                                       indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
+                                       screen_ratio = self.screen_ratio , indent = self.indent + 1 , vb_level = self.vb_level + 1).setup()
 
-        for date in date_list:
-            builder.build(date)
-            if export:
-                df = builder.port.to_dataframe()
-                self.save_port(df , date)
+            for date in date_list:
+                builder.build(date)
+                if export:
+                    df = builder.port.to_dataframe()
+                    self.save_port(df , date)
 
         return pd.DataFrame()

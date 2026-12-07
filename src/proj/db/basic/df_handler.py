@@ -34,7 +34,14 @@ def quiet_empty_stock_factors():
         _empty_counts.reset(token)
 
 
-def _quiet_empty(syntax):
+# The local archive has sparse early filings and continuous quarterly files from 2005Q2.
+_CASHFLOW_QUARTERLY_START = '20050630'
+
+
+def _quiet_empty(syntax: str):
+    period = syntax.removeprefix('financial.cashflow.')
+    if period != syntax and len(period) == 8 and period.isdecimal() and period < _CASHFLOW_QUARTERLY_START:
+        return True
     counts = _empty_counts.get()
     if counts is None or not syntax.startswith('stock_factor.'):
         return False

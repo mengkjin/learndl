@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 
 from pathlib import Path
 
+from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const , Save
 from src.proj.util.catcher.html import HtmlCatcher
 
@@ -125,6 +126,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
         else:
             raise ValueError(f'Invalid resuming test fmp option: {Const.Model.resume_fmp}')
 
+    @delisted_price_grace(7)  # get_factor_for_factor_test samples every five sessions.
     def factor_test(self):
         if not self.factor_tasks:
             return

@@ -52,6 +52,28 @@ class AdjpriceCoverageTest(unittest.TestCase):
             self.assertEqual(trade.get_adjprice_with_ensure(20050104, [1]).close.item(), 10.)
             cached.assert_not_called()
 
+    def test_weekly_delisting_warning_window_and_relisting(self):
+        from src.data.loader.trade_data import _missing_price_warnings, _warn_missing_price, delisted_price_grace
+
+        desc = pd.DataFrame({
+            'secid': [600270, 1, 1], 'list_dt': [20001228, 20000101, 20190102],
+            'delist_dt': [20181228, 20181228, None],
+        })
+        with (patch.object(adjprice, 'cached_listing_description', return_value=desc),
+              patch.object(adjprice.Logger, 'warning') as warning,
+              patch.dict(_missing_price_warnings, clear=True)):
+            with delisted_price_grace(7):
+                for date in (20181228, 20190104):
+                    _warn_missing_price(date, 600270, 'test', None, 'close')
+                warning.assert_not_called()
+                for date in (20181227, 20190105, 20190122, 20190129):
+                    _warn_missing_price(date, 600270, 'test', None, 'close')
+                for secid in (1, 2):  # relisted and unknown
+                    _warn_missing_price(20190103, secid, 'test', None, 'close')
+                self.assertEqual(warning.call_count, 6)
+            _warn_missing_price(20181228, 600270, 'test', None, 'close')
+            self.assertEqual(warning.call_count, 7)
+
     def test_plain_read_and_complete_holdings_do_not_ensure(self):
         frame = pd.DataFrame({'secid': [1], 'close': [10.]})
         fake: Any = SimpleNamespace(get=Mock(return_value=frame))
