@@ -55,3 +55,28 @@ The [Top50 worklist](../../configs/schedule/worklists/astgnn_day_top50.yaml) use
 Polar weights follow the observed label rank. SoftTopK allocates a daily softmax portfolio using prediction scores, with temperature equal to half the cross-sectional prediction standard deviation. Its loss is the negative portfolio-weighted first label. The fixed coefficient isolates this auxiliary objective while retaining the ASTGNN joint explanation, correlation and beta stability terms. The GRU's adaptive Global2Top phase and checkpoint rules are separate mechanisms.
 
 All five candidates use the previous daily experiment window, seed 42, 200-epoch cap, sparse mode and step 2. They select `best` by validation Spearman on the first label. The loader carries the fit-stage polar weights into both training and validation batches, so comparisons with historical equal-weight controls include the effect on checkpoint selection. Test weights are equal. Compare annualized excess **and** maximum excess drawdown on `best / univ / Top_50 / lag0` with identical costs and common dates (historical reference 2017-01-04 through 2026-11-13). Use common-date ten-day raw and neutralized RankIC and the realized return score of the top 5% to distinguish a broad ranking improvement from a head-of-book improvement.
+
+### Incremental signals for the frozen daily GRU
+
+The [daily increment worklist](../../configs/schedule/worklists/astgnn_day_increment.yaml) starts with four per-stock ASTGNNs. Each uses the same 30-day day+style inputs, equal-weight alpha MSE, 20-day joint target, no beta graph, and sparse step 2. Their first labels come from the processed daily label block and are standardized again on the eligible cross-section.
+
+| First target | Last GRU state | Last GRU state with a gated five-day change |
+| --- | --- | --- |
+| Ten-day industry/size-neutral return | `astgnn_day_inc_neu10` | `astgnn_day_inc_neu10_delta5` |
+| Ten-day sum of risk-model residual returns | `astgnn_day_inc_res10` | `astgnn_day_inc_res10_delta5` |
+
+The residual target is `res_lag1_10`, sourced from realized daily risk-model residuals. It is a label only. At the 96 month-ends in 2017–2024, its median within-date Spearman correlation with `std_lag1_10` was 0.735, versus 0.960 for `rtn_lag1_10` on pairwise finite stocks.
+
+With `alpha_contrast_days: 5`, each hidden channel adds a learned signed multiple of its current value minus its mean over the five preceding states. The coefficient is the tanh of a zero-initialized parameter. This starts each paired model at the same prediction, uses only information available at the signal date, and leaves beta's readout unchanged. Zero disables the change term and preserves the existing checkpoint layout.
+
+The last three fits are paired z5 runs. They share a fresh initialization (seed 42), the standardized five-day target from `y_raw5`, equal-weight MSE, the same twenty-day joint losses, and the historical z5 training budget. Each gets its own archive. These three schedules enable `model.special.paired_fit_seed`. The seed for data setup and each successive fit attempt derives from seed 42, the model date, the model number and the attempt stream index. Early stopping or retries at an earlier date therefore cannot change the next date’s starting weights.
+
+| Schedule suffix | Beta update before the output layer | Extra loss |
+| --- | --- | --- |
+| `inc_z5_control` | Individual stock state X | 0 |
+| `inc_z5_gate` | X + g A V | 0 |
+| `inc_z5_gate_l2` | X + g A V | 0.01 g² |
+
+Both gated variants initialize the shared scalar g to zero, keep the control's local beta readout initialization, and share the gate across the two window endpoints. The alpha head still consumes only the stock's own encoded state. The first training batch of each epoch logs the window-end gate, the norm ratio of gated neighbor message to local state, and the mean effective neighbor count (inverse sum of squared attention weights per stock, zero for a singleton). The z5 diagnostic also logs the cosine of the combined weighted R², correlation and turnover gradients with the MSE gradient on the shared GRU. These are sampled diagnostics. Compare the two gated candidates against the fresh paired control and its GRU blend; the archived z5 blend is a separate historical reference.
+
+The nine [fixed readouts](../../configs/schedule/linear/gru_increment) use GRU directory 2, model 0, checkpoint `best` (`gru_day_new_best@2`, historical build `build20261125.074543.0`). Verify this build identity on the evaluation machine. One readout uses the GRU alone. Eight combine daily percentile scores with fixed weights of 80% GRU and 20% satellite, including the archived `astgnn_day_z5_no_graph` as a control. The seven fits and nine readouts have distinct model directories. Compare blends over dates where both sources exist and on their common finite stocks. The generic linear loader can otherwise return a score on a date with just one source. The two target families each select checkpoints on their own first target. All nine final readouts use the same ten-day evaluation label.

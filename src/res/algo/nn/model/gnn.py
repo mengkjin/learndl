@@ -219,8 +219,10 @@ class AstgnnLegacy(_AstgnnLoss):
     def _encode_shared(self, inputs: Tensor | tuple[Tensor, ...] | list[Tensor]):
         x = inputs if isinstance(inputs, Tensor) else _concat_streams(inputs)
         x = self.fc_rnn(self.fc_enc_in(x))
-        h, h_0 = x[:, -1], x[:, 0]
-        return h, h, h_0
+        return self._alpha_state(x), x[:, -1], x[:, 0]
+
+    def _alpha_state(self, states: Tensor) -> Tensor:
+        return states[:, -1]
 
     def _encode_split(self, inputs: Tensor | tuple[Tensor, ...] | list[Tensor]):
         assert isinstance(inputs, (tuple, list)), f'ab_split_input expects a sequence of tensors, got {type(inputs)}'
@@ -228,7 +230,7 @@ class AstgnnLegacy(_AstgnnLoss):
         pos = self.ab_split_pos
         x_alpha = _concat_streams(inputs[:pos])
         x_beta = _concat_streams(inputs[pos:])
-        h_alpha = self.alpha_fc_rnn(self.alpha_fc_enc_in(x_alpha))[:, -1]
+        h_alpha = self._alpha_state(self.alpha_fc_rnn(self.alpha_fc_enc_in(x_alpha)))
         h_beta_seq = self.beta_fc_rnn(self.beta_fc_enc_in(x_beta))
         return h_alpha, h_beta_seq[:, -1], h_beta_seq[:, 0]
 
@@ -264,12 +266,15 @@ class _SingletonBatchNorm1d(nn.BatchNorm1d):
 class _AsymmetricStockGraph(nn.Module):
     """Dense directed stock graph, with self information only in the residual."""
 
-    def __init__(self, factor_dim: int):
+    def __init__(self, factor_dim: int, *, local_readout: nn.Linear | None = None):
         super().__init__()
         self.query = nn.Linear(factor_dim, factor_dim)
         self.key = nn.Linear(factor_dim, factor_dim)
         self.value = nn.Linear(factor_dim, factor_dim)
-        self.output = nn.Linear(factor_dim, factor_dim)
+        self.output = local_readout if local_readout is not None else nn.Linear(factor_dim, factor_dim)
+        self.gate = nn.Parameter(torch.zeros(())) if local_readout is not None else None
+        self.capture_next = False
+        self.probe: dict[str, float] = {}
 
     def adjacency(self, x: Tensor) -> Tensor:
         scores = torch.relu(self.query(x) @ self.key(x).T)
@@ -279,7 +284,23 @@ class _AsymmetricStockGraph(nn.Module):
         return scores.masked_fill(diagonal, -torch.inf).softmax(dim=-1)
 
     def forward(self, x: Tensor) -> Tensor:
-        return self.output(x + self.adjacency(x) @ self.value(x))
+        adjacency = self.adjacency(x)
+        message = adjacency @ self.value(x)
+        if self.gate is not None:
+            message = self.gate * message
+            if self.capture_next:
+                # The end-of-window call precedes the shared start-of-window call.
+                self.capture_next = False
+                with torch.no_grad():
+                    row_norm = torch.linalg.vector_norm(
+                        adjacency, dim=1, dtype=torch.promote_types(adjacency.dtype, torch.float32))
+                    effective = row_norm.square().clamp_min(1e-12).reciprocal()
+                    self.probe = {
+                        'graph_gate': self.gate.item(),
+                        'neighbor_to_local_norm': (message.float().norm() / x.float().norm().clamp_min(1e-12)).item(),
+                        'effective_neighbors': torch.where(row_norm > 0, effective, 0.).mean().item(),
+                    }
+        return self.output(x + message)
 
 
 class Astgnn(AstgnnLegacy):
@@ -298,7 +319,8 @@ class Astgnn(AstgnnLegacy):
         pred_batchnorm: bool = False, loss_fit_weight: float = 1.,
         loss_rsquare_weight: float = 1., loss_turnover_lamb: float = 1.,
         variant: str = 'full', alpha_mlp: bool = False, loss_top_weight: float = 0.,
-        dropout: float = 0.1, act_type: str = 'leaky', **kwargs,
+        dropout: float = 0.1, act_type: str = 'leaky', alpha_contrast_days: int = 0,
+        loss_graph_gate_lamb: float = 0., **kwargs,
     ):
         if alpha_num < 1 or beta_num < 1:
             raise ValueError('alpha_num and beta_num must be positive')
@@ -306,8 +328,11 @@ class Astgnn(AstgnnLegacy):
             input_dim=input_dim, hidden_dim=hidden_dim, alpha_num=alpha_num,
             beta_num=beta_num, hidden_as_factors=False, dropout=dropout, act_type=act_type, **kwargs,
         )
-        if variant not in ('alpha_only', 'no_graph', 'full'):
+        if variant not in ('alpha_only', 'no_graph', 'full', 'gated_graph'):
             raise ValueError(f'Unknown ASTGNN variant: {variant}')
+        if not 0 <= loss_graph_gate_lamb < float('inf') or (loss_graph_gate_lamb and variant != 'gated_graph'):
+            raise ValueError('loss_graph_gate_lamb must be finite, nonnegative and used only with gated_graph')
+        self.loss_graph_gate_lamb = loss_graph_gate_lamb
         self.variant = variant
         if variant == 'alpha_only' and (self.beta_into_pred or self.ab_split_input):
             raise ValueError('alpha_only requires the shared encoder and alpha-only prediction')
@@ -337,6 +362,34 @@ class Astgnn(AstgnnLegacy):
             if not 0 <= value < float('inf'):
                 raise ValueError(f'{name} must be finite and nonnegative')
         self.top_criterion = Loss.get('soft_topk') if loss_top_weight else None
+
+        if type(alpha_contrast_days) is not int or alpha_contrast_days < 0:
+            raise ValueError('alpha_contrast_days must be a nonnegative integer')
+        self.alpha_contrast_days = alpha_contrast_days
+        self.alpha_contrast_gate = nn.Parameter(torch.zeros(hidden_dim)) if alpha_contrast_days else None
+        if variant == 'gated_graph':
+            readout = self.beta_net[1]
+            assert isinstance(readout, nn.Linear)
+            # AlgoModule constructs the net on CPU before device transfer. Preserve the
+            # no-graph initialization and the next random draw (e.g. GRU dropout).
+            with torch.random.fork_rng(devices=[]):
+                self.beta_net[1] = _AsymmetricStockGraph(beta_num, local_readout=readout)
+
+    @property
+    def gated_graph(self) -> _AsymmetricStockGraph | None:
+        if self.variant != 'gated_graph':
+            return None
+        graph = self.beta_net[1]
+        assert isinstance(graph, _AsymmetricStockGraph)
+        return graph
+
+    def _alpha_state(self, states: Tensor) -> Tensor:
+        """Let alpha learn the signed contribution of recent changes in each GRU channel."""
+        last = states[:, -1]
+        if self.alpha_contrast_gate is None or states.size(1) == 1:
+            return last
+        previous = states[:, -(self.alpha_contrast_days + 1):-1].mean(dim=1)
+        return last + self.alpha_contrast_gate.tanh() * (last - previous)
 
     def _heads(self, h_alpha: Tensor, h_beta: Tensor, h_beta_0: Tensor):
         if self.variant == 'alpha_only':
@@ -375,6 +428,10 @@ class Astgnn(AstgnnLegacy):
         if self.variant == 'alpha_only':
             return losses
         assert betas is not None and betas_peer is not None
+        if self.loss_graph_gate_lamb:
+            graph = self.gated_graph
+            assert graph is not None and graph.gate is not None
+            losses['graph_gate_l2'] = self.loss_graph_gate_lamb * graph.gate.square()
         factors = torch.cat((alphas, betas), dim=-1)
         return losses | {
             'rsquare': self.loss_rsquare_weight * self.rsquare_loss(factors, label[:, 1]),

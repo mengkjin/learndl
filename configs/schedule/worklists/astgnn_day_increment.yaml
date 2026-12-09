@@ -1,0 +1,52 @@
+# Seven daily fits, followed by nine fixed, archive-based readouts.
+fit:
+  - name: astgnn/astgnn_day_inc_neu10
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_res10
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_neu10_delta5
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_res10_delta5
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_z5_control
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_z5_gate
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: astgnn/astgnn_day_inc_z5_gate_l2
+    mode: sparse
+    lifecycle: {step: 2}
+    stage: 0
+  - name: gru_increment/gru2_inc_base
+    stage: 2
+  - name: gru_increment/gru2_inc_z5
+    stage: 2
+  - name: gru_increment/gru2_inc_neu10
+    stage: 2
+  - name: gru_increment/gru2_inc_res10
+    stage: 2
+  - name: gru_increment/gru2_inc_neu10_delta5
+    stage: 2
+  - name: gru_increment/gru2_inc_res10_delta5
+    stage: 2
+  - name: gru_increment/gru2_inc_z5_control
+    stage: 2
+  - name: gru_increment/gru2_inc_z5_gate
+    stage: 2
+  - name: gru_increment/gru2_inc_z5_gate_l2
+    stage: 2
+
+short_test: false
+resume: false
+force: false

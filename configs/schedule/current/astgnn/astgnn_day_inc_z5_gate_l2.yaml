@@ -1,0 +1,41 @@
+env:
+  random_seed: 42
+
+model:
+  beg_date: 20170103
+  end_date: 20261112
+  window: 2400
+  module: astgnn
+  special: {astgnn_z5: true, paired_fit_seed: true}
+  submodels: [best]
+  labels: [y_raw5@rtn_lag1_5, rtn_lag1_20]
+
+input:
+  type: data
+  data.types: day+style
+  sequence.lens: {day: 30, style: 30}
+  sequence.steps: {day: 1, style: 1}
+
+train:
+  max_epoch: 200
+  trainer.gradient.clip_value: null
+  callbacks: [StatusLogger, BasicTestResult, DetailedAlphaAnalysis, EarlyStoppage, BadAttemptRetrain, CallbackTimer, MemoryOptimization, ActivationCheckpointing, SummaryWriter]
+  torch_compile: false
+  label_normalization: standardize_first
+  skip_horizon: 22
+  dataloader.purge_horizon: 21 # T+1 to T+21 must end before validation begins
+  dataloader.sample_method: sequential
+  criterion.weight:
+    fit: equal
+
+algo:
+  astgnn:
+    variant: gated_graph
+    loss_graph_gate_lamb: 0.01
+    fit_loss: mse
+    pred_batchnorm: false
+    beta_into_pred: false
+    loss_fit_weight: 1.0
+    loss_rsquare_weight: 1.0
+    loss_corr_lamb: 0.1
+    loss_turnover_lamb: 1.0

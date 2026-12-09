@@ -14,6 +14,8 @@ The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/a
 
 The [daily ASTGNN Top50 worklist](../../configs/schedule/worklists/astgnn_day_top50.yaml) queues five fresh candidates against the archived `gru_day_new_best@2`. Use the [candidate comparisons and Top50 evaluation window](../modules/nn_models.md#daily-top50-candidates-against-the-new-gru-baseline) when reviewing their results.
 
+The [GRU increment worklist](../../configs/schedule/worklists/astgnn_day_increment.yaml) runs seven daily fits followed by nine fixed readouts. It combines the four label/readout experiments with the paired z5 graph experiments. See the [model definitions and graph diagnostics](../modules/nn_models.md#incremental-signals-for-the-frozen-daily-gru).
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 

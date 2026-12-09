@@ -15,9 +15,11 @@ resnet_projector: false
 dim_med:        [null] # ResNet projector width; null: max(1, enc_in_dim // 4)
 fit_loss:       mse # mse , ccc , pearson
 alpha_mlp: false # Add a hidden layer before the alpha factors.
+alpha_contrast_days: 0 # Prior GRU states used by the gated change term on alpha.
 loss_top_weight: 0.0 # SoftTopK on the first label, independent of fit sample weights.
 # Raw-return prediction: leave output normalization disabled.
 pred_batchnorm: false
+loss_graph_gate_lamb: 0.0 # Coefficient on the scalar neighbor gate squared (gated_graph only).
 loss_fit_weight: 1.0
 loss_rsquare_weight: 1.0
 loss_corr_lamb: 0.1

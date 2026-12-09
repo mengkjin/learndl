@@ -1,0 +1,14 @@
+model:
+  module: linear
+  beg_date: 20170104
+  end_date: 20261112
+  labels: [rtn_lag1_10]
+
+input:
+  type: final
+  final.types:
+    - model_pred@gru@gru_day_new_best@2@0@best@pred.0
+    - model_pred@astgnn@astgnn_day_inc_neu10_delta5@1@0@best@pred.0
+  final.precursor: percentile
+  final.weights: [0.8, 0.2]
+  final.refresh: false

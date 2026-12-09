@@ -23,6 +23,7 @@ model.window.boost: 240
 
 model.special.dsize: False
 model.special.astgnn_z5: False
+model.special.paired_fit_seed: False
 model.special.vae: False
 model.special.tra: False
 model.special.moe: False

@@ -630,6 +630,8 @@ class BaseTrainer(BasePipeline):
         
     def on_fit_model_start(self):
         self.cached_properties.clear('model_start')
+        self._paired_fit_stream = 0
+        self._seed_paired_fit_stream()
         self.memory_tracker.mark(
             'fit_data_setup_start', model_date=int(self.model_date), model_num=int(self.model_num),
         )
@@ -685,7 +687,18 @@ class BaseTrainer(BasePipeline):
         self.model.print_out(vb_level = 2 , min_key_len = 30)
         self.callback.print_out(vb_level = 2 , min_key_len = 30)
 
+    def _seed_paired_fit_stream(self):
+        """Keep a paired run's split and fresh attempts independent of prior nodes' epoch counts."""
+        if self.config.special.get('paired_fit_seed') is True:
+            seed = self.config.random_seed
+            if seed is None:
+                raise ValueError('paired_fit_seed requires env.random_seed')
+            identity = [int(seed), int(self.model_date), int(self.model_num), self._paired_fit_stream]
+            self.config.set_random_seed(int(np.random.SeedSequence(identity).generate_state(1)[0]))
+            self._paired_fit_stream += 1
+
     def new_attempt(self , type : NewAttemptType , **kwargs):
+        self._seed_paired_fit_stream()
         self.model.new_model(**kwargs)
         self.checkpoint.new_model(**self.status.status)
         if type == 'attempt':

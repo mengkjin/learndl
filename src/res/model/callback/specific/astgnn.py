@@ -6,6 +6,7 @@ import pandas as pd
 import torch
 
 from src.proj import Save
+from src.res.algo.nn.model.gnn import Astgnn
 from src.res.model.util import BaseCallBack
 
 __all__ = ['AstgnnStandardizedReturnDiagnostics']
@@ -13,6 +14,12 @@ __all__ = ['AstgnnStandardizedReturnDiagnostics']
 
 class AstgnnStandardizedReturnDiagnostics(BaseCallBack):
     """Sample encoder gradients before backward and score matched out-of-sample rows."""
+
+    def on_train_batch_start(self):
+        if self.trainer.batch_idx == 0:
+            net = self.model.persist_net()
+            if isinstance(net, Astgnn) and (graph := net.gated_graph) is not None:
+                graph.capture_next = True
 
     def on_batch_backward_before(self):
         if self.trainer.batch_idx != 0:
@@ -22,15 +29,23 @@ class AstgnnStandardizedReturnDiagnostics(BaseCallBack):
         losses = self.metrics.batch_metrics.losses
         vectors = {}
         for key, loss in losses.items():
+            if key == 'graph_gate_l2':
+                continue  # This penalty has no path to the encoder.
             grads = torch.autograd.grad(loss, params, retain_graph=True)
             vectors[key] = torch.cat([grad.detach().flatten() for grad in grads])
         fit = vectors['mse']
-        stats = {'label_mean_square_5d': self.batch_input.y[:, 0].square().mean().item()}
+        stats = {f'{key}_weighted_loss': loss.detach().item() for key, loss in losses.items()}
+        stats['label_mean_square_5d'] = self.batch_input.y[:, 0].square().mean().item()
+        if isinstance(net, Astgnn) and (graph := net.gated_graph) is not None:
+            stats.update(graph.probe)
         for key, vector in vectors.items():
-            stats[f'{key}_weighted_loss'] = losses[key].detach().item()
             stats[f'{key}_norm'] = vector.norm().item()
             if key != 'mse':
                 stats[f'{key}_cos_mse'] = torch.nn.functional.cosine_similarity(fit, vector, dim=0).item()
+        auxiliary = [vectors[k] for k in ('rsquare', 'corr', 'turnover') if k in vectors]
+        if auxiliary:
+            stats['joint_aux_cos_mse'] = torch.nn.functional.cosine_similarity(
+                fit, torch.stack(auxiliary).sum(dim=0), dim=0).item()
         self.logger.stdout(f'ASTGNN encoder gradients (first batch): {stats}', vb_level=1)
 
     @staticmethod
