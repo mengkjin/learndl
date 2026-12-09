@@ -1,0 +1,135 @@
+"""Backfill epoch workbooks on the source and receiver using existing build identities."""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import pandas as pd
+
+from src.automation.artifact_exchange.core import ArtifactSpec, Config, digest, locked, publish_artifacts, sandboxed, send_prepared
+from src.automation.artifact_exchange.model_builds import INDEX, PENDING, archived_builds
+from src.proj import Logger, PATH
+from src.res.model.util.core.model_path import source_models
+from src.res.model.util.lifecycle import ModelLifecycle
+from src.res.model.util.metric.workbooks import DATASETS, epoch_sheet, legacy_batch_steps, with_batch_steps, write_summary
+from src.res.model.util.model_identity import build_identity
+from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
+
+__all__ = ['apply', 'verify']
+
+TASK = 'training_metrics_backfill'
+REPORT = 'training-metrics.json'
+
+
+def _existing(base: Path, relative: str) -> list[Path]:
+    return [real_tree(path) for path in sorted(real_tree(base / relative).glob('model.*.xlsx'))
+            if re.fullmatch(r'model\.\d+\.\d{8}\.xlsx', path.name)]
+
+
+def _convert(source: Path, target: Path) -> None:
+    if target.is_file():
+        return  # The atomic writer also makes each completed workbook a retry boundary.
+    try:
+        with pd.ExcelFile(source, engine='openpyxl') as book:
+            sheets = [name for name in book.sheet_names if isinstance(name, str) and epoch_sheet(name)]
+            if not sheets:
+                raise ValueError('No epoch sheets')
+            counts = {dataset: legacy_batch_steps(book, dataset) for dataset in DATASETS
+                      if any(name.startswith(f'{dataset}_') for name in sheets)}
+            tables = {}
+            for name in sheets:
+                frame = pd.read_excel(book, name).drop(columns='Unnamed: 0', errors='ignore')
+                tables[name] = with_batch_steps(frame, counts[name.split('_', 1)[0]])
+            if 'submodel_attempts' in book.sheet_names:
+                tables['submodel_attempts'] = pd.read_excel(book, 'submodel_attempts').drop(columns='Unnamed: 0', errors='ignore')
+        write_summary(target, tables)
+    except Exception as exc:
+        raise ValueError(f'Cannot summarize {source}: {exc}') from exc
+
+
+def _publish(config, base, model, summaries):
+    build = build_identity(base)
+    files = {path.name: digest(path) for path in summaries}
+    run = '0.7.28-' + hashlib.sha256(repr(sorted(files.items())).encode()).hexdigest()
+    spec = ArtifactSpec(base / 'results/metrics', category='model_training', experiment=model,
+                        destination='results/metrics', members=tuple(files))
+    record, = publish_artifacts(TASK, run, [spec], config=config, build=build, prepare_only=True)
+    if record['status'] in ('published', 'skipped'):
+        return record['status']
+    if record['status'] == 'prepared':
+        outcome, = send_prepared([record.copy()], config)
+        if outcome['status'] == 'published':
+            return 'published'
+        spool = config.state / 'outbox' / record['outbox_key'] / 'package.zip'
+        if spool.is_file() and digest(spool) == record['sha256']:
+            return 'pending'
+    raise ValueError(f'Could not stage metrics delivery for {model}: {record}')
+
+
+def _external(config, backup):
+    """Index locally derived results when an archived build actually contains legacy metrics."""
+    count = 0
+    with locked(config, 'receive'):
+        for base, index in archived_builds(config, pending=True):
+            legacy = _existing(base, 'snapshot/metrics')
+            if not legacy:
+                continue
+            if (base / PENDING).exists():
+                raise ValueError(f'Finish the pending artifact delivery for {base}')
+            files = index['files']
+            new = {}
+            for source in legacy:
+                relative = f'results/metrics/{source.name}'
+                if relative in files:
+                    continue  # Keep received results and respect indexed deletions.
+                target = real_tree(base / relative)
+                _convert(source, target)
+                previous = files.get(source.relative_to(base).as_posix(), {})
+                new[relative] = dict(path=relative, sha256=digest(target), size=target.stat().st_size,
+                                     kind='reports', stamp='', sequence=0,
+                                     package=TASK, run=previous.get('run', ''))
+            if new:
+                saved = backup / base.relative_to(config.results) / INDEX
+                atomic_bytes(saved, real_tree(base / INDEX).read_bytes())
+                atomic_json(base / INDEX, index | {'files': files | new})
+                count += len(new)
+    return count
+
+
+def apply(ctx):
+    config = Config.load()
+    deliveries = []
+    generated = 0
+    for model, base, _ in source_models(PATH.model):
+        legacy = _existing(base, 'snapshot/metrics')
+        summaries = _existing(base, 'results/metrics')
+        if not legacy and not summaries:
+            continue
+        with ModelLifecycle(base).lock():
+            for source in legacy:
+                target = real_tree(base / 'results/metrics' / source.name)
+                if not target.is_file():
+                    _convert(source, target)
+                    generated += 1
+            summaries = _existing(base, 'results/metrics')
+            if summaries and config.enabled and config.role == 'publisher' and not sandboxed():
+                status = _publish(config, base, model.full_name, summaries)
+                deliveries.append(dict(model=model.full_name, base=str(base), status=status))
+        Logger.stdout(f'Training metrics: {base.name}: {len(summaries)} summaries', vb_level=0)
+    indexed = _external(config, ctx.backup_dir) if (config.results / 'external/models').is_dir() else 0
+    atomic_json(ctx.backup_dir / REPORT, dict(generated=generated, indexed=indexed, deliveries=deliveries))
+
+
+def verify(ctx):
+    if not (ctx.backup_dir / REPORT).is_file():
+        return False
+    for _, base, _ in source_models(PATH.model):
+        if not all((base / 'results/metrics' / path.name).is_file() for path in _existing(base, 'snapshot/metrics')):
+            return False
+    config = Config.load()
+    for base, index in archived_builds(config, pending=True):
+        for path in _existing(base, 'snapshot/metrics'):
+            if f'results/metrics/{path.name}' not in index['files']:
+                return False
+    return True

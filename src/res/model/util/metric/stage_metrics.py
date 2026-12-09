@@ -19,6 +19,7 @@ from src.res.model.util.core import epoch_key , attempt_key
 
 from .aggregator import MetricAggregator , AggregatorType
 from .metric_result import EpochMetricResult
+from .workbooks import DATASETS, EPOCH_KEYS, epoch_sheet, with_batch_steps, write_summary
 
 __all__ = ['BatchMetrics' , 'EpochMetrics' , 'AttemptMetrics' , 'ModelMetrics']
 
@@ -404,7 +405,7 @@ class ModelMetrics(AggregatedMetrics):
         self.selected_submodel_attempts = selected
         return selected
 
-    def export(self , export_path : Path):
+    def export(self , export_path : Path, summary_path: Path):
         assert self.collected , f'{self} is not collected before exporting, please call close() first'
         export_path.mkdir(parents = True , exist_ok = True)
         export_path = export_path.joinpath(f'model.{self.key["model_num"]}.{self.key["model_date"]}.xlsx')
@@ -417,4 +418,10 @@ class ModelMetrics(AggregatedMetrics):
                  'selected': self.selected_submodel_attempts.get(name) == attempt}
                 for (attempt, name), record in self.submodel_attempts.items()
             ])
+        counts = {dataset: dfs[f'{dataset}_batch_totals'].groupby(EPOCH_KEYS).size() for dataset in DATASETS}
+        summary = {name: with_batch_steps(frame, counts[name.split('_', 1)[0]])
+                   for name, frame in dfs.items() if epoch_sheet(name)}
+        if 'submodel_attempts' in dfs:
+            summary['submodel_attempts'] = dfs['submodel_attempts']
+        write_summary(summary_path / export_path.name, summary)
         Save.dfs(dfs , export_path , async_save = True)

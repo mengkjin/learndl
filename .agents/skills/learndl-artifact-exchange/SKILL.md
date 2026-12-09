@@ -68,3 +68,5 @@ Model builds also deliver the five declared `metadata/` files. Keep per-run HTML
 Test a mixed-role round trip, source retention, shared-package removal, two hosts with the same
 experiment, disabled/autofix behavior and publication failure. For panel changes verify both old
 and new ZIP discovery/import. Use temporary paths and mocked notifications, never send test email.
+
+Publish compact `results/metrics/` files as ordinary model-build reports. Historical backfills use the original build fingerprint. Keep full `snapshot/metrics/` files on the source and keep TensorBoard and Optuna in their existing result paths.

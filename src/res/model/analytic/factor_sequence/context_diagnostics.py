@@ -496,15 +496,17 @@ def archived_probes(root, config, output, max_stocks=256):
 
 def epoch_curves(root, output):
     """Read saved per-epoch tables, preserving retries and phases."""
+    from src.res.model.util.metric.workbooks import DATASETS, metric_workbooks, read_epoch_totals
+
     frames = []
     summaries = []
-    for path in sorted((Path(root) / "snapshot/metrics").glob("model.*.xlsx")):
-        with pd.ExcelFile(path) as book:
-            for dataset in ("train", "valid"):
+    for path in metric_workbooks(Path(root)).values():
+        with pd.ExcelFile(path, engine="openpyxl") as book:
+            for dataset in DATASETS:
                 name = dataset + "_epoch_totals"
                 if name not in book.sheet_names:
                     continue
-                frame = pd.read_excel(book, sheet_name=name)
+                frame = read_epoch_totals(book, dataset)
                 frame["dataset"] = dataset
                 frame["checkpoint"] = int(path.stem.split(".")[-1])
                 frames.append(frame)

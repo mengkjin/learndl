@@ -126,3 +126,9 @@ python -m unittest discover -s tests -p test_model_compare.py -v
 累计 IC 和 Top50 分别确定共同日期和可用模型，图上标注区间、观察值及参与数。Top50 默认显示组合复利收益，可切换累计超额。关键指标分列组合年化和年化超额，收益路径缺口会令年化指标不可用。训练程度使用整个版本内的完成摘要，按训练日期和副本去重。历史数据缺少的指标按实际可用样本显示。
 
 分期、相关性、样本数和诊断在主图下方，可导出当前结果的 Excel 或 PDF。项目档案的「实例管理」可以独立控制模型对比服务，旧端口 8504 会跳转到项目档案的 `/compare` 页面。
+
+FactorSeq epoch diagnostics and the learning-rate comparison prefer the compact
+workbook in `results/metrics/` for each model number and checkpoint date. The
+epoch tables carry `batch_steps` per attempt, redo, phase and epoch. On builds
+with the historical workbook only, the tools count the rows in the corresponding
+batch totals sheet. See the [training metrics backfill](../../../../../scripts/.version_patch/README.md#training-metrics-in-0728).

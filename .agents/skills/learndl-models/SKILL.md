@@ -106,3 +106,5 @@ Use `metadata_path(base, name)` for properties, lifecycle state, schedule owners
 When adding or changing research result outputs, use
 [learndl-artifact-exchange](../learndl-artifact-exchange/SKILL.md) for batch identity,
 completed snapshots, Syncthing publication and experiment-panel archival.
+
+Training writes per-epoch workbooks (including batch counts) to `results/metrics/` and complete batch workbooks to `snapshot/metrics/`. Comparisons prefer the compact workbook and can still read the historical workbook.

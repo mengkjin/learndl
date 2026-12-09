@@ -412,16 +412,14 @@ def compare_v5(graph, market, events, output):
 def _fit_detail(root, node):
     report = root / "results/factor_context_v4/fit" / f"{node}.0.json"
     best = json.loads(report.read_text())
-    path = root / "snapshot/metrics" / f"model.0.{node}.xlsx"
-    keys = ["attempt", "redo", "phase", "epoch"]
-    with pd.ExcelFile(path) as book:
-        train = _unique_index(pd.read_excel(book, "train_epoch_totals"), keys)
-        valid = _unique_index(pd.read_excel(book, "valid_epoch_totals"), keys)
-        counts = (
-            pd.read_excel(book, "train_batch_totals", usecols=keys).groupby(keys).size()
-        )
+    from src.res.model.util.metric.workbooks import EPOCH_KEYS, metric_workbooks, read_epoch_totals
+
+    path = metric_workbooks(root)[f"model.0.{node}.xlsx"]
+    with pd.ExcelFile(path, engine="openpyxl") as book:
+        train = _unique_index(read_epoch_totals(book, "train"), EPOCH_KEYS)
+        valid = _unique_index(pd.read_excel(book, "valid_epoch_totals"), EPOCH_KEYS)
     curve = pd.DataFrame(
-        {"TrainIC": train.rankic, "ValidIC": valid.rankic, "batch_steps": counts}
+        {"TrainIC": train.rankic, "ValidIC": valid.rankic, "batch_steps": train.batch_steps}
     )
     if curve.isna().any().any():
         raise ValueError(f"Incomplete training metrics for {node}")

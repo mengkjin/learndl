@@ -2,6 +2,11 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.28
+
+- 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`。逐 batch 工作簿继续保存在 `snapshot/metrics/`。FactorSeq 比较兼容两种工作簿。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。
+- 版本补丁 `0.7.28/001` 从已有完整工作簿补齐精简结果，保留原件，并通过 Artifact Exchange 按源主机、模型名和 build 身份投递。接收端归档到同一 build 的 `results/metrics/`。没有同步过完整工作簿的外部 build 由源主机补投。[升级说明](scripts/.version_patch/README.md#training-metrics-in-0728)
+
 ## v0.7.27
 
 - CLI Hub 新增本机和远端服务器的 Project Upgrade。检测到上游有新提交时，升级流程会清理目标副本的本地改动，拉取代码并比较 Watchdog 安装配置。按需登记安装后，Git 维护定时器处理待执行的版本补丁。升级前先保存本地改动，在空闲窗口核对安装差异及百度备份工作包。[服务器升级说明](configs/automation/README.md#一条命令升级服务器)

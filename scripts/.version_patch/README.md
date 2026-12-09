@@ -329,3 +329,21 @@ Monitor or exchange records. Each affected external
 For a conflict, compare the named files before retrying. After interruption use
 `version_patch retry 0.7.23/001` so the runner reuses the recorded inventory
 and checksums. Model deliveries wait for verification and can then be retried.
+
+### Training metrics in 0.7.28
+
+`0.7.28/001` reads the epoch tables and counts the train and validation batch
+rows for each attempt, redo, phase and epoch. It writes `results/metrics/model.*.xlsx`
+for existing source models and archived copies, keeping the original files
+under `snapshot/metrics/`. A completed summary is a checkpoint for retry.
+Allow a maintenance window for scanning large historical workbooks. The patch
+runner allows up to four hours per attempt.
+
+Enable the usual publisher and receiver for delivery. Each package uses the
+source model's build identity and contains only compact workbooks. Check the
+attempt's `backup/training-metrics.json` for delivery status. If Syncthing is
+unavailable, a verified package stays in the publisher outbox for normal retry.
+In Project Archive, open the matching build and look under Results for the
+metrics workbooks. An external build with a legacy workbook on disk can be
+backfilled locally. Other external builds receive their summaries from the
+publisher. Indexed external files retain their received versions.
