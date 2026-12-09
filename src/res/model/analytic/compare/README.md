@@ -130,5 +130,6 @@ python -m unittest discover -s tests -p test_model_compare.py -v
 FactorSeq epoch diagnostics and the learning-rate comparison prefer the compact
 workbook in `results/metrics/` for each model number and checkpoint date. The
 epoch tables carry `batch_steps` per attempt, redo, phase and epoch. On builds
-with the historical workbook only, the tools count the rows in the corresponding
+with only a full workbook in `snapshot/metrics_full/` or its legacy path,
+the tools count the rows in the corresponding
 batch totals sheet. See the [training metrics backfill](../../../../../scripts/.version_patch/README.md#training-metrics-in-0728).

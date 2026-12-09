@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 import re
 from pathlib import Path
 
@@ -14,17 +15,59 @@ from src.res.model.util.core.model_path import source_models
 from src.res.model.util.lifecycle import ModelLifecycle
 from src.res.model.util.metric.workbooks import DATASETS, epoch_sheet, legacy_batch_steps, with_batch_steps, write_summary
 from src.res.model.util.model_identity import build_identity
-from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
+from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 
 __all__ = ['apply', 'verify']
 
 TASK = 'training_metrics_backfill'
 REPORT = 'training-metrics.json'
+OLD_FULL = 'snapshot/metrics'
+FULL = 'snapshot/metrics_full'
 
 
 def _existing(base: Path, relative: str) -> list[Path]:
     return [real_tree(path) for path in sorted(real_tree(base / relative).glob('model.*.xlsx'))
             if re.fullmatch(r'model\.\d+\.\d{8}\.xlsx', path.name)]
+
+
+def _move_full(base: Path) -> None:
+    old = real_tree(base / OLD_FULL)
+    if not old.exists():
+        return
+    new = real_tree(base / FULL)
+    if not old.is_dir() or (new.exists() and not new.is_dir()):
+        raise ValueError(f'Expected metrics directories: {old}, {new}')
+    if not new.exists():
+        old.rename(new)
+        fsync_dir(new.parent)
+        return
+
+    entries = [(real_tree(path), real_tree(new / path.name)) for path in sorted(old.iterdir())]
+    for source, target in entries:
+        if target.exists() and (not source.is_file() or not target.is_file() or digest(source) != digest(target)):
+            raise ValueError(f'Conflicting full metrics: {source}, {target}')
+    for source, target in entries:
+        if target.exists():
+            source.unlink()  # Verified byte-for-byte duplicate.
+        else:
+            source.rename(target)
+    fsync_dir(new)
+    fsync_dir(old)
+    old.rmdir()
+    fsync_dir(new.parent)
+
+
+def _move_index_entries(files: Mapping[str, dict]) -> dict[str, dict]:
+    updated = dict(files)
+    for name, record in files.items():
+        if not name.startswith(OLD_FULL + '/'):
+            continue
+        target = FULL + name[len(OLD_FULL):]
+        if target in files and files[target]['sha256'] != record['sha256']:
+            raise ValueError(f'Conflicting full metrics index entries: {name}, {target}')
+        updated.setdefault(target, record | {'path': target})
+        updated.pop(name)
+    return updated
 
 
 def _convert(source: Path, target: Path) -> None:
@@ -72,27 +115,29 @@ def _external(config, backup):
     count = 0
     with locked(config, 'receive'):
         for base, index in archived_builds(config, pending=True):
-            legacy = _existing(base, 'snapshot/metrics')
-            if not legacy:
+            files = index['files']
+            renamed = _move_index_entries(files)
+            if (not (base / OLD_FULL).exists() and renamed == files and not _existing(base, FULL)):
                 continue
             if (base / PENDING).exists():
                 raise ValueError(f'Finish the pending artifact delivery for {base}')
-            files = index['files']
+            _move_full(base)
             new = {}
-            for source in legacy:
+            for source in _existing(base, FULL):
                 relative = f'results/metrics/{source.name}'
                 if relative in files:
-                    continue  # Keep received results and respect indexed deletions.
+                    continue  # Keep received summaries and respect indexed deletions.
                 target = real_tree(base / relative)
                 _convert(source, target)
-                previous = files.get(source.relative_to(base).as_posix(), {})
+                previous = renamed.get(source.relative_to(base).as_posix(), {})
                 new[relative] = dict(path=relative, sha256=digest(target), size=target.stat().st_size,
                                      kind='reports', stamp='', sequence=0,
                                      package=TASK, run=previous.get('run', ''))
-            if new:
+            if new or renamed != files:
                 saved = backup / base.relative_to(config.results) / INDEX
-                atomic_bytes(saved, real_tree(base / INDEX).read_bytes())
-                atomic_json(base / INDEX, index | {'files': files | new})
+                if not saved.exists():
+                    atomic_bytes(saved, real_tree(base / INDEX).read_bytes())
+                atomic_json(base / INDEX, index | {'files': renamed | new})
                 count += len(new)
     return count
 
@@ -102,12 +147,11 @@ def apply(ctx):
     deliveries = []
     generated = 0
     for model, base, _ in source_models(PATH.model):
-        legacy = _existing(base, 'snapshot/metrics')
-        summaries = _existing(base, 'results/metrics')
-        if not legacy and not summaries:
+        if not (base / OLD_FULL).exists() and not _existing(base, FULL) and not _existing(base, 'results/metrics'):
             continue
         with ModelLifecycle(base).lock():
-            for source in legacy:
+            _move_full(base)
+            for source in _existing(base, FULL):
                 target = real_tree(base / 'results/metrics' / source.name)
                 if not target.is_file():
                     _convert(source, target)
@@ -125,11 +169,14 @@ def verify(ctx):
     if not (ctx.backup_dir / REPORT).is_file():
         return False
     for _, base, _ in source_models(PATH.model):
-        if not all((base / 'results/metrics' / path.name).is_file() for path in _existing(base, 'snapshot/metrics')):
+        if (base / OLD_FULL).exists() or not all(
+                (base / 'results/metrics' / path.name).is_file() for path in _existing(base, FULL)):
             return False
     config = Config.load()
     for base, index in archived_builds(config, pending=True):
-        for path in _existing(base, 'snapshot/metrics'):
+        if (base / OLD_FULL).exists() or any(name.startswith(OLD_FULL + '/') for name in index['files']):
+            return False
+        for path in _existing(base, FULL):
             if f'results/metrics/{path.name}' not in index['files']:
                 return False
     return True

@@ -1,6 +1,7 @@
 """Exercise compact metrics, historical migration, and per-build receiver routing."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.automation.artifact_exchange.core import Config, receive
+from src.automation.artifact_exchange.core import Config, digest, receive
 from src.automation.artifact_exchange.model_builds import INDEX, archived_builds
 from src.automation.artifact_exchange.research import model_result_specs
 from src.automation.version_patch import load_patch_support
@@ -67,13 +68,13 @@ class TrainingMetricsPatchTest(unittest.TestCase):
                                    for name, frame in tables(.01).items() if name in metric.tables}
         metric.submodel_attempts = {('Trial0-1', 'best'): {'attempt': 'Trial0-1'}}
         metric.selected_submodel_attempts = {'best': 'Trial0-1'}
-        metric.export(self.live / 'snapshot/metrics', self.live / 'results/metrics')
+        metric.export(self.live / 'snapshot/metrics_full', self.live / 'results/metrics')
         Save.async_wait_all(raise_first_error=True)
         with pd.ExcelFile(self.live / 'results/metrics' / WORKBOOK) as book:
             self.assertEqual(set(book.sheet_names), {'train_epoch_totals', 'valid_epoch_totals', 'submodel_attempts'})
             self.assertEqual(pd.read_excel(book, 'train_epoch_totals').batch_steps.tolist(), [3, 2, 4])
             self.assertEqual(pd.read_excel(book, 'valid_epoch_totals').batch_steps.tolist(), [1, 1, 2])
-        with pd.ExcelFile(self.live / 'snapshot/metrics' / WORKBOOK) as book:
+        with pd.ExcelFile(self.live / 'snapshot/metrics_full' / WORKBOOK) as book:
             self.assertIn('train_batch_totals', book.sheet_names)
             self.assertNotIn('batch_steps', pd.read_excel(book, 'train_epoch_totals'))
 
@@ -103,7 +104,8 @@ class TrainingMetricsPatchTest(unittest.TestCase):
         specs = model_result_specs(self.live, MODEL)
         self.assertTrue(any(f'metrics/{WORKBOOK}' in spec.members for spec in specs if spec.members))
         for path, content in originals.items():
-            self.assertEqual(path.read_bytes(), content)
+            self.assertFalse(path.exists())
+            self.assertEqual((path.parent.with_name('metrics_full') / path.name).read_bytes(), content)
         actual, current = _fit_detail(self.live, 20220104)
         self.assertEqual(actual, stats)
         pd.testing.assert_frame_equal(legacy_curve, current)
@@ -127,13 +129,45 @@ class TrainingMetricsPatchTest(unittest.TestCase):
 
     def test_existing_external_legacy_workbook_can_be_indexed_locally(self):
         build = self.rec.results / 'external/models/archive/server' / MODEL / FIRST['name']
-        Save.dfs(tables(.03), build / 'snapshot/metrics' / WORKBOOK)
-        atomic_json(build / INDEX, {'build': FIRST, 'files': {}})
+        source = build / 'snapshot/metrics' / WORKBOOK
+        Save.dfs(tables(.03), source)
+        legacy = source.relative_to(build).as_posix()
+        full = f'snapshot/metrics_full/{WORKBOOK}'
+        source_record = {'path': legacy, 'sha256': digest(source), 'run': 'original'}
+        atomic_json(build / INDEX, {'build': FIRST, 'files': {legacy: source_record}})
         with patch.object(Config, 'load', return_value=self.rec):
+            # Simulate stopping after the directory move and before the receiver index is saved.
+            with patch.object(migration, 'atomic_json', side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    migration.apply(self.ctx)
+            self.assertFalse(source.exists())
             migration.apply(self.ctx)
             self.assertTrue(migration.verify(self.ctx))
             first = (build / INDEX).read_bytes()
             migration.apply(self.ctx)
             self.assertEqual((build / INDEX).read_bytes(), first)
         self.assertTrue((build / 'results/metrics' / WORKBOOK).is_file())
-        self.assertTrue((build / 'snapshot/metrics' / WORKBOOK).is_file())
+        self.assertEqual(digest(build / full), source_record['sha256'])
+        files = json.loads(first)['files']
+        self.assertNotIn(legacy, files)
+        self.assertEqual(files[full], source_record | {'path': full})
+        self.assertEqual(files[f'results/metrics/{WORKBOOK}']['run'], 'original')
+
+    def test_merge_already_renamed_directory_without_overwriting_conflicting_workbook(self):
+        legacy = self.live / 'snapshot/metrics'
+        full = self.live / 'snapshot/metrics_full'
+        legacy.mkdir(parents=True)
+        full.mkdir()
+        (legacy / WORKBOOK).write_bytes(b'old')
+        (full / WORKBOOK).write_bytes(b'new')
+        another = legacy / 'model.0.20230104.xlsx'
+        another.write_bytes(b'another')
+        with self.assertRaisesRegex(ValueError, 'Conflicting full metrics'):
+            migration._move_full(self.live)
+        self.assertTrue(another.exists())
+        self.assertEqual((legacy / WORKBOOK).read_bytes(), b'old')
+        (full / WORKBOOK).write_bytes(b'old')
+        migration._move_full(self.live)
+        self.assertFalse(legacy.exists())
+        self.assertEqual((full / WORKBOOK).read_bytes(), b'old')
+        self.assertEqual((full / another.name).read_bytes(), b'another')

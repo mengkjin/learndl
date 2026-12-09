@@ -304,7 +304,7 @@ class TrainerMetrics(TrainerPipeline):
     def collect_model(self):
         self.model_metrics.close()
         base = self.config.base_path
-        self.model_metrics.export(base.snapshot('metrics'), base.rslt('metrics'))
+        self.model_metrics.export(base.snapshot('metrics_full'), base.rslt('metrics'))
 
     def compare_epochs(
         self , epoch0 : EpochMetricResult | None , epoch1 : EpochMetricResult | None , 

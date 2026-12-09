@@ -452,6 +452,6 @@ two indexes disagree on a route, adoption stops before moving either build. Upgr
 
 Compact training workbooks in `results/metrics/` travel in ordinary model-build
 packages. The receiver indexes them at the same relative path, so Project Archive
-shows them under Results for the matching build. Full `snapshot/metrics/` files
+shows them under Results for the matching build. Full `snapshot/metrics_full/` files
 remain on the source. TensorBoard and Optuna retain their experiment roles under
 `results/`. See the [historical backfill](../../scripts/.version_patch/README.md#training-metrics-in-0728).

@@ -25,9 +25,9 @@ The [GRU increment worklist](../../configs/schedule/worklists/astgnn_day_increme
 
 The saved training parameters, schedule and production target live in `configs/`.
 `metadata/` holds build/phase properties, schedule ownership, lifecycle state,
-and the model and evaluation manifests when available. Since v0.7.29 the
+and the model and evaluation manifests when available. Since v0.7.28 the
 model manifest shares identical effective configurations across nodes and keeps
-historical approval checksums valid. See the [compaction patch](../../scripts/.version_patch/README.md#model-manifest-compaction-in-0729).
+historical approval checksums valid. See the [compaction patch](../../scripts/.version_patch/README.md#training-metrics-in-0728).
 Training weights remain
 under `archive/`. Resume testing reads intermediate predictions and group statistics
 from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/`;

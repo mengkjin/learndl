@@ -334,8 +334,10 @@ and checksums. Model deliveries wait for verification and can then be retried.
 
 `0.7.28/001` reads the epoch tables and counts the train and validation batch
 rows for each attempt, redo, phase and epoch. It writes `results/metrics/model.*.xlsx`
-for existing source models and archived copies, keeping the original files
-under `snapshot/metrics/`. A completed summary is a checkpoint for retry.
+for existing source models and archived copies, and moves complete workbooks
+from `snapshot/metrics/` to `snapshot/metrics_full/`. A completed summary is
+a checkpoint for retry. If both directories contain different workbooks at
+the same name, the patch reports the conflict and retains both files.
 Allow a maintenance window for scanning large historical workbooks. The patch
 runner allows up to four hours per attempt.
 
@@ -348,9 +350,9 @@ metrics workbooks. An external build with a legacy workbook on disk can be
 backfilled locally. Other external builds receive their summaries from the
 publisher. Indexed external files retain their received versions.
 
-### Model manifest compaction in 0.7.29
+#### Model manifest compaction
 
-`0.7.29/001` rewrites existing source model manifests under each model's
+The same patch rewrites existing source model manifests under each model's
 lifecycle lock. It keeps the original files as `backup/model-manifests/**/*.json.gz`
 and records before/after byte counts and approval checksums in
 `backup/compacted-model-manifests.json`. Repeating the patch skips already

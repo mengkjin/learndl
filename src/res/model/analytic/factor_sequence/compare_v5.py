@@ -418,6 +418,8 @@ def _fit_detail(root, node):
     with pd.ExcelFile(path, engine="openpyxl") as book:
         train = _unique_index(read_epoch_totals(book, "train"), EPOCH_KEYS)
         valid = _unique_index(pd.read_excel(book, "valid_epoch_totals"), EPOCH_KEYS)
+    if "batch_steps" not in train:
+        raise ValueError(f"Missing training batch counts for {node} in {path}")
     curve = pd.DataFrame(
         {"TrainIC": train.rankic, "ValidIC": valid.rankic, "batch_steps": train.batch_steps}
     )

@@ -61,12 +61,12 @@ def write_summary(path: Path, tables: dict[str, pd.DataFrame]) -> None:
 
 def metric_workbooks(base: Path) -> dict[str, Path]:
     """Prefer the compact workbook for each checkpoint, falling back to historical detail."""
-    return {path.name: path for relative in ('snapshot/metrics', 'results/metrics')
+    return {path.name: path for relative in ('snapshot/metrics', 'snapshot/metrics_full', 'results/metrics')
             for path in sorted((base / relative).glob('model.*.xlsx')) if path.is_file()}
 
 
 def read_epoch_totals(book: pd.ExcelFile, dataset: str) -> pd.DataFrame:
     frame = pd.read_excel(book, f'{dataset}_epoch_totals')
-    if 'batch_steps' in frame:
+    if 'batch_steps' in frame or f'{dataset}_batch_totals' not in book.sheet_names:
         return frame
     return with_batch_steps(frame, legacy_batch_steps(book, dataset))

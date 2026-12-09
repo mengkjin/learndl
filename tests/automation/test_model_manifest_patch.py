@@ -5,17 +5,19 @@ import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
+from runpy import run_path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from src.automation.artifact_exchange.core import Config
 from src.automation.baidu_backup.capture import capture, fingerprint
-from src.automation.version_patch import Context, load_patch_support
+from src.automation.version_patch import Context
 from src.proj import PATH
 from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import ModelManifest
 
-migration = load_patch_support('0.7.29', 'compact_model_manifests')
+migration = run_path(str(PATH.main / 'scripts/.version_patch/0.7.28/001_training_metrics.py'))
 
 
 class ModelManifestTest(unittest.TestCase):
@@ -40,9 +42,11 @@ class ModelManifestTest(unittest.TestCase):
         approval = sha256(json.dumps(nodes, sort_keys=True, default=str).encode()).hexdigest()
         evaluation = target.with_name('evaluation_manifest.json')
         atomic_json(evaluation, {'artifacts': approval, 'status': 'passed'})
-        ctx = Context(root, '0.7.28', '0.7.29', root / 'patch.log', root / 'backup')
-        migration.apply(ctx)
-        self.assertTrue(migration.verify(ctx))
+        self.enterContext(patch.object(Config, 'load', return_value=Config(state=root / 'state',
+                                                                            results=root / 'results')))
+        ctx = Context(root, '0.7.27', '0.7.28', root / 'patch.log', root / 'backup')
+        migration['apply'](ctx)
+        self.assertTrue(migration['verify'](ctx))
         compact = target.read_bytes()
         self.assertLess(len(compact), len(before) // 4)
         document = json.loads(compact)
@@ -52,9 +56,9 @@ class ModelManifestTest(unittest.TestCase):
         self.assertEqual(json.loads(evaluation.read_bytes())['artifacts'], approval)
         backup = ctx.backup_dir / 'model-manifests' / target.relative_to(models).with_suffix('.json.gz')
         self.assertEqual(gzip.decompress(backup.read_bytes()), before)
-        migration.apply(ctx)
+        migration['apply'](ctx)
         self.assertEqual(compact, target.read_bytes())
-        self.assertTrue(migration.verify(ctx))
+        self.assertTrue(migration['verify'](ctx))
 
         key = weight.relative_to(root).as_posix()
         entry = {'path': key, 'offset': 0, 'length': weight.stat().st_size,
