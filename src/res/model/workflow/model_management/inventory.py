@@ -36,7 +36,10 @@ def inventory(context):
     from src.proj import MACHINE
     from src.res.model.util.core.model_path import source_models
 
+    from .tickets import TicketStore
+
     views = model_views(context.state)
+    status = TicketStore(context.config).status_by_build()
     rows = {}
 
     def add(host, origin, name, build, path, archived, external, preview_only=False):
@@ -78,6 +81,13 @@ def inventory(context):
         saved_build = properties.get('build', {})
         identity = load(base / 'build.json', {}).get('build', {}) if row['external'] else saved_build
         row['fingerprint'] = identity.get('fingerprint')
+        if row['external']:
+            ticket = status.get((row['host'], row['fingerprint']), {})
+            row.update(ticket)
+            if row.get('server_name'):
+                row['local_name'] = row['name']
+                row['name'] = row['server_name']
+                row['short_name'] = ModelPath(row['name']).model_name
         row['created_at'] = identity.get('created_at') or saved_build.get('created_at')
         if not row['created_at'] and not row['external'] and not row['preview_only']:
             with suppress(OSError):

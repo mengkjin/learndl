@@ -311,9 +311,77 @@ async function refreshManagement(){
  catch(error){$('management-error').textContent=t('catalogError')+' · '+error.message;}
  finally{refreshing=false;}
 }
-async function renderManagement(){
+const serverActions={
+ archive:['归档服务器模型','Archive server model'],
+ restore_archive:['恢复服务器模型','Restore server model'],
+ rename:['更改服务器模型名称','Rename server model'],
+ renumber:['更改服务器模型编号','Renumber server model'],
+};
+const ticketStates={
+ draft:['待确认','Awaiting confirmation'],queued:['等待服务器回执','Awaiting server receipt'],
+ succeeded:['已完成','Completed'],rejected:['已拒绝','Rejected'],
+};
+function ticketTitle(ticket){return tr(...serverActions[ticket.operation]);}
+function openModelTicket(ticket){
+ const {node,body}=modal(ticketTitle(ticket));
+ body.append(element('p',[ticket.host,ticket.build,tr(...ticketStates[ticket.status])].join(' · ')),
+  element('p',ticket.name+' → '+ticket.target),
+  element('p',tr('工单号','Ticket ID')+' · '+ticket.id));
+ if(ticket.operation==='archive')body.append(element('p',ticket.include_snapshot?
+  tr('完整归档，保留 snapshot/','Full archive including snapshot/'):
+  tr('精简归档，省略 snapshot/。恢复后可能需要重新计算测试数据。','Compact archive without snapshot/. Evaluation may need to be recomputed after restore.')));
+ if(ticket.error)body.append(element('p',ticket.error));
+ if(ticket.status!=='draft')return;
+ const submit=button(tr('确认执行','Confirm execution'),async()=>{
+  submit.disabled=true;
+  try{
+   await api('/api/action',{action:'confirm_model_ticket',id:ticket.id});
+   node.close();await refreshManagement();
+  }catch(error){body.append(element('p',error.message));submit.disabled=false;}
+ });
+ body.append(element('p',tr('确认后工单进入队列，服务器收到后执行。','Confirmation queues the ticket for execution on the server.')),submit);
+}
+function modelTicketHistory(tickets){
+ const {body}=modal(tr('服务器工单历史','Server ticket history'));
+ if(!tickets.length){body.append(label('p','noRecord'));return;}
+ for(const ticket of [...tickets].reverse()){
+  const item=button([formatDate(ticket.created_at),ticketTitle(ticket),ticket.target,ticket.build,
+   tr(...ticketStates[ticket.status])].join(' · '),()=>openModelTicket(ticket));
+  const line=element('p');line.append(item);body.append(line);
+ }
+}
+function createModelTicket(model,operation){
+ const {node,body}=modal(tr(...serverActions[operation]));
+ body.append(element('p',[model.host,model.server_name||model.source_name,model.build].join(' · ')));
+ const input=element('input'), snapshot=element('input');
+ if(operation==='archive'){
+  snapshot.type='checkbox';snapshot.checked=true;
+  const option=element('label');
+  option.append(snapshot,tr(' 保留 snapshot/（完整归档）',' Include snapshot/ (full archive)'));
+  body.append(option);
+ }else{
+  input.type='text';const field=element('label');
+  field.append(operation==='renumber'?tr('目标编号（1 表示无后缀）','Target number (1 removes the suffix)'):
+   operation==='restore_archive'?tr('恢复名称，可留空使用原名','Restore name (blank uses the original)'):
+   tr('目标名称，可带 @编号','New name with an optional @number'), ' ',input);
+  body.append(field);
+ }
+ const submit=button(tr('创建待确认工单','Create draft ticket'),async()=>{
+  submit.disabled=true;
+  try{
+   const ticket=await (await api('/api/action',{action:'create_model_ticket',id:model.id,operation,
+    value:input.value.trim(),include_snapshot:operation!=='archive'||snapshot.checked})).json();
+   node.close();openModelTicket(ticket);await refreshManagement();
+  }catch(error){body.append(element('p',error.message));submit.disabled=false;}
+ });
+ body.append(submit);
+}
+let ticketSignature;
+const ticketStateKey=tickets=>JSON.stringify(tickets.map(ticket=>[ticket.id,ticket.status]));
+async function renderManagement(data){
  const pane=$('management');$('management-error').textContent='';
- const {records}=await (await api('/api/model-management')).json();
+ const {records,tickets=[],ticket_host:ticketHost}=data??await (await api('/api/model-management')).json();
+ ticketSignature=ticketStateKey(tickets);
  const table=element('table'),head=table.createTHead(),titles=head.insertRow(),
  body=table.createTBody(),scroll=element('div'),toolbar=element('div'),countLabel=element('small');
  scroll.className='management-table';scroll.append(table);toolbar.className='toolbar';
@@ -349,7 +417,7 @@ async function renderManagement(){
    input.oninput=()=>{managementFilters[key]=input.value;draw();};cell.append(input);controls[key]=input;
   }
  }
- titles.append(label('th','rename'),label('th','goTo'));
+ titles.append(element('th',tr('服务器原件','Server original')),label('th','goTo'));
  function matches(row){
   for(const [key,,type] of columns){
    const value=managementFilters[key];if(!value?.length)continue;
@@ -389,13 +457,23 @@ async function renderManagement(){
     else if(key==='build'){cell.textContent=model.build.replace(/^build/,'')||'—';cell.title=model.build;}
     else cell.textContent=(key==='host'?model.host_display:model[key])||model[key]||'—';
    }
-   const renameButton=action('rename',()=>{
-    const {node,body}=modal(t('rename'));const input=element('input');input.type='text';
-    input.value=model.short_name;
-    body.append(element('p',model.name),input,action('reviewChanges',()=>{node.close();return confirmOperation('rename',[{id:model.id,value:input.value}]);}));
-   });
-   bindings.delete(renameButton);renameButton.textContent='✎';localized(renameButton,()=>t('rename'),'title');localized(renameButton,()=>t('rename'),'aria-label');
-   row.insertCell().append(renameButton);
+   const server=row.insertCell();
+   if(model.external){
+    server.append(element('span',model.server_archived===true?tr('已归档','Archived'):
+     model.server_archived===false?tr('活动','Active'):tr('待服务器确认','Unverified')));
+    if(model.last_ticket){
+     const ticket=model.last_ticket;
+     const caption=ticket.status==='rejected'?tr('上次操作被拒绝','Last operation rejected'):tr(...ticketStates[ticket.status]);
+     server.append(' ',button(caption,()=>openModelTicket(ticket)));
+    }
+    if(ticketHost===model.host&&model.fingerprint&&!model.preview_only){
+     const menu=element('details');menu.append(element('summary',tr('服务器操作','Server actions')));
+     for(const operation of Object.keys(serverActions)){
+      menu.append(button(tr(...serverActions[operation]),()=>createModelTicket(model,operation)));
+     }
+     server.append(menu);
+    }
+   }else server.textContent='—';
    const go=element('a','↗');localized(go,()=>t('goTo'),'title');localized(go,()=>t('goTo'),'aria-label');go.href='/preview?'+new URLSearchParams({model:model.model_id,build:model.build,hidden:'1',archived:model.archived?'1':'0'});
    go.onclick=event=>{
     event.preventDefault();options.goTo(new URL(go.href).search);
@@ -405,18 +483,39 @@ async function renderManagement(){
  }
  const summary=()=>tr('已选 ','Selected ')+managementChecked.size+' · '+visible.length+'/'+records.length;
  localized(countLabel,summary);
- function updateCount(){countLabel.textContent=summary();}
- for(const operation of ['hide','show','archive','restore_archive','renumber']){
-  const b=button(()=>t(operation==='renumber'?'batchRename':operation),()=>{
+ const copyButtons=[];
+ const externalIds=new Set(records.filter(model=>model.external).map(model=>model.id));
+ function updateCount(){
+  countLabel.textContent=summary();
+  const copiesSelected=managementChecked.size>0&&[...managementChecked].every(id=>externalIds.has(id));
+  for(const button of copyButtons){
+   button.disabled=!copiesSelected;
+   button.title=copiesSelected?'':tr('请只选择已接收的模型副本','Select received model copies only');
+  }
+ }
+ const localLabels={archive:['归档本机副本','Archive local copy'],restore_archive:['恢复本机副本','Restore local copy']};
+ for(const operation of ['hide','show','archive','restore_archive']){
+  const b=button(()=>localLabels[operation]?tr(...localLabels[operation]):t(operation),()=>{
    if(!managementChecked.size)return;
-   return confirmOperation(operation,[...managementChecked].map(id=>({id,value:operation==='renumber'?'1':undefined})));
+   return confirmOperation(operation,[...managementChecked].map(id=>({id})));
   });toolbar.append(b);
+  if(localLabels[operation])copyButtons.push(b);
  }
  toolbar.append(action('selectVisible',()=>{for(const row of visible)managementChecked.add(row.id);draw();}),
   action('invert',()=>{for(const row of visible){if(managementChecked.has(row.id))managementChecked.delete(row.id);else managementChecked.add(row.id);}draw();}),
-  action('clear',()=>{managementChecked.clear();draw();}),action('operationHistory',showHistory),countLabel);
+  action('clear',()=>{managementChecked.clear();draw();}),action('operationHistory',showHistory),
+  button(tr('服务器工单','Server tickets'),()=>modelTicketHistory(tickets)),countLabel);
+ if(!ticketHost&&records.some(model=>model.external)){
+  toolbar.append(element('small',tr('服务器工单尚未配对','Server ticket pairing is not configured')));
+ }
 
- pane.replaceChildren(filterSection,list);draw();
+ const rejected=records.filter(model=>model.last_ticket?.status==='rejected');
+ const alerts=element('div');alerts.setAttribute('role','alert');
+ for(const model of rejected){
+  alerts.append(button(tr('服务器拒绝工单','Server ticket rejected')+' · '+model.name+' · '+model.build,
+   ()=>openModelTicket(model.last_ticket)));
+ }
+ pane.replaceChildren(alerts,filterSection,list);draw();
 }
 function setup(){
  localized($('filter-title'),()=>modelPage?tr('模型属性、产物与日期','Model properties, artifacts and dates'):tr('邮件来源、类型与状态','Mail source, type and status'));
@@ -896,7 +995,9 @@ function renderModels(records,query){
  actions.className='actions model-actions';files.className='model-files';
  const heading=element('div');heading.className='row model-heading';
  heading.append(element('h2',m.name));
- const caption=localized(element('small'),()=>m.host+' · '+(m.build||t('history')));
+ const caption=localized(element('small'),()=>[m.host,m.build||t('history'),
+  m.server_archived===true?tr('服务器已归档','Archived on server'):
+   m.server_archived===false?tr('服务器当前可用','Active on server'):''].filter(Boolean).join(' · '));
  const picker=element('div');
  if(!m.build&&versions.some(v=>v.batch)){
   const select=field('metadata-version','history');
@@ -1302,6 +1403,17 @@ async function details(r){
  const message=await response.text();
  if(message.trim())content.textContent=message;else localized(content,()=>t('noBody'));
 }
+const ticketPoll=modelPage&&managing?setInterval(async()=>{
+ if(!root.isConnected||document.hidden||root.closest('[hidden]')||root.querySelector('dialog[open]')||refreshing||
+    root.contains(document.activeElement)&&document.activeElement.matches('input'))return;
+ refreshing=true;
+ try{
+  const data=await (await api('/api/model-management')).json();
+  if(ticketStateKey(data.tickets||[])!==ticketSignature)await renderManagement(data);
+ }catch(error){
+  if(error.name!=='AbortError')$('management-error').textContent=t('catalogError')+' · '+error.message;
+ }finally{refreshing=false;}
+},15000):null;
 if(!modelPage||!managing)setup();
 restorePage();
 if(!managing&&filters.has('archived'))$('view').value=filters.get('archived')==='1'?'archived':'active';
@@ -1316,11 +1428,14 @@ async function load(){
 return {
  load, save:savePage,
  display(language, layout){
+  const changed=lang!==language;
   lang=language;
+  if(modelPage&&managing&&changed)void refreshManagement();
   if(modelPage&&!managing)root.querySelector('.layout').dataset.layout=layout;
   updateLanguage();
  },
  dispose(){
+  if(ticketPoll!==null)clearInterval(ticketPoll);
   events.abort();
   previewRequest?.abort();
   if(blobURL)URL.revokeObjectURL(blobURL);

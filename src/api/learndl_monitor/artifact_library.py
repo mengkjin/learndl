@@ -194,9 +194,14 @@ class Library:
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
         else:
+            from src.res.model.workflow.model_management.tickets import TicketStore
+
+            ticket_status = TicketStore(self.config).status_by_build()
             for folder, index in archived_builds(self.config):
+                ticket = ticket_status.get((index['host'], index['build'].get('fingerprint')), {})
                 common = dict(host=index['host'], model=index['model'], model_root=folder,
-                              display_name=folder.parent.name,
+                              display_name=ticket.get('server_name', folder.parent.name),
+                              server_archived=ticket.get('server_archived'),
                               physically_archived=len(folder.relative_to(self.config.results / 'external/models').parts) == 4,
                               lock=None, build=folder.name,
                               historical=index['build'].get('estimated', False))

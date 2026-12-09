@@ -69,8 +69,9 @@ def locate_build(config, manifest, target):
     model = manifest.get('experiment') or manifest['task']
     fingerprint = manifest.get('model_build', {}).get('fingerprint')
     matches = [folder for folder, index in archived_builds(config, pending=True)
-               if index['host'] == host and index['model'] == model
-               and (index['build'].get('fingerprint') == fingerprint if fingerprint else folder.name == target.name)]
+               if index['host'] == host
+               and (index['build'].get('fingerprint') == fingerprint if fingerprint
+                    else index['model'] == model and folder.name == target.name)]
     if len(matches) > 1:
         raise ValueError('Multiple local locations for this build')
     return matches[0] if matches else target
@@ -314,8 +315,10 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
         if existing.get('legacy_attribution'):
             identity = identity | {'legacy_attribution': existing['legacy_attribution']}
         index['build'] = identity
-    if (index['host'], index['model']) != (manifest.get('host') or 'unknown',
-                                          manifest.get('experiment') or manifest['task']):
+    same_fingerprint = not legacy and existing.get('fingerprint') == identity['fingerprint']
+    if index['host'] != (manifest.get('host') or 'unknown') or (
+        not same_fingerprint and index['model'] != (manifest.get('experiment') or manifest['task'])
+    ):
         raise ValueError('Model build belongs to a different source')
     target.mkdir(parents=True, exist_ok=True)
     pending = target / PENDING

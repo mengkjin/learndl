@@ -34,3 +34,8 @@ from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/
 current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
+
+Model Management keeps received copies separate from server originals. Use a confirmed
+ticket to pack, restore, rename or renumber a server build. A compact archive retains
+weights and reports, while resumed evaluation may need to rebuild intermediate data.
+See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).

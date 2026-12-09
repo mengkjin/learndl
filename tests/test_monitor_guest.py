@@ -167,8 +167,13 @@ class GuestAccessTest(unittest.TestCase):
                 self.assertEqual(model('/api/action', dict(operation, action=action))[0], 403)
                 self.assertEqual(management('/api/action', dict(operation, action=action))[0], 403)
             manage.assert_not_called()
-            self.assertEqual(management('/api/action', operation, guest=False)[0], 200)
-            manage.assert_called_once()
+            self.assertEqual(management('/api/action', operation, guest=False)[0], 409)
+            manage.assert_not_called()
+            for action in ('plan_models', 'apply_models'):
+                local_copy = dict(operation, action=action, operation='archive')
+                self.assertEqual(management('/api/action', local_copy, guest=False)[0], 200)
+                manage.assert_called_with(catalog.management_context(), 'archive', local_copy['items'],
+                                          apply=action == 'apply_models', copies_only=True)
         self.assertEqual(mail('/')[0], 302)
         self.assertEqual(mail('/manage')[0], 302)
         self.assertEqual(mail('/manage', guest=False)[0], 302)

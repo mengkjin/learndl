@@ -387,8 +387,14 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
         files = [{'path': p.relative_to(payload).as_posix(), 'size': p.stat().st_size, 'sha256': digest(p)}
                  for p in sorted(payload.rglob('*')) if p.is_file()]
         if build is not None:
-            state_path = real_tree(config.state / 'model_updates' / component(config.source_host) /
-                                   component(experiment) / (build['fingerprint'] + '.json'))
+            updates = real_tree(config.state / 'model_updates' / component(config.source_host))
+            state_path = updates / (build['fingerprint'] + '.json')
+            if not state_path.exists():
+                previous = list(updates.glob('*/' + state_path.name))
+                if len(previous) > 1:
+                    raise ValueError('Multiple publication ledgers claim this model build')
+                if previous:
+                    atomic_json(state_path, json.loads(real_tree(previous[0]).read_text()))
             state = json.loads(state_path.read_text()) if state_path.exists() else {'sequence': 0, 'files': {}}
             # Persist sequence reservations before preparing the immutable outbox.
             # A crash can resend unchanged files but can never reuse a sequence.

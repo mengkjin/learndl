@@ -141,7 +141,14 @@ def main(kind, *, state=STATE):
                 if url.path == '/api/model-management' and model_worker:
                     from src.res.model.workflow.model_management import MOVE_JOURNAL, inventory
 
-                    return self.reply({'records': list(inventory(catalog.management_context()).values()),
+                    records = list(inventory(catalog.management_context()).values())
+                    ticket_data = {}
+                    if management:
+                        from src.res.model.workflow.model_management.tickets import TicketStore
+
+                        tickets = TicketStore(catalog.config)
+                        ticket_data = {'tickets': tickets.list(), 'ticket_host': tickets.paired_server()}
+                    return self.reply({'records': records, **ticket_data,
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
                 if url.path == '/api/restart-needed':
                     return self.reply({'files': project_code(created)})
@@ -192,19 +199,34 @@ def main(kind, *, state=STATE):
                             shutil.copyfileobj(stream, self.wfile, 1024 * 1024)
                         return
                     return self.reply({'error': 'Unknown model comparison operation'}, 400)
+                if management and action in ('create_model_ticket', 'confirm_model_ticket'):
+                    from src.res.model.workflow.model_management import inventory
+                    from src.res.model.workflow.model_management.tickets import TicketStore
+
+                    tickets = TicketStore(catalog.config)
+                    if action == 'confirm_model_ticket':
+                        return self.reply(tickets.confirm(data['id']))
+                    row = inventory(catalog.management_context())[data['id']]
+                    return self.reply(tickets.create(row, data['operation'], data.get('value', ''),
+                                                     data.get('include_snapshot') is not False))
                 if management and action not in ('history_models', 'undo_models', 'plan_models', 'apply_models'):
                     return self.reply({'error': 'Unknown model management operation'}, 400)
                 if action in ('history_models', 'undo_models') and management:
                     from src.res.model.workflow.model_management import operation_history, undo_latest
 
-                    return self.reply(operation_history(catalog.management_context()) if action == 'history_models'
-                                      else undo_latest(catalog.management_context(), apply=data.get('apply') is True, expected=data.get('operation_id')))
+                    context = catalog.management_context()
+                    if action == 'history_models':
+                        return self.reply(operation_history(context))
+                    return self.reply(undo_latest(context, apply=data.get('apply') is True,
+                                                  expected=data.get('operation_id'), copies_only=True))
                 if action in ('plan_models', 'apply_models') and (management or
                         kind == 'model_preview' and data.get('operation') == 'hide'):
                     from src.res.model.workflow.model_management import manage
 
+                    if data['operation'] in ('rename', 'renumber'):
+                        raise ValueError('Submit a server model ticket to change a name or number')
                     return self.reply(manage(catalog.management_context(), data['operation'], data['items'],
-                                             apply=action == 'apply_models'))
+                                             apply=action == 'apply_models', copies_only=True))
                 if action in ('archive', 'unarchive', 'delete', 'restore', 'purge') and kind == 'mail_archive':
                     ids = data['ids']
                     if not isinstance(ids, list) or len(ids) > 500 or not all(isinstance(i, str) for i in ids):

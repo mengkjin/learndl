@@ -455,3 +455,52 @@ packages. The receiver indexes them at the same relative path, so Project Archiv
 shows them under Results for the matching build. Full `snapshot/metrics_full/` files
 remain on the source. TensorBoard and Optuna retain their experiment roles under
 `results/`. See the [historical backfill](../../scripts/.version_patch/README.md#training-metrics-in-0728).
+
+## 服务器模型管理工单
+
+项目控制台的「模型管理」区分本机副本与服务器原件。本机可以隐藏、恢复显示、
+归档或移回已接收的副本。选择原件或混选原件与副本时，控制台会禁用这两个副本操作。服务器原件的归档、恢复、改名和改编号使用工单。
+在本机创建草稿后，由同一位管理员在详情页确认。只有确认的工单进入投递队列。
+工单历史保留执行结果，恢复或改回原名需要创建新工单。
+
+### 配对和定时处理
+
+在双方已启用的 Artifact Exchange 私有状态目录中，各创建权限为 `0600` 的
+`model_ticket_peer.json`。填写相同的 `client`、`server` 和 `key`：
+前两项与各自配置中的 `source_host` 完全一致，`key` 为同一随机 32 字节密钥
+的十六进制字符串。可用 `openssl rand -hex 32` 生成一次。通过受信途径复制密钥，
+配置文件放在私有目录，不放进 Syncthing 共享或 Git。接收端使用现有 receiver 角色，
+服务器使用 publisher 角色。
+
+在两台机器的项目目录中，用项目账户定期执行以下命令，例如每分钟由现有调度器
+启动一次。服务器即使不打开浏览器也能执行工单。代码升级后下次调用读取新代码。
+
+```sh
+.venv/bin/python -m src.res.model.workflow.model_management.ticket_service tick
+```
+
+如启用 SSH，在接收端的配对文件增加 `ssh_alias`，使用已验证服务器主机密钥的
+OpenSSH 别名。为该别名使用专用密钥，在服务器限制该密钥只能执行下列命令。
+将项目根目录设置为密钥受限命令的工作目录，使用完整的项目 Python 路径，
+并用 OpenSSH 的 `restrict` 关闭转发等扩展能力。
+
+```sh
+.venv/bin/python -m src.res.model.workflow.model_management.ticket_service ssh
+```
+
+SSH 入口只登记签名工单或返回已有回执，服务器的定时任务执行文件操作。
+Syncthing 传输同一份带签名的请求和回执，任一路径可独立完成交付。
+共享目录暂时无法写入时，服务器仍执行已收到的工单并保存回执，SSH 可直接取回。共享目录恢复后自动补投。双方轮换配对密钥后，排队的工单与已完成的回执使用新密钥签名，保留原工单号和完成时间。
+网络恢复后会继续处理原工单号。私有状态中的工单、已完成回执和归档登记
+应随服务器备份保留，特别是在重装或还原系统时。
+
+### 归档和恢复
+
+归档默认保留完整模型。精简归档省略可重算的 `snapshot/` 内容，保留仍在旧路径
+中的模型及评估清单。精简恢复后，增量测试和分析可能需要重新计算。
+权重、配置、元数据和结果均在包内。`models/archive/build_packages/` 以模型名、
+build 和指纹区分压缩包，保留校验清单。读取目录失败时保留原件，后续重试。归档移走原目录后即使进程中断，同名重建也使用独立指纹；旧工单从已暂存的原件继续。恢复经过校验并保留压缩包。
+有生产或排期引用的目标、正在使用的实验实例会阻止操作，训练或测试锁占用时会等待。
+如果目标名称后来被占用，服务器拒绝原工单。管理页警告和旧 build 行均可打开回执。
+源端名称和归档状态在成功回执后更新。已收到的产物仍保留在本机原索引位置，
+这样旧书签、文件和实验入口可以继续使用。

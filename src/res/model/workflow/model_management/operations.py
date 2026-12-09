@@ -91,7 +91,16 @@ def _finish(context, journal, operation):
         fsync_dir(journal.parent)
 
 
-def manage(context, action, items, *, apply=False, entry='web'):
+def _ensure_idle(context, source):
+    if context.running_instances and any(
+        real_tree(value).is_relative_to(source)
+        for instance in context.running_instances()
+        for value in (instance.get('source'), instance.get('archive_source')) if value
+    ):
+        raise ValueError('Stop the running experiment for this model before moving it')
+
+
+def manage(context, action, items, *, apply=False, entry='web', copies_only=False):
     recovering = action == 'recover' and apply and items == []
     if not recovering and (action not in ACTIONS or not isinstance(items, list) or not 0 < len(items) <= 500):
         raise ValueError('Select up to 500 builds and a supported operation')
@@ -110,6 +119,19 @@ def manage(context, action, items, *, apply=False, entry='web'):
         if not recovering and (context.state / 'undo_move.json').exists():
             raise ValueError('Complete the interrupted undo before starting another operation')
         resumed = load(journal) if apply else None
+        catalog = None
+        if copies_only:
+            if action not in ('hide', 'show', 'archive', 'restore_archive'):
+                raise ValueError('Use a server ticket for this model operation')
+            if resumed and not resumed['row']['external']:
+                raise ValueError('Complete the interrupted source operation from the CLI')
+            if action in ('archive', 'restore_archive'):
+                catalog = inventory(context)
+                eligible = {key for key, row in catalog.items() if row['external']}
+                if resumed and resumed['action'] == action:
+                    eligible.add(resumed['row']['id'])
+                if any(item['id'] not in eligible for item in items):
+                    raise ValueError('Select only received copies for local archive or restore')
         if resumed:
             pending = resumed
             source = real_tree(pending['source'])
@@ -119,7 +141,9 @@ def manage(context, action, items, *, apply=False, entry='web'):
                 _finish(context, journal, pending)
         if recovering:
             return [{'ok': True}] if resumed else []
-        catalog, results, reserved = inventory(context), [], set()
+        if catalog is None or resumed:
+            catalog = inventory(context)
+        results, reserved = [], set()
         history_path = context.state / 'model_history.json'
         history = operation_history(context)
         batch: dict[str, Any] = dict(id=uuid4().hex, time=datetime.now(timezone.utc).isoformat(), entry=entry,
@@ -156,12 +180,7 @@ def manage(context, action, items, *, apply=False, entry='web'):
                             marker = real_tree(source / '.lifecycle.lock')
                             if apply or marker.exists():
                                 guards.enter_context(portalocker.Lock(str(marker), timeout=0))
-                        if context.running_instances and any(
-                            real_tree(value).is_relative_to(source)
-                            for instance in context.running_instances()
-                            for value in (instance.get('source'), instance.get('archive_source')) if value
-                        ):
-                            raise ValueError('Stop the running experiment for this model before moving it')
+                        _ensure_idle(context, source)
                         if apply:
                             operation = dict(row=row, name=name, source=str(source), target=str(target), action=action, history_id=batch['id'])
                             atomic_json(journal, operation)
@@ -196,7 +215,7 @@ def operation_history(context):
     return load(context.state / 'model_history.json', [])
 
 
-def undo_latest(context, *, apply=False, expected=None):
+def undo_latest(context, *, apply=False, expected=None, copies_only=False):
     """Undo the latest batch, keeping files received since the original action."""
     with ExitStack() as locks:
         locks.enter_context(locked(context.config, 'receive'))
@@ -205,6 +224,9 @@ def undo_latest(context, *, apply=False, expected=None):
         batch = next((item for item in reversed(history) if item['changes'] and not item['undone']), None)
         if batch is None:
             return {'changes': [], 'ok': False, 'error': 'No operation to undo'}
+        if copies_only and any(change['target'] != change['source'] and not change['row']['external']
+                               for change in batch['changes']):
+            raise ValueError('Source model moves cannot be undone from local copy management')
         if apply and expected is not None and batch['id'] != expected:
             raise ValueError('The latest operation changed. Review undo again.')
         pending_undo = context.state / 'undo_move.json'

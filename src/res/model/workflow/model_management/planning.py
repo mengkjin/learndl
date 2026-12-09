@@ -7,12 +7,12 @@ import re
 from src.automation.artifact_exchange.core import component
 from src.shared.file_ops import real_tree
 
-__all__ = ['ACTIONS', 'destination']
+__all__ = ['ACTIONS', 'destination', 'renamed_model', 'same_model_type']
 
 ACTIONS = {'hide', 'show', 'archive', 'restore_archive', 'rename', 'renumber'}
 
 
-def _name(model_name, action, value):
+def renamed_model(model_name, action, value):
     from src.res.model.util.core.basic import combine_full_name, parse_model_input
 
     fields = parse_model_input(model_name)
@@ -33,11 +33,19 @@ def _name(model_name, action, value):
     return combine_full_name(**fields)
 
 
+def same_model_type(source, target):
+    from src.res.model.util.core.basic import parse_model_input
+
+    old, new = parse_model_input(source), parse_model_input(target)
+    keys = ('module_type', 'module_name', 'st')
+    return new['full_name'] == target and all(old[key] == new[key] for key in keys)
+
+
 def destination(context, row, action, value, reserved):
     from src.res.model.util.core.model_path import ModelPath
 
     source = real_tree(row['path'])
-    name = row['name']
+    name = row.get('local_name', row['name'])
     if action in ('hide', 'show'):
         return name, source
     if row['preview_only']:
@@ -45,7 +53,7 @@ def destination(context, row, action, value, reserved):
     if action == 'archive' and row['archived'] or action == 'restore_archive' and not row['archived']:
         raise ValueError('The selected build is already in the requested archive state')
     if action in ('rename', 'renumber'):
-        name = _name(name, action, value)
+        name = renamed_model(name, action, value)
     if row['external']:
         root = context.config.results / 'external/models'
         relative = source.relative_to(root)
