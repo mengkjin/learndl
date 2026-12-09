@@ -49,8 +49,9 @@ class ScheduleConfigTest(unittest.TestCase):
                 duration(value)
         self.assertEqual(default_jobs({'jobs': {}}), ())
         old = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
-        self.assertEqual([job.name for job in default_jobs(old)], ['email_outbox', 'task_lifecycle', 'cli_recovery'])
-        self.assertEqual(default_jobs({'jobs': {'cli_recovery': {'enabled': False}, 'email_outbox': {'enabled': False}}}), ())
+        with patch('src.automation.watchdog.MACHINE.cuda_server', False):
+            self.assertEqual([job.name for job in default_jobs(old)], ['email_outbox', 'task_lifecycle', 'cli_recovery'])
+            self.assertEqual(default_jobs({'jobs': {'cli_recovery': {'enabled': False}, 'email_outbox': {'enabled': False}}}), ())
 
     def test_autorun_numbers_can_change_without_changing_the_entrypoint(self):
         with tempfile.TemporaryDirectory() as temp:

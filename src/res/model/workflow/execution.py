@@ -80,6 +80,8 @@ class ScheduleWorklist:
             task.func_return = None
 
         gc.collect()
+        if getattr(getattr(task, 'result', None), 'outcome', None) == 'deferred':
+            return
         if torch.cuda.is_available():
             torch.cuda.synchronize()
             torch.cuda.empty_cache()
@@ -111,6 +113,7 @@ class ScheduleWorklist:
     def _run(self) -> None:
         import portalocker
 
+        from src.proj.util.script.result import TrainingCudaUnavailable
         from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
         from src.res.model.util.training_history import collect_training_runs
         from src.automation.scheduling.training_maintenance import TrainingPaused, continuation, worklist_entry
@@ -239,12 +242,20 @@ class ScheduleWorklist:
                                     **({'lifecycle_options': entry['lifecycle']} if entry.get('lifecycle') else {}),
                                     resume_selection='latest' if automatic else 'interactive',
                                 )
+                            result = getattr(task, 'result', None)
+                            if result is not None and result.outcome == 'deferred':
+                                raise TrainingCudaUnavailable(result.reason)
                             if not (task.success and task.execution_success and runs
                                     and all(run['status'] == 'success' for run in runs)):
                                 raise RuntimeError(f'Schedule [{schedule_name}] did not complete successfully')
                             # A pull/edit during training must not certify the new configuration.
                             if state.revisions(schedule_name) != revisions:
                                 raise RuntimeError('Worklist or schedule changed during training; completion not cached')
+                        except TrainingCudaUnavailable as exc:
+                            state.save(status='deferred', error=str(exc), **details)
+                            if automatic:
+                                raise AutomaticDeferred(str(exc)) from exc
+                            raise
                         except TrainingPaused as pause:
                             state.save(status='paused', maintenance_resume_id=pause.ticket['id'], **details)
                             raise

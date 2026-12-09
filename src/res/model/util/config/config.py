@@ -1101,6 +1101,9 @@ class ModelConfig(BaseModelConfig):
     def start_model(self, *, before_prepare=None):
         self.start_time = datetime.now()
         self.process_parser()
+        if 'fit' in self.queue_of_stages and MACHINE.cuda_server:
+            from src.automation.scheduling.cuda_health import require_training_cuda
+            require_training_cuda()
         if before_prepare is not None:
             before_prepare(self)
         from src.res.model.util.schedule_output import guard_model_source, saved_reference

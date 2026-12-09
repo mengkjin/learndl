@@ -74,7 +74,7 @@ class NotificationAPI:
     @classmethod
     def check_cuda_status(cls):
         """
-        Log CUDA availability on platform servers and optionally email diagnostics on failure.
+        Log CUDA availability on platform servers. Watchdog owns incident emails.
 
         [API Interaction]:
           expose: true
@@ -92,23 +92,7 @@ class NotificationAPI:
         elif torch.cuda.is_available(): 
             Logger.success(f'Server {MACHINE.name} CUDA is available')
         else:
-            Logger.error(f'Server {MACHINE.name} CUDA Failed , please check the cuda status, possible solution:')
-        
-            title = f'Server CUDA Failed'
-            body = f"""Server {MACHINE.name} CUDA Failed , please check the cuda status, possible solution: 
-            sudo apt purge nvidia-*
-            sudo apt install nvidia-driver-535
-            sudo reboot
-
-            lsmod | grep nvidia
-            nvidia-smi
-            """
-            recipient = 'mengkjin@163.com'
-            
-            try:
-                Email.send(title , body , recipient , confirmation_message='CUDA Status')
-            except Exception as e:
-                Logger.error(f'Failed to send email to notify CUDA status: {e}')
+            Logger.error(f'Server {MACHINE.name} CUDA Failed, please check the CUDA status')
 
     @classmethod
     def email_to_fanghan(cls , test : bool = False):

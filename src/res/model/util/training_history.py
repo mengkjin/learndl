@@ -180,6 +180,7 @@ def record_training(func):
     """Record the shared training lifecycle; failure must propagate to ScriptTool."""
     @wraps(func)
     def wrapped(self, *args, **kwargs):
+        from src.proj.util.script.result import TrainingCudaUnavailable
         from src.automation.scheduling.maintenance_gate import script_permit
         from src.automation.scheduling.training_maintenance import TrainingPaused, previous_training_run
         with script_permit():
@@ -193,6 +194,9 @@ def record_training(func):
                     result = func(self, *args, **kwargs)
                 finally:
                     Save.async_wait_all(caller_name='training_history')
+            except TrainingCudaUnavailable as exc:
+                run.finish('paused', exc)
+                raise
             except TrainingPaused as pause:
                 run.data['maintenance'] = pause.ticket['maintenance']
                 run.data['checkpoint_node'] = pause.ticket['node']

@@ -28,9 +28,9 @@ if (auto_refresh_interval := Const.Pref.interactive.get('auto_refresh_interval' 
 def main() -> None:
     """Bootstrap and run the Streamlit app.
 
-    Prints project info, builds the multi-page navigation object, and runs it.
+    Checks server CUDA availability, then builds and runs the page navigation.
     """
-    Proj.print_info(once_type = 'os')
+    Proj.check_server_cuda(once_type = 'os')
     pg = page_setup()
     pg.run()
     

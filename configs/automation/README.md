@@ -724,6 +724,14 @@ policy. Watchdog state records attempts, sent and remaining counts, lock content
 and errors. SMTP acceptance followed by a crash before local deletion can still
 result in a later duplicate; this is not an exactly-once delivery protocol.
 
+## CUDA 健康巡检
+
+Watchdog 的 `cuda_health` 默认每 60 秒在标记为 `cuda_server` 的机器上启动独立的 PyTorch 进程初始化 CUDA，超时为 20 秒。首次失败和随后首次恢复各向原 CUDA 告警收件人发送一封邮件。事件与投递回执持久化；重启保留故障状态，投递失败按事件顺序重试。每日更新继续记录诊断，CUDA 故障邮件统一由 Watchdog 投递。故障邮件给出重启及重启无效后的驱动排查步骤。此检查针对驱动初始化，单个训练进程的显存耗尽或算子错误仍由任务报告。
+
+CUDA 初始化失败和探针无法运行分别记录并通知。探针超时、导入 PyTorch 失败等情况保留最后一次确定的 CUDA 状态。CUDA 已确认失效时，任务中心没有 starting/running 记录即视为空闲；空闲处理入口目前为空。Watchdog 只发邮件，业务队列继续按原有规则派发。旧配置缺少 `cuda_health` 时，CUDA 服务器默认启用邮件巡检，显式关闭仍生效。旧版 CUDA 排空标记迁移时，先在准入锁内为已排队请求登记重放，再释放标记。
+
+服务器新训练在准备模型前独立复查 CUDA，失效或探测结果未知时暂缓退出。纯测试及非 CUDA 主机继续走原有流程。诊断后可由管理员在确认目标 GPU 没有使用者且硬件支持时手动执行 GPU reset。任务中心空闲只描述项目任务状态，GPU 占用需单独核实。
+
 ## 邮件大小、积压恢复与告警
 
 邮件默认以 **30,000,000 字节的完整 SMTP MIME** 为上限（含 Base64、正文、邮件头和 CRLF）。

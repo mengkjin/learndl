@@ -19,6 +19,16 @@ from src.res.model.util.lifecycle import ModelLifecycle, _read, _write, _digest,
 
 
 class ModelUpdateOutcomeTest(unittest.TestCase):
+    def test_unavailable_cuda_defers_fit_before_model_preparation(self):
+        from src.proj import MACHINE
+        from src.proj.util.script.result import TrainingCudaUnavailable
+        config = Mock(queue_of_stages=['data', 'fit'])
+        with (patch.object(MACHINE, 'cuda_server', True),
+              patch('src.automation.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
+            with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
+                ModelConfig.start_model(config)
+            config._prepare_model.assert_not_called()
+
     def test_production_entrypoint_defers_if_data_is_stale(self):
         import runpy
         from src.api.pkgs.data import DataAPI
@@ -43,6 +53,7 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
 
         requests = [{'name': name, 'base': name} for name in ('one', 'two')]
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
+              patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
               patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
               patch.object(ModelLifecycle, 'repair') as repair,
               patch.object(training_scheduler, 'admit', return_value=nullcontext()) as admit,

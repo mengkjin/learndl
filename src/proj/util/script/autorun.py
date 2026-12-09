@@ -15,7 +15,7 @@ from src.proj.core import strPath , lit
 from src.proj.cal import CALENDAR
 from src.proj.bases import BoundLogger
 from src.proj.db import Save
-from .result import ScriptResult
+from .result import ScriptResult, TrainingCudaUnavailable
 
 __all__ = ['AutoRunTask']
 
@@ -192,7 +192,7 @@ class AutoRunTask(BoundLogger):
         self.status = 'Running'
         self.set_verbosity()
         self.set_debug_mode()
-        Proj.print_info(once_type = 'script')
+        Proj.check_server_cuda(once_type = 'script')
         self.logger.divider()
         self._autofix_primary = False
         if os.environ.get('LEARNDL_AUTOFIX_ID'):
@@ -351,6 +351,8 @@ class AutoRunTask(BoundLogger):
                         else:
                             self.func_return = returned
                             self.status = 'Success'
+                    except TrainingCudaUnavailable as exc:
+                        self._set_result(ScriptResult.deferred(str(exc)))
                     except Exception as e:
                         self.status = 'Error'
                         error_msg = self.logger.print_exc(e)

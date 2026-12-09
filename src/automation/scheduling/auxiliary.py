@@ -30,6 +30,17 @@ def queue():
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=10)
     db.executescript('''
+        CREATE TABLE IF NOT EXISTS cuda_probe_events (
+            id TEXT PRIMARY KEY, failed INTEGER NOT NULL, detail TEXT NOT NULL,
+            observed TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS cuda_manual_notices (
+            id TEXT PRIMARY KEY, detail TEXT NOT NULL, observed TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS cuda_events (
+            id TEXT PRIMARY KEY, failed INTEGER NOT NULL, detail TEXT NOT NULL,
+            observed TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS errors (id TEXT PRIMARY KEY, detail TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);
     ''')
@@ -125,7 +136,9 @@ def deliver(context, sender):
     from src.automation.maintenance_work import deliver as deliver_data_maintenance
     from src.automation.maintenance_nights import observe
 
-    callbacks = [observe, deliver_data_maintenance, lambda: deliver_timeout_events(sender), lambda: deliver_installation(sender),
+    from .cuda_health import deliver as deliver_cuda
+
+    callbacks = [lambda: deliver_cuda(sender), observe, deliver_data_maintenance, lambda: deliver_timeout_events(sender), lambda: deliver_installation(sender),
                  lambda: deliver_update_emails(sender), lambda: maintain(context.task_db, sender),
                  lambda: deliver_cli(sender), lambda: deliver_autofix(sender) if configured() else True]
     for callback in callbacks:

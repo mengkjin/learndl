@@ -156,6 +156,11 @@ def _run_task_lifecycle(context: _WatchdogContext) -> JobResult:
     )
 
 
+def _run_cuda_health(context: _WatchdogContext) -> JobResult:
+    from src.automation.scheduling.cuda_health import observe
+    return JobResult(stats=observe())
+
+
 def _run_unit_probe(context: _WatchdogContext) -> JobResult:
     failures: list[tuple[str, str]] = []
     for unit in context.units:
@@ -270,6 +275,7 @@ def default_jobs(maintenance: dict | None = None) -> tuple[WatchdogJob, ...]:
         WatchdogJob('email_outbox', 60, _run_email_outbox),
         WatchdogJob('task_timeouts', TASK_LIFECYCLE_INTERVAL, _run_task_timeouts),
         WatchdogJob('task_lifecycle', TASK_LIFECYCLE_INTERVAL, _run_task_lifecycle),
+        WatchdogJob('cuda_health', 60, _run_cuda_health),
         WatchdogJob('systemd_unit_probe', UNIT_PROBE_INTERVAL, _run_unit_probe),
         WatchdogJob('task_monitor_cache', MONITOR_CACHE_INTERVAL, _run_task_monitor_cache),
         WatchdogJob('cli_recovery', UNIT_PROBE_INTERVAL, _run_cli_recovery),
@@ -286,6 +292,8 @@ def default_jobs(maintenance: dict | None = None) -> tuple[WatchdogJob, ...]:
     # A code update can precede reinstalling the scheduling snapshot. Recovery
     # is still opt-in through Hub registration; preserve an explicit disable.
     if options:  # An explicitly empty registry continues to mean "disable all".
+        if MACHINE.cuda_server:
+            options.setdefault('cuda_health', {'enabled': True, 'interval_seconds': 60})
         options.setdefault('email_outbox', {'enabled': True, 'interval_seconds': 60})
         options.setdefault('cli_recovery', {'enabled': True, 'interval_seconds': UNIT_PROBE_INTERVAL})
     return tuple(WatchdogJob(name, options[name]['interval_seconds'], registry[name])
@@ -522,6 +530,9 @@ def run_watchdog(
     unit_probe_ran = False
 
     selected_jobs = tuple(jobs if jobs is not None else default_jobs(maintenance if config else None))
+    if jobs is None:
+        from src.automation.scheduling.task_pause import retire_cuda_pause
+        retire_cuda_pause()
     if parallel:
         from src.automation.scheduling.priority import git_due
         from src.automation.scheduling.autofix_store import Store, state_dir
@@ -605,6 +616,8 @@ def run_watchdog(
     if email_sender is None:
         from src.proj.util.web.emailer import Email
         email_sender = Email.send
+    from src.automation.scheduling.cuda_health import deliver as deliver_cuda
+    cuda_delivered = deliver_cuda(email_sender) if MACHINE.cuda_server else True
     timeout_delivered = deliver_timeout_events(email_sender)
     from src.automation.scheduling.install_request import deliver as deliver_installation_alerts
     deliver_installation_alerts(email_sender)
@@ -636,7 +649,7 @@ def run_watchdog(
         if result is not None and result.stats.get('notification_id'):
             sent = deliver_update_emails(email_sender, notice_id=str(result.stats['notification_id']))
             git_mail_delivered = git_mail_delivered and sent
-    return delivered and timeout_delivered and git_mail_delivered and interactive_delivered and cli_delivered and not job_errors
+    return delivered and cuda_delivered and timeout_delivered and git_mail_delivered and interactive_delivered and cli_delivered and not job_errors
 
 
 def _parse_args() -> argparse.Namespace:

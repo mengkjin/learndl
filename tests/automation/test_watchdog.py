@@ -66,6 +66,67 @@ class TaskWatchdogTest(unittest.TestCase):
             now=now, **kwargs,
         )
 
+    def test_cuda_incidents_survive_ticks_and_delivery_retries(self):
+        from src.automation.scheduling import cuda_health
+        from src.automation.watchdog import default_jobs
+
+        jobs = default_jobs({'jobs': {'cuda_health': {'enabled': True, 'interval_seconds': 60}}})
+        job = next(j for j in jobs if j.name == 'cuda_health')
+        sender = MagicMock(side_effect=[False, True, True, True])
+        with patch('src.automation.scheduling.autofix.recorded_task_blocker', return_value=None), \
+             patch('src.automation.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)), \
+             patch.object(cuda_health.MACHINE, 'cuda_server', True), \
+             patch.object(cuda_health, '_probe', side_effect=[(True, ''), (False, 'driver lost'), (False, 'driver lost'), (True, ''), (True, ''), (False, 'driver lost')]):
+            for _ in range(6):
+                job.runner(MagicMock())
+            self.assertFalse(cuda_health.deliver(sender))
+            self.assertTrue(cuda_health.deliver(sender))
+            self.assertTrue(cuda_health.deliver(sender))
+        calls = sender.call_args_list
+        self.assertEqual([call.args[0].split()[-1] for call in calls], ['Failed', 'Failed', 'Recovered', 'Failed'])
+        ids = [call.kwargs['delivery_id'] for call in calls]
+        self.assertEqual(ids[0], ids[1])
+        self.assertEqual(len(set(ids)), 3)
+        body = calls[1].args[1]
+        self.assertLess(body.index('sudo nvidia-smi --gpu-reset -i 0'), body.index('重启服务器'))
+        self.assertLess(body.index('重启服务器'), body.index('apt purge'))
+
+    def test_unknown_probe_preserves_gpu_incident_and_uses_task_center_idle(self):
+        from src.automation.scheduling import cuda_health
+        with (patch('src.automation.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)),
+              patch.object(cuda_health.MACHINE, 'cuda_server', True),
+              patch.object(cuda_health, '_probe', side_effect=[
+                  (False, 'driver'), (None, 'timeout'), (None, 'import'), (False, 'driver'), (True, '')]),
+              patch('src.automation.scheduling.autofix.recorded_task_blocker', side_effect=['active', None]),
+              patch.object(cuda_health, '_on_idle_cuda_failure') as idle):
+            stats = [cuda_health.observe() for _ in range(5)]
+            self.assertIs(stats[0]['task_center_idle'], False)
+            self.assertIsNone(stats[1]['available'])
+            self.assertIs(stats[3]['task_center_idle'], True)
+            idle.assert_called_once()
+            sender = MagicMock(return_value=True)
+            self.assertTrue(cuda_health.deliver(sender))
+            self.assertEqual([c.args[0].split('Server CUDA ')[1] for c in sender.call_args_list],
+                             ['Failed', 'probe unavailable', 'probe restored', 'Recovered'])
+
+    def test_probe_exit_codes_separate_driver_and_environment_errors(self):
+        import subprocess
+        from src.automation.scheduling import cuda_health
+        with patch.object(cuda_health.subprocess, 'run') as run:
+            for code, available in ((0, True), (42, False), (1, None), (-9, None)):
+                run.return_value = subprocess.CompletedProcess([], code, '', 'probe detail')
+                self.assertIs(cuda_health._probe()[0], available)
+            run.side_effect = subprocess.TimeoutExpired('python', 20)
+            self.assertIsNone(cuda_health._probe()[0])
+
+    def test_cuda_job_migrates_old_snapshot_and_respects_disabled_job(self):
+        from src.automation import watchdog
+        options = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
+        with patch.object(watchdog.MACHINE, 'cuda_server', True):
+            self.assertIn('cuda_health', [job.name for job in watchdog.default_jobs(options)])
+            options['jobs']['cuda_health'] = {'enabled': False, 'interval_seconds': 60}
+            self.assertNotIn('cuda_health', [job.name for job in watchdog.default_jobs(options)])
+
     def test_email_outbox_runs_each_minute_and_records_stats(self):
         db = _FakeTaskDatabase({}, {})
         sender = MagicMock(return_value=True)

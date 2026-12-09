@@ -1,4 +1,4 @@
-"""Keep script discovery and ordinary startup banners free of training imports."""
+"""Keep script discovery and ordinary startup checks free of training imports."""
 from __future__ import annotations
 
 import inspect
@@ -48,26 +48,34 @@ for folder in Path({str(ROOT / 'scripts')!r}).iterdir():
             main('nn/gru', True, 20200101, 20201231)
         train.assert_called_once_with('nn/gru', True, start=20200101, end=20201231)
 
-    def test_non_training_banner_does_not_probe_device(self):
+    def test_non_cuda_host_skips_startup_probe(self):
         from src.proj import MACHINE, Proj, Logger
-        with patch.object(MACHINE, 'cuda_server', False), \
-             patch.object(MACHINE, 'best_device', side_effect=AssertionError('GPU probe')), \
-             patch.object(Logger, 'only_once') as output, \
-             patch.dict(sys.modules):
-            sys.modules.pop('torch', None)
-            Proj.print_info()
-        self.assertNotIn('Best Device', output.call_args.args[0])
 
-    def test_cuda_server_banner_keeps_cuda_warning(self):
-        from src.proj import MACHINE, Proj, Logger
-        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
-        with patch.object(MACHINE, 'cuda_server', True), \
-             patch.object(MACHINE, 'best_device', return_value='CPU'), \
+        is_available = Mock(side_effect=AssertionError('CUDA probe on a non-CUDA host'))
+        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=is_available))
+        with patch.object(MACHINE, 'cuda_server', False), \
              patch.object(Logger, 'only_once') as output, \
              patch.dict(sys.modules, {'torch': torch}):
-            Proj.print_info()
-        self.assertEqual(output.call_args_list[0].args[0]['Best Device'], 'CPU')
-        self.assertEqual(output.call_args.kwargs['printer'], 'error')
+            Proj.check_server_cuda(once_type='script')
+        is_available.assert_not_called()
+        output.assert_not_called()
+
+    def test_cuda_server_reports_only_unavailable_cuda(self):
+        from src.proj import MACHINE, Proj, Logger
+
+        for available in (True, False):
+            with self.subTest(available=available):
+                torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: available))
+                with patch.object(MACHINE, 'cuda_server', True), \
+                     patch.object(Logger, 'only_once') as output, \
+                     patch.dict(sys.modules, {'torch': torch}):
+                    Proj.check_server_cuda(once_type='script')
+                if available:
+                    output.assert_not_called()
+                else:
+                    output.assert_called_once()
+                    self.assertIn('please check the cuda status', output.call_args.args[0])
+                    self.assertEqual(output.call_args.kwargs['printer'], 'error')
 
 
 class LazyMenuTests(unittest.TestCase):

@@ -1,7 +1,7 @@
 """Timed business and system pause controls with calendar queue replay."""
 from __future__ import annotations
 
-__all__ = ['DEFAULT_MINUTES', 'MAX_MINUTES', 'PAUSE_REASON', 'paused', 'pause_scope', 'replay_slots', 'control']
+__all__ = ['DEFAULT_MINUTES', 'MAX_MINUTES', 'PAUSE_REASON', 'paused', 'pause_scope', 'replay_slots', 'retire_cuda_pause', 'control']
 
 from datetime import datetime
 import math
@@ -38,6 +38,19 @@ def _replay(directory: Path, cutoff: float) -> None:
         """, (cutoff,))
 
 
+def retire_cuda_pause(directory: Path | None = None, *, admission_locked: bool = False) -> None:
+    """Release a pre-upgrade CUDA drain, preserving its queued calendar requests."""
+    from contextlib import nullcontext
+    directory = directory or state_dir()
+    marker = directory / 'cuda-reboot-draining.json'
+    if marker.exists():
+        lock = nullcontext() if admission_locked else portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=10)
+        with lock:
+            if marker.exists():
+                _replay(directory, time())
+                marker.unlink()
+
+
 def _current(directory: Path, now: float) -> dict[PauseScope, Pause]:
     states = read_pauses(directory)
     expired: list[PauseScope] = [scope for scope, state in states.items() if state['expires_at'] <= now]
@@ -52,6 +65,7 @@ def _current(directory: Path, now: float) -> dict[PauseScope, Pause]:
 
 def paused(directory: Path | None = None, *, scope: PauseScope = 'business', admission_locked: bool = False) -> bool:
     directory = directory or state_dir()
+    retire_cuda_pause(directory, admission_locked=admission_locked)
     if admission_locked:
         return scope in _current(directory, time())
     state = read_pauses(directory).get(scope)

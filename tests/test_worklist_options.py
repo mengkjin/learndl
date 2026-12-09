@@ -102,6 +102,17 @@ class WorklistExecutionTest(TestCase):
         CarryOutScheduleWorkList().run()
         self.assertEqual(self.main.call_count, 2)
 
+    def test_deferred_cuda_fit_keeps_worklist_retryable(self):
+        from src.proj.util.script.result import ScriptResult
+        self.main.side_effect = None
+        self.main.return_value = SimpleNamespace(result=ScriptResult.deferred('CUDA unavailable'))
+        with self.assertRaisesRegex(AutomaticDeferred, 'CUDA unavailable'):
+            CarryOutScheduleWorkList(automatic=True, only_schedule='one').run()
+        state = WorklistState('one').read()
+        assert state is not None
+        self.assertEqual(state['status'], 'deferred')
+        self.assertIsNone(WorklistState('two').read())
+
     def test_dispatch_and_automatic_execution_use_same_item(self):
         store = Mock()
         store.owned.return_value = []

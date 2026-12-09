@@ -35,4 +35,4 @@ def main(module_name : str | None = None , short_test : bool | None = None , sta
     ModelAPI.train_model(module_name , short_test , start = start , end = end)
         
 if __name__ == '__main__':
-    main()
+    raise SystemExit(getattr(main(), 'exit_code', 0))

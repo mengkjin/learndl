@@ -159,7 +159,7 @@ Proj.version            # str: package __version__
 Proj.log_writer         # LogWriterFile descriptor — current log TextIOWrapper | None
 
 Proj.info()             # dict: MACHINE.info() merged with vb + log_writer
-Proj.print_info(once_type='script')   # print once per script or per OS process
+Proj.check_server_cuda(once_type='script')  # log an error once if a configured CUDA server has no CUDA
 Proj.print_disk_info()  # show disk usage
 ```
 

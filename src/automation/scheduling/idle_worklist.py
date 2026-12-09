@@ -482,6 +482,14 @@ def _run_child(run_id: str) -> int:
     if request.get('task_kind') in ('model_lifecycle', 'nn_metrics_ab'):
         return DEFERRED
     from . import model_lifecycle
+    if request.get('task_kind') in (model_lifecycle.TASK, 'rl_experiment'):
+        from src.proj.util.script.result import TrainingCudaUnavailable
+        from .cuda_health import require_training_cuda
+        try:
+            require_training_cuda()
+        except TrainingCudaUnavailable as exc:
+            record(store, run_id, script_outcome='deferred', reason=str(exc))
+            return DEFERRED
     if request.get('task_kind') == model_lifecycle.TASK:
         result = model_lifecycle.execute(request, store)
         return DEFERRED if isinstance(result, maintenance.TrainingPaused) else result

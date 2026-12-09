@@ -245,6 +245,16 @@ class ChannelsTest(unittest.TestCase):
         with self.permit('independent'):
             pass
 
+    def test_retired_cuda_pause_preserves_queue_and_operator_pause(self):
+        from src.automation.scheduling import task_pause
+        self.store.enqueue('weekly_update', 100)
+        task_pause.control('pause-tasks', self.control)
+        marker = self.control / 'cuda-reboot-draining.json'
+        marker.touch()
+        self.assertTrue(task_pause.paused(self.control))
+        self.assertFalse(marker.exists())
+        self.assertEqual(task_pause.replay_slots(self.store), {'weekly_update:100'})
+
     def test_operator_pause_blocks_only_new_automatic_admission(self):
         from src.automation.scheduling.task_pause import control
 

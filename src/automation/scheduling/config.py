@@ -106,7 +106,7 @@ class _Entrypoints(Mapping[str, str]):
 
 ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
-JOB_NAMES = {'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance'}
+JOB_NAMES = {'cuda_health', 'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
 
 
@@ -270,7 +270,10 @@ def load_config(directory: Path, host: str) -> dict:
     for key, job in watchdog['jobs'].items():
         if key not in JOB_NAMES:
             raise ValueError(f'Unknown maintenance job: {key}')
-        _keys(job, {'enabled', 'interval_seconds', 'max_sources', 'max_seconds'} |
+        # Accept the retired auto_reboot field in existing installation snapshots.
+        if key == 'cuda_health' and type(job.get('auto_reboot', False)) is not bool:
+            raise ValueError('cuda_health auto_reboot must be boolean')
+        _keys(job, ({'auto_reboot'} if key == 'cuda_health' else set()) | {'enabled', 'interval_seconds', 'max_sources', 'max_seconds'} |
               ({'max_gpu_memory_percent', 'progress_timeout_seconds', 'recovery_enabled',
                 'recovery_max_retries', 'recovery_delay_seconds', 'recovery_min_available_memory_percent'}
                if key == 'idle_worklist' else set()) |

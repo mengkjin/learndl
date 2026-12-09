@@ -1,6 +1,5 @@
 """Non-instantiable project facade: config namespaces, verbosity, logging, and shared instances."""
 from __future__ import annotations
-import sys
 from typing import Any , Literal , TypeAlias
 
 from src.__version__ import __version__
@@ -12,7 +11,7 @@ from .variable import LogWriterFile , UniqueFileList , InstanceCollection
 
 __all__ = ['Proj']
 
-InfoPrintType : TypeAlias = Literal['os', 'script'] | None
+StartupCheckScope : TypeAlias = Literal['os', 'script'] | None
 
 class ProjMeta(NoInstanceMeta):
     """Metaclass for ``Proj``: blocks direct instantiation and exposes module-level descriptors."""
@@ -39,22 +38,23 @@ class Proj(metaclass=ProjMeta):
         return {**MACHINE.info(include_device=include_device), 'Proj Verbosity' : cls.vb, 'Proj Log File' : cls.log_writer}
 
     @classmethod
-    def print_info(cls , once_type : InfoPrintType = None , identifier = 'project_initialized'):
-        """
-        Print project info once per process (script: ``Proj.instances`` flag; OS: env var).
+    def check_server_cuda(cls, once_type: StartupCheckScope = None) -> None:
+        """Log an error once when a configured CUDA server cannot use CUDA."""
+        if not MACHINE.cuda_server:
+            return
 
-        Warns if this host is marked ``cuda_server`` but CUDA is unavailable.
-        """
         from src.proj.log import Logger
-        object = 'logger' if once_type == 'script' else 'os'
-        # Ordinary scripts should not load Torch just to print their startup banner.
-        include_device = MACHINE.cuda_server or 'torch' in sys.modules
-        Logger.only_once(cls.info(include_device=include_device) , printer = 'stdout_pairs' , title = 'Project Info:' , object = object , mark = identifier)
-        if MACHINE.cuda_server:
+        try:
             import torch
-            if not torch.cuda.is_available():
-                Logger.only_once(f'[{MACHINE.name}] server should have cuda but not available, please check the cuda status' , printer = 'error' , object = object , mark = identifier)
-
+            available = torch.cuda.is_available()
+        except (ImportError, OSError, RuntimeError) as exc:
+            message = f'[{MACHINE.name}] CUDA probe unavailable: {exc}'
+        else:
+            if available:
+                return
+            message = f'[{MACHINE.name}] server should have cuda but not available, please check the cuda status'
+        Logger.only_once(message, printer='error', object='logger' if once_type == 'script' else 'os',
+                         mark='server_cuda_unavailable')
 
     @classmethod
     def print_disk_info(cls):

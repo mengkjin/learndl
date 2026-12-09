@@ -638,6 +638,8 @@ class ModelLifecycle:
             state = self.state
             if state.get('accepted_request') == request['version']:
                 return False
+            from src.automation.scheduling.cuda_health import require_training_cuda
+            require_training_cuda()
             if on_start is not None:
                 on_start()
             model = ModelPath(self.base)

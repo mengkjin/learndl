@@ -56,14 +56,21 @@ class DailyFactorWindowTest(unittest.TestCase):
             on_wait(300.)
             yield 305.
 
+        def repair(_self, request, _run, *, on_start):
+            on_start()
+            if request['name'] == 'day':
+                raise ValueError('bad weights')
+            return True
+
         with (
+            patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
             patch.object(trainer, 'MACHINE', SimpleNamespace(cuda_server=True)),
             patch.object(trainer, 'Proj'),
             patch.object(ModelLifecycle, 'inspect_registered', return_value=[
                 {'base': '/tmp/day', 'name': 'day'},
                 {'base': '/tmp/week', 'name': 'week'},
             ]) as inspect,
-            patch.object(ModelLifecycle, 'repair', autospec=True, side_effect=[ValueError('bad weights'), None]) as resume,
+            patch.object(ModelLifecycle, 'repair', autospec=True, side_effect=repair) as resume,
             patch.object(FitLock, 'production_guard', side_effect=wait_for_fit) as priority_fit,
         ):
             def notify(kind, message):
@@ -75,7 +82,7 @@ class DailyFactorWindowTest(unittest.TestCase):
             self.assertEqual([call.args[1]['name'] for call in resume.call_args_list], ['day', 'week'])
             self.assertEqual([kind for kind, _ in events], ['waiting', 'training', 'finished'])
             self.assertIn('305.0s', events[1][1])
-            self.assertIn('Successful models: week', events[-1][1])
+            self.assertIn('Updated models: week', events[-1][1])
             self.assertIn('day: ValueError: bad weights', events[-1][1])
             priority_fit.assert_called_once()
             events.clear()

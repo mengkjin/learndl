@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import Literal , TypeAlias
 
 from src.proj import MACHINE , Proj , PATH , Base
-from src.proj.util.script.result import ScriptResult
+from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
 from src.res.model.util import BaseTrainer , ModelPath , PredictorPath
 from src.res.factor.calculator import StockFactorHierarchy , FactorCalculator
 
@@ -109,6 +109,11 @@ class ModelTrainer(BaseTrainer):
                         production_notice('finished', 'Production model scan failed:\n' + '\n'.join(scan_errors))
                     raise ExceptionGroup('Production model scan failed', failures)
                 return ScriptResult.skipped('No production models are due for training.')
+            from src.automation.scheduling.cuda_health import require_training_cuda
+            try:
+                require_training_cuda()
+            except TrainingCudaUnavailable as exc:
+                return ScriptResult.deferred(str(exc))
             names = ', '.join(request['name'] for request in requests)
             first_wait_message: str | None = None
             reported_start = False
@@ -146,6 +151,8 @@ class ModelTrainer(BaseTrainer):
                     try:
                         changed = ModelLifecycle(Path(request['base'])).repair(
                             request, cls.GO, on_start=on_repair_start if production_notice else None)
+                    except TrainingCudaUnavailable as exc:
+                        return ScriptResult.deferred(str(exc))
                     except Exception as exc:
                         exc.add_note(f'Production model {name}')
                         cls.logger.error(f'Update failed for {name}: {exc}')

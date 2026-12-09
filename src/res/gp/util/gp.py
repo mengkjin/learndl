@@ -38,6 +38,9 @@ class GeneticProgramming(Base.BoundLogger):
 
     def __init__(self , job_id : int | None = None , train : bool = True , start_iter = 0 , start_gen = 0 , 
                  test_code : bool = False , timer = True , * , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 2 , **kwargs):
+        if train:
+            from src.automation.scheduling.cuda_health import require_training_cuda
+            require_training_cuda()
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
         self.param     = gpParameters(job_id , train , start_iter > 0 or start_gen > 0 , test_code , indent = self.indent , vb_level = self.vb_level , **kwargs)
         self.status    = gpStatus(self.param.n_iter , self.param.n_gen , start_iter , start_gen , self.param.train , indent = self.indent , vb_level = self.vb_level)

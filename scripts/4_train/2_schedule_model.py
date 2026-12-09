@@ -77,4 +77,4 @@ def main(schedule_name : str | None = None , short_test : bool | None = None ,
                             **({'base_path': Path(base_path)} if base_path else {}))
         
 if __name__ == '__main__':
-    main()
+    raise SystemExit(getattr(main(), 'exit_code', 0))

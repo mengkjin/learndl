@@ -4,7 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-__all__ = ['ScriptResult']
+__all__ = ['ScriptResult', 'TrainingCudaUnavailable']
+
+
+class TrainingCudaUnavailable(RuntimeError):
+    """Training must wait for CUDA on this server."""
 
 
 @dataclass(frozen=True, slots=True)
