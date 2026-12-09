@@ -335,8 +335,10 @@ and checksums. Model deliveries wait for verification and can then be retried.
 `0.7.28/001` reads the epoch tables and counts the train and validation batch
 rows for each attempt, redo, phase and epoch. It writes `results/metrics/model.*.xlsx`
 for existing source models and archived copies, and moves complete workbooks
-from `snapshot/metrics/` to `snapshot/metrics_full/`. A completed summary is
-a checkpoint for retry. If both directories contain different workbooks at
+from `snapshot/metrics/` to `snapshot/metrics_full/`. The patch records SHA-256 checksums for both the full
+workbook and its generated summary. A retry reuses a summary when both match.
+It rebuilds missing, stale or corrupt summaries from the full workbook and
+validates summary-only archived previews before delivery. If both directories contain different workbooks at
 the same name, the patch reports the conflict and retains both files.
 Allow a maintenance window for scanning large historical workbooks. The patch
 runner allows up to four hours per attempt.
@@ -348,17 +350,23 @@ unavailable, a verified package stays in the publisher outbox for normal retry.
 In Project Archive, open the matching build and look under Results for the
 metrics workbooks. An external build with a legacy workbook on disk can be
 backfilled locally. Other external builds receive their summaries from the
-publisher. Indexed external files retain their received versions.
+publisher. Update the receiver before processing backfill packets. The receiver
+records file versions and delivery receipts while preserving the build's last
+training status, timestamp and run history.
 
 #### Model manifest compaction
 
-The same patch rewrites existing source model manifests under each model's
-lifecycle lock. It keeps the original files as `backup/model-manifests/**/*.json.gz`
-and records before/after byte counts and approval checksums in
-`backup/compacted-model-manifests.json`. Repeating the patch skips already
-compacted files. The evaluation checksum covers the logical node map, including
-each node's effective configuration. Approvals remain valid across compaction.
+The patch compacts source manifests under each model's lifecycle lock and
+external manifests under the receiver lock, including archived builds.
+Before replacing a file it saves the original at
+`backup/model-manifests/**/*.json.gz` and records the original logical checksum
+and backup path in the exchange state's `migrations/0.7.28-001/manifests/`.
+Retries reuse that evidence across attempt directories. The attempt report
+`backup/compacted-model-manifests.json` lists the backup and byte counts for
+each checked manifest.
 
-External builds keep their indexed copies until the next update from the
-publisher. The updated lifecycle readers accept both formats. Installed backup
-workers continue to find weight hashes under the original top-level node keys.
+For external builds, the patch checks the indexed file before compaction, saves
+the original `build.json`, then updates the member's SHA-256 and size. A pending
+marker protects the interval between replacing the manifest and committing its
+index. Retry the patch to finish an interrupted replacement. Build identity,
+file sequence, training history and the logical approval checksum are preserved.

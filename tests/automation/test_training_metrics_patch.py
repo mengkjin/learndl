@@ -127,6 +127,46 @@ class TrainingMetricsPatchTest(unittest.TestCase):
             epoch_curves(build, report)
             self.assertEqual(len(pd.read_csv(report / 'epoch_curves.csv')), 6)
 
+    def test_stale_and_corrupt_summaries_are_rebuilt_and_backfill_preserves_run_state(self):
+        source = self.live / 'snapshot/metrics_full' / WORKBOOK
+        target = self.live / 'results/metrics' / WORKBOOK
+        Save.dfs(tables(.11), source)
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'incomplete')
+        write_properties(self.live / 'metadata/property.jsonl', {'build': FIRST})
+        build = self.rec.results / 'external/models/server' / MODEL / FIRST['name']
+        history = {'status': 'failed', 'created_at': '20200101T000000000000Z',
+                   'runs': {'train': {'status': 'failed', 'package': 'old', 'stamp': '20200101T000000000000Z'}}}
+        atomic_json(build / INDEX, history | {'build': FIRST, 'host': 'server', 'model': MODEL, 'files': {}})
+        with patch.object(Config, 'load', return_value=self.pub):
+            migration.apply(self.ctx)
+            self.assertTrue(migration.verify(self.ctx))
+            Save.dfs(tables(.77), source)
+            self.assertFalse(migration.verify(self.ctx))
+            migration.apply(self.ctx)
+            target.write_bytes(b'broken again')
+            self.assertFalse(migration.verify(self.ctx))
+            migration.apply(self.ctx)
+            with patch.object(migration, '_convert', side_effect=AssertionError('unexpected rebuild')):
+                self.ctx.backup_dir = self.root / 'new-attempt/backup'
+                migration.apply(self.ctx)
+                self.assertTrue(migration.verify(self.ctx))
+        self.assertTrue(all(row['status'] == 'received' for row in receive(self.rec)))
+        index = json.loads((build / INDEX).read_bytes())
+        self.assertEqual({key: index[key] for key in history}, history)
+        file = index['files'][f'results/metrics/{WORKBOOK}']
+        self.assertEqual(file['run'], '')
+        self.assertEqual(file['sha256'], digest(target))
+        self.assertEqual(pd.read_excel(build / file['path'], 'train_epoch_totals').rankic.tolist(), [.77] * 3)
+
+    def test_broken_standalone_summary_cannot_be_published(self):
+        target = self.live / 'results/metrics' / WORKBOOK
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'incomplete')
+        with patch.object(Config, 'load', return_value=self.pub), self.assertRaises(ValueError):
+            migration.apply(self.ctx)
+        self.assertFalse(list(self.pub.inbox.rglob('*.zip')))
+
     def test_existing_external_legacy_workbook_can_be_indexed_locally(self):
         build = self.rec.results / 'external/models/archive/server' / MODEL / FIRST['name']
         source = build / 'snapshot/metrics' / WORKBOOK

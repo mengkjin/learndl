@@ -15,6 +15,7 @@ from .model_metadata import INVENTORY, canonical_member, received_capture_path
 __all__ = [
     'ALIAS',
     'INDEX',
+    'METRICS_BACKFILL_TASK',
     'PENDING',
     'LEGACY_LOG_MEMBERS',
     'load',
@@ -28,6 +29,7 @@ __all__ = [
 ]
 
 INDEX = 'build.json'
+METRICS_BACKFILL_TASK = 'training_metrics_backfill'
 ALIAS = '.legacy-build.json'
 PENDING = '.build-pending.json'
 LEGACY_LOG_MEMBERS = frozenset(f'run-log/{phase}.md' for phase in LOG_PHASES)
@@ -48,7 +50,7 @@ def aggregate(folder, manifest, build):
         'files': {},
         'runs': {},
         'created_at': '',
-        'status': 'success',
+        'status': 'unknown' if manifest.get('task') == METRICS_BACKFILL_TASK else 'success',
     }
 
 
@@ -303,6 +305,7 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
     """Apply a validated package with per-file ordering and a restart marker."""
     identity = ({'name': target.name, 'estimated': True, 'legacy_attribution': 'source_and_model_name'}
                 if legacy else validate_build(manifest['model_build']))
+    metrics_backfill = not legacy and manifest.get('task') == METRICS_BACKFILL_TASK
     index = aggregate(target, manifest, identity)
     existing = index['build']
     if not legacy:
@@ -354,12 +357,13 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
             'path': relative, 'sha256': digest(destination) if fragment else item['sha256'],
             'size': item['size'] if trashed else destination.stat().st_size, 'kind': experiments.get(name, 'reports'),
             'stamp': max(stamp, previous.get('stamp', '')) if fragment else stamp,
-            'sequence': sequence, 'package': manifest['id'], 'run': manifest['run_id'],
+            'sequence': sequence, 'package': manifest['id'], 'run': '' if metrics_backfill else manifest['run_id'],
         }
-    status = manifest.get('status', 'success')
-    index['runs'][manifest['run_id']] = {'stamp': stamp, 'status': status, 'package': manifest['id']}
-    if stamp >= index['created_at']:
-        index.update(created_at=stamp, status=status)
+    if not metrics_backfill:
+        status = manifest.get('status', 'success')
+        index['runs'][manifest['run_id']] = {'stamp': stamp, 'status': status, 'package': manifest['id']}
+        if stamp >= index['created_at']:
+            index.update(created_at=stamp, status=status)
     atomic_json(target / INDEX, index)
     pending.unlink()
     fsync_dir(target)
