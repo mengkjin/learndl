@@ -7,6 +7,8 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from src.shared.model_provenance import metadata_path
+from src.shared.model_manifest import ModelManifest
+
 from .core import ModelPath
 from .lifecycle import ModelLifecycle, _digest, _read, _target_digest, _write
 
@@ -111,8 +113,9 @@ def _copy_weights(source, staged, request, target):
     if source.state.get('force_retrain') or model.get('train.trainer.transfer'):
         return
     expected = _digest(ModelLifecycle.semantic(target | {'dependencies': request['dependencies']}))
-    copied = {}
-    for key, record in _read(source.manifest_file).items():
+    manifest = ModelManifest.read(source.manifest_file)
+    copied = ModelManifest({})
+    for key, record in manifest.nodes.items():
         number, date, submodel = key.split(':')
         if int(date) not in request['nodes'] or record.get('definition') != expected:
             continue
@@ -121,8 +124,8 @@ def _copy_weights(source, staged, request, target):
             continue
         relative = Path('archive', number, date, submodel)
         shutil.copytree(source.base / relative, staged.base / relative)
-        copied[key] = record | {'files': staged.file_stats(int(number), int(date), submodel)}
-    _write(staged.manifest_file, copied)
+        copied.set_node(key, manifest.expanded_node(key) | {'files': staged.file_stats(int(number), int(date), submodel)})
+    copied.write(staged.manifest_file)
 
 
 def execute(request, run, *, expected_candidate=None):
@@ -160,7 +163,7 @@ def execute(request, run, *, expected_candidate=None):
                 if staged.dependencies(trainer.config, production=True) != request['dependencies']:
                     raise ValueError('Upstream dependencies changed during lifecycle promotion')
                 _check_request(source, request)
-                evaluation = {'request': dict(request), 'artifacts': _digest(_read(staged.manifest_file)), 'status': 'passed'}
+                evaluation = {'request': dict(request), 'artifacts': ModelManifest.read(staged.manifest_file).artifact_digest(), 'status': 'passed'}
                 _write(metadata_path(staged.base, 'evaluation_manifest.json'), evaluation)
                 staged.save(stage=request['stage'], status='ready', accepted_request=request['version'])
                 source.save(upgrade_accepted=request['version'], upgrade_status='ready', upgrade_error=None)

@@ -347,3 +347,16 @@ In Project Archive, open the matching build and look under Results for the
 metrics workbooks. An external build with a legacy workbook on disk can be
 backfilled locally. Other external builds receive their summaries from the
 publisher. Indexed external files retain their received versions.
+
+### Model manifest compaction in 0.7.29
+
+`0.7.29/001` rewrites existing source model manifests under each model's
+lifecycle lock. It keeps the original files as `backup/model-manifests/**/*.json.gz`
+and records before/after byte counts and approval checksums in
+`backup/compacted-model-manifests.json`. Repeating the patch skips already
+compacted files. The evaluation checksum covers the logical node map, including
+each node's effective configuration. Approvals remain valid across compaction.
+
+External builds keep their indexed copies until the next update from the
+publisher. The updated lifecycle readers accept both formats. Installed backup
+workers continue to find weight hashes under the original top-level node keys.

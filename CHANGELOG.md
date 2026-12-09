@@ -2,6 +2,11 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.29
+
+- `metadata/model_manifest.json` 按完整配置的内容摘要去重。每个节点保留有效配置引用、训练记录和权重校验。续训、评估验收和百度备份兼容旧清单，原验收摘要继续有效。
+- 版本补丁 `0.7.29/001` 在模型锁下压缩现有源模型和本机模型归档的清单，保存 gzip 原件。外部副本仍按模型 build 投递更新。[补丁说明](scripts/.version_patch/README.md#model-manifest-compaction-in-0729)
+
 ## v0.7.28
 
 - 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`。逐 batch 工作簿继续保存在 `snapshot/metrics/`。FactorSeq 比较兼容两种工作簿。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。

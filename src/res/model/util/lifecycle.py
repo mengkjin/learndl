@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 import portalocker
 import yaml
 
+from src.shared.model_manifest import ModelManifest, json_digest as _digest
 from src.shared.model_provenance import METADATA_PATHS, metadata_path
 from src.res.model.util.config.status_logger import rename_status_callback
 
@@ -44,10 +45,6 @@ def _write(path: Path, value: Mapping) -> None:
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _digest(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _checksum(path: Path) -> str:
@@ -360,15 +357,17 @@ class ModelLifecycle:
         return names
 
     def compatible(self, config, number: int, date: int) -> bool:
-        manifest = _read(self.manifest_file)
+        return self._compatible(config, number, date, ModelManifest.read(self.manifest_file), self.state.get('legacy'))
+
+    def _compatible(self, config, number: int, date: int, manifest: ModelManifest, legacy: bool | None) -> bool:
         expected = _digest(self.semantic(config.value_dict.get('lifecycle_effective', self.snapshot(config))))
         for submodel in config.submodels:
             weights = self.weights(number, date, submodel)
             if not self.required_weights(config).issubset(weights):
                 return False
-            record = manifest.get(f'{number}:{date}:{submodel}')
+            record = manifest.nodes.get(f'{number}:{date}:{submodel}')
             if record is None:
-                if self.state.get('legacy'):
+                if legacy:
                     continue
                 return False
             if record.get('definition') != expected or record.get('weights') != weights:
@@ -378,23 +377,24 @@ class ModelLifecycle:
     @classmethod
     def pending_nodes(cls, trainer, nodes: list[tuple]) -> list[tuple]:
         manager = cls(trainer.base_path.base)
-        if not manager.state:
+        state = manager.state
+        if not state:
             return [(date, number) for date, number in nodes
                     if not trainer.deposition.exists(number, date)]
+        manifest = ModelManifest.read(manager.manifest_file)
         pending = []
         changed_numbers: set[int] = set()
         for date, number in nodes:
             if ((trainer.config.transfer_training and int(number) in changed_numbers)
-                    or not manager.compatible(trainer.config, int(number), int(date))):
+                    or not manager._compatible(trainer.config, int(number), int(date), manifest, state.get('legacy'))):
                 pending.append((date, number))
                 changed_numbers.add(int(number))
         if pending and trainer.config.transfer_training and trainer.config.lifecycle_repair:
             # A retry after a partial transfer chain must still refit downstream nodes.
-            manifest = _read(manager.manifest_file)
             for date, number in pending:
                 for submodel in trainer.config.submodels:
-                    manifest.pop(f'{number}:{date}:{submodel}', None)
-            _write(manager.manifest_file, manifest)
+                    manifest.nodes.pop(f'{number}:{date}:{submodel}', None)
+            manifest.write(manager.manifest_file)
         return pending
 
     @classmethod
@@ -405,12 +405,12 @@ class ModelLifecycle:
         from src.proj import Save
         Save.async_wait_all(raise_first_error=True, caller_name='ModelLifecycle.record_node')
         config = trainer.config
-        manifest = _read(manager.manifest_file)
+        manifest = ModelManifest.read(manager.manifest_file)
         for submodel in config.submodels:
             weights = manager.weights(int(trainer.model_num), int(trainer.model_date), submodel)
             if not manager.required_weights(config).issubset(weights):
                 raise ValueError(f'Incomplete trained artifact: {trainer.model_date}/{submodel}')
-            manifest[f'{trainer.model_num}:{trainer.model_date}:{submodel}'] = {
+            manifest.set_node(f'{trainer.model_num}:{trainer.model_date}:{submodel}', {
                 'definition': _digest(cls.semantic(config.value_dict['lifecycle_effective'])),
                 'effective': config.value_dict['lifecycle_effective'], 'weights': weights,
                 'files': manager.file_stats(int(trainer.model_num), int(trainer.model_date), submodel),
@@ -419,8 +419,8 @@ class ModelLifecycle:
                 'attempt': int(trainer.status.attempt), 'previous_date': int(trainer.prev_model_date),
                 'data_start': int(trainer.data.datas.date[trainer.data.d0]),
                 'data_end': int(trainer.data.datas.date[max(trainer.data.d0, trainer.data.d1 - 1)]),
-            }
-        _write(manager.manifest_file, manifest)
+            })
+        manifest.write(manager.manifest_file)
 
     @classmethod
     def approved_path(cls, path, *, registered: bool = False):
@@ -552,12 +552,12 @@ class ModelLifecycle:
                         if accepted:
                             manager.save(accepted_request=None)
                     elif accepted:
-                        records = _read(manager.manifest_file)
+                        manifest = ModelManifest.read(manager.manifest_file)
                         evaluation = _read(metadata_path(active.base, 'evaluation_manifest.json'))
                         required = {f'{n}:{d}:{s}' for d in grid for n in dependency_config.model_num_list
                                     for s in dependency_config.submodels}
-                        if (required.issubset(records) and evaluation.get('artifacts') == _digest(records)
-                                and all(manager.healthy_record(key, record) for key, record in records.items())):
+                        if (required.issubset(manifest.nodes) and evaluation.get('artifacts') == manifest.artifact_digest()
+                                and all(manager.healthy_record(key, record) for key, record in manifest.nodes.items())):
                             continue
                         request['repair_generation'] += 1
                         manager.save(accepted_request=None, status='needs_training',
@@ -590,8 +590,9 @@ class ModelLifecycle:
 
     def inspect(self) -> dict[str, Any]:
         """Return portable state, full target and available node provenance."""
+        manifest = ModelManifest.read(self.manifest_file)
         return {'state': self.state, 'production': _read(self.target_file),
-                'artifacts': _read(self.manifest_file)}
+                'artifacts': {key: manifest.expanded_node(key) for key in manifest.nodes}}
 
     def configure_budget(self, *, enabled: bool = True, max_epoch: int = 20,
                          window: int = 1200, step: int = 2, mode: str = 'quick') -> None:
@@ -644,22 +645,22 @@ class ModelLifecycle:
             try:
                 saved = ModelConfig(model, stage=2, resume=1, selection=0, short_test=False)
                 matches_target = self.semantic(self.snapshot(saved)) == self.semantic(target)
-                manifest = _read(self.manifest_file)
+                manifest = ModelManifest.read(self.manifest_file)
                 if state.get('force_retrain'):
-                    manifest = {}
+                    manifest = ModelManifest({})
                 elif state.get('legacy') and matches_target and not request.get('dependencies'):
                     for number in saved.model_num_list:
                         for date in request['nodes']:
                             for submodel in saved.submodels:
                                 key = f'{number}:{date}:{submodel}'
-                                if key in manifest:
+                                if key in manifest.nodes:
                                     continue
                                 weights = self.weights(number, date, submodel)
                                 if self.required_weights(saved).issubset(weights):
-                                    manifest[key] = {'definition': _digest(self.semantic(target)),
+                                    manifest.nodes[key] = {'definition': _digest(self.semantic(target)),
                                                      'weights': weights, 'legacy': True,
                                                      'files': self.file_stats(number, date, submodel)}
-                _write(self.manifest_file, manifest)
+                manifest.write(self.manifest_file)
                 if state.get('target_changed') or not matches_target:
                     # The production snapshot is fully resolved. Keep the
                     # original schedule for provenance before removing its overrides.
@@ -680,7 +681,7 @@ class ModelLifecycle:
                 if self.dependencies(trainer.config, production=True) != request.get('dependencies', {}):
                     raise ValueError('Upstream dependencies changed during repair')
                 self.check_registration(request)
-                evaluation = {'request': dict(request), 'artifacts': _digest(_read(self.manifest_file)),
+                evaluation = {'request': dict(request), 'artifacts': ModelManifest.read(self.manifest_file).artifact_digest(),
                               'status': 'passed'}
                 _write(metadata_path(model.base, 'evaluation_manifest.json'), evaluation)
                 self.save(status='ready', accepted_request=request['version'], approved_path=str(self.base),
@@ -706,7 +707,9 @@ class ModelLifecycle:
         if missing:
             raise ValueError(f'Trainer omitted requested model dates: {sorted(missing)}')
         expected = [(d, int(n)) for d in sorted(requested_dates) for n in trainer.config.model_num_list]
-        if not expected or any(not self.compatible(trainer.config, n, d) for d, n in expected):
+        manifest = ModelManifest.read(self.manifest_file)
+        legacy = self.state.get('legacy')
+        if not expected or any(not self._compatible(trainer.config, n, d, manifest, legacy) for d, n in expected):
             raise ValueError('Production artifact coverage is incomplete')
         try:
             self._validate_predictions(model, trainer, expected)

@@ -124,3 +124,5 @@ when applicable. Retain prior entries. Release review runs
 Use `metadata_path` from `src.shared.model_provenance` for model identity, schedule ownership, lifecycle state and node/evaluation manifests. Keep training configuration under `configs/`, weight nodes under `archive/`, resume data under `snapshot/`, run captures under `logs/html/` and research outputs under `results/`. See [the training workflow](doc/workflows/training_run.md#model-directories-since-v0723).
 
 Keep compact epoch workbooks in `results/metrics/`, with batch counts per attempt, redo, phase and epoch. Keep complete batch workbooks in `snapshot/metrics/` and deliver only the compact workbooks through model-build exchange.
+
+Use `src.shared.model_manifest.ModelManifest` for lifecycle reads and writes. Preserve the logical node digest used by evaluation approvals and the top-level node keys used by installed backup workers.

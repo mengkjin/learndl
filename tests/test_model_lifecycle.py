@@ -14,6 +14,7 @@ import numpy as np
 from src.proj import PATH
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
+from src.shared.model_manifest import ModelManifest
 from src.res.model.util.lifecycle import ModelLifecycle, _read, _write, _digest, _target_digest
 
 
@@ -231,12 +232,13 @@ class ModelLifecycleTest(unittest.TestCase):
         directory.mkdir(parents=True, exist_ok=True)
         torch.save({'weight': torch.ones(1)}, directory / 'state_dict.pt')
         manager = ModelLifecycle(config.base_path.base)
-        records = _read(manager.manifest_file)
-        records[f'0:{date}:best'] = {
+        records = ModelManifest.read(manager.manifest_file)
+        records.nodes[f'0:{date}:best'] = {
             'definition': _digest(ModelLifecycle.semantic(ModelLifecycle.snapshot(config))),
+            'effective': ModelLifecycle.snapshot(config),
             'weights': manager.weights(0, date, 'best'),
         }
-        _write(manager.manifest_file, records)
+        records.write(manager.manifest_file)
 
     def test_fill_holes_preserves_later_nodes(self):
         config = self.config()
@@ -713,6 +715,13 @@ class ModelLifecycleTest(unittest.TestCase):
             self.assertIn(manager.file, files)
             self.assertIn(approved.conf_file('production'), files)
             self.assertIn(approved('metadata', 'model_manifest.json'), files)
+            manifest_path = ModelLifecycle(approved.base).manifest_file
+            compact = ModelManifest.read(manifest_path)
+            legacy = {key: compact.expanded_node(key) for key in compact.nodes}
+            _write(manifest_path, legacy)
+            self.assertEqual(ModelLifecycle.inspect_registered(), [])
+            ModelManifest.read(manifest_path).write(manifest_path)
+            self.assertEqual(ModelLifecycle.inspect_registered(), [])
             approved.full_path(0, 20200102, 'best').joinpath('state_dict.pt').write_bytes(b'corrupt')
             repaired = ModelLifecycle.inspect_registered()
             self.assertEqual(len(repaired), 1)
@@ -740,8 +749,8 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertFalse(manager.state.get('approved_model'))
         # Emulate a pre-fix publication with an internally consistent but incomplete manifest.
         active = config.base_path
-        records = _read(ModelLifecycle(active.base).manifest_file)
-        _write(active.snapshot('evaluation_manifest.json'), {'request': request, 'artifacts': _digest(records)})
+        records = ModelManifest.read(ModelLifecycle(active.base).manifest_file)
+        _write(active.snapshot('evaluation_manifest.json'), {'request': request, 'artifacts': records.artifact_digest()})
         manager.save(legacy=False, stage='production', approved_model=active.full_name,
                      accepted_request=request['version'])
         repaired, = ModelLifecycle.inspect_registered()

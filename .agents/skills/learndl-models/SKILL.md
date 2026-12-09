@@ -108,3 +108,5 @@ When adding or changing research result outputs, use
 completed snapshots, Syncthing publication and experiment-panel archival.
 
 Training writes per-epoch workbooks (including batch counts) to `results/metrics/` and complete batch workbooks to `snapshot/metrics/`. Comparisons prefer the compact workbook and can still read the historical workbook.
+
+Use `ModelManifest` for lifecycle reads and writes of node provenance. Deduplicate effective configurations by content hash, preserve evaluation digests, and keep the original top-level node keys readable by installed backup workers.

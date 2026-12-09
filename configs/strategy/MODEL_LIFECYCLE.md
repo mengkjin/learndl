@@ -123,6 +123,9 @@ values. The update writes `metadata/evaluation_manifest.json` and releases the
 model for production use after acceptance. An interrupted in-place update stays
 pending for the next overnight check. Per-node training evidence is stored in
 `metadata/model_manifest.json` and transitions in `logs/lifecycle.jsonl`.
+The model manifest stores each distinct effective configuration once and each
+node refers to it by content digest. Approval checksums still cover the original
+logical node contents, so existing evaluations carry through compaction.
 
 `manager.update_target(full_snapshot, retrain=True)` explicitly replaces the
 resolved target and invalidates existing weights. The next update archives the
