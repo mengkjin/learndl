@@ -1237,6 +1237,8 @@ macOS unit tests validate classification, notification, locking and helper valid
 
 `non_production_model_update` Watchdog job 使用已有的 training worker。默认检查已完成训练的
 非 production NN 和 boost 模型，缺口严格超过五个交易日才入队。到期前的正常训练间隔不算缺口。
+全库扫描在独立 training worker 中执行，扫描期间队列可接收新任务。扫描结束后重新比较优先级，
+模型开始运行时在模型锁内复核实际缺口。
 在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
 可恢复任务在 Setup、Data 以及有后续测试的 Fit 阶段结束时检查让出请求。训练中每个
 `model_date × model_num` 在权重及节点清单持久化后也检查请求。Setup 和 Data 的内存数据会在恢复时重新准备。

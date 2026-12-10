@@ -424,6 +424,29 @@ class IdleTest(unittest.TestCase):
             self.assertEqual(launch.call_args.args[0]['task'], 'first')
             self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
 
+    def test_model_discovery_leaves_queue_free_for_new_idle_work(self):
+        from src.automation.scheduling import model_update_work, training_maintenance, training_scheduler
+
+        def discover(store, mode):
+            with idle.queue_lock():
+                idle._queue({'task': 'first', 'version': 'superseded'}, store, self.options)
+            return {'task': 'slow-model', 'task_kind': model_update_work.TASK,
+                    'version': 'model-gap', 'training_priority': 'non_production'}
+
+        with (patch.object(training_scheduler, 'policy', return_value=('unified', False)),
+              patch.object(training_maintenance, 'maintenance_request', return_value=None),
+              patch.object(idle, 'settings', return_value=self.options),
+              patch.object(idle, 'worklist_schedules', return_value=({}, {}, [])),
+              patch.object(model_update_work, 'enabled', return_value=True),
+              patch.object(model_update_work, 'candidate', side_effect=discover) as scan,
+              patch.object(idle, '_launch') as launch):
+            idle.dispatch(self.options, self.store)
+            scan.assert_not_called()
+            idle.worker()
+            scan.assert_called_once()
+            launch.assert_not_called()
+        self.assertEqual([run['task'] for run in self.store.owned(idle.OWNER)], ['first'])
+
     def test_worker_priority_refusal_does_not_claim_starting(self):
         from src.automation.scheduling.maintenance_gate import MaintenanceBusy
         idle.dispatch(self.options, self.store)

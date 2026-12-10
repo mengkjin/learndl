@@ -7,15 +7,18 @@ from pathlib import Path
 from .config import installed_config
 from .runtime import RunStore
 
-__all__ = ['TASK', 'candidate', 'execute', 'resume']
+__all__ = ['TASK', 'enabled', 'candidate', 'execute', 'resume']
 
 TASK = 'non_production_model_update'
 
 
+def enabled() -> bool:
+    return bool((installed_config() or {}).get('watchdog', {}).get('jobs', {}).get(TASK, {}).get('enabled'))
+
+
 def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dict | None:
     """Offer due work only under unified admission."""
-    if mode != 'unified' or not (installed_config() or {}).get('watchdog', {}).get(
-            'jobs', {}).get(TASK, {}).get('enabled'):
+    if mode != 'unified' or not enabled():
         return None
     from src.res.model.util.model_update import scan_model_updates
 

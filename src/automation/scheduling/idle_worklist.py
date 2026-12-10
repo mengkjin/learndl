@@ -221,9 +221,8 @@ def dispatch(options: dict, store: RunStore | None = None) -> dict:
         return {'idle_worklist': str(exc)}
 
 
-def _dispatch(options: dict, store: RunStore) -> dict:
+def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = None) -> dict:
     from . import model_lifecycle
-    from . import model_update_work
     from . import rl_experiment as rl
     from . import training_maintenance as maintenance
     from . import training_scheduler as scheduler
@@ -275,8 +274,8 @@ def _dispatch(options: dict, store: RunStore) -> dict:
         request = _prefer_promotion(store, options, mode, request)
         if yielding and request and scheduler.automatic_kind(request) == 'non_production':
             request = None
-        if request is None and not yielding:
-            request = model_update_work.candidate(store, mode)
+        if request is None and not yielding and mode == 'unified':
+            request = non_production
         if request is None:
             return {'idle_worklist': 'no eligible schedules', **diagnostics}
         _queue(request, store, options)
@@ -379,6 +378,16 @@ def worker() -> int:
         with (version_patch.business_lease(runtime_dir()) as code_fd,
               ScriptLock('idle_worklist_worker', timeout=1, wait_time=2), ExitStack() as leases):
             store = RunStore()
+            mode, switching = scheduler.policy()
+            if (mode == 'unified' and not switching and model_update_work.enabled()
+                    and not any(row['phase'] in ACTIVE for row in store.owned(OWNER))
+                    and not maintenance.maintenance_request('research') and not idle_reason(settings())):
+                # Legacy inventories can take minutes to read. Keep the Watchdog and
+                # the shared queue available for higher-priority arrivals throughout.
+                if _dispatch(settings(), store).get('idle_worklist') == 'no eligible schedules':
+                    discovered = model_update_work.candidate(store, mode)
+                    if discovered and not paused():
+                        _dispatch(settings(), store, non_production=discovered)
             with queue_lock():
                 mode, switching = scheduler.policy()
                 if switching:
@@ -419,7 +428,8 @@ def worker() -> int:
                 elif request.get('task_kind') == model_lifecycle.TASK:
                     next_candidate = model_lifecycle.candidate(store, options) if options.get('enabled') else None
                 elif request.get('task_kind') == model_update_work.TASK:
-                    next_candidate = model_update_work.candidate(store, mode, selected=request['task'])
+                    # The child rechecks this single build under its model lock at entry.
+                    next_candidate = request if mode == 'unified' and model_update_work.enabled() else None
                 elif request.get('task_kind') == 'rl_experiment':
                     from .rl_experiment import observe
                     next_candidate = observe(store)
