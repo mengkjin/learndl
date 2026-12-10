@@ -209,6 +209,8 @@ def record_training(func):
             except TrainingPaused as pause:
                 run.data['maintenance'] = pause.ticket['maintenance']
                 run.data['checkpoint_node'] = pause.ticket['node']
+                if 'after_stage' in pause.ticket:
+                    run.data['checkpoint_stage'] = pause.ticket['after_stage']
                 run.finish('paused')
                 raise
             except BaseException as exc:

@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +36,61 @@ class ModelBuildTest(unittest.TestCase):
 
     def transfer(self, record):
         return self.pub.inbox / record['route'] / record['filename']
+
+    def test_model_package_contains_final_lifecycle_acceptance_under_original_run(self):
+        from src.automation.artifact_exchange import research
+        from src.proj import PATH
+        from src.res.model.util.core import ModelPath
+
+        with (patch.object(PATH, 'lc_machine', self.root / 'machine'),
+              patch.object(PATH, 'model_nn', self.root / 'models/nn'),
+              patch.object(research.Config, 'load', return_value=self.pub)):
+            base = ModelPath(MODEL)
+            build = build_identity(self.base)
+            trainer = SimpleNamespace(config=SimpleNamespace(base_path=base), callback=SimpleNamespace(callbacks=[]),
+                                      training_run=SimpleNamespace(run_id='repair-run'))
+            with research.final_model_delivery():
+                with research.model_run(trainer):
+                    (self.base / 'logs/test.md').write_text('completed testing')
+                self.assertEqual(receive(self.rec), [])
+                (self.base / 'metadata/evaluation_manifest.json').write_text('{"status":"passed"}')
+            self.assertEqual(receive(self.rec)[0]['status'], 'received')
+            archive, index = next(archived_builds(self.rec))
+            self.assertEqual(index['build']['fingerprint'], build['fingerprint'])
+            self.assertIn('repair-run', index['runs'])
+            self.assertEqual((archive / 'metadata/evaluation_manifest.json').read_text(), '{"status":"passed"}')
+
+    def test_reconcile_missing_archive_member_even_when_publisher_has_digest(self):
+        from src.automation.artifact_exchange import model_reconcile
+        from src.proj import PATH
+
+        logs = self.base / 'logs'
+        (logs / 'test.md').write_text('original test output')
+        (logs / 'train.md').write_text('unchanged training output')
+        with patch.object(PATH, 'lc_machine', self.root / 'machine'):
+            build = build_identity(self.base)
+        self.publish('initial', ['logs/train.md', 'logs/test.md'], build)
+        self.assertEqual(receive(self.rec)[0]['status'], 'received')
+        archive, _ = next(archived_builds(self.rec))
+        (archive / 'logs/test.md').unlink()
+        before = model_reconcile.inventory(self.rec, 'server')
+        with (patch.object(PATH, 'model', self.root / 'models'),
+              patch.object(PATH, 'model_nn', self.root / 'models/nn')):
+            state = self.root / 'repair'
+            report = model_reconcile.publish(self.pub, before, state)
+            self.assertEqual(model_reconcile.publish(self.pub, before, state), report)
+            self.assertEqual(receive(self.rec)[0]['status'], 'received')
+            self.assertEqual(model_reconcile.verify(self.rec, report), [])
+            receipt, = report['outcomes'][0]['records']
+            paths = {item['path'] for item in receipt['manifest']['files']}
+            self.assertIn('logs/test.md', paths)
+            self.assertNotIn('logs/train.md', paths)
+            fresh = model_reconcile.inventory(self.rec, 'server')
+            repeated = model_reconcile.publish(self.pub, fresh, self.root / 'repair-again')
+            self.assertEqual(repeated['outcomes'][0]['records'][0]['reason'], 'model files unchanged')
+        index = load(archive / INDEX)
+        assert index is not None
+        self.assertEqual(set(index['runs']), {'initial'})
 
     def test_html_captures_identify_each_training_segment_in_one_delivery(self):
         from src.proj import PATH

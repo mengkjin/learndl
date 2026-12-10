@@ -1227,3 +1227,52 @@ macOS unit tests validate classification, notification, locking and helper valid
 ## 百度网盘备份
 
 `baidu_backup` 是 watchdog 状态作业和独立 systemd 子服务。每分钟采集子服务状态，持续上传在后台推进。首次盘点、每周增量、样本验证、暂停与恢复见[百度网盘备份运行手册](../../runs/baidu_backup/README.md)。
+
+### 模型统一推进与非 production 追赶
+
+`ModelAPI.scan_model_updates(models, target=None)` 可以只读查看每个构建的有效截止日、待训节点、
+待测交易日、待补指标和数据状态。`ModelAPI.advance_model_updates(models, target=None)` 在模型锁内复核
+后推进。省略目标日期时遵守保存的截止日。显式目标可以覆盖原日期，仍受前一个交易日和适用的项目
+上限约束。项目上限及自动追赶排除名单位于 `configs/preference/model.yaml`，production 模型不受项目上限约束。
+
+`non_production_model_update` Watchdog job 使用已有的 training worker。默认检查已完成训练的
+非 production NN 和 boost 模型，缺口严格超过五个交易日才入队。到期前的正常训练间隔不算缺口。
+在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
+可恢复任务在 Setup、Data 以及有后续测试的 Fit 阶段结束时检查让出请求。训练中每个
+`model_date × model_num` 在权重及节点清单持久化后也检查请求。Setup 和 Data 的内存数据会在恢复时重新准备。
+非 production 追赶完成 Fit 后让出时，从测试阶段续跑。
+
+独立追赶测试在当前日期各模型成员及均值预测写完后检查断点。重训触发的派生结果更新在同一测试阶段完成。
+测试结束后随即完成内存汇总、报告写盘和产物交接，再释放通道。非 production 对齐和续跑关闭绘图，继续写数值报告。
+非 production 自动更新会核验本次模型操作的异步写入，包括在检查前已经完成的写入。任一写入失败时，
+先等同组写入结束，再报告失败。成功的写入是生成恢复票据或结束本轮更新的条件。
+日更 resume testing 沿用[常规异步收尾](../../doc/workflows/training_run.md#resume-testing)，默认逐模型等待，
+有图时可以把 PDF 等待延后到批次内。
+
+#### 安装与进程契约迁移
+
+新队列任务和测试恢复票据需要 `queue=2`、`resume_ticket=2`。旧票据可由新版继续消费。
+部署时先使用现有安装流程排空训练通道，等旧 worker、Watchdog 和 production 批次退出，再切换代码与
+安装快照。常规 `upgrade` 会拒绝跨契约切换。此次从 v1 升至 v2 时，在服务器项目根目录
+取出已审核提交的迁移入口。脚本在维护锁、代码写锁与队列锁内复核空闲状态，只允许
+指定契约变化和干净工作区的快进。遇忙时稍后重试，全程保留账本和原有调度模式。
+
+```bash
+git fetch
+target=$(git rev-parse '@{u}')  # 核实这是已审核的提交
+migration=$(mktemp)
+git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
+  PYTHONPATH=. .venv/bin/python "$migration" "$target"
+```
+
+切换代码后由原有安装器检查差异。如果 SSH 没有 sudo 凭据，登录服务器运行
+`bash runs/install_schedules.sh defer` 登记安装，随后检查 `bash runs/install_schedules.sh pending`。
+确认安装配置包含 `non_production_model_update`，检查 training worker 持有新版代码，再申请 unified：
+
+```bash
+.venv/bin/python -m src.automation.scheduling.training_scheduler status
+.venv/bin/python -m src.automation.scheduling.training_scheduler mode unified
+```
+
+从契约 2 回退到契约 1 前，先停用新 job 并让所有 `non_production_model_update` 队列和对应恢复
+票据完成或通过现有管理入口明确取消。核对状态里没有这类在途工作后再排空并回退。保留运行账本。

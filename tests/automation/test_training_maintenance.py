@@ -1,5 +1,6 @@
 """Exercise maintenance state and fit boundaries with a temporary scheduler ledger."""
 from contextlib import nullcontext
+from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -360,6 +361,121 @@ with guard:
             BaseTrainer.stage_fit(trainer)
         self.assertEqual(events[-1], 'fit closed')
         self.assertEqual(events.count('fit closed'), 1)
+
+    def test_setup_and_data_can_pause_a_fresh_fit_without_archived_weights(self):
+        from src.res.model.util.resume_validation import validate_resume
+
+        base = self.root.resolve() / 'new-model'
+        conf = base / 'configs'
+        conf.mkdir(parents=True)
+        (conf / 'model.yaml').write_text('model: saved\n')
+        archive = base / 'archive'
+        archive.mkdir()
+        config = SimpleNamespace(module_type='nn', is_null_model=False, model_config=SimpleNamespace(schedule_name=None),
+                                 base_path=SimpleNamespace(base=base, conf=lambda: conf, archive=lambda: archive,
+                                                           conf_file=lambda name: conf / f'{name}.yaml', is_null_model=False),
+                                 beg_date=20240102, end_date=20240103, short_test=False,
+                                 queue_of_stages=['data', 'fit', 'test'], is_resuming=False)
+        trainer = SimpleNamespace(config=config, record=Mock(retrained_models=[]), logger=Mock(),
+                                  training_run=SimpleNamespace(run_id='d' * 32))
+        with (patch.object(maintenance, 'available', return_value=True),
+              patch.object(maintenance, 'maintenance_request', return_value={'kind': 'git'}),
+              patch('src.proj.Save.async_wait_all')):
+            @maintenance.checkpointed_script('model')
+            def run_setup():
+                maintenance.checkpoint(trainer, after_stage='setup')
+
+            paused = run_setup()
+            assert isinstance(paused, maintenance.TrainingPaused)
+            self.assertIsNone(paused.ticket['node'])
+            self.assertEqual(paused.ticket['completed'], [])
+            self.assertEqual(paused.ticket['after_stage'], 'setup')
+
+            config.is_resuming = True
+            with self.assertRaisesRegex(FileNotFoundError, 'no saved models'):
+                validate_resume(config)
+            with maintenance.continuation(paused.ticket):
+                validate_resume(config)
+                with self.assertRaises(maintenance.TrainingPaused) as data_pause:
+                    @maintenance.checkpointed_script('model')
+                    def run_data():
+                        maintenance.checkpoint(trainer, after_stage='data')
+                    run_data()
+                self.assertTrue(data_pause.exception.ticket['allow_empty_fit'])
+                self.assertEqual(data_pause.exception.ticket['after_stage'], 'data')
+        trainer.record.purge_retrained_model_preds.assert_not_called()
+
+    def test_non_production_fit_boundary_resumes_with_test_only(self):
+        from src.automation.scheduling import training_scheduler
+
+        base = self.root.resolve() / 'completed-fit'
+        conf = base / 'configs'
+        conf.mkdir(parents=True)
+        node_weight = base / 'archive/0/20240102/best/state_dict.pt'
+        node_weight.parent.mkdir(parents=True)
+        node_weight.write_bytes(b'weights')
+        metadata = base / 'metadata'
+        metadata.mkdir()
+        (metadata / 'property.jsonl').write_text(json.dumps({'kind': 'build', 'fingerprint': 'f' * 32}) + '\n')
+        config = SimpleNamespace(module_type='nn', is_null_model=False, model_config=SimpleNamespace(schedule_name=None),
+                                 base_path=SimpleNamespace(base=base, conf=lambda: conf), submodels=['best'],
+                                 boost_head_config=None, model_num_list=[0], short_test=False, beg_date=20240102,
+                                 end_date=20240103, queue_of_stages=['data', 'fit', 'test'])
+        trainer = SimpleNamespace(config=config, data=SimpleNamespace(model_date_list=[20240102]),
+                                  record=Mock(retrained_models=[(20240102, 0)]), logger=Mock(),
+                                  training_run=SimpleNamespace(run_id='e' * 32))
+        admission = {'mode': 'unified', 'kind': 'non_production', 'requested_at': 1, 'resource': 'all'}
+        with (training_scheduler.bind(admission), maintenance.model_update_entry(),
+              patch.object(training_scheduler, 'pause_request', return_value={'kind': 'training_priority'}),
+              patch.object(maintenance, 'maintenance_request', return_value=None),
+              patch('src.proj.Save.async_wait_all'), self.assertRaises(maintenance.TrainingPaused) as raised):
+            maintenance.checkpoint(trainer, after_stage='fit')
+        ticket = raised.exception.ticket
+        self.assertEqual(ticket['stage'], 2)
+        self.assertEqual(ticket['completed'], [[20240102, 0]])
+        self.assertEqual(ticket['retrained'], [[20240102, 0]])
+        with maintenance.continuation(ticket):
+            self.assertEqual(maintenance.validate_active_checkpoint(), [(20240102, 0)])
+        trainer.record.purge_retrained_model_preds.assert_not_called()
+
+    def test_pipeline_checks_stage_boundaries_before_starting_the_next_stage(self):
+        from src.res.model.util.trainer.base_trainer import BaseTrainer
+
+        events = []
+        trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'])
+        for stage in ('setup', 'data', 'fit', 'test', 'summary'):
+            getattr(trainer, f'stage_{stage}').side_effect = lambda name=stage: events.append(name)
+        trainer.model_phase_log.return_value = nullcontext()
+        with (patch('src.automation.scheduling.training_scheduler.available', return_value=False),
+              patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()),
+              patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
+              patch('src.res.model.util.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
+              patch.object(maintenance, 'checkpoint', side_effect=lambda _, after_stage: events.append(f'after {after_stage}'))):
+            BaseTrainer.main_process.__wrapped__(trainer)
+        self.assertEqual(events, ['setup', 'after setup', 'data', 'after data', 'fit', 'after fit', 'test', 'summary'])
+
+    def test_automatic_update_checks_finished_writes_and_drains_after_failure(self):
+        from src.proj.db.io.async_saver import AsyncSaver
+
+        failed: Future[None] = Future()
+        completed: Future[None] = Future()
+        failed.set_exception(OSError('prediction write failed'))
+        completed.set_result(None)
+        with (maintenance.model_update_entry(),
+              patch.object(completed, 'result', wraps=completed.result) as wait_for_completed):
+            AsyncSaver._register_future(failed, 'model-update-test')
+            AsyncSaver._register_future(completed, 'model-update-test')
+            self.assertEqual(AsyncSaver.pending_futures('model-update-test'), [])
+            with self.assertRaisesRegex(OSError, 'prediction write failed'):
+                AsyncSaver.wait_all('model-update-test')
+            wait_for_completed.assert_called_once_with()
+
+        with self.assertRaisesRegex(OSError, 'prediction write failed'):
+            with maintenance.model_update_entry():
+                AsyncSaver._register_future(failed, 'model-update-test')
+
+        AsyncSaver._register_future(failed, 'daily-test')
+        self.assertEqual(AsyncSaver.wait_all('daily-test'), [])
 
     def test_worker_waits_for_maintenance_without_consuming_queued_resume(self):
         idle_worklist._queue({'id': 'resume', 'task': 'manual', 'version': 'resume',

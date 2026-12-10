@@ -19,11 +19,12 @@ CLIENT = """
 import sys
 import time
 from pathlib import Path
-from src.automation.scheduling import training_scheduler as scheduler
+from src.automation.scheduling import runtime, training_scheduler as scheduler
 
 root, name, kind, resource = sys.argv[1:]
 root = Path(root)
 scheduler.runtime_dir = lambda: root
+runtime.runtime_dir = lambda: root
 scheduler.available = lambda: True
 scheduler._fits_occupied = lambda: False
 
@@ -83,7 +84,8 @@ class SchedulerTest(TestCase):
 
     def test_adjacent_priorities_yield_only_after_checkpoint(self):
         scheduler.status('unified')
-        for low, high in (('idle', 'promotion'), ('promotion', 'manual'), ('manual', 'production')):
+        for low, high in (('non_production', 'idle'), ('idle', 'promotion'),
+                          ('promotion', 'manual'), ('manual', 'production')):
             with self.subTest(low=low, high=high):
                 lower, higher = f'{low}-fit', f'{high}-request'
                 with self.process(lower, low) as left:

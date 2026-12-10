@@ -54,3 +54,8 @@ tasks:
       blocks/predict/quality: {revision: v1, after: [values]}
       blocks/fit/style: {revision: v1, after: [exposure]}
       blocks/predict/style: {revision: v1, after: [exposure]}
+  - id: model_archive_reconcile
+    revision: model_archive_reconcile_v1
+    handler: src.automation.artifact_exchange.model_reconcile:run
+    stages:
+      publish: {revision: v1}

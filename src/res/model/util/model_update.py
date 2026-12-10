@@ -1,0 +1,269 @@
+"""Read model update gaps and advance selected builds through the normal trainer."""
+from __future__ import annotations
+
+from bisect import bisect_left
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import datetime
+from functools import cache, lru_cache
+import json
+from pathlib import Path
+from typing import Literal, TypedDict
+
+from src.proj import CALENDAR, Const, Logger
+from src.res.model.util.config import ModelConfig
+from src.res.model.util.core import ModelPath
+from src.res.model.util.lifecycle import ModelLifecycle
+from src.shared.model_provenance import metadata_path, read_properties
+
+__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update']
+
+
+class ModelUpdate(TypedDict):
+    model: str
+    build: str
+    production: bool
+    target: int
+    limiting_dates: dict[str, int]
+    ready_through: int
+    missing_nodes: list[int]
+    missing_tests: list[int]
+    pending_metrics: list[int]
+    gap_sessions: int
+    reason: str
+
+
+def _prior_session() -> int:
+    yesterday = CALENDAR.today(offset=-1)
+    return int(CALENDAR.td(yesterday))
+
+
+@cache
+def _input_end(input_key: str, frame: Literal['fit', 'predict'], updated: int) -> int | None:
+    """Use mmap index dates when available. Leave old dense inputs to the trainer."""
+    from src.data.util import DataBlock
+    from src.proj import Load
+
+    path = DataBlock.path_preprocess(input_key, frame)
+    if not path.is_dir() or path.suffix != '.mmap':
+        return None
+    dates = Load.mmap(path, values=False, index=True)['index']['date']
+    return min(updated, int(max(dates))) if len(dates) else None
+
+
+def _receipt(base: Path) -> dict:
+    try:
+        saved = json.loads((base / 'snapshot/test_resume.json').read_text())
+        if saved.get('version') == 2 and isinstance(saved.get('coverage'), dict):
+            return saved
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
+@lru_cache(maxsize=1024)
+def _read_dates(path: Path, _stamp: tuple[int, int], submodels: tuple[str, ...]) -> tuple[int, ...]:
+    import pandas as pd
+
+    pairs = pd.read_feather(path, columns=['date', 'submodel']).drop_duplicates()
+    counts = pairs[pairs.submodel.isin(submodels)].groupby('date').size()
+    return tuple(map(int, counts.index[counts == len(submodels)]))
+
+
+def _test_coverage(base: Path, submodels: list[str], numbers: list[int],
+                   receipt: dict) -> dict[tuple[int, int], set[int]]:
+    evidence = receipt['coverage'] if receipt.get('submodels') == sorted(submodels) else {}
+    coverage = defaultdict(set)
+    for path in (base / 'snapshot/pred_recorder/preds').glob('*.feather'):
+        if path.name.startswith('.') or path.is_symlink():
+            continue
+        number, node, _, _ = map(int, path.stem.split('.'))
+        if number not in numbers:
+            continue
+        entry = evidence.get(path.relative_to(base).as_posix(), {})
+        stat = path.stat()
+        stamp = (stat.st_size, stat.st_mtime_ns)
+        if entry.get('stamp') == list(stamp):
+            dates = entry['dates']
+        else:
+            dates = _read_dates(path, stamp, tuple(submodels))
+        coverage[number, node].update(map(int, dates))
+    return dict(coverage)
+
+
+def _scan(model: ModelPath, requested: int | None, previous: int, available: int,
+          cutoff: int, registration: dict | None) -> ModelUpdate:
+    manager = ModelLifecycle(model.base)
+    config = ModelConfig(model, stage=0, resume=1, selection=0, short_test=model.is_short_test, vb_level='never')
+    config.parser_stage(0)
+    production = registration is not None
+    limits = {'previous_session': previous}
+    if requested is None:
+        limits['saved_end'] = config.model_config.end_date
+        if registration and 'end' in registration:
+            limits['registration_end'] = int(registration['end'])
+    else:
+        limits['requested'] = requested
+    if not production:
+        limits['project_end'] = cutoff
+    target = min(limits.values())
+    limits = {k: int(v) for k, v in limits.items()}
+    end = int(CALENDAR.td(target))
+    props = read_properties(metadata_path(model.base, 'property.jsonl'))
+    build = props.get('build', {}).get('fingerprint', '')
+    result = ModelUpdate(model=model.full_name, build=build, production=production, target=end,
+                         limiting_dates=limits, ready_through=min(end, available), missing_nodes=[],
+                         missing_tests=[], pending_metrics=[], gap_sessions=0, reason='current')
+    if manager.state.get('promotion_version') and not production:
+        result['reason'] = 'promotion candidate'
+        return result
+    if end < config.beg_date:
+        result['reason'] = 'target predates model'
+        return result
+    grid = CALENDAR.range(config.model_config.beg_date, end, 'td')
+    config.model_config['model.end_date'] = end
+    folds = config.Param.get('train.factor_sequence.folds')
+    dates = [int(date) for date in grid if config.beg_date <= date]
+    if not dates:
+        result['reason'] = 'target predates model'
+        return result
+    if folds:
+        nodes, tests = ModelLifecycle.fold_nodes(config, folds, dates)
+        wanted = list(map(int, nodes))
+        tests = list(map(int, tests))
+    else:
+        # Use the saved training grid and allow for pre-model lookback.
+        axis = CALENDAR.range(20070101, end, 'td')
+        wanted = ModelLifecycle.training_nodes(config, axis)
+        tests = [date for date in dates if wanted and date > wanted[0]]
+    required = manager.required_weights(config)
+
+    def has_weights(number: int, node: int, submodel: str) -> bool:
+        stats = manager.file_stats(number, node, submodel)
+        return all(stats.get(name, [0])[0] > 0 for name in required)
+
+    missing = [node for node in wanted if any(not has_weights(number, node, submodel)
+               for number in config.model_num_list for submodel in config.submodels)]
+    if not any(model.archive().glob('*/*/*/*.pt')):
+        result['reason'] = 'no completed training'
+        return result
+    receipt = _receipt(model.base)
+    coverage = _test_coverage(model.base, config.submodels, config.model_num_list, receipt) if tests else {}
+    missing_tests = []
+    for day in tests:
+        index = bisect_left(wanted, day) - 1
+        if index >= 0 and any(day not in coverage.get((number, wanted[index]), ())
+                              for number in config.model_num_list):
+            missing_tests.append(day)
+    pending_metrics = []
+    if pending := receipt.get('pending'):
+        from src.res.model.util.trainer.resume_evaluation import evaluation_label_state
+
+        if evaluation_label_state(pending)[0] != receipt['label_state']:
+            # This is input evidence; the trainer verifies whether the values have matured.
+            pending_metrics = [int(day) for day in pending if int(day) <= end]
+    # A missing fit node counts by how long the node is overdue, including its due day.
+    fit_gap = len(CALENDAR.range(missing[0], end, 'td')) if missing else 0
+    reason = 'due' if missing or missing_tests or pending_metrics else 'current'
+    ready_through = available
+    if reason == 'due':
+        if config.model_config.input_type == 'data':
+            for key in config.model_config.input_data_types:
+                horizons = [_input_end(key, frame, available) for frame in ('fit', 'predict')]
+                known = [value for value in horizons if value is not None]
+                if known:
+                    ready_through = min(ready_through, max(known))
+        if not any(day <= ready_through for day in (*missing, *missing_tests, *pending_metrics)):
+            reason = 'waiting for model inputs'
+    result.update(missing_nodes=missing, missing_tests=missing_tests, pending_metrics=pending_metrics,
+                  gap_sessions=max(fit_gap, len(set(missing_tests) | set(pending_metrics))),
+                  reason=reason, ready_through=min(end, ready_through))
+    return result
+
+
+def scan_model_updates(models: Iterable[str] | None = None, *, target: int | None = None,
+                       automatic: bool = False, production_only: bool = False) -> list[ModelUpdate]:
+    """Plan model updates without writing model state or loading training features."""
+    from src.res.model.model_module.application.trainer import ModelTrainer
+
+    if target is not None:
+        datetime.strptime(str(target), '%Y%m%d')
+        if automatic:
+            raise ValueError('Automatic updates use the saved model deadline')
+    policy = Const.Model.non_production_updates
+    previous = _prior_session()
+    available = CALENDAR.updated()
+    _input_end.cache_clear()
+    registrations = ModelLifecycle.registrations()
+    registered = {Path(row['base']): row for row in registrations}
+    excluded = set(policy.get('exclude', ()))
+    names = (models if models is not None else
+             [row['name'] for row in registrations] if production_only
+             else ModelTrainer.available_models(include_short_test=True))
+    results = []
+    for name in dict.fromkeys(names):
+        production = False
+        try:
+            model = ModelPath(name)
+            production = model.base in registered
+            if automatic and (production or model.full_name in excluded):
+                continue
+            if model.module_type not in ('nn', 'boost') or not model.conf_file('model').is_file():
+                if models is not None:
+                    raise ValueError('No saved NN or boost model configuration')
+                continue
+            results.append(_scan(model, target, previous, available, int(policy['end_date']), registered.get(model.base)))
+        except (OSError, ValueError, KeyError, AssertionError) as exc:
+            Logger.warning(f'Cannot inspect model {name}: {exc}')
+            results.append(ModelUpdate(model=name, build='', production=production, target=0,
+                                       limiting_dates={}, ready_through=0, missing_nodes=[], missing_tests=[],
+                                       pending_metrics=[], gap_sessions=0, reason=f'Cannot inspect model: {exc}'))
+    return results
+
+
+def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
+                         automatic: bool = False, test_plot: bool = False,
+                         test_only: bool = False) -> dict:
+    """Recheck the selected build under its lock, then advance only due work."""
+    from src.automation.scheduling import training_scheduler
+    from src.automation.scheduling.cuda_health import require_training_cuda
+    from src.proj import MACHINE
+    from src.res.model.model_module.application.trainer import ModelTrainer
+
+    if not plan['target']:
+        return plan | {'status': 'failed'}
+    model = ModelPath(plan['model'])
+    manager = ModelLifecycle(model.base)
+    kind = 'production' if plan['production'] else 'non_production' if automatic else 'manual'
+    with training_scheduler.admit(kind, model.full_name), manager.lock():
+        plans = scan_model_updates([model.full_name], target=target, automatic=automatic)
+        if not plans:
+            return {'model': model.full_name, 'status': 'skipped', 'reason': 'model no longer eligible'}
+        current = plans[0]
+        cutoff = 5 if automatic else 0
+        if current['build'] != plan['build'] or current['production'] != plan['production']:
+            return current | {'status': 'skipped', 'reason': 'build changed'}
+        if current['reason'] != 'due' or current['gap_sessions'] <= cutoff:
+            return current | {'status': 'skipped'}
+        if test_only and current['missing_nodes']:
+            return current | {'status': 'skipped', 'reason': 'training now required'}
+        end = current['ready_through']
+        nodes_due = any(node <= end for node in current['missing_nodes'])
+        if current['production'] and nodes_due:
+            def fail_scan(_name, error):
+                raise error
+
+            requests = ModelLifecycle.inspect_registered(only=model.full_name, end_override=end, on_error=fail_scan)
+            if requests:
+                changed = manager.repair(requests[0], ModelTrainer.GO)
+                return current | {'status': 'success' if changed else 'skipped'}
+            return current | {'status': 'skipped', 'reason': 'production repair has no executable request'}
+
+        stage = 0 if nodes_due else 2
+        if stage == 0 and MACHINE.cuda_server:
+            require_training_cuda()
+        ModelTrainer.GO(base_path=model, stage=stage, resume=1, selection=0, use_data='both',
+                        short_test=model.is_short_test, end=end, override={'model.end_date': end},
+                        preserve_saved_config=True, test_plot=current['production'] and test_plot,
+                        html_catcher=True, operation='model_update')
+        return current | {'status': 'success'}

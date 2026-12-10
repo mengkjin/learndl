@@ -57,6 +57,8 @@ the shared [training analysis snapshot](../../src/res/model/util/data/training_a
 once, before evaluating factors and models. The same refresh runs for an
 explicit batch. Each model then uses its configured snapshot reader.
 
+## Resume testing
+
 Daily test-only resume checks `snapshot/test_resume.json` under the model lock
 before loading training inputs. A completed receipt records the input cutoff,
 weight and output file metadata, prediction coverage for each member and
@@ -92,6 +94,10 @@ writes are checked, its resume receipt is finalized and its artifacts are
 prepared. The batch drains all remaining writers before returning to the summary.
 For same-day repeat tests, pass `--no-forfeit-if-done`.
 
+Watchdog non-production updates confirm their asynchronous writes before a checkpoint
+or final handoff. Ordinary resume testing uses the per-model default and can let
+asynchronous writes overlap with the next model when explicitly requested.
+
 The automatic daily update passes `test_plot=False`. To regenerate a single build's
 report with figures, import `ModelAPI` from `src.api.pkgs.model` and call
 `ModelAPI.test_model(model_name, resume=1, test_plot=True)`.
@@ -106,3 +112,11 @@ Model Management keeps received copies separate from server originals. Use a con
 ticket to pack, restore, rename or renumber a server build. A compact archive retains
 weights and reports, while resumed evaluation may need to rebuild intermediate data.
 See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).
+
+## 将已有模型对齐到同一交易日
+
+通过 `ModelAPI.scan_model_updates(models, target=20261231)` 检查选中 NN 或 boost 模型的训练和测试
+缺口，再用 `ModelAPI.advance_model_updates(models, target=20261231)` 推进。使用模型完整名称选择各自
+的构建。显式目标受项目上限及前一个交易日限制，production 豁免项目上限。省略目标时使用模型
+保存的截止日。查看 [Watchdog 准入和恢复说明](../../configs/automation/README.md#模型统一推进与非-production-追赶)
+以及 [历史归档补投](../../runs/artifact_exchange/README.md#模型最终验收与一次性历史补投)。

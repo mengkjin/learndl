@@ -223,6 +223,7 @@ def dispatch(options: dict, store: RunStore | None = None) -> dict:
 
 def _dispatch(options: dict, store: RunStore) -> dict:
     from . import model_lifecycle
+    from . import model_update_work
     from . import rl_experiment as rl
     from . import training_maintenance as maintenance
     from . import training_scheduler as scheduler
@@ -248,7 +249,10 @@ def _dispatch(options: dict, store: RunStore) -> dict:
             ready = not blocker and _promotion_resources_ready(options, store, scheduler.active_idle_runs())
             upgrade = model_lifecycle.candidate(store, options, observe=mode == 'observe') if ready else None
             scheduler.discover_promotion(upgrade, ready)
-        if any(run['phase'] in ACTIVE for run in store.owned(OWNER)):
+        active = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE]
+        yielding = (mode == 'unified' and active and all(
+            scheduler.automatic_kind(run) == 'non_production' and run['phase'] != 'queued' for run in active))
+        if active and not yielding:
             rl.waiting(store, 'another idle training is queued or active')
             return {'idle_worklist': 'queued or active', **diagnostics}
         if blocker:
@@ -256,7 +260,8 @@ def _dispatch(options: dict, store: RunStore) -> dict:
             rl.waiting(store, reason)
             return {'idle_worklist': reason, **diagnostics}
         resume = _continuation(store, mode) if maintenance_enabled else None
-        if reason := idle_reason(options, continuation=bool(resume)):
+        releasing = ({proc.pid for run in active for proc in members(run)} if yielding else set())
+        if reason := idle_reason(options, continuation=bool(resume), releasing=releasing):
             rl.waiting(store, reason)
             return {'idle_worklist': reason, **diagnostics}
         model_request = _candidate(store, worklist, schedules, options=options) if schedules else None
@@ -265,7 +270,13 @@ def _dispatch(options: dict, store: RunStore) -> dict:
                    else model_request)
         from .factor_sequence import observe as observe_factor_sequence
         request = (observe_factor_sequence(store) if options.get('enabled') else None) or request
-        request = _prefer_promotion(store, options, mode, resume or request)
+        if resume and (scheduler.automatic_kind(resume) != 'non_production' or not request):
+            request = resume
+        request = _prefer_promotion(store, options, mode, request)
+        if yielding and request and scheduler.automatic_kind(request) == 'non_production':
+            request = None
+        if request is None and not yielding:
+            request = model_update_work.candidate(store, mode)
         if request is None:
             return {'idle_worklist': 'no eligible schedules', **diagnostics}
         _queue(request, store, options)
@@ -291,7 +302,7 @@ def _prefer_promotion(store, options, mode, request):
 
     if not options.get('enabled'):
         return request
-    if request and (automatic_kind(request) != 'idle'
+    if request and (automatic_kind(request) not in ('idle', 'non_production')
                     or (mode != 'unified' and request.get('task_kind') == training_maintenance.TASK)):
         return request
     return model_lifecycle.candidate(store, options) or request
@@ -360,7 +371,7 @@ def worker() -> int:
     from src.proj.util.script.script_lock import ScriptLock
     from .maintenance_gate import MaintenanceBusy, permit
     from . import training_maintenance as maintenance
-    from . import model_lifecycle, training_scheduler as scheduler
+    from . import model_lifecycle, model_update_work, training_scheduler as scheduler
     from .task_pause import paused
     if paused():
         return 0
@@ -407,6 +418,8 @@ def worker() -> int:
                     next_candidate = observe(store) if options.get('enabled') else None
                 elif request.get('task_kind') == model_lifecycle.TASK:
                     next_candidate = model_lifecycle.candidate(store, options) if options.get('enabled') else None
+                elif request.get('task_kind') == model_update_work.TASK:
+                    next_candidate = model_update_work.candidate(store, mode, selected=request['task'])
                 elif request.get('task_kind') == 'rl_experiment':
                     from .rl_experiment import observe
                     next_candidate = observe(store)
@@ -462,6 +475,10 @@ def _run_child(run_id: str) -> int:
     request = store.get(run_id)
     from . import training_maintenance as maintenance
     from .recovery import record
+    from . import model_update_work
+
+    if request.get('task_kind') == model_update_work.TASK:
+        return model_update_work.execute(request, store)
 
     if request.get('task_kind') == maintenance.TASK:
         from src.res.model.workflow.worklist_state import AutomaticDeferred

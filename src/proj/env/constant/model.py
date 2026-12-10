@@ -54,6 +54,11 @@ class ModelConstants(metaclass=SingletonMeta):
 
 
     @property
+    def non_production_updates(self) -> dict:
+        """Project ceiling and Watchdog exclusions for model advancement."""
+        return MACHINE.preference('model', 'non_production_updates')
+
+    @property
     def strategies(self):
         """settings of model , including prediction models / hidden extraction models"""
         return MACHINE.config.get('strategy/model')

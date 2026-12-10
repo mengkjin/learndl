@@ -31,11 +31,14 @@ __all__ = [
     'bundle_delivery',
     'register_report',
     'model_run',
+    'final_model_delivery',
     'model_result_specs',
     'delivered_report_paths',
 ]
 
 MODEL_ARTIFACTS: contextvars.ContextVar[list[ArtifactSpec] | None] = contextvars.ContextVar('artifact_model', default=None)
+_FINAL_MODEL_DELIVERY: contextvars.ContextVar[list[Callable[[str], None]] | None] = contextvars.ContextVar(
+    'final_model_delivery', default=None)
 CURRENT_TASK: contextvars.ContextVar[Any] = contextvars.ContextVar('artifact_task', default=None)
 ANALYSIS_SUFFIXES = {'.pdf', '.xlsx', '.json', '.csv', '.html', '.md', '.txt', '.log'}
 EXCLUDED_DIRS = {'models', 'model', 'checkpoints', 'checkpoint', 'snapshots', 'data', 'dataset', 'prepared', 'mail', 'training_mail', 'bundles', 'tensorboard', 'recovery'}
@@ -335,6 +338,7 @@ def _superseded_reports(results):
 
 def model_result_specs(base, name, *, exclude_results=()):
     from .model_metadata import DIRECTORIES, metadata_files, migrate_model_html
+    from src.shared.model_provenance import METADATA_PATHS, metadata_path
 
     migrate_model_html(base)
 
@@ -355,12 +359,36 @@ def model_result_specs(base, name, *, exclude_results=()):
     for path in sorted((results / 'optuna').glob('*.sqlite3')):
         if path.is_file() and not path.is_symlink():
             specs.append(ArtifactSpec(path, kind='optuna', category='model_training'))
-    files = [relative for _, relative in metadata_files(base)]
+    files = [relative for _, relative in metadata_files(base) if relative not in METADATA_PATHS.values()]
+    for name in METADATA_PATHS:
+        path = metadata_path(base, name)
+        if path.parent != base / 'metadata' and path.is_file() and not path.is_symlink():
+            specs.append(ArtifactSpec(path, category='model_training', destination='metadata'))
     for directory in DIRECTORIES:
         members = tuple(name.split('/', 1)[1] for name in files if name.startswith(directory + '/'))
         if members:
             specs.append(ArtifactSpec(base / directory, category='model_training', members=members, destination=directory))
     return specs
+
+
+@contextmanager
+def final_model_delivery():
+    """Freeze a trainer's artifacts after its caller has committed lifecycle validation."""
+    pending: list[Callable[[str], None]] = []
+    token = _FINAL_MODEL_DELIVERY.set(pending)
+    status = 'success'
+    try:
+        yield
+    except BaseException:
+        status = 'failed'
+        raise
+    finally:
+        _FINAL_MODEL_DELIVERY.reset(token)
+        for publish in pending:
+            try:
+                publish(status)
+            except Exception as exc:
+                delivery_log(f'final model preparation failed: {exc}', failed=True)
 
 
 @contextmanager
@@ -452,8 +480,11 @@ def model_run(trainer):
                         delivery_status = 'failed' if final_status == 'failed' else status
                         publish_safe('model_training', run_id, list(unique.values()), delivery_status, build=build)
 
+                final = _FINAL_MODEL_DELIVERY.get()
                 if saves is not None:
                     saves.publish = publish_outputs
+                elif final is not None:
+                    final.append(lambda outcome: publish_outputs(final_status=outcome))
                 else:
                     publish_outputs()
             else:

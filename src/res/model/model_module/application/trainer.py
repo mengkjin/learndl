@@ -89,6 +89,7 @@ class ModelTrainer(BaseTrainer):
             from src.res.model.util.lifecycle import ModelLifecycle
             from src.proj.util.script.fit_lock import FitLock
             from src.automation.scheduling import training_scheduler
+            from src.res.model.util.model_update import advance_model_update, scan_model_updates
             successes = []
             already_updated = []
             failures = []
@@ -102,22 +103,27 @@ class ModelTrainer(BaseTrainer):
             try:
                 requests = ModelLifecycle.inspect_registered(
                     force_check=force_update, on_error=scan_error)
+                repairing = {request['base'] for request in requests}
+                tests = [plan for plan in scan_model_updates(production_only=True)
+                         if str(ModelPath(plan['model']).base) not in repairing and plan['reason'] == 'due'
+                         and not plan['missing_nodes'] and (plan['missing_tests'] or plan['pending_metrics'])]
             except Exception as exc:
                 if production_notice:
                     production_notice('finished', f'Production model scan failed: {type(exc).__name__}: {exc}')
                 raise
-            if not requests:
+            if not requests and not tests:
                 if failures:
                     if production_notice is not None:
                         production_notice('finished', 'Production model scan failed:\n' + '\n'.join(scan_errors))
                     raise ExceptionGroup('Production model scan failed', failures)
-                return ScriptResult.skipped('No production models are due for training.')
+                return ScriptResult.skipped('No production models are due for training or testing.')
             from src.automation.scheduling.cuda_health import require_training_cuda
             try:
-                require_training_cuda()
+                if requests:
+                    require_training_cuda()
             except TrainingCudaUnavailable as exc:
                 return ScriptResult.deferred(str(exc))
-            names = ', '.join(request['name'] for request in requests)
+            names = ', '.join([request['name'] for request in requests] + [plan['model'] for plan in tests])
             first_wait_message: str | None = None
             reported_start = False
 
@@ -128,7 +134,7 @@ class ModelTrainer(BaseTrainer):
                 if first_wait_message is None:
                     first_wait_message = message
 
-            guard = FitLock.production_guard(on_wait=on_wait) if production_notice else nullcontext(0.)
+            guard = FitLock.production_guard(on_wait=on_wait) if production_notice and requests else nullcontext(0.)
             admission = (training_scheduler.admit('production', names, on_wait=on_wait) if production_notice
                          else training_scheduler.admit('manual', names, resource='nn'))
             with admission as admitted, guard as wait_seconds:
@@ -165,6 +171,15 @@ class ModelTrainer(BaseTrainer):
                         (successes if changed else already_updated).append(name)
                     finally:
                         cls.logger.info(f'Finished production model {name} in {monotonic() - started:.1f}s')
+                for plan in tests:
+                    name = plan['model']
+                    try:
+                        result = advance_model_update(plan, test_only=True)
+                        (successes if result['status'] == 'success' else already_updated).append(name)
+                    except Exception as exc:
+                        cls.logger.error(f'Test update failed for {name}: {exc}')
+                        repair_errors.append(f'{name}: {type(exc).__name__}: {exc}')
+                        failures.append(exc)
             summary = '\n'.join([
                 f'Wait for training lock: {wait_seconds:.1f}s',
                 f'Batch execution: {monotonic() - batch_started:.1f}s',

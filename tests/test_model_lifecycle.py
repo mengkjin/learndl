@@ -55,6 +55,7 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
               patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
               patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
+              patch('src.res.model.util.model_update.scan_model_updates', return_value=[]),
               patch.object(ModelLifecycle, 'repair') as repair,
               patch.object(training_scheduler, 'admit', return_value=nullcontext()) as admit,
               patch.object(FitLock, 'production_guard', return_value=nullcontext(0.))):
@@ -397,6 +398,8 @@ class ModelLifecycleTest(unittest.TestCase):
                 for pause_date in [*pauses, None]:
                     recorder = PredRecorder(config)
                     trainer.record = recorder
+                    # Each invocation starts before its first fit node, including setup checkpoints.
+                    trainer.model_date = 0
                     trainer.iter_model_num_date.return_value = [(d, 0) for d in remaining]
                     training_run.return_value.run_id = 'a' * 31 + str(len(remaining))
                     with (maintenance.continuation(ticket), patch.object(

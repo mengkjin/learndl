@@ -510,3 +510,26 @@ build 和指纹区分压缩包，保留校验清单。读取目录失败时保�
 如果目标名称后来被占用，服务器拒绝原工单。管理页警告和旧 build 行均可打开回执。
 源端名称和归档状态在成功回执后更新。已收到的产物仍保留在本机原索引位置，
 这样旧书签、文件和实验入口可以继续使用。
+
+### 模型最终验收与一次性历史补投
+
+生产修复和生命周期提升在写入最终验收状态后，使用原运行 ID 冻结研究包。接收端以构建指纹、
+包收据和文件摘要确认最终状态。模型日志、数值报告和实验包沿用同一构建发布序号。
+
+从接收端导出实际归档清单，将生成的 JSON 传给发布服务器。清单含构建指纹、相对路径和摘要。
+
+```bash
+.venv/bin/python -m src.automation.artifact_exchange.model_reconcile inventory SOURCE_HOST receiver.json
+.venv/bin/python -m src.automation.artifact_exchange.model_reconcile stage receiver.json
+```
+
+第一条在接收端执行，第二条在发布服务器执行。连续维护的 `model_archive_reconcile` 任务据清单冻结
+范围，在源模型锁内比对并投递差异。这个步骤可以从已写入的构建收据继续。将发布端
+`PATH.lc_machine / model_archive_reconcile_v1 / published.json` 传回接收端，等接收任务处理后验证：
+
+```bash
+.venv/bin/python -m src.automation.artifact_exchange.model_reconcile verify published.json
+```
+
+核对接收收据、索引序号和本机文件摘要。源端无可投递文件的构建无补包；后续正常更新覆盖的文件按
+较新序号验收。已被迁移到兼容路径且内容相同的 HTML 不重复发送。

@@ -308,7 +308,7 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
     """Apply a validated package with per-file ordering and a restart marker."""
     identity = ({'name': target.name, 'estimated': True, 'legacy_attribution': 'source_and_model_name'}
                 if legacy else validate_build(manifest['model_build']))
-    metrics_backfill = not legacy and manifest.get('task') == METRICS_BACKFILL_TASK
+    backfill = not legacy and manifest.get('task') in (METRICS_BACKFILL_TASK, 'model_archive_reconcile')
     index = aggregate(target, manifest, identity)
     existing = index['build']
     if not legacy:
@@ -369,7 +369,7 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
             'path': relative, 'sha256': digest(destination) if fragment else item['sha256'],
             'size': item['size'] if trashed else destination.stat().st_size, 'kind': experiments.get(name, 'reports'),
             'stamp': max(stamp, previous.get('stamp', '')) if fragment else stamp,
-            'sequence': sequence, 'package': manifest['id'], 'run': '' if metrics_backfill else manifest['run_id'],
+            'sequence': sequence, 'package': manifest['id'], 'run': '' if backfill else manifest['run_id'],
         }
     for native, workbook in report_pairs.items():
         files = index['files']
@@ -381,7 +381,7 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
                 obsolete.unlink(missing_ok=True)
                 fsync_dir(obsolete.parent)
                 del files[loser]
-    if not metrics_backfill:
+    if not backfill:
         status = manifest.get('status', 'success')
         index['runs'][manifest['run_id']] = {'stamp': stamp, 'status': status, 'package': manifest['id']}
         if stamp >= index['created_at']:

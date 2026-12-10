@@ -17,7 +17,7 @@ from src.res.factor.util.classes.analysis_inputs import LABEL
 from src.shared.numeric.factor_groups import GROUPING_VERSION
 from src.res.model.util.data.module_data import ModuleData
 
-__all__ = ['EvaluationResume']
+__all__ = ['EvaluationResume', 'evaluation_label_state']
 
 
 def _stamp(path: Path) -> list[int]:
@@ -30,6 +30,16 @@ def _stamp(path: Path) -> list[int]:
 
 def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def evaluation_label_state(dates, *, predict: bool = False) -> tuple[str, int]:
+    """Identify available label inputs without loading their values."""
+    dump = DataBlock.path_preprocess('y', 'predict' if predict else 'fit')
+    files = sorted(p for p in dump.rglob('*') if p.is_file()) if dump.is_dir() else [dump]
+    for date in dates:
+        files.extend((DB.path('labels', 'ret10_lag', int(date)), DB.path('models', 'tushare_cne5_exp', int(date))))
+    stamps = [(str(path), _stamp(path)) for path in files]
+    return _digest(stamps), max((stamp[1] for _, stamp in stamps if stamp), default=0)
 
 
 class EvaluationResume:
@@ -102,14 +112,7 @@ class EvaluationResume:
         return self.basic.pending_dates(frame, self.dates, self.config.model_num_list, self.config.submodels)
 
     def label_state(self, dates):
-        frame = 'predict' if self.use_data == 'predict' else 'fit'
-        dump = DataBlock.path_preprocess('y', frame)
-        files = sorted(p for p in dump.rglob('*') if p.is_file()) if dump.is_dir() else [dump]
-        for d in dates:
-            files.extend((DB.path('labels', 'ret10_lag', int(d)), DB.path('models', 'tushare_cne5_exp', int(d))))
-        stamps = [(str(path), _stamp(path)) for path in files]
-        latest = max((stamp[1] for _, stamp in stamps if stamp), default=0)
-        return _digest(stamps), latest
+        return evaluation_label_state(dates, predict=self.use_data == 'predict')
 
     def basic_outputs(self):
         assert self.basic is not None

@@ -5,7 +5,7 @@ admission. Production rollout depends on the trial results.
 
 ## Admission policy
 
-Use four training classes in descending priority.
+Use five training classes in descending priority.
 
 1. **Production continuation.** The 00:10 Asia/Shanghai trigger submits a
    batch when registered models are due and training data is ready.
@@ -15,6 +15,9 @@ Use four training classes in descending priority.
    isolated candidates. Production consumers use the exact identity in Git.
 4. **Idle worklist.** Preserve source ordering, revision handling and the
    existing idle-resource tests.
+5. **Non-production updates.** The Watchdog considers trained builds more than
+   five trading sessions behind their effective target. See the
+   [deployment procedure](README.md#模型统一推进与非-production-追赶).
 
 Admission runs before preparing the model directory for fit. It uses
 request identity, priority, readiness, required resources and queue order.
@@ -28,14 +31,19 @@ and verified configuration. Revalidate lifecycle intent and worklist source
 revisions. Explicit stops and superseded requests stay stopped. Fits outside
 the checkpoint protocol can block tracked resources until they exit.
 
+Setup, data loading, and a fit followed by testing also check for pending work
+at stage completion. A resumed process rebuilds in-memory inputs. Non-production
+updates that paused after fit continue with testing and skip plotting.
+
 Keep kernel fit and resource locks, per-model locks and lifecycle validation.
 Preserve code and maintenance leases for patches, Git updates and authorized
-installations. Inference and standalone tests stay outside the fit queue.
+installations. The alignment worker's standalone tests use the same queue.
+Manual inference and ordinary standalone tests keep their existing admission.
 
 ## Trial and acceptance
 
 - Use observation mode on the CUDA server to compare the unified policy's
-  decisions with existing dispatch. Switch to unified mode to test all four
+  decisions with existing dispatch. Switch to unified mode to test all five
   priorities, then return to legacy mode.
 - Test admission races between each adjacent priority pair, queued requests
   with unavailable data and research attempting to enter between two
@@ -67,7 +75,7 @@ policy after the same handoff. Paused promotions can finish in their original
 candidate directories after returning to `legacy`.
 
 Use `observe` to see recent admission and checkpoint decisions alongside the
-existing dispatch. Use `unified` to trial all four priorities. Foreground manual
+existing dispatch. Use `unified` to trial all five priorities. Foreground manual
 training displays its request ID and wait reason. Ctrl+C during this wait
 cancels the request. Manual fits that do not contend for the exclusive NN
 resource can still overlap. Equal-priority requests contending for the same

@@ -317,7 +317,7 @@ class BaseTrainer(BasePipeline):
         """Main stage of data & fit & test"""
         from contextlib import ExitStack
         from src.automation.scheduling import training_scheduler
-        from src.automation.scheduling.training_maintenance import checkpoint_group
+        from src.automation.scheduling.training_maintenance import checkpoint, checkpoint_group
         from src.proj.util.script.fit_lock import FitLockNN
 
         def admit_fit(config):
@@ -353,6 +353,8 @@ class BaseTrainer(BasePipeline):
                     self.logger.note(f'Resume evaluation path: {evaluation.route}')
                     if evaluation.route == 'none':
                         return self
+                checkpoint(self, after_stage='setup')
+                if evaluation is not None:
                     if evaluation.route == 'metrics' and not evaluation.metrics_available():
                         self.logger.note('Evaluation labels still pending; no report changes')
                         evaluation.finish()
@@ -370,17 +372,22 @@ class BaseTrainer(BasePipeline):
                     if evaluation is not None:
                         self.data.resume_input = evaluation.short_input_window()
                     self.stage_data()
+                    if 'fit' in self.queue_of_stages or 'test' in self.queue_of_stages:
+                        checkpoint(self, after_stage='data')
 
                 if 'fit' in self.queue_of_stages:
                     with self.model_phase_log('train'):
                         self.stage_fit()
                     self.data.clear_disk_batches('fit')
+                    if 'test' in self.queue_of_stages:
+                        checkpoint(self, after_stage='fit')
 
                 if 'test' in self.queue_of_stages:
                     with self.model_phase_log('test'):
                         self.stage_test()
                     self.data.clear_disk_batches('test')
 
+                # Finalize the in-memory summary and reports before releasing admission.
                 self.stage_summary()
                 if evaluation is not None:
                     evaluation.finish()
@@ -538,6 +545,7 @@ class BaseTrainer(BasePipeline):
         self.memory_tracker.mark('stage_test_start')
         self.config.apply_inference_device('test')
         from src.res.model.util.model_properties import track_phase
+        from src.automation.scheduling.training_maintenance import checkpoint
 
         with self.logger.paragraph('Stage [Test]' , 2), track_phase(self, 'last_test'):
             self.config.log_operation('test' , 'start')
@@ -554,6 +562,7 @@ class BaseTrainer(BasePipeline):
                     self.on_test_model_end()
                 if self.status.model_num == self.config.model_num_list[-1]:
                     self.on_test_model_date_end()
+                    checkpoint(self, testing=True)
             self.on_test_end_before()
             self.on_test_end()
             self.on_test_end_after()

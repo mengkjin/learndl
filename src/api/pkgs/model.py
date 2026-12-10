@@ -18,6 +18,28 @@ __all__ = ['ModelAPI']
 class ModelAPI:
     """API for model operations of this project."""
     @classmethod
+    def scan_model_updates(cls, models: list[str] | None = None, *, target: int | None = None):
+        """Inspect saved model cutoff and update gaps without starting a trainer."""
+        from src.res.model.util.model_update import scan_model_updates
+
+        return scan_model_updates(models, target=target)
+
+    @classmethod
+    def advance_model_updates(cls, models: list[str], *, target: int | None = None,
+                              test_plot: bool = False):
+        """Advance selected models; only production updates honor the plotting option."""
+        from src.res.model.util.model_update import advance_model_update, scan_model_updates
+
+        results = []
+        for plan in scan_model_updates(models, target=target):
+            try:
+                results.append(advance_model_update(plan, target=target, test_plot=test_plot))
+            except Exception as exc:
+                Logger.error(f'Model update failed for {plan["model"]}: {exc}')
+                results.append(plan | {'status': 'failed', 'reason': str(exc)})
+        return results
+
+    @classmethod
     def update(cls):
         """
         Refresh prediction data and compute forecasts.

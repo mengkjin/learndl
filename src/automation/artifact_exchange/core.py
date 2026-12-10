@@ -303,7 +303,8 @@ def _write_zip_member(archive, source, name):
 
 
 def publish_artifacts(task, run_id, artifacts, status='success', *, config=None, prepare_only=False,
-                      build=None, adopt_legacy=False, production_versions=None) -> list[dict[str, Any]]:
+                      build=None, adopt_legacy=False, production_versions=None,
+                      receiver_inventory: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
     if sandboxed():
         return [{'status': 'skipped', 'reason': 'autofix'}]
     config = config or Config.load()
@@ -318,7 +319,8 @@ def publish_artifacts(task, run_id, artifacts, status='success', *, config=None,
         for (category, experiment, group_run), specs in groups.items():
             try:
                 outcomes.append(_prepare(task, group_run, list(dict.fromkeys(specs)), status, config, category,
-                                         experiment, prepare_only, build, adopt_legacy, production_versions))
+                                         experiment, prepare_only, build, adopt_legacy, production_versions,
+                                         receiver_inventory))
             except Exception as exc:
                 failure = {'status': 'failed', 'sources': [str(s.source) for s in specs], 'error': str(exc)}
                 atomic_json(config.state / 'failures' / (uuid.uuid4().hex + '.json'), failure)
@@ -327,7 +329,7 @@ def publish_artifacts(task, run_id, artifacts, status='success', *, config=None,
 
 
 def _prepare(task, run_id, specs, status, config, category, experiment, prepare_only=False, build=None,
-             adopt_legacy=False, production_versions=None) -> dict[str, Any]:
+             adopt_legacy=False, production_versions=None, receiver_inventory=None) -> dict[str, Any]:
     # Mail callers use private temporary directories. The notification ID
     # identifies the logical message even when it is retried from a new directory.
     declaration = [] if category == 'mail_archive' else [asdict(s) | {'source': str(s.source)} for s in specs]
@@ -398,8 +400,11 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
             state = json.loads(state_path.read_text()) if state_path.exists() else {'sequence': 0, 'files': {}}
             # Persist sequence reservations before preparing the immutable outbox.
             # A crash can resend unchanged files but can never reuse a sequence.
-            files = [item for item in files
-                     if adopt_legacy or state['files'].get(item['path']) != item['sha256']]
+            if receiver_inventory is None:
+                files = [item for item in files
+                         if adopt_legacy or state['files'].get(item['path']) != item['sha256']]
+            else:
+                files = [item for item in files if item['sha256'] not in receiver_inventory.get(item['path'], ())]
             if not files:
                 return {'status': 'skipped', 'reason': 'model files unchanged'}
             members = {item['path'] for item in files}

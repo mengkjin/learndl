@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from typing import Literal
 import uuid
 
 from src.shared.file_ops import atomic_json
@@ -19,7 +20,8 @@ from .config import installed_config, resolve_entrypoint, runtime_dir
 __all__ = [
     'TASK', 'ENTRIES', 'TrainingPaused', 'available', 'publish_request', 'maintenance_request',
     'worklist_entry', 'continuation', 'checkpointed_script', 'checkpoint_group', 'checkpoint',
-    'enqueue', 'candidate', 'cancel', 'record_pause', 'configure_resume', 'validate_checkpoint',
+    'enqueue', 'candidate', 'cancel', 'record_pause', 'configure_resume', 'validate_checkpoint', 'model_update_entry',
+    'allows_empty_fit_resume',
     'validate_active_checkpoint', 'previous_training_run', 'validate_remaining_nodes', 'execute',
 ]
 
@@ -29,6 +31,7 @@ _entry: ContextVar[str | None] = ContextVar('maintenance_training_entry', defaul
 _worklist: ContextVar[dict | None] = ContextVar('maintenance_training_worklist', default=None)
 _resume: ContextVar[dict | None] = ContextVar('maintenance_training_resume', default=None)
 _promotion: ContextVar[dict | None] = ContextVar('maintenance_promotion', default=None)
+_model_update: ContextVar[bool] = ContextVar('maintenance_model_update', default=False)
 
 
 class TrainingPaused(BaseException):
@@ -102,6 +105,18 @@ def continuation(ticket):
 
 
 @contextmanager
+def model_update_entry():
+    from src.proj.db.io.async_saver import AsyncSaver
+
+    token = _model_update.set(True)
+    try:
+        with AsyncSaver.verified_writes():
+            yield
+    finally:
+        _model_update.reset(token)
+
+
+@contextmanager
 def promotion_entry(plan):
     token = _promotion.set(plan)
     try:
@@ -134,6 +149,8 @@ def checkpoint_group():
     from . import training_scheduler
 
     admission = training_scheduler.current()
+    if _model_update.get() and admission and admission['mode'] == 'unified':
+        return 'research'
     if _promotion.get() is not None and admission and admission['mode'] == 'unified':
         return 'research'
     if _entry.get() is None or not available() or os.environ.get('LEARNDL_AUTOFIX_ID'):
@@ -144,11 +161,13 @@ def checkpoint_group():
     return 'research' if managed else 'manual'
 
 
-def checkpoint(trainer):
+def checkpoint(trainer, *, testing: bool = False,
+               after_stage: Literal['setup', 'data', 'fit'] | None = None):
     from . import training_scheduler
 
     group = checkpoint_group()
-    if group is None:
+    if group is None or (testing and (not _model_update.get() or 'fit' in trainer.queue_of_stages
+                                      or trainer.record.retrained_models or trainer.record.test_predictions_purged)):
         return
     kind, worklist = _entry.get(), _worklist.get()
     managed = os.environ.get('LEARNDL_MANAGED_RUN')
@@ -164,41 +183,56 @@ def checkpoint(trainer):
     if request is None:
         return
     Save.async_wait_all(raise_first_error=True, caller_name='maintenance checkpoint')
-    date, number = int(trainer.model_date), int(trainer.model_num)
     manager = ModelLifecycle(config.base_path.base)
-    files = {}
-    required = manager.required_weights(config)
-    completed = []
-    for fitted_date in trainer.data.model_date_list:
-        for fitted_number in config.model_num_list:
-            if (fitted_date, fitted_number) > (date, number):
-                break
-            completed.append([int(fitted_date), int(fitted_number)])
-            for submodel in config.submodels:
-                weights = manager.weights(fitted_number, fitted_date, submodel)
-                if not required.issubset(weights):
-                    raise ValueError(f'Incomplete maintenance checkpoint: {fitted_date}/{fitted_number}/{submodel}')
-                files.update({f'archive/{fitted_number}/{fitted_date}/{submodel}/{name}': digest
-                              for name, digest in weights.items()})
+    prior = _resume.get() or {}
+    early = after_stage in ('setup', 'data')
+    completed = list(prior.get('completed', [])) if early else []
+    files = dict(prior.get('weights', {})) if early else {}
+    if early:
+        node = prior.get('node')
+    elif after_stage == 'fit':
+        dates = trainer.data.model_date_list
+        node = [int(dates[-1]), int(config.model_num_list[-1])] if len(dates) else None
+    else:
+        node = [int(trainer.model_date), int(trainer.model_num)]
+    if not early and not testing and node is not None:
+        required = manager.required_weights(config)
+        for fitted_date in trainer.data.model_date_list:
+            for fitted_number in config.model_num_list:
+                if (fitted_date, fitted_number) > tuple(node):
+                    break
+                completed.append([int(fitted_date), int(fitted_number)])
+                for submodel in config.submodels:
+                    weights = manager.weights(fitted_number, fitted_date, submodel)
+                    if not required.issubset(weights):
+                        raise ValueError(f'Incomplete maintenance checkpoint: {fitted_date}/{fitted_number}/{submodel}')
+                    files.update({f'archive/{fitted_number}/{fitted_date}/{submodel}/{name}': digest
+                                  for name, digest in weights.items()})
     run = trainer.training_run
-    trainer.record.purge_retrained_model_preds()
+    if not testing and after_stage is None:
+        trainer.record.purge_retrained_model_preds()
     task = CURRENT_TASK.get()
     ticket = {
         'id': run.run_id, 'entry': kind, 'managed_parent': managed, 'worklist': worklist,
         'maintenance': request, 'model_path': str(manager.base.absolute()), 'weights': files,
-        'node': [date, number], 'completed': completed, 'created_at': time.time(),
+        'node': node, 'completed': completed, 'created_at': time.time(),
         'retrained': [[int(d), int(n)] for d, n in trainer.record.retrained_models],
         'config_files': {str(path.relative_to(manager.base)): _checksum(path)
                          for path in {*config.base_path.conf().glob('*.yaml'), manager.file}
                          if path.is_file()
                          if _promotion.get() is None or path.name != 'lifecycle.yaml'},
         'start': config.beg_date, 'end': config.end_date,
-        'stage': 0 if 'test' in config.queue_of_stages else 1,
+        'stage': (0 if 'test' in config.queue_of_stages else 1) if 'fit' in config.queue_of_stages else 2,
         'short_test': config.short_test,
         'email': task.email if task is not None else True,
         'schedule_name': worklist['reference'] if worklist else (
             config.model_config.schedule_name or (_resume.get() or {}).get('schedule_name')),
     }
+    if after_stage is not None:
+        ticket['after_stage'] = after_stage
+    if early and not completed and 'fit' in config.queue_of_stages and (
+            prior.get('allow_empty_fit') or not config.is_resuming):
+        ticket['allow_empty_fit'] = True
     if task is not None and task.kwargs.get('mail_sync') is not None:
         ticket['mail_sync'] = task.kwargs['mail_sync']
     admission = training_scheduler.current()
@@ -208,8 +242,26 @@ def checkpoint(trainer):
         ticket['training_resource'] = admission['resource']
     if promotion := _promotion.get():
         ticket.update(entry='promotion', promotion_request=promotion, email=False)
+    if _model_update.get():
+        from src.shared.model_provenance import read_properties
+
+        build = read_properties(metadata_path(manager.base, 'property.jsonl'))['build']
+        ticket.update(entry='model_update', email=False, model_build=build['fingerprint'])
+        if after_stage == 'fit' and 'test' in config.queue_of_stages:
+            ticket['stage'] = 2
+        if early and 'node_digest' in prior:
+            ticket['node_digest'] = prior['node_digest']
+        if testing:
+            from src.shared.model_manifest import ModelManifest
+
+            ticket.update(stage=2, retrained=[])
+            ticket['node_digest'] = ModelManifest.read(manager.manifest_file).artifact_digest()
+            for folder in (trainer.record.folder_preds, trainer.record.folder_avg_preds):
+                for path in folder.glob('*.feather'):
+                    files[path.relative_to(manager.base).as_posix()] = _checksum(path)
     _save_ticket(ticket, ready=False)
-    trainer.logger.note(f'Paused after {date}/{number} for {request["kind"]}. Resume ID: {run.run_id}')
+    point = after_stage if after_stage is not None else f'{node[0]}/{node[1]}' if node is not None else 'setup'
+    trainer.logger.note(f'Paused after {point} for {request["kind"]}. Resume ID: {run.run_id}')
     raise TrainingPaused(ticket)
 
 
@@ -333,6 +385,11 @@ def configure_resume(config_kwargs, model_kwargs):
     model_kwargs.pop('lifecycle_options', None)
 
 
+def allows_empty_fit_resume() -> bool:
+    """Allow an empty archive only after pausing a fresh run before fitting."""
+    return bool((_resume.get() or {}).get('allow_empty_fit'))
+
+
 def validate_checkpoint(ticket, field='weights'):
     from src.res.model.util.lifecycle import _checksum
 
@@ -376,6 +433,10 @@ def execute(request):
 
     ticket_id = request.get('resume_ticket_id', request['id'])
     ticket = json.loads((runtime_dir() / 'maintenance-resumes' / f'{ticket_id}.json').read_text())
+    if ticket['entry'] == 'model_update':
+        from .model_update_work import resume
+
+        return resume(ticket)
     if ticket['entry'] == 'promotion':
         from . import model_lifecycle
         from .runtime import RunStore

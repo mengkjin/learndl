@@ -106,7 +106,7 @@ class _Entrypoints(Mapping[str, str]):
 
 ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
-JOB_NAMES = {'cuda_health', 'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance'}
+JOB_NAMES = {'cuda_health', 'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance', 'non_production_model_update'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
 
 
@@ -284,6 +284,8 @@ def load_config(directory: Path, host: str) -> dict:
             raise ValueError('git_auto_update retry_failed_patch_on_update must be a boolean')
         if key == 'rl_experiment' and job.get('enabled') and not watchdog['jobs'].get('task_timeouts', {}).get('enabled'):
             raise ValueError('rl_experiment requires task_timeouts supervision')
+        if key == 'non_production_model_update' and job.get('enabled') and not watchdog['jobs'].get('idle_worklist', {}).get('enabled'):
+            raise ValueError('non_production_model_update requires the idle_worklist worker')
         if key == 'idle_worklist':
             if type(job.get('recovery_enabled', True)) is not bool:
                 raise ValueError('recovery_enabled must be a boolean')

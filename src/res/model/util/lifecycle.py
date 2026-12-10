@@ -465,7 +465,7 @@ class ModelLifecycle:
             return 'production'
         return 'exploration' if saved == 'production' else saved
 
-    def repair_plan(self, registration, state):
+    def repair_plan(self, registration, state, *, end_override: int | None = None):
         from src.proj import CALENDAR
         from src.res.model.util.config import ModelConfig
         from src.res.model.util.core import ModelPath
@@ -473,7 +473,9 @@ class ModelLifecycle:
         target = _read(self.target_file)
         model = target['model']
         start = int(registration.get('start', model['model.beg_date']))
-        end = min(int(registration.get('end', model['model.end_date'])), int(CALENDAR.update_to()))
+        previous = int(CALENDAR.td(CALENDAR.today(offset=-1)))
+        end = (min(int(registration.get('end', model['model.end_date'])), int(CALENDAR.update_to()), previous)
+               if end_override is None else end_override)
         target_version = _target_digest(target)
         dependency_config = ModelConfig(ModelPath(self.base), stage=2, resume=1, selection=0,
                                         override=model, short_test=False, vb_level='never')
@@ -497,13 +499,16 @@ class ModelLifecycle:
         return request, dependency_config, check_data_cutoff
 
     @classmethod
-    def inspect_registered(cls, *, force_check: bool = False, on_error=None) -> list[dict[str, Any]]:
+    def inspect_registered(cls, *, force_check: bool = False, on_error=None,
+                           only: str | None = None, end_override: int | None = None) -> list[dict[str, Any]]:
         """Reconcile the prediction registry against the calendar and accepted weights."""
         from src.proj import CALENDAR, Logger
         from src.res.model.util.config import ModelConfig
         from src.res.model.util.core import ModelPath
         requests = []
         for registration in cls.registrations():
+            if only is not None and ModelPath(registration['name']).full_name != only:
+                continue
             manager = cls(Path(registration['base']))
             try:
                 active = ModelPath(registration['name'])
@@ -531,7 +536,8 @@ class ModelLifecycle:
                     if state.get('stage') != 'production' or redirected:
                         manager.save(stage='production', target_stage='production', status='needs_training')
                     state = manager.state
-                    request, dependency_config, check_data_cutoff = manager.repair_plan(registration, state)
+                    request, dependency_config, check_data_cutoff = manager.repair_plan(
+                        registration, state, end_override=end_override)
                     grid = request['nodes']
                     if not grid:
                         continue
@@ -629,8 +635,9 @@ class ModelLifecycle:
         """Update in place and report whether this attempt performed the repair."""
         from .core import ModelPath
         from .config import ModelConfig
+        from src.automation.artifact_exchange.research import final_model_delivery
 
-        with self.lock():
+        with self.lock(), final_model_delivery():
             target = _read(self.target_file)
             if _target_digest(target) != request['target_version']:
                 raise ValueError('Lifecycle target changed; repair request is stale')
@@ -702,7 +709,7 @@ class ModelLifecycle:
         model = ModelPath(self.base)
         trainer = run(base_path=model, stage=0, resume=1, selection=0, short_test=False, use_data='both',
                       start=request.get('training_start', request['start']), end=request['end'],
-                      title=title, lifecycle_repair=True, **kwargs)
+                      override={'model.end_date': request['end']}, title=title, lifecycle_repair=True, **kwargs)
         Save.async_wait_all(raise_first_error=True, caller_name='ModelLifecycle.fit_and_validate')
         requested_dates = set(map(int, request['nodes']))
         missing = requested_dates.difference(trainer.data.model_date_list)

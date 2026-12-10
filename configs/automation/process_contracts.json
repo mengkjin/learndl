@@ -1,6 +1,6 @@
 {
   "leases": 1,
-  "queue": 1,
+  "queue": 2,
   "ledger": 1,
-  "resume_ticket": 1
+  "resume_ticket": 2
 }

@@ -1025,6 +1025,7 @@ class ModelConfig(BaseModelConfig):
         self.set_vb(vb_level , indent)
         self.lifecycle_repair = bool(kwargs.pop("lifecycle_repair", False))
         self.lifecycle_promotion = kwargs.pop('lifecycle_promotion', None)
+        self.preserve_saved_config = bool(kwargs.pop('preserve_saved_config', False))
         from src.res.model.util.lifecycle import ModelLifecycle
         self.lifecycle_options = ModelLifecycle.training_options(
             kwargs.pop('training_mode', None), kwargs.pop('lifecycle_options', None))
@@ -1140,7 +1141,8 @@ class ModelConfig(BaseModelConfig):
         from src.res.model.util.model_identity import build_identity
 
         build_identity(self.base_path.base, fresh=not existed, reset=reset)
-        dump_kwargs = {'overwrite': self.short_test or self.module_type == 'linear', 'vb_level': 'never'}
+        dump_kwargs = {'overwrite': (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config,
+                       'vb_level': 'never'}
         ModelLifecycle.dump_training_config(self, dump_kwargs)
         self.schedule_config.Param.dump_yaml(self.base_path.conf_file("schedule") , **dump_kwargs)
         self.algo_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.algo_config.model_module}") , **dump_kwargs)
@@ -1209,11 +1211,24 @@ class ModelConfig(BaseModelConfig):
     @property
     def end_date(self) -> int:
         end_date = self.model_config.end_date
+        if self.non_production_end is not None:
+            end_date = min(end_date, self.non_production_end)
         if self.module_type == "factor":
             end_date = min(end_date, self.factor_calculator.get_max_date())
         if self.options.end is not None:
             end_date = min(end_date, self.options.end)
         return end_date
+
+    @cached_property
+    def non_production_end(self) -> int | None:
+        if self.module_type not in ('nn', 'boost') or self.is_null_model:
+            return None
+        from src.res.model.util.lifecycle import ModelLifecycle
+
+        manager = ModelLifecycle(self.base_path.base)
+        if manager.is_registered() or (self.lifecycle_promotion and manager.state.get('promotion_stage') == 'production'):
+            return None
+        return int(Const.Model.non_production_updates['end_date'])
 
     @property
     def manual_deletion_required(self) -> bool:

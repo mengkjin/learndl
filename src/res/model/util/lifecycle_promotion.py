@@ -129,6 +129,7 @@ def _copy_weights(source, staged, request, target):
 
 
 def execute(request, run, *, expected_candidate=None):
+    from src.automation.artifact_exchange.research import final_model_delivery
     from src.automation.scheduling.training_maintenance import TrainingPaused
 
     source = ModelLifecycle(Path(request['base']))
@@ -148,7 +149,7 @@ def execute(request, run, *, expected_candidate=None):
         if fresh:
             staged = _new_candidate(source, request, target)
         assert staged is not None
-        with staged.lock():
+        with staged.lock(), final_model_delivery():
             if staged.is_registered():
                 raise ValueError(f'Candidate was registered before acceptance: {staged.base}')
             staged.save(status='upgrading')

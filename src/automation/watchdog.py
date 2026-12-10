@@ -287,6 +287,7 @@ def default_jobs(maintenance: dict | None = None) -> tuple[WatchdogJob, ...]:
     registry['autofix'] = _run_autofix
     registry['baidu_backup'] = _run_baidu_backup
     registry['idle_worklist'] = _run_idle_worklist
+    registry['non_production_model_update'] = _run_idle_worklist
     registry['rl_experiment'] = _run_idle_worklist
     options = dict(maintenance['jobs'])
     # A code update can precede reinstalling the scheduling snapshot. Recovery

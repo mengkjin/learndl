@@ -19,6 +19,10 @@ def validate_resume(config) -> None:
     dates = sorted(path for path in base.archive().glob('*/*')
                    if path.is_dir() and path.name.isdigit() and path.parent.name.isdigit())
     if not dates:
+        from src.automation.scheduling.training_maintenance import allows_empty_fit_resume
+
+        if allows_empty_fit_resume():
+            return
         raise FileNotFoundError(f'Cannot resume: no saved models in {base.archive()}')
     keys = ['state_dict'] if config.module_type == 'nn' else ['boost_dict']
     if config.boost_head_config:
