@@ -436,7 +436,10 @@ class TrainingAnalysisSnapshotTest(unittest.TestCase):
         from types import SimpleNamespace
         from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 
-        callback = SimpleNamespace(
+        class CallbackFixture(SimpleNamespace):
+            analysis_scope = DetailedAlphaAnalysis.analysis_scope
+
+        callback = CallbackFixture(
             tasks=["factor"],
             factor_names=["best"],
             test_dates=[20240102],

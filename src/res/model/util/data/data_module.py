@@ -10,6 +10,7 @@ import gc , torch
 from collections import defaultdict
 from functools import cached_property
 from typing import Any , Callable
+from pathlib import Path
 
 from src.proj import CALENDAR , Const, MACHINE , Base , Proj , Dates
 
@@ -35,6 +36,7 @@ class DataModule(Base.BoundLogger):
     # Populated by PredRecorder when preparing linear-model inference.
     linear_completed_dates: np.ndarray
     linear_known_empty_dates: np.ndarray
+    resume_input: tuple[tuple[int, int], np.ndarray, list[tuple[Path, list[list[int]]]]] | None = None
 
     def __init__(
         self , config : ModelConfig | None = None , 
@@ -148,6 +150,20 @@ class DataModule(Base.BoundLogger):
             'module_data_load_start', input_keys=self.input_keys,
             use_data=str(self.target_use_data(use_data)), precision=str(self.config.precision),
         )
+        if self.resume_input is not None:
+            from src.data.preprocess.resume_window import window_stamps
+            self.datas.resume_bounds = self.resume_input[0]
+            try:
+                self.datas.load()
+                if any(window_stamps(path) != stamp for path, stamp in self.resume_input[2]):
+                    raise ValueError('preprocessed inputs changed during load')
+            except (OSError, ValueError, KeyError) as error:
+                self.logger.warning(f'Resume predict window unavailable; loading ordinary inputs: {error}')
+                self.resume_input = None
+                self.datas.resume_bounds = None
+                self.datas.loaded = False
+            else:
+                self.logger.note(f'Resume inference inputs: predict window {self.resume_input[0]}', vb=1)
         self.datas.load()
         self._memory_mark(
             'module_data_load_end',
@@ -178,7 +194,8 @@ class DataModule(Base.BoundLogger):
 
     def set_critical_dates(self):
         """set critical dates for model date list and test full dates"""
-        dates = self.datas.date_within(self.beg_date , self.end_date)
+        full_axis = self.datas.date if self.resume_input is None else self.resume_input[1]
+        dates = full_axis[(full_axis >= self.beg_date) & (full_axis <= self.end_date)]
         folds = self.config.Param.get('train.factor_sequence.folds', [])
         rolling = self.config.requires_fit and self.use_data != 'predict' and not folds
         # check if dates is align with CALENDAR
@@ -205,7 +222,7 @@ class DataModule(Base.BoundLogger):
                 self.model_date_list = dates[:1]
             elif rolling:
                 from src.res.model.util.lifecycle import ModelLifecycle
-                self.model_date_list = np.asarray(ModelLifecycle.training_nodes(self.config, self.datas.date), dtype=int)
+                self.model_date_list = np.asarray(ModelLifecycle.training_nodes(self.config, full_axis), dtype=int)
                 if not len(self.model_date_list):
                     raise ValueError(f'No model dates with available fit history in {self.beg_date}..{self.end_date}')
                 self.test_full_dates = dates[dates > self.model_date_list[0]]
@@ -615,6 +632,18 @@ class DataModule(Base.BoundLogger):
         if dates.empty:
             return pd.DataFrame()
         labels : list[pd.DataFrame] = []
+        if self.resume_input is not None:
+            older = np.setdiff1d(dates.dates, self.datas.date)
+            if len(older):
+                from src.data.preprocess import PrePros
+                block = PrePros.get_processor('y', 'fit', self.indent + 1, self.vb_level).load(older)
+                if block.initiated:
+                    from .module_data import parse_labels
+                    label = parse_labels(self.config.labels)[0].feature
+                    block = block.align_feature([label])
+                    values = self.data_operator.standardize_y(block.values.squeeze(2), no_weight=True)[0]
+                    frame = block.update(values=values.unsqueeze(2)).to_dataframe().reset_index()
+                    labels.append(frame.rename(columns={label: 'label'}).dropna())
         for date in dates:
             label = self.label_of_date(date)
             if label.size > 0:
@@ -622,7 +651,7 @@ class DataModule(Base.BoundLogger):
                     'secid' : self.datas.secid, 'date' : date,
                     'label' : label.flatten()
                 }).dropna())
-        return pd.concat(labels)
+        return pd.concat(labels) if labels else pd.DataFrame(columns=['secid', 'date', 'label'])
 
     @cached_property
     def labels_np(self) -> np.ndarray:

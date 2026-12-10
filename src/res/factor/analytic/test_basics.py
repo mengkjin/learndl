@@ -137,9 +137,10 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         testor = cls(test_path , resume , save_resumable , start , end , which , **kwargs)
         return testor
 
-    def proceed(self , factor : StockFactor | pd.DataFrame | DataBlock , benchmarks : Base.alias.MultipleBenchmark = 'defaults' , **kwargs):
+    def proceed(self , factor : StockFactor | pd.DataFrame | DataBlock , benchmarks : Base.alias.MultipleBenchmark = 'defaults' , *, plot=True, **kwargs):
         self.calc(StockFactor(factor) , benchmarks)
-        self.plot(show = False)
+        if plot:
+            self.plot(show = False)
         return self
 
     def calc(self , *args , **kwargs):
@@ -213,7 +214,8 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         else:
             from src.res.factor.util.classes.stock_factor import CacheFactorStats
             stats_path = Path(test_path) / _camel_to_snake(cls.__name__) / 'factor_stats'
-            return CacheFactorStats.saved_dates(stats_path, required_group_params=cls.required_group_stats())
+            return CacheFactorStats.saved_dates(stats_path, subsets=['ic', 'ic_indus', 'group_perf', 'style_corr'],
+                                                required_group_params=cls.required_group_stats())
 
     def get_rslts(self) -> dict[str, pd.DataFrame]:
         return {k:v.calc_rslt for k,v in self.tasks.items()}

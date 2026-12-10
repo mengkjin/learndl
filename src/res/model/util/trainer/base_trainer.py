@@ -96,6 +96,7 @@ class BaseTrainer(BasePipeline):
         if hasattr(self, '_config'):
             del self._config
         self.training_run: TrainingRun | None = None
+        self.test_plot: bool | None = kwargs.pop('test_plot', None)
         self._use_data = use_data
         self._kwargs = kwargs
 
@@ -320,6 +321,7 @@ class BaseTrainer(BasePipeline):
                 leases.enter_context(training_scheduler.admit(
                     'manual', config.base_path.full_name, resource=resource, checkpointable=checkpoint_group() is not None))
 
+        self.test_plot_written = False
         with ExitStack() as leases:
             if training_scheduler.available():
                 self.stage_setup(before_prepare=admit_fit)
@@ -332,12 +334,34 @@ class BaseTrainer(BasePipeline):
             tracker_label = self.config.model_name or self.config.full_module_name
             from src.res.model.util.lifecycle import ModelLifecycle
             from src.automation.scheduling.training_maintenance import validate_active_checkpoint
-            with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, model_run(self):
+            from .resume_evaluation import EvaluationResume
+            with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
                 self.record.retrained_models.extend(validate_active_checkpoint())
                 self.data.memory_tracker = self.memory_tracker
                 self.memory_tracker.mark('trainer_setup_complete')
 
+                evaluation = (EvaluationResume(self) if 'test' in self.queue_of_stages
+                              and 'fit' not in self.queue_of_stages else None)
+                if evaluation is not None:
+                    evaluation.plan()
+                    self.logger.note(f'Resume evaluation path: {evaluation.route}')
+                    if evaluation.route == 'none':
+                        return self
+                    if evaluation.route == 'metrics' and not evaluation.metrics_available():
+                        self.logger.note('Evaluation labels still pending; no report changes')
+                        evaluation.finish()
+                        return self
+                    evaluation.path.unlink(missing_ok=True)
+                output.enter_context(model_run(self))
+                if evaluation is not None and evaluation.route == 'metrics':
+                    with self.model_phase_log('test'):
+                        evaluation.repair()
+                    evaluation.finish()
+                    return self
+
                 if 'data' in self.queue_of_stages:
+                    if evaluation is not None:
+                        self.data.resume_input = evaluation.short_input_window()
                     self.stage_data()
 
                 if 'fit' in self.queue_of_stages:
@@ -351,6 +375,8 @@ class BaseTrainer(BasePipeline):
                     self.data.clear_disk_batches('test')
 
                 self.stage_summary()
+                if evaluation is not None:
+                    evaluation.finish()
 
             return self
 
@@ -513,9 +539,12 @@ class BaseTrainer(BasePipeline):
             for self.status.model_date , self.status.model_num in self.iter_model_num_date():
                 if self.status.model_num == 0:
                     self.on_test_model_date_start()
-                self.on_test_model_start()
-                self.model.test()
-                self.on_test_model_end()
+                if self.record.completed_test_node(self.model_date, self.model_num):
+                    self.logger.note(f'Prediction node {self.model_date}/{self.model_num} already covered')
+                else:
+                    self.on_test_model_start()
+                    self.model.test()
+                    self.on_test_model_end()
                 if self.status.model_num == self.config.model_num_list[-1]:
                     self.on_test_model_date_end()
             self.on_test_end_before()

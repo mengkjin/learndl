@@ -339,13 +339,14 @@ class FactorStats:
     """
     FactorStats class is used to store and manipulate factor statistics
     """
-    available_stats : list[str] = ['ic' , 'ic_indus' , 'group_perf' , 'weighted_pnl' , 'coverage']
+    available_stats : list[str] = ['ic' , 'ic_indus' , 'group_perf' , 'weighted_pnl' , 'coverage', 'style_corr']
     unique_keys : dict[str,list[str]] = {
         'ic' : ['date' , 'factor_name'],
         'ic_indus' : ['date' , 'factor_name' , 'industry'],
         'group_perf' : ['date' , 'factor_name' , 'group'],
         'weighted_pnl' : ['weight_type' , 'date'],
-        'coverage' : ['date']}
+        'coverage' : ['date'],
+        'style_corr': ['date', 'factor_name']}
     def __init__(self , name : str):
         assert name in self.available_stats , f'name {name} is not in {self.available_stats}'
         self.name = name
@@ -448,7 +449,15 @@ class FactorStats:
     def save(self , path : Path) -> int:
         path.mkdir(parents=True , exist_ok=True)
         for name , stat in self.stats.items():
-            Save.df(stat , path.joinpath(f'{name}.feather') , vb_level = 'never')
+            if self.name in ('ic', 'ic_indus', 'group_perf', 'weighted_pnl') and not stat.empty:
+                # A provisional NaN must not certify a completed forward-return window.
+                params = dict(field.split('=', 1) for field in name.split('.') if '=' in field)
+                if 'n' in params and 'lag' in params:
+                    horizon = int(params['n']) + int(params['lag']) - 1
+                    cutoff = int(CALENDAR.td(CALENDAR.updated(), -horizon))
+                    dates = stat.index.get_level_values('date') if 'date' in stat.index.names else stat['date']
+                    stat = stat.loc[dates <= cutoff]
+            Save.df(stat, path / f'{name}.feather', empty_ok=True, vb_level='never')
         return len(self.stats)
 
     @classmethod
@@ -465,10 +474,19 @@ class CacheFactorStats:
     def __getitem__(self , name : str) -> FactorStats:
         return self.factor_stats[name]
 
-    def load(self , path : Path | None = None):
+    def load(self , path : Path | None = None, *, refresh_legacy_returns_on: np.ndarray | None = None):
         if path is None or not path.exists():
             return
         stats_num = sum([factor_stats.load(path.joinpath(factor_stats.name)) for factor_stats in self.factor_stats.values()])
+        if refresh_legacy_returns_on is not None and not self['style_corr'].stats:
+            # Older snapshots could mark a provisional forward return as complete.
+            # Refresh only cross-sections actually supplied by this evaluation.
+            for name in ('ic', 'ic_indus', 'group_perf', 'weighted_pnl'):
+                family = self[name]
+                for key, frame in family.stats.items():
+                    if not frame.empty:
+                        dates = frame.index.get_level_values('date') if 'date' in frame.index.names else frame['date']
+                        family.stats[key] = frame.loc[~dates.isin(refresh_legacy_returns_on)]
         Logger.success(f'Load {stats_num} Factor Stats from {path}' , vb_level = 'max')
         return self
 

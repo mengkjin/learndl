@@ -306,7 +306,9 @@ class FactorPerfTest(BaseFactorAnalyticTest):
     def calc(self , factor : StockFactor , benchmarks: list[BenchAny] | BenchAny = None , **kwargs):
         factor = factor.filter_dates_between(self.start , self.end)
         if Const.Model.resume_factor_perf:
-            factor.cache_factor_stats.load(self.factor_stats_resume_path)
+            factor.cache_factor_stats.load(
+                self.factor_stats_resume_path,
+                refresh_legacy_returns_on=factor.data_date if 'style_corr' in self.tasks else None)
         super().calc(factor , benchmarks , **kwargs)
         factor.cache_factor_stats.save(self.factor_stats_resume_path)
         return self

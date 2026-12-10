@@ -8,6 +8,8 @@ from typing import Any , Literal , TypeAlias
 from matplotlib.figure import Figure
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from shutil import copy2
 
 from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const , Save
@@ -45,6 +47,8 @@ class DetailedAlphaAnalysis(BaseCallBack):
         super().__init__(trainer , **kwargs)
         if t50_backend not in ('legacy', 'array', 'auto'):
             raise ValueError(f'unknown t50_backend: {t50_backend}')
+        self.plot_enabled = getattr(trainer, 'test_plot', None) is not False
+        self.force_full_fmp = False
         self.t50_backend = t50_backend
         if prepared_universe_mode not in ('off', 'auto', 'required'):
             raise ValueError(prepared_universe_mode)
@@ -92,6 +96,8 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def get_factor(self , pred_dates : np.ndarray , which : FactorChoice = 'avg') -> StockFactor:
         if which == 'first':
             df = self.record.get_preds(pred_dates = pred_dates , model_num = 0 , closest = True)
+        elif which == 'avg' and getattr(self, 'repair_dates', None) is not None:
+            df = self.record.read_metric_preds(pred_dates, average=True)
         elif which == 'avg':
             df = self.record.get_avg_preds(pred_dates = pred_dates , closest = True)
         else:
@@ -102,6 +108,8 @@ class DetailedAlphaAnalysis(BaseCallBack):
 
     def get_factor_for_factor_test(self):
         test_dates = self.test_dates[::5]
+        if getattr(self, 'repair_dates', None) is not None:
+            return self.get_factor(self.repair_dates).set_pseudo_date(test_dates)
         if Const.Model.resume_factor_perf is False:
             return self.get_factor(test_dates)
         else:
@@ -113,7 +121,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
             return factor
 
     def get_factor_for_fmp_test(self):
-        if Const.Model.resume_fmp is False:
+        if Const.Model.resume_fmp is False or getattr(self, 'force_full_fmp', False):
             return self.get_factor(self.test_dates)
         elif Const.Model.resume_fmp.startswith('trailing_'):
             trailing_days = int(Const.Model.resume_fmp.removeprefix('trailing_'))
@@ -149,10 +157,11 @@ class DetailedAlphaAnalysis(BaseCallBack):
                         resume = self.config.is_resuming , save_resumable = True , 
                         start = self.trainer.config.beg_date , end = self.trainer.config.end_date ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1,
-                        title_prefix=self.config.model_name)
+                        plot=getattr(self, 'plot_enabled', True), title_prefix=self.config.model_name)
 
                     self.test_results.update({f'{task}@{k}':v for k,v in results.get_rslts().items()})
-                    self.test_figures.update({f'{task}@{k}':v for k,v in results.get_figs().items()})
+                    if getattr(self, 'plot_enabled', True):
+                        self.test_figures.update({f'{task}@{k}':v for k,v in results.get_figs().items()})
 
     def fmp_test(self):
         if not self.fmp_tasks:
@@ -201,11 +210,12 @@ class DetailedAlphaAnalysis(BaseCallBack):
                         resume = self.config.is_resuming , save_resumable = True , 
                         start = self.trainer.config.beg_date , end = self.trainer.config.end_date,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1,
-                        title_prefix=self.config.model_name,
+                        plot=getattr(self, 'plot_enabled', True), title_prefix=self.config.model_name,
                         **task_kwargs)
 
                     self.test_results.update({f'{task}@{k}':v for k,v in results.get_rslts().items()})
-                    self.test_figures.update({f'{task}@{k}':v for k,v in results.get_figs().items()})
+                    if getattr(self, 'plot_enabled', True):
+                        self.test_figures.update({f'{task}@{k}':v for k,v in results.get_figs().items()})
 
     @staticmethod
     def training_report_attachment_name(path : Path , model_name : str , html_filename : str | None) -> str:
@@ -257,21 +267,37 @@ class DetailedAlphaAnalysis(BaseCallBack):
         Save.dfs(
             self.test_results , self.path_result_data , async_save = True ,
             prefix='Detailed Alpha Analysis Datas' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
-        Save.figs(
-            self.test_figures , self.path_result_plot , async_save = True ,
-            prefix='Detailed Alpha Analysis Plots' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+        reports = [self.path_result_data]
+        if self.plot_enabled and self.test_figures:
+            Save.figs(
+                self.test_figures , self.path_result_plot , async_save = True ,
+                prefix='Detailed Alpha Analysis Plots' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+            reports.append(self.path_result_plot)
+            self.trainer.test_plot_written = True
         primary = HtmlCatcher.PrimaryInstance
         html_filename = primary.filename if primary is not None else None
-        for report in (self.path_result_data , self.path_result_plot):
+        for report in reports:
             Proj.exit_files.append(
                 report ,
                 filename = self.training_report_attachment_name(report , self.config.model_name , html_filename) ,
             )
 
-    def on_test_end(self):
-        if not self.tasks:
-            return
-        assert self.factor_names , 'factor_names is empty'
+    def repair_factor_metrics(self, dates: np.ndarray):
+        """Refresh only factor sheets when forward returns for saved scores mature."""
+        self.repair_dates = dates
+        self.plot_enabled = False
+        with self.analysis_scope():
+            self.factor_test()
+        path = self.path_result_data
+        with TemporaryDirectory(dir=path.parent) as directory:
+            staged = Path(directory) / path.name
+            copy2(path, staged)
+            with pd.ExcelWriter(staged, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+                for name, frame in self.test_results.items():
+                    frame.to_excel(writer, sheet_name=name)
+            staged.replace(path)
+
+    def analysis_scope(self):
         from src.res.factor.util.classes.analysis_inputs import return_label_scope
         from src.res.model.util.data.training_analysis_snapshot import TrainingAnalysisSnapshot
         scope = return_label_scope()
@@ -286,7 +312,13 @@ class DetailedAlphaAnalysis(BaseCallBack):
                 if mode == 'required':
                     raise
                 self.logger.note(f'Training analysis snapshot unavailable; using original inputs: {error}')
-        with scope, self.logger.paragraph('Detailed Alpha Analysis' , 3):
+        return scope
+
+    def on_test_end(self):
+        if not self.tasks:
+            return
+        assert self.factor_names, 'factor_names is empty'
+        with self.analysis_scope(), self.logger.paragraph('Detailed Alpha Analysis' , 3):
             self.factor_test()
             self.fmp_test()
             self.display_export()

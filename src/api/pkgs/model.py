@@ -59,12 +59,13 @@ class ModelAPI:
         return ModelTrainer.update_models(force_update=force_update)
 
     @classmethod
-    def resume_testing(cls , force_resume : bool = False , daily_update_component : bool = False):
+    def resume_testing(cls , force_resume : bool = False , daily_update_component : bool = False, test_plot: bool = False):
         """
         Resume testing models for both laptop and server:
 
         Args:
-            force_resume: Whether to force resume testing even if the models are already tested recently.
+            force_resume: Run the per-build check even for recently tested models.
+            test_plot: Regenerate the detailed report figures for this invocation.
 
         [API Interaction]:
           expose: true
@@ -78,14 +79,14 @@ class ModelAPI:
         """
         if daily_update_component:
             record_entry = DiskTTLCache.get('daily_update', 'resume_testing')
-            if record_entry.valid_value:
+            if record_entry.valid_value and not (force_resume or test_plot):
                 Logger.skipping(f'Resume testing already done {record_entry.time_str} ...')
                 return
             with Proj.vb.temporary_vb(1):
-                wrap_update(ModelTrainer.resume_testing , 'resume testing' , force_resume = force_resume)
+                wrap_update(ModelTrainer.resume_testing , 'resume testing' , force_resume = force_resume, test_plot=test_plot)
                 record_entry.put(True , ttl_hours = 24)
         else:
-            ModelTrainer.resume_testing(force_resume = force_resume)
+            ModelTrainer.resume_testing(force_resume = force_resume, test_plot=test_plot)
     
     @classmethod
     def update_preds(cls):

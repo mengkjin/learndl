@@ -6,8 +6,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from src.automation.artifact_exchange import ArtifactSpec, Config, publish_artifacts, receive
 from src.automation.artifact_exchange.core import checked_entries, retry, locked
 from src.automation.artifact_exchange.management import migration, service
@@ -172,6 +173,33 @@ class ExchangeTest(unittest.TestCase):
         received = receive(self.rec)
         target = Path(received[0]['target'])
         self.assertEqual(sorted(p.read_text() for p in target.rglob('*.html')), ['new', 'old', 'same'])
+
+    def test_daily_delivery_excludes_previous_manual_report_plot(self):
+        from src.automation.artifact_exchange import research
+        results = self.source / 'results'
+        results.mkdir()
+        plot = results / 'detailed_alpha_plot.pdf'
+        plot.write_bytes(b'previous run')
+        (results / 'detailed_alpha_data.xlsx').write_bytes(b'current data')
+        base = Mock(return_value=self.source)
+        base.rslt.side_effect = results.joinpath
+        base.full_name = 'nn@test'
+        trainer = SimpleNamespace(config=SimpleNamespace(base_path=base),
+                                  callback=SimpleNamespace(callbacks=[]), test_plot_written=False,
+                                  training_run=SimpleNamespace(run_id='daily'))
+        with patch.object(research, 'sandboxed', return_value=False), \
+             patch.object(research.Config, 'load', return_value=self.pub), \
+             patch('src.res.model.util.model_identity.build_identity', return_value={'name':'test'}), \
+             patch.object(research, 'publish_safe') as publish:
+            for wrote_plot in (False, True):
+                trainer.test_plot_written = wrote_plot
+                with research.model_run(trainer):
+                    pass
+                specs = publish.call_args.args[2]
+                members = next(spec.members for spec in specs if spec.source == results)
+                self.assertIn('detailed_alpha_data.xlsx', members)
+                self.assertEqual(plot.name in members, wrote_plot)
+        self.assertEqual(plot.read_bytes(), b'previous run')
 
     def test_release_migrates_active_model_html_and_backs_up_originals(self):
         from runpy import run_path

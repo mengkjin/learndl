@@ -326,7 +326,7 @@ def register_report(source, run_id):
         delivery_log(f'report registration failed: {exc}', failed=True)
 
 
-def model_result_specs(base, name):
+def model_result_specs(base, name, *, exclude_results=()):
     from .model_metadata import DIRECTORIES, metadata_files, migrate_model_html
 
     migrate_model_html(base)
@@ -335,6 +335,7 @@ def model_result_specs(base, name):
     results = base / 'results'
     members = tuple(path.relative_to(results).as_posix() for path in sorted(results.rglob('*'))
                     if path.is_file() and not path.is_symlink()
+                    and path.relative_to(results).as_posix() not in exclude_results
                     and not any(part.startswith('.') for part in path.relative_to(results).parts)
                     and path.relative_to(results).parts[0] not in ('optuna', 'tensorboard', 'factor_residual')
                     and path.name not in {'fitting_output.html', 'testing_output.html', 'fitting_testing_output.html'})
@@ -415,11 +416,13 @@ def model_run(trainer):
                 Save.async_wait_all(caller_name='artifact_exchange')
                 base = trainer.config.base_path
                 build = build_identity(base()) if run is not None else None
+                excluded = {'detailed_alpha_plot.pdf'} if getattr(trainer, 'test_plot_written', True) is False else set()
                 if run is not None:
-                    specs.extend(model_result_specs(base(), base.full_name))
+                    specs.extend(model_result_specs(base(), base.full_name, exclude_results=excluded))
                 else:
                     results = base.rslt()
-                    members = tuple(p.relative_to(results).as_posix() for p in results.rglob('*') if p.is_file())
+                    members = tuple(p.relative_to(results).as_posix() for p in results.rglob('*')
+                                    if p.is_file() and p.relative_to(results).as_posix() not in excluded)
                     if members:
                         specs.append(ArtifactSpec(results, category='model_training', members=members))
                     events = base.rslt('tensorboard')

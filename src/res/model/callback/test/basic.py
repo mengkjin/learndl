@@ -2,6 +2,8 @@
 Callback to perform basic test of RankIC
 """
 from __future__ import annotations
+from copy import copy
+
 import pandas as pd
 import numpy as np
 from typing import Any, cast
@@ -65,32 +67,45 @@ class BasicTestResult(BaseCallBack):
     def test_df_cols(self) -> list[str]:
         return ['model_num' , 'model_date' , 'submodel' , 'date' , *self.stat_cols]
 
+    @classmethod
+    def pending_dates(cls, frame, dates, members, submodels) -> np.ndarray:
+        complete = frame.dropna(subset=list(cls._stat_cols))
+        complete = complete[complete.model_num.isin(members) & complete.submodel.isin(submodels)]
+        counts = complete.drop_duplicates(['date', 'model_num', 'submodel']).groupby('date').size()
+        return np.setdiff1d(dates, counts.index[counts == len(members) * len(submodels)])
+
     def _attach_eval_labels(self , preds : pd.DataFrame) -> pd.DataFrame:
         """Load fixed evaluation targets independently of training label sources."""
         if preds.empty:
             return preds
+        dates = np.sort(preds['date'].unique())
         y_blk = self.data.datas.blocks['y']
-        if any(c not in y_blk.feature for c in self.EVAL_LABELS):
+        if (not y_blk.initiated or any(c not in y_blk.feature for c in self.EVAL_LABELS)
+                or (self.data.resume_input is not None and not np.isin(dates, y_blk.date).all())):
             # Training y contains only selected targets, and may use no default y.
             # Load full cross sections so on-demand neutralisation is unchanged.
-            y_blk = self.data.datas.load_one('y', dates=np.sort(preds['date'].unique()), evaluation=True)
-        if not y_blk.initiated:
-            raise ValueError('Default y evaluation labels are unavailable for prediction dates')
-        missing = [c for c in self.EVAL_LABELS if c not in y_blk.feature]
-        assert not missing , f'missing eval labels in y block: {missing}, available={list(y_blk.feature)}'
-        y_df = y_blk.align_feature(list(self.EVAL_LABELS)).to_dataframe().reset_index()
+            y_blk = self.data.datas.load_one('y', dates=dates, evaluation=True)
+        if y_blk.initiated and set(self.EVAL_LABELS).issubset(y_blk.feature):
+            selected = copy(y_blk).align_date(dates, inplace=True).align_feature(list(self.EVAL_LABELS), inplace=True)
+            y_df = selected.to_dataframe().reset_index()
+        else:
+            y_df = pd.DataFrame(columns=['secid', 'date', *self.EVAL_LABELS])
         preds = preds.drop(columns=[c for c in self.EVAL_LABELS if c in preds.columns] , errors='ignore')
         return preds.merge(y_df , on=['secid' , 'date'] , how='left')
 
-    def complete_test_df(self) -> pd.DataFrame:
-        df = Load.df(self.path_test_df).dropna() if self.config.is_resuming else pd.DataFrame()
+    def complete_test_df(self, target_dates: np.ndarray | None = None) -> pd.DataFrame:
+        df = Load.df(self.path_test_df) if self.config.is_resuming else pd.DataFrame()
         if df.empty or not all(col in df.columns for col in self.stat_cols):
             df = pd.DataFrame(columns=self.test_df_cols)
         else:
             df = df[['model_num' , 'model_date' , 'submodel' , 'date' , *self.stat_cols]]
 
-        target_dates = np.setdiff1d(self.test_full_dates , df['date'].unique())
-        preds = self.record.get_preds(target_dates).dropna(subset=['pred'])
+        if target_dates is None:
+            target_dates = BasicTestResult.pending_dates(df, self.test_full_dates, self.config.model_num_list, self.config.submodels)
+            preds = self.record.get_preds(target_dates)
+        else:
+            preds = self.record.read_metric_preds(target_dates)
+        preds = preds.dropna(subset=['pred'])
         if preds.empty:
             return df
         preds = self._attach_eval_labels(preds).dropna(subset=['pred' , *self.EVAL_LABELS])
@@ -104,19 +119,22 @@ class BasicTestResult(BaseCallBack):
         if df.empty:
             df = new_df
         elif not new_df.empty:
-            df = pd.concat([df , new_df]).drop_duplicates(subset=['model_num' , 'model_date' , 'submodel' , 'date'] , keep='last').\
-                sort_values(by=['model_num' , 'model_date' , 'submodel' , 'date']).reset_index(drop=True).dropna()
-        
+            keys = ['model_num', 'model_date', 'submodel', 'date']
+            df = df.set_index(keys).combine_first(new_df.set_index(keys)).sort_index().reset_index()
+            df = df[self.test_df_cols]
+
         Save.df(
-            df , self.path_test_df , async_save = True , copy_for_safety = False , overwrite = True , 
+            df, self.path_test_df, empty_ok=True, async_save=True, copy_for_safety=False, overwrite=True,
             prefix = f'Basic Test Result' , vb_level = self.vb_level + 1 , indent = self.indent + 1)
 
         return df
 
     def on_test_end(self): 
         """update test_summary"""
-        df = self.complete_test_df()
-        df_date = df.query('date in @self.test_full_dates')
+        self.write_summary(self.complete_test_df())
+
+    def write_summary(self, df: pd.DataFrame):
+        df_date = df.query('date in @self.test_full_dates').copy()
         if df_date.empty:
             return
 

@@ -268,6 +268,8 @@ class ModuleData(Base.BoundLogger):
         """Return the loaded date array sliced to [start, end] with optional stride."""
         return self.date[(self.date >= start) & (self.date <= end)][::step]
 
+    resume_bounds: tuple[int, int] | None = None
+
     def target_start_end(self) -> tuple[int, int]:
         """
         Compute the (start, end) date range to load data for.
@@ -275,6 +277,8 @@ class ModuleData(Base.BoundLogger):
         - ``'predict'`` mode: loads the last 366 calendar days up to updated.
         - ``'fit'`` mode: loads from 20070101 up to the latest selected label dump date.
         """
+        if self.resume_bounds is not None:
+            return self.resume_bounds
         if self.config.factor_sequence_dataset:
             from src.data.preprocess.factor_sequence.bundle import load
             return tuple(load(self.config.factor_sequence_dataset)['dates'])
@@ -423,7 +427,10 @@ class ModuleData(Base.BoundLogger):
             loader = load_evaluation_snapshot if evaluation else load_label_snapshot
             block = loader(self.config.factor_sequence_label_snapshot)
             return block.align_date(dates, inplace=True).align_secid(secid, inplace=True)
-        type = "predict" if self.use_data == "predict" else "fit"
+        requested = Base.ensure_date(dates, np.array([]))
+        in_resume_window = (self.resume_bounds is not None and len(requested)
+                            and int(requested.min()) >= self.resume_bounds[0] and int(requested.max()) <= self.resume_bounds[1])
+        type = "predict" if self.use_data == "predict" or in_resume_window else "fit"
         vb_level = kwargs.pop('vb_level', self.vb_level + 2)
         if key in ('factorseq','factorperf','factormarket'):
             kwargs = {**kwargs, 'dataset': self.config.factor_sequence_dataset, 'view': self.config.factor_sequence_view}

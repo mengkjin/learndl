@@ -34,6 +34,8 @@ Training weights remain
 under `archive/`. Resume testing reads intermediate predictions and group statistics
 from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/`;
 current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
+External builds follow the same categories for delivered files and keep their
+receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
 FMP evaluations read and write portfolio and account snapshots under
 `snapshot/detailed_alpha/<task>/execution-daily-weights-v2/`. The first resume
@@ -43,8 +45,41 @@ account updates carry the previous holdings forward to the first recalculated
 date before charging turnover. The configured `trailing_5` replays up to five
 previous signal dates for FMP evaluation. Prediction coverage and the dates
 on which forward returns become available are tracked separately.
-External builds follow the same categories for delivered files and keep their
-receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
+
+Daily test-only resume checks `snapshot/test_resume.json` under the model lock
+before loading training inputs. A completed receipt records the input cutoff,
+weight and output file metadata, prediction coverage for each member and
+submodel, and the dates still awaiting evaluation labels. When those inputs
+are unchanged the check returns immediately. A newly available return can fill
+missing basic statistics from saved predictions once the standard evaluation
+label loader can read that date. An unavailable label stays pending. A sampled factor return can
+refresh the factor sheets without replaying portfolio accounts. Style
+correlations are cached per benchmark, date and factor name. A build without
+the cache reads the missing historical cross-sections on its next evaluation.
+
+In the ordinary test stage of a test-only resume, a rolling NN or Boost node
+with all its assigned test dates already saved for every submodel skips loader
+setup, weight loading and batch evaluation. A complete average for an unchanged
+node is reused. Predictions invalidated by retraining or a routing change still
+use normal evaluation.
+
+For a single new session on a standalone NN with only daily market inputs and the
+standard label source, resume can load the shorter `predict` panels. It keeps
+the original test calendar and weight assignment. Preprocessing records
+recent per-date content digests in the `day` and `y` mmap dumps. The planner
+requires matching feature/security axes and digests over the entire input
+window. Old dumps without digests and dates without a matching reference use
+the ordinary panels. Older label repair can still load labels separately.
+
+The daily entry defaults to `test_plot=False`. To regenerate a single build's
+report with figures, import `ModelAPI` from `src.api.pkgs.model` and call
+`ModelAPI.test_model(model_name, resume=1, test_plot=True)`.
+Only a PDF generated in the current run is eligible for that run's delivery.
+A missing or incompatible receipt, a new test date or an account period that
+has become priceable goes through ordinary evaluation. Mixed fit/test runs,
+explicit last-model-date replays, models with separate test-end diagnostics, and pinned factor-sequence builds
+also use ordinary evaluation. The planner also defers to the linear evaluator when final-source coverage
+leaves gaps in its signal dates.
 
 Model Management keeps received copies separate from server originals. Use a confirmed
 ticket to pack, restore, rename or renumber a server build. A compact archive retains

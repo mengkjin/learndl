@@ -181,7 +181,7 @@ class ModelTrainer(BaseTrainer):
             return ScriptResult.success(summary)
 
     @classmethod
-    def resume_testing(cls , models = True , factors = True , force_resume = False):
+    def resume_testing(cls , models = True , factors = True , force_resume = False, test_plot: bool = False):
         """
         Resume testing prediction models and factors.
 
@@ -208,8 +208,8 @@ class ModelTrainer(BaseTrainer):
             try:
                 cls.GO(base_path = testee_path , short_test = False ,
                        title = f'Resume Testing {title_object}' , paragraph = True , 
-                       check_operation = None if force_resume else 'resume_testing' ,
-                       log_operation = 'resume_testing' , use_data = 'both' ,
+                       check_operation = None if force_resume or test_plot else 'resume_testing' ,
+                       log_operation = 'resume_testing' , use_data = 'both', test_plot=test_plot,
                        stage = 2 , resume = 1 , selection = 0)
             except Exception as e:
                 failed.append(title_object)

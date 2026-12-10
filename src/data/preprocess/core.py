@@ -288,6 +288,10 @@ class PreProcessor(Base.BoundLogger, metaclass=PreProcessorMeta):
             return
         with self.logger.timer(f'{self.key} blocks dumping' , vb = 3):
             block.set_flags(category = 'preprocess' , preprocess_key = self.key , frame = self.frame).save_dump()
+            from .resume_window import RESUME_KEYS, publish_window
+            if self.key in RESUME_KEYS and not block.empty:
+                path = DataBlock.path_preprocess(self.key, self.frame)
+                publish_window(path, block.values.detach().cpu().numpy(), block.date, block.secid, block.feature)
 
     def dump_exists(self) -> bool:
         """Return True if a preprocessed dump file already exists on disk."""

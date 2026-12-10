@@ -159,17 +159,29 @@ def calc_style_corr(
     factor : StockFactor , benchmark : Base.alias.SingleBenchmark = None
 ) -> pd.DataFrame:
     factor = factor.within(benchmark)
-    from src.res.factor.util.classes.analysis_inputs import evaluation_input
-    style = evaluation_input('style', factor.secid, factor.date)
-    if style is None:
-        style = DATAVENDOR.risk_style_exp(factor.secid , factor.date).to_dataframe()
-    def df_style_corr(subdf : pd.DataFrame , **kwargs):
-        return subdf.corr(method='spearman').loc[factor.factor_names, style.columns.values]
-    grouped = factor.frame().merge(style, on=['secid', 'date'], how='inner').groupby('date' , observed=True)
-    df = grouped.apply(df_style_corr , include_groups = False)
-    df.index = df.index.set_names(['date','factor_name'])
-    df = df.reset_index()
-    return df
+    cache = factor.cache_factor_stats['style_corr']
+    params = {'bm': str(factor.benchmark)}
+    # The input frame can contain only the new cross-sections; date may also
+    # include historical report dates supplied by set_pseudo_date.
+    actual = cache.dates_not_in_stat(params, factor.data_date)
+    if len(actual):
+        from src.res.factor.util.classes.analysis_inputs import evaluation_input
+        style = evaluation_input('style', factor.secid, actual)
+        if style is None:
+            style = DATAVENDOR.risk_style_exp(factor.secid, actual).to_dataframe()
+
+        def df_style_corr(subdf: pd.DataFrame):
+            return subdf.corr(method='spearman').loc[factor.factor_names, style.columns.values]
+
+        grouped = factor.frame().merge(style, on=['secid', 'date'], how='inner').groupby('date', observed=True)
+        df = grouped[[*factor.factor_names, *style.columns]].apply(df_style_corr)
+        if not df.empty:
+            df.index = df.index.set_names(['date', 'factor_name'])
+            cache.append_stat(params, df.reset_index())
+    stat = cache.get_stat(params)
+    if stat.empty:
+        return stat
+    return stat.loc[stat.date.isin(factor.date) & stat.factor_name.isin(factor.factor_names)].reset_index(drop=True)
 
 def calc_group_return(
     factor : StockFactor , benchmark : Base.alias.SingleBenchmark = None , 

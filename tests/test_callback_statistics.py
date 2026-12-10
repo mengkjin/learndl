@@ -151,7 +151,7 @@ class CallbackStatisticsTest(TestCase):
         data.loc[1, "rtn_lag1_10"] = np.nan
         cb = NS(
             EVAL_LABELS=BasicTestResult.EVAL_LABELS,
-            config=NS(is_resuming=False),
+            config=NS(is_resuming=False, model_num_list=[0, 1], submodels=["best"]),
             path_test_df="unused",
             test_df_cols=[
                 "model_num",
@@ -180,6 +180,13 @@ class CallbackStatisticsTest(TestCase):
                 rtol=1e-10,
                 atol=1e-12,
             )
+
+    def test_pending_date_requires_every_configured_member_and_submodel(self):
+        fields = {name: [1., 1., 1., 1.] for name in BasicTestResult._stat_cols}
+        frame = pd.DataFrame(dict(date=[1, 1, 2, 2], model_num=[0, 7, 0, 1],
+                                  submodel=['best'] * 4, **fields))
+        pending = BasicTestResult.pending_dates(frame, [1, 2], [0, 1], ['best'])
+        np.testing.assert_array_equal(pending, [1])
 
     def test_basic_values_ties_boundaries_constants(self):
         for n in (1, 2, 20, 100, 201):

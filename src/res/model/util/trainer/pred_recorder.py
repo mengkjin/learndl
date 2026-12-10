@@ -347,10 +347,73 @@ class PredRecorder(TrainerPipeline):
         new_preds = pd.concat(self.pred_dict.values())
         self.save_preds(new_preds , self.model_date , self.model_num , append = True , async_save = True)
         self.pred_dict.clear()
+        self.updated_test_nodes.add(int(self.model_date))
+
+    @cached_property
+    def updated_test_nodes(self) -> set[int]:
+        return set()
+
+    test_predictions_purged = False
+
+    def complete_dates(self, folder: Path, prefix: str, dates: np.ndarray) -> bool:
+        """Check persisted date and submodel pairs rather than filename bounds alone."""
+        if not len(dates):
+            return True
+        paths = list(folder.glob(f'{prefix}.*.feather'))
+        if len(paths) != 1:
+            return False
+        first, last = map(int, paths[0].stem.split('.')[-2:])
+        if first > int(dates[0]) or last < int(dates[-1]):
+            return False
+        try:
+            pairs = pd.read_feather(paths[0], columns=['date', 'submodel']).drop_duplicates()
+        except (OSError, ValueError, KeyError):
+            return False
+        counts = pairs[pairs.submodel.isin(self.config.submodels)].groupby('date').size()
+        return bool(np.isin(dates, counts.index[counts == len(self.config.submodels)]).all())
+
+    def completed_test_node(self, model_date: int, model_num: int) -> bool:
+        if (not self.can_skip_test_nodes or self.retrained_models or self.test_predictions_purged):
+            return False
+        dates = self.node_test_dates(model_date)
+        return self.complete_dates(self.folder_preds, f'{model_num}.{model_date}', dates)
+
+    @property
+    def can_skip_test_nodes(self) -> bool:
+        return (self.config.requires_fit and self.config.module_type in ('nn', 'boost')
+                and self.config.is_resuming and 'fit' not in self.config.queue_of_stages
+                and self.data.use_data != 'predict' and Const.Model.resume_test
+                and Const.Model.resume_test_start == 'last_pred_date')
+
+    def node_test_dates(self, model_date: int) -> np.ndarray:
+        dates = self.data.test_full_dates
+        return dates[(dates > model_date) & (dates <= self.data.next_model_date(model_date))]
 
     def collect_avg_preds(self) -> None:
-        self.save_avg_preds(self.model_date , async_save = True)
+        date = int(self.model_date)
+        if (self.can_skip_test_nodes and not self.test_predictions_purged
+                and date not in self.updated_test_nodes
+                and self.complete_dates(self.folder_avg_preds, str(date), self.node_test_dates(date))):
+            return
+        self.save_avg_preds(date, async_save=True)
         
+    def read_metric_preds(self, dates: np.ndarray, *, average=False) -> pd.DataFrame:
+        """Read stored scores without modifying prediction or missing-date records."""
+        columns = ['model_num', 'model_date', 'submodel', 'date', 'secid', 'pred']
+        if average:
+            columns.remove('model_num')
+        if not len(dates):
+            return pd.DataFrame(columns=columns)
+        records = self.avg_pred_records() if average else self.pred_records()
+        dates = np.sort(dates)
+        starts = dates.searchsorted(records.min_pred_date)
+        ends = dates.searchsorted(records.max_pred_date, side='right')
+        frames = []
+        for path in records.loc[starts < ends, 'path']:
+            frame = pd.read_feather(path, columns=columns)
+            frames.append(frame[frame.date.isin(dates)])
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
+
     def get_preds(self , pred_dates : Base.intDates , model_num : int | None = None , closest : bool = False) -> pd.DataFrame:
         # maybe give start and end dates to the function? so that analysis can start from last analysis date, instead of last pred date
         pred_dates = Dates(pred_dates)
@@ -398,7 +461,7 @@ class PredRecorder(TrainerPipeline):
                     df = self.empty_preds()
         else:
             df = Load.df({path:path for path in avg_pred_records['path']} , key_column = 'path')
-        df = self.try_fill_na_label(df , try_rewrite = True).drop(columns = ['path'] , errors = 'ignore')
+        df = self.try_fill_na_label(df , try_rewrite = not self.can_skip_test_nodes).drop(columns = ['path'] , errors = 'ignore')
         df = df.query('date in @pred_dates').reset_index(drop = True)
         return df
 
@@ -433,6 +496,7 @@ class PredRecorder(TrainerPipeline):
             return  # Prepared in data stage, before reading final inputs.
         self.purge_retrained_model_preds()
         self.purge_outdated_model_preds()
+        self.test_predictions_purged = self.has_purged_preds
         if self.has_purged_preds or self.retrained_models:
             self.setup_resuming_status()
             self.has_purged_preds = False

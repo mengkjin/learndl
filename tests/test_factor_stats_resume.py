@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.proj import Const
+from src.proj import CALENDAR, Const
 from src.res.factor.analytic.factor_perf import FactorPerfTest
 from src.res.factor.util.classes.stock_factor import CacheFactorStats, FactorStats, StockFactor
 from src.res.model.callback.test.detail import DetailedAlphaAnalysis
@@ -27,7 +27,7 @@ class FactorStatsResumeTest(unittest.TestCase):
         self.path = self.root / 'factor_perf_test' / 'factor_stats'
         self.dates = np.array([20260105, 20260112, 20260119])
         self.required = FactorPerfTest.required_group_stats()
-        for name in ('ic', 'ic_indus'):
+        for name in ('ic', 'ic_indus', 'style_corr'):
             self.write(name, 'bm=market', self.dates)
 
     def write(self, name, key, dates):
@@ -88,6 +88,39 @@ class FactorStatsResumeTest(unittest.TestCase):
         self.write('group_perf', FactorStats.param_to_str(self.required[0]), [])
         self.assertEqual(self.saved().size, 0)
 
+    def test_style_corr_resume_matches_independent_full_cross_sections(self):
+        from src.res.factor.util.stats.factor import calc_style_corr
+        frame = pd.DataFrame(
+            [(d, i, (i + k) % 7, 6 - i) for k, d in enumerate(self.dates) for i in range(7)],
+            columns=['date', 'secid', 'best', 'last'])
+        style = frame.set_index(['date', 'secid'])[['best']].rename(columns={'best': 'size'})
+        def exposures(kind, secids, dates):
+            return style[style.index.get_level_values('date').isin(dates)]
+        def factor(dates):
+            return StockFactor(frame[frame.date.isin(dates)].copy(), factor_names=['best', 'last'])
+        with patch('src.res.factor.util.classes.analysis_inputs.evaluation_input', side_effect=exposures) as load:
+            full = calc_style_corr(factor(self.dates))
+            first = factor(self.dates[:2])
+            calc_style_corr(first)
+            first.cache_factor_stats.save(self.path)
+            last = factor(self.dates[2:]).set_pseudo_date(self.dates)
+            last.cache_factor_stats.load(self.path)
+            resumed = calc_style_corr(last)
+            np.testing.assert_array_equal(load.call_args.args[2], self.dates[2:])
+        pd.testing.assert_frame_equal(full, resumed)
+        self.assertEqual(len(resumed), 6)
+
+    def test_legacy_stats_without_style_request_full_sample_history(self):
+        self.groups()
+        (self.path / 'style_corr' / 'bm=market.feather').unlink()
+        self.assertEqual(self.saved().size, 0)
+
+    def test_first_style_backfill_rechecks_provisional_legacy_returns(self):
+        (self.path / 'style_corr' / 'bm=market.feather').unlink()
+        cache = CacheFactorStats()
+        cache.load(self.path, refresh_legacy_returns_on=self.dates[-1:])
+        np.testing.assert_array_equal(cache.ic.get_stat({'bm':'market'}).date, self.dates[:-1])
+
     def test_direct_cache_check_rejects_old_version(self):
         self.groups(old=True)
         self.assertEqual(CacheFactorStats.saved_dates(self.path).size, 0)
@@ -131,7 +164,8 @@ class FactorStatsResumeTest(unittest.TestCase):
                 np.testing.assert_array_equal(np.sort(result.date.unique()), self.dates)
             for call in inputs.call_args_list:
                 np.testing.assert_array_equal(call.kwargs['dates'], self.dates[:1])
-        cache.save(self.path)
+        with patch.object(CALENDAR, "updated", return_value=20260301):
+            cache.save(self.path)
         np.testing.assert_array_equal(self.saved(), self.dates)
         callback.get_factor = Mock(side_effect=get_factor)
         with patch.object(type(Const.Model), 'resume_factor_perf', new_callable=PropertyMock, return_value=True):

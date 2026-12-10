@@ -147,14 +147,14 @@ class FactorTestAPI:
         test_path : Base.strPath | None = None , 
         resume : bool = False , save_resumable : bool = False , 
         indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , start : int = -1 , end : int = 99991231 ,
-        write_down = False , display_figs = False , **kwargs
+        write_down = False , display_figs = False , plot = True , **kwargs
     ):
         test_type = Base.TestType(test_type)
         testor = cls.create(
             test_type , test_path , resume , save_resumable , start , end , 
             indent = indent , vb_level = vb_level , **kwargs
         )
-        testor.proceed(factor , benchmarks)
+        testor.proceed(factor , benchmarks, plot=plot)
         if not isinstance(testor, FactorPerfTest) and save_resumable and not resume and testor.resume_path is not None:
             # Keep old snapshots out of the calculation. Persist the finished
             # holdings and accounts for the next incremental test.
