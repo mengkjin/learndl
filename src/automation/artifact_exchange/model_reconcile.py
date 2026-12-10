@@ -10,13 +10,14 @@ import re
 
 from src.proj import Logger, PATH
 from src.shared.file_ops import real_tree
-from src.shared.model_provenance import metadata_path, read_properties, validate_build
+from src.shared.model_provenance import METADATA_PATHS, metadata_path, read_properties, validate_build
+from src.shared.model_report import REPORT_NAMES
 from .core import Config, atomic_json, digest, locked, publish_artifacts, safe_path, sandboxed
-from .model_builds import archived_builds
+from .model_builds import ARCHIVE_RECONCILE_TASK, archived_builds
 
 __all__ = ['inventory', 'publish', 'verify', 'run', 'main']
 
-TASK = 'model_archive_reconcile'
+TASK = ARCHIVE_RECONCILE_TASK
 REVISION = 'model_archive_reconcile_v1'
 
 
@@ -43,6 +44,21 @@ def inventory(config: Config, host: str) -> dict:
     return {'host': host, 'builds': builds}
 
 
+def _source_build(base: Path) -> dict | None:
+    return read_properties(metadata_path(base, 'property.jsonl')).get('build')
+
+
+def _find_source(base: Path, fingerprint: str) -> Path:
+    from src.res.model.util.core.model_path import source_models
+
+    if (_source_build(base) or {}).get('fingerprint') == fingerprint:
+        return base
+    for _, candidate, _ in sorted(source_models(PATH.model), key=lambda row: (not row[2], row[2]), reverse=True):
+        if (_source_build(candidate) or {}).get('fingerprint') == fingerprint:
+            return candidate
+    raise FileNotFoundError(f'Frozen model build {fingerprint} is unavailable: {base}')
+
+
 def publish(config: Config, observed: dict, state: Path, *, checkpoint=None) -> dict:
     """Persist per-build package receipts. Reuse the immutable outbox on retry."""
     from src.res.model.util.core.model_path import source_models
@@ -60,7 +76,7 @@ def publish(config: Config, observed: dict, state: Path, *, checkpoint=None) -> 
     if not frozen.exists():
         models = {}
         for model, base, archive_stamp in source_models(PATH.model):
-            if not (build := read_properties(metadata_path(base, 'property.jsonl')).get('build')):
+            if not (build := _source_build(base)):
                 continue
             fingerprint = validate_build(build)['fingerprint']
             if fingerprint not in models or not archive_stamp:
@@ -79,10 +95,9 @@ def publish(config: Config, observed: dict, state: Path, *, checkpoint=None) -> 
         if receipt.exists():
             outcomes.append(json.loads(receipt.read_text()))
             continue
-        base = real_tree(PATH.model / safe_path(job['base']))
-        with ModelLifecycle(base).lock():
-            props = read_properties(metadata_path(base, 'property.jsonl'))
-            if props.get('build') != job['build']:
+        base = _find_source(real_tree(PATH.model / safe_path(job['base'])), fingerprint)
+        with ModelLifecycle(base).lock(existing_only=True):
+            if (_source_build(base) or {}).get('fingerprint') != fingerprint:
                 raise ValueError(f'Model changed since reconciliation was frozen: {base}')
             specs = [replace(spec, experiment=job['model']) for spec in model_result_specs(base, job['model'])]
             records = publish_artifacts(TASK, seed, specs, config=config, build=job['build'],
@@ -102,6 +117,11 @@ def publish(config: Config, observed: dict, state: Path, *, checkpoint=None) -> 
 
 def verify(config: Config, report: dict) -> list[str]:
     """Verify receipts and current bytes for the files on each delivery manifest."""
+    with locked(config, 'receive'):
+        return _verify(config, report)
+
+
+def _verify(config: Config, report: dict) -> list[str]:
     builds = {index['build'].get('fingerprint'): (base, index)
               for base, index in archived_builds(config) if index['host'] == report['host']}
     errors = []
@@ -120,14 +140,35 @@ def verify(config: Config, report: dict) -> list[str]:
                 continue
             base, index = build
             for item in manifest['files']:
-                relative = item['path']
-                path = real_tree(base / safe_path(relative))
-                entry = index['files'].get(relative, {})
-                actual = digest(path) if path.is_file() else ''
-                if actual != item['sha256'] and not (actual and actual == entry.get('sha256')
-                        and entry.get('sequence', 0) > manifest['build_sequence']):
-                    errors.append(f"{outcome['model']}: {relative} differs")
+                if not _verified_member(base, index, manifest, item):
+                    errors.append(f"{outcome['model']}: {item['path']} differs or is not indexed")
     return errors
+
+
+def _verified_member(base: Path, index: dict, manifest: dict, item: dict) -> bool:
+    wire = item['path']
+    indexed = index['files']
+    relative = index.get('layout_aliases', {}).get(wire, wire)
+    if relative == wire and wire.startswith('metadata/') and wire not in indexed:
+        relative = METADATA_PATHS.get(Path(wire).name, wire)
+    if not isinstance(relative, str):
+        return False
+    candidates = [relative]
+    path = Path(relative)
+    if path.parent == Path('results') and path.with_suffix('.tar').name in REPORT_NAMES:
+        suffix = '.xlsx' if path.suffix == '.tar' else '.tar'
+        candidates.append(path.with_suffix(suffix).as_posix())
+    for candidate in candidates:
+        if not (entry := indexed.get(candidate)):
+            continue
+        sequence = entry.get('sequence', 0)
+        if sequence > manifest['build_sequence'] or (
+                candidate == relative and sequence == manifest['build_sequence']
+                and entry.get('package') == manifest['id'] and entry.get('sha256') == item['sha256']):
+            delivered = real_tree(base / safe_path(candidate))
+            if delivered.is_file() and digest(delivered) == entry['sha256']:
+                return True
+    return False
 
 
 def run(guard, _slot: float) -> tuple[str, str]:

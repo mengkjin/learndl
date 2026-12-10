@@ -21,24 +21,37 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     if mode != 'unified' or not enabled():
         return None
     from src.res.model.util.model_update import scan_model_updates
+    from .idle_worklist import settings
+    from .recovery import exit_reason, recovery_plan
 
-    previous = {row['task']: row for row in store.owned('idle_worklist')
-                if row.get('task_kind') == TASK and row.get('started_at')}
+    attempts = [row for row in store.owned('idle_worklist')
+                if row.get('task_kind') == TASK and row.get('started_at')]
+    previous = {(row['task'], row['version']): row for row in attempts}
+    last_started = {row['task']: row['started_at'] for row in attempts}
     due = []
     for plan in scan_model_updates([selected] if selected else None, automatic=True):
         name = plan['model']
         if (selected is not None and name != selected) or plan['reason'] != 'due' or plan['gap_sessions'] <= 5:
             continue
         revision = f"{plan['build']}:{plan['target']}:{plan['missing_nodes']}:{plan['missing_tests']}:{plan['pending_metrics']}"
-        row = previous.get(name, {})
-        if row.get('version') == revision and row['phase'] in ('error', 'complete', 'killed'):
-            continue
-        due.append((row.get('started_at', 0), -plan['gap_sessions'], name, revision, plan))
+        row = previous.get((name, revision))
+        recovery = {}
+        if row:
+            if row.get('suppress_auto_recovery') or row.get('installation_stop'):
+                continue
+            if row['phase'] == 'error':
+                decision = recovery_plan(store, row, settings())
+                if not decision['retry']:
+                    continue
+                recovery = {key: decision[key] for key in ('parent_run_id', 'retry_index', 'retry_not_before')}
+            elif row['phase'] != 'deferred' or exit_reason(store, row) == 'maintenance_pause':
+                continue
+        due.append((last_started.get(name, 0), -plan['gap_sessions'], name, revision, plan, recovery))
     if not due:
         return None
-    _, _, name, revision, plan = min(due)
+    _, _, name, revision, plan, recovery = min(due)
     return {'task': name, 'task_kind': TASK, 'version': revision, 'model_plan': plan,
-            'training_priority': 'non_production', 'script_email_enabled': False}
+            'training_priority': 'non_production', 'script_email_enabled': False, **recovery}
 
 
 def execute(request: Mapping, store: RunStore) -> int:
@@ -47,9 +60,11 @@ def execute(request: Mapping, store: RunStore) -> int:
     from src.res.model.util.model_update import advance_model_update
 
     from . import training_maintenance as maintenance
-    from .recovery import record
+    from .recovery import record, validate_recovery_request
 
     try:
+        if request.get('parent_run_id'):
+            validate_recovery_request(store, dict(request), request['task'], request['version'])
         with maintenance.model_update_entry():
             result = advance_model_update(request['model_plan'], automatic=True)
     except maintenance.TrainingPaused as pause:

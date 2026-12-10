@@ -104,7 +104,7 @@ class ModelTrainer(BaseTrainer):
                 requests = ModelLifecycle.inspect_registered(
                     force_check=force_update, on_error=scan_error)
                 repairing = {request['base'] for request in requests}
-                tests = [plan for plan in scan_model_updates(production_only=True)
+                tests = [plan for plan in scan_model_updates(production_only=True, on_error=scan_error)
                          if str(ModelPath(plan['model']).base) not in repairing and plan['reason'] == 'due'
                          and not plan['missing_nodes'] and (plan['missing_tests'] or plan['pending_metrics'])]
             except Exception as exc:

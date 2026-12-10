@@ -18,6 +18,7 @@ __all__ = [
     'ALIAS',
     'INDEX',
     'METRICS_BACKFILL_TASK',
+    'ARCHIVE_RECONCILE_TASK',
     'PENDING',
     'LEGACY_LOG_MEMBERS',
     'load',
@@ -32,6 +33,8 @@ __all__ = [
 
 INDEX = 'build.json'
 METRICS_BACKFILL_TASK = 'training_metrics_backfill'
+ARCHIVE_RECONCILE_TASK = 'model_archive_reconcile'
+BACKFILL_TASKS = frozenset({METRICS_BACKFILL_TASK, ARCHIVE_RECONCILE_TASK})
 ALIAS = '.legacy-build.json'
 PENDING = '.build-pending.json'
 LEGACY_LOG_MEMBERS = frozenset(f'run-log/{phase}.md' for phase in LOG_PHASES)
@@ -52,7 +55,7 @@ def aggregate(folder, manifest, build):
         'files': {},
         'runs': {},
         'created_at': '',
-        'status': 'unknown' if manifest.get('task') == METRICS_BACKFILL_TASK else 'success',
+        'status': 'unknown' if manifest.get('task') in BACKFILL_TASKS else 'success',
     }
 
 
@@ -308,7 +311,7 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
     """Apply a validated package with per-file ordering and a restart marker."""
     identity = ({'name': target.name, 'estimated': True, 'legacy_attribution': 'source_and_model_name'}
                 if legacy else validate_build(manifest['model_build']))
-    backfill = not legacy and manifest.get('task') in (METRICS_BACKFILL_TASK, 'model_archive_reconcile')
+    backfill = not legacy and manifest.get('task') in BACKFILL_TASKS
     index = aggregate(target, manifest, identity)
     existing = index['build']
     if not legacy:

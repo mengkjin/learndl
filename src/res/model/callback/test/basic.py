@@ -38,6 +38,7 @@ class BasicTestResult(BaseCallBack):
     """Basic Test of RankIC against unified eval labels (rtn/std_lag1_10)."""
 
     EVAL_LABELS : tuple[str, ...] = ('rtn_lag1_10' , 'std_lag1_10')
+    EVAL_LABEL_MATURITY = 11
     _stat_cols : tuple[str, ...] = ('rankic_rtn' , 'rankic_std' , 'top5pct' , 'mid20pct' , 'bot5pct')
     
     def __init__(self , trainer , **kwargs) -> None:
@@ -69,11 +70,17 @@ class BasicTestResult(BaseCallBack):
         return ['model_num' , 'model_date' , 'submodel' , 'date' , *self.stat_cols]
 
     @classmethod
-    def pending_dates(cls, frame, dates, members, submodels) -> np.ndarray:
+    def complete_dates(cls, frame, members, submodels) -> np.ndarray:
+        if not set(cls._stat_cols).issubset(frame.columns):
+            return np.array([], dtype=int)
         complete = frame.dropna(subset=list(cls._stat_cols))
         complete = complete[complete.model_num.isin(members) & complete.submodel.isin(submodels)]
         counts = complete.drop_duplicates(['date', 'model_num', 'submodel']).groupby('date').size()
-        return np.setdiff1d(dates, counts.index[counts == len(members) * len(submodels)])
+        return counts.index[counts == len(members) * len(submodels)].to_numpy()
+
+    @classmethod
+    def pending_dates(cls, frame, dates, members, submodels) -> np.ndarray:
+        return np.setdiff1d(dates, cls.complete_dates(frame, members, submodels))
 
     def _attach_eval_labels(self , preds : pd.DataFrame) -> pd.DataFrame:
         """Load fixed evaluation targets independently of training label sources."""

@@ -92,6 +92,50 @@ class ModelBuildTest(unittest.TestCase):
         assert index is not None
         self.assertEqual(set(index['runs']), {'initial'})
 
+    def test_backfill_resumes_by_fingerprint_after_source_moves_to_archive(self):
+        from src.automation.artifact_exchange import model_reconcile
+        from src.proj import PATH
+
+        models = self.root / 'models'
+        archived = models / 'archive' / f'{MODEL}.20261210080000'
+        state = self.root / 'backfill'
+        observed = {'host': 'server', 'builds': {}}
+        (self.base / 'logs/test.md').write_text('saved evaluation')
+        with (patch.object(PATH, 'model', models), patch.object(PATH, 'model_nn', models / 'nn'),
+              patch.object(PATH, 'lc_machine', self.root / 'machine')):
+            build = build_identity(self.base)
+            with self.assertRaisesRegex(InterruptedError, 'checkpoint'):
+                def pause(**_):
+                    raise InterruptedError('checkpoint')
+
+                model_reconcile.publish(self.pub, observed, state, checkpoint=pause)
+            archived.parent.mkdir()
+            self.base.rename(archived)
+            report = model_reconcile.publish(self.pub, observed, state)
+        self.assertFalse(self.base.exists())
+        self.assertEqual(report['outcomes'][0]['fingerprint'], build['fingerprint'])
+        self.assertEqual(receive(self.rec)[0]['status'], 'received')
+        received, index = next(archived_builds(self.rec))
+        self.assertEqual(index['status'], 'unknown')
+        self.assertEqual(index['runs'], {})
+        self.assertEqual(model_reconcile.verify(self.rec, report), [])
+        member = index['files'].pop('logs/test.md')
+        atomic_json(received / INDEX, index)
+        self.assertTrue((received / 'logs/test.md').is_file())
+        self.assertRegex(model_reconcile.verify(self.rec, report)[0], 'logs/test.md.*not indexed')
+        index['files']['logs/test.md'] = member | {'sequence': 0}
+        atomic_json(received / INDEX, index)
+        self.assertTrue(model_reconcile.verify(self.rec, report))
+
+        archived.rename(self.base)
+        (self.base / 'logs/test.md').write_text('new evaluation')
+        self.publish('later', ['logs/test.md'], build)
+        self.assertEqual(receive(self.rec)[0]['status'], 'received')
+        self.assertEqual(model_reconcile.verify(self.rec, report), [])
+        _, updated = next(archived_builds(self.rec))
+        self.assertEqual(updated['status'], 'success')
+        self.assertEqual(set(updated['runs']), {'later'})
+
     def test_html_captures_identify_each_training_segment_in_one_delivery(self):
         from src.proj import PATH
 

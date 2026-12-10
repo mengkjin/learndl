@@ -95,6 +95,13 @@ def exit_reason(store: RunStore, run: dict) -> str:
     data = evidence(store, run['id'])
     if 'term_at' in run:
         return 'watchdog_timeout'
+    code = run.get('returncode')
+    # Explicit INT/TERM always wins, including after an earlier child error.
+    if code in (-2, -15, 130, 143) or (
+            data.get('service_exit_code') == 'killed' and
+            data.get('service_exit_status') in ('TERM', 'INT', 'SIGTERM', 'SIGINT', '15', '2')) or (
+            data.get('service_exit_code') == 'exited' and data.get('service_exit_status') in ('130', '143')):
+        return 'interrupted'
     if data.get('script_outcome') == 'error' or data.get('training_status') == 'failed':
         return 'script_error'
     if data.get('script_outcome') == 'skipped' and run.get('returncode') == 0:
@@ -102,13 +109,6 @@ def exit_reason(store: RunStore, run: dict) -> str:
     if data.get('script_outcome') == 'success' or data.get('training_status') == 'success' or run.get('returncode') == 0:
         return 'success'
     if data.get('script_outcome') == 'interrupted' or data.get('training_status') == 'interrupted':
-        return 'interrupted'
-    code = run.get('returncode')
-    # Explicit INT/TERM always wins, including after reboot or an earlier OOM.
-    if code in (-2, -15, 130, 143) or (
-            data.get('service_exit_code') == 'killed' and
-            data.get('service_exit_status') in ('TERM', 'INT', 'SIGTERM', 'SIGINT', '15', '2')) or (
-            data.get('service_exit_code') == 'exited' and data.get('service_exit_status') in ('130', '143')):
         return 'interrupted'
     if code in (None, 75) and data.get('script_outcome') == 'maintenance_paused':
         return 'maintenance_pause'
@@ -123,20 +123,30 @@ def exit_reason(store: RunStore, run: dict) -> str:
     return 'unknown_exit'
 
 
+def _non_production_update(run: dict) -> bool:
+    kind = run.get('task_kind')
+    return kind == 'non_production_model_update' or (
+        kind == 'maintenance_resume' and run.get('training_priority') == 'non_production')
+
+
+def _recoverable_exit(run: dict, reason: str) -> bool:
+    return reason in RECOVERABLE_EXITS or (_non_production_update(run) and reason == 'script_error')
+
+
 def recovery_plan(store: RunStore, run: dict, options: dict, *, now: float | None = None) -> dict:
     if run.get('suppress_auto_recovery') or run.get('installation_stop'):
         return dict(retry=False, recovery_status='Stopped for installation; manual recovery required')
     if run.get('task_kind') == 'rl_experiment':
         return dict(retry=False, recovery_status='RL attempts require a committed configuration/rerun_mark change or a new explicit resume request')
     if (run.get('task_kind') == 'maintenance_resume' and not run.get('revisions')
-            and run.get('training_priority') != 'promotion'):
+            and run.get('training_priority') != 'promotion' and not _non_production_update(run)):
         return dict(retry=False, recovery_status='Standalone training requires manual recovery after an abnormal exit')
     now = time.time() if now is None else now
     reason = exit_reason(store, run)
     count = int(run.get('retry_index', 0))
     result = {'exit_reason': reason, 'retry': False, 'attempted_retries': count,
               'max_retries': options.get('recovery_max_retries', 3)}
-    if reason not in RECOVERABLE_EXITS:
+    if not _recoverable_exit(run, reason):
         return dict(result, recovery_status='exit is not eligible for automatic recovery')
     if not options.get('recovery_enabled', True):
         return dict(result, recovery_status='abnormal-exit recovery disabled')
@@ -165,7 +175,7 @@ def validate_recovery_request(store: RunStore, request: dict, task: str, version
     if (request.get('pid') != os.getpid() or request.get('task') != task or request.get('version') != version
             or parent.get('suppress_auto_recovery') or parent.get('installation_stop')
             or parent.get('task') != task or parent.get('version') != version
-            or exit_reason(store, parent) not in RECOVERABLE_EXITS):
+            or not _recoverable_exit(parent, exit_reason(store, parent))):
         raise RuntimeError('Abnormal-exit recovery identity/configuration changed')
 
 

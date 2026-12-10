@@ -112,6 +112,23 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
             with self.assertRaisesRegex(ExceptionGroup, 'scan failed'):
                 ModelAPI.update_models()
 
+    def test_production_batch_reports_test_scan_errors(self):
+        from src.proj import MACHINE, Proj
+        from src.res.model.model_module.application import ModelTrainer
+        from src.res.model.util import model_update
+
+        def test_scan(*, production_only, on_error):
+            self.assertTrue(production_only)
+            on_error('nn@gru@invalid', ValueError('invalid prediction file'))
+            return []
+
+        with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
+              patch.object(ModelLifecycle, 'inspect_registered', return_value=[]),
+              patch.object(model_update, 'scan_model_updates', side_effect=test_scan)):
+            with self.assertRaisesRegex(ExceptionGroup, 'scan failed') as error:
+                ModelTrainer.update_models()
+        self.assertIn('invalid prediction file', str(error.exception.exceptions[0]))
+
 
 class ModelLifecycleTest(unittest.TestCase):
     def setUp(self):
@@ -541,6 +558,32 @@ class ModelLifecycleTest(unittest.TestCase):
         with patch.object(ModelLifecycle, 'registrations', return_value=[registration]):
             self.assertEqual(ModelLifecycle.inspect_registered(), [])
             self.assertEqual(ModelLifecycle.inspect_registered(), [])
+
+    def test_automatic_production_repair_respects_saved_end(self):
+        from src.proj import CALENDAR
+
+        config = self.config()
+        manager = ModelLifecycle(config.base_path.base)
+        target = _read(manager.target_file)
+        target['model'].update({'model.beg_date': 20261201, 'model.end_date': 20261203, 'model.interval': 1})
+        _write(manager.target_file, target)
+        registration = {'start': 20261202, 'end': 20261208}
+        with (patch.object(CALENDAR, 'today', return_value=20261209),
+              patch.object(CALENDAR, 'update_to', return_value=20261209)):
+            automatic, _, _ = manager.repair_plan(registration, {})
+            explicit, _, _ = manager.repair_plan(registration, {}, end_override=20261208)
+        self.assertEqual(automatic['end'], 20261203)
+        self.assertEqual(automatic['nodes'], [20261202, 20261203])
+        self.assertEqual(explicit['end'], 20261208)
+
+        saved_path = config.base_path.conf_file('model')
+        saved = _read(saved_path)
+        saved['model.end_date'] = 20261202
+        _write(saved_path, saved)
+        with (patch.object(CALENDAR, 'today', return_value=20261209),
+              patch.object(CALENDAR, 'update_to', return_value=20261209)):
+            automatic, _, _ = manager.repair_plan(registration, {})
+        self.assertEqual(automatic['end'], 20261202)
 
     def test_november_daily_update_resumes_only_due_node_with_stale_fit_dump(self):
         from src.proj import CALENDAR

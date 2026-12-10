@@ -1234,11 +1234,14 @@ macOS unit tests validate classification, notification, locking and helper valid
 待测交易日、待补指标和数据状态。`ModelAPI.advance_model_updates(models, target=None)` 在模型锁内复核
 后推进。省略目标日期时遵守保存的截止日。显式目标可以覆盖原日期，仍受前一个交易日和适用的项目
 上限约束。项目上限及自动追赶排除名单位于 `configs/preference/model.yaml`，production 模型不受项目上限约束。
+Production 自动更新同时遵守注册的截止日，从注册起点及其前置训练节点检查覆盖。预测已完整时仍会检查
+数值报告和指标，按需补算。批次会继续处理可推进的模型，并汇总单模型扫描错误。
 
 `non_production_model_update` Watchdog job 使用已有的 training worker。默认检查已完成训练的
 非 production NN 和 boost 模型，缺口严格超过五个交易日才入队。到期前的正常训练间隔不算缺口。
 全库扫描在独立 training worker 中执行，扫描期间队列可接收新任务。扫描结束后重新比较优先级，
 模型开始运行时在模型锁内复核实际缺口。
+同一构建和缺口的失败重试沿用闲时 worker 安装配置的退避、次数和资源限制；主动中止的请求不会重试。
 在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
 可恢复任务在 Setup、Data 以及有后续测试的 Fit 阶段结束时检查让出请求。训练中每个
 `model_date × model_num` 在权重及节点清单持久化后也检查请求。Setup 和 Data 的内存数据会在恢复时重新准备。

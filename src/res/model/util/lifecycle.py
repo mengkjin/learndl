@@ -80,14 +80,15 @@ class ModelLifecycle:
         return any(row['base'] == str(self.base) for row in self.registrations())
 
     @contextmanager
-    def lock(self) -> Iterator[None]:
+    def lock(self, *, existing_only: bool = False) -> Iterator[None]:
         # Daily repair and its synchronous trainer share the same model directory.
         owned = self._locks.__dict__.setdefault('owned', set())
         key = (os.getpid(), self.base.resolve())
         if key in owned:
             yield
             return
-        self.base.mkdir(parents=True, exist_ok=True)
+        if not existing_only:
+            self.base.mkdir(parents=True, exist_ok=True)
         with portalocker.Lock(str(self.base / '.lifecycle.lock'), timeout=0):
             owned.add(key)
             try:
@@ -465,6 +466,12 @@ class ModelLifecycle:
             return 'production'
         return 'exploration' if saved == 'production' else saved
 
+    @staticmethod
+    def registered_nodes(nodes: list[int], start: int) -> tuple[int, list[int]]:
+        """Keep the last node at or before registration and every node after it."""
+        training_start = max((day for day in nodes if day <= start), default=start)
+        return training_start, [day for day in nodes if day >= training_start]
+
     def repair_plan(self, registration, state, *, end_override: int | None = None):
         from src.proj import CALENDAR
         from src.res.model.util.config import ModelConfig
@@ -472,25 +479,28 @@ class ModelLifecycle:
 
         target = _read(self.target_file)
         model = target['model']
+        path = ModelPath(self.base)
         start = int(registration.get('start', model['model.beg_date']))
         previous = int(CALENDAR.td(CALENDAR.today(offset=-1)))
-        end = (min(int(registration.get('end', model['model.end_date'])), int(CALENDAR.update_to()), previous)
-               if end_override is None else end_override)
+        if end_override is None:
+            saved_end = _read(path.conf_file('model')).get('model.end_date', model['model.end_date'])
+            end = min(int(saved_end), int(model['model.end_date']), int(registration.get('end', model['model.end_date'])),
+                      int(CALENDAR.update_to()), previous)
+        else:
+            end = end_override
         target_version = _target_digest(target)
-        dependency_config = ModelConfig(ModelPath(self.base), stage=2, resume=1, selection=0,
+        dependency_config = ModelConfig(path, stage=2, resume=1, selection=0,
                                         override=model, short_test=False, vb_level='never')
         dependencies = self.dependencies(dependency_config, production=True)
         # Calendar cutoff changes only when a new training node becomes due.
-        kind = ModelPath(self.base).module_type
+        kind = path.module_type
         interval = int(model.get('model.interval') or model[f'model.interval.{kind}'])
         grid = [int(d) for d in CALENDAR.range(int(model['model.beg_date']), end, 'td')[::interval]] if end >= start else []
         folds = model.get('train.factor_sequence.folds', [])
         if folds:
             end = min(end, max(int(d) for fold in folds for d in fold['test']))
             grid = [int(fold['model_date']) for fold in folds if int(fold['model_date']) <= end]
-        preceding = [d for d in grid if d <= start]
-        training_start = preceding[-1] if preceding else start
-        grid = [d for d in grid if d >= training_start]
+        training_start, grid = self.registered_nodes(grid, start)
         request = registration | {'registration_version': _digest(registration), 'target_version': target_version, 'dependencies': dependencies, 'start': start,
                                   'repair_generation': int(state.get('repair_generation', 0)),
                                   'end': end, 'training_start': training_start, 'nodes': grid}

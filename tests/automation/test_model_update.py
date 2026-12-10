@@ -4,9 +4,10 @@ from __future__ import annotations
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 
@@ -62,6 +63,50 @@ class ModelUpdateTest(TestCase):
             covered = model_update._test_coverage(base, ['best', 'swa'], [0], {})
         self.assertEqual(covered, {(0, 20261110): {20261111}})
 
+    def test_registered_scan_keeps_preceding_node_and_recovers_missing_reports(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            dates = [20261201, 20261202, 20261203, 20261204, 20261207]
+            model = Mock(base=base, full_name='nn@gru@test', is_short_test=False)
+            model.archive.return_value = base / 'archive'
+            config = Mock(beg_date=dates[0], model_num_list=[0], submodels=['best'], Param={},
+                          module_type='nn', boost_head_config=None, callbackes=['BasicTestResult'])
+            config.model_config = MagicMock(beg_date=dates[0], end_date=dates[-1], input_type='final')
+            weights = base / 'archive/0/20261203/best/state_dict.pt'
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b'weights')
+            prediction = base / 'snapshot/pred_recorder/preds/0.20261203.20261204.20261207.feather'
+            prediction.parent.mkdir(parents=True)
+            pd.DataFrame({'date': dates[-2:], 'submodel': ['best', 'best']}).to_feather(prediction)
+            with (patch.object(model_update, 'ModelConfig', return_value=config),
+                  patch.object(model_update.CALENDAR, 'td', side_effect=lambda day: day),
+                  patch.object(model_update.CALENDAR, 'range', return_value=dates),
+                  patch.object(model_update.ModelLifecycle, 'training_nodes', return_value=dates[::2][:2])):
+                plan = model_update._scan(model, None, dates[-1], dates[-1], 20261231, {'start': dates[-2]})
+        self.assertEqual(plan['missing_nodes'], [])
+        self.assertEqual(plan['missing_tests'], [])
+        self.assertEqual(plan.get('training_start'), 20261203)
+        self.assertEqual(plan['pending_metrics'], [20261204, 20261207])
+        self.assertEqual(plan['reason'], 'due')
+
+    def test_legacy_metrics_only_list_mature_dates_without_saved_results(self):
+        from src.res.model.callback.test.basic import BasicTestResult
+
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            stats = base / 'snapshot/basic_test/test_by_date.feather'
+            stats.parent.mkdir(parents=True)
+            record = {'model_num': [0], 'submodel': ['best'], 'date': [20261110]}
+            pd.DataFrame(record | {name: [0.5] for name in BasicTestResult._stat_cols}).to_feather(stats)
+            report = base / 'results/basic_test.xlsx'
+            report.parent.mkdir()
+            report.touch()
+            config = Mock(callbackes=['BasicTestResult'], model_num_list=[0], submodels=['best'])
+            dates = [20261110, 20261111, 20261208]
+            with patch.object(model_update.CALENDAR, 'td', return_value=20261124):
+                result = model_update._metric_gaps(config, base, dates, {}, 20261209)
+            self.assertEqual(result, [20261111])
+
     def test_saved_ceiling_explicit_target_and_production_exemption(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
@@ -99,3 +144,33 @@ class ModelUpdateTest(TestCase):
             assert result is not None
             self.assertEqual(result['task'], 'six')
             self.assertEqual(result['training_priority'], 'non_production')
+
+    def test_same_gap_retries_after_cooldown_with_a_limit_and_preserves_operator_stop(self):
+        from src.automation.scheduling.runtime import RunStore
+        from src.automation.scheduling.recovery import record
+
+        plan = {'model': 'six', 'build': 'build', 'target': 20261204, 'missing_nodes': [],
+                'missing_tests': list(range(6)), 'pending_metrics': [], 'gap_sessions': 6, 'reason': 'due'}
+        with (TemporaryDirectory() as temporary,
+              patch.object(model_update_work, 'enabled', return_value=True),
+              patch.object(model_update, 'scan_model_updates', return_value=[plan]),
+              patch('src.automation.scheduling.idle_worklist.settings',
+                    return_value={'recovery_delay_seconds': 60, 'recovery_max_retries': 1,
+                                  'recovery_min_available_memory_percent': 0})):
+            store = RunStore(Path(temporary) / 'runs.sqlite')
+            first = model_update_work.candidate(store, 'unified')
+            assert first is not None
+            now = time.time()
+            first.update(id='original', owner='idle_worklist', phase='error', started_at=now - 1,
+                         finished_at=now, returncode=1)
+            store.put(first)
+            record(store, 'original', script_outcome='error')
+            self.assertIsNone(model_update_work.candidate(store, 'unified'))
+            first['finished_at'] = now - 61
+            store.put(first)
+            retry = model_update_work.candidate(store, 'unified')
+            assert retry is not None
+            self.assertEqual((retry['parent_run_id'], retry['retry_index']), ('original', 1))
+            for stop in ({'retry_index': 1}, {'returncode': -15}, {'suppress_auto_recovery': True}):
+                store.put(first | stop)
+                self.assertIsNone(model_update_work.candidate(store, 'unified'))
