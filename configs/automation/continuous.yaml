@@ -1,5 +1,10 @@
 mechanism: 1
 tasks:
+  - id: model_archive_reconcile
+    revision: model_archive_reconcile_v1
+    handler: src.automation.artifact_exchange.model_reconcile:run
+    stages:
+      publish: {revision: v1}
   - id: citic_industry_repair
     revision: citic_daily_launch_v1
     handler: src.automation.maintenance_jobs.citic_industry:run
@@ -54,8 +59,3 @@ tasks:
       blocks/predict/quality: {revision: v1, after: [values]}
       blocks/fit/style: {revision: v1, after: [exposure]}
       blocks/predict/style: {revision: v1, after: [exposure]}
-  - id: model_archive_reconcile
-    revision: model_archive_reconcile_v1
-    handler: src.automation.artifact_exchange.model_reconcile:run
-    stages:
-      publish: {revision: v1}
