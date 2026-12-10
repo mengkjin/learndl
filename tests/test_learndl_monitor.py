@@ -1,7 +1,9 @@
 """Regression tests for monitor lifecycle guards."""
 from __future__ import annotations
 
+import subprocess
 import tempfile
+from types import SimpleNamespace
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.request import ProxyHandler, build_opener
 
-from src.api.learndl_monitor import service_code, services
+from src.api.learndl_monitor import auto_restart, service_code, services
 
 __all__ = []
 
@@ -32,6 +34,25 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(service_code.changed_code([source, source], changed - 1), [str(source)])
             source.unlink()
             self.assertEqual(service_code.changed_code([source], changed + 1), [str(source)])
+
+    def test_content_check_ignores_source_touched_or_reverted_to_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'src' / 'worker.py'
+            source.parent.mkdir()
+            source.write_text('original')
+            module = SimpleNamespace(__file__=str(source))
+            with (patch.object(service_code, 'ROOT', root), patch.object(service_code, '_project_sources', None),
+                  patch.dict(service_code.sys.modules, {'sample_worker': module})):
+                started = source.stat().st_ctime + 1
+                service_code.capture_project_code()
+                self.assertEqual(service_code.project_code(0), ['src/worker.py'])
+                source.write_text('changed')
+                self.assertEqual(service_code.project_code(started), ['src/worker.py'])
+                source.write_text('original')
+                self.assertEqual(service_code.project_code(started), [])
+                source.unlink()
+                self.assertEqual(service_code.project_code(started), ['src/worker.py'])
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -211,6 +232,129 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(retry['services']['tasks']['state'], 'restarted')
         self.assertEqual(actions, [('tasks', 'restart', 11, 10), ('experiments', 'restart', 13, 10),
                                    ('tasks', 'start', None, None)])
+
+    def test_automatic_restart_waits_for_clean_checkout_and_upgrade_lock(self):
+        lock = threading.Lock()
+        worker = auto_restart._AutoRestart(self.manager, threading.Event(), lock)
+        with (patch.object(auto_restart, '_clean_head', side_effect=[None, 'before', None, 'after', 'after', 'after', 'after']),
+              patch.object(auto_restart, 'monotonic', side_effect=[0, 5, 25, 30, 59, 60, 65]),
+              patch.object(worker, 'restart') as restart):
+            for _ in range(5):
+                worker.tick()
+            restart.assert_not_called()
+            with lock:
+                worker.tick()
+                restart.assert_not_called()
+            worker.tick()
+            restart.assert_called_once_with('after')
+
+    def test_clean_head_includes_staged_unstaged_and_untracked_edits(self):
+        root = Path(self.temporary.name)
+
+        def git(*args: str):
+            subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
+
+        git('init')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.com')
+        track = root / 'tracked'
+        track.write_text('first')
+        git('add', 'tracked')
+        git('-c', 'commit.gpgsign=false', 'commit', '-m', 'first')
+        with patch.object(auto_restart, 'ROOT', root):
+            head = auto_restart._clean_head()
+            self.assertTrue(head)
+            track.write_text('second')
+            self.assertIsNone(auto_restart._clean_head())
+            git('add', 'tracked')
+            self.assertIsNone(auto_restart._clean_head())
+            git('restore', '--staged', '--worktree', 'tracked')
+            extra = root / 'untracked'
+            extra.touch()
+            self.assertIsNone(auto_restart._clean_head())
+            extra.unlink()
+            self.assertEqual(auto_restart._clean_head(), head)
+
+    def test_automatic_batch_skips_busy_worker_and_rechecks_checkout(self):
+        rows = {key: {'state': 'running', 'pid': pid, 'created': 10, 'error': ''}
+                for key, pid in [('tasks', 11), ('mail_archive', 12), ('experiments', 13)]}
+        targets = [dict(id=key, pid=row['pid'], created=row['created']) for key, row in rows.items()]
+        checkout_is_clean = True
+
+        def submit(key, action, pid, created, *, preflight):
+            nonlocal checkout_is_clean
+            self.assertTrue(preflight())
+            rows[key] = {**rows[key], 'pid': pid + 1, 'created': created + 1}
+            checkout_is_clean = False
+            return MagicMock()
+
+        with (patch.object(self.manager, 'snapshot', side_effect=rows.__getitem__),
+              patch.object(self.manager, 'submit', side_effect=submit) as operation,
+              patch('src.api.learndl_monitor.archive_control.service_code_changes', return_value=['changed.py']),
+              services.service_activity(Path(self.temporary.name), 'mail_archive', shared=True)):
+            result = self.manager.restart_running(targets[::-1], affected=True,
+                                                  automatic_check=lambda: checkout_is_clean)
+        assert result is not None
+        self.assertEqual({key: value['state'] for key, value in result['services'].items()},
+                         {'tasks': 'restarted', 'mail_archive': 'skipped', 'experiments': 'skipped'})
+        self.assertEqual(operation.call_args.args[:4], ('tasks', 'restart', 11, 10))
+
+    def test_later_automatic_batch_keeps_failed_service_available_for_manual_retry(self):
+        rows = {key: {'state': 'running', 'pid': pid, 'created': 10, 'error': ''}
+                for key, pid in [('tasks', 11), ('mail_archive', 12)]}
+        targets = [dict(id=key, pid=row['pid'], created=row['created']) for key, row in rows.items()]
+
+        def submit(key, action, pid, created=None, **kwargs):
+            if key == 'tasks' and action == 'restart':
+                rows[key] = {'state': 'stopped', 'pid': None, 'created': None, 'error': 'fixture failure'}
+            else:
+                rows[key] = {'state': 'running', 'pid': 100, 'created': 20, 'error': ''}
+            return MagicMock()
+
+        with (patch.object(self.manager, 'snapshot', side_effect=rows.__getitem__),
+              patch.object(self.manager, 'submit', side_effect=submit),
+              patch('src.api.learndl_monitor.archive_control.service_code_changes', return_value=['changed.py']),
+              patch.object(services.threading, 'Thread', ImmediateThread)):
+            for target in targets:
+                self.manager.restart_running([target], affected=True, automatic_check=lambda: True)
+            result = self.manager.restart_status()
+            assert result is not None
+            self.assertEqual(result['services']['tasks']['state'], 'failed')
+            self.assertEqual(result['services']['mail_archive']['state'], 'restarted')
+            result = self.manager.restart_running(targets[:1], retry=True)
+            assert result is not None
+            self.assertEqual(result['services']['tasks']['state'], 'restarted')
+
+    def test_automatic_restart_waits_for_upgrade_gate(self):
+        import portalocker
+
+        state = Path(self.temporary.name)
+        manager = MagicMock(spec=services.Manager)
+        manager.restart_status.return_value = None
+        manager.snapshots.return_value = [{'id': 'tasks', 'state': 'running', 'pid': 11, 'created': 10}]
+        worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
+        with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
+              patch.object(auto_restart, 'service_code_changes', return_value=['changed.py']),
+              portalocker.Lock(state / 'git-worker.lock', timeout=0)):
+            worker.restart('head')
+        manager.restart_running.assert_not_called()
+
+    def test_automatic_failure_does_not_retry_same_service_on_same_revision(self):
+        state = Path(self.temporary.name)
+        manager = MagicMock(spec=services.Manager)
+        manager.restart_status.return_value = None
+        manager.snapshots.return_value = [{'id': 'tasks', 'state': 'running', 'pid': 11, 'created': 10}]
+        manager.restart_running.return_value = {
+            'services': {'tasks': {'id': 'tasks', 'pid': 11, 'created': 10, 'state': 'failed'}},
+        }
+        worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
+        with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
+              patch.object(auto_restart, 'STATE', state), patch.object(auto_restart, 'ROOT', state),
+              patch.object(auto_restart, '_clean_head', return_value='head'),
+              patch.object(auto_restart, 'service_code_changes', return_value=['changed.py'])):
+            worker.restart('head')
+            worker.restart('head')
+        manager.restart_running.assert_called_once()
 
 
 if __name__ == '__main__':

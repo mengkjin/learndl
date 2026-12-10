@@ -22,8 +22,8 @@ from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
-from src.api.learndl_monitor.service_code import project_code
-from src.api.learndl_monitor.services import STATE
+from src.api.learndl_monitor.service_code import capture_project_code, project_code
+from src.api.learndl_monitor.services import STATE, guard_service_actions
 from src.api.task_monitor.web_api import TaskCenter
 
 __all__ = ['create_server', 'main']
@@ -133,7 +133,7 @@ def create_server(port=8502, *, center=None, archive_worker=False):
                 listing = center.combined_list if params.get('view') == 'combined' else center.local_list
                 return self.reply(listing(route.rsplit('/', 1)[-1], params))
             if route == '/api/restart-needed':
-                return self.reply({'files': project_code(started)})
+                return self.reply({'files': project_code(started), 'content_verified': archive_worker})
             if route == '/api/warnings':
                 return self.reply(*warning_response())
             if route == '/api/resources':
@@ -171,6 +171,7 @@ def create_server(port=8502, *, center=None, archive_worker=False):
                 self.end_headers()
                 shutil.copyfileobj(stream, self.wfile)
 
+        @guard_service_actions(STATE, 'tasks', enabled=archive_worker)
         def do_POST(self):
             if not self.authorized() or self.headers.get('Origin') != f'http://{self.authority}':
                 return self.reply({'error': 'Forbidden'}, 403)
@@ -197,6 +198,7 @@ def create_server(port=8502, *, center=None, archive_worker=False):
 
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     if archive_worker:
+        capture_project_code()
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         with NamedTemporaryFile(mode='w', dir=STATE, delete=False) as record:
             json.dump({'port': server.server_port, 'token': token, 'pid': process.pid, 'created': started}, record)

@@ -26,14 +26,14 @@ import psutil
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
-from src.api.learndl_monitor.service_code import dashboard_code, project_code
+from src.api.learndl_monitor.service_code import capture_project_code, dashboard_code, project_code
 from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
 from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
 from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
 from src.api.task_monitor.resources import sample_resources
 from src.api.learndl_monitor.preferences import Preferences
 from src.api.learndl_monitor.warnings import warning_response
-from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, stop_processes
+from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, stop_processes, guard_service_actions
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 
 __all__ = ['Instances', 'main', 'argument', 'KINDS']
@@ -598,7 +598,7 @@ def main():
             elif self.headers.get('Authorization') != 'Bearer ' + token:
                 self.reply({'error': 'Refresh the page to reconnect'}, 403)
             elif self.path == '/api/restart-needed' and not is_guest(self.headers):
-                self.reply({'files': project_code(archive_started)})
+                self.reply({'files': project_code(archive_started), 'content_verified': True})
             elif self.path == '/api/warnings':
                 self.reply(*self.archive_warnings())
             elif self.path == '/api/project-status':
@@ -668,6 +668,7 @@ def main():
             else:
                 self.reply({'error': 'Not found'}, 404)
 
+        @guard_service_actions(manager.state.parent, 'experiments')
         def do_POST(self):
             model_actions = {f'/api/model/{view}/action': view for view in ARCHIVE_SERVICES if view not in ('storage', 'tasks')}
             tasks_path = self.path.removeprefix('/api/tasks/')
@@ -734,6 +735,7 @@ def main():
             except Exception as exc:
                 self.reply({'error': str(exc)}, 409)
 
+    capture_project_code()
     with portalocker.Lock(str(manager.state / 'server.lock'), timeout=0):
         with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
             with NamedTemporaryFile(mode='w', dir=manager.state.parent, delete=False) as record:

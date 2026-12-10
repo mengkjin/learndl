@@ -47,11 +47,12 @@ def registered_request(service: str, path: str, body: bytes | None = None, *, gu
     return open_loopback(Request(origin + prefix + path, data=body, headers=headers), timeout=timeout)
 
 
-def service_code_changes(service: str, *, started: float | None = None, state=STATE) -> list[str]:
+def service_code_changes(service: str, *, started: float | None = None, state=STATE, verified_only=False) -> list[str]:
     endpoint = '/restart-needed' if service == 'storage' else '/api/restart-needed'
     try:
         with registered_request(service, endpoint, timeout=2, state=state) as response:
-            return json.load(response)['files']
+            result = json.load(response)
+            return result['files'] if not verified_only or result.get('content_verified') is True else []
     except (OSError, ValueError, KeyError, TypeError, psutil.Error):
         # The standalone task and mail processes predate control registration.
         # Their imported entry modules provide the first restart after rollout.
@@ -59,6 +60,8 @@ def service_code_changes(service: str, *, started: float | None = None, state=ST
             'tasks': ROOT / 'src/api/task_monitor/launch.py',
             'mail_archive': ROOT / 'src/api/learndl_monitor/library_server.py',
         }
+        if verified_only:
+            return []
         if started is None or service not in legacy:
             raise
         return changed_code([legacy[service]], started)

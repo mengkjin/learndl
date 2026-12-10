@@ -21,8 +21,8 @@ from .restart_control import restart_frame_source
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .pdf_preview import serve_pdf_asset
 from .warnings import warning_response
-from .services import MODEL_SERVICES, SERVICES, STATE
-from .service_code import project_code
+from .services import MODEL_SERVICES, SERVICES, STATE, guard_service_actions
+from .service_code import capture_project_code, project_code
 
 
 __all__ = ['main', 'library_markup']
@@ -151,7 +151,7 @@ def main(kind, *, state=STATE):
                     return self.reply({'records': records, **ticket_data,
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
                 if url.path == '/api/restart-needed':
-                    return self.reply({'files': project_code(created)})
+                    return self.reply({'files': project_code(created), 'content_verified': True})
                 if url.path == '/api/chapters':
                     row = catalog.available_row(param('id'))
                     return self.reply(catalog.chapters(row, max(0, int(param('page', '0'))), param('run')))
@@ -173,6 +173,7 @@ def main(kind, *, state=STATE):
             except (OSError, KeyError, IndexError, ValueError, BadZipFile) as exc:
                 self.reply({'error': str(exc)}, 409)
 
+        @guard_service_actions(state, kind)
         def do_POST(self):
             if not self.authorized() or self.path != '/api/action':
                 return self.reply({'error': 'Forbidden'}, 403)
@@ -259,6 +260,7 @@ def main(kind, *, state=STATE):
             except Exception as exc:
                 self.reply({'error': str(exc)}, 409)
 
+    capture_project_code()
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
         process = psutil.Process()
         state.mkdir(parents=True, exist_ok=True, mode=0o700)

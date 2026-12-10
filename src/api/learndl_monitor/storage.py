@@ -12,13 +12,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TypedDict
 from urllib.parse import urlsplit
 
+import portalocker
 import psutil
 
-from .service_code import project_code
+from .service_code import capture_project_code, project_code
 from .page_assets import PAGE_ASSETS, serve_page_asset
 from .warning import MonitorWarning, WarningField
 from .warnings import warning_response
-from .services import STATE, SERVICES
+from .services import STATE, SERVICES, service_activity
 from .access import project_origin
 
 __all__ = ['main']
@@ -229,7 +230,7 @@ def main():
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(json.dumps({'files': project_code(started)}).encode())
+                self.wfile.write(json.dumps({'files': project_code(started), 'content_verified': True}).encode())
                 return
             if self.path == '/' + token + '/warnings':
                 payload, code = warning_response()
@@ -317,12 +318,18 @@ def main():
                 if not reports:
                     self.send_error(409, 'No completed report')
                     return
-            if not submit(action, MACHINE.emailable and data.get('email', True)):
+            try:
+                with service_activity(STATE, 'storage', shared=True):
+                    if not submit(action, MACHINE.emailable and data.get('email', True)):
+                        self.send_error(409, 'An operation is already running')
+                        return
+            except portalocker.exceptions.LockException:
                 self.send_error(409, 'An operation is already running')
                 return
             self.send_response(202)
             self.end_headers()
 
+    capture_project_code()
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as service:
         address = f'{origin}/{token}'
         record = STATE / 'storage.json'

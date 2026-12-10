@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
+from functools import wraps
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,12 @@ import time
 from urllib.request import ProxyHandler, Request, build_opener
 from urllib.parse import urlsplit
 
+import portalocker
 import psutil
 
 __all__ = [
     'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES', 'SERVICE_GROUPS',
-    'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes',
+    'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes', 'service_activity', 'guard_service_actions',
 ]
 ROOT = Path(__file__).resolve().parents[3]
 STATE = ROOT / '.local_resources' / 'learndl_monitor'
@@ -44,6 +46,33 @@ open_loopback = build_opener(ProxyHandler({})).open
 
 for _key, _definition in SERVICES.items():
     _definition['port'] = int(os.environ.get(f'LEARNDL_{_key.upper()}_PORT', str(_definition['port'])))
+
+
+def service_activity(state: Path, key: str, *, shared=False):
+    """Exclude service actions while an automatic restart replaces their worker."""
+    mode = portalocker.LOCK_SH if shared else portalocker.LOCK_EX
+    return portalocker.Lock(state / f'{key}.activity.lock', timeout=0, fail_when_locked=True,
+                            flags=mode | portalocker.LOCK_NB)
+
+
+def guard_service_actions(state: Path, key: str, *, enabled=True):
+    def decorate(method):
+        if not enabled:
+            return method
+
+        @wraps(method)
+        def guarded(handler):
+            lock = service_activity(state, key, shared=True)
+            try:
+                lock.acquire()
+            except portalocker.exceptions.LockException:
+                return handler.reply({'error': 'A service operation is in progress. Try again shortly.'}, 409)
+            try:
+                return method(handler)
+            finally:
+                lock.release()
+        return guarded
+    return decorate
 
 
 def stop_processes(targets: list[psutil.Process]) -> None:
@@ -85,6 +114,10 @@ def _archive_processes(state: Path) -> list[psutil.Process]:
 SERVICE_GROUPS = {
     'experiments': ServiceGroup(tuple(ARCHIVE_SERVICES.values()), _archive_processes),
 }
+
+
+class _ServiceBusy(ValueError):
+    pass
 
 
 class Manager:
@@ -221,7 +254,7 @@ class Manager:
                     'affected': self._restart_batch['affected'],
                     'services': self._restart_batch['services'].copy()}
 
-    def restart_running(self, targets, *, affected=False, retry=False):
+    def restart_running(self, targets, *, affected=False, retry=False, automatic_check: Callable[[], bool] | None = None):
         if not isinstance(targets, list) or not 1 <= len(targets) <= 100:
             raise ValueError('Select one or more running services')
         confirmed = {}
@@ -254,8 +287,16 @@ class Manager:
                         raise ValueError('Retry only failed targets from the previous batch')
                     retry_sources[key] = previous['sources'].get(key)
                 affected = previous['affected']
+            carry = {}
+            if previous and previous['automatic'] and (automatic_check is not None or retry):
+                carry = {key: row for key, row in previous['services'].items()
+                         if row['state'] == 'failed' and key not in confirmed}
+                for key in carry:
+                    if key in previous['sources']:
+                        retry_sources[key] = previous['sources'][key]
             batch = {'id': secrets.token_hex(12), 'active': True, 'affected': affected, 'sources': retry_sources,
-                     'services': {key: {**target, 'state': 'pending'} for key, target in confirmed.items()}}
+                     'automatic': automatic_check is not None or bool(carry),
+                     'services': {**carry, **{key: {**target, 'state': 'pending'} for key, target in confirmed.items()}}}
             self._restart_batch = batch
 
         def record(key, state, error=''):
@@ -281,12 +322,33 @@ class Manager:
                                 if current['state'] != 'running' or (current['pid'], current['created']) != (pid, created):
                                     record(key, 'skipped')
                                     continue
-                                if affected and not service_code_changes(service, started=created):
+                                automatic = automatic_check is not None
+                                guard = service_activity(STATE, service) if automatic else nullcontext()
+                                try:
+                                    with guard:
+                                        if automatic_check is not None and (
+                                                self.snapshot(service)['state'] != 'running' or not automatic_check()):
+                                            record(key, 'skipped')
+                                            continue
+                                        if affected and not service_code_changes(
+                                                service, started=created, verified_only=automatic):
+                                            record(key, 'skipped')
+                                            continue
+                                        record(key, 'restarting')
+                                        if automatic_check is None:
+                                            self.submit(service, 'restart', pid, created).join()
+                                        else:
+                                            self.submit(service, 'restart', pid, created, preflight=automatic_check).join()
+                                except (portalocker.exceptions.LockException, _ServiceBusy):
+                                    if not automatic:
+                                        raise
                                     record(key, 'skipped')
                                     continue
-                                record(key, 'restarting')
-                                self.submit(service, 'restart', pid, created).join()
                             current = self.snapshot(service)
+                            if (automatic_check is not None and not current['error']
+                                    and (current['pid'], current['created']) == (pid, created)):
+                                record(key, 'skipped')
+                                continue
                             if current['state'] != 'running' or (current['pid'], current['created']) == (pid, created):
                                 raise RuntimeError(current['error'] or 'Service did not become ready')
                         else:
@@ -317,8 +379,13 @@ class Manager:
             finally:
                 with self._restart_lock:
                     batch['active'] = False
+                    if automatic_check is not None and all(batch['services'][key]['state'] == 'skipped' for key in confirmed):
+                        self._restart_batch = previous
 
-        threading.Thread(target=run, daemon=True).start()
+        if automatic_check is None:
+            threading.Thread(target=run, daemon=True).start()
+        else:
+            run()
         return self.restart_status()
 
     def _stop_targets(self, key: str, process: psutil.Process, created: float) -> list[psutil.Process]:
@@ -340,7 +407,7 @@ class Manager:
             targets.extend(self._stop_targets(key, process, process.create_time()))
         return targets
 
-    def submit(self, key, action, identity, created=None):
+    def submit(self, key, action, identity, created=None, *, preflight: Callable[[], bool] | None = None):
         if not isinstance(key, str) or not isinstance(action, str):
             raise ValueError('Invalid service or operation')
         if key not in SERVICES or action not in ('start', 'stop', 'exit', 'restart', 'scan'):
@@ -348,15 +415,17 @@ class Manager:
         if action == 'scan' and key != 'storage':
             raise ValueError('Scanning is only available for storage')
         if not self.locks[key].acquire(blocking=False):
-            raise ValueError('An operation is already running')
+            raise _ServiceBusy('An operation is already running')
         self.status[key] = {'start': 'starting', 'stop': 'stopping', 'exit': 'stopping',
                             'restart': 'restarting', 'scan': 'scanning'}[action]
         self.errors[key] = ''
         def work():
+            admitted = False
             try:
                 from src.automation.patch_services import interface_operation
 
                 with interface_operation(STATE, key=key):
+                    admitted = True
                     matches = self.discover(key)
                     if action in ('stop', 'exit', 'restart', 'scan'):
                         current = (matches[0].pid, matches[0].create_time()) if matches else (None, None)
@@ -378,13 +447,16 @@ class Manager:
                                 if current['pid'] != identity or current['created'] != created:
                                     raise ValueError('Service identity changed; refresh and try again')
                                 restart_port = urlsplit(current.get('url', '')).port
+                            if preflight is not None and not preflight():
+                                return
                             stop_processes(self._stop_targets(key, process, process_created))
                         if action in ('start', 'restart'):
                             if self.discover(key):
                                 raise ValueError('A service instance already exists')
                             self.start(key, port=restart_port)
             except Exception as exc:
-                self.errors[key] = str(exc)
+                if admitted or preflight is None or not isinstance(exc, ValueError):
+                    self.errors[key] = str(exc)
             finally:
                 self.status[key] = ''
                 self.locks[key].release()

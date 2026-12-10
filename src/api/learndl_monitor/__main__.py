@@ -22,6 +22,7 @@ import webbrowser
 import portalocker
 import psutil
 
+from .auto_restart import start_auto_restart
 from .preferences import Preferences
 from .access import ADMIN_REQUIRED, GUEST_SERVICES, is_guest, permits_guest_action, project_origin
 from .page_assets import PAGE_ASSETS, serve_page_asset
@@ -390,6 +391,7 @@ def main():
             record.write_text(json.dumps({'url': origin, 'token': token, 'pid': os.getpid(), 'created': psutil.Process().create_time()}))
             record.chmod(0o600)
             upgrades.start_desktop_worker(stop_upgrades, upgrade_execution)
+            start_auto_restart(manager, stop_upgrades, upgrade_execution)
             try:
                 server.serve_forever()
             finally:
