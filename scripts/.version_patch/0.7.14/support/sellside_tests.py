@@ -121,6 +121,8 @@ def rebuild(base, staged, observed, skipped):
             parts = relative.parts
             if len(parts) == 3 and parts[0].endswith('_fmp_test') and parts[1] in ('portfolio', 'account'):
                 relative = Path(parts[0], FMP_RESUME_VERSION, *parts[1:])
+            elif len(parts) == 4 and parts[0].endswith('_fmp_test') and parts[1] == 'execution-listing-v1':
+                relative = Path(parts[0], FMP_RESUME_VERSION, *parts[2:])
             target = staged / analysis / relative
             if not target.is_file() or not target.stat().st_size:
                 raise ValueError(f'{base.name}: missing rebuilt analysis {target}')

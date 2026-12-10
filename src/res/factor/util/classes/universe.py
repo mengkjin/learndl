@@ -48,14 +48,12 @@ class Universe:
         dfs = [df for df in dfs if df is not None and not df.empty]
         if not dfs:
             return pd.DataFrame(columns = ['date' , 'secid' , 'weight'])
-        df = pd.concat(dfs)
+        df = pd.concat(dfs, ignore_index=True)
         for exclusion in UniverseExclusions.get_possible_exclusions():
             if exclusion not in exclusions or exclusion not in df.columns:
                 continue
             df = df.query(f'~{exclusion}').reset_index(drop = True)
-            df['weight'] = 1.0 / len(df)
-        if df.empty:
-            return pd.DataFrame(columns = ['date' , 'secid' , 'weight'])
+        df['weight'] = 1.0 / df.groupby('date')['secid'].transform('size')
         df = df.loc[:,['date' , 'secid' , 'weight']]
         return df
 

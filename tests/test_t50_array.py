@@ -100,12 +100,12 @@ class Market:
         alphas = []
         for j in range(models):
             days = []
-            for i, date in enumerate(dates):
+            for date in dates:
                 # Each submodel has a different ordering; several ties cross
                 # selection and industry thresholds, plus missing alpha.
                 values = np.round(np.sin(self.ids * 0.27 + date + j), 1)
                 values[(self.ids + date) % 71 == 0] = np.nan
-                if i % 7 == 3 and j == 1:
+                if (date - self.dates[0]) % 7 == 3 and j == 1:
                     continue
                 days.append(Amodel(int(date), values, self.ids.copy(), f"a{j}"))
             alphas.append(AlphaModel(f"a{j}", days))
@@ -262,6 +262,21 @@ class T50ArraysTest(TestCase):
                     Save.async_wait_all(caller_name="test_t50_array")
                     groups.append(group)
                 assert_groups(self, *groups, *frames)
+                full = market.group(market.dates[market.dates <= dates[-1]])
+                expected = run_generator(full, 'legacy')
+                assert_groups(self, full, groups[0], expected, frames[0])
+
+    def test_daily_resume_carries_holdings_between_rebalances(self):
+        market = Market(days=10)
+        with TemporaryDirectory() as root, ExitStack() as stack:
+            market.install(stack, resume=True)
+            for dates in (market.dates[:6], market.dates[4:]):
+                resumed = market.group(dates, resume=True, resume_path=Path(root), daily=True)
+                actual = run_generator(resumed, "legacy")
+                Save.async_wait_all(caller_name="test_t50_array")
+                full = market.group(market.dates[market.dates <= dates[-1]], daily=True)
+                expected = run_generator(full, "legacy")
+                assert_groups(self, full, resumed, expected, actual)
 
     def test_auto_falls_back_only_for_unsupported_contract(self):
         market = Market(days=3)

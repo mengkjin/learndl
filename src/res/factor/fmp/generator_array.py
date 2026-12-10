@@ -342,7 +342,11 @@ def account_arrays(group, records, inputs, block_days):
             dates = np.intersect1d(DATAVENDOR.td_within(begin, end), dates)
         ends = (np.concatenate((dates[1:], [DATAVENDOR.td(end, 1)])) if len(dates) else dates.copy())
         starts = CALENDAR.offset(dates, 1, 'td') if len(dates) else dates.copy()
-        old = Position.empty(dates[0]) if len(dates) else None
+        old = None
+        if len(dates):
+            previous = resumed.max_model_date
+            old = (inputs.drift(positions[previous], int(dates[0]))
+                   if previous in positions else Position.empty(dates[0]))
         plans.append(dict(builder=builder, positions=positions, config=config, resumed=resumed,
                           dates=dates, ends=ends, starts=starts, old=old,
                           rows=np.zeros((len(dates), 7)), indices={int(d): i for i, d in enumerate(dates)}))

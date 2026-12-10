@@ -493,6 +493,9 @@ class PortfolioAccountant(Base.BoundLogger):
             period_ed = period_st
         else:
             model_dates = np.intersect1d(model_dates , self.port_dates)
+            if not len(model_dates):
+                self.account = self.resumed_account
+                return self
             period_st = CALENDAR.offset(model_dates , 1 , 'td')
             period_ed = np.concatenate([model_dates[1:] , [DATAVENDOR.td(end,1)]])
 
@@ -505,6 +508,18 @@ class PortfolioAccountant(Base.BoundLogger):
             'analytic':None , 'attribution':None}).set_index('model_date')
 
         port_old = Port.none_port(model_dates[0])
+        if not self.resumed_account.empty:
+            # Daily accounts can contain several mark-to-market rows between rebalances.
+            previous = self.port_dates[(self.port_dates >= self.config.start) &
+                                       (self.port_dates <= self.resumed_account.max_model_date)]
+            if len(previous):
+                prior_date = int(previous.max())
+                port_old = self.portfolio.get(prior_date)
+                if self.config.daily:
+                    for date in DATAVENDOR.td_within(DATAVENDOR.td(prior_date, 1), model_dates[0]):
+                        port_old = port_old.evolve_to_date(date)
+                else:
+                    port_old = port_old.evolve_to_date(model_dates[0])
         self.logger.stdout(f'{self.config.name} has {len(df)} account dates at {Dates([period_st[0] , period_ed[-1]])}')
         for i , (mdate , ed) in enumerate(zip(model_dates , period_ed)):
             port_new = self.portfolio.get(mdate) if self.portfolio.has(mdate) else port_old
@@ -671,4 +686,4 @@ class PortfolioAccountManager(Base.BoundLogger):
         task.calc(account)
         if plot: 
             task.plot(show = display)  
-        return self      
+        return self

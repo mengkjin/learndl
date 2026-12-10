@@ -59,10 +59,11 @@ class SellsideModelReplayTest(unittest.TestCase):
     def test_legacy_holdings_and_account_require_both_current_files(self):
         relative = Path('snapshot/detailed_alpha/t50_fmp_test')
         files = ['portfolio/top.best.univ.top_50.lag0.feather', 'account/top.best.univ.top_50.lag0.tar']
-        for name in files:
-            path = self.base / relative / name
-            path.parent.mkdir(parents=True)
-            path.write_bytes(b'old')
+        for namespace in ('', 'execution-listing-v1'):
+            for name in files:
+                path = self.base / relative / namespace / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b'old')
         def run(*, base_path, **kwargs):
             self.outputs(base_path, [20251231, 20260105], b'new')
             for name in rebuilt:

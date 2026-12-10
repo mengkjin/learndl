@@ -22,9 +22,9 @@ from src.res.factor.fmp.fmp_basic import (
     get_full_name , parse_full_name , category_title
 )
 
-FMP_RESUME_VERSION = 'execution-listing-v1'
+FMP_RESUME_VERSION = 'execution-daily-weights-v2'
 
-__all__ = ['PortfolioBuilder' , 'PortfolioGroupBuilder']
+__all__ = ['FMP_RESUME_VERSION', 'PortfolioBuilder' , 'PortfolioGroupBuilder']
 
 class PortfolioBuilder(Base.BoundLogger):
     """

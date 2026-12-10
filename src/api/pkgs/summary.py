@@ -5,6 +5,7 @@ API for summary operations of this project.
 from __future__ import annotations
 import pandas as pd
 from pathlib import Path
+from src.res.factor.fmp.builder import FMP_RESUME_VERSION
 from src.res.factor.util.agency.portfolio_accountant import PortfolioAccount
 from src.res.model.model_module.application.trainer import ModelTrainer
 from src.res.factor.util.stats.aggregate import eval_period_ic_multi
@@ -49,9 +50,13 @@ def model_account_summary(by_max_columns : int = 12):
     for model_path in model_paths:
         acc_paths[model_path.model_name] = {}
         for col , fmp in fmp_types.items():
-            available_paths = list(model_path.snapshot('detailed_alpha' , f'{fmp}_fmp_test' , 'account').glob('*best*.tar'))
-            if available_paths:
-                acc_paths[model_path.model_name][col] = available_paths[0]
+            root = model_path.snapshot('detailed_alpha', f'{fmp}_fmp_test')
+            # Prefer the rebuilt account. Older archives remain readable until rebuilt.
+            for directory in (root / FMP_RESUME_VERSION, root / 'execution-listing-v1', root):
+                available_paths = sorted((directory / 'account').glob('*best*.tar'))
+                if available_paths:
+                    acc_paths[model_path.model_name][col] = available_paths[0]
+                    break
     return display_account_summary(acc_paths , 'Model FMP' , by_max_columns = by_max_columns)
 
 def tracking_port_account_summary(by_max_columns : int = 12):

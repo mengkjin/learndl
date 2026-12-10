@@ -9,6 +9,17 @@ from src.res.factor.util.classes.universe import Universe
 
 
 class PreparedUniverseTest(unittest.TestCase):
+    def test_equal_weights_are_independent_of_requested_dates(self):
+        rows = pd.DataFrame({'date': [1, 1, 1, 2, 3], 'secid': [1, 2, 3, 2, 3],
+                             'st': [False, True, False, False, True]})
+        combined = Universe._combine_caches_with_exclusion([rows], 'st')
+        separate = pd.concat([Universe._combine_caches_with_exclusion([day], 'st')
+                              for _, day in rows.groupby('date')])
+        pd.testing.assert_frame_equal(combined.reset_index(drop=True), separate.reset_index(drop=True))
+        self.assertEqual(combined.weight.tolist(), [.5, .5, 1.])
+        self.assertEqual(Universe._combine_caches_with_exclusion([rows], '').groupby('date').weight.sum().tolist(),
+                         [1., 1., 1.])
+
     @patch.object(
         PreparedUniverse,
         "dependencies",

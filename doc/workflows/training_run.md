@@ -34,6 +34,15 @@ Training weights remain
 under `archive/`. Resume testing reads intermediate predictions and group statistics
 from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/`;
 current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
+
+FMP evaluations read and write portfolio and account snapshots under
+`snapshot/detailed_alpha/<task>/execution-daily-weights-v2/`. The first resume
+from an older snapshot rebuilds this evaluation from the available predictions.
+The universe assigns equal weights independently on each signal date. Subsequent
+account updates carry the previous holdings forward to the first recalculated
+date before charging turnover. The configured `trailing_5` replays up to five
+previous signal dates for FMP evaluation. Prediction coverage and the dates
+on which forward returns become available are tracked separately.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
