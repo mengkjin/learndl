@@ -320,7 +320,8 @@ def register_report(source, run_id):
             if sandboxed() or not config.enabled or config.role != 'publisher':
                 return
             from src.proj import Save
-            Save.async_wait_all(caller_name='artifact_exchange')
+            if MODEL_ARTIFACTS.get() is None:
+                Save.async_wait_all(caller_name='artifact_exchange')
         register(spec, 'model_training', run_id)
     except Exception as exc:
         delivery_log(f'report registration failed: {exc}', failed=True)
@@ -388,11 +389,12 @@ def model_run(trainer):
             html = trainer.base_path('logs', 'html', f'{run_id}.html')
             catcher = HtmlCatcher(title=title)
             catcher.set_export_files(html)
+    saves = getattr(trainer, 'deferred_saves', None)
     token = MODEL_ARTIFACTS.set(specs)
     try:
         with catcher:
             yield
-            if run is not None:
+            if run is not None and saves is None:
                 from src.proj import Save
 
                 Save.async_wait_all(caller_name='model_run_log')
@@ -420,38 +422,38 @@ def model_run(trainer):
                 from src.proj import Save
                 from src.res.model.util.model_identity import build_identity
 
-                Save.async_wait_all(caller_name='artifact_exchange')
+                if saves is None:
+                    Save.async_wait_all(caller_name='artifact_exchange')
                 base = trainer.config.base_path
                 build = build_identity(base()) if run is not None else None
-                excluded = {'detailed_alpha_plot.pdf'} if getattr(trainer, 'test_plot_written', True) is False else set()
-                if run is not None:
-                    specs.extend(model_result_specs(base(), base.full_name, exclude_results=excluded))
-                else:
-                    results = base.rslt()
-                    excluded.update(_superseded_reports(results))
-                    members = tuple(p.relative_to(results).as_posix() for p in results.rglob('*')
-                                    if p.is_file() and not p.is_symlink() and p.relative_to(results).as_posix() not in excluded
-                                    and not any(part.startswith('.') for part in p.relative_to(results).parts))
-                    if members:
-                        specs.append(ArtifactSpec(results, category='model_training', members=members))
-                    events = base.rslt('tensorboard')
-                    if any(events.rglob('*tfevents*')):
-                        specs.append(ArtifactSpec(events, kind='tensorboard', category='model_training', name=base.full_name))
+                wrote_plot = (getattr(trainer, 'test_plot_written', True) if saves is None
+                              else getattr(trainer, 'test_pdf_future', None) is not None)
 
-                def publish_outputs(include_pdf: bool | None = None) -> None:
-                    if include_pdf:
-                        specs.append(ArtifactSpec(base.rslt('detailed_alpha_plot.pdf'), category='model_training'))
+                def publish_outputs(final_status: str = 'success') -> None:
+                    excluded = set() if wrote_plot and final_status != 'failed' else {'detailed_alpha_plot.pdf'}
+                    if run is None:
+                        results = base.rslt()
+                        excluded.update(_superseded_reports(results))
+                        members = tuple(p.relative_to(results).as_posix() for p in results.rglob('*')
+                                        if p.is_file() and not p.is_symlink() and p.relative_to(results).as_posix() not in excluded
+                                        and not any(part.startswith('.') for part in p.relative_to(results).parts))
+                        if members:
+                            specs.append(ArtifactSpec(results, category='model_training', members=members))
+                        events = base.rslt('tensorboard')
+                        if any(events.rglob('*tfevents*')):
+                            specs.append(ArtifactSpec(events, kind='tensorboard', category='model_training', name=base.full_name))
+                    else:
+                        specs.extend(model_result_specs(base(), base.full_name, exclude_results=excluded))
                     unique = {}
                     for spec in specs:
                         key = (spec.source, spec.kind) if spec.kind == 'optuna' else (spec.source, spec.kind, spec.destination)
                         unique.setdefault(key, replace(spec, category='model_training', experiment=base.full_name, run_id=run_id))
                     if unique:
-                        delivery_status = 'failed' if include_pdf is False else status
+                        delivery_status = 'failed' if final_status == 'failed' else status
                         publish_safe('model_training', run_id, list(unique.values()), delivery_status, build=build)
 
-                deferred = getattr(trainer, 'deferred_test_pdf', None)
-                if deferred is not None and deferred.future is not None:
-                    deferred.publish = publish_outputs
+                if saves is not None:
+                    saves.publish = publish_outputs
                 else:
                     publish_outputs()
             else:

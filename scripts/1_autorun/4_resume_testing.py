@@ -13,7 +13,7 @@
 #       default: True
 #   wait_async_save:
 #       type: bool
-#       desc: Finish each model's PDF before starting the next model
+#       desc: Finish all asynchronous writes for each model before starting the next model
 #       required: False
 #       default: True
 #   forfeit_if_done:

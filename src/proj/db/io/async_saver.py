@@ -5,6 +5,8 @@ import pandas as pd
 import threading
 from datetime import datetime
 from copy import deepcopy
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any   , TypeVar , cast , TYPE_CHECKING
 from collections.abc import Callable, Mapping
 
@@ -22,6 +24,9 @@ if TYPE_CHECKING:
 __all__ = ['AsyncSaver']
 
 T = TypeVar('T')
+_verified_writes: ContextVar[dict[Future, str] | None] = ContextVar('verified_async_writes', default=None)
+
+_write_executor: ContextVar[concurrent.futures.ThreadPoolExecutor | None] = ContextVar('write_executor', default=None)
 
 def _prepare_data(data : T , *, copy_for_safety : bool = True) -> T:
     """
@@ -41,7 +46,8 @@ def _prepare_data(data : T , *, copy_for_safety : bool = True) -> T:
             Logger.warning(f'data is of type {type(data)}, will be copied for safety')
         return deepcopy(data)
 
-def _wait_futures(futures : list[Future] , raise_first_error : bool = False) -> list[BaseException]:
+def _wait_futures(futures : list[Future] , raise_first_error : bool = False , *,
+                  ignore_cancelled : bool = True) -> list[BaseException]:
     """
     wait for all futures to complete
     return a list of exceptions if any future raises an exception
@@ -51,10 +57,9 @@ def _wait_futures(futures : list[Future] , raise_first_error : bool = False) -> 
     for future in futures:
         try:
             future.result()
-        except CancelledError:
-            # Cancelled futures are expected in some call sites.
-            continue
         except BaseException as e:
+            if ignore_cancelled and isinstance(e, CancelledError):
+                continue
             errors.append(e)
             if raise_first_error:
                 raise
@@ -108,6 +113,9 @@ class AsyncSaver:
         future_group = future_group or 'unspecified'
         with cls._futures_lock:
             cls._futures[future] = future_group
+        tracked = _verified_writes.get()
+        if tracked is not None:
+            tracked[future] = future_group
 
         def _cleanup(done_future : Future) -> None:
             with cls._futures_lock:
@@ -119,7 +127,8 @@ class AsyncSaver:
         """
         submit the function to the executor
         """
-        future = cls.executor().submit(func , *args , **kwargs)
+        executor = _write_executor.get() or cls.executor()
+        future = executor.submit(func , *args , **kwargs)
         cls._register_future(future , future_group)
         return future
 
@@ -138,6 +147,9 @@ class AsyncSaver:
         """
         get the pending futures for the future group
         """
+        if (tracked := _verified_writes.get()) is not None:
+            return [future for future, group in tracked.items()
+                    if not future.done() and (not future_group or group == future_group)]
         cls.clean_up_futures()
         with cls._futures_lock:
             if future_group:
@@ -146,14 +158,53 @@ class AsyncSaver:
                 return [future for future in cls._futures]
 
     @classmethod
+    @contextmanager
+    def write_scope(cls, writes: dict[Future, str], executor: concurrent.futures.ThreadPoolExecutor):
+        """Collect writes and limit waits to one owner, across computation and finalization."""
+        token = _verified_writes.set(writes)
+        worker = _write_executor.set(executor)
+        try:
+            yield
+        finally:
+            _write_executor.reset(worker)
+            _verified_writes.reset(token)
+
+    @classmethod
+    @contextmanager
+    def verified_writes(cls):
+        """Retain finished writes until a checkpoint or finalizer confirms them."""
+        token = _verified_writes.set({})
+        try:
+            try:
+                yield
+            except BaseException as error:
+                try:
+                    cls.wait_all(caller_name='verified writes')
+                except BaseException as save_error:
+                    error.add_note(f'Asynchronous write failed during cleanup: {save_error}')
+                raise
+            else:
+                cls.wait_all(caller_name='verified writes')
+        finally:
+            _verified_writes.reset(token)
+
+    @classmethod
     def wait_all(cls , future_group : str | None = None , raise_first_error : bool = False , caller_name : str | None = None) -> list[BaseException]:
         """
         wait for all futures in the future group to complete
         """
-        futures = cls.pending_futures(future_group)
+        tracked = _verified_writes.get()
+        futures = (cls.pending_futures(future_group) if tracked is None else
+                   [future for future, group in tracked.items() if not future_group or group == future_group])
         if futures:
             time_start = datetime.now()
-            exceptions = _wait_futures(futures , raise_first_error = raise_first_error)
+            exceptions = _wait_futures(futures, raise_first_error=raise_first_error and tracked is None,
+                                       ignore_cancelled=tracked is None)
+            if tracked is not None:
+                for future in futures:
+                    tracked.pop(future)
+                if exceptions:
+                    raise exceptions[0]
             time_cost = datetime.now() - time_start
             if time_cost.total_seconds() > 1:
                 group_str = f" in group {future_group}" if future_group else ""

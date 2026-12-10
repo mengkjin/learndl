@@ -100,16 +100,23 @@ def track_phase(trainer, kind):
         return
     phase = Phase(trainer, kind)
     trainer.property_phase = phase
+    saves = getattr(trainer, 'deferred_saves', None)
     status = 'failed'
     try:
         yield
-        if phase.record['date_range']:
+        if phase.record['date_range'] and saves is None:
             from src.proj import Save
             Save.async_wait_all(caller_name='model_properties')
         status = 'success'
     finally:
         trainer.property_phase = None
-        try:
-            phase.finish(status)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            trainer.logger.warning(f'Model properties write failed: {exc}', vb_level=0)
+        def finish_phase():
+            try:
+                phase.finish(status)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                trainer.logger.warning(f'Model properties write failed: {exc}', vb_level=0)
+
+        if saves is not None and status == 'success':
+            saves.after_writes.append(finish_phase)
+        else:
+            finish_phase()

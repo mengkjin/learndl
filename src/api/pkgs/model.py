@@ -67,7 +67,7 @@ class ModelAPI:
         Args:
             force_resume: Run the per-build check even for recently tested models.
             test_plot: Regenerate the detailed report figures for this invocation.
-            wait_async_save: Finish each model's PDF before the next model starts.
+            wait_async_save: Finish all asynchronous writes for each model before the next model starts.
 
         [API Interaction]:
           expose: true

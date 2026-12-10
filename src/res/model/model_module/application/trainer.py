@@ -3,8 +3,6 @@ Trainer for model , which can train the model
 """
 from __future__ import annotations
 from src.res.model.util.schedule_output import linear_model_available
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from time import monotonic
@@ -75,7 +73,10 @@ class ModelTrainer(BaseTrainer):
 
         with Paragraph:
             trainer.go()
-            base_path.log_operation(log_operation)
+            if trainer.deferred_saves is not None:
+                trainer.deferred_saves.log_operation = lambda: base_path.log_operation(log_operation)
+            else:
+                base_path.log_operation(log_operation)
         return trainer
 
     @classmethod
@@ -213,11 +214,12 @@ class ModelTrainer(BaseTrainer):
         Proj.exit_files.ban('detailed_alpha_data' , 'detailed_alpha_plot')
 
         from src.res.model.util.lifecycle import ModelLifecycle
-        from src.res.model.util.trainer.deferred_test_pdf import DeferredTestPDF
+        from src.proj.db.io.async_saver import AsyncSaver
+        from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
 
         cls.logger.info(f'Resume testing options · test_plot={test_plot} · wait_async_save={wait_async_save}')
         failures: set[str] = set()
-        pending: deque[tuple[str, DeferredTestPDF, ExitStack, bool]] = deque()
+        pending: dict[Path, tuple[str, DeferredModelSaves, ExitStack, bool]] = {}
 
         def failed(title: str, error: Exception) -> None:
             failures.add(title)
@@ -225,45 +227,41 @@ class ModelTrainer(BaseTrainer):
             cls.logger.print_exc(error)
             cls.logger.conclude(f'Resume testing {title} failed: {error}', level='error')
 
-        def finish_next() -> None:
-            title, report, lease, succeeded = pending.popleft()
+        def finish(path: Path) -> None:
+            title, saves, lease, succeeded = pending.pop(path)
             with lease:
                 try:
-                    report.finish(model_succeeded=succeeded)
+                    saves.finish(model_succeeded=succeeded)
                 except Exception as error:
                     failed(title, error)
 
-        with ExitStack() as batch:
-            executor = (batch.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix='resume-pdf'))
-                        if test_plot and not wait_async_save else None)
-            try:
-                for testee_type, testee_path in testees:
-                    # Bound retained figures and model locks to two jobs.
-                    while pending:
-                        future = pending[0][1].future
-                        if len(pending) < 2 and (future is None or not future.done()):
-                            break
-                        finish_next()
-                    title = f'{testee_type} {testee_path.base.name}'
-                    pdf = DeferredTestPDF(executor) if executor is not None else None
-                    succeeded = False
-                    with ExitStack() as lease:
-                        try:
-                            if pdf is not None:
-                                lease.enter_context(ModelLifecycle(testee_path.base).lock())
+        try:
+            for testee_type, testee_path in testees:
+                path = testee_path.base.resolve()
+                for previous in list(pending):
+                    if previous == path or pending[previous][1].ready():
+                        finish(previous)
+                title = f'{testee_type} {testee_path.base.name}'
+                saves = None if wait_async_save else DeferredModelSaves()
+                succeeded = False
+                with ExitStack() as lease:
+                    try:
+                        if saves is not None:
+                            lease.enter_context(ModelLifecycle(path).lock())
+                        with saves.scope() if saves is not None else AsyncSaver.verified_writes():
                             cls.GO(base_path=testee_path, short_test=False, title=f'Resume Testing {title}',
                                    paragraph=True, check_operation=None if force_resume or test_plot else 'resume_testing',
                                    log_operation='resume_testing', use_data='both', test_plot=test_plot,
-                                   stage=2, resume=1, selection=0, deferred_test_pdf=pdf)
+                                   stage=2, resume=1, selection=0, deferred_saves=saves)
                             succeeded = True
-                        except Exception as error:
-                            failed(title, error)
-                        finally:
-                            if pdf is not None and pdf.future is not None:
-                                pending.append((title, pdf, lease.pop_all(), succeeded))
-            finally:
-                while pending:
-                    finish_next()
+                    except Exception as error:
+                        failed(title, error)
+                    finally:
+                        if saves is not None:
+                            pending[path] = (title, saves, lease.pop_all(), succeeded)
+        finally:
+            for path in list(pending):
+                finish(path)
         if failures:
             cls.logger.alert1(f'{len(failures)} / {len(testees)} resume testing failed: {sorted(failures)}')
 

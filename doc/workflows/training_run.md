@@ -84,10 +84,12 @@ the ordinary panels. Older label repair can still load labels separately.
 
 The standalone resume-testing script defaults to `test_plot=True` and
 `wait_async_save=True`. Set `--no-test-plot` to keep the existing PDF and skip
-plotting and PDF creation. Set `--no-wait-async-save` to let a PDF render while
-the next model evaluates. Numeric results are still saved before moving on.
-The batch checks outstanding PDFs before summaries and delivery, and holds each
-affected model's lock through PDF installation and artifact preparation.
+plotting and PDF creation. With `--no-wait-async-save`, outstanding writes (including Feather
+reports, snapshots and PDFs) can finish while the next model evaluates, even
+with plotting off. A model still waits for inputs it reads back, such as
+saved predictions used for averaging. Each model retains its lock until its
+writes are checked, its resume receipt is finalized and its artifacts are
+prepared. The batch drains all remaining writers before returning to the summary.
 For same-day repeat tests, pass `--no-forfeit-if-done`.
 
 The automatic daily update passes `test_plot=False`. To regenerate a single build's

@@ -189,11 +189,20 @@ def record_training(func):
                 run.data['resumed_from_training_run'] = previous
                 run.save()
             self.training_run = run
+            saves = getattr(self, 'deferred_saves', None)
             try:
                 try:
                     result = func(self, *args, **kwargs)
-                finally:
-                    Save.async_wait_all(caller_name='training_history')
+                except BaseException as error:
+                    try:
+                        if saves is None:
+                            Save.async_wait_all(caller_name='training_history')
+                    except BaseException as save_error:
+                        error.add_note(f'Asynchronous write failed during cleanup: {save_error}')
+                    raise
+                else:
+                    if saves is None:
+                        Save.async_wait_all(caller_name='training_history')
             except TrainingCudaUnavailable as exc:
                 run.finish('paused', exc)
                 raise
@@ -206,7 +215,10 @@ def record_training(func):
                 run.finish('interrupted' if isinstance(exc, (KeyboardInterrupt, SystemExit)) else 'failed', exc)
                 raise
             else:
-                run.finish('success')
+                if saves is None:
+                    run.finish('success')
+                else:
+                    saves.finish_run = run.finish
                 return result
             finally:
                 self.training_run = None

@@ -69,6 +69,27 @@ class ResumeEvaluationTest(TestCase):
         evaluation.plan()
         return evaluation
 
+    def test_delayed_receipt_uses_original_paths_and_dates_after_trainer_reuse(self):
+        from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
+
+        evaluation = EvaluationResume(self.trainer)
+        evaluation.path.unlink()
+        saves = DeferredModelSaves()
+        self.trainer.deferred_saves = saves
+        self.trainer.test_pdf_future = None
+        evaluation.finish()
+        self.assertFalse(evaluation.path.exists())
+        self.trainer.record.folder_preds = self.pred_path.parent / 'other-model'
+        self.trainer.data.test_full_dates[:] = 19990101
+        self.trainer.use_data = 'predict'
+        self.basic.path_test_df = self.pred_path.parent / 'other-basic.feather'
+        self.trainer.test_plot_written = True
+        saves.finish(model_succeeded=True)
+        receipt = json.loads(evaluation.path.read_text())
+        self.assertEqual(receipt['dates'], [self.date])
+        self.assertFalse(receipt['plot_current'])
+        self.assertEqual(list(receipt['coverage']), [str(self.pred_path.relative_to(evaluation.base))])
+
     def test_no_work_without_touching_predictions_or_labels(self):
         with patch.object(pd, 'read_feather', side_effect=AssertionError('payload read')), \
              patch.object(ModuleData, 'load_one', side_effect=AssertionError('label read')):

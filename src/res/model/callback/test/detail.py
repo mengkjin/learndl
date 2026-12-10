@@ -269,15 +269,14 @@ class DetailedAlphaAnalysis(BaseCallBack):
         self.trainer.test_report_futures.append(save_report(self.path_result_data, self.test_results, prefix='Detailed Alpha Analysis Datas'))
         reports = [self.path_result_data]
         if self.plot_enabled and self.test_figures:
-            deferred = getattr(self.trainer, 'deferred_test_pdf', None)
-            if deferred is not None:
-                deferred.submit(self.test_figures, self.path_result_plot)
-            else:
-                from src.proj.db.io.async_saver import AsyncSaver
+            from src.proj.db.io.async_saver import AsyncSaver
 
-                self.trainer.test_pdf_future = AsyncSaver.figs(
-                    self.test_figures, self.path_result_plot,
-                    prefix='Detailed Alpha Analysis Plots', indent=self.indent + 1, vb_level=self.vb_level + 1)
+            saves = self.trainer.deferred_saves
+            target = self.path_result_plot if saves is None else saves.stage_file(self.path_result_plot)
+            self.trainer.test_pdf_future = AsyncSaver.figs(
+                self.test_figures, target,
+                prefix='Detailed Alpha Analysis Plots', indent=self.indent + 1, vb_level=self.vb_level + 1)
+            if saves is None:
                 reports.append(self.path_result_plot)
         primary = HtmlCatcher.PrimaryInstance
         html_filename = primary.filename if primary is not None else None

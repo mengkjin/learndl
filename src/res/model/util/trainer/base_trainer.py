@@ -23,7 +23,7 @@ from ..training_history import TrainingRun, record_training
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
-    from .deferred_test_pdf import DeferredTestPDF
+    from .deferred_saves import DeferredModelSaves
     from src.res.model.callback.monitor.display import StatusLogger
     from src.res.model.util.model_properties import Phase as ModelPropertyPhase
 
@@ -99,7 +99,7 @@ class BaseTrainer(BasePipeline):
             del self._config
         self.training_run: TrainingRun | None = None
         self.test_plot: bool | None = kwargs.pop('test_plot', None)
-        self.deferred_test_pdf: DeferredTestPDF | None = kwargs.pop('deferred_test_pdf', None)
+        self.deferred_saves: DeferredModelSaves | None = kwargs.pop('deferred_saves', None)
         self.test_report_futures: list[Future] = []
         self.test_pdf_future: Future | None = None
         self._use_data = use_data
@@ -568,6 +568,10 @@ class BaseTrainer(BasePipeline):
 
     def wait_test_reports(self):
         """Validate this model's writes even when the global saver already drained them."""
+        if self.deferred_saves is not None:
+            # The model's write scope retains every Future through finalization.
+            self.test_report_futures.clear()
+            return
         try:
             for future in self.test_report_futures:
                 future.result()

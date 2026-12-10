@@ -206,9 +206,9 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(plot.read_bytes(), b'previous run')
 
     def test_deferred_pdf_joins_same_model_package_only_after_install(self):
-        from concurrent.futures import ThreadPoolExecutor
+        from src.proj.db.io.async_saver import AsyncSaver
         from src.automation.artifact_exchange import research
-        from src.res.model.util.trainer.deferred_test_pdf import DeferredTestPDF
+        from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
 
         results = self.source / 'results'
         results.mkdir()
@@ -219,31 +219,25 @@ class ExchangeTest(unittest.TestCase):
         base.rslt.side_effect = results.joinpath
         base.full_name = 'nn@test'
 
-        def render(_figures, path):
-            path.write_bytes(b'new PDF')
-            return True
-
-        with (ThreadPoolExecutor(max_workers=1) as pool,
-              patch.object(research, 'sandboxed', return_value=False),
+        with (patch.object(research, 'sandboxed', return_value=False),
               patch.object(research.Config, 'load', return_value=self.pub),
               patch('src.res.model.util.model_identity.build_identity', return_value={'name': 'test'}),
-              patch.object(research, 'publish_safe') as publish,
-              patch('src.res.model.util.trainer.deferred_test_pdf.figs_to_pdf', side_effect=render)):
-            pdf = DeferredTestPDF(pool)
+              patch.object(research, 'publish_safe') as publish):
+            saves = DeferredModelSaves()
             trainer = SimpleNamespace(config=SimpleNamespace(base_path=base),
                                       callback=SimpleNamespace(callbacks=[]), test_plot_written=False,
-                                      training_run=SimpleNamespace(run_id='daily'), deferred_test_pdf=pdf)
-            with research.model_run(trainer):
-                pdf.submit({}, output)
+                                      training_run=SimpleNamespace(run_id='daily'), deferred_saves=saves)
+            with saves.scope(), research.model_run(trainer):
+                trainer.test_pdf_future = AsyncSaver.submit(saves.stage_file(output).write_bytes, b'new PDF')
             self.assertEqual(output.read_bytes(), b'old PDF')
             publish.assert_not_called()
-            pdf.finish(model_succeeded=True)
+            saves.finish(model_succeeded=True)
             self.assertEqual(output.read_bytes(), b'new PDF')
             publish.assert_called_once()
             self.assertEqual(publish.call_args.args[1], 'daily')
             specs = publish.call_args.args[2]
-            self.assertIn(output, [spec.source for spec in specs])
-            self.assertTrue(any(spec.members == ('detailed_alpha_data.tar',) for spec in specs))
+            members = next(spec.members for spec in specs if spec.source == results)
+            self.assertEqual(set(members), {'detailed_alpha_data.tar', 'detailed_alpha_plot.pdf'})
 
     def test_report_formats_share_sequence_order_including_delayed_packets(self):
         import pandas as pd

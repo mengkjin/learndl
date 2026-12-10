@@ -1,7 +1,6 @@
 """Decide test-only resume work under the build lock using completed output receipts."""
 from __future__ import annotations
 
-from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -40,6 +39,7 @@ class EvaluationResume:
         from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 
         self.trainer = trainer
+        self.use_data = trainer.use_data
         self.config = trainer.config
         self.base = trainer.base_path.base
         self.path = self.base / 'snapshot' / 'test_resume.json'
@@ -62,7 +62,14 @@ class EvaluationResume:
         self.coverage = {}
         self.refresh_basic = False
         self.probe_only = False
+        if self.basic is not None:
+            self.test_df = self.basic.path_test_df
+            self.basic_report = self.basic.path_result
+            self.basic_folder = self.basic.snap_folder
+        self.detail_report = self.detail.path_result_data if self.detail else None
         if self.enabled:
+            self.preds_folder = trainer.record.folder_preds
+            self.avg_folder = trainer.record.folder_avg_preds if self.detail else None
             cfg = self.config
             self.identity = _digest([dict(cfg.Param), dict(cfg.algo_config.Param), cfg.beg_date,
                                      cfg.end_date, trainer.use_data, Const.Model.resume_test_start,
@@ -75,12 +82,12 @@ class EvaluationResume:
         paths = []
         for folder in ('archive', 'snapshot/pred_recorder', 'snapshot/detailed_alpha'):
             paths.extend(p for p in (self.base / folder).rglob('*') if p.is_file() and not p.name.startswith('.'))
-        if self.detail:
-            paths.append(self.detail.path_result_data)
+        if self.detail_report is not None:
+            paths.append(self.detail_report)
         return {str(p.relative_to(self.base)): _stamp(p) for p in paths}
 
     def horizon(self):
-        if self.trainer.use_data == 'fit':
+        if self.use_data == 'fit':
             keys = ModuleData.sources_for_labels(self.config.labels)
             if any(DataBlock.path_preprocess(k, 'fit').suffix in ('.pt', '.feather') for k in keys):
                 return None  # These legacy loaders materialize the payload to find its last date.
@@ -91,11 +98,11 @@ class EvaluationResume:
 
     def missing_metrics(self):
         assert self.basic is not None
-        frame = pd.read_feather(self.basic.path_test_df)
+        frame = pd.read_feather(self.test_df)
         return self.basic.pending_dates(frame, self.dates, self.config.model_num_list, self.config.submodels)
 
     def label_state(self, dates):
-        frame = 'predict' if self.trainer.use_data == 'predict' else 'fit'
+        frame = 'predict' if self.use_data == 'predict' else 'fit'
         dump = DataBlock.path_preprocess('y', frame)
         files = sorted(p for p in dump.rglob('*') if p.is_file()) if dump.is_dir() else [dump]
         for d in dates:
@@ -106,7 +113,7 @@ class EvaluationResume:
 
     def basic_outputs(self):
         assert self.basic is not None
-        paths = [self.basic.path_result, *sorted(self.basic.snap_folder.glob('*.feather'))]
+        paths = [self.basic_report, *sorted(self.basic_folder.glob('*.feather'))]
         return {p.name: _stamp(p) for p in paths}
 
     def plan(self):
@@ -268,17 +275,16 @@ class EvaluationResume:
         if len(self.metrics):
             self.basic.write_summary(self.basic.complete_test_df(self.metrics))
         elif self.refresh_basic:
-            self.basic.write_summary(pd.read_feather(self.basic.path_test_df))
+            self.basic.write_summary(pd.read_feather(self.test_df))
         if len(self.factor_dates):
             assert self.detail is not None
             self.detail.repair_factor_metrics(self.factor_dates)
 
     def covered(self):
         """Check all submodels for every member/date before trusting the snapshots."""
-        record = self.trainer.record
-        groups = [record.folder_preds.glob(f'{member}.*.feather') for member in self.config.model_num_list]
-        if self.detail:
-            groups.append(record.folder_avg_preds.glob('*.feather'))
+        groups = [self.preds_folder.glob(f'{member}.*.feather') for member in self.config.model_num_list]
+        if self.avg_folder is not None:
+            groups.append(self.avg_folder.glob('*.feather'))
         expected = sorted(map(str, self.config.submodels))
         previous = self.saved.get('coverage', {}) if self.saved.get('submodels') == expected else {}
         for paths in groups:
@@ -301,16 +307,26 @@ class EvaluationResume:
         if not self.enabled or self.basic is None:
             return
         t = self.trainer
-        Save.async_wait_all(raise_first_error=True, caller_name='resume_evaluation')
-        self.dates = np.asarray(getattr(t.data, 'test_full_dates', []), dtype=int)
-        horizon = self.horizon()
-        if not len(self.dates) or horizon is None or not self.basic.path_test_df.exists():
-            return
-        if self.detail and not self.detail.path_result_data.is_file():
-            return
+        self.dates = np.array(getattr(t.data, 'test_full_dates', []), dtype=int, copy=True)
         if (self.config.module_type == 'linear' and self.config.input_final_types
                 and self.route != 'metrics' and not np.isin(t.data.data_dates, self.dates).all()):
             return  # A late final-source download can enable an earlier signal date.
+        saves = getattr(t, 'deferred_saves', None)
+        if saves is None:
+            Save.async_wait_all(raise_first_error=True, caller_name='resume_evaluation')
+            self._write_receipt(t.test_plot_written)
+        else:
+            # The trainer singleton is rebound by the next GO. Capture this
+            # run's inputs now and inspect only its own installed files later.
+            plot_generated = t.test_pdf_future is not None
+            saves.after_writes.append(lambda: self._write_receipt(plot_generated))
+
+    def _write_receipt(self, plot_generated: bool):
+        horizon = self.horizon()
+        if not len(self.dates) or horizon is None or not self.test_df.exists():
+            return
+        if self.detail_report is not None and not self.detail_report.is_file():
+            return
         if self.route != 'metrics' and not self.covered():
             return
         if self.market != int(CALENDAR.updated()) or horizon != self.input_end:
@@ -325,15 +341,4 @@ class EvaluationResume:
                     submodels=sorted(map(str, self.config.submodels)),
                     coverage=self.saved['coverage'] if self.route == 'metrics' else self.coverage,
                     basic_outputs=self.basic_outputs(),
-                    plot_current=self.saved.get('plot_current') if self.probe_only else t.test_plot_written))
-        deferred = getattr(t, 'deferred_test_pdf', None)
-        if deferred is not None and deferred.future is not None:
-            deferred.on_saved = partial(_mark_plot_current, self.path)
-
-
-def _mark_plot_current(path: Path) -> None:
-    """Commit the plot flag only after the batch installed this run's PDF."""
-    if path.is_file():
-        receipt = json.loads(path.read_text())
-        receipt['plot_current'] = True
-        atomic_json(path, receipt)
+                    plot_current=self.saved.get('plot_current') if self.probe_only else plot_generated))
