@@ -127,7 +127,11 @@ On other hosts with installed scheduling, review the patch in the local
 terminal using the commands below. Confirm a fresh preview if the checkout
 or the execution worker changes while the request is waiting. For a failed patch, fix
 the reported cause and confirm **Retry patch** in the warning details.
-Syncthing copies show the target host's last reported status.
+In Project Console → Task Center → Running, select the host to see the latest
+16 KiB of the active attempt’s output and its sample time. Remote logs arrive
+with the Syncthing patch heartbeat. For the complete log, run `tail -f` on the
+attempt’s `log_path` on that host. New patches should log their scope, stage and
+verification outcome, plus periodic processed counts during long stages.
 
 Scheduling and Watchdog installation has its own warning and preview.
 Run the displayed `plan --diff` and `defer` commands on the target server

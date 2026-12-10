@@ -429,7 +429,7 @@ class DashboardTest(unittest.TestCase):
         from src.shared.file_ops import atomic_json
 
         path = self.publisher.shared.parent / 'upgrading' / FILENAME
-        progress = dict(host='Upgrading server', status='running', sampled_at=time.time())
+        progress = dict(host='Upgrading server', status='running', sampled_at=time.time(), output_tail='Copied 3/8')
         atomic_json(path, progress)
         hosts = {row['id']: row for row in self.get_json('/api/remote')}
         self.assertEqual(hosts['upgrading']['version_patch'], progress)
@@ -437,6 +437,11 @@ class DashboardTest(unittest.TestCase):
         self.assertIsNone(hosts['upgrading']['sampled_at'])
         self.assertIsNone(hosts[self.host]['version_patch'])
         self.assertIsNone(self.get_json('/api/running')['version_patch'])
+        for source, names in [('upgrading', ['Upgrading server']), ('remote', ['Upgrading server']), ('local', [])]:
+            listing = self.get_json('/api/running', query={'view': 'combined', 'computer': source})
+            self.assertEqual([p['name'] for p in listing['running_patches']], names)
+            if names:
+                self.assertEqual(listing['running_patches'][0]['output_tail'], 'Copied 3/8')
 
     def test_remote_v1_host_with_same_task_id_loads_its_own_output(self):
         legacy = self.root / 'shared' / 'runtime' / 'legacy'
@@ -510,9 +515,15 @@ class DashboardTest(unittest.TestCase):
             summary = page.locator('.monitor-warning-summary')
             refresh = page.locator('#refresh-page')
             expect(summary).to_contain_text('Applying patch')
+            panel = page.locator('#patch-output')
+            expect(panel).to_contain_text('Waiting for patch output')
+            progress['output_tail'] = 'Copied 7/12 <b>files</b>'
+            refresh.click()
+            expect(panel.locator('pre')).to_have_text('Copied 7/12 <b>files</b>')
             progress.update(status='failed', error='Fixture verification failed')
             refresh.click()
             expect(summary).to_contain_text('Patch failed')
+            expect(panel).to_be_hidden()
             summary.click()
             expect(page.locator('.monitor-warning-details')).to_contain_text('Fixture verification failed')
             expect(page.locator('.monitor-warning')).to_have_attribute('data-level', 'error')

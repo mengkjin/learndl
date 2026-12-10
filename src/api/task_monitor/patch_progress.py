@@ -46,6 +46,7 @@ class PatchSummary(TypedDict, total=False):
     started: float
     finished: float | None
     error: str | None
+    output_tail: str
     pending_patches: list[PendingPatch]
     last_applied_patch: str
     last_patch_at: float | None
@@ -105,6 +106,15 @@ def snapshot(root: Path, runtime: Path, *, details: bool = False) -> PatchSummar
     if attempt:
         result.update(attempt=attempt['attempt'], started=attempt['started'], finished=attempt['finished'],
                       error=attempt['error'])
+        if phase == 'running':
+            try:
+                with Path(attempt['log_path']).open('rb') as stream:
+                    size = stream.seek(0, 2)
+                    stream.seek(max(0, size - 16384))
+                    tail = stream.read(16384).decode('utf-8', errors='replace')
+                result['output_tail'] = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', tail)
+            except OSError:
+                pass  # The ledger can be published before the worker opens its log.
         if phase == 'failed':
             try:
                 saved = json.loads(Path(attempt['log_path']).with_name('failure.json').read_text())

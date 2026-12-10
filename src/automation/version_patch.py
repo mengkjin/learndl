@@ -568,7 +568,7 @@ def check_committed(root: Path, commit: str, patch: Patch) -> None:
 def run_patch(root: Path, patch: Patch, context: Context, pass_fds: tuple[int, ...],
               report: Callable[[], None] | None = None) -> None:
     payload = json.dumps({key: str(value) for key, value in asdict(context).items()})
-    args = [sys.executable, '-m', 'src.automation.version_patch', '_patch',
+    args = [sys.executable, '-u', '-m', 'src.automation.version_patch', '_patch',
             str(root / patch.relative_path), patch.digest, str(patch.timeout), payload]
     with context.log_path.open('xb') as log:
         child = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -638,11 +638,13 @@ def run_child(path: Path, digest: str, timeout: int, payload: str) -> None:
     patch_id = f'{path.parent.name}/{path.name.split("_", 1)[0]}'
     with legacy_model_reports() if patch_id in workbook_patches else nullcontext():
         try:
+            logger.info('Applying version patch %s', patch_id)
             apply(context)
         except Exception:
             logger.error('Version patch step: apply')
             raise
         try:
+            logger.info('Verifying version patch %s', patch_id)
             if verify(context) is not True:
                 raise MigrationError('Patch verification did not return True')
         except Exception:

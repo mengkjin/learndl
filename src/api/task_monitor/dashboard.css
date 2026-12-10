@@ -133,3 +133,5 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
   .task-panel { grid-row:1; }
   #task-list-width { display:none; }
 }
+
+#patch-output pre { max-height: 18rem; overflow: auto; font-size: var(--terminal-size, 12px); }

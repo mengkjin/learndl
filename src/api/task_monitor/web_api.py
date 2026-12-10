@@ -294,6 +294,18 @@ class TaskCenter:
         total = sum(category_counts) if category_counts is not None else local_total + len(remote_rows)
         result = dict(tasks=rows, total=total, counts=counts, next_cursor=next_cursor,
                       servers=servers, warnings=warnings, local_computer=local_host, health=self.health())
+        if not finished:
+            patches = []
+            local_patch = patch_progress.snapshot(ROOT, self.repository.runtime_dir) if include_local else None
+            if local_patch and local_patch['status'] == 'running':
+                patches.append(dict(local_patch, name=local_host))
+            for host in hosts:
+                if source not in {'all', 'remote', host['id']} or (include_local and host in own_snapshots):
+                    continue
+                progress = host.get('version_patch')
+                if progress and progress.get('status') == 'running':
+                    patches.append(dict(progress, name=host['name']))
+            result['running_patches'] = patches
         from src.automation.scheduling.data_maintenance import snapshot
         maintenance = []
         local_maintenance = snapshot(self.repository.runtime_dir / 'scheduling') if include_local else {}

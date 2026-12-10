@@ -343,7 +343,10 @@ def verify(ctx):
         self.release('0.7.2')
         script = self.patch_file('0.7.2', '001_wait', """
 import time
+from src.automation.console import logger
 def apply(ctx):
+    logger.info('older output %s', 'x' * 20000)
+    logger.info('Copied batch 3/8')
     while not (ctx.backup_dir / 'heartbeat-seen').exists():
         time.sleep(.01)
 def verify(ctx): return False
@@ -361,7 +364,7 @@ def verify(ctx): return False
             atomic_json(destination, packet)
             if packet['status'] == 'running':
                 pulses.append(json.loads(path.read_text()))
-                if len(pulses) == 2:
+                if 'Copied batch 3/8' in packet.get('output_tail', ''):
                     attempt_dir, = (version.ledger_path(self.runtime).parent / 'attempts').iterdir()
                     (attempt_dir / 'backup' / 'heartbeat-seen').touch()
 
@@ -369,6 +372,10 @@ def verify(ctx): return False
              patch.object(version, 'MONITOR_INTERVAL', .1), patch.object(share, 'atomic_json', side_effect=write):
             self.assertEqual(self.apply()['status'], 'blocked')
             self.assertGreaterEqual(len(pulses), 2)
+            excerpt = pulses[-1]['output_tail']
+            self.assertIn('Copied batch 3/8', excerpt)
+            self.assertNotIn('older output', excerpt)
+            self.assertLessEqual(len(excerpt.encode()), 16384)
             self.assertGreater(pulses[1]['sampled_at'], pulses[0]['sampled_at'])
             self.assertEqual((pulses[0]['applied'], pulses[0]['target'], pulses[0]['patch'], pulses[0]['remaining']),
                              ('0.7.1', '0.7.2', '0.7.2/001', 1))

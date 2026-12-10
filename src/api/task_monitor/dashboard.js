@@ -31,6 +31,9 @@ const words = {
   computerUnavailable: ['所选计算机暂不可用', 'Selected computer unavailable'],
   complete: ['完成', 'Complete'], failed: ['错误', 'Error'], killed: ['已终止', 'Killed'],
   skipped: ['已跳过', 'Skipped'], paused: ['已暂停', 'Paused'],
+  patchOutput: ['版本补丁运行输出', 'Version patch output'],
+  waitingOutput: ['等待补丁输出', 'Waiting for patch output'],
+  attemptNumber: ['执行次数', 'Attempt'],
   runParts: ['调度与脚本日志', 'Scheduler and script logs'], scheduler: ['调度', 'Scheduler'],
   exitCode: ['退出码', 'Exit code'], schedulerRecord: ['调度执行记录', 'Scheduler execution record'],
   queued_at: ['进入队列', 'Queued'], registered_at: ['登记调度', 'Run registered'],
@@ -810,6 +813,34 @@ function renderMaintenance(hosts = [], schedules = []) {
   panel.hidden = !sections.length;
 }
 
+function renderPatchOutput(patches) {
+  const panel = $('patch-output');
+  panel.hidden = !patches.length;
+  const rows = $('patch-output-rows');
+  const previous = new Map(Array.from(rows.children, section => [section.dataset.key, section]));
+  for (const patch of patches) {
+    const key = JSON.stringify([patch.name, patch.patch, patch.attempt]);
+    let section = previous.get(key);
+    if (!section) {
+      section = element('section');
+      section.dataset.key = key;
+      section.append(element('strong'), element('div', '', 'muted'), element('pre'));
+      rows.append(section);
+    }
+    previous.delete(key);
+    const [heading, meta, log] = section.children;
+    heading.textContent = [patch.name, patch.patch, patch.script].filter(Boolean).join(' · ');
+    meta.textContent = [t('attemptNumber'), patch.attempt ?? '—', '·', t('sampled'), date(patch.sampled_at)].join(' ');
+    const text = patch.output_tail?.trimEnd() || t('waitingOutput');
+    if (log.textContent !== text) {
+      const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 4;
+      log.textContent = text;
+      if (follow) log.scrollTop = log.scrollHeight;
+    }
+  }
+  for (const section of previous.values()) section.remove();
+}
+
 async function refresh() {
   const version = ++revision;
   try {
@@ -821,6 +852,7 @@ async function refresh() {
     taskWarnings = packet.warnings ?? [];
     renderComputers(packet.local_computer);
     if (finished) renderFinishedSummary(packet);
+    renderPatchOutput(packet.running_patches ?? []);
     renderHealth(packet.health);
     renderMaintenance(packet.data_maintenance, packet.business_schedule);
     const pinKey = categorized ? JSON.stringify([computer, openCategory]) : computer;
