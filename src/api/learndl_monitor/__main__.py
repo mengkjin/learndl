@@ -285,7 +285,8 @@ def main():
                 self.reply({'application': 'learndl-monitor',
                             'services': rows,
                             'preferences': preferences.read(), 'instance': instance,
-                            'restart_batch': manager.restart_status()})
+                            'restart_batch': manager.restart_status(),
+                            **({} if guest else {'desktop_upgrade': upgrades.desktop_upgrade_status()})})
             elif path in ('/api/upgrade', '/api/upgrade/installation'):
                 if guest:
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
@@ -353,6 +354,7 @@ def main():
             elif self.path in ('/api/preferences', '/api/archive-preferences'):
                 try:
                     scope = tuple(ARCHIVE_SERVICES.values()) if self.path == '/api/archive-preferences' else None
+                    upgrades.validate_desktop_upgrade_setting(data)
                     saved = preferences.update(data, order_scope=scope)
                 except (OSError, portalocker.LockException):
                     self.reply({'error': 'Could not save console preferences. Please try again.'}, 503)

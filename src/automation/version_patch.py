@@ -39,6 +39,7 @@ __all__ = [
     'admission_block',
     'admission_reason',
     'apply_pending',
+    'reconcile_interrupted',
     'business_lease',
     'code_lease',
     'initialize',
@@ -780,6 +781,19 @@ def run_child(path: Path, digest: str, timeout: int, payload: str) -> None:
             raise
 
 
+def _mark_interrupted(db: sqlite3.Connection) -> None:
+    with db:
+        db.execute("UPDATE attempts SET status='interrupted', finished=?, error=? WHERE status='running'",
+                   (time.time(), 'Migration worker exited before recording completion'))
+
+
+def reconcile_interrupted(root: Path, runtime: Path) -> AttemptRecord | None:
+    """Mark interrupted attempts under the caller's exclusive execution leases."""
+    with closing(connect(runtime)) as db:
+        _mark_interrupted(db)
+        return inspect(root, runtime, db)['failed']
+
+
 def apply_pending(root: Path, runtime: Path, *, pass_fds: tuple[int, ...],
                   notify: Callable[[AttemptRecord], None], retry: str | None = None,
                   baseline: str | None = None) -> dict:
@@ -841,9 +855,7 @@ def _apply_pending(root, runtime, *, pass_fds, notify, retry, baseline, services
                 db.execute('UPDATE state SET baseline=?, applied=? WHERE id=1', (target, target))
             return {'status': 'ready', 'version': target, 'patches': []}
         # Obtaining the inherited code lease proves the previous patch is no longer running.
-        with db:
-            db.execute("UPDATE attempts SET status='interrupted', finished=?, error=? WHERE status='running'",
-                       (time.time(), 'Migration worker exited before recording completion'))
+        _mark_interrupted(db)
         for row in db.execute("SELECT * FROM attempts WHERE status IN ('failed','interrupted')"):
             try:
                 notify(cast(AttemptRecord, dict(row)))

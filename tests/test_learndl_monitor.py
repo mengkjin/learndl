@@ -233,6 +233,21 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(actions, [('tasks', 'restart', 11, 10), ('experiments', 'restart', 13, 10),
                                    ('tasks', 'start', None, None)])
 
+    def test_manual_desktop_upgrade_dispatches_during_automatic_checkout_recovery(self):
+        from src.api.learndl_monitor import upgrades
+
+        stop = MagicMock()
+        stop.wait.side_effect = [False, True]
+        stop.is_set.return_value = False
+        state = Path(self.temporary.name)
+        with (patch.object(upgrades, 'STATE', state), patch.object(upgrades, 'runtime_dir', return_value=state),
+              patch.object(upgrades.requests, 'read', return_value={'phase': 'queued', 'mode': 'desktop'}),
+              patch.object(upgrades, 'read_progress', return_value={'phase': 'checkout'}),
+              patch.object(upgrades, 'subprocess') as child, patch.object(threading, 'Thread', ImmediateThread)):
+            upgrades.start_desktop_worker(stop, threading.Lock())
+        child.run.assert_called_once()
+        self.assertEqual(child.run.call_args.args[0][-1], '--manual')
+
     def test_automatic_restart_waits_for_clean_checkout_and_upgrade_lock(self):
         lock = threading.Lock()
         worker = auto_restart._AutoRestart(self.manager, threading.Event(), lock)

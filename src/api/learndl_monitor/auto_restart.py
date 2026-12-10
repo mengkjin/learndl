@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-import os
-import subprocess
 from threading import Event, Lock, Thread
 from time import monotonic
 
 import portalocker
 
 from .archive_control import service_code_changes
+from .checkout import clean_head
 from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager
 
 __all__ = ['start_auto_restart']
@@ -20,19 +19,7 @@ _WORKERS = (*ARCHIVE_SERVICES.values(), 'experiments')
 
 
 def _clean_head() -> str | None:
-    """Return the local revision only when Git reports a clean work tree."""
-    def git(*args: str) -> bytes:
-        return subprocess.check_output(
-            ['git', '-C', str(ROOT), *args], stderr=subprocess.DEVNULL, timeout=5,
-            env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'},
-        )
-
-    try:
-        if git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'):
-            return None
-        return git('rev-parse', '--verify', 'HEAD').decode().strip() or None
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
+    return clean_head(ROOT)
 
 
 class _AutoRestart:
@@ -69,6 +56,7 @@ class _AutoRestart:
         from src.automation.scheduling.config import runtime_dir
         from src.automation.upgrade_requests import ACTIVE, read
         from src.automation.version_patch import CodeBusy, code_lease
+        from .desktop_upgrade import restart_blocked
 
         def unchanged_checkout() -> bool:
             return not self.stop.is_set() and _clean_head() == head
@@ -96,7 +84,7 @@ class _AutoRestart:
                         or read_record(directory / 'transaction.json').get('phase') not in (None, 'complete')
                         or read_record(STATE / JOURNAL).get('phase') in ('migrating', 'blocked')):
                     return
-                if unchanged_checkout():
+                if unchanged_checkout() and not restart_blocked(ROOT, directory, STATE):
                     result = self.manager.restart_running(targets, affected=True, automatic_check=unchanged_checkout)
                     if result:
                         self.failed.update((row['id'], row['pid'], row['created'])

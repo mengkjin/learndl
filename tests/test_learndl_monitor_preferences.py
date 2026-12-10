@@ -50,6 +50,15 @@ class PreferencesTest(unittest.TestCase):
             self.assertEqual(restarted.update({'show_all': True})['hidden'], [])
             self.assertEqual(first.read()['hidden'], [])
 
+    def test_desktop_upgrade_is_opt_in_and_survives_navigation_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            preferences = Preferences(Path(directory), ('tasks',))
+            self.assertFalse(preferences.read()['desktop_auto_upgrade'])
+            self.assertTrue(preferences.update({'desktop_auto_upgrade': True})['desktop_auto_upgrade'])
+            preferences.update({'show_all': True})
+            self.assertTrue(Preferences(Path(directory), ('tasks',)).read()['desktop_auto_upgrade'])
+            self.assertFalse(preferences.update({'desktop_auto_upgrade': False})['desktop_auto_upgrade'])
+
     def test_invalid_updates_and_corrupt_file(self):
         with tempfile.TemporaryDirectory() as directory:
             preferences = Preferences(Path(directory), ('tasks',))

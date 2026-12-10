@@ -248,6 +248,14 @@ body {max-width:1640px;margin:16px auto}
       <label class="monitor-field"><span id="mail-attachment-label"></span><select id="mail-attachment-mode"><option value="preview"></option><option value="open"></option></select></label>
     </section>
     <section><h2 id="settings-navigation"></h2><div id="navigation-preferences"></div></section>
+    <section id="desktop-upgrade-settings" hidden>
+      <h2 id="desktop-upgrade-heading"></h2>
+      <label><input id="desktop-upgrade-enabled" type="checkbox" aria-describedby="desktop-upgrade-description">
+        <span id="desktop-upgrade-label"></span>
+      </label>
+      <p id="desktop-upgrade-description"></p>
+      <p id="desktop-upgrade-status" class="muted" role="status" hidden></p>
+    </section>
     <section><h2 id="settings-tasks"></h2><div id="task-settings-slot"></div></section>
     <section><h2 id="settings-instances"></h2>
 <div class="monitor-field"><label for="tensorboard-limit">TensorBoard · <span data-key="limit"></span></label><div class="row"><input id="tensorboard-limit" type="number" min="1" class="limit"><button data-key="save" type="button" id="tensorboard-save"></button></div></div>

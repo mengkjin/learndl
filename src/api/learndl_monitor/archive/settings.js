@@ -43,9 +43,47 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       changed();
     } catch (error) { showError(error); render(); }
   }
+  function renderDesktopUpgrade() {
+    const section = find('desktop-upgrade-settings');
+    if (!section) return;
+    const progress = snapshot?.desktop_upgrade;
+    section.hidden = guest || !progress?.available;
+    if (section.hidden) return;
+    find('desktop-upgrade-heading').textContent = tr('本机升级','Local upgrade');
+    find('desktop-upgrade-label').textContent = tr('启用本机自动升级','Enable local automatic upgrades');
+    find('desktop-upgrade-description').textContent = tr(
+      '工作区持续干净 30 秒后，每 10 分钟检查一次上游。只快进更新，补丁通过验证后才自动重启受影响的服务。',
+      'Checks upstream every 10 minutes after the workspace stays clean for 30 seconds. Updates only fast-forward, and affected services restart after patch verification.');
+    const toggle = find('desktop-upgrade-enabled');
+    if (!toggle.disabled) toggle.checked = preferences.desktop_auto_upgrade === true;
+    toggle.onchange = async () => {
+      toggle.disabled = true;
+      try {
+        await change({desktop_auto_upgrade:toggle.checked});
+      } finally {
+        toggle.disabled = false;
+        renderDesktopUpgrade();
+      }
+    };
+    const status = find('desktop-upgrade-status');
+    const messages = {
+      checkout: tr('正在验证新代码','Verifying the checkout'),
+      waiting: tr('等待补丁或维护','Waiting for patches or maintenance'),
+      blocked: tr('需要手动处理','Manual attention required'),
+      deferred: tr('升级暂缓','Upgrade deferred'),
+      error: tr('升级检查失败','Upgrade check failed'),
+    };
+    const parts = [messages[progress.phase], progress.reason];
+    if (progress.patch_log) parts.push(tr('补丁日志','Patch log') + ' ' + progress.patch_log);
+    if (progress.checked_at) parts.push(tr('上次检查','Last checked') + ' ' +
+      new Date(progress.checked_at * 1000).toLocaleString());
+    status.textContent = parts.filter(Boolean).join(' · ');
+    status.hidden = !preferences.desktop_auto_upgrade || !status.textContent;
+  }
   function render() {
     const panel = find('navigation-preferences');
     if (!panel) return;
+    renderDesktopUpgrade();
     for (const [id, name] of Object.entries({
       'settings-navigation':tr('导航与排序','Navigation and order'),
       'settings-tasks':tr('任务中心','Task Center'),
@@ -252,6 +290,7 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
         drawBatch(batch);
         renderMaintenance();
       } else if (firstResponse) renderMaintenance();
+      renderDesktopUpgrade();
       if (JSON.stringify(data.preferences) !== JSON.stringify(preferences)) {
         preferences = data.preferences;
         changed();

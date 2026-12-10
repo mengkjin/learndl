@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import shlex
+import subprocess
+import sys
+import time
 from typing import NotRequired, TypedDict
 
 from src.automation import upgrade_requests as requests
 from src.automation.scheduling.config import runtime_dir
 
-from .services import ROOT
+from .services import ROOT, STATE, SERVICES
+from .checkout import clean_head
+from .desktop_upgrade import FETCH_INTERVAL, read_progress
+from .preferences import Preferences
 
-__all__ = ['preview', 'submit', 'installation_status', 'installation_preview', 'start_desktop_worker']
+__all__ = ['preview', 'submit', 'installation_status', 'installation_preview', 'start_desktop_worker', 'desktop_upgrade_status', 'validate_desktop_upgrade_setting']
 
 
 class _InstallationPreview(TypedDict):
@@ -84,20 +90,69 @@ def installation_preview():
     return result
 
 
+def desktop_upgrade_status():
+    try:
+        if requests.execution_mode() != 'desktop':
+            return {'available': False}
+        return {'available': True, **read_progress(runtime_dir())}
+    except (OSError, ValueError):
+        return {'available': True, 'phase': 'error', 'reason': 'Could not read automatic upgrade progress'}
+
+
+def validate_desktop_upgrade_setting(data):
+    if data.get('desktop_auto_upgrade') is True and requests.execution_mode() != 'desktop':
+        raise ValueError('Local automatic upgrade is only available on an unmanaged desktop')
+
+
 def start_desktop_worker(stop, execution_lock):
     from threading import Thread
 
-    def loop():
-        from src.automation.console import logger
+    preferences = Preferences(STATE, SERVICES)
 
+    def loop():
+        from src.proj.log import Logger
+
+        candidate = None
+        clean_since = last_run = 0.0
         while not stop.wait(3):
             try:
                 with execution_lock:
-                    if not stop.is_set():
-                        requests.desktop_tick(ROOT, runtime_dir())
+                    if stop.is_set():
+                        return
+                    directory = runtime_dir()
+                    request = requests.read(directory)
+                    progress = read_progress(directory)
+                    enabled = preferences.read()['desktop_auto_upgrade'] and requests.execution_mode() == 'desktop'
+                    verifying = progress.get('phase') == 'checkout'
+                    manual = request.get('phase') in requests.ACTIVE and not request.get('automatic')
+                    if manual and request.get('mode') == 'desktop':
+                        subprocess.run([sys.executable, '-m', 'src.api.learndl_monitor.desktop_upgrade', '--manual'],
+                                       cwd=ROOT, check=True)
+                        candidate = None
+                        continue
+                    if not enabled and not verifying:
+                        if request.get('automatic') and request.get('phase') == 'queued':
+                            requests.cancel_automatic(directory)
+                        requests.desktop_tick(ROOT, directory)
+                        candidate = None
+                        continue
+                    head = clean_head(ROOT)
+                    now = time.monotonic()
+                    if candidate != head:
+                        candidate, clean_since = head, now
+                    if not head or now - clean_since < 30 or now - last_run < 15:
+                        continue
+                    if (progress.get('head') == head and progress.get('phase') == 'ready'
+                            and time.time() - progress.get('checked_at', 0) < FETCH_INTERVAL
+                            and request.get('phase') not in requests.ACTIVE):
+                        continue
+                    last_run = now
+                    # The child that changes Git exits. A new interpreter verifies and applies patches.
+                    subprocess.run([sys.executable, '-m', 'src.api.learndl_monitor.desktop_upgrade', head],
+                                   cwd=ROOT, check=True)
             except Exception as exc:
-                logger.error('Could not process Monitor upgrade request: %s', exc)
+                Logger.error(f'Could not process Monitor upgrade request: {exc}')
                 if stop.wait(15):
-                    break
+                    return
 
     Thread(target=loop, name='monitor-upgrade', daemon=True).start()

@@ -31,14 +31,16 @@ class Preferences:
                 order = []
             order = list(dict.fromkeys(key for key in order if isinstance(key, str) and key in self.services))
             order.extend(key for key in self.services if key not in order)
-            return {'version': 1, 'hidden': sorted(set(self.services).intersection(data['hidden'])), 'order': order}
+            return {'version': 1, 'hidden': sorted(set(self.services).intersection(data['hidden'])), 'order': order,
+                    'desktop_auto_upgrade': data.get('desktop_auto_upgrade') is True}
         except FileNotFoundError:
             pass
         except (ValueError, OSError) as exc:
             logging.getLogger(__name__).warning('Could not read console preferences: %s', exc)
-        return {'version': 1, 'hidden': [], 'order': list(self.services)}
+        return {'version': 1, 'hidden': [], 'order': list(self.services), 'desktop_auto_upgrade': False}
 
     def update(self, data: dict, *, order_scope: tuple[str, ...] | None = None) -> dict:
+        automatic = data.keys() == {'desktop_auto_upgrade'} and type(data['desktop_auto_upgrade']) is bool
         show_all = data == {'show_all': True} and data['show_all'] is True
         service = data.get('service')
         visible = data.get('visible')
@@ -46,12 +48,14 @@ class Preferences:
         valid_service = isinstance(service, str) and service in self.services
         visibility_change = data.keys() == {'service', 'visible'} and type(visible) is bool
         reorder = data.keys() == {'service', 'move'} and move in ('earlier', 'later')
-        if not show_all and not (valid_service and (visibility_change or reorder)):
+        if not automatic and not show_all and not (valid_service and (visibility_change or reorder)):
             raise ValueError('Expected a service visibility or move operation, or show_all: true')
         with portalocker.Lock(self.path.with_suffix('.lock'), timeout=3):
             current = self.read()
             hidden, order = set(current['hidden']), current['order']
-            if show_all:
+            if automatic:
+                current['desktop_auto_upgrade'] = data['desktop_auto_upgrade']
+            elif show_all:
                 hidden.clear()
             elif reorder:
                 visible_positions = [i for i, key in enumerate(order)
@@ -67,7 +71,7 @@ class Preferences:
                 hidden.discard(service)
             else:
                 hidden.add(service)
-            result = {'version': 1, 'hidden': sorted(hidden), 'order': order}
+            result = dict(current, hidden=sorted(hidden), order=order)
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.path.parent,
                                              prefix='.preferences-', delete=False) as stream:
                 temporary = Path(stream.name)

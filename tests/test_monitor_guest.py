@@ -88,6 +88,7 @@ class GuestAccessTest(unittest.TestCase):
         manager.return_value.restart_running.return_value = {'active': True}
         targets = [{'id': 'tasks', 'pid': 1, 'created': 1.0}]
         self.assertEqual(request('/api/restart-services', {'targets': targets})[0], 403)
+        self.assertEqual(request('/api/archive-preferences', {'desktop_auto_upgrade': True})[0], 403)
         mixed_targets = targets + [{'id': 'research', 'pid': 2, 'created': 2.0}]
         self.assertEqual(request('/api/restart-services', {'targets': mixed_targets})[0], 403)
         manager.return_value.restart_running.assert_not_called()

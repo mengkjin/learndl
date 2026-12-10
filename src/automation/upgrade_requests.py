@@ -14,7 +14,7 @@ from src.automation import version_patch as version
 from src.shared.file_ops import atomic_json
 
 __all__ = ['ACTIVE', 'read', 'execution_mode', 'watchdog_blocker', 'preview', 'submit',
-           'pending', 'run_requested', 'desktop_tick', 'finish_ledger_request']
+           'pending', 'run_requested', 'desktop_tick', 'finish_ledger_request', 'cancel_automatic']
 
 ACTIVE = {'queued', 'running'}
 
@@ -124,7 +124,7 @@ def preview(root, directory):
         return _preview(root, directory, _read_for_mode(directory, mode), mode)
 
 
-def submit(root, directory, identifier):
+def submit(root, directory, identifier, *, automatic_head: str | None = None):
     if not isinstance(identifier, str) or len(identifier) != 64:
         raise ValueError('Invalid upgrade confirmation')
     with _lock(directory):
@@ -135,10 +135,23 @@ def submit(root, directory, identifier):
         offered = _preview(root, directory, current, mode)
         if offered.get('id') != identifier or 'action' not in offered:
             raise ValueError('The upgrade plan changed. Open the warning and review it again.')
+        if automatic_head is not None and (
+                mode != 'desktop' or offered['action'] != 'upgrade' or offered['head'] != automatic_head
+                or (current.get('head') == automatic_head and current.get('phase') == 'failed')):
+            raise ValueError('This upgrade requires manual review')
         version.committed_catalog(root, offered['head'], offered['target'])
-        row = dict(id=identifier, head=offered['head'], target=offered['target'], mode=offered['mode'],
+        row: dict[str, str | bool | None] = dict(id=identifier, head=offered['head'], target=offered['target'], mode=offered['mode'],
                    action=offered['action'], attempt=offered.get('attempt'), patch=offered['patch'])
+        if automatic_head is not None:
+            row['automatic'] = True
         return _save(directory, row, 'queued')
+
+
+def cancel_automatic(directory):
+    with _lock(directory):
+        row = read(directory)
+        if row.get('automatic') and row.get('phase') == 'queued':
+            _save(directory, row, 'cancelled', 'automatic_upgrade_disabled')
 
 
 def waiting(directory, row, reason):
@@ -163,13 +176,15 @@ def pending(root, directory, mode):
     return row
 
 
-def run_requested(root, directory, mode, execute):
+def run_requested(root, directory, mode, execute, *, automatic_check=None):
     """Run or reconcile one approved request while holding both execution leases."""
     if not read(directory):
         return None
     with _lock(directory):
         row = _read_for_mode(directory, execution_mode())
         if row.get('phase') not in ACTIVE or row.get('mode') != mode:
+            return None
+        if row.get('automatic') and (automatic_check is None or not automatic_check(row['head'])):
             return None
         if _revision(root) != row['head']:
             _save(directory, row, 'cancelled', 'checkout_changed')
@@ -191,6 +206,8 @@ def run_requested(root, directory, mode, execute):
         # A running attempt with an exclusive lease available needs ledger
         # reconciliation. The existing runner marks it interrupted and blocks.
         retry = row['patch'] if failure and failure['id'] == row['attempt'] and failure['status'] != 'running' else None
+        if row.get('automatic') and (automatic_check is None or not automatic_check(row['head'])):
+            return None
         row = _save(directory, row, 'running')
     try:
         result = execute(retry)
@@ -213,12 +230,40 @@ def finish_ledger_request(root, directory, row, target):
                 _save(directory, current, 'success')
 
 
-def desktop_tick(root, directory):
+def desktop_tick(root, directory, *, automatic_check=None):
     from src.automation.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
     from src.automation.scheduling.git_update import queue_version_failure, training_blocker
 
     row = pending(root, directory, 'desktop')
-    advanced = version.advance_empty_ledger(root, directory.parent, confirm_current=bool(row))
+    if row and row.get('automatic'):
+        if row['phase'] == 'running':
+            failure = None
+            try:
+                with permit(exclusive=True, blocking=False, task_class='git'), version.code_lease(directory):
+                    with _lock(directory):
+                        if read(directory) != row:
+                            return
+                        if _revision(root) != row['head']:
+                            _save(directory, row, 'cancelled', 'checkout_changed')
+                            return
+                        failure = version.reconcile_interrupted(root, directory.parent)
+                        if failure:
+                            _save(directory, row, 'failed', failure['error'] or failure['status'])
+                        elif version.status(root, directory.parent)['ready']:
+                            _save(directory, row, 'success')
+                        elif automatic_check is None or not automatic_check(row['head']):
+                            _save(directory, row, 'cancelled', 'automatic_upgrade_deferred')
+                        else:
+                            _save(directory, row, 'queued')
+            except (MaintenanceBusy, version.CodeBusy, portalocker.LockException):
+                return
+            if failure and failure['status'] == 'interrupted':
+                queue_version_failure(failure)
+            return
+        if automatic_check is None or not automatic_check(row['head']):
+            return
+    advanced = version.advance_empty_ledger(root, directory.parent, confirm_current=bool(row),
+                                           **({'expected_head': row['head']} if row and row.get('automatic') else {}))
     if advanced:
         finish_ledger_request(root, directory, row, advanced)
         return
@@ -235,6 +280,7 @@ def desktop_tick(root, directory):
             if reason:
                 waiting(directory, row, reason)
             else:
-                run_requested(root, directory, 'desktop', lambda retry: execute(fd, retry))
+                run_requested(root, directory, 'desktop', lambda retry: execute(fd, retry),
+                              automatic_check=automatic_check)
     except (MaintenanceBusy, version.CodeBusy, portalocker.LockException) as exc:
         waiting(directory, row, str(exc) or 'Maintenance or code lease occupied')

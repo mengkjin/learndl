@@ -60,6 +60,126 @@ class VersionPatchTest(unittest.TestCase):
         version.initialize(self.runtime)
         self.apply(baseline='0.7.1')
 
+    def desktop_settings(self):
+        from src.api.learndl_monitor.preferences import Preferences
+
+        state = self.root.parent / 'console'
+        state.mkdir()
+        settings = Preferences(state, ())
+        self.assertFalse(settings.read()['desktop_auto_upgrade'])
+        settings.update({'desktop_auto_upgrade': True})
+        self.enterContext(patch.object(upgrade_requests, 'execution_mode', return_value='desktop'))
+        self.enterContext(patch.object(maintenance_gate, 'permit', return_value=nullcontext()))
+        self.enterContext(patch.object(git_update, 'training_blocker', return_value=None))
+        self.enterContext(patch.object(git_update, 'queue_version_failure'))
+        return state, settings
+
+    def desktop_upstream(self):
+        origin = self.root.parent / 'origin'
+        self.git('clone', str(self.root), str(origin))
+        self.git('remote', 'add', 'origin', str(origin))
+        self.git('fetch', 'origin')
+        self.git('branch', '--set-upstream-to=origin/master')
+        return origin
+
+    def commit_upstream(self, origin):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(origin), *args], stderr=subprocess.DEVNULL)
+
+        git('add', '-A')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'remote')
+        return git('rev-parse', 'HEAD').decode().strip()
+
+    def test_desktop_automatic_fast_forward_and_verification_use_separate_ticks(self):
+        from src.api.learndl_monitor import desktop_upgrade
+
+        state, settings = self.desktop_settings()
+        origin = self.desktop_upstream()
+        (origin / version.VERSION_FILE).write_text("__version__ = '0.7.2'\n")
+        target = self.commit_upstream(origin)
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        dirty = self.write('untracked.txt', 'preserve')
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), head)
+        self.assertEqual(dirty.read_text(), 'preserve')
+        dirty.unlink()
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), target)
+        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'checkout')
+        self.assertFalse(version.status(self.root, self.runtime)['ready'])
+        self.assertTrue(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+        settings.update({'desktop_auto_upgrade': False})
+        desktop_upgrade._tick(self.root, self.scheduling, state, target)
+        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'disabled')
+        self.assertTrue(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+        settings.update({'desktop_auto_upgrade': True})
+        with patch.object(desktop_upgrade, '_upstream', side_effect=AssertionError('offline')):
+            desktop_upgrade._tick(self.root, self.scheduling, state, target)
+        self.assertTrue(version.status(self.root, self.runtime)['ready'])
+        self.assertFalse(desktop_upgrade.restart_blocked(self.root, self.scheduling, state))
+
+    def test_desktop_automatic_upgrade_leaves_diverged_branch_and_reports_status(self):
+        from src.api.learndl_monitor import desktop_upgrade
+
+        state, _ = self.desktop_settings()
+        origin = self.desktop_upstream()
+        self.write('local.txt', 'local commit')
+        self.commit()
+        (origin / 'remote.txt').write_text('remote commit')
+        self.commit_upstream(origin)
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        self.assertEqual(self.git('rev-parse', 'HEAD').decode().strip(), head)
+        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'deferred')
+        self.assertFalse((self.root / 'remote.txt').exists())
+
+    def test_desktop_pending_patches_wait_and_failure_is_not_retried(self):
+        from src.api.learndl_monitor import desktop_upgrade
+
+        state, settings = self.desktop_settings()
+        self.release('0.7.2')
+        self.patch_file('0.7.2', '001_check', 'def apply(ctx): pass\ndef verify(ctx): return False\n')
+        self.commit()
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        with patch.object(git_update, 'training_blocker', return_value='Training is active'):
+            desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        row = upgrade_requests.read(self.scheduling)
+        self.assertEqual((row['phase'], row['automatic']), ('queued', True))
+        self.assertEqual(version.status(self.root, self.runtime)['records'], [])
+        settings.update({'desktop_auto_upgrade': False})
+        upgrade_requests.desktop_tick(self.root, self.scheduling)
+        self.assertEqual(version.status(self.root, self.runtime)['records'], [])
+        settings.update({'desktop_auto_upgrade': True})
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        failed_request = upgrade_requests.read(self.scheduling)
+        self.assertEqual(failed_request['phase'], 'failed')
+        # A child can exit after the ledger records failure but before the request is updated.
+        upgrade_requests._save(self.scheduling, failed_request, 'running')
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        self.assertEqual(upgrade_requests.preview(self.root, self.scheduling).get('action'), 'retry')
+        desktop_upgrade._tick(self.root, self.scheduling, state, head)
+        self.assertEqual(desktop_upgrade.read_progress(self.scheduling)['phase'], 'blocked')
+        self.assertEqual(len(version.status(self.root, self.runtime)['records']), 1)
+        # Disabling auto-upgrade must still reconcile an orphaned attempt without applying it.
+        with closing(version.connect(self.runtime)) as db, db:
+            db.execute("UPDATE attempts SET status='running', error=NULL, finished=NULL")
+        upgrade_requests._save(self.scheduling, failed_request, 'running')
+        settings.update({'desktop_auto_upgrade': False})
+        upgrade_requests.desktop_tick(self.root, self.scheduling)
+        self.assertEqual(upgrade_requests.preview(self.root, self.scheduling).get('action'), 'retry')
+        attempts = version.status(self.root, self.runtime)['records']
+        self.assertEqual([attempt['status'] for attempt in attempts], ['interrupted'])
+
+    def test_desktop_automatic_upgrade_is_disabled_on_watchdog(self):
+        from src.api.learndl_monitor import desktop_upgrade
+
+        state, _ = self.desktop_settings()
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        with (patch.object(upgrade_requests, 'execution_mode', return_value='watchdog'),
+              patch.object(desktop_upgrade, '_git') as git):
+            desktop_upgrade._tick(self.root, self.scheduling, state, head)
+            git.assert_not_called()
+
     def use_fresh_runtime(self):
         self.runtime = self.root.parent / 'fresh-host' / 'runtime'
         self.scheduling = self.runtime / 'scheduling'
