@@ -111,9 +111,9 @@ class ResumeEvaluationTest(TestCase):
         from src.api.pkgs import model as api
         recent = Mock(valid_value=True)
         with patch.object(api.DiskTTLCache, 'get', return_value=recent), patch.object(api, 'wrap_update') as dispatch:
-            api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True)
+            api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
             dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume testing',
-                                             force_resume=True, test_plot=False)
+                                             force_resume=True, test_plot=False, wait_async_save=True)
 
     def test_configured_last_node_replay_uses_ordinary_test(self):
         with patch.object(type(Const.Model), 'resume_test_start', new_callable=PropertyMock, return_value='last_model_date'):

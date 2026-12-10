@@ -59,13 +59,15 @@ class ModelAPI:
         return ModelTrainer.update_models(force_update=force_update)
 
     @classmethod
-    def resume_testing(cls , force_resume : bool = False , daily_update_component : bool = False, test_plot: bool = False):
+    def resume_testing(cls, force_resume: bool = False, daily_update_component: bool = False,
+                       test_plot: bool = True, wait_async_save: bool = True):
         """
         Resume testing models for both laptop and server:
 
         Args:
             force_resume: Run the per-build check even for recently tested models.
             test_plot: Regenerate the detailed report figures for this invocation.
+            wait_async_save: Finish each model's PDF before the next model starts.
 
         [API Interaction]:
           expose: true
@@ -83,10 +85,10 @@ class ModelAPI:
                 Logger.skipping(f'Resume testing already done {record_entry.time_str} ...')
                 return
             with Proj.vb.temporary_vb(1):
-                wrap_update(ModelTrainer.resume_testing , 'resume testing' , force_resume = force_resume, test_plot=test_plot)
+                wrap_update(ModelTrainer.resume_testing , 'resume testing' , force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)
                 record_entry.put(True , ttl_hours = 24)
         else:
-            ModelTrainer.resume_testing(force_resume = force_resume, test_plot=test_plot)
+            ModelTrainer.resume_testing(force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)
     
     @classmethod
     def update_preds(cls):

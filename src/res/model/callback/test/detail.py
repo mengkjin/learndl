@@ -8,11 +8,10 @@ from typing import Any , Literal , TypeAlias
 from matplotlib.figure import Figure
 
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from shutil import copy2
+from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets, save_report
 
 from src.data.loader.trade_data import delisted_price_grace
-from src.proj import Proj , Const , Save
+from src.proj import Proj , Const
 from src.proj.util.catcher.html import HtmlCatcher
 
 from src.proj.bases import TestType
@@ -80,7 +79,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
     @property
     def snap_folder(self): return self.config.base_path.snapshot('detailed_alpha')
     @property
-    def path_result_data(self): return self.config.base_path.rslt('detailed_alpha_data.xlsx')
+    def path_result_data(self): return self.config.base_path.rslt(report_name(DETAIL_REPORT))
     @property
     def path_result_plot(self): return self.config.base_path.rslt('detailed_alpha_plot.pdf')
     @property
@@ -221,7 +220,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def training_report_attachment_name(path : Path , model_name : str , html_filename : str | None) -> str:
         """Mail name for a training report, sharing the html attachment's model suffix.
 
-        Disk files stay generic (``detailed_alpha_data.xlsx``). The suffix is the html
+        Disk files stay generic (``detailed_alpha_data.tar``). The suffix is the html
         stem from ``model_name`` through ``_at_<timestamp>`` when that token is present,
         so a recipient can match data and plot to the same html.
         """
@@ -259,21 +258,27 @@ class DetailedAlphaAnalysis(BaseCallBack):
                     df[col] = df[col].map(lambda x:f'{x:.3%}')
             self.logger.display(df , title = f'Table: {name.title()}:')
 
-        for name , vb_level in self.figure_vb_levels.items():
-            if not Proj.verbose(vb_level):
-                continue
-            self.logger.display(self.test_figures[name] , title = f'Figure: {name.title()}:')
+        from src.proj.db.io.figure import figure_io_lock
 
-        Save.dfs(
-            self.test_results , self.path_result_data , async_save = True ,
-            prefix='Detailed Alpha Analysis Datas' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+        if self.figure_vb_levels:
+            with figure_io_lock:
+                for name, vb_level in self.figure_vb_levels.items():
+                    if Proj.verbose(vb_level):
+                        self.logger.display(self.test_figures[name], title=f'Figure: {name.title()}:')
+
+        self.trainer.test_report_futures.append(save_report(self.path_result_data, self.test_results, prefix='Detailed Alpha Analysis Datas'))
         reports = [self.path_result_data]
         if self.plot_enabled and self.test_figures:
-            Save.figs(
-                self.test_figures , self.path_result_plot , async_save = True ,
-                prefix='Detailed Alpha Analysis Plots' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
-            reports.append(self.path_result_plot)
-            self.trainer.test_plot_written = True
+            deferred = getattr(self.trainer, 'deferred_test_pdf', None)
+            if deferred is not None:
+                deferred.submit(self.test_figures, self.path_result_plot)
+            else:
+                from src.proj.db.io.async_saver import AsyncSaver
+
+                self.trainer.test_pdf_future = AsyncSaver.figs(
+                    self.test_figures, self.path_result_plot,
+                    prefix='Detailed Alpha Analysis Plots', indent=self.indent + 1, vb_level=self.vb_level + 1)
+                reports.append(self.path_result_plot)
         primary = HtmlCatcher.PrimaryInstance
         html_filename = primary.filename if primary is not None else None
         for report in reports:
@@ -288,14 +293,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
         self.plot_enabled = False
         with self.analysis_scope():
             self.factor_test()
-        path = self.path_result_data
-        with TemporaryDirectory(dir=path.parent) as directory:
-            staged = Path(directory) / path.name
-            copy2(path, staged)
-            with pd.ExcelWriter(staged, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
-                for name, frame in self.test_results.items():
-                    frame.to_excel(writer, sheet_name=name)
-            staged.replace(path)
+        replace_sheets(self.path_result_data, self.test_results)
 
     def analysis_scope(self):
         from src.res.factor.util.classes.analysis_inputs import return_label_scope

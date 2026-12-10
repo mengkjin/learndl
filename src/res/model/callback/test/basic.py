@@ -3,6 +3,7 @@ Callback to perform basic test of RankIC
 """
 from __future__ import annotations
 from copy import copy
+from src.shared.model_report import BASIC_REPORT, report_name, save_report
 
 import pandas as pd
 import numpy as np
@@ -57,7 +58,7 @@ class BasicTestResult(BaseCallBack):
         return self.snap_folder.joinpath('test_by_date.feather')
     @property
     def path_result(self): 
-        return self.config.base_path.rslt('basic_test.xlsx')
+        return self.config.base_path.rslt(report_name(BASIC_REPORT))
 
     @property
     def stat_cols(self) -> list[str]:
@@ -214,7 +215,7 @@ class BasicTestResult(BaseCallBack):
                 rslt[f'{model_num}'] = df
             for key,df in rslt.items():
                 Save.df(df , self.snap_folder.joinpath(f'{key}.feather') , async_save = True , copy_for_safety = False , overwrite = True , vb_level = 'never') 
-            Save.dfs(rslt , self.path_result, async_save = True , prefix = 'Test Summary' , indent = self.indent + 1 , vb_level = self.vb_level + 1)
+            self.trainer.test_report_futures.append(save_report(self.path_result, rslt, prefix='Test Summary'))
 
     @staticmethod
     def _revert_col_names(df : pd.DataFrame) -> pd.DataFrame:

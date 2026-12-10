@@ -150,7 +150,9 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         return self
 
     def plot(self , show = False):
-        with self.logger.timer(f'{self.class_snake_name}.plot' , enter_vb = 2 , add_prefix = False):
+        from src.proj.db.io.figure import figure_io_lock
+
+        with figure_io_lock, self.logger.timer(f'{self.class_snake_name}.plot' , enter_vb = 2 , add_prefix = False):
             for task in self.tasks.values(): 
                 task.plot(show = show)
         return self

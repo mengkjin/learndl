@@ -22,6 +22,8 @@ from .future_utils import FutureUtils
 from ..training_history import TrainingRun, record_training
 
 if TYPE_CHECKING:
+    from concurrent.futures import Future
+    from .deferred_test_pdf import DeferredTestPDF
     from src.res.model.callback.monitor.display import StatusLogger
     from src.res.model.util.model_properties import Phase as ModelPropertyPhase
 
@@ -97,6 +99,9 @@ class BaseTrainer(BasePipeline):
             del self._config
         self.training_run: TrainingRun | None = None
         self.test_plot: bool | None = kwargs.pop('test_plot', None)
+        self.deferred_test_pdf: DeferredTestPDF | None = kwargs.pop('deferred_test_pdf', None)
+        self.test_report_futures: list[Future] = []
+        self.test_pdf_future: Future | None = None
         self._use_data = use_data
         self._kwargs = kwargs
 
@@ -322,6 +327,7 @@ class BaseTrainer(BasePipeline):
                     'manual', config.base_path.full_name, resource=resource, checkpointable=checkpoint_group() is not None))
 
         self.test_plot_written = False
+        self.test_pdf_future = None
         with ExitStack() as leases:
             if training_scheduler.available():
                 self.stage_setup(before_prepare=admit_fit)
@@ -356,6 +362,7 @@ class BaseTrainer(BasePipeline):
                 if evaluation is not None and evaluation.route == 'metrics':
                     with self.model_phase_log('test'):
                         evaluation.repair()
+                        self.wait_test_reports()
                     evaluation.finish()
                     return self
 
@@ -557,6 +564,17 @@ class BaseTrainer(BasePipeline):
         self.memory_tracker.mark('stage_summary_start')
         with self.logger.paragraph('Stage [Summary]' , 2):
             self.on_summarize_model()
+            self.wait_test_reports()
+
+    def wait_test_reports(self):
+        """Validate this model's writes even when the global saver already drained them."""
+        try:
+            for future in self.test_report_futures:
+                future.result()
+            if self.test_pdf_future is not None:
+                self.test_plot_written = bool(self.test_pdf_future.result())
+        finally:
+            self.test_report_futures.clear()
 
     def iter_model_num_date(self): 
         """iter of model_date and model_num , considering is_resuming"""

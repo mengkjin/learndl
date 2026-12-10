@@ -129,7 +129,7 @@ class AsyncSaver:
         remove all futures that are done or cancelled
         """
         with cls._futures_lock:
-            for future in cls._futures:
+            for future in list(cls._futures):
                 if future.done() or future.cancelled():
                     cls._futures.pop(future)
 

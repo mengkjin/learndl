@@ -1,6 +1,7 @@
 """Decide test-only resume work under the build lock using completed output receipts."""
 from __future__ import annotations
 
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -325,3 +326,14 @@ class EvaluationResume:
                     coverage=self.saved['coverage'] if self.route == 'metrics' else self.coverage,
                     basic_outputs=self.basic_outputs(),
                     plot_current=self.saved.get('plot_current') if self.probe_only else t.test_plot_written))
+        deferred = getattr(t, 'deferred_test_pdf', None)
+        if deferred is not None and deferred.future is not None:
+            deferred.on_saved = partial(_mark_plot_current, self.path)
+
+
+def _mark_plot_current(path: Path) -> None:
+    """Commit the plot flag only after the batch installed this run's PDF."""
+    if path.is_file():
+        receipt = json.loads(path.read_text())
+        receipt['plot_current'] = True
+        atomic_json(path, receipt)

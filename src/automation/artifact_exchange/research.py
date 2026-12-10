@@ -326,6 +326,12 @@ def register_report(source, run_id):
         delivery_log(f'report registration failed: {exc}', failed=True)
 
 
+def _superseded_reports(results):
+    from src.shared.model_report import REPORT_NAMES
+
+    return {Path(name).with_suffix('.xlsx').name for name in REPORT_NAMES if (results / name).is_file()}
+
+
 def model_result_specs(base, name, *, exclude_results=()):
     from .model_metadata import DIRECTORIES, metadata_files, migrate_model_html
 
@@ -333,9 +339,10 @@ def model_result_specs(base, name, *, exclude_results=()):
 
     specs = []
     results = base / 'results'
+    excluded = _superseded_reports(results) | set(exclude_results)
     members = tuple(path.relative_to(results).as_posix() for path in sorted(results.rglob('*'))
                     if path.is_file() and not path.is_symlink()
-                    and path.relative_to(results).as_posix() not in exclude_results
+                    and path.relative_to(results).as_posix() not in excluded
                     and not any(part.startswith('.') for part in path.relative_to(results).parts)
                     and path.relative_to(results).parts[0] not in ('optuna', 'tensorboard', 'factor_residual')
                     and path.name not in {'fitting_output.html', 'testing_output.html', 'fitting_testing_output.html'})
@@ -421,19 +428,32 @@ def model_run(trainer):
                     specs.extend(model_result_specs(base(), base.full_name, exclude_results=excluded))
                 else:
                     results = base.rslt()
+                    excluded.update(_superseded_reports(results))
                     members = tuple(p.relative_to(results).as_posix() for p in results.rglob('*')
-                                    if p.is_file() and p.relative_to(results).as_posix() not in excluded)
+                                    if p.is_file() and not p.is_symlink() and p.relative_to(results).as_posix() not in excluded
+                                    and not any(part.startswith('.') for part in p.relative_to(results).parts))
                     if members:
                         specs.append(ArtifactSpec(results, category='model_training', members=members))
                     events = base.rslt('tensorboard')
                     if any(events.rglob('*tfevents*')):
                         specs.append(ArtifactSpec(events, kind='tensorboard', category='model_training', name=base.full_name))
-                unique = {}
-                for spec in specs:
-                    key = (spec.source, spec.kind) if spec.kind == 'optuna' else (spec.source, spec.kind, spec.destination)
-                    unique.setdefault(key, replace(spec, category='model_training', experiment=base.full_name, run_id=run_id))
-                if unique:
-                    publish_safe('model_training', run_id, list(unique.values()), status, build=build)
+
+                def publish_outputs(include_pdf: bool | None = None) -> None:
+                    if include_pdf:
+                        specs.append(ArtifactSpec(base.rslt('detailed_alpha_plot.pdf'), category='model_training'))
+                    unique = {}
+                    for spec in specs:
+                        key = (spec.source, spec.kind) if spec.kind == 'optuna' else (spec.source, spec.kind, spec.destination)
+                        unique.setdefault(key, replace(spec, category='model_training', experiment=base.full_name, run_id=run_id))
+                    if unique:
+                        delivery_status = 'failed' if include_pdf is False else status
+                        publish_safe('model_training', run_id, list(unique.values()), delivery_status, build=build)
+
+                deferred = getattr(trainer, 'deferred_test_pdf', None)
+                if deferred is not None and deferred.future is not None:
+                    deferred.publish = publish_outputs
+                else:
+                    publish_outputs()
             else:
                 reason = 'autofix' if config is None else f'publisher inactive: enabled={config.enabled}, role={config.role}'
                 record = {'status': 'skipped', 'reason': reason}

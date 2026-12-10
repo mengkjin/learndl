@@ -1,12 +1,16 @@
-"""Export DataFrames to Excel and matplotlib figures to a single PDF."""
+"""Render Matplotlib figures to a PDF and atomically install the completed file."""
 from __future__ import annotations
-import os
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
 
 from src.proj.log import Logger
 from src.proj.core import strPath , lit
 from src.proj.util.functional.mpl_config import configure_matplotlib
 
-__all__ = ['figs_to_pdf']
+__all__ = ['figs_to_pdf', 'figure_io_lock']
+
+figure_io_lock = RLock()
 
 _NONCHAR_STRIP = str.maketrans({"\ufeff": "", "\ufffe": "", "\uffff": ""})
 
@@ -39,16 +43,27 @@ def figs_to_pdf(
     Returns:
         True when the PDF was written.
     """
-    configure_matplotlib()
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-    os.makedirs(os.path.dirname(path) , exist_ok=True)
-    with PdfPages(path) as pdf:
-        for key, fig in figs.items():
-            _sanitize_figure_text(fig)
-            pdf.savefig(fig)
+    if not figs:
+        return False
+    target = Path(path)
+    staged = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
+    with figure_io_lock:
+        configure_matplotlib()
+        import matplotlib.pyplot as plt
+        from matplotlib.backends.backend_pdf import PdfPages
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with PdfPages(staged) as pdf:
+                for fig in figs.values():
+                    _sanitize_figure_text(fig)
+                    pdf.savefig(fig)
+            staged.replace(target)
+        finally:
+            staged.unlink(missing_ok=True)
             if close:
-                plt.close(fig)
+                for fig in figs.values():
+                    plt.close(fig)
     if prefix: 
         Logger.footnote(f'{prefix} saved to {path}' , indent = indent , vb_level = vb_level)
     return True

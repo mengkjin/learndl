@@ -36,6 +36,10 @@ results/external/models/server/nn@modelAAA/<build>/
 
 `source_host` 是发布端配置中的稳定电脑名，init 默认取当时主机名，可指定 `--source-host server`。不要跟随 Wi-Fi 的 DHCP 主机名修改它。旧配置未包含该字段时首次发布把主机名保存在私有 state/source_host.json，后续继续使用；建议显式补入配置。
 
+模型测试将基础指标和详细分析保存为 `results/basic_test.tar` 和
+`results/detailed_alpha_data.tar`，每张表对应一个 Feather 文件。模型包按常规
+`results/` 成员投递；接收端索引同一构建的新包，模型预览可以逐表查看。
+
 项目档案从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目档案](#9-邮件档案和项目档案)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
 
 默认每层 ZIP 解压限制为 4 GiB、50,000 成员，配置的 `max_bytes` / `max_files` 同时用于接收与面板导入，外层清单计入限制。需要更大产物时两端同步调整配置并检查磁盘空间。包内已登记的所有文件完整归档，不按扩展名二次过滤。

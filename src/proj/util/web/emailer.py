@@ -91,7 +91,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         Email.send('Test Email' , 'This is a test email' , 'test@example.com' ,
                    project_attachments = True , attachments = ['path/to/additional.txt'])
         Email.send('Report' , 'body' , attachments = EmailAttachment(
-            'results/detailed_alpha_data.xlsx' , filename = 'detailed_alpha_data_gru.xlsx'))
+            'results/detailed_alpha_data.tar' , filename = 'detailed_alpha_data_gru.tar'))
     """
     max_message_bytes: int = MAX_BYTES
     smtp_server = _SMTPSetting('smtp_server')

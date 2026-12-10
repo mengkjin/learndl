@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from src.shared.model_report import REPORT_NAMES
+
 from .archive_paths import update_state
 from .core import _copy, atomic_json, digest, fsync_dir, real_tree, safe_path
 from src.shared.model_provenance import LOG_PHASES, METADATA_PATHS, PROPERTY_FILE, validate_build
@@ -362,6 +364,13 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
             'stamp': max(stamp, previous.get('stamp', '')) if fragment else stamp,
             'sequence': sequence, 'package': manifest['id'], 'run': '' if metrics_backfill else manifest['run_id'],
         }
+    for name in REPORT_NAMES:
+        canonical = f'results/{name}'
+        workbook = Path(canonical).with_suffix('.xlsx').as_posix()
+        if canonical in index['files'] and (target / canonical).is_file() and workbook in index['files']:
+            # The canonical report supersedes historical packets for this worksheet set.
+            real_tree(target / workbook).unlink(missing_ok=True)
+            index['files'].pop(workbook)
     if not metrics_backfill:
         status = manifest.get('status', 'success')
         index['runs'][manifest['run_id']] = {'stamp': stamp, 'status': status, 'package': manifest['id']}

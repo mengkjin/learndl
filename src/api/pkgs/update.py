@@ -58,7 +58,7 @@ class UpdateAPI:
         FactorAPI.update_pooling_factors(timeout = 3, missing_since=factor_start)
         FactorAPI.update_factor_stats(missing_since=factor_start)
         FactorAPI.export_factor_table()
-        ModelAPI.resume_testing(force_resume = True , daily_update_component = True)
+        ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
         TradingAPI.update()
         SummaryAPI.update()
         NotificationAPI.update()

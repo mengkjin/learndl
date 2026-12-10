@@ -180,7 +180,9 @@ class ExchangeTest(unittest.TestCase):
         results.mkdir()
         plot = results / 'detailed_alpha_plot.pdf'
         plot.write_bytes(b'previous run')
-        (results / 'detailed_alpha_data.xlsx').write_bytes(b'current data')
+        (results / '.plot.tmp').write_bytes(b'partial render')
+        (results / 'detailed_alpha_data.xlsx').write_bytes(b'superseded data')
+        (results / 'detailed_alpha_data.tar').write_bytes(b'current data')
         base = Mock(return_value=self.source)
         base.rslt.side_effect = results.joinpath
         base.full_name = 'nn@test'
@@ -197,9 +199,75 @@ class ExchangeTest(unittest.TestCase):
                     pass
                 specs = publish.call_args.args[2]
                 members = next(spec.members for spec in specs if spec.source == results)
-                self.assertIn('detailed_alpha_data.xlsx', members)
+                self.assertIn('detailed_alpha_data.tar', members)
+                self.assertNotIn('detailed_alpha_data.xlsx', members)
+                self.assertNotIn('.plot.tmp', members)
                 self.assertEqual(plot.name in members, wrote_plot)
         self.assertEqual(plot.read_bytes(), b'previous run')
+
+    def test_deferred_pdf_joins_same_model_package_only_after_install(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from src.automation.artifact_exchange import research
+        from src.res.model.util.trainer.deferred_test_pdf import DeferredTestPDF
+
+        results = self.source / 'results'
+        results.mkdir()
+        output = results / 'detailed_alpha_plot.pdf'
+        output.write_bytes(b'old PDF')
+        (results / 'detailed_alpha_data.tar').write_bytes(b'numeric results')
+        base = Mock(return_value=self.source)
+        base.rslt.side_effect = results.joinpath
+        base.full_name = 'nn@test'
+
+        def render(_figures, path):
+            path.write_bytes(b'new PDF')
+            return True
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(research, 'sandboxed', return_value=False),
+              patch.object(research.Config, 'load', return_value=self.pub),
+              patch('src.res.model.util.model_identity.build_identity', return_value={'name': 'test'}),
+              patch.object(research, 'publish_safe') as publish,
+              patch('src.res.model.util.trainer.deferred_test_pdf.figs_to_pdf', side_effect=render)):
+            pdf = DeferredTestPDF(pool)
+            trainer = SimpleNamespace(config=SimpleNamespace(base_path=base),
+                                      callback=SimpleNamespace(callbacks=[]), test_plot_written=False,
+                                      training_run=SimpleNamespace(run_id='daily'), deferred_test_pdf=pdf)
+            with research.model_run(trainer):
+                pdf.submit({}, output)
+            self.assertEqual(output.read_bytes(), b'old PDF')
+            publish.assert_not_called()
+            pdf.finish(model_succeeded=True)
+            self.assertEqual(output.read_bytes(), b'new PDF')
+            publish.assert_called_once()
+            self.assertEqual(publish.call_args.args[1], 'daily')
+            specs = publish.call_args.args[2]
+            self.assertIn(output, [spec.source for spec in specs])
+            self.assertTrue(any(spec.members == ('detailed_alpha_data.tar',) for spec in specs))
+
+    def test_model_report_bundle_supersedes_legacy_in_receiver_index(self):
+        import pandas as pd
+        from src.automation.artifact_exchange.model_builds import archived_builds
+        from src.shared.model_report import DETAIL_REPORT, ReportReader, write_report
+
+        old = self.source / 'detailed_alpha_data.xlsx'
+        native = self.source / DETAIL_REPORT
+        old.write_bytes(b'legacy report')
+        write_report(native, {'factor@ic_curve': pd.DataFrame({'date': [20261208], 'ic': [.2]})})
+        for n, source in enumerate((old, native, old)):
+            if n == 2:
+                old.write_bytes(b'late legacy packet')
+            spec = ArtifactSpec(source, category='model_training', experiment='nn@test')
+            build = {'name': 'build20261209.000000.0', 'fingerprint': '0' * 32}
+            self.assertEqual(publish_artifacts('model-training', f'report-{n}', [spec], config=self.pub,
+                                               build=build)[0]['status'], 'published')
+            self.assertEqual(receive(self.rec)[0]['status'], 'received')
+        (base, index), = archived_builds(self.rec)
+        self.assertNotIn('results/detailed_alpha_data.xlsx', index['files'])
+        self.assertFalse((base / 'results/detailed_alpha_data.xlsx').exists())
+        with ReportReader(base / 'results' / DETAIL_REPORT) as report:
+            self.assertEqual(report.table('factor@ic_curve').ic.tolist(), [.2])
+        self.assertTrue(old.is_file())
 
     def test_release_migrates_active_model_html_and_backs_up_originals(self):
         from runpy import run_path

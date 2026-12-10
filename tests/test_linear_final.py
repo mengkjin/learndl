@@ -219,7 +219,10 @@ class LinearScheduleTest(unittest.TestCase):
             ScheduleConfig.find_path(None, 'linear_unit')
 
     def test_predictor_has_no_checkpoint_and_preserves_single_stock_axis(self):
+        from src.res.model.model_module.module.linear import LinearPredictor
+
         model = get_predictor_module(self.config()).load_model()
+        assert isinstance(model, LinearPredictor)
         self.assertEqual(model.forward([torch.tensor([[[2.]]]), torch.tensor([[[4.]]])]).tolist(), [[6.]])
         self.assertEqual(model.forward(torch.tensor([[[2.]]])).shape, (1, 1))
         with self.assertRaises(RuntimeError):
@@ -282,7 +285,7 @@ class LinearScheduleTest(unittest.TestCase):
             first = Load.df(paths, key_column=None)
             self.assertEqual(set(first.date), {20240102, 20240103, 20240104})
             np.testing.assert_allclose(first.pred, first.secid * 3)
-            self.assertTrue(trainer.base_path.rslt('basic_test.xlsx').is_file())
+            self.assertTrue(trainer.base_path.rslt('basic_test.tar').is_file())
             self.assertFalse(any(trainer.base_path.archive().rglob('*.pt')))
             self.definition['model']['end_date'] = 20240105
             self.save_schedule()

@@ -37,6 +37,12 @@ current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
+Model evaluation saves `results/basic_test.tar` and
+`results/detailed_alpha_data.tar`. Each bundle contains one Feather file per
+report sheet. The model preview offers a read-only worksheet selector, and
+model comparison reads only the needed sheets. The version patch converts
+the two historical XLSX outputs. Older reports remain readable during rollout.
+
 FMP evaluations read and write portfolio and account snapshots under
 `snapshot/detailed_alpha/<task>/execution-daily-weights-v2/`. The first resume
 from an older snapshot rebuilds this evaluation from the available predictions.
@@ -76,7 +82,15 @@ requires matching feature/security axes and digests over the entire input
 window. Old dumps without digests and dates without a matching reference use
 the ordinary panels. Older label repair can still load labels separately.
 
-The daily entry defaults to `test_plot=False`. To regenerate a single build's
+The standalone resume-testing script defaults to `test_plot=True` and
+`wait_async_save=True`. Set `--no-test-plot` to keep the existing PDF and skip
+plotting and PDF creation. Set `--no-wait-async-save` to let a PDF render while
+the next model evaluates. Numeric results are still saved before moving on.
+The batch checks outstanding PDFs before summaries and delivery, and holds each
+affected model's lock through PDF installation and artifact preparation.
+For same-day repeat tests, pass `--no-forfeit-if-done`.
+
+The automatic daily update passes `test_plot=False`. To regenerate a single build's
 report with figures, import `ModelAPI` from `src.api.pkgs.model` and call
 `ModelAPI.test_model(model_name, resume=1, test_plot=True)`.
 Only a PDF generated in the current run is eligible for that run's delivery.
