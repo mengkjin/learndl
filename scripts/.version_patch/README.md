@@ -379,7 +379,10 @@ file sequence, training history and the logical approval checksum are preserved.
 
 On the production server the patch freezes the registered daily model list and
 market cutoff, then runs test-only evaluation from empty prediction and analysis
-snapshots using the saved configurations and weights. Standalone factor tests
+snapshots using the saved configurations and weights. The replay also rebuilds analysis
+families present in the source model's detailed snapshots, including historical
+screen and reinforce portfolios. Patch 002 verifies each prior portfolio and account
+before installing the staged results. Standalone factor tests
 are a separate daily list. Prior test snapshots and reports remain in
 `models/.version-patch-0.7.28-002/<type>/<model>/original/`. Installation and
 retries use per-model checksum plans. The next daily resume builds its coverage

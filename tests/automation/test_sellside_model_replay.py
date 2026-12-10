@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -12,6 +12,24 @@ repair = load_patch_support('0.7.14', 'sellside_tests')
 
 
 class SellsideModelReplayTest(unittest.TestCase):
+    def test_daily_replay_includes_source_families_without_changing_ordinary_evaluation(self):
+        from src.res.model.callback.test.detail import DetailedAlphaAnalysis, replay_saved_analysis_tasks
+        from src.res.model.util.config import ModelConfig
+        from src.res.model.util.trainer import BaseTrainer
+
+        live = self.root / 'models/nn/gru@history/snapshot/detailed_alpha'
+        staged = self.root / 'temporary/nn/gru@history'
+        for family in ('reinforce_fmp_test', 'screen_fmp_test', 't50_fmp_test'):
+            (live / family).mkdir(parents=True)
+        trainer = Mock(spec=BaseTrainer)
+        trainer.config = Mock(spec=ModelConfig)
+        trainer.config.base_path.base = staged
+        trainer.config.base_path.snapshot.return_value = staged / 'snapshot/detailed_alpha'
+        with replay_saved_analysis_tasks(self.root / 'models'):
+            self.assertEqual(DetailedAlphaAnalysis(trainer).tasks, 'factor,t50,screen,reinforce')
+            self.assertEqual(DetailedAlphaAnalysis(trainer, tasks=['optim']).tasks, 'optim,t50,screen,reinforce')
+        self.assertEqual(DetailedAlphaAnalysis(trainer).tasks, 'factor,t50')
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.ctx = SimpleNamespace(root=self.root, backup_dir=self.root / 'backup')
