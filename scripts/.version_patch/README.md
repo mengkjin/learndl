@@ -370,3 +370,13 @@ the original `build.json`, then updates the member's SHA-256 and size. A pending
 marker protects the interval between replacing the manifest and committing its
 index. Retry the patch to finish an interrupted replacement. Build identity,
 file sequence, training history and the logical approval checksum are preserved.
+
+### Daily model historical retest in 0.7.28/002
+
+On the production server the patch freezes the registered daily model list and
+market cutoff, then runs test-only evaluation from empty prediction and analysis
+snapshots using the saved configurations and weights. Standalone factor tests
+are a separate daily list. Prior test snapshots and reports remain in
+`models/.version-patch-0.7.28-002/<type>/<model>/original/`. Installation and
+retries use per-model checksum plans. The next daily resume builds its coverage
+receipt from the new results. Receiver machines record a no-op.

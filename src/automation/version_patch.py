@@ -352,9 +352,8 @@ def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> Migrati
                 raise MigrationError(f'Successful patch changed or disappeared: {row["patch"]}')
     pending = [patch for patch in patches.values() if version_key(baseline or current) < version_key(patch.version)
                and (patch.id not in latest or latest[patch.id]['status'] != 'success')]
-    # The published 0.7.14 follow-up repairs existing backtests on hosts that
-    # already completed /001. Keep the guard for unreviewed retroactive patches.
-    if any(version_key(patch.version) <= version_key(current) and patch.id != '0.7.14/002'
+    # Explicit model-test follow-ups can run on hosts that already completed /001.
+    if any(version_key(patch.version) <= version_key(current) and patch.id not in ('0.7.14/002', '0.7.28/002')
            for patch in pending):
         raise MigrationError('A new patch was added to an already applied version')
     unfinished = [row for row in latest.values() if row['status'] != 'success']

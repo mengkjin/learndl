@@ -424,6 +424,17 @@ def verify(ctx):
         self.commit()
         self.assertIn('already applied', version.admission_reason(self.root, self.runtime) or '')
 
+    def test_daily_model_retest_after_0728_already_applied(self):
+        self.release('0.7.28')
+        body = 'def apply(ctx): pass\ndef verify(ctx): return True\n'
+        self.patch_file('0.7.28', '001_training_metrics', body)
+        self.commit()
+        self.assertEqual(self.apply()['patches'], ['0.7.28/001'])
+        self.patch_file('0.7.28', '002_retest_daily_models', body)
+        self.commit()
+        self.assertEqual(self.apply()['patches'], ['0.7.28/002'])
+        self.assertEqual(self.apply()['patches'], [])
+
     def test_interruption_between_patches_of_same_version_requires_completion(self):
         self.release('0.7.2')
         for name in ('001_first', '002_second'):

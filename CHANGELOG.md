@@ -4,6 +4,8 @@
 
 ## v0.7.28
 
+- 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。已完成 001 的服务器仍可执行 002。[补丁说明](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
+
 - 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`，完整工作簿保存到 `snapshot/metrics_full/`。FactorSeq 比较优先读取精简版，并兼容旧的完整工作簿路径。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。
 - `metadata/model_manifest.json` 按完整配置的内容摘要去重。节点保留有效配置引用、训练记录和权重校验。原验收摘要继续有效。
 - 版本补丁 `0.7.28/001` 同时迁移完整指标目录、补齐精简结果、压缩现有模型清单并保留 gzip 原件。补丁按源文件和摘要的校验和恢复进度，重试沿用原始清单验收记录。接收端同步精简 external build 的清单并更新索引；历史指标投递只更新文件和回执，保留训练状态、时间与运行记录。[升级说明](scripts/.version_patch/README.md#training-metrics-in-0728)
