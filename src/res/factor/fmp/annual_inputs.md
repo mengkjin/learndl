@@ -10,6 +10,8 @@ its exclusion flags.
 The reader lazily loads the annual files. Requests for an uncovered date,
 missing price, or nonconsecutive return use the existing daily data interfaces.
 A missing universe date uses the daily universe with disk writes disabled.
+An explicitly configured prepared universe uses its own source and freshness
+checks for all requested dates, even when annual membership covers them.
 Training and standalone resume testing never build or refresh these files.
 Factor evaluation computes forward labels and loads risk exposures through the
 live data interfaces. Forward labels are shared in memory within the callback.
@@ -18,6 +20,8 @@ Daily update rebuilds the latest year before resume testing. The first refresh
 with data in a new year also completes the preceding year's last return.
 A refresh after a gap rebuilds years from the last published coverage.
 Publication replaces a small pointer atomically after validating the new files.
+Market partitions must contain every locally available trading date for their
+year. Membership partitions can be sparse when daily universe files are absent.
 Readers retain open handles to their chosen files across publication and
 cleanup. An interrupted build before the pointer switch leaves the old
 generation available. A local refresh error is logged and the previous

@@ -99,6 +99,20 @@ class AnnualInputsTest(TestCase):
         self.assertEqual(len(list(self.root.glob('generation-*'))), 1)
         self.assertTrue(annual.verify())
 
+    def test_market_partition_missing_a_day_fails_verification(self):
+        annual.rebuild()
+        folder = self.root / (self.root / 'current').read_text()
+        path = folder / '2024-market.feather'
+        pd.read_feather(path).iloc[:1].to_feather(path)
+        with self.assertRaisesRegex(ValueError, 'Missing trading dates'):
+            annual.verify()
+
+    def test_required_prepared_universe_checked_even_with_annual_coverage(self):
+        annual.rebuild()
+        source = Universe('top-1000', prepared_root=self.interim / 'absent', prepared_mode='required')
+        with self.reader(self.dates) as reader, self.assertRaisesRegex(FileNotFoundError, 'no prepared universe'):
+            reader.universe(self.dates, source)
+
     def test_missing_prices_are_not_fabricated_as_zero(self):
         with patch.object(annual, '_market', side_effect=lambda ds: self.market(ds).assign(return_close=np.nan)):
             annual.rebuild()

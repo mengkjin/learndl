@@ -97,6 +97,8 @@ def _validate(kind: str, frame: pd.DataFrame, dates: list[int]) -> None:
             or frame.duplicated(['date', 'secid']).any()
             or not set(frame.date.unique()).issubset(dates)):
         raise ValueError(f'Invalid annual portfolio {kind} data for {dates[0] // 10000}')
+    if kind == 'market' and set(frame.date.unique()) != set(dates):
+        raise ValueError(f'Missing trading dates in annual market data for {dates[0] // 10000}')
 
 
 def rebuild(years: Iterable[int] | None = None, *, daily: bool = False) -> list[int]:
@@ -280,10 +282,13 @@ class AnnualPortfolioInputs:
             columns={'industry': 'indus'}).astype(object)
 
     def universe(self, dates: Iterable[int], source: Universe):
+        dates = sorted(set(map(int, dates)))
+        if source.prepared_mode != 'off':
+            return source.get(dates, write_cache=False).rename('univ')
         required = ['st', 'lowprice', 'bse', 'loser', 'warnst']
         frames = []
         missing = []
-        for date in sorted(set(map(int, dates))):
+        for date in dates:
             day = self._day('membership', date)
             if day is None or not set(required).issubset(day.columns) or day[required].isna().any().any():
                 missing.append(date)
