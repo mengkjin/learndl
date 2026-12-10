@@ -460,6 +460,50 @@ class DashboardTest(unittest.TestCase):
             if names:
                 self.assertEqual(listing['running_patches'][0]['output_tail'], 'Copied 3/8')
 
+    def test_stale_task_list_warns_when_patch_progress_stops_or_recovery_window_expires(self):
+        from src.api.task_monitor.patch_progress import FILENAME
+        from src.shared.file_ops import atomic_json
+
+        now = time.time()
+        heartbeat = self.publisher.shared / 'heartbeat.json'
+        progress = self.publisher.shared / FILENAME
+        atomic_json(heartbeat, {'sampled_at': now - 3600})
+        cases = [
+            ({'status': 'running', 'sampled_at': now}, 'patchingSample'),
+            ({'status': 'running', 'sampled_at': now - 181}, 'delayedSample'),
+            ({'status': 'running', 'sampled_at': 'unknown'}, 'delayedSample'),
+            ({'status': 'ready', 'sampled_at': now, 'last_patch_at': now - 10}, 'resumingSample'),
+            ({'status': 'ready', 'sampled_at': now, 'last_patch_at': now - 181}, 'delayedSample'),
+            ({'status': 'failed', 'sampled_at': now}, 'delayedSample'),
+        ]
+        for sample, expected in cases:
+            with self.subTest(sample=sample):
+                atomic_json(progress, sample)
+                packet = self.get_json('/api/running', query={'view': 'combined', 'computer': self.host})
+                self.assertEqual(packet['servers'][0]['sample_status'], expected)
+                if expected == 'delayedSample':
+                    warning, = packet['warnings']
+                    self.assertEqual(warning['title'][1], 'Task list update delayed')
+                    self.assertEqual(warning['fields'][0]['timestamp'], now - 3600)
+                else:
+                    self.assertEqual(packet['warnings'], [])
+        atomic_json(heartbeat, {'sampled_at': time.time()})
+        packet = self.get_json('/api/running', query={'view': 'combined', 'computer': self.host})
+        self.assertEqual(packet['servers'][0]['sample_status'], '')
+        self.assertEqual(packet['warnings'], [])
+
+    def test_short_patch_transitions_with_recent_task_sample(self):
+        from src.api.task_monitor.web_api import snapshot_status
+
+        host = {'sampled_at': 980, 'version_patch': {'status': 'running', 'sampled_at': 998, 'started': 990}}
+        self.assertEqual(snapshot_status(host, 1000), 'patchingSample')
+        resumed = dict(host, sampled_at=999)
+        self.assertEqual(snapshot_status(resumed, 1065), 'waitingSample')
+        host['version_patch'] = {'status': 'ready', 'last_patch_at': 999}
+        self.assertEqual(snapshot_status(host, 1000), 'resumingSample')
+        host['sampled_at'] = 999
+        self.assertEqual(snapshot_status(host, 1000), '')
+
     def test_remote_v1_host_with_same_task_id_loads_its_own_output(self):
         legacy = self.root / 'shared' / 'runtime' / 'legacy'
         from src.api.task_monitor.remote import task_key
@@ -721,8 +765,16 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('.monitor-warning-summary')).to_be_hidden()
             atomic_json(heartbeat, {'sampled_at': time.time() - 181})
             page.locator('#refresh-page').click()
-            expect(page.locator('.monitor-warning-summary')).to_contain_text('Sampling or sync delayed')
+            expect(page.locator('.monitor-warning-summary')).to_contain_text('Task list update delayed')
+            from src.api.task_monitor.patch_progress import FILENAME
+
+            atomic_json(self.publisher.shared / FILENAME, {'status': 'running', 'sampled_at': time.time()})
+            page.locator('#refresh-page').click()
+            expect(page.locator('#sample')).to_contain_text('Applying a patch')
+            expect(page.locator('#sample')).to_contain_text('Last task list sample')
+            expect(page.locator('.monitor-warning-summary')).to_be_hidden()
             expect(page.locator('.card[data-task-id="run"]')).to_contain_text('Running')
+            atomic_json(self.publisher.shared / FILENAME, {'status': 'ready', 'sampled_at': time.time()})
             atomic_json(heartbeat, {'sampled_at': time.time()})
             page.locator('#refresh-page').click()
             expect(page.locator('.monitor-welcome')).to_have_text('Welcome to Learndl Monitor')

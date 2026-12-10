@@ -67,7 +67,10 @@ const words = {
   noHosts: ['等待 Syncthing 同步服务器快照', 'Waiting for server snapshots in Syncthing'],
   firstSample: ['等待首次采样', 'Waiting for first sample'],
   waitingSample: ['等待新快照', 'Waiting for a new snapshot'],
-  delayedSample: ['采样或同步延迟', 'Sampling or sync delayed'],
+  delayedSample: ['任务列表更新延迟', 'Task list update delayed'],
+  patchingSample: ['正在应用补丁，任务列表暂未刷新', 'Applying a patch. The task list has not refreshed yet.'],
+  resumingSample: ['补丁已结束，等待任务列表恢复', 'Patch finished. Waiting for the task list to refresh.'],
+  lastTaskSample: ['任务列表上次采样', 'Last task list sample'],
   syncing: ['部分输出正在同步', 'Some output is still syncing'],
   collecting: ['服务器正在收集日志', 'Server is collecting output'],
   missing: ['源日志有缺失', 'Some source output is missing'],
@@ -302,7 +305,12 @@ function renderComputers(localComputer) {
   const messages = hosts.filter(server => ['all', 'remote', server.id].includes(computer))
     .flatMap(server => {
       const status = server.sample_status;
-      return status ? [server.name + ' · ' + t(status)] : [];
+      if (!status) return [];
+      const details = [server.name, t(status)];
+      if (['patchingSample', 'resumingSample'].includes(status) && server.sampled_at) {
+        details.push(t('lastTaskSample') + ' ' + date(server.sampled_at));
+      }
+      return [details.join(' · ')];
     });
   if (computer === 'remote' && !hosts.length) messages.push(t('noHosts'));
   $('sample').textContent = messages.join('   |   ');

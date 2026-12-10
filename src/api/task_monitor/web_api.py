@@ -12,7 +12,7 @@ from dataclasses import asdict, replace
 from functools import cached_property
 
 from src.api.task_monitor import training_titles
-from src.api.learndl_monitor.warning import MonitorWarning, WarningSolution
+from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
 from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
@@ -32,6 +32,7 @@ TERMINAL = {'complete', 'error', 'killed', 'paused', 'skipped'}
 HISTORY_BYTES = 64 * 1024
 PAGE_SIZE = 50
 MAX_KEYWORDS = 32
+SAMPLE_DELAY_SECONDS = 180
 
 
 def category_request(params):
@@ -59,19 +60,37 @@ def group_display_names(names, groups):
     return names
 
 
-def snapshot_status(server, now):
-    sampled = server['sampled_at']
-    if type(sampled) not in (int, float) or not sampled or (type(sampled) is float and not math.isfinite(sampled)):
+def recent_sample(stamp: object, now: float) -> bool:
+    return (isinstance(stamp, (int, float)) and not isinstance(stamp, bool)
+            and now - SAMPLE_DELAY_SECONDS <= stamp <= now + SAMPLE_DELAY_SECONDS)
+
+
+def snapshot_status(host, now):
+    sampled = host['sampled_at']
+    valid_sample = type(sampled) in (int, float) and sampled > 0 and math.isfinite(sampled)
+    fresh = valid_sample and sampled >= now - 60
+    progress = host.get('version_patch') or {}
+    if progress.get('status') == 'running' and recent_sample(progress.get('sampled_at'), now):
+        started = progress.get('started')
+        if not valid_sample or (sampled < progress['sampled_at'] and (
+                not fresh or (isinstance(started, (float, int)) and sampled < started))):
+            return 'patchingSample'
+    completed = progress.get('last_patch_at')
+    if (progress.get('status') == 'ready' and recent_sample(completed, now)
+            and (not valid_sample or sampled < completed)):
+        return 'resumingSample'
+    if fresh:
+        return ''
+    if not valid_sample:
         return 'firstSample'
-    if sampled < now - 180:
-        return 'delayedSample'
-    return 'waitingSample' if sampled < now - 60 else ''
+    return 'delayedSample' if sampled < now - SAMPLE_DELAY_SECONDS else 'waitingSample'
 
 
 def snapshot_warning(server):
     return MonitorWarning(
-        f"remote-snapshot:{server['id']}", ('采样或同步延迟', 'Sampling or sync delayed'),
-        source=(server['name'], server['name']), sampled_at=server['sampled_at'],
+        f"remote-snapshot:{server['id']}", ('任务列表更新延迟', 'Task list update delayed'),
+        source=(server['name'], server['name']),
+        fields=[WarningField(('任务列表上次采样', 'Last task list sample'), timestamp=server['sampled_at'])],
         solutions=[WarningSolution('open', ('查看计算机', 'View computer'),
                                    'open_task_host', {'computer': server['id']})],
     )
@@ -233,7 +252,7 @@ class TaskCenter:
                           not known.intersection([row['task_id'], *(part['task_id'] for part in row.get('parts', ()))])]
             if not owned or candidates:
                 server = {key: host[key] for key in ('id', 'name', 'sampled_at')}
-                server['sample_status'] = snapshot_status(server, now) if host['live'] else ''
+                server['sample_status'] = snapshot_status(host, now) if host['live'] else ''
                 servers.append(server)
                 if server['sample_status'] == 'delayedSample':
                     warnings.append(snapshot_warning(server).payload())
