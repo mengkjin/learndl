@@ -28,7 +28,7 @@ const recover = document.getElementById('recover-archive');
 recover?.addEventListener('click', async () => {
   const {pid, created, token} = recover.dataset;
   const english = document.documentElement.lang === 'en';
-  if (!window.confirm(english ? `Restart Project Archive process ${pid}?` : `确认重启项目档案进程 ${pid}？`)) return;
+  if (!window.confirm(english ? `Restart Project Console process ${pid}?` : `确认重启项目控制台进程 ${pid}？`)) return;
   recover.disabled = true;
   try {
     const response = await fetch('/api/action', {

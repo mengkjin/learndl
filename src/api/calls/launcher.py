@@ -76,7 +76,7 @@ class DirectCallHub(DirectCall):
                 'Train a schedule model (schedule_model in scripts/4_train). '
                 'Pick schedule_name, resume, short_test, and optional date range.'
             ),
-            'Learndl Monitor': 'Restart the control process and Project Archive, then open the browser.',
+            'Learndl Monitor': 'Restart the control process and Project Console, then open the browser.',
             'Non-Research Operations': 'Submenu: watchdog, tests, project auto-fix, code checks, and file preview.',
             'Research Operations': 'Submenu: data updates/rebuild, model archive, and schedule work list.',
             'Run Pipeline Script': 'Submenu: pick a numbered script from scripts/ to run in a new pane.',
@@ -314,7 +314,7 @@ class DirectCallHub(DirectCall):
                     title='DirectCall Hub — what do you want to do?',
                     help_description=(
                         'Project Upgrade and Train Schedule Model open split panes. '
-                        'Learndl Monitor restarts Project Archive without opening a new terminal pane. '
+                        'Learndl Monitor restarts Project Console without opening a new terminal pane. '
                         'The remaining entries open submenus. '
                         'Submenus offer « Back (q) » to return here; use /quit to exit the hub.'
                     ),

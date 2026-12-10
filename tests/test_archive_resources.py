@@ -1,4 +1,4 @@
-"""Verify process accounting for Project Archive's resource panel."""
+"""Verify process accounting for Project Console's resource panel."""
 from __future__ import annotations
 
 from types import SimpleNamespace

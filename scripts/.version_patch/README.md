@@ -347,7 +347,7 @@ Enable the usual publisher and receiver for delivery. Each package uses the
 source model's build identity and contains only compact workbooks. Check the
 attempt's `backup/training-metrics.json` for delivery status. If Syncthing is
 unavailable, a verified package stays in the publisher outbox for normal retry.
-In Project Archive, open the matching build and look under Results for the
+In Project Console, open the matching build and look under Results for the
 metrics workbooks. An external build with a legacy workbook on disk can be
 backfilled locally. Other external builds receive their summaries from the
 publisher. Update the receiver before processing backfill packets. The receiver

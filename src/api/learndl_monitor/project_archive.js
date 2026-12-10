@@ -1,4 +1,4 @@
-/* Project Archive tabs and shared service controls. */
+/* Project Console tabs and shared service controls. */
 function experimentName(row) {
   const parts = (row.archive_source || row.display_source || row.source || '').split(/[\\/]/).filter(Boolean);
   const build = parts.findIndex(part => /^build\d{8}\./.test(part));
@@ -32,7 +32,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const taskModes = new Map(), mailStates = new Map();
   const toolbarHelp = {
     'project-status-toggle': ['查看计算机状态、管理实例和维护服务', 'Check computer status, manage instances, and maintain services'],
-    'settings-toggle': ['打开项目档案设置', 'Open Project Archive settings'],
+    'settings-toggle': ['打开项目控制台设置', 'Open Project Console settings'],
     'refresh-page': ['刷新当前标签和服务状态', 'Refresh the current tab and service status'],
   };
   let taskMode = 'running';
@@ -732,7 +732,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     drawWarnings();
   }
   function labels() {
-    find('archive-tabs').setAttribute('aria-label', tr('项目档案标签', 'Project Archive tabs'));
+    find('archive-tabs').setAttribute('aria-label', tr('项目控制台标签', 'Project Console tabs'));
     find('archive-links').replaceChildren(...settings.navigation().filter(settings.visible).map(key => {
       const link = document.createElement('a');
       link.textContent = tr(...titles[key]);

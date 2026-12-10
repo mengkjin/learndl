@@ -31,7 +31,7 @@ SERVICES = {
     'mail_archive': {'zh': '邮件档案', 'en': 'Mail Archive', 'port': 8506, 'entry': 'src.api.learndl_monitor.mail_archive'},
     'model_preview': {'zh': '模型预览', 'en': 'Model Preview', 'port': 8507, 'entry': 'src.api.learndl_monitor.model_preview'},
     'model_management': {'zh': '模型管理', 'en': 'Model Management', 'port': 8508, 'entry': 'src.api.learndl_monitor.model_management'},
-    'experiments': {'zh': '项目档案', 'en': 'Project Archive', 'port': 8505, 'entry': 'src.api.learndl_monitor.experiments'},
+    'experiments': {'zh': '项目控制台', 'en': 'Project Console', 'port': 8505, 'entry': 'src.api.learndl_monitor.experiments'},
 }
 MODEL_SERVICES = {'preview': 'model_preview', 'manage': 'model_management'}
 ARCHIVE_SERVICES = {**MODEL_SERVICES, 'compare': 'compare', 'storage': 'storage',

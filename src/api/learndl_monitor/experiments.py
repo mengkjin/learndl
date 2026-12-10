@@ -516,7 +516,7 @@ def main():
                 if files:
                     changes.append({'name': name, 'files': files, **target})
 
-            add(('项目档案', 'Project Archive'), project_code(archive_started),
+            add(('项目控制台', 'Project Console'), project_code(archive_started),
                 id='experiments', pid=archive_process.pid, created=archive_started)
             guest = is_guest(self.headers)
             services = [service for view, service in ARCHIVE_SERVICES.items() if view != 'manage' or not guest]

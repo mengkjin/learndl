@@ -1,4 +1,4 @@
-/* Model selection, request state and result charts for Project Archive. */
+/* Model selection, request state and result charts for Project Console. */
 function mountModelCompare(root, {token, language, state, guest}) {
   root.classList.add('compare-page');
   const abort = new AbortController();

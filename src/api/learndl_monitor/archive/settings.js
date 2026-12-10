@@ -1,11 +1,11 @@
-/* Project Archive preferences, service maintenance, and shared restart results. */
+/* Project Console preferences, service maintenance, and shared restart results. */
 function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences, changed, onResearch, openResearch}) {
   const find = id => document.getElementById(id);
   const caption = key => tr(...titles[key]);
   const titleFor = id => {
     const key = Object.keys(serviceIds).find(key => serviceIds[key] === id);
     if (key) return caption(key);
-    return ({experiments:tr('项目档案','Project Archive'), research:tr('研究工作台','Research Workbench')})[id] || id;
+    return ({experiments:tr('项目控制台','Project Console'), research:tr('研究工作台','Research Workbench')})[id] || id;
   };
   let snapshot, archiveStatus, pending = false, reloading = false;
   let lastPoll = 0;
@@ -131,9 +131,9 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
           await restart(targets);
         } catch (error) { showError(error); }
       }),
-      maintenance(tr('停止项目档案','Stop Project Archive'),
+      maintenance(tr('停止项目控制台','Stop Project Console'),
         tr('停止档案网页、受管子服务和实验实例。可在停止页重新启动档案。','Stop the archive web service, its managed services, and experiments. Reopen the archive from the exit page.'), async () => {
-        if (!confirm(tr('停止项目档案及其受管服务？','Stop Project Archive and its managed services?'))) return;
+        if (!confirm(tr('停止项目控制台及其受管服务？','Stop Project Console and its managed services?'))) return;
         try {
           const {services} = await api('control/services');
           const row = services.find(item => item.id === 'experiments');

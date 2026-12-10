@@ -1,4 +1,4 @@
-"""Project Archive's model comparison worker."""
+"""Project Console's model comparison worker."""
 from __future__ import annotations
 
 from .library_server import main

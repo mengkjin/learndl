@@ -1,4 +1,4 @@
-"""Exercise the Project Archive comparison against saved model reports and logs."""
+"""Exercise the Project Console comparison against saved model reports and logs."""
 from __future__ import annotations
 
 import importlib

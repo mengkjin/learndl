@@ -114,7 +114,7 @@ def _restart_archive() -> int:
     updated = manager.snapshot('experiments')
     if updated['error'] or not updated['url'] or updated['pid'] == pid:
         reason = updated['error'] or 'The new process did not become ready'
-        raise RuntimeError(f'Project Archive could not be started: {reason}. See {STATE / "experiments.log"}')
+        raise RuntimeError(f'Project Console could not be started: {reason}. See {STATE / "experiments.log"}')
     return updated['port']
 
 
@@ -122,7 +122,7 @@ def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--serve', action='store_true')
-    mode.add_argument('--restart', action='store_true', help='Restart the control service and Project Archive')
+    mode.add_argument('--restart', action='store_true', help='Restart the control service and Project Console')
     parser.add_argument('--port', type=int, default=8500)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
@@ -187,12 +187,12 @@ def main():
             if path == '/stopped':
                 current = manager.snapshot('experiments')
                 if current['state'] == 'stopping':
-                    message = ('正在退出项目档案…', 'Stopping Project Archive…')
+                    message = ('正在退出项目控制台…', 'Stopping Project Console…')
                     refresh = True
                 elif current['state'] == 'stopped' and not current.get('error'):
-                    message = ('项目档案已退出。', 'Project Archive has stopped.')
+                    message = ('项目控制台已退出。', 'Project Console has stopped.')
                 else:
-                    message = ('项目档案尚未退出。', 'Project Archive has not stopped.')
+                    message = ('项目控制台尚未退出。', 'Project Console has not stopped.')
             else:
                 with operations:
                     current = manager.snapshot('experiments')
@@ -210,12 +210,12 @@ def main():
                         self.send_header('Location', destination)
                         self.end_headers()
                         return
-                    message = ('正在连接项目档案…', 'Connecting to Project Archive…')
+                    message = ('正在连接项目控制台…', 'Connecting to Project Console…')
                 elif current['state'] in ('starting', 'stopping', 'restarting'):
-                    message = ('正在等待项目档案就绪…', 'Waiting for Project Archive…')
+                    message = ('正在等待项目控制台就绪…', 'Waiting for Project Console…')
                     refresh = True
                 else:
-                    message = ('项目档案无法启动。', 'Project Archive could not start.')
+                    message = ('项目控制台无法启动。', 'Project Console could not start.')
                     code = 503
             page = (Path(__file__).parent / 'archive' / 'connect.html').read_text()
             guest = is_guest(self.headers)
@@ -226,20 +226,20 @@ def main():
                     and type(pid) is int and type(created) in (int, float)):
                 if recovery or current['state'] == 'unavailable':
                     refresh = False
-                    label = f'Restart Project Archive (PID {pid})' if english else f'重启项目档案（PID {pid}）'
+                    label = f'Restart Project Console (PID {pid})' if english else f'重启项目控制台（PID {pid}）'
                     control = (f'<button id="recover-archive" data-pid="{pid}" data-created="{created}" '
                                f'data-token="{token}">{label}</button>')
                 else:
                     href = '/?' + urlencode([*params, ('recovery', '1')])
-                    label = 'Recover Project Archive' if english else '恢复项目档案'
+                    label = 'Recover Project Console' if english else '恢复项目控制台'
                     control = f'<a href="{escape(href, quote=True)}">{label}</a>'
             page = page.replace('__RECOVERY_CONTROL__', control)
             values = {
                 '__LANG__': 'en' if english else 'zh',
-                '__TITLE__': 'Project Archive' if english else '项目档案',
+                '__TITLE__': 'Project Console' if english else '项目控制台',
                 '__MESSAGE__': message[english],
                 '__ARCHIVE_DESTINATION__': destination,
-                '__OPEN__': 'Open Project Archive' if english else '打开项目档案',
+                '__OPEN__': 'Open Project Console' if english else '打开项目控制台',
                 '__ERROR__': error,
             }
             for marker, value in values.items():

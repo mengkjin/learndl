@@ -1,4 +1,4 @@
-/* Native Storage Insights tab in Project Archive. */
+/* Native Storage Insights tab in Project Console. */
 function mountStorageInsights(root, {api, base, lang, reportWarnings}) {
   const el = id => root.getElementById(id);
   const staleAfterDays = 7;

@@ -1,4 +1,4 @@
-/* Project Archive shell and managed instance list. */
+/* Project Console shell and managed instance list. */
 import {mountTaskDashboard} from '/archive-task-dashboard.js';
 const tokenMeta = document.querySelector('meta[name="archive-token"]');
 const token = () => tokenMeta.content;
@@ -58,7 +58,7 @@ function percent(value) {
   return Number.isFinite(value) ? new Intl.NumberFormat(lang, {maximumFractionDigits:1}).format(value) + '%' : '—';
 }
 function resourceServiceName(row) {
-  if (row.service === 'experiments') return t('项目档案网页服务','Project Archive web service');
+  if (row.service === 'experiments') return t('项目控制台网页服务','Project Console web service');
   const instance = status?.instances.find(item => item.pid === row.pid && item.created === row.created);
   const name = groupNames[row.service] ? t(...groupNames[row.service]) : row.service;
   return instance ? name + ' · ' + experimentName(instance) : name;
@@ -92,7 +92,7 @@ function renderResources() {
   const table = node('table');
   table.className = 'archive-resource-table';
   const headings = table.createTHead().insertRow();
-  for (const label of [t('项目档案与服务','Project Archive and services'), 'CPU', t('内存 RSS','Memory RSS')]) {
+  for (const label of [t('项目控制台与服务','Project Console and services'), 'CPU', t('内存 RSS','Memory RSS')]) {
     const heading = node('th',label);
     heading.scope = 'col';
     headings.append(heading);
@@ -388,7 +388,7 @@ async function refresh() {
 }
 function labels() {
   monitorNavigation.apply(lang);
-  document.title = $('title').textContent = t('项目档案','Project Archive');
+  document.title = $('title').textContent = t('项目控制台','Project Console');
   archive.labels();
   renderResources();
   $('archive-open-instances-heading').textContent = t('运行中的实例','Running instances');

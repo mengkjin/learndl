@@ -40,7 +40,7 @@ results/external/models/server/nn@modelAAA/<build>/
 `results/detailed_alpha_data.tar`，每张表对应一个 Feather 文件。模型包按常规
 `results/` 成员投递；接收端索引同一构建的新包，模型预览可以逐表查看。
 
-项目档案从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目档案](#9-邮件档案和项目档案)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
+项目控制台从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目控制台](#9-邮件档案和项目控制台)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
 
 默认每层 ZIP 解压限制为 4 GiB、50,000 成员，配置的 `max_bytes` / `max_files` 同时用于接收与面板导入，外层清单计入限制。需要更大产物时两端同步调整配置并检查磁盘空间。包内已登记的所有文件完整归档，不按扩展名二次过滤。
 
@@ -165,7 +165,7 @@ PYCONFIG
 .venv/bin/python -m src.automation.artifact_exchange doctor
 ```
 
-若配置不存在，使用上面的 publisher init 命令。更新后的下一次研究执行会使用新批次协议；旧待发快照仍可 retry，接收器兼容 v1。Mac 的 launchd 每次启动新的 Python 进程，无需改变五分钟周期。更新项目档案的代码后，从控制台重启相应服务再刷新页面。
+若配置不存在，使用上面的 publisher init 命令。更新后的下一次研究执行会使用新批次协议；旧待发快照仍可 retry，接收器兼容 v1。Mac 的 launchd 每次启动新的 Python 进程，无需改变五分钟周期。更新项目控制台的代码后，从控制台重启相应服务再刷新页面。
 
 ## 4. 首次手动验收
 
@@ -294,21 +294,21 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
 
 卸载接收任务保留数据、配置及回执。停止自动发布将服务器配置 `enabled` 改为 false。删除正式 Syncthing folder 配置前先确认没有未收取包。后续如需重新进行联网稳定性测试，请另建独立测试共享。
 
-## 9. 邮件档案和项目档案
+## 9. 邮件档案和项目控制台
 
 更新两端代码后先用 `doctor` 核对角色、共享路径和固定的 `source_host`。本机继续使用现有接收任务。
-CLI 或控制进程入口（8500）会启动并打开项目档案（8505）。打开「邮件档案」时按需启动邮件服务（8506），
+CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）。打开「邮件档案」时按需启动邮件服务（8506），
 原邮件书签会跳转到该标签并保留运行筛选。邮件档案的警告可定位清单异常、邮件元数据异常或已登记文件缺失的批次。
 
 从顶部打开「项目管理」，可以查看计算机状态，在「服务维护」下的「运行中的实例」启停和重启邮件、任务、模型和存储服务，并按类型查看 TensorBoard／Optuna 实例和数量上限。
 从模型预览打开实验，关闭标签后后台服务仍运行。「项目管理」提供本机和服务器的版本与补丁信息。管理员可以在「服务维护」重启服务
-或停止项目档案及其受管服务，也可以在「运行日志」选择服务并读取日志。停止页提供重新打开项目档案的链接。
-受管实验批次重启依次处理子服务和项目档案，结果显示在标签栏上方。
+或停止项目控制台及其受管服务，也可以在「运行日志」选择服务并读取日志。停止页提供重新打开项目控制台的链接。
+受管实验批次重启依次处理子服务和项目控制台，结果显示在标签栏上方。
 
-手机通过现有 Tailscale 私有入口访问。SSH 访问需要转发控制进程、项目档案及所需的实验实例端口。
+手机通过现有 Tailscale 私有入口访问。SSH 访问需要转发控制进程、项目控制台及所需的实验实例端口。
 端口可通过对应的 `LEARNDL_*_PORT` 配置。访客可在浏览器中预览或下载邮件附件，标记和隐藏邮件，
 并阅读 Markdown、表格、HTML、PDF 等模型产物。打开宿主机文件、模型管理及邮件批量操作需要本机管理员权限。
-项目内置 PDF.js 阅读器支持翻页和缩放。更新后重启控制进程、项目档案及正在运行的相关 worker。
+项目内置 PDF.js 阅读器支持翻页和缩放。更新后重启控制进程、项目控制台及正在运行的相关 worker。
 
 - 项目通知在服务器 `email_outbox/.notifications/` 保存原始 EML、通知 ID 和留档附件。
   启用 artifact 发布时，现有 watchdog 邮件任务或独立 `email_outbox` worker 自动补投。
@@ -419,7 +419,7 @@ PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.4/support/results.py
 失败保留上一份并写入 Daily Update 日志，同日再次执行可重试。
 部分目录不可读时报告显示部分统计及错误数量。
 
-本机「项目档案」中的「存储洞察」提供本机和服务器来源选择，记住上次选择。
+本机「项目控制台」中的「存储洞察」提供本机和服务器来源选择，记住上次选择。
 服务器报告以扫描时间和已有目录明细为准，新版同步到达时点击“查看新版”切换。
 打开子服务或切换来源不会自动扫描本机；本机扫描由页面按钮触发。发布端在页面点击重新扫描后，会把刚生成的报告通过同一发布流程强制覆盖到 `latest.html`，跳过当天已发布检查。
 该功能沿用 Daily Update 调度，更新代码并重启本机存储洞察服务即可，无需新增 watchdog 安装。
@@ -455,7 +455,7 @@ two indexes disagree on a route, adoption stops before moving either build. Upgr
 [model layout runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
 Compact training workbooks in `results/metrics/` travel in ordinary model-build
-packages. The receiver indexes them at the same relative path, so Project Archive
+packages. The receiver indexes them at the same relative path, so Project Console
 shows them under Results for the matching build. Full `snapshot/metrics_full/` files
 remain on the source. TensorBoard and Optuna retain their experiment roles under
 `results/`. See the [historical backfill](../../scripts/.version_patch/README.md#training-metrics-in-0728).

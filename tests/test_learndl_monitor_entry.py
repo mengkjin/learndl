@@ -114,7 +114,7 @@ class ConsoleEntryTest(unittest.TestCase):
         manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'unavailable', 'error': '<broken>'}]
         failure = request('/?lang=en', local)
         failure.send_response.assert_called_once_with(503)
-        self.assertIn(b'Project Archive could not start.', failure.wfile.getvalue())
+        self.assertIn(b'Project Console could not start.', failure.wfile.getvalue())
         self.assertIn(b'&lt;broken&gt;', failure.wfile.getvalue())
         manager.return_value.submit.assert_called_once_with('experiments', 'start', None)
         manager.return_value.snapshot.side_effect = [{'state': 'stopped'}, {'state': 'running'}]
@@ -147,7 +147,7 @@ class ConsoleEntryTest(unittest.TestCase):
         self.assertIn(b'http-equiv="refresh"', waiting.wfile.getvalue())
         stopped = request('/stopped?lang=en', local)
         stopped.send_response.assert_called_once_with(200)
-        self.assertIn(b'Project Archive has stopped.', stopped.wfile.getvalue())
+        self.assertIn(b'Project Console has stopped.', stopped.wfile.getvalue())
         self.assertIn(b'href="/?lang=en"', stopped.wfile.getvalue())
         self.assertNotIn(b'http-equiv="refresh"', stopped.wfile.getvalue())
         self.assertNotIn(b'console-catalog', stopped.wfile.getvalue())
