@@ -442,7 +442,8 @@ with guard:
         from src.res.model.util.trainer.base_trainer import BaseTrainer
 
         events = []
-        trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'])
+        trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'],
+                       callback=SimpleNamespace(callbacks=[]), deferred_saves=None, record=Mock(retrained_models=[]))
         for stage in ('setup', 'data', 'fit', 'test', 'summary'):
             getattr(trainer, f'stage_{stage}').side_effect = lambda name=stage: events.append(name)
         trainer.model_phase_log.return_value = nullcontext()

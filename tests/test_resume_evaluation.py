@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,8 +14,10 @@ import pandas as pd
 import torch
 
 from src.data.util import DataBlock
-from src.proj import CALENDAR, Const, DB
+from src.proj import CALENDAR, Const, DB, Save
+from src.res.factor.fmp.builder import FMP_RESUME_VERSION
 from src.res.model.callback.test.basic import BasicTestResult
+from src.res.model.callback.test.detail import DetailedAlphaAnalysis
 from src.res.model.util.data.module_data import ModuleData
 from src.res.model.util.trainer.resume_evaluation import EvaluationResume
 
@@ -94,6 +97,152 @@ class ResumeEvaluationTest(TestCase):
         with patch.object(pd, 'read_feather', side_effect=AssertionError('payload read')), \
              patch.object(ModuleData, 'load_one', side_effect=AssertionError('label read')):
             self.assertEqual(self.plan().route, 'none')
+
+    def test_missing_receipt_recovers_only_verified_fmp_prefix(self):
+        root = self.trainer.base_path.base
+        (root / 'snapshot/test_resume.json').unlink()
+        dates = np.array([20170104, 20170105, 20170106, 20170109, 20170110, 20170111,
+                          20170112, 20170113, 20170116, 20170117, 20170118, 20170119, 20170120])
+        history = dates[:-1]
+        detail = Mock(spec=DetailedAlphaAnalysis)
+        detail.fmp_tasks = ['t50']
+        detail.snap_folder = root / 'snapshot/detailed_alpha'
+        detail.path_result_data = root / 'results/detailed_alpha_data.tar'
+        detail.config = self.trainer.config
+        detail.test_dates = dates
+        detail.record = self.trainer.record
+        detail.get_factor.side_effect = lambda ds: ds
+        self.trainer.callback.callbacks.append(detail)
+        self.trainer.config.submodels = ['best', 'swabest']
+        self.trainer.config.resumed_max_pred_date = history[-1]
+        self.trainer.record.test_predictions_purged = False
+        self.trainer.record.folder_avg_preds = root / 'avg'
+        self.trainer.record.folder_avg_preds.mkdir()
+        scores = pd.MultiIndex.from_product([history, self.trainer.config.submodels],
+                                             names=['date', 'submodel']).to_frame(index=False)
+        scores.to_feather(self.pred_path)
+        scores.to_feather(self.trainer.record.folder_avg_preds / 'avg.feather')
+        fmp = detail.snap_folder / 't50_fmp_test' / FMP_RESUME_VERSION
+        (fmp / 'portfolio').mkdir(parents=True)
+        (fmp / 'account').mkdir()
+        self.patch(type(Const.Model), 'resume_fmp', new_callable=PropertyMock, return_value='trailing_5')
+        for submodel in self.trainer.config.submodels:
+            stem = f'top.{submodel}.univ.top_50.lag0'
+            pd.DataFrame({'date': history}).to_feather(fmp / 'portfolio' / f'{stem}.feather')
+            Save.dfs({'basic': pd.DataFrame({'model_date': history[:-1]})}, fmp / 'account' / f'{stem}.tar')
+        self.assertEqual(self.plan().route, 'full')
+        self.assertFalse(detail.force_full_fmp)
+        np.testing.assert_array_equal(DetailedAlphaAnalysis.get_factor_for_fmp_test(detail), dates[-6:])
+
+        cached = self.plan()
+        for day in (dates[-3], dates[-1]):
+            cached.path.write_text(json.dumps({'version': 2, 'coverage': {}, 'dates': [int(day)],
+                                               'outputs': {}}))
+            self.plan()
+            np.testing.assert_array_equal(DetailedAlphaAnalysis.get_factor_for_fmp_test(detail), dates[-6:])
+        cached.path.write_text(json.dumps({
+            'version': 2, 'coverage': {}, 'dates': history.tolist(), 'outputs': cached.outputs(),
+        }))
+
+        # The stale receipt sees a new account file. Its max date still agrees after removing an interior date from just one account.
+        account = fmp / 'account' / 'top.swabest.univ.top_50.lag0.tar'
+        Save.dfs({'basic': pd.DataFrame({'model_date': np.delete(history[:-1], 8)})}, account, overwrite=True)
+        self.plan()
+        np.testing.assert_array_equal(DetailedAlphaAnalysis.get_factor_for_fmp_test(detail), dates[3:])
+        self.trainer.record.test_predictions_purged = True
+        np.testing.assert_array_equal(DetailedAlphaAnalysis.get_factor_for_fmp_test(detail), dates)
+        self.trainer.record.test_predictions_purged = False
+        backup = account.rename(account.with_suffix('.bak'))
+        self.plan()
+        self.assertTrue(detail.force_full_fmp)
+        backup.rename(account)
+        self.pred_path.touch()
+        self.plan()
+        self.assertTrue(detail.force_full_fmp)
+
+    def test_weight_file_conflict_marks_the_affected_node(self):
+        evaluation = self.plan()
+        weight = evaluation.base / 'archive/0/20170103/best/model.pt'
+        weight.parent.mkdir(parents=True)
+        weight.write_bytes(b'replacement')
+        evaluation = self.plan()
+        self.assertEqual(evaluation.route, 'full')
+        self.assertEqual(self.trainer.record.retrained_models, [(20170103, 0)])
+        evaluation.begin()
+        self.assertEqual(EvaluationResume.interrupted_nodes(evaluation.base), [(20170103, 0)])
+
+    def test_stale_cached_dates_use_actual_portfolio_dates_in_either_direction(self):
+        evaluation = self.plan()
+        receipt = json.loads(evaluation.path.read_text())
+        for day in (self.date - 1, self.date + 1):
+            evaluation.path.write_text(json.dumps(receipt | {'dates': [day]}))
+            self.assertEqual(self.plan().route, 'full')
+
+    def test_basic_report_discards_invalidated_rows_even_without_new_labels(self):
+        basic = self.basic
+        basic.config = self.trainer.config
+        basic.indent = basic.vb_level = 0
+        basic.record = Mock(retrained_models=[(self.date - 1, 0)])
+        basic.record.get_preds.return_value = pd.DataFrame({'pred': []})
+        basic.test_full_dates = np.array([self.date])
+        basic.test_df_cols = list(pd.read_feather(basic.path_test_df).columns)
+        with patch.object(Save, 'df') as save:
+            self.assertTrue(BasicTestResult.complete_test_df(basic).empty)
+            self.assertTrue(save.call_args.args[0].empty)
+
+    def test_training_and_test_share_receipt_and_restart_from_recorded_node(self):
+        from src.proj.db.io.async_saver import AsyncSaver
+        from src.res.model.util.trainer.base_trainer import BaseTrainer
+
+        trainer = Mock(spec=BaseTrainer, deferred_saves=None, **vars(self.trainer))
+        trainer.config.model_name = 'example'
+        base = trainer.base_path.base
+        receipt = base / 'snapshot/test_resume.json'
+        trainer.stage_setup = trainer.stage_summary = Mock()
+        trainer.data.clear_disk_batches = Mock()
+        trainer.model_phase_log = Mock(side_effect=lambda _: nullcontext())
+        trainer.model_date, trainer.model_num = 20170103, 0
+        trainer.stage_data = Mock()
+        trainer.stage_fit = Mock(side_effect=lambda: BaseTrainer.on_before_dump_model(trainer))
+
+        def observe_test():
+            self.assertEqual(EvaluationResume.interrupted_nodes(base), [(20170103, 0)])
+            self.assertNotIn('version', json.loads(receipt.read_text()))
+
+        def fail_async_write():
+            def write():
+                raise OSError('prediction write failed')
+            future = AsyncSaver.submit(write)
+            self.assertIsInstance(future.exception(), OSError)
+
+        trainer.stage_test = Mock(side_effect=observe_test)
+        with (patch('src.automation.scheduling.training_scheduler.available', return_value=False),
+              patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()),
+              patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
+              patch('src.res.model.util.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
+              patch('src.automation.scheduling.training_maintenance.validate_active_checkpoint', return_value=[]),
+              patch('src.automation.scheduling.training_maintenance.checkpoint')):
+            trainer.queue_of_stages = ['data', 'fit']
+            BaseTrainer.main_process.__wrapped__(trainer)
+            trainer.stage_test.assert_not_called()
+            self.assertEqual(EvaluationResume.interrupted_nodes(base), [(20170103, 0)])
+            trainer.queue_of_stages.append('test')
+            trainer.stage_test.side_effect = InterruptedError('forced stop during test')
+            with self.assertRaises(InterruptedError):
+                BaseTrainer.main_process.__wrapped__(trainer)
+            self.assertEqual(EvaluationResume.interrupted_nodes(base), [(20170103, 0)])
+            self.assertEqual(trainer.record.retrained_models, [(20170103, 0)])
+            trainer.record.retrained_models.clear()
+            trainer.stage_test.side_effect = fail_async_write
+            with self.assertRaisesRegex(OSError, 'prediction write failed'):
+                BaseTrainer.main_process.__wrapped__(trainer)
+            self.assertEqual(EvaluationResume.interrupted_nodes(base), [(20170103, 0)])
+            trainer.record.retrained_models.clear()
+            trainer.stage_test.side_effect = observe_test
+            BaseTrainer.main_process.__wrapped__(trainer)
+            self.assertEqual(json.loads(receipt.read_text())['dates'], [self.date])
+            self.assertEqual(EvaluationResume.interrupted_nodes(base), [])
+            self.assertEqual(trainer.record.retrained_models, [(20170103, 0)])
 
     def test_late_raw_file_still_needs_usable_evaluation_labels(self):
         self.raw.write_bytes(b'arrived')

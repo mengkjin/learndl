@@ -3,7 +3,7 @@
 from contextlib import ExitStack
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 import numpy as np
@@ -211,20 +211,23 @@ class GeneratorArrayTest(TestCase):
     def test_fresh_fmp_saves_native_holdings_and_account_for_resume(self):
         from src.res.factor.api import FactorTestAPI
         from src.res.factor.analytic.fmp_t50 import T50FMPTest
-        from src.res.factor.util import Portfolio
+        from src.res.factor.util import Portfolio, StockFactor
         from src.res.factor.util.agency.portfolio_accountant import PortfolioAccount
 
         market = Market(days=7)
         with ExitStack() as stack, TemporaryDirectory() as tmp:
             market.install(stack, resume=True)
-            def proceed(test, dates, benchmarks):
-                group = market.group(dates, models=1, resume=test.resume, resume_path=test.resume_path)
+            def proceed(test, factor, benchmarks, *, plot=True):
+                group = market.group(factor.date, models=1, resume=test.resume, resume_path=test.resume_path)
                 run_generator(group, 'legacy')
                 test.portfolio_group = group
             stack.enter_context(patch.object(T50FMPTest, 'proceed', proceed))
             for dates in (market.dates, market.dates[2:]):
-                test = FactorTestAPI.run_test('t50', dates, test_path=tmp, resume=False, save_resumable=True)
+                factor = Mock(spec=StockFactor, date=dates)
+                test = FactorTestAPI.run_test('t50', factor, test_path=tmp, resume=False, save_resumable=True)
+                assert isinstance(test, T50FMPTest)
                 builder = test.portfolio_group.builders[0]
+                assert builder.resume_path_portfolio is not None
                 stored = Portfolio.load(builder.resume_path_portfolio)
                 self.assertEqual(set(stored.port_date), set(dates))
                 pd.testing.assert_frame_equal(PortfolioAccount.load(builder.resume_path_account).df,

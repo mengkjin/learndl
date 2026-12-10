@@ -64,6 +64,8 @@ class ModelUpdateTest(TestCase):
         self.assertEqual(covered, {(0, 20261110): {20261111}})
 
     def test_registered_scan_keeps_preceding_node_and_recovers_missing_reports(self):
+        from src.res.model.util.trainer.resume_evaluation import EvaluationResume
+
         with TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             dates = [20261201, 20261202, 20261203, 20261204, 20261207]
@@ -83,6 +85,10 @@ class ModelUpdateTest(TestCase):
                   patch.object(model_update.CALENDAR, 'range', return_value=dates),
                   patch.object(model_update.ModelLifecycle, 'training_nodes', return_value=dates[::2][:2])):
                 plan = model_update._scan(model, None, dates[-1], dates[-1], 20261231, {'start': dates[-2]})
+                EvaluationResume.mark_writing(base, [(dates[-3], 0)])
+                interrupted = model_update._scan(model, None, dates[-1], dates[-1], 20261231, {'start': dates[-2]})
+        self.assertEqual(interrupted['missing_tests'], dates[-2:])
+        self.assertEqual(interrupted['reason'], 'due')
         self.assertEqual(plan['missing_nodes'], [])
         self.assertEqual(plan['missing_tests'], [])
         self.assertEqual(plan.get('training_start'), 20261203)

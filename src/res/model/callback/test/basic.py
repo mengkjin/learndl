@@ -108,15 +108,19 @@ class BasicTestResult(BaseCallBack):
         else:
             df = df[['model_num' , 'model_date' , 'submodel' , 'date' , *self.stat_cols]]
 
+        prior_rows = len(df)
         if target_dates is None:
+            for node, member in self.record.retrained_models:
+                df = df.loc[~((df.model_num == member) & (df.date > node))]
             target_dates = BasicTestResult.pending_dates(df, self.test_full_dates, self.config.model_num_list, self.config.submodels)
             preds = self.record.get_preds(target_dates)
         else:
             preds = self.record.read_metric_preds(target_dates)
         preds = preds.dropna(subset=['pred'])
-        if preds.empty:
+        if preds.empty and len(df) == prior_rows:
             return df
-        preds = self._attach_eval_labels(preds).dropna(subset=['pred' , *self.EVAL_LABELS])
+        if not preds.empty:
+            preds = self._attach_eval_labels(preds).dropna(subset=['pred' , *self.EVAL_LABELS])
 
         if preds.empty:
             new_df = pd.DataFrame(columns=self.test_df_cols)

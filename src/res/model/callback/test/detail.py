@@ -48,6 +48,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
             raise ValueError(f'unknown t50_backend: {t50_backend}')
         self.plot_enabled = getattr(trainer, 'test_plot', None) is not False
         self.force_full_fmp = False
+        self.recovered_fmp_dates: np.ndarray | None = None
         self.t50_backend = t50_backend
         if prepared_universe_mode not in ('off', 'auto', 'required'):
             raise ValueError(prepared_universe_mode)
@@ -113,6 +114,9 @@ class DetailedAlphaAnalysis(BaseCallBack):
             return self.get_factor(test_dates)
         else:
             saved_dates = FactorTestAPI.factor_stats_saved_dates(self.snap_folder)
+            if self.record.retrained_models:
+                cutoff = min(int(node) for node, _ in self.record.retrained_models)
+                saved_dates = saved_dates[saved_dates <= cutoff]
             target_dates = np.setdiff1d(test_dates , saved_dates)
             if len(target_dates) == 0:
                 target_dates = test_dates[-1:]
@@ -128,6 +132,13 @@ class DetailedAlphaAnalysis(BaseCallBack):
             pred_last_date = self.config.resumed_max_pred_date
             port_last_date = FactorTestAPI.last_portfolio_date(self.snap_folder , self.fmp_tasks)
             last_date = min(pred_last_date , port_last_date)
+            recovered = self.recovered_fmp_dates
+            if recovered is not None:
+                if self.record.test_predictions_purged:
+                    return self.get_factor(self.test_dates)
+                missing = self.test_dates[~np.isin(self.test_dates, recovered)]
+                if len(missing):
+                    last_date = min(last_date, int(missing[0]) - 1)
             test_date_num = sum(self.test_dates > last_date) + trailing_days
             return self.get_factor(self.test_dates[-test_date_num:])
         else:
@@ -148,6 +159,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
             with self.logger.timer(f'FactorPerfTest.within_benchmarks'):
                 factor.within_benchmarks()
 
+            retrained_after = min((int(node) for node, _ in self.record.retrained_models), default=None)
             for task in self.factor_tasks:
                 self.logger.divider(vb = 2)
                 with self.logger.timer(f'FactorPerfTest.{task}' , enter_vb=1):
@@ -156,7 +168,8 @@ class DetailedAlphaAnalysis(BaseCallBack):
                         resume = self.config.is_resuming , save_resumable = True , 
                         start = self.trainer.config.beg_date , end = self.trainer.config.end_date ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1,
-                        plot=getattr(self, 'plot_enabled', True), title_prefix=self.config.model_name)
+                        plot=getattr(self, 'plot_enabled', True), title_prefix=self.config.model_name,
+                        retrained_after=retrained_after)
 
                     self.test_results.update({f'{task}@{k}':v for k,v in results.get_rslts().items()})
                     if getattr(self, 'plot_enabled', True):

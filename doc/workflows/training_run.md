@@ -70,6 +70,21 @@ refresh the factor sheets without replaying portfolio accounts. Style
 correlations are cached per benchmark, date and factor name. A build without
 the cache reads the missing historical cross-sections on its next evaluation.
 
+Before publishing test outputs, the trainer writes an atomic in-progress marker
+at the receipt path. Training and resumed training also mark each affected
+node before replacing its weights. A training-only run leaves the affected
+nodes marked for the next test. A run that completes testing replaces the
+marker with a completed receipt after its writes finish and coverage is checked.
+Interrupted runs recover those nodes from the marker.
+
+With a missing, interrupted or inconsistent receipt, the ordinary test stage
+checks the saved predictions. For T50, screen, reinforce and revscreen, it
+checks the current-version holdings and account dates for each active submodel.
+Complete history keeps the five-session lookback. A gap or newer prediction shard
+moves the replay back to the first date whose results could have changed. The
+portfolio history is rebuilt when the underlying files cannot establish a
+reusable prefix.
+
 In the ordinary test stage of a test-only resume, a rolling NN or Boost node
 with all its assigned test dates already saved for every submodel skips loader
 setup, weight loading and batch evaluation. A complete average for an unchanged

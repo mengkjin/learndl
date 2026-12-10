@@ -143,7 +143,7 @@ class FactorStatsResumeTest(unittest.TestCase):
 
         # The callback samples every fifth trading day before comparing coverage.
         callback: Any = SimpleNamespace(test_dates=np.repeat(self.dates, 5), snap_folder=self.root,
-                                   get_factor=get_factor)
+                                   get_factor=get_factor, record=SimpleNamespace(retrained_models=[]))
         with patch.object(type(Const.Model), 'resume_factor_perf', new_callable=PropertyMock, return_value=True):
             factor = DetailedAlphaAnalysis.get_factor_for_factor_test(callback)
         self.assertEqual(loaded, [int(self.dates[0])])

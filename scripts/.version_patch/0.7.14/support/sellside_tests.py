@@ -52,18 +52,23 @@ def inventory(base):
 def run_staged_test(base_path, **options):
     # The patch runner already holds exclusive maintenance and code leases.
     # A normal GO() acquires both again via record_training and would deadlock.
+    from src.proj.db.io.async_saver import AsyncSaver
     from src.proj.util.memory_tracker import ProcessMemoryTracker
     from src.res.model.util import ModelPath
+    from src.res.model.util.trainer.resume_evaluation import EvaluationResume
 
     trainer = ModelTrainer.initialize(base_path=ModelPath(base_path), **options)
     trainer.stage_setup()
+    evaluation = EvaluationResume(trainer)
+    evaluation.begin()
     try:
-        with ProcessMemoryTracker(f'sellside_replay.{base_path.name}') as tracker:
+        with ProcessMemoryTracker(f'sellside_replay.{base_path.name}') as tracker, AsyncSaver.verified_writes():
             trainer.memory_tracker = trainer.data.memory_tracker = tracker
             trainer.stage_data()
             with trainer.model_phase_log('test'):
                 trainer.stage_test()
             trainer.stage_summary()
+            evaluation.finish()
     finally:
         trainer.data.clear_disk_batches('test')
         for callback in trainer.callback.callbacks:

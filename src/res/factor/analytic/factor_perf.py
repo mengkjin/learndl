@@ -308,7 +308,8 @@ class FactorPerfTest(BaseFactorAnalyticTest):
         if Const.Model.resume_factor_perf:
             factor.cache_factor_stats.load(
                 self.factor_stats_resume_path,
-                refresh_legacy_returns_on=factor.data_date if 'style_corr' in self.tasks else None)
+                refresh_legacy_returns_on=factor.data_date if 'style_corr' in self.tasks else None,
+                through=self.kwargs.get('retrained_after'))
         super().calc(factor , benchmarks , **kwargs)
         factor.cache_factor_stats.save(self.factor_stats_resume_path)
         return self

@@ -102,6 +102,7 @@ class BaseTrainer(BasePipeline):
         self.deferred_saves: DeferredModelSaves | None = kwargs.pop('deferred_saves', None)
         self.test_report_futures: list[Future] = []
         self.test_pdf_future: Future | None = None
+        self.test_plot_written = False
         self._use_data = use_data
         self._kwargs = kwargs
 
@@ -335,6 +336,7 @@ class BaseTrainer(BasePipeline):
                 self.stage_setup()
 
             leases.callback(self.data.clear_disk_batches)
+            from src.proj.db.io.async_saver import AsyncSaver
             from src.proj.util.memory_tracker import ProcessMemoryTracker
             from src.automation.artifact_exchange.research import model_run
             tracker_label = self.config.model_name or self.config.full_module_name
@@ -342,24 +344,29 @@ class BaseTrainer(BasePipeline):
             from src.automation.scheduling.training_maintenance import validate_active_checkpoint
             from .resume_evaluation import EvaluationResume
             with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
-                self.record.retrained_models.extend(validate_active_checkpoint())
+                if self.deferred_saves is None:
+                    output.enter_context(AsyncSaver.verified_writes())
+                receipt = EvaluationResume.read_state(self.base_path.base)
+                self.record.retrained_models.extend(dict.fromkeys([
+                    *validate_active_checkpoint(), *EvaluationResume.pending_nodes(receipt),
+                ]))
                 self.data.memory_tracker = self.memory_tracker
                 self.memory_tracker.mark('trainer_setup_complete')
 
-                evaluation = (EvaluationResume(self) if 'test' in self.queue_of_stages
-                              and 'fit' not in self.queue_of_stages else None)
-                if evaluation is not None:
-                    evaluation.plan()
+                evaluation = EvaluationResume(self) if 'test' in self.queue_of_stages else None
+                test_only = 'fit' not in self.queue_of_stages
+                if evaluation is not None and test_only:
+                    evaluation.plan(receipt)
                     self.logger.note(f'Resume evaluation path: {evaluation.route}')
                     if evaluation.route == 'none':
                         return self
                 checkpoint(self, after_stage='setup')
-                if evaluation is not None:
+                if evaluation is not None and test_only:
                     if evaluation.route == 'metrics' and not evaluation.metrics_available():
                         self.logger.note('Evaluation labels still pending; no report changes')
                         evaluation.finish()
                         return self
-                    evaluation.path.unlink(missing_ok=True)
+                    evaluation.begin()
                 output.enter_context(model_run(self))
                 if evaluation is not None and evaluation.route == 'metrics':
                     with self.model_phase_log('test'):
@@ -369,7 +376,7 @@ class BaseTrainer(BasePipeline):
                     return self
 
                 if 'data' in self.queue_of_stages:
-                    if evaluation is not None:
+                    if evaluation is not None and test_only:
                         self.data.resume_input = evaluation.short_input_window()
                     self.stage_data()
                     if 'fit' in self.queue_of_stages or 'test' in self.queue_of_stages:
@@ -382,7 +389,9 @@ class BaseTrainer(BasePipeline):
                     if 'test' in self.queue_of_stages:
                         checkpoint(self, after_stage='fit')
 
-                if 'test' in self.queue_of_stages:
+                if evaluation is not None:
+                    if not test_only:
+                        evaluation.begin()
                     with self.model_phase_log('test'):
                         self.stage_test()
                     self.data.clear_disk_batches('test')
@@ -703,6 +712,11 @@ class BaseTrainer(BasePipeline):
 
     def on_fit_epoch_end_before(self):
         self.status.check_loop_end(self.config.max_epoch)
+
+    def on_before_dump_model(self):
+        from .resume_evaluation import EvaluationResume
+
+        EvaluationResume.mark_writing(self.base_path.base, [(int(self.model_date), int(self.model_num))])
 
     def on_fit_model_end(self): 
         self.model.stack_model()

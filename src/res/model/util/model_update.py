@@ -6,7 +6,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from functools import cache, lru_cache
-import json
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
@@ -51,16 +50,6 @@ def _input_end(input_key: str, frame: Literal['fit', 'predict'], updated: int) -
         return None
     dates = Load.mmap(path, values=False, index=True)['index']['date']
     return min(updated, int(max(dates))) if len(dates) else None
-
-
-def _receipt(base: Path) -> dict:
-    try:
-        saved = json.loads((base / 'snapshot/test_resume.json').read_text())
-        if saved.get('version') == 2 and isinstance(saved.get('coverage'), dict):
-            return saved
-    except (OSError, ValueError, AttributeError):
-        pass
-    return {}
 
 
 @lru_cache(maxsize=1024)
@@ -205,15 +194,22 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     if not any(model.archive().glob('*/*/*/*.pt')):
         result['reason'] = 'no completed training'
         return result
-    receipt = _receipt(model.base)
+    from src.res.model.util.trainer.resume_evaluation import EvaluationResume
+
+    state = EvaluationResume.read_state(model.base)
+    receipt = state if state.get('version') == 2 and isinstance(state.get('coverage'), dict) else {}
+    changed_after = min((node for node, number in EvaluationResume.pending_nodes(state)
+                         if number in config.model_num_list), default=99991231)
     coverage = _test_coverage(model.base, config.submodels, config.model_num_list, receipt) if tests else {}
     missing_tests = []
     for day in tests:
         index = bisect_left(wanted, day) - 1
-        if index >= 0 and any(day not in coverage.get((number, wanted[index]), ())
-                              for number in config.model_num_list):
+        if index >= 0 and (day > changed_after or any(day not in coverage.get((number, wanted[index]), ())
+                                                      for number in config.model_num_list)):
             missing_tests.append(day)
     pending_metrics = _metric_gaps(config, model.base, sorted(set(tests) - set(missing_tests)), receipt, available)
+    if state.get('state') == 'writing' and tests and not missing_tests and not pending_metrics:
+        pending_metrics = tests[-1:]  # A report or account may still be awaiting publication.
     # A missing fit node counts by how long the node is overdue, including its due day.
     fit_gap = len(CALENDAR.range(missing[0], end, 'td')) if missing else 0
     reason = 'due' if missing or missing_tests or pending_metrics else 'current'

@@ -474,7 +474,8 @@ class CacheFactorStats:
     def __getitem__(self , name : str) -> FactorStats:
         return self.factor_stats[name]
 
-    def load(self , path : Path | None = None, *, refresh_legacy_returns_on: np.ndarray | None = None):
+    def load(self , path : Path | None = None, *, refresh_legacy_returns_on: np.ndarray | None = None,
+             through: int | None = None):
         if path is None or not path.exists():
             return
         stats_num = sum([factor_stats.load(path.joinpath(factor_stats.name)) for factor_stats in self.factor_stats.values()])
@@ -487,6 +488,12 @@ class CacheFactorStats:
                     if not frame.empty:
                         dates = frame.index.get_level_values('date') if 'date' in frame.index.names else frame['date']
                         family.stats[key] = frame.loc[~dates.isin(refresh_legacy_returns_on)]
+        if through is not None:
+            for family in self.factor_stats.values():
+                for key, frame in family.stats.items():
+                    if not frame.empty:
+                        dates = frame.index.get_level_values('date') if 'date' in frame.index.names else frame['date']
+                        family.stats[key] = frame.loc[dates <= through]
         Logger.success(f'Load {stats_num} Factor Stats from {path}' , vb_level = 'max')
         return self
 
