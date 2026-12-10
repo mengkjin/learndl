@@ -2,8 +2,6 @@
 Callback to perform detailed factor and portfolio level analysis
 """
 from __future__ import annotations
-from contextlib import contextmanager
-from contextvars import ContextVar
 import pandas as pd
 import numpy as np
 from typing import Any , Literal , TypeAlias
@@ -21,19 +19,7 @@ from src.res.factor.util import StockFactor
 from src.res.factor.api import FactorTestAPI
 from src.res.model.util import BaseCallBack
 
-__all__ = ['DetailedAlphaAnalysis', 'replay_saved_analysis_tasks']
-
-_replay_models: ContextVar[Path | None] = ContextVar('analysis_replay_models', default=None)
-
-
-@contextmanager
-def replay_saved_analysis_tasks(source_models: Path):
-    """Include the source build's historical analysis families during a staged replay."""
-    token = _replay_models.set(source_models)
-    try:
-        yield
-    finally:
-        _replay_models.reset(token)
+__all__ = ['DetailedAlphaAnalysis']
 
 FactorChoice : TypeAlias = Literal['first' , 'avg']
 
@@ -58,12 +44,6 @@ class DetailedAlphaAnalysis(BaseCallBack):
         generator_backend=None, prepared_market_root=None, analysis_snapshot='auto', **kwargs
     ) -> None:
         super().__init__(trainer , **kwargs)
-        if (models := _replay_models.get()) is not None:
-            staged = self.config.base_path.base
-            original = models / staged.parent.name / staged.name / 'snapshot' / 'detailed_alpha'
-            historical = [kind for kind in TestType if
-                          (original / ('factor_perf_test' if kind == TestType.FACTOR else f'{kind}_fmp_test')).is_dir()]
-            tasks = list(dict.fromkeys([*tasks, *historical]))
         if t50_backend not in ('legacy', 'array', 'auto'):
             raise ValueError(f'unknown t50_backend: {t50_backend}')
         self.plot_enabled = getattr(trainer, 'test_plot', None) is not False

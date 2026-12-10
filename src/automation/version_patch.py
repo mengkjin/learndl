@@ -630,19 +630,13 @@ def run_child(path: Path, digest: str, timeout: int, payload: str) -> None:
     apply, verify = module.apply, module.verify
     if not callable(apply) or not callable(verify):
         raise MigrationError('Patch must provide callable apply and verify')
-    from contextlib import ExitStack
+    from contextlib import nullcontext
     from src.shared.model_report import legacy_model_reports
 
     # These immutable patches verify their original workbook paths.
     workbook_patches = {'0.7.14/002', '0.7.28/002'}
     patch_id = f'{path.parent.name}/{path.name.split("_", 1)[0]}'
-    with ExitStack() as scopes:
-        if patch_id in workbook_patches:
-            scopes.enter_context(legacy_model_reports())
-        if patch_id == '0.7.28/002':
-            from src.proj import PATH
-            from src.res.model.callback.test.detail import replay_saved_analysis_tasks
-            scopes.enter_context(replay_saved_analysis_tasks(PATH.model))
+    with legacy_model_reports() if patch_id in workbook_patches else nullcontext():
         try:
             logger.info('Applying version patch %s', patch_id)
             apply(context)
