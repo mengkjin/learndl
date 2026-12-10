@@ -73,6 +73,20 @@ class StorageInsightsExchangeTest(TestCase):
         self.assertEqual(len(list(daily_storage_reports(self.root).glob('*.html'))), 1)
         self.assertFalse(self.target.exists())
 
+    def test_daily_scan_logs_only_start_and_finish_with_duration(self):
+        from src.proj import Logger
+
+        with (patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config),
+              patch.object(Logger, 'divider') as timing,
+              patch.object(Logger, 'stdout') as progress):
+            refresh_daily_safe(self.root)
+
+        self.assertEqual(timing.call_count, 2)
+        self.assertRegex(timing.call_args_list[0].kwargs['msg'], r'^Storage Insights Scan Start at \d{4}-\d{2}-\d{2}')
+        self.assertRegex(timing.call_args_list[1].kwargs['msg'], r'^Storage Insights Scan Finish at \d{4}-\d{2}-\d{2}.*Cost ')
+        progress.assert_not_called()
+        self.assertTrue(self.target.is_file())
+
     def test_late_publication_does_not_replace_a_newer_scan(self):
         older = scan_storage(self.root)
         older.finished = (self.now - timedelta(minutes=1)).isoformat()

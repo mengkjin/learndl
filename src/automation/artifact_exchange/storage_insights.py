@@ -80,9 +80,9 @@ def refresh_daily_safe(root):
         folder.mkdir(parents=True, exist_ok=True)
         with portalocker.Lock(str(folder / '.daily.lock'), timeout=0):
             report_path = folder / f'storage_{datetime.now():%Y%m%d_%H%M%S_%f}.html'
-            _, report = generate_report(root, report_path, progress=Logger.stdout)
-            Logger.stdout(f'Storage insights: local report saved to {report}')
-            publish_daily_safe(root, 0, force=True, report=report)
+            with Logger.Paragraph('Storage Insights Scan', 1):
+                _, report = generate_report(root, report_path)
+            publish_daily_safe(root, 0, force=True, report=report, quiet=True)
             # Keep a prior complete pair for recovery and leave manually saved reports intact.
             for stale in sorted(folder.glob('storage_*.html'), reverse=True)[2:]:
                 stale.unlink(missing_ok=True)
@@ -145,11 +145,12 @@ def publish_daily(root, updated_at, *, config=None, now=None, force=False, repor
         return 'publication in progress'
 
 
-def publish_daily_safe(root, updated_at, *, force=False, report=None):
+def publish_daily_safe(root, updated_at, *, force=False, report=None, quiet=False):
     from src.proj import Logger
     try:
         result = publish_daily(root, updated_at, force=force, report=report)
-        Logger.stdout(f'Storage insights: {result}')
+        if not quiet:
+            Logger.stdout(f'Storage insights: {result}')
     except Exception as exc:
         Logger.error(f'Storage insights publication failed: {exc}')
 
