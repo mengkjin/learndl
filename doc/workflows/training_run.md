@@ -46,6 +46,11 @@ date before charging turnover. The configured `trailing_5` replays up to five
 previous signal dates for FMP evaluation. Prediction coverage and the dates
 on which forward returns become available are tracked separately.
 
+After daily inputs are committed, each nonempty resume-testing batch refreshes
+the shared [training analysis snapshot](../../src/res/model/util/data/training_analysis_snapshot.md)
+once, before evaluating factors and models. The same refresh runs for an
+explicit batch. Each model then uses its configured snapshot reader.
+
 Daily test-only resume checks `snapshot/test_resume.json` under the model lock
 before loading training inputs. A completed receipt records the input cutoff,
 weight and output file metadata, prediction coverage for each member and

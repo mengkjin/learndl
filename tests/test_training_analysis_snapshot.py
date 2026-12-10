@@ -306,8 +306,105 @@ class TrainingAnalysisSnapshotTest(unittest.TestCase):
                 revised = snap.source_state(dates)
                 self.assertNotEqual(revised[str(day)], digest[str(day)])
                 listing = path("information", "list_day_price")
-                listing.write_bytes(b"reference prices changed")
-                self.assertNotEqual(snap.source_state(dates)[str(listing)], revised[str(listing)])
+                table = pd.DataFrame({"secid": [1], "list_dt": [20250106], "adj_list_price": [5.]})
+                table.to_feather(listing)
+                active = snap.source_state(dates)
+                self.assertNotEqual(active["listing_label_digest"], revised["listing_label_digest"])
+                table.loc[0, "adj_list_price"] = 6.
+                table.to_feather(listing)
+                self.assertNotEqual(snap.source_state(dates)["listing_label_digest"], active["listing_label_digest"])
+
+    def test_december_resume_batch_refreshes_once(self):
+        from types import SimpleNamespace
+        from src.res.model.callback.test.detail import DetailedAlphaAnalysis
+        from src.res.model.model_module.application import ModelTrainer
+        from src.res.model.util.data import training_analysis_snapshot as snap
+
+        history = [20171204, 20251204, 20261204]
+        coverage = history.copy()
+        cutoff = 20261207
+        hits = []
+        reports = []
+        frames = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            listing = root / "list_day_price.feather"
+            reference = pd.DataFrame({"secid": [1], "list_dt": [20251208], "adj_list_price": [7.]})
+            reference.to_feather(listing)
+
+            def db_path(src, key, date=None):
+                return listing if key == "list_day_price" else root / src / f"{key}.{date}"
+
+            def frame(ds):
+                frames.append(ds[0] // 10000)
+                return pd.DataFrame({"date": ds, "secid": 1, "forward_return_10_2_close": 0.05})
+
+            def build(ds):
+                report = build_snapshot(ds, root)
+                reports.append(report)
+                return report
+
+            def model(**kwargs):
+                callback = MagicMock(spec=DetailedAlphaAnalysis)
+                callback.test_dates = coverage
+                callback.analysis_snapshot = "auto"
+                with DetailedAlphaAnalysis.analysis_scope(callback):
+                    reader = CURRENT.get()
+                    assert isinstance(reader, TrainingAnalysisSnapshot)
+                    result = reader.evaluation("ret", [1], coverage)
+                    self.assertIsNotNone(result)
+                    assert result is not None
+                    self.assertEqual(result.ret.tolist(), [0.05] * len(coverage))
+                    hits.append(reader.generation)
+
+            with (
+                patch.object(snap, "root_path", return_value=root),
+                patch.object(snap.DB, "path", side_effect=db_path),
+                patch.object(snap.DB, "dates", return_value=coverage),
+                patch.object(snap.CALENDAR, "updated", side_effect=lambda: cutoff),
+                patch.object(snap, "market_frame", side_effect=frame),
+                patch.object(snap, "evaluation_frame", side_effect=frame),
+                patch.object(snap, "membership_frame", side_effect=frame),
+                patch.object(snap.DATAVENDOR, "clear_all"),
+                patch.object(snap, "build_snapshot", side_effect=build),
+                patch("src.automation.artifact_exchange.research.publish_safe"),
+                patch.object(ModelTrainer, "resumable_models", return_value=[
+                    SimpleNamespace(base=Path(name)) for name in ("gru", "resnet", "boost")
+                ]),
+                patch.object(ModelTrainer, "GO", side_effect=model),
+            ):
+                first = build_snapshot(history, root)
+                frames.clear()
+                reference.loc[len(reference)] = [2, 20261208, 9.]
+                reference.to_feather(listing)
+                cutoff = 20261208
+                coverage.append(cutoff)
+                with TrainingAnalysisSnapshot(root, dates=history, allow_partial=True).activate() as prior:
+                    self.assertEqual(prior.validated_years, {"2017", "2025"})
+                ModelTrainer.resume_testing(factors=False)
+                self.assertEqual(len(reports), 1)
+                refreshed = reports[0]
+                self.assertEqual(refreshed["recomputed_years"], [2026])
+                self.assertEqual(refreshed["reused_years"], [2017, 2025])
+                self.assertEqual(frames, [2026] * 3)
+                self.assertEqual(hits, [refreshed["generation"]] * 3)
+                generations = root / "generations"
+                for year in ("2017", "2025"):
+                    for kind in snap.TABLES:
+                        relative = Path(year) / f"{kind}.feather"
+                        self.assertTrue((generations / first["generation"] / relative).samefile(
+                            generations / refreshed["generation"] / relative))
+                reference.iloc[::-1].to_feather(listing)
+                ModelTrainer.resume_testing(factors=False)
+                self.assertEqual(reports[1]["recomputed_years"], [])
+                self.assertEqual(hits, [refreshed["generation"]] * 6)
+                self.assertEqual(len(list(generations.iterdir())), 2)
+
+                reference.loc[0, "adj_list_price"] = 8.
+                reference.to_feather(listing)
+                correction = build_snapshot(coverage, root)
+                self.assertEqual(correction["recomputed_years"], [2025])
+                self.assertEqual(correction["reused_years"], [2017, 2026])
 
     def test_historical_diffs_and_delivery(self):
         from src.automation.artifact_exchange import ArtifactSpec, Config, publish_artifacts, receive

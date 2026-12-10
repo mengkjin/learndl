@@ -12,6 +12,7 @@ __all__ = [
     'membership_frame',
     'build_snapshot',
     'TrainingAnalysisSnapshot',
+    'refresh_snapshot',
     'weekly_update',
     'prune_generations',
     'main',
@@ -51,7 +52,7 @@ from src.res.factor.util.classes.analysis_inputs import (
 from . import snapshot_audit
 
 SCHEMA = 4
-DEPENDENCY_VERSION = 1
+DEPENDENCY_VERSION = 2
 ROUTINE_INFO = ("calendar", "industry", "description", "change_name")
 TABLES = ("market", "evaluation", "membership")
 AUDIT_CATEGORY = "training_analysis_snapshot_audit"
@@ -75,6 +76,24 @@ def root_path():
     return PATH.interim / "training_analysis_snapshot"
 
 
+def _listing_digest(dates):
+    """Hash only IPO reference returns consumed by these forward-label windows."""
+    path = DB.path("information", "list_day_price")
+    if not path.is_file():
+        return None
+    nday, lag, _ = LABEL
+    sessions = np.unique(np.concatenate([
+        CALENDAR.offset(dates, offset, "td") for offset in range(lag, lag + nday)
+    ]))
+    table = Load.df(path, missing_ok=False, key_column=None)[["secid", "list_dt", "adj_list_price"]]
+    rows = table.loc[table.list_dt.isin(sessions)].dropna(subset=["adj_list_price"])
+    rows = rows.sort_values(["list_dt", "secid"])
+    digest = hashlib.sha256()
+    for column, dtype in (("secid", "<i8"), ("list_dt", "<i8"), ("adj_list_price", "<f8")):
+        digest.update(rows[column].to_numpy(dtype=dtype).tobytes())
+    return digest.hexdigest()
+
+
 def source_state(dates, *, universe_files=None):
     dates = sorted(set(map(int, dates)))
     first, last = dates[0], dates[-1]
@@ -95,16 +114,14 @@ def source_state(dates, *, universe_files=None):
     industry_mapping = DFDATA_PATH / "mapping/industry/tushare.yaml"
     if not industry_mapping.exists():
         industry_mapping = industry_mapping.with_suffix(".json")
-    paths_to_check = {
-        DB.path("information", "list_day_price"),
-        industry_mapping,
-    }
+    paths_to_check = {industry_mapping}
     paths_to_check.update(DB.path("trade", "day", d) for d in civil_days(quote_start, quote_end))
     paths_to_check.update(DB.path("trade", "adjprice", d) for d in civil_days(first, price_end))
     paths_to_check.update(DB.path("models", "tushare_cne5_exp", d) for d in dates)
     paths: dict[str, object] = {
         str(p): PreparedUniverse.fingerprint(p) for p in sorted(paths_to_check)
     }
+    paths["listing_label_digest"] = _listing_digest(dates)
     universe = PreparedUniverse(root_path() / "unused", "top-1000")
     paths["universe_dependencies"] = universe.dependencies(
         dates, file_fingerprints=universe_files, exclude_info=ROUTINE_INFO
@@ -251,6 +268,8 @@ def _source_changes(prior, sources, universe_files):
         return {key: value[1:] for key, value in state.items() if Path(key).is_absolute()}
 
     reasons.extend(_file_changes(files(old), files(sources)))
+    if old.get("listing_label_digest") != sources.get("listing_label_digest"):
+        reasons.append("收益标签窗口内的上市首日参考价格变化")
     for key, label in (("universe_sources", "股票池成分文件"),
                        ("universe_dependencies", "股票池依赖指纹")):
         if old.get(key) == sources.get(key):
@@ -827,7 +846,8 @@ class TrainingAnalysisSnapshot:
         return Portfolio.from_dataframe(frame, name="univ")
 
 
-def weekly_update():
+def refresh_snapshot(task_name: str):
+    """Refresh shared inputs once and register the audit with the invoking task."""
     dates = [
         int(d)
         for d in DB.dates("trade", "day")
@@ -840,14 +860,18 @@ def weekly_update():
 
         path = Path(report["audit_path"])
         Logger.info(f"快照一致性审计明细 · {path}")
-        spec = ArtifactSpec(path, category=AUDIT_CATEGORY, experiment="weekly_update",
+        spec = ArtifactSpec(path, category=AUDIT_CATEGORY, experiment=task_name,
                             run_id=report["generation"])
         owner = CURRENT_TASK.get()
         if owner is None:
-            publish_safe("weekly_update", report["generation"], [spec])
+            publish_safe(task_name, report["generation"], [spec])
         else:
             owner.register_artifact(spec)
     return report
+
+
+def weekly_update():
+    return refresh_snapshot("weekly_update")
 
 
 def prune_generations(root=None):

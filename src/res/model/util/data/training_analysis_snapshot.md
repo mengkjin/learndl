@@ -32,8 +32,9 @@ during the callback, including when the snapshot is absent.
 
 `analysis_snapshot='auto'` opens existing coverage and uses original inputs
 for unavailable requests. `off` disables snapshot inputs, and `required`
-requires complete, valid coverage. Snapshot preparation belongs to weekly
-maintenance or the manual rebuild command. Explicit `t50_backend='legacy'`
+requires complete, valid coverage. A nonempty batch of resume tests refreshes the snapshot once before the first
+factor or model. The daily entry runs this batch after data updates. Weekly
+maintenance and the manual rebuild command also prepare snapshots. Explicit `t50_backend='legacy'`
 and existing generator fallback rules still apply.
 
 ## Maintenance
@@ -41,8 +42,11 @@ and existing generator fallback rules still apply.
 `UpdateAPI.weekly` runs the **Training Analysis Snapshot** paragraph before the
 CUDA server refreshes fit data. It covers available daily data from 2017-01-03
 and checks each year's file dependencies by path, size, mtime and ctime.
-Dependencies include cross-year quote input, listing reference prices, risk
-exposures and universe files. Routine full-table rewrites of Tushare `calendar`,
+File dependencies include cross-year quote input, risk exposures and universe files.
+Dependency version 2 checks IPO reference prices by content: each year hashes
+the security, listing date and adjusted reference price of priced listings in
+the union of its forward-label trading sessions, including across year-end.
+Replacing the listing file or reordering rows alone leaves this digest unchanged. Routine full-table rewrites of Tushare `calendar`,
 `industry`, `description` and `change_name` are excluded from invalidation.
 Their fingerprints are recorded for context when a year is recomputed. Changes
 limited to those tables are picked up when another dependency or a manual
@@ -63,11 +67,12 @@ tables are equal. An unreadable or missing baseline table is marked and
 regenerated. Build reports list `recomputed_years`, `rewritten_years`,
 directly `reused_years` and `rebuild_reasons`.
 
-The weekly log includes grouped differences and historical samples. Complete
+The refresh log includes grouped differences and historical samples. Complete
 audits live under `results/custom/training_analysis_snapshot_audit/<generation>/`.
-Weekly updates register the directory for Syncthing artifact exchange. The local
-receiver archives it under
-`results/external/training_analysis_snapshot_audit/<host>/weekly_update/`.
+Batch and weekly refreshes register the directory for Syncthing artifact exchange.
+The local receiver archives it under
+`results/external/training_analysis_snapshot_audit/<host>/<experiment>/`, with
+experiment `resume_testing` or `weekly_update`.
 The directory contains `summary.json`, `dependencies.json.gz` and a compressed
 CSV for each changed table. Values in the CSV are JSON-encoded. Added and removed
 rows contain the full row in the old or new value. Summaries distinguish new
