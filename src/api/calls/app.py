@@ -81,6 +81,8 @@ class ManageTaskSchedules(DirectCall):
         result = subprocess.run(command, cwd=PATH.main, check=False)
         if result.returncode:
             Logger.error(f'Scheduling operation [{action}] exited with code {result.returncode}; see output above.')
+            if action == 'upgrade':
+                raise SystemExit(result.returncode)
 
 
 class WatchdogManager(DirectCall):

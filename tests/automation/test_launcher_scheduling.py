@@ -114,13 +114,24 @@ class SchedulingMenuTest(unittest.TestCase):
             self.assertEqual(window.call_args.kwargs['title'], 'WatchdogManager')
             self.assertIn('WatchdogManager', window.call_args.args[0][-1])
 
-    def test_project_upgrade_opens_a_pane_that_closes_on_exit(self):
+    def test_project_upgrade_closes_on_success_and_propagates_failure(self):
         with patch.object(ManageTaskSchedules, 'spawn_in_pane') as launch:
             DirectCallHub()._dispatch_top_level('Project Upgrade')
-        launch.assert_called_once_with(action='upgrade', done_action='close')
+        launch.assert_called_once_with(action='upgrade', done_action='pause_on_error')
         with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
             ManageTaskSchedules(action='upgrade').run()
         self.assertEqual(execute.call_args.args[0][-1], 'upgrade')
+        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=7)):
+            with self.assertRaises(SystemExit) as error:
+                ManageTaskSchedules(action='upgrade').run()
+        self.assertEqual(error.exception.code, 7)
+
+    def test_remote_upgrade_keeps_ssh_errors_visible(self):
+        with (patch('src.api.calls.launcher.MACHINE.machine_main_path', return_value=Path('/server/learndl')),
+              patch('src.proj.util.shell.Shell.open') as window):
+            DirectCallHub()._dispatch_top_level('Project Upgrade (Remote)')
+        self.assertEqual(window.call_args.args[0][:3], ['ssh', '-t', 'mengkjin-server'])
+        self.assertEqual(window.call_args.kwargs['done_action'], 'pause_on_error')
 
     def test_hub_reloads_before_dispatching_selection_after_head_changes(self):
         loop = MagicMock()

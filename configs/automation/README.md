@@ -610,9 +610,9 @@ managed bootstrap to enable migration checks before new business work.
 
 ### 一条命令升级服务器
 
-CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行同一个升级命令，命令退出后关闭分屏。
+CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行升级命令。成功后自动关闭分屏，失败时保留错误输出和退出码，按 Enter 关闭。
 升级改变 Git HEAD 后，在原 Hub 下次确认选择时会先重载菜单。单独拉取代码可用 **Non-Research Operations → Git Pull**。
-项目机器名为 `Mathews-Mac` 的本机 CLI Hub 第二项 **Project Upgrade (Remote)** 会在新分屏通过 `ssh -t mengkjin-server` 运行同一命令。远程项目目录取自机器配置。需要 sudo 时在分屏中输入服务器密码，SSH 命令退出后分屏自动关闭。
+项目机器名为 `Mathews-Mac` 的本机 CLI Hub 第二项 **Project Upgrade (Remote)** 会在新分屏通过 `ssh -t mengkjin-server` 运行同一命令。远程项目目录取自机器配置。需要 sudo 时在分屏中输入服务器密码。SSH 或远程升级失败时，分屏也会保留错误输出和退出码。
 
 服务器首次取得含 `upgrade` 的代码后，可在项目根目录运行第一行，或从客户端通过 SSH 运行第二行。
 
@@ -622,9 +622,9 @@ ssh -t mengkjin-server 'cd ~/workspace/learndl && bash runs/install_schedules.sh
 ```
 
 命令先查询当前分支上游的提交号。没有新提交时直接退出，保留工作区，跳过 sudo 和安装。
-有更新且能取得维护锁和代码写锁时，终端会显示目标提交、Git 拉取进度和拉取后的 Watchdog 安装检查。
+有更新时，服务器手动升级和 SSH 远程升级都直接拉取，即使任务中心有正在运行的任务。手动拉取跳过任务准入和代码写锁；升级命令仍与其他 Git 维护操作互斥。
 执行 `upgrade` 即同意清除已跟踪文件的未提交修改、清理未忽略的未跟踪文件，并安装该提交的 Watchdog 变更。
-请在允许清理工作区的维护窗口使用。上游在下载期间改变、分支有分叉或 Git 失败时，命令会停止。
+请确认当前工作区允许清理。上游在下载期间改变、分支有分叉或 Git 失败时，命令会停止。
 
 拉取成功后，新代码立即检查安装差异。Watchdog 已是最新时直接结束，全程跳过 sudo。
 需要安装时，终端先显示变更摘要和可能需要等待的任务范围，再调用 sudo。完整差异可通过 `bash runs/install_schedules.sh plan --diff` 查看。
@@ -639,7 +639,7 @@ ssh -t mengkjin-server 'tmux new-session -s learndl-upgrade "cd ~/workspace/lear
 用 `bash runs/install_schedules.sh pending` 查看已登记的安装请求。如果代码已更新但安装登记失败，
 或需要单独处理当前提交的安装差异，运行 `bash runs/install_schedules.sh defer`。
 
-升级命令从拉取开始一直持有代码写锁，直到安装检查结束或后台安装登记完成。
+升级命令持有 Git 操作锁直到安装检查结束或后台安装登记完成，运行中的业务任务可以继续。
 随后已启用的 Git 维护定时器可取得独占锁，执行和验证待办版本补丁。前台命令无需等待补丁。
 首次启用这套机制时，从安装生效后开始。
 用 `.venv/bin/python -m src.automation.version_patch status` 查看本机数据版本、待办和失败记录。
@@ -1252,7 +1252,7 @@ Production 自动更新同时遵守注册的截止日，从注册起点及其前
 非 production 自动更新会核验本次模型操作的异步写入，包括在检查前已经完成的写入。任一写入失败时，
 先等同组写入结束，再报告失败。成功的写入是生成恢复票据或结束本轮更新的条件。
 日更 resume testing 沿用[常规异步收尾](../../doc/workflows/training_run.md#resume-testing)，默认逐模型等待，
-有图时可以把 PDF 等待延后到批次内。
+显式关闭逐模型等待时，可将报告、快照及 PDF 的异步写入延后到批次内核验。
 
 #### 安装与进程契约迁移
 

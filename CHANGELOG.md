@@ -2,6 +2,14 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.29
+
+- CLI Hub 的 Project Upgrade 和本机 Project Upgrade (Remote) 在任务持有业务锁时也直接清理并拉取。Git 操作仍互斥；拉取后按需登记 Watchdog 安装，补丁与安装等对应资源空闲再执行。失败分屏保留错误和退出码，按 Enter 关闭。Watchdog 自动拉取继续遵守原有准入条件。[手动升级](configs/automation/README.md#一条命令升级服务器)
+- 任务中心按主机展示 Watchdog 调度与版本补丁的最近输出，补丁心跳参与判断任务列表是否过期。续测允许跨模型重叠写入报告、预测快照和 PDF；模型锁保留到写入核验和产物交接完成。[续测说明](doc/workflows/training_run.md#resume-testing)
+- 新增模型更新扫描与推进接口。统一训练调度可在低优先级追赶落后超过五个交易日的非 production 构建，支持检查点让出、恢复以及失败退避。清单扫描在独立训练 worker 中运行。[模型更新](doc/workflows/training_run.md#将已有模型对齐到同一交易日)
+- 新增持续维护任务，按构建身份、文件校验和与持久回执核对历史模型归档并补投。修复历史续测分析项恢复；三个冻结 GRU 模型重试 0.7.28/002 前可使用专用工具备份并移出已停用的组合快照。[归档补投](runs/artifact_exchange/README.md#模型最终验收与一次性历史补投) · [续测修复](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
+- **服务器部署**：训练队列与恢复票据契约由 v1 升至 v2。仍用 v1 的服务器须先排空旧 worker 和队列，通过专用迁移脚本快进并检查安装；已经切换至 v2 的主机按常规升级。原有账本和调度模式保留。[迁移步骤](configs/automation/README.md#安装与进程契约迁移)
+
 ## v0.7.28
 
 - Project Archive 更名为项目控制台。模型管理区可独立归档本机副本；服务器原件的归档、恢复、改名、改编号通过管理员确认的工单执行，支持 SSH 与 Syncthing 投递和查询同一份回执。[模型管理工单](runs/artifact_exchange/README.md#服务器模型管理工单)

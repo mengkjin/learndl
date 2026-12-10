@@ -230,13 +230,13 @@ class DirectCallHub(DirectCall):
             installer = PATH.runs.relative_to(PATH.main) / 'install_schedules.sh'
             command = join(['cd', str(remote_root)]) + ' && ' + join(['bash', str(installer), 'upgrade'])
             Shell.open(['ssh', '-t', _UPGRADE_HOST, command], cwd=PATH.main,
-                       new_on='pane', title=_REMOTE_UPGRADE, done_action='close')
+                       new_on='pane', title=_REMOTE_UPGRADE, done_action='pause_on_error')
             return
 
         if choice == 'Project Upgrade':
             from src.api.calls.app import ManageTaskSchedules
 
-            ManageTaskSchedules.spawn_in_pane(action='upgrade', done_action='close')
+            ManageTaskSchedules.spawn_in_pane(action='upgrade', done_action='pause_on_error')
             return
 
         if choice == 'Train Schedule Model':

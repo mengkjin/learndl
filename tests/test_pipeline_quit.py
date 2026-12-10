@@ -51,3 +51,13 @@ class PipelineQuitTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as error:
                 RunPipelineScript()._handle_quit('Quit selected')
         self.assertEqual(error.exception.code, 0)
+
+    def test_pause_on_error_preserves_exit_status_and_displays_failure(self):
+        for code in (0, 7, 255):
+            with self.subTest(code=code):
+                command = compose_with_done_action(f'(exit {code})', done_action='pause_on_error')
+                result = subprocess.run(['bash', '-c', command], input='\n', text=True, capture_output=True)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual('Press Enter to close' in result.stdout, code != 0)
+                if code:
+                    self.assertIn(f'exit {code}', result.stdout)

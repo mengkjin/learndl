@@ -624,11 +624,7 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
     if Path.cwd().resolve() != ROOT.resolve():
         raise ValueError(f'Run upgrade from the project checkout: {ROOT}')
 
-    from src.automation.version_patch import code_lease
-    from . import channels, install_request, priority
-    from .autofix_store import Store, state_dir
-    from .git_update import training_blocker
-    from .maintenance_gate import MaintenanceBusy, pass_fds, permit
+    from .maintenance_gate import MaintenanceBusy
     from src.api.calls.source_code import GitClearPull
 
     directory = runtime_dir()
@@ -640,28 +636,19 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
             if target is None:
                 logger.info('No new upstream commits. Upgrade skipped.')
                 return 0
-            with permit(exclusive=True, blocking=False, task_class='git'), code_lease(directory) as code_fd:
-                if install_request.reconcile().get('phase') in install_request.ACTIVE:
-                    raise MaintenanceBusy('An installation request is already active. Check installer pending.')
-                if priority.enabled() and (reason := channels.checkout_blocker(
-                        Store(state_dir()), 'manual', unverified_only=True)):
-                    raise MaintenanceBusy(reason)
-                if reason := training_blocker():
-                    raise MaintenanceBusy(reason)
-                logger.info(f'Pulling {target}. Git will discard tracked edits and untracked, non-ignored files.')
-                GitClearPull().run(target=target)
-                logger.info('Pull complete. Checking Watchdog installation changes before version patches...')
-                argv = [sys.executable, '-m', 'src.automation.scheduling.installer', 'defer', '--host', host,
-                        '--approved-head', target]
-                if config_dir is not None:
-                    argv.extend(['--config-dir', str(config_dir)])
-                # Load the new checkout with the patch writer excluded through approval and registration.
-                result = subprocess.run(argv, pass_fds=(code_fd, *pass_fds()))
-                if result.returncode == 0:
-                    logger.info('Watchdog check complete. Git maintenance handles pending version patches in the background.')
-                return result.returncode
+            logger.info(f'Pulling {target}. Git will discard tracked edits and untracked, non-ignored files.')
+            GitClearPull().run(target=target)
+            logger.info('Pull complete. Checking Watchdog installation changes before version patches...')
+            argv = [sys.executable, '-m', 'src.automation.scheduling.installer', 'defer', '--host', host,
+                    '--approved-head', target]
+            if config_dir is not None:
+                argv.extend(['--config-dir', str(config_dir)])
+            result = subprocess.run(argv)
+            if result.returncode == 0:
+                logger.info('Watchdog check complete. Git maintenance handles pending version patches in the background.')
+            return result.returncode
     except portalocker.LockException:
-        raise MaintenanceBusy('Git maintenance is busy. Retry upgrade when idle.') from None
+        raise MaintenanceBusy('Another Git operation is in progress. Retry after it finishes.') from None
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f'Upgrade failed: {(exc.stderr or exc.stdout or str(exc)).strip()}') from None
 
