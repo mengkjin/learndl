@@ -8,7 +8,7 @@
 ## CLI 菜单
 
 CLI 菜单入口：运行 `python cli.py`，选择 **Research Operations → Compare Models**。
-先多选至少两个已有 `results/detailed_alpha_data.xlsx` 的模型，再确认是否使用默认参数；
+先多选至少两个已有 `results/detailed_alpha_data.tar` 的模型，再确认是否使用默认参数；
 选择自定义时可调整日期、分期、模板、基准/策略、相关方法、pred/hidden 开关及采样上限等。
 确认参数后直接计算、展示重点结果并导出 Excel/PDF；默认保存到 `results/custom/model_compare/<时间戳>/`。
 在选择或参数步骤退出不会启动计算。
@@ -28,7 +28,7 @@ result = compare_models(
     output_dir='results/custom/model_compare/example',
 )
 
-# 使用真实训练目录；报告路径默认是目录下的 results/detailed_alpha_data.xlsx。
+# 使用真实训练目录；报告路径默认是目录下的 results/detailed_alpha_data.tar。
 result = compare_models(
     [CompareModelSpec('models/nn/gru@model_a', name='A', hidden_model_num=0),
      CompareModelSpec('models/nn/gru@model_b', name='B', hidden_model_num=1)],
@@ -118,6 +118,8 @@ Excel 中的 `Sheet_index` 保存原始表名与分表对应关系。每个相�
 ```sh
 python -m unittest discover -s tests -p test_model_compare.py -v
 ```
+
+旧构建的 `detailed_alpha_data.xlsx` 仍可读。直接指定报告文件时，支持 TAR 或 XLSX。
 
 ## 项目档案
 

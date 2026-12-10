@@ -28,6 +28,10 @@ If a legacy controller does not accept a restart, on Linux use `ss -ltnp 'sport 
 
 Project Archive includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters.
 
+Model Preview opens `basic_test.tar` and `detailed_alpha_data.tar` in the
+worksheet viewer. Select a sheet to see its header and sample rows. The full
+Feather bundle is available through Download.
+
 The collapsible Watchdog business schedule below the Task Center filters follows the selected computers. It shows the last successful completion and next scheduled trigger for daily, weekly, production model and nightly updates. Continuous maintenance and idle model training start when eligible. Expand training for the last completed model or schedule, queued requests and pending worklist entries. Expand maintenance for its checkpoint and recent notices with delivery states and log excerpts. Older publishers still show their maintenance summaries. The Mail Archive retains the full log for notices that include an attachment. See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
 
 Common bookmarks on Project Archive include `/tasks?mode=finished` for finished tasks, `/tasks?computer=remote` for remote tasks, `/mail?mode=manage` for administrator mail management, and `/settings` for settings. Existing source, run and build filters travel with the redirect from the former service address.

@@ -433,6 +433,9 @@ def verify(ctx):
         self.patch_file('0.7.28', '002_retest_daily_models', body)
         self.commit()
         self.assertEqual(self.apply()['patches'], ['0.7.28/002'])
+        self.patch_file('0.7.28', '003_convert_model_reports', body)
+        self.commit()
+        self.assertEqual(self.apply()['patches'], ['0.7.28/003'])
         self.assertEqual(self.apply()['patches'], [])
 
     def test_interruption_between_patches_of_same_version_requires_completion(self):

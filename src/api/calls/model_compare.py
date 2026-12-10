@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 
+from src.shared.model_report import resolve_report
 from src.api.util.direct_call import DirectCall
 from src.proj import Logger, Options, PATH
 from src.proj.util.cli import AskFor
@@ -76,15 +77,15 @@ class CompareModels(DirectCall):
 
     def run(self) -> None:
         choices = [name for name in Options.available_models(refresh=True)
-                   if (PATH.model / name / 'results/detailed_alpha_data.xlsx').is_file()]
+                   if resolve_report(PATH.model / name / 'results').is_file()]
         if len(choices) < 2:
-            Logger.warning('Model comparison needs at least two models with results/detailed_alpha_data.xlsx.')
+            Logger.warning('Model comparison needs at least two models with detailed alpha reports.')
             return
         while True:
             selected = AskFor.Selections(
                 choices, multiple=True, confirm=False, use_checkbox=True,
                 title='Select at least two models to compare',
-                help_description='Only models with results/detailed_alpha_data.xlsx are listed.',
+                help_description='Only models with detailed alpha reports are listed.',
             )
             if not selected.valid:
                 return

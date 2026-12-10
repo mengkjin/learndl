@@ -380,3 +380,23 @@ are a separate daily list. Prior test snapshots and reports remain in
 `models/.version-patch-0.7.28-002/<type>/<model>/original/`. Installation and
 retries use per-model checksum plans. The next daily resume builds its coverage
 receipt from the new results. Receiver machines record a no-op.
+
+
+### Model report bundles in 0.7.28/003
+
+Model evaluation writes `results/basic_test.tar` and
+`results/detailed_alpha_data.tar` with one Feather member per worksheet. Patch
+003 converts the matching XLSX files in active and archived model directories
+and in locally received builds. It runs up to four independent workbook
+conversions at a time, updates the receiver's build indexes, and preserves
+existing build fingerprints and report sequence numbers. The checked original
+workbooks and retry plan live in `model_report_feather/` beside the version-patch
+ledger. Completed files are verified before their old paths are removed.
+A receiver with an in-progress model delivery must finish that delivery before
+conversion. This patch also applies on hosts that already completed 001 and 002.
+
+The historical retest patches retain their original workbook contract while
+they run. Patch 003 converts those results in the same upgrade. Model Preview
+opens the output bundles with the existing worksheet selector. Training metric
+workbooks and exports generated from an interactive comparison retain their
+existing file formats.

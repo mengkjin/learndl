@@ -185,6 +185,8 @@ def _event_table(context, daily):
 
 
 def _portfolio(roots, names):
+    from src.shared.model_report import ReportReader, resolve_report
+
     fields = {
         "annualized": "年化超额",
         "mdd": "最大超额回撤",
@@ -194,9 +196,8 @@ def _portfolio(roots, names):
     rows = []
     windows = []
     for root, name in zip(roots, names, strict=True):
-        table = pd.read_excel(
-            root / "results/detailed_alpha_data.xlsx", "t50@frontface"
-        )
+        with ReportReader(resolve_report(root / "results")) as report:
+            table = report.table("t50@frontface")
         top = table.query(
             'factor_name == "best" and benchmark == "univ" and strategy == "Top_50" and suffix == "lag0"'
         )

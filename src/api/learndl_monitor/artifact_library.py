@@ -460,8 +460,14 @@ class Library:
         from zipfile import ZipFile
 
         path, name, _ = self.file(row, index)
+        from src.shared.model_report import REPORT_NAMES, ReportReader
+        if self.kind == 'model_preview' and name in REPORT_NAMES:
+            if path.stat().st_size > 128 * 1024**2:
+                raise ValueError('模型结果包超过预览大小限制')
+            with ReportReader(path) as report:
+                return report.preview(sheet)
         if Path(name).suffix.lower() != '.xlsx':
-            raise ValueError('请选择 XLSX 文件')
+            raise ValueError('请选择模型结果包或 XLSX 文件')
         fallback = '，请打开文件查看' if self.kind == 'model_preview' else '，请下载查看'
         if path.stat().st_size > 32 * 1024**2:
             raise ValueError('工作簿超过预览大小限制' + fallback)

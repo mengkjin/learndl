@@ -353,7 +353,7 @@ def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> Migrati
     pending = [patch for patch in patches.values() if version_key(baseline or current) < version_key(patch.version)
                and (patch.id not in latest or latest[patch.id]['status'] != 'success')]
     # Explicit model-test follow-ups can run on hosts that already completed /001.
-    if any(version_key(patch.version) <= version_key(current) and patch.id not in ('0.7.14/002', '0.7.28/002')
+    if any(version_key(patch.version) <= version_key(current) and patch.id not in ('0.7.14/002', '0.7.28/002', '0.7.28/003')
            for patch in pending):
         raise MigrationError('A new patch was added to an already applied version')
     unfinished = [row for row in latest.values() if row['status'] != 'success']
@@ -629,17 +629,24 @@ def run_child(path: Path, digest: str, timeout: int, payload: str) -> None:
     apply, verify = module.apply, module.verify
     if not callable(apply) or not callable(verify):
         raise MigrationError('Patch must provide callable apply and verify')
-    try:
-        apply(context)
-    except Exception:
-        logger.error('Version patch step: apply')
-        raise
-    try:
-        if verify(context) is not True:
-            raise MigrationError('Patch verification did not return True')
-    except Exception:
-        logger.error('Version patch step: verify')
-        raise
+    from contextlib import nullcontext
+    from src.shared.model_report import legacy_model_reports
+
+    # These immutable patches verify their original workbook paths.
+    workbook_patches = {'0.7.14/002', '0.7.28/002'}
+    patch_id = f'{path.parent.name}/{path.name.split("_", 1)[0]}'
+    with legacy_model_reports() if patch_id in workbook_patches else nullcontext():
+        try:
+            apply(context)
+        except Exception:
+            logger.error('Version patch step: apply')
+            raise
+        try:
+            if verify(context) is not True:
+                raise MigrationError('Patch verification did not return True')
+        except Exception:
+            logger.error('Version patch step: verify')
+            raise
 
 
 def apply_pending(root: Path, runtime: Path, *, pass_fds: tuple[int, ...],

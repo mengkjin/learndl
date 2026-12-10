@@ -1107,7 +1107,7 @@ async function modelFileDetails(r,{scroll=true}={}){
  };
  try{
   if(r.type==='process_log')await chapters(r,0);
-  else if(/\.(md|txt|html?|pdf|xlsx|json|jsonl|ya?ml|log|toml)$/i.test(r.label))await file(r,0,r.label,{signal:request.signal,fail});
+  else if(/\.(md|txt|html?|pdf|xlsx|json|jsonl|ya?ml|log|toml)$/i.test(r.label) || /^(basic_test|detailed_alpha_data)\.tar$/i.test(r.label))await file(r,0,r.label,{signal:request.signal,fail});
   else preview.replaceChildren(label('p','noPreview'));
  }catch(error){fail(error);}
 }
@@ -1195,7 +1195,7 @@ async function file(r,index,name,options){
   target.replaceChildren(html?staticHtmlFrame(html,name):label('p','previewEmpty'));
   return;
  }
- if(name.toLowerCase().endsWith('.xlsx'))return spreadsheet(r,index);
+ if(name.toLowerCase().endsWith('.xlsx') || (modelPage && /^(basic_test|detailed_alpha_data)\.tar$/i.test(name)))return spreadsheet(r,index);
  const target=$('preview');
  bindings.delete(target);
  const response=await api(url('/api/file',{id:r.id,index}));

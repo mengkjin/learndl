@@ -12,7 +12,10 @@ from uuid import uuid4
 
 __all__ = ['ComparisonShelf', 'training_summary']
 
-_REPORT = 'results/detailed_alpha_data.xlsx'
+from src.shared.model_report import DETAIL_REPORT, resolve_report
+
+_REPORT = f'results/{DETAIL_REPORT}'
+_LEGACY_REPORT = 'results/detailed_alpha_data.xlsx'
 _SUMMARY = re.compile(
     r'#(?P<replica>\d+)\s*@(?P<date>\d{8})\s*\|Trial\d+-\d+\s+ModelEpoch#(?P<epochs>\d+)'
     r'[^|\n]*\|BestAttempt\s+Trial\d+-\d+[^\n]*'
@@ -131,8 +134,8 @@ class ComparisonShelf:
             rows = indexed[identity]
             files = {row.get('relative'): row['path'] for row in rows}
             # A missing workbook still permits training comparisons. Only use indexed reports.
-            report = files.get(_REPORT) or real_tree(entry['path']) / _REPORT
-            if _REPORT not in files and report.exists():
+            report = files.get(_REPORT) or files.get(_LEGACY_REPORT) or resolve_report(real_tree(entry['path']) / 'results')
+            if _REPORT not in files and _LEGACY_REPORT not in files and report.exists():
                 raise ValueError(f"Report is not indexed for {entry['name']}")
             logs = tuple(sorted((real_tree(path) for relative, path in files.items()
                                 if relative and relative.startswith(('logs/html/', 'run_logs/html/')) and path.suffix.lower() == '.html'),
@@ -143,9 +146,9 @@ class ComparisonShelf:
             if not isinstance(file, str):
                 raise ValueError('Enter one report path per line')
             path = Path(file).expanduser().resolve()
-            report = path / _REPORT if path.is_dir() else path
-            if report.suffix.lower() != '.xlsx' or not report.is_file():
-                raise ValueError('Select an existing XLSX report or model directory')
+            report = resolve_report(path / 'results') if path.is_dir() else path
+            if report.suffix.lower() not in ('.tar', '.xlsx') or not report.is_file():
+                raise ValueError('Select an existing Feather report, XLSX report or model directory')
             found.append(dict(name=path.name if path.is_dir() else path.stem, host='', build='',
                               report=report, markdown=None, html=()))
         if len(found) < 2 or len({item['report'] for item in found}) != len(found):

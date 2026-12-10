@@ -18,6 +18,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 import numpy as np
 import pandas as pd
 
+from src.shared.model_report import ReportReader, resolve_report
+
 from .statistics import recover_returns
 from .types import CompareConfig, CompareModelSpec
 
@@ -37,14 +39,14 @@ def resolve_spec(value, *, require_excel=True) -> ModelInput:
     source = getattr(spec.model, 'base', spec.model)
     path = Path(source)
     directory = None
-    if path.suffix.lower() == '.xlsx':
+    if path.suffix.lower() in ('.tar', '.xlsx'):
         excel = path
     else:
         if not path.is_dir():
             from src.res.model.util import ModelPath
             path = ModelPath(spec.model).base
         directory = path.resolve()
-        excel = directory / 'results' / 'detailed_alpha_data.xlsx'
+        excel = resolve_report(directory / 'results')
     if spec.excel_path is not None:
         excel = Path(spec.excel_path)
     if spec.inference_dir is not None:
@@ -57,10 +59,10 @@ def resolve_spec(value, *, require_excel=True) -> ModelInput:
                       excel.resolve(), directory, spec.hidden_model_num)
 
 
-def read_sheet(book: pd.ExcelFile, sheet: str, selectors: dict, date_col: str, metrics: list[str]):
+def read_sheet(book: pd.ExcelFile | ReportReader, sheet: str, selectors: dict, date_col: str, metrics: list[str]):
     if sheet not in book.sheet_names:
         raise ValueError(f'Missing {sheet}; available: {book.sheet_names}')
-    df = pd.read_excel(book, sheet_name=sheet)
+    df = book.table(sheet) if isinstance(book, ReportReader) else pd.read_excel(book, sheet_name=sheet)
     required = set(selectors) | {date_col} | set(metrics)
     if missing := required - set(df.columns):
         raise ValueError(f'{sheet}: missing columns {sorted(missing)}')
@@ -92,7 +94,7 @@ def load_inputs(models, config: CompareConfig, *, diagnostics: list[dict] | None
     needs_top = bool(set(config.templates) & {'top', 'complementarity'})
     for model in inputs:
         try:
-            with pd.ExcelFile(model.excel) as book:
+            with ReportReader(model.excel) as book:
                 for kind, needed in (('ic', needs_ic), ('top', needs_top)):
                     if not needed:
                         continue

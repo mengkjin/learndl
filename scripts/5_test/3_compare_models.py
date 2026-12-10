@@ -21,6 +21,7 @@ if __package__ in (None, ''):
 
 
 def main(argv=None):
+    from src.shared.model_report import resolve_report
     from src.proj import Logger
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('models', nargs='*')
@@ -54,7 +55,7 @@ def main(argv=None):
         from src.proj import PATH, Options
         from src.proj.util.cli import AskFor
         choices = [name for name in Options.available_models()
-                   if (PATH.model / name / 'results/detailed_alpha_data.xlsx').is_file()]
+                   if resolve_report(PATH.model / name / 'results').is_file()]
         selection = AskFor.Selections(choices, multiple=True, confirm=False, use_checkbox=True,
                                       title='Select at least two models to compare')
         if not selection:

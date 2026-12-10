@@ -4,6 +4,8 @@
 
 ## v0.7.28
 
+- 基础测试和详细因子分析改存多表 Feather 包，模型预览可切换和查看工作表。补丁 `0.7.28/003` 并行转换历史评估工作簿，更新同步归档索引并保留校验过的原件。[升级说明](scripts/.version_patch/README.md#model-report-bundles-in-0728003)
+
 - 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。已完成 001 的服务器仍可执行 002。[补丁说明](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
 
 - 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`，完整工作簿保存到 `snapshot/metrics_full/`。FactorSeq 比较优先读取精简版，并兼容旧的完整工作簿路径。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。
