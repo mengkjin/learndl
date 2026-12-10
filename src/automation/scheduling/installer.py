@@ -665,15 +665,23 @@ def _apply_upgrade_patches(head: str) -> None:
     directory = runtime_dir()
     runtime = directory.parent
     required = version.activation(installed_config())
-    if version.git(ROOT, 'rev-parse', 'HEAD').decode().strip() != head:
-        raise RuntimeError('Git HEAD changed. Run Project Upgrade again.')
-    state = version.status(ROOT, runtime, required=required)
-    if state['ready'] and not PatchServices(ROOT, runtime).reconcile_needed():
-        logger.info('Data version %s is current.', state['target'])
-        return
-
-    if inherited_fd(state_dir()) is not None:
-        raise RuntimeError('The previous installer still holds the patch lease. Code is updated; run Project Upgrade again.')
+    while True:
+        if version.git(ROOT, 'rev-parse', 'HEAD').decode().strip() != head:
+            raise RuntimeError('Git HEAD changed. Run Project Upgrade again.')
+        state = version.status(ROOT, runtime, required=required)
+        services = PatchServices(ROOT, runtime)
+        if state['ready'] and not services.reconcile_needed():
+            logger.info('Data version %s is current.', state['target'])
+            return
+        if inherited_fd(state_dir()) is not None:
+            raise RuntimeError('The previous installer still holds the patch lease. Code is updated; run Project Upgrade again.')
+        if not state['baseline'] or state['pending'] or state['failed'] or services.journal.exists():
+            break
+        if version.advance_empty_ledger(ROOT, runtime, expected_head=head, confirm_current=True):
+            return
+        # A concurrent ledger writer or patch worker won this tick. Recheck
+        # without asking active business tasks to yield their maintenance leases.
+        sleep(1)
     last_reason = None
     try:
         while True:

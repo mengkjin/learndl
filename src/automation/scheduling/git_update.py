@@ -396,16 +396,21 @@ def _file_lock_reason(exc: portalocker.LockException) -> str:
 def check_and_update(options: dict, *, root: Path | None = None) -> dict:
     from src.proj import MACHINE, PATH
     root = root or PATH.main
-    if not MACHINE.platform_server:
-        return {'status': 'skipped', 'reason': 'server only'}
+    from . import channels
     from .task_pause import PAUSE_REASON, paused
-    if paused(scope='system'):
+    if MACHINE.platform_server and paused(scope='system'):
         return {'status': 'deferred', 'reason': PAUSE_REASON}
     directory = runtime_dir()
+    channel_worker = MACHINE.platform_server and channels.enabled()
+    if not channel_worker:
+        from src.automation.version_patch import advance_empty_ledger
+        if advanced := advance_empty_ledger(root, directory.parent):
+            return {'status': 'ready', 'version': advanced, 'patches': []}
+    if not MACHINE.platform_server:
+        return {'status': 'skipped', 'reason': 'server only'}
     directory.mkdir(parents=True, exist_ok=True)
     from .maintenance_gate import MaintenanceBusy, permit
-    from . import channels
-    if channels.enabled():
+    if channel_worker:
         try:
             return _channel_update(root, options)
         except portalocker.LockException as exc:
@@ -668,6 +673,12 @@ def _channel_update(root, options, *, verify_only=False):
             activated = version.activation(installed_config())
             retry_enabled = activated and bool(options.get('enabled')) and options.get('retry_failed_patch_on_update', True)
             requested = upgrade_requests.pending(root, directory, 'watchdog') if activated else None
+            if not checkout_pending:
+                advanced = version.advance_empty_ledger(root, runtime, confirm_current=bool(requested))
+                if advanced:
+                    upgrade_requests.finish_ledger_request(root, directory, requested, advanced)
+                    result = {'status': 'ready', 'version': advanced, 'patches': []}
+                    return result
             needs_reconciliation = checkout_pending or bool(requested) or (
                 activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
 

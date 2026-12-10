@@ -133,6 +133,12 @@ with the Syncthing patch heartbeat. For the complete log, run `tail -f` on the
 attempt’s `log_path` on that host. New patches should log their scope, stage and
 verification outcome, plus periodic processed counts during long stages.
 
+On an initialized host, the desktop Monitor worker and the Watchdog Git worker
+automatically advance the applied version when the committed checkout contains
+no pending migrations. Project Upgrade and manual patch apply use the same
+ledger transaction. Business tasks can keep their shared leases throughout.
+A pending patch, unfinished attempt or interface recovery uses normal maintenance.
+
 Scheduling and Watchdog installation has its own warning and preview.
 Run the displayed `plan --diff` and `defer` commands on the target server
 to review and authorize the installation in the terminal.

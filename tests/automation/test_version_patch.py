@@ -65,7 +65,7 @@ class VersionPatchTest(unittest.TestCase):
         self.scheduling = self.runtime / 'scheduling'
         self.scheduling.mkdir(parents=True)
 
-    def test_monitor_request_deduplicates_and_records_zero_patch_upgrade_after_idle(self):
+    def test_monitor_request_deduplicates_and_records_zero_patch_upgrade_during_training(self):
         self.release('0.7.2')
         self.commit()
         with patch.object(upgrade_requests, 'execution_mode', return_value='desktop'):
@@ -81,10 +81,64 @@ class VersionPatchTest(unittest.TestCase):
                     patch.object(git_update, 'training_blocker', return_value=None):
                 with version.code_lease(self.scheduling, shared=True):
                     upgrade_requests.desktop_tick(self.root, self.scheduling)
-                self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'queued')
-                upgrade_requests.desktop_tick(self.root, self.scheduling)
+                    self.assertEqual(upgrade_requests.read(self.scheduling)['phase'], 'success')
             self.assertEqual(submit()['phase'], 'success')
             self.assertTrue(version.status(self.root, self.runtime)['ready'])
+
+    def test_empty_ledger_advances_automatically_on_each_host_with_shared_business_lock(self):
+        from src.automation.scheduling import installer
+
+        self.git_worker(self.control())
+        with (version.code_lease(self.scheduling, shared=True),
+              patch.object(maintenance_gate, 'permit', side_effect=AssertionError('exclusive maintenance')),
+              patch.object(git_update, 'training_blocker', side_effect=AssertionError('training check')),
+              patch.object(installer, 'ROOT', self.root),
+              patch.object(installer, 'runtime_dir', return_value=self.scheduling)):
+            for target, entry in [('0.7.2', 'desktop'), ('0.7.3', 'watchdog'), ('0.7.4', 'upgrade')]:
+                self.release(target)
+                self.commit()
+                if entry == 'desktop':
+                    upgrade_requests.desktop_tick(self.root, self.scheduling)
+                elif entry == 'watchdog':
+                    self.assertEqual(git_update._channel_update(self.root, {})['patches'], [])
+                else:
+                    head = self.git('rev-parse', 'HEAD').decode().strip()
+                    installer._apply_upgrade_patches(head)
+                state = version.status(self.root, self.runtime)
+                self.assertEqual((state['applied'], state['ready'], state['records']), (target, True, []))
+            from src.proj import MACHINE
+            self.release('0.7.5')
+            self.commit()
+            with patch.object(MACHINE, 'platform_server', False):
+                self.assertEqual(git_update.check_and_update({}, root=self.root)['version'], '0.7.5')
+
+    def test_concurrent_empty_ledger_checks_are_idempotent(self):
+        self.release('0.7.2')
+        self.commit()
+        with version.code_lease(self.scheduling, shared=True), ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(lambda _: version.advance_empty_ledger(self.root, self.runtime), range(8)))
+        self.assertIn('0.7.2', results)
+        self.assertIsNone(version.advance_empty_ledger(self.root, self.runtime))
+        self.assertEqual(version.status(self.root, self.runtime)['records'], [])
+
+    def test_empty_ledger_requires_verified_catalog_idle_worker_and_no_service_journal(self):
+        from src.automation.patch_services import PatchServices
+
+        self.release('0.7.2')
+        with self.assertRaises(version.MigrationError):
+            version.advance_empty_ledger(self.root, self.runtime)
+        self.commit()
+        with version.code_lease(self.scheduling):
+            self.assertIsNone(version.advance_empty_ledger(self.root, self.runtime))
+        journal = PatchServices(self.root, self.runtime).journal
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        journal.write_text('{}')
+        self.assertIsNone(version.advance_empty_ledger(self.root, self.runtime))
+        journal.unlink()
+        self.patch_file('0.7.2', '001_example', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
+        self.commit()
+        self.assertIsNone(version.advance_empty_ledger(self.root, self.runtime))
+        self.assertEqual(version.status(self.root, self.runtime)['applied'], '0.7.1')
 
     def test_project_upgrade_waits_for_reader_and_verifies_missing_patch_once(self):
         from contextlib import ExitStack
@@ -138,8 +192,10 @@ class VersionPatchTest(unittest.TestCase):
         from src.proj import MACHINE
 
         self.release('0.7.2')
+        self.patch_file('0.7.2', '001_example', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
         self.commit()
         with (patch.object(MACHINE, 'platform_server', False),
+              patch.object(git_update, 'runtime_dir', return_value=self.scheduling),
               patch.object(config, 'installed_config', return_value=None) as installed):
             desktop = upgrade_requests.preview(self.root, self.scheduling)
             assert 'id' in desktop
@@ -166,6 +222,7 @@ class VersionPatchTest(unittest.TestCase):
         from src.api.learndl_monitor.warnings import _collect
 
         self.release('0.7.2')
+        self.patch_file('0.7.2', '001_example', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
         self.commit()
         with (patch.object(upgrade_requests, 'execution_mode', return_value='desktop') as mode,
               patch.object(upgrade_requests, 'watchdog_blocker', return_value=None)):

@@ -35,6 +35,7 @@ __all__ = [
     'MigrationError',
     'MigrationStatus',
     'activation',
+    'advance_empty_ledger',
     'admission_block',
     'admission_reason',
     'apply_pending',
@@ -379,6 +380,55 @@ def status(root: Path, runtime: Path, *, required: bool = True) -> MigrationStat
     with closing(connect(runtime, readonly=True)) as db:
         db.execute('BEGIN')
         return inspect(root, runtime, db)
+
+
+def advance_empty_ledger(root: Path, runtime: Path, *, expected_head: str | None = None,
+                         confirm_current: bool = False) -> str | None:
+    """Record a committed patch-free transition without acquiring a business maintenance lease."""
+    from src.automation.patch_services import PatchServices
+
+    if not ledger_path(runtime).is_file():
+        return None
+    with closing(connect(runtime, readonly=True)) as db:
+        baseline, applied = read_state(db)
+    if baseline is None or applied is None:
+        return None
+    target = code_version(root)
+    if version_key(target) < version_key(applied) or (target == applied and not confirm_current):
+        return None
+    directory = runtime / 'scheduling'
+    directory.mkdir(exist_ok=True)
+    try:
+        # A shared code lease coexists with business readers and excludes a real patch worker.
+        with code_lease(directory, shared=True), closing(connect(runtime)) as db:
+            head = git(root, 'rev-parse', 'HEAD').decode().strip()
+            if expected_head is not None and head != expected_head:
+                raise MigrationError('Checkout changed before updating the version ledger')
+            state = inspect(root, runtime, db)
+            if (state['pending'] or state['failed'] or state['baseline'] is None
+                    or PatchServices(root, runtime).journal.exists()):
+                return None
+            committed_catalog(root, head, state['target'])
+            db.execute('PRAGMA busy_timeout=0')
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                if git(root, 'rev-parse', 'HEAD').decode().strip() != head or code_version(root) != state['target']:
+                    raise MigrationError('Checkout changed while updating the version ledger')
+                current = read_state(db)
+                if current == (baseline, state['target']):
+                    return state['target']
+                if current != (baseline, applied):
+                    return None
+                db.execute('UPDATE state SET applied=? WHERE id=1', (state['target'],))
+            logger.info('Version ledger advanced from %s to %s (no pending patches).', applied, state['target'],
+                        extra={'console_stderr': True})
+            return state['target']
+    except CodeBusy:
+        return None
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return None
+        raise
 
 
 _STATUS_ERRORS = (MigrationError, OSError, sqlite3.Error, ValueError, SyntaxError)
@@ -857,6 +907,8 @@ def main() -> int:
                 result['interfaces'] = interfaces
             if args.command == 'plan':
                 del result['records']
+        elif args.command == 'apply' and (advanced := advance_empty_ledger(ROOT, directory.parent, confirm_current=True)):
+            result = dict(status='ready', version=advanced, patches=[])
         elif args.command == 'restore-services':
             from src.automation.patch_services import PatchServices
 

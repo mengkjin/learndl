@@ -610,6 +610,8 @@ managed bootstrap to enable migration checks before new business work.
 
 ### 一条命令升级服务器
 
+已初始化账本的主机在补丁清单为空时，由本机项目控制台后台或 Watchdog 自动确认数据版本。手动升级也使用此路径。校验当前提交、补丁目录和恢复状态后，仅更新账本，运行中的训练、日更可继续持有共享租约。
+
 CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行升级命令。成功后自动关闭分屏，失败时保留错误输出和退出码，按 Enter 关闭。
 升级改变 Git HEAD 后，在原 Hub 下次确认选择时会先重载菜单。单独拉取代码可用 **Non-Research Operations → Git Pull**。
 项目机器名为 `Mathews-Mac` 的本机 CLI Hub 第二项 **Project Upgrade (Remote)** 会在新分屏通过 `ssh -t mengkjin-server` 运行同一命令。远程项目目录取自机器配置。需要 sudo 时在分屏中输入服务器密码。SSH 或远程升级失败时，分屏也会保留错误输出和退出码。

@@ -103,6 +103,8 @@ version with `version_patch init --baseline` before allowing business work.
 Use ledger state and explicit baselines for migration decisions. File times do
 not establish the data version.
 
+Use `version_patch.advance_empty_ledger` for a committed version change on an initialized host with no pending patches, unfinished attempt or interface recovery. Desktop and Watchdog polling can record it during training. Keep real patches under the existing exclusive leases.
+
 Version patches are part of server code upgrades, including manual pulls. Use
 the shared maintenance and code leases. Allow business work, including daily
 updates, while a clean migration is pending. Report the reason when a manual

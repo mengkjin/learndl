@@ -14,7 +14,7 @@ from src.automation import version_patch as version
 from src.shared.file_ops import atomic_json
 
 __all__ = ['ACTIVE', 'read', 'execution_mode', 'watchdog_blocker', 'preview', 'submit',
-           'pending', 'run_requested', 'desktop_tick']
+           'pending', 'run_requested', 'desktop_tick', 'finish_ledger_request']
 
 ACTIVE = {'queued', 'running'}
 
@@ -203,11 +203,25 @@ def run_requested(root, directory, mode, execute):
     return result
 
 
+def finish_ledger_request(root, directory, row, target):
+    """Acknowledge a queued approval only for the checkout just reconciled."""
+    if row:
+        with _lock(directory):
+            current = read(directory)
+            if (current.get('id') == row['id'] and current.get('phase') in ACTIVE
+                    and current.get('target') == target and current.get('head') == _revision(root)):
+                _save(directory, current, 'success')
+
+
 def desktop_tick(root, directory):
     from src.automation.scheduling.maintenance_gate import MaintenanceBusy, pass_fds, permit
     from src.automation.scheduling.git_update import queue_version_failure, training_blocker
 
     row = pending(root, directory, 'desktop')
+    advanced = version.advance_empty_ledger(root, directory.parent, confirm_current=bool(row))
+    if advanced:
+        finish_ledger_request(root, directory, row, advanced)
+        return
     if not row or execution_mode() != 'desktop':
         return
 
