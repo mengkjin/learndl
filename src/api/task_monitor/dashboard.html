@@ -70,6 +70,14 @@
 </nav>
 <p id="error" class="error" role="alert" hidden></p>
 <main>
+  <details id="data-maintenance" class="strip" open hidden>
+    <summary data-label="businessSchedule">Watchdog 业务调度</summary>
+    <div id="business-status-rows"></div>
+  </details>
+  <details id="patch-output" class="strip" open hidden>
+    <summary data-label="patchOutput">版本补丁运行输出</summary>
+    <div id="patch-output-rows"></div>
+  </details>
   <details id="task-filters" class="strip">
     <summary data-label="filters">筛选</summary>
     <div class="actions filter-controls">
@@ -109,14 +117,6 @@
       </div>
     </div>
     <p id="counts" class="muted" hidden></p>
-  </details>
-  <details id="data-maintenance" class="strip" open hidden>
-    <summary data-label="businessSchedule">Watchdog 业务调度</summary>
-    <div id="business-status-rows"></div>
-  </details>
-  <details id="patch-output" class="strip" open hidden>
-    <summary data-label="patchOutput">版本补丁运行输出</summary>
-    <div id="patch-output-rows"></div>
   </details>
   <p id="sample" class="muted" hidden></p>
   <div id="workspace" class="workspace">

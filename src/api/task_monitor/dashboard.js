@@ -851,10 +851,13 @@ async function refresh() {
     hosts = packet.servers;
     taskWarnings = packet.warnings ?? [];
     renderComputers(packet.local_computer);
-    if (finished) renderFinishedSummary(packet);
-    renderPatchOutput(packet.running_patches ?? []);
+    if (finished) {
+      renderFinishedSummary(packet);
+    } else {
+      renderMaintenance(packet.data_maintenance, packet.business_schedule);
+      renderPatchOutput(packet.running_patches ?? []);
+    }
     renderHealth(packet.health);
-    renderMaintenance(packet.data_maintenance, packet.business_schedule);
     const pinKey = categorized ? JSON.stringify([computer, openCategory]) : computer;
     if (!rows.some(row => taskKey(row) === pinned.get(pinKey))) pinned.delete(pinKey);
     if (finished && !rows.some(row => taskKey(row) === selectedFinished)) selectedFinished = null;

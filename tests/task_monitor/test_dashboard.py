@@ -116,6 +116,7 @@ class DashboardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_business_schedule_can_fold_and_show_training_details(self):
+        from src.api.task_monitor.patch_progress import FILENAME
         from src.shared.file_ops import atomic_json
 
         now = time.time()
@@ -131,6 +132,9 @@ class DashboardTest(unittest.TestCase):
                                   'planned': ['gru_weekly']},
             },
         })
+        atomic_json(self.publisher.shared / FILENAME, dict(
+            host='test server', status='running', sampled_at=now, output_tail='Copied 3/8',
+        ))
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
             page = browser.new_page(viewport={'width': 390, 'height': 844})
@@ -147,6 +151,19 @@ class DashboardTest(unittest.TestCase):
             expect(panel.get_by_text('gru_weekly')).to_be_hidden()
             panel.get_by_text('Watchdog business schedule', exact=True).click()
             expect(panel.get_by_text('gru_weekly')).to_be_visible()
+            patch_output = page.locator('#patch-output')
+            expect(patch_output.get_by_text('Copied 3/8')).to_be_visible()
+            self.assertEqual(page.locator(
+                'main > :is(#data-maintenance, #patch-output, #task-filters)'
+            ).evaluate_all('panels => panels.map(panel => panel.id)'),
+                ['data-maintenance', 'patch-output', 'task-filters'])
+            page.get_by_role('link', name='Finished', exact=True).click()
+            expect(page.locator('#counts')).to_contain_text('Complete 1')
+            expect(panel).to_be_hidden()
+            expect(patch_output).to_be_hidden()
+            page.get_by_role('link', name='Running', exact=True).click()
+            expect(panel).to_be_visible()
+            expect(patch_output).to_be_visible()
             browser.close()
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
