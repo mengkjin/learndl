@@ -184,6 +184,7 @@ class InstallationTest(unittest.TestCase):
             tty.return_value = True
             sudo.return_value.returncode = 0
             self.assertEqual(flow.run_interactive(deferred=True, host='test', approved_head='a' * 40), 0)
+            self.assertEqual(sudo.call_args_list[-2].args, (['sudo', '-k'],))
             sudo.assert_called_with(['sudo', '-v'])
         summary = output.call_args_list[0].args[0]
         self.assertIn('Watchdog installation summary', summary)

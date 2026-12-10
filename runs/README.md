@@ -2,7 +2,7 @@
 
 本文件夹包含了用于自动化运行和启动learndl项目的Shell脚本。
 
-服务器项目升级可运行 `bash runs/install_schedules.sh upgrade`。有新提交时先清理拉取，再检查 Watchdog 差异，仅在需要登记安装时使用 sudo。SSH 和 tmux 用法见[服务器升级说明](../configs/automation/README.md#一条命令升级服务器)。
+服务器项目升级可运行 `bash runs/install_schedules.sh upgrade`。有新提交时先清理拉取；每次都先执行并验证缺失补丁，再检查 Watchdog 差异。仅在需要安装时显示精简 diff 并重新进行 sudo 认证，无需输入 y。SSH 和 tmux 用法见[服务器升级说明](../configs/automation/README.md#一条命令升级服务器)。
 
 ## 手动训练六个因子时序模型
 

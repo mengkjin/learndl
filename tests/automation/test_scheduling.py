@@ -337,17 +337,37 @@ class InstallerTransactionTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_upgrade_skips_checkout_and_installer_without_incoming_commits(self):
+    def test_upgrade_checks_installation_on_current_head_without_cleaning(self):
         from src.api.calls.source_code import GitClearPull
         from src.automation.scheduling import installer
 
         with patch.object(sys, 'argv', ['installer', 'upgrade']), patch.object(sys, 'platform', 'linux'), \
                 patch.object(os, 'getuid', return_value=1000), patch.object(sys.stdin, 'isatty', return_value=False), \
                 patch.object(GitClearPull, 'incoming_head', return_value=None), \
+                patch.object(subprocess, 'check_output', return_value='a' * 40 + '\n'), \
                 patch.object(GitClearPull, 'run') as pull, patch.object(subprocess, 'run') as child:
+            child.return_value.returncode = 0
             self.assertEqual(installer.main(), 0)
-            child.assert_not_called()
+            child.assert_called_once_with([sys.executable, '-m', installer.__name__, 'defer', '--host',
+                                           installer.socket.gethostname().split('.')[0], '--approved-head', 'a' * 40])
             pull.assert_not_called()
+
+    def test_approved_defer_requires_verified_patches_before_installation(self):
+        from src.automation.scheduling import installer, install_flow
+
+        head = 'a' * 40
+        with (patch.object(sys, 'argv', ['installer', 'defer', '--host', 'server', '--approved-head', head]),
+              patch.object(install_flow, 'run_interactive', return_value=0) as install,
+              patch.object(installer, '_apply_upgrade_patches') as patches):
+            patches.side_effect = RuntimeError('patch failed')
+            with self.assertRaisesRegex(RuntimeError, 'patch failed'):
+                installer.main()
+            install.assert_not_called()
+            patches.reset_mock(side_effect=True)
+            self.assertEqual(installer.main(), 0)
+            install.assert_called_once_with(deferred=True, force=False, host='server', config_dir=None,
+                                            approved_head=head)
+            patches.assert_called_once_with(head)
 
     def test_manual_upgrade_pulls_during_active_tasks_then_checks_deferred_install(self):
         from src.api.calls.source_code import GitClearPull

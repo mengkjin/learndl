@@ -70,7 +70,7 @@ class DirectCallHub(DirectCall):
     @classmethod
     def _top_level_help(cls) -> dict[str, str]:
         return {
-            'Project Upgrade': 'Pull new code, clearing local changes if an update is available, then check and queue Watchdog installation.',
+            'Project Upgrade': 'Clear-pull incoming code, apply missing version patches, then preview and authorize any Watchdog changes.',
             _REMOTE_UPGRADE: 'Run Project Upgrade on the server over SSH. Incoming updates clear local changes on the server.',
             'Train Schedule Model': (
                 'Train a schedule model (schedule_model in scripts/4_train). '

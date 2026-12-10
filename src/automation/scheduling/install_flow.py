@@ -318,10 +318,14 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         subprocess.run(['sudo', '-v'], check=True)
     else:
         logger.info('Watchdog changes require installation. Authorizing background installation with sudo...')
-        sudo = ['sudo', '-v'] if sys.stdin.isatty() else ['sudo', '-n', '-v']
+        if sys.stdin.isatty():
+            subprocess.run(['sudo', '-k'], check=True)
+            sudo = ['sudo', '-v']
+        else:
+            sudo = ['sudo', '-n', '-v']
         if subprocess.run(sudo).returncode:
-            raise RuntimeError('Could not authorize installation. The code is updated. '
-                               'Run installer defer on the server or via ssh -t to finish.')
+            raise RuntimeError('Could not authorize Watchdog installation. '
+                               'Run Project Upgrade again on the server or via ssh -t to finish.')
     control = state_dir()
     control.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(control.parent / 'initialize.lock'), timeout=10):
