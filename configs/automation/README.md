@@ -547,7 +547,7 @@ supervised; do not disable `task_timeouts` while automatic work is running.
 With scheduler version 2 it is attempted before new data work; older installations
 retain Git-last behavior until installer apply. Enable/configure it in
 `maintenance.yaml` and publish that configuration with installer plan/apply.
-Each check has a 45-second Git command budget; errors wait until the next poll.
+The discovery and checkout phases each have a bounded Git command budget (45 seconds by default). The remote patch catalog has a separate short deadline. Errors wait until the next poll.
 Only the existing `origin` remote's `master` is fetched. A successful update queues one email for the independent mail worker containing the host,
 update time, before/after commit hashes, changed files and required follow-up.
 Failed delivery is retried by the mail worker from a persistent outbox
@@ -555,8 +555,8 @@ in `runs.sqlite`; already delivered commit transitions are not mailed again.
 Unchanged, deferred and failed pulls do not produce success mail.
 Local changes (staged, unstaged, or non-ignored untracked files) generate a separate
 English `Watchdog Git Update Paused` notice with host, repository, observation time,
-and up to 100 Git status entries. No file contents are included. This check runs
-before fetch, so the notice does not imply that a remote update is available.
+and up to 100 Git status entries. No file contents are included. This notice
+reports local checkout eligibility independently of the remote version preview.
 One durable notice is queued per continuously observed dirty episode; changing
 log files or worker restarts do not generate more notices. A clean observation
 resets this suppression, allowing a later dirty episode to notify. Failed mail
@@ -608,6 +608,8 @@ for local data and models after verified updates and manual pulls. Install the u
 managed bootstrap to enable migration checks before new business work.
 
 ### 一条命令升级服务器
+
+Watchdog 的 Git 定时轮询先更新私有远端引用，再处理本机补丁账本和 checkout 准入。远端发现无需业务独占锁，工作目录有改动或本机已有待应用补丁时也可查看。项目管理的版本页分别显示本机代码、已应用数据版本、远端版本和从本机账本推算的远端补丁清单。抓取失败时保留上一次成功采样和采样时间。账本不可读时仍显示远端版本，补丁清单标为不可用。远端清单供查看，实际 checkout 和补丁继续使用原有锁、兼容性和校验流程。
 
 已初始化账本的主机在补丁清单为空时，由本机项目控制台后台或 Watchdog 自动确认数据版本。手动升级也使用此路径。校验当前提交、补丁目录和恢复状态后，仅更新账本，运行中的训练、日更可继续持有共享租约。
 

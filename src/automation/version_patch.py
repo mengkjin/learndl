@@ -47,6 +47,7 @@ __all__ = [
     'load_patch_support',
     'main',
     'needs_migration',
+    'preview_pending',
     'status',
 ]
 
@@ -141,6 +142,13 @@ class MigrationStatus(TypedDict):
     ready: bool
 
 
+def _patch_timeouts(content: bytes, name: str) -> dict[str, int]:
+    timeouts = json.loads(content)
+    if not isinstance(timeouts, dict) or any(type(value) is not int or value < 1 for value in timeouts.values()):
+        raise MigrationError(f'Expected positive integer seconds in {name}')
+    return timeouts
+
+
 def discover(root: Path, target: str) -> dict[str, Patch]:
     directory = root / PATCH_DIRECTORY
     if directory.is_symlink() or directory.parent.is_symlink():
@@ -158,9 +166,7 @@ def discover(root: Path, target: str) -> dict[str, Patch]:
         manifest = folder / 'timeouts.json'
         if manifest.is_symlink():
             raise MigrationError(f'Symlink is not allowed: {manifest.relative_to(root)}')
-        timeouts = json.loads(manifest.read_text()) if manifest.exists() else {}
-        if not isinstance(timeouts, dict) or any(type(value) is not int or value < 1 for value in timeouts.values()):
-            raise MigrationError(f'Expected positive integer seconds in {manifest.relative_to(root)}')
+        timeouts = _patch_timeouts(manifest.read_bytes(), str(manifest.relative_to(root))) if manifest.exists() else {}
         seen = set()
         names = set()
         for path in folder.glob('*.py'):
@@ -334,12 +340,19 @@ def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> Migrati
     target = code_version(root)
     baseline, applied = read_state(db) if db is not None else (None, None)
     current = applied if applied is not None else _fresh_baseline(root, runtime, target)
+    return _inspect_catalog(target, baseline, current, discover(root, target), _attempts(db))
+
+
+def _attempts(db: sqlite3.Connection | None) -> list[AttemptRecord]:
+    if db is None:
+        return []
+    return [cast(AttemptRecord, dict(row)) for row in db.execute('SELECT * FROM attempts ORDER BY patch, attempt')]
+
+
+def _inspect_catalog(target: str, baseline: str | None, current: str,
+                     patches: dict[str, Patch], records: list[AttemptRecord]) -> MigrationStatus:
     if version_key(target) < version_key(current):
         raise MigrationError(f'Code version {target} is older than data version {current}')
-    patches = discover(root, target)
-    records: list[AttemptRecord] = []
-    if db is not None:
-        records = [cast(AttemptRecord, dict(row)) for row in db.execute('SELECT * FROM attempts ORDER BY patch, attempt')]
     if baseline is None and records:
         raise MigrationError('Version patch attempts exist without a baseline; restore the ledger')
     latest = {row['patch']: row for row in records}
@@ -367,6 +380,71 @@ def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> Migrati
     return MigrationStatus(target=target, baseline=baseline, applied=current, pending=pending,
                            records=records, failed=failed,
                            ready=baseline is not None and target == current and not pending and failed is None)
+
+
+def preview_pending(root: Path, runtime: Path, commit: str, target: str) -> MigrationStatus:
+    """Plan against a pinned Git tree and a single read-only ledger snapshot."""
+    with closing(connect(runtime, readonly=True)) as db:
+        db.execute('PRAGMA busy_timeout=0')
+        db.execute('BEGIN')
+        baseline, current = read_state(db)
+        if baseline is None or current is None:
+            raise MigrationError('Version patch baseline is unavailable')
+        records = _attempts(db)
+
+    deadline = time.monotonic() + 3
+
+    def read_object(*args: str) -> bytes:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise MigrationError('Remote patch catalog time budget exhausted')
+        return git(root, *args, timeout=remaining)
+
+    successful = {row['patch'] for row in records if row['status'] == 'success'}
+    entries = read_object('ls-tree', '-rtz', commit, '--', PATCH_DIRECTORY)
+    patches: dict[str, Patch] = {}
+    manifests: dict[str, dict[str, int]] = {}
+    names: dict[str, set[str]] = {}
+    base = Path(PATCH_DIRECTORY)
+    for entry in entries.split(b'\0'):
+        if not entry:
+            continue
+        info, name = entry.split(b'\t', 1)
+        path = Path(os.fsdecode(name))
+        if path == base.parent:
+            if not info.startswith(b'040000 tree '):
+                raise MigrationError(f'Expected a committed patch parent directory: {path}')
+            continue
+        parts = path.relative_to(base).parts
+        if not parts or (len(parts) == 1 and VERSION.fullmatch(parts[0])):
+            if not info.startswith(b'040000 tree '):
+                raise MigrationError(f'Expected a committed patch directory: {path}')
+            continue
+        release = parts[0]
+        if len(parts) != 2 or not VERSION.fullmatch(release) or version_key(release) > version_key(target):
+            continue
+        if path.suffix != '.py' and path.name != 'timeouts.json':
+            continue
+        if not info.startswith((b'100644 blob ', b'100755 blob ')):
+            raise MigrationError(f'Invalid committed patch entry: {path}')
+        if path.name == 'timeouts.json':
+            manifests[release] = _patch_timeouts(read_object('cat-file', 'blob', info.split()[2].decode()), str(path))
+            continue
+        match = FILENAME.fullmatch(path.name)
+        if not match:
+            raise MigrationError(f'Invalid committed patch entry: {path}')
+        number = int(match[1])
+        identity = f'{release}/{number:03d}'
+        if identity in patches:
+            raise MigrationError(f'Duplicate committed patch: {identity}')
+        digest = hashlib.sha256(read_object('cat-file', 'blob', info.split()[2].decode())).hexdigest() if identity in successful else ''
+        patches[identity] = Patch(identity, release, number, path.as_posix(), digest, DEFAULT_TIMEOUT)
+        names.setdefault(release, set()).add(path.name)
+    for release, timeouts in manifests.items():
+        if timeouts.keys() - names.get(release, set()):
+            raise MigrationError(f'Unknown patch in {PATCH_DIRECTORY}/{release}/timeouts.json')
+    ordered = dict(sorted(patches.items(), key=lambda item: (version_key(item[1].version), item[1].number)))
+    return _inspect_catalog(target, baseline, current, ordered, records)
 
 
 def activation(config: dict | None) -> bool:
@@ -515,8 +593,8 @@ def business_lease(scheduling_runtime: Path, *, root: Path = ROOT):
         yield fd
 
 
-def git(root: Path, *args: str) -> bytes:
-    return subprocess.check_output(['git', '-C', str(root), *args], timeout=15, stderr=subprocess.DEVNULL,
+def git(root: Path, *args: str, timeout: float = 15) -> bytes:
+    return subprocess.check_output(['git', '-C', str(root), *args], timeout=timeout, stderr=subprocess.DEVNULL,
                                    env=dict(os.environ, GIT_OPTIONAL_LOCKS='0'))
 
 

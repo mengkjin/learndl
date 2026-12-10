@@ -236,7 +236,7 @@ class GitUpdateTest(unittest.TestCase):
         self.assertIn('Git Update Paused', first.args[0])
         self.assertIn('?? manual.log', first.args[1])
         self.assertNotIn('private log contents', first.args[1])
-        self.assertIn('has not been checked', first.args[1])
+        self.assertIn('Automatic checkout stays paused while local changes remain.', first.args[1])
         self.update()
         updater.deliver_update_emails(sender)
         self.assertEqual(sender.call_count, 2)

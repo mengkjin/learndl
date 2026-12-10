@@ -734,7 +734,7 @@ class ChannelsTest(unittest.TestCase):
                   patch.object(git_update, 'runtime_dir', return_value=self.base),
                   patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control),
                   patch.object(git_update, 'repository_blocker', return_value=dirty),
-                  patch.object(git_update, '_git', side_effect=failure or ['local', '', 'remote', 'other'])):
+                  patch.object(git_update, '_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", 'local', 'other'])):
                 channels.set_install_git_check(self.store, 'installation')
                 self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], status)
                 self.assertIsNone(channels.pending_install_git_check(self.control))
@@ -750,7 +750,10 @@ class ChannelsTest(unittest.TestCase):
             if args[0] == 'diff':
                 return VERSION_FILE if versions else ''
             if args[0] == 'show':
-                return f"__version__ = '{versions[args[1].split(':')[0]]}'"
+                ref = args[1].split(':')[0]
+                if ref not in versions:
+                    raise git_update.GitUpdateError('Missing version file')
+                return f"__version__ = '{versions[ref]}'"
             return 'new'
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
              patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \

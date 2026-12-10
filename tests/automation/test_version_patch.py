@@ -1029,6 +1029,75 @@ sys.stdin.buffer.read()
         with version.code_lease(self.scheduling):
             self.assertEqual(children[0].returncode, 0)
 
+    def test_upstream_plan_is_visible_while_local_patch_waits_for_live_reader(self):
+        from src.automation.scheduling import remote_upgrade
+
+        self.git_worker(self.control())
+        self.release('0.7.2')
+        self.patch_file('0.7.2', '001_applied', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
+        self.commit()
+        self.apply()
+        self.release('0.7.3')
+        self.patch_file('0.7.3', '001_local', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
+        self.commit()
+        before = self.git('rev-parse', 'HEAD')
+
+        origin = self.root.parent / 'origin'
+        self.git('clone', str(self.root), str(origin))
+        self.git('remote', 'add', 'origin', str(origin))
+        (origin / version.VERSION_FILE).write_text("__version__ = '0.7.4'\n")
+        patch_file = origin / version.PATCH_DIRECTORY / '0.7.4' / '001_remote.py'
+        patch_file.parent.mkdir()
+        patch_file.write_text('def apply(ctx): pass\ndef verify(ctx): return True\n')
+        self.git('-C', str(origin), 'add', '.')
+        self.git('-C', str(origin), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                 'commit', '-m', 'Remote upgrade')
+        remote = self.git('-C', str(origin), 'rev-parse', 'HEAD').decode().strip()
+
+        with version.code_lease(self.scheduling, shared=True):
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], 'deferred')
+            sample = remote_upgrade.read(self.scheduling)
+            assert sample is not None
+            self.assertEqual((sample.get('version'), sample.get('revision'), sample.get('applied')), ('0.7.4', remote, '0.7.2'))
+            self.assertIsNotNone(sample.get('sampled_at'))
+            self.assertEqual([row['id'] for row in sample.get('pending_patches', [])], ['0.7.3/001', '0.7.4/001'])
+            self.assertEqual(self.git('rev-parse', 'HEAD'), before)
+            self.assertFalse((self.root / '.git/FETCH_HEAD').exists())
+            self.assertEqual(version.status(self.root, self.runtime)['applied'], '0.7.2')
+            self.assertFalse((self.scheduling / 'training-git-request.json').exists())
+            self.assertTrue((self.scheduling / 'training-patch-request.json').is_file())
+            origin.rename(origin.with_name('offline-origin'))
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], 'deferred')
+        stale = remote_upgrade.read(self.scheduling)
+        assert stale is not None
+        self.assertEqual((stale['status'], stale.get('sampled_at'), stale.get('pending_patches')),
+                         ('stale', sample.get('sampled_at'), sample.get('pending_patches', [])))
+
+    def test_upstream_version_survives_unreadable_patch_ledger(self):
+        from src.automation.scheduling import remote_upgrade
+
+        revision = self.git('rev-parse', 'HEAD').decode().strip()
+        with patch.object(version, 'connect', side_effect=version.sqlite3.OperationalError('database busy')):
+            remote_upgrade.record(self.root, self.scheduling, revision, "__version__ = '0.7.1'")
+        sample = remote_upgrade.read(self.scheduling)
+        assert sample is not None
+        self.assertEqual((sample['status'], sample.get('version'), sample.get('revision')), ('current', '0.7.1', revision))
+        self.assertNotIn('pending_patches', sample)
+
+    def test_malformed_committed_timeout_leaves_upstream_list_unconfirmed(self):
+        from src.automation.scheduling import remote_upgrade
+
+        self.release('0.7.2')
+        self.patch_file('0.7.2', '001_patch', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
+        self.write(f'{version.PATCH_DIRECTORY}/0.7.2/timeouts.json', '{"unknown.py": 5}')
+        self.commit()
+        revision = self.git('rev-parse', 'HEAD').decode().strip()
+        remote_upgrade.record(self.root, self.scheduling, revision, "__version__ = '0.7.2'")
+        sample = remote_upgrade.read(self.scheduling)
+        assert sample is not None
+        self.assertEqual(sample.get('version'), '0.7.2')
+        self.assertNotIn('pending_patches', sample)
+
     def test_auto_update_defers_patch_to_checkout_verification(self):
         self.apply()
         store = self.control()

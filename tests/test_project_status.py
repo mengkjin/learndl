@@ -46,6 +46,33 @@ class ProjectStatusTest(unittest.TestCase):
             self.assertEqual(result['git']['commit_at'], 100)
             self.assertEqual(result['git']['checkout_at'], 101)
 
+    def test_upstream_fields_are_published_separately_and_filtered_for_guests(self):
+        from src.automation.scheduling import remote_upgrade
+        from src.shared.file_ops import atomic_json
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            scheduling = root / 'scheduling'
+            scheduling.mkdir()
+            document = {
+                'status': 'stale', 'version': '0.7.30', 'revision': 'e' * 40, 'applied': '0.7.28',
+                'sampled_at': 100., 'checked_at': 120., 'private': '/local/private',
+                'pending_patches': [{'id': '0.7.30/001', 'script': '001_upgrade.py', 'private': '/local'}],
+            }
+            atomic_json(scheduling / 'remote-upgrade.json', document)
+            self.assertIsNotNone(remote_upgrade.read(scheduling))
+            with (patch.object(patch_progress, 'snapshot', return_value={'status': 'ready', 'target': '0.7.29'}),
+                  patch.object(patch_progress, '_git_snapshot', return_value=None)):
+                result = version_status._visible_fields(dict(patch_progress.project_snapshot(root, root)), guest=True)
+            self.assertEqual(result['target'], '0.7.29')
+            upstream = result['upstream']
+            assert isinstance(upstream, dict)
+            self.assertEqual(upstream['version'], '0.7.30')
+            self.assertEqual(upstream['sampled_at'], 100.)
+            self.assertEqual(upstream['checked_at'], 120.)
+            self.assertEqual(upstream['pending_patches'], [{'id': '0.7.30/001', 'script': '001_upgrade.py'}])
+            self.assertNotIn('private', upstream)
+
     def test_old_remote_snapshot_keeps_patch_status_and_reports_staleness(self):
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve()

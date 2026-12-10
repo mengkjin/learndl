@@ -136,7 +136,7 @@ def _repository_notice_body(data: dict) -> str:
             f'First observed blocked: {data.get("first_seen", "not recorded")}\n'
             f'Observed wait: {data.get("waited_seconds", "not recorded")} seconds\n'
             'Reason: Local changes or untracked files; automatic update is paused.\n'
-            'Remote availability has not been checked at this stage.\n'
+            'Automatic checkout stays paused while local changes remain.\n'
             f'Git status entries ({data["entry_count"]}; first 100 shown):\n' +
             '\n'.join(data['file_status']) +
             '\nStatus: ?? = untracked; first column = index, second = working tree.\n'
@@ -643,7 +643,7 @@ def _failed_patch_for_remote_check(root, runtime, state, deadline):
 
 def _channel_update(root, options, *, verify_only=False):
     """Reconcile data and check for a fast-forward or a repair for a failed patch."""
-    from . import channels, priority
+    from . import channels, priority, remote_upgrade
     from .worker_bootstrap import pending_install_git_check
     from .autofix_store import Store, state_dir
     from .maintenance_gate import permit, MaintenanceBusy, MaintenanceLockBusy, pass_fds
@@ -654,7 +654,6 @@ def _channel_update(root, options, *, verify_only=False):
     from src.automation.patch_services import PatchServices
     from src.shared.file_ops import atomic_json
 
-    store = Store(state_dir())
     directory = runtime_dir()
     runtime = directory.parent
     interval = options.get('interval_seconds', 60)
@@ -663,6 +662,28 @@ def _channel_update(root, options, *, verify_only=False):
     confirmed_patch = False
     confirmed_git = False
     with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+        # Discovery reads Git objects and the patch ledger snapshot without using
+        # the scheduler's business locks or requiring a clean checkout.
+        target = None
+        fetch_error = None
+        if options.get('enabled') and not verify_only:
+            deadline = time.monotonic() + options.get('max_seconds', 45)
+            try:
+                _git(root, ['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+                            '--no-auto-gc', '--refmap=', 'origin',
+                            '+refs/heads/master:refs/learndl/watchdog-master'], deadline)
+                target = _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
+            except (OSError, GitUpdateError) as exc:
+                fetch_error = exc
+            source = None
+            if target:
+                try:
+                    source = _git(root, ['show', f'{target}:{version.VERSION_FILE}'], deadline)
+                except (OSError, GitUpdateError):
+                    pass  # Preview metadata is not used to authorize checkout.
+            remote_upgrade.record(root, directory, target, source)
+
+        store = Store(state_dir())
         state = priority.read(store)
         checkout_pending = state['phase'] in {'checkout', 'blocked'}
         if verify_only and not checkout_pending:
@@ -753,10 +774,11 @@ def _channel_update(root, options, *, verify_only=False):
                 result = dict(result, git_update={'status': 'deferred', 'reason': reason}) if result else {
                     'status': 'deferred', 'reason': reason}
                 return result
+            if fetch_error is not None:
+                raise fetch_error
+            if target is None:
+                raise GitUpdateError('No upstream commit was fetched')
             before = _git(root, ['rev-parse', 'HEAD'], deadline)
-            _git(root, ['fetch', '--no-tags', '--no-recurse-submodules', 'origin',
-                        'refs/heads/master:refs/learndl/watchdog-master'], deadline)
-            target = _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
             if target == before:
                 result = result or {'status': 'up_to_date'}
                 return result

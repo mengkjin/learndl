@@ -14,6 +14,7 @@ import portalocker
 from src.automation import version_patch
 from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.console import logger
+from src.automation.scheduling import remote_upgrade
 
 __all__ = ['FILENAME', 'PatchSummary', 'PendingPatch', 'GitSnapshot', 'snapshot',
            'project_snapshot', 'publish', 'publisher']
@@ -51,6 +52,7 @@ class PatchSummary(TypedDict, total=False):
     last_applied_patch: str
     last_patch_at: float | None
     git: GitSnapshot
+    upstream: remote_upgrade.RemoteUpgrade
 
 
 def _execution_lease_held(runtime):
@@ -156,6 +158,8 @@ def project_snapshot(root: Path, runtime: Path) -> PatchSummary:
             pass
     if git := _git_snapshot(root):
         result['git'] = git
+    if upstream := remote_upgrade.read(runtime / 'scheduling'):
+        result['upstream'] = upstream
     return result
 
 

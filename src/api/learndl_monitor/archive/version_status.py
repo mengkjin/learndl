@@ -36,13 +36,33 @@ def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
             **{key: git[key] for key in ('revision', 'branch', 'summary') if isinstance(git.get(key), str)},
             **{key: git[key] for key in ('commit_at', 'checkout_at') if type(git.get(key)) is int},
         }
-    pending = data.get('pending_patches')
+    pending = _visible_patches(data.get('pending_patches'))
+    if pending is not None:
+        result['pending_patches'] = pending
+    upstream = data.get('upstream')
+    if isinstance(upstream, dict):
+        details: dict[str, object] = {
+            key: upstream[key] for key in ('status', 'version', 'revision', 'applied')
+            if isinstance(upstream.get(key), str)
+        }
+        for key in ('sampled_at', 'checked_at'):
+            value = upstream.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                details[key] = value
+        patches = _visible_patches(upstream.get('pending_patches'))
+        if patches is not None:
+            details['pending_patches'] = patches
+        result['upstream'] = details
+    return result
+
+
+def _visible_patches(pending):
     if isinstance(pending, list):
-        result['pending_patches'] = [
+        return [
             {'id': row['id'], 'script': row['script']} for row in pending if isinstance(row, dict)
             and isinstance(row.get('id'), str) and isinstance(row.get('script'), str)
         ]
-    return result
+    return None
 
 
 def project_status(root: Path, runtime: Path, *, guest: bool = False, local_server: bool = False) -> list[HostVersion]:

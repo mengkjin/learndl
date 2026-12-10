@@ -69,6 +69,36 @@ function mountArchiveProjectStatus(root, {api, language}) {
       card.append(element('p', count === 0 ? tr('暂无待应用补丁。','No pending patches.')
         : tr('待应用补丁清单暂不可用。','The pending patch list is unavailable.')));
     }
+    if (version.upstream) {
+      const upstream = version.upstream;
+      const heading = element('h4', tr('远端版本 · origin/master','Upstream version · origin/master'));
+      const fields = element('dl');
+      const field = (label, value) => fields.append(element('dt', label), element('dd', value ?? '—'));
+      field(tr('远端版本','Upstream version'), upstream.version);
+      field(tr('远端提交','Upstream commit'), upstream.revision?.slice(0,12));
+      if (upstream.revision) fields.lastChild.title = upstream.revision;
+      field(tr('远端采样时间','Upstream sample time'), date(upstream.sampled_at));
+      if (upstream.status === 'stale' || (Number.isFinite(upstream.sampled_at) &&
+          Date.now() / 1000 - upstream.sampled_at > 180)) {
+        field(tr('远端检查状态','Upstream check status'), tr('显示上次成功采样','Showing the last successful sample'));
+      }
+      if (upstream.status === 'unavailable') {
+        field(tr('远端检查状态','Upstream check status'), tr('远端版本暂不可用','Upstream version unavailable'));
+      }
+      if (upstream.applied) field(tr('计算清单时已应用版本','Applied version at preview'), upstream.applied);
+      card.append(heading, fields);
+      const patches = upstream.pending_patches;
+      card.append(element('h4', tr('升级到远端待应用补丁','Patches required to reach upstream') +
+        (patches ? ' · ' + patches.length : '')));
+      if (patches?.length) {
+        const list = element('ul');
+        for (const patch of patches) list.append(element('li', patch.id + ' · ' + patch.script));
+        card.append(list);
+      } else {
+        card.append(element('p', patches ? tr('没有待应用补丁。','No pending patches.')
+          : tr('远端补丁清单暂不可用。','The upstream patch list is unavailable.')));
+      }
+    }
     if (!local && !git.revision) {
       card.append(element('p',tr('这份服务器快照未包含 Git 信息。','This server snapshot does not include Git metadata.')));
     }
