@@ -245,29 +245,42 @@ class ExchangeTest(unittest.TestCase):
             self.assertIn(output, [spec.source for spec in specs])
             self.assertTrue(any(spec.members == ('detailed_alpha_data.tar',) for spec in specs))
 
-    def test_model_report_bundle_supersedes_legacy_in_receiver_index(self):
+    def test_report_formats_share_sequence_order_including_delayed_packets(self):
         import pandas as pd
         from src.automation.artifact_exchange.model_builds import archived_builds
         from src.shared.model_report import DETAIL_REPORT, ReportReader, write_report
 
-        old = self.source / 'detailed_alpha_data.xlsx'
         native = self.source / DETAIL_REPORT
-        old.write_bytes(b'legacy report')
-        write_report(native, {'factor@ic_curve': pd.DataFrame({'date': [20261208], 'ic': [.2]})})
-        for n, source in enumerate((old, native, old)):
-            if n == 2:
-                old.write_bytes(b'late legacy packet')
+        workbook = native.with_suffix('.xlsx')
+        build = {'name': 'build20261209.000000.0', 'fingerprint': '0' * 32}
+        packets = []
+        for n, source in enumerate((native, native, workbook, native)):
+            frame = pd.DataFrame({'ic': [n / 10]})
+            if source == native:
+                write_report(source, {'scores': frame})
+            else:
+                frame.to_excel(source, sheet_name='scores', index=False)
             spec = ArtifactSpec(source, category='model_training', experiment='nn@test')
-            build = {'name': 'build20261209.000000.0', 'fingerprint': '0' * 32}
             self.assertEqual(publish_artifacts('model-training', f'report-{n}', [spec], config=self.pub,
                                                build=build)[0]['status'], 'published')
+            archive, = self.pub.inbox.rglob('*.transfer.zip')
+            held = self.root / f'held-{n}.zip'
+            archive.rename(held)
+            packets.append((held, archive))
+
+        for packet, winner, expected in ((0, native, 0), (2, workbook, 2), (1, workbook, 2), (3, native, 3)):
+            held, archive = packets[packet]
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            held.rename(archive)
             self.assertEqual(receive(self.rec)[0]['status'], 'received')
-        (base, index), = archived_builds(self.rec)
-        self.assertNotIn('results/detailed_alpha_data.xlsx', index['files'])
-        self.assertFalse((base / 'results/detailed_alpha_data.xlsx').exists())
-        with ReportReader(base / 'results' / DETAIL_REPORT) as report:
-            self.assertEqual(report.table('factor@ic_curve').ic.tolist(), [.2])
-        self.assertTrue(old.is_file())
+            (base, index), = archived_builds(self.rec)
+            relative = f'results/{winner.name}'
+            other = native if winner == workbook else workbook
+            self.assertFalse((base / 'results' / other.name).exists())
+            self.assertNotIn(f'results/{other.name}', index['files'])
+            self.assertEqual(index['files'][relative]['run'], f'report-{expected}')
+            with ReportReader(base / relative) as report:
+                self.assertEqual(report.table('scores').ic.tolist(), [expected / 10])
 
     def test_release_migrates_active_model_html_and_backs_up_originals(self):
         from runpy import run_path

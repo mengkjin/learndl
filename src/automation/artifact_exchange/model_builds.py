@@ -338,10 +338,17 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
         # Persist the split while PENDING hides this build. A retry must use the
         # new routes even if this packet has already updated either copy.
         atomic_json(target / INDEX, index)
+    report_pairs = {f'results/{name}': f'results/{Path(name).stem}.xlsx' for name in REPORT_NAMES}
+    counterparts = report_pairs | {workbook: native for native, workbook in report_pairs.items()}
     for item, relative, source, trashed, fragment in planned:
         name = item['path']
         destination = real_tree(target / safe_path(relative))
         previous = index['files'].get(relative, {})
+        other = index['files'].get(counterparts.get(relative), {})
+        if other and sequence and other['sequence'] == sequence and other['package'] != manifest['id']:
+            raise ValueError('Model update sequence reused by a different package')
+        if other and (sequence, stamp) < (other['sequence'], other['stamp']):
+            continue
         if previous and (sequence, stamp) < (previous['sequence'], previous['stamp']) and not (
                 fragment and previous['sequence'] == 0):
             continue
@@ -364,13 +371,16 @@ def apply_update(target, staging, manifest, mapped, experiments, *, legacy=False
             'stamp': max(stamp, previous.get('stamp', '')) if fragment else stamp,
             'sequence': sequence, 'package': manifest['id'], 'run': '' if metrics_backfill else manifest['run_id'],
         }
-    for name in REPORT_NAMES:
-        canonical = f'results/{name}'
-        workbook = Path(canonical).with_suffix('.xlsx').as_posix()
-        if canonical in index['files'] and (target / canonical).is_file() and workbook in index['files']:
-            # The canonical report supersedes historical packets for this worksheet set.
-            real_tree(target / workbook).unlink(missing_ok=True)
-            index['files'].pop(workbook)
+    for native, workbook in report_pairs.items():
+        files = index['files']
+        if native in files and workbook in files:
+            winner = max((native, workbook), key=lambda path: (files[path]['sequence'], files[path]['stamp']))
+            if (target / winner).is_file():
+                loser = workbook if winner == native else native
+                obsolete = real_tree(target / loser)
+                obsolete.unlink(missing_ok=True)
+                fsync_dir(obsolete.parent)
+                del files[loser]
     if not metrics_backfill:
         status = manifest.get('status', 'success')
         index['runs'][manifest['run_id']] = {'stamp': stamp, 'status': status, 'package': manifest['id']}

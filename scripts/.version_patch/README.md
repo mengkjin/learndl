@@ -400,3 +400,15 @@ they run. Patch 003 converts those results in the same upgrade. Model Preview
 opens the output bundles with the existing worksheet selector. Training metric
 workbooks and exports generated from an interactive comparison retain their
 existing file formats.
+
+### Retested report reconciliation in 0.7.28/004
+
+On the server, patch 004 checks the workbook hashes in the 002 retest plans
+against the backups from 003. If 003 found a TAR alongside a verified retest
+workbook, 004 installs a TAR generated from that workbook under the model lock.
+It retains the previous TAR at
+`models/.version-patch-0.7.28-002/<type>/<model>/reports/<report-stem>/original.tar`.
+The attempt receipt records the installed checksum. If the live report has
+changed independently, inspect it and the backups before retrying. Receivers
+record an empty receipt. Servers that have already completed 003 can run 004
+without repeating the historical test.

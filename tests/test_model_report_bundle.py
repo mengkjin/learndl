@@ -102,6 +102,21 @@ class ModelReportBundleTest(TestCase):
                 self.assertEqual(report.table('factor@ic_curve').date.tolist(), [20260105, 20260106])
                 self.assertEqual(report.preview('multiheader')['rows'][-1], ['20260105', '0.1', 'missing'])
 
+    def test_migrated_table_preserves_excel_inference_and_duplicate_headers(self):
+        with TemporaryDirectory() as tmp:
+            source, target = (Path(tmp) / name for name in ('old.xlsx', DETAIL_REPORT))
+            book = Workbook()
+            sheet = book.active
+            assert sheet is not None
+            sheet.append(['entry', 'score', 'score', None])
+            sheet.append(['20260105', '0.8', None, 'best'])
+            sheet.append(['20260106', '0.9', 'NA', None])
+            book.save(source)
+            convert_workbook(source, target)
+            with ReportReader(source) as old, ReportReader(target) as new:
+                pd.testing.assert_frame_equal(old.table(sheet.title), new.table(sheet.title))
+                self.assertEqual(new.preview()['rows'][1][0], '20260105')
+
     def test_grid_keeps_excel_integer_cells_alongside_decimals_and_blanks(self):
         with TemporaryDirectory() as tmp:
             source, target = (Path(tmp) / name for name in ('old.xlsx', BASIC_REPORT))
@@ -132,6 +147,53 @@ class ModelReportBundleTest(TestCase):
             with self.assertRaises(ValueError):
                 install(job, root)
             self.assertTrue(source.is_file())
+
+    def test_followup_reconciles_verified_retest_and_protects_later_changes(self):
+        from runpy import run_path
+        from src.automation.artifact_exchange.core import digest
+        from src.proj import MACHINE, PATH
+
+        script = PATH.main / 'scripts/.version_patch/0.7.28/004_reconcile_retested_reports.py'
+        migration = run_path(str(script))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            models = root / 'models'
+            base = models / 'nn/gru@test'
+            relative = Path('results/basic_test.xlsx')
+            target = (base / relative).with_suffix('.tar')
+            write_report(target, {'scores': pd.DataFrame({'score': [.1]})})
+            old = digest(target)
+            backup = root / 'attempts/first/backup'
+            backup.mkdir(parents=True)
+            ctx = Context(root, '0.7.28', '0.7.28', backup.parent / 'patch.log', backup)
+            reports = root / 'model_report_feather'
+            workbook = reports / '0' / relative.name
+            workbook.parent.mkdir(parents=True)
+            pd.DataFrame({'score': [.9]}).to_excel(workbook, sheet_name='scores', index=False)
+            job = dict(base=str(base), relative=str(relative), sha256=digest(workbook), canonical=old, external=False)
+            (reports / 'plan.json').write_text(json.dumps([job]))
+            work = models / '.version-patch-0.7.28-002' / base.relative_to(models)
+            work.mkdir(parents=True)
+            plan = work / 'plan.json'
+            with patch.object(PATH, 'model', models), patch.object(MACHINE, 'platform_server', True):
+                plan.write_text(json.dumps({str(relative): 'unrelated-workbook'}))
+                migration['apply'](ctx)
+                self.assertEqual(digest(target), old)
+                plan.write_text(json.dumps({str(relative): job['sha256']}))
+                migration['apply'](ctx)
+                self.assertTrue(migration['verify'](ctx))
+                self.assertEqual(digest(work / 'reports/basic_test/original.tar'), old)
+                with ReportReader(target) as report:
+                    self.assertEqual(report.table('scores').score.tolist(), [.9])
+                first = target.stat().st_mtime_ns
+                migration['apply'](ctx)
+                self.assertEqual(target.stat().st_mtime_ns, first)
+                write_report(target, {'scores': pd.DataFrame({'score': [.95]})})
+                self.assertFalse(migration['verify'](ctx))
+                with self.assertRaisesRegex(ValueError, 'changed after patch 003'):
+                    migration['apply'](ctx)
+                with ReportReader(target) as report:
+                    self.assertEqual(report.table('scores').score.tolist(), [.95])
 
     def test_patch_converts_in_parallel_and_retries_with_new_attempt_directory(self):
         script = Path(__file__).resolve().parents[1] / 'scripts/.version_patch/0.7.28/003_convert_model_reports.py'

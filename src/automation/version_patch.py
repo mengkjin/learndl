@@ -353,7 +353,8 @@ def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> Migrati
     pending = [patch for patch in patches.values() if version_key(baseline or current) < version_key(patch.version)
                and (patch.id not in latest or latest[patch.id]['status'] != 'success')]
     # Explicit model-test follow-ups can run on hosts that already completed /001.
-    if any(version_key(patch.version) <= version_key(current) and patch.id not in ('0.7.14/002', '0.7.28/002', '0.7.28/003')
+    followups = {'0.7.14/002', '0.7.28/002', '0.7.28/003', '0.7.28/004'}
+    if any(version_key(patch.version) <= version_key(current) and patch.id not in followups
            for patch in pending):
         raise MigrationError('A new patch was added to an already applied version')
     unfinished = [row for row in latest.values() if row['status'] != 'success']

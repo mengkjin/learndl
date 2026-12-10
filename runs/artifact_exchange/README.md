@@ -38,7 +38,9 @@ results/external/models/server/nn@modelAAA/<build>/
 
 模型测试将基础指标和详细分析保存为 `results/basic_test.tar` 和
 `results/detailed_alpha_data.tar`，每张表对应一个 Feather 文件。模型包按常规
-`results/` 成员投递；接收端索引同一构建的新包，模型预览可以逐表查看。
+`results/` 成员投递；接收端将同名 XLSX 与 TAR 视为同一报告，按构建序号、包创建时间保留更新的一份；
+同一个包同时含两种格式时优先 TAR。模型预览可以逐表查看。若预发布版接收器已丢弃较新工作簿，
+从发布端原件使用新 run_id 重新投递，即可刷新本机构建和索引。
 
 项目控制台从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目控制台](#9-邮件档案和项目控制台)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
 

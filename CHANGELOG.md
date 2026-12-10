@@ -4,10 +4,14 @@
 
 ## v0.7.28
 
-- 基础测试和详细因子分析改存多表 Feather 包，模型预览可切换和查看工作表。补丁 `0.7.28/003` 并行转换历史评估工作簿，更新同步归档索引并保留校验过的原件。[升级说明](scripts/.version_patch/README.md#model-report-bundles-in-0728003)
-
-- 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。已完成 001 的服务器仍可执行 002。[补丁说明](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
-
+- Project Archive 更名为项目控制台。模型管理区可独立归档本机副本；服务器原件的归档、恢复、改名、改编号通过管理员确认的工单执行，支持 SSH 与 Syncthing 投递和查询同一份回执。[模型管理工单](runs/artifact_exchange/README.md#服务器模型管理工单)
+- Watchdog 按主机的有效任务、监视配置和实际安装差异判断是否需要手动安装。Git 更新在切换代码前检查租约、队列、账本和恢复票据的协议版本。CUDA 服务器会报告首次故障与恢复；新训练在准备模型前独立探测设备，探测失败或结果未知时暂缓。维护邮件复用任务的 HTML 日志。[调度运维](configs/automation/README.md)
+- 日更续测先刷新共享分析快照，再按模型、子模型、预测与标签的覆盖情况补算。修复续算首期换手和逐日等权基准；单个新交易日可复用已校验的短窗口行情。自动日更默认跳过绘图，手动续测可异步生成 PDF，确认写入后再投递。[训练与续测](doc/workflows/training_run.md)
+- 新增五组 ASTGNN Top50 候选，以及七组日频增量训练和九组固定 GRU 读出，用同一评估口径比较中性化收益、残差标签、门控图和组合表现。[实验配置和对照](doc/modules/nn_models.md)
+- 财务数据按公告时点处理重述冲突，并修正过期基准成分；新增持续维护任务 `financial_pit_920985`。收紧早期空现金流及周频退市持仓的告警范围。[维护任务](configs/automation/continuous.yaml) [交易告警](doc/modules/trading.md)
+- 新增项目发布技能。默认指令“请升级项目”执行补丁版审阅、修复、验证和正式发布，也支持指定版本或限制提交、推送。[发布流程](.agents/skills/learndl-release/SKILL.md)
+- 基础测试和详细因子分析改存多表 Feather 包，模型预览可切换和查看工作表。读取迁移后的历史表时沿用 Excel 对数字文本、空值和重名列的解析规则。补丁 `0.7.28/003` 并行转换历史评估工作簿，更新同步归档索引并保留校验过的原件。接收端按同一报告的构建序号比较 XLSX 与 TAR，延迟抵达的旧包不会覆盖更新的分数。[升级说明](scripts/.version_patch/README.md#model-report-bundles-in-0728003)
+- 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。后续补丁 004 核对 002 与 003 的校验清单，在旧 TAR 与本轮重测结果并存时恢复重测分数，保留旧 TAR。已完成前序补丁的主机可继续执行。[补丁说明](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
 - 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`，完整工作簿保存到 `snapshot/metrics_full/`。FactorSeq 比较优先读取精简版，并兼容旧的完整工作簿路径。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。
 - `metadata/model_manifest.json` 按完整配置的内容摘要去重。节点保留有效配置引用、训练记录和权重校验。原验收摘要继续有效。
 - 版本补丁 `0.7.28/001` 同时迁移完整指标目录、补齐精简结果、压缩现有模型清单并保留 gzip 原件。补丁按源文件和摘要的校验和恢复进度，重试沿用原始清单验收记录。接收端同步精简 external build 的清单并更新索引；历史指标投递只更新文件和回执，保留训练状态、时间与运行记录。[升级说明](scripts/.version_patch/README.md#training-metrics-in-0728)

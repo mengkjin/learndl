@@ -297,9 +297,19 @@ class ReportReader:
             return pd.read_excel(self.book, sheet_name=name)
         with self._extract(name) as file:
             frame, grid = _decode(file)
-        if grid and len(frame):
-            columns = [value if pd.notna(value) else f'Unnamed: {i}' for i, value in enumerate(frame.iloc[0])]
-            return frame.iloc[1:].set_axis(columns, axis=1).reset_index(drop=True).infer_objects()
+        if grid:
+            # Use the Excel reader's parser for numeric text, empty cells and duplicate headers.
+            # pandas exports TextParser at runtime but omits it from pandas-stubs.
+            from pandas.io.parsers import TextParser  # pyright: ignore[reportAttributeAccessIssue]
+            present = frame.notna()
+            rows = present.any(axis=1).to_numpy().nonzero()[0]
+            columns = present.any(axis=0).to_numpy().nonzero()[0]
+            if not len(rows):
+                return pd.DataFrame()
+            cells = frame.iloc[:rows[-1] + 1, :columns[-1] + 1]
+            data = cells.astype(object).where(cells.notna(), '').values.tolist()
+            with TextParser(data, header=0, skip_blank_lines=False) as parser:
+                return parser.read()
         if frame.index.name is not None or frame.index.nlevels > 1:
             return frame.reset_index()
         return frame

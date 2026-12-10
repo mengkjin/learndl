@@ -1,5 +1,6 @@
 {
   "001_training_metrics.py": 14400,
   "002_retest_daily_models.py": 172800,
-  "003_convert_model_reports.py": 14400
+  "003_convert_model_reports.py": 14400,
+  "004_reconcile_retested_reports.py": 14400
 }
