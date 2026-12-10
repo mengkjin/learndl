@@ -430,3 +430,15 @@ The attempt receipt records the installed checksum. If the live report has
 changed independently, inspect it and the backups before retrying. Receivers
 record an empty receipt. Servers that have already completed 003 can run 004
 without repeating the historical test.
+
+## Annual portfolio inputs in 0.7.30/001
+
+The patch uses the local daily data to build annual portfolio inputs from
+2017 onward. It logs progress per year, verifies every published partition,
+then removes `PATH.interim / 'training_analysis_snapshot'`. Existing model
+files, weights, test receipts and audit archives are outside the migration
+scope. A failed build preserves the old cache. If cleanup is interrupted,
+retry verifies the newly published files before continuing cleanup. A host
+without daily data and without the retired cache can apply the patch without
+building files. Daily update then creates files as data becomes available.
+See the [annual input runbook](../../src/res/factor/fmp/annual_inputs.md).

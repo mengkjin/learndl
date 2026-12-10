@@ -93,8 +93,6 @@ class ResumePDFOptionsTest(TestCase):
 
             with (patch.object(ModelTrainer, 'resumable_models', return_value=models),
                   patch.object(ModelTrainer, 'GO', side_effect=evaluate),
-                  patch('src.res.model.util.data.training_analysis_snapshot.refresh_snapshot',
-                        return_value={'generation': 'test', 'recomputed_years': [], 'reused_years': []}),
                   patch('src.proj.Proj.exit_files.ban')):
                 ModelTrainer.resume_testing(factors=False, test_plot=False, wait_async_save=False)
             self.assertEqual(outputs, [.3])
@@ -114,8 +112,6 @@ class ResumePDFOptionsTest(TestCase):
                     observed.append('next')
             with (patch.object(ModelTrainer, 'resumable_models', return_value=models),
                   patch.object(ModelTrainer, 'GO', side_effect=evaluate),
-                  patch('src.res.model.util.data.training_analysis_snapshot.refresh_snapshot',
-                        return_value={'generation': 'test', 'recomputed_years': [], 'reused_years': []}),
                   patch('src.proj.Proj.exit_files.ban')):
                 ModelTrainer.resume_testing(factors=False, test_plot=False)
             self.assertEqual(observed, ['saved', 'next'])

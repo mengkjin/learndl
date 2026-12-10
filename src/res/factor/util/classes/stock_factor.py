@@ -48,11 +48,9 @@ def append_indus(df : pd.DataFrame) -> pd.DataFrame:
     df = df.reset_index()
     secid = df['secid'].unique()
     date = df['date'].unique()
-    from src.res.factor.util.classes.analysis_inputs import evaluation_input
-    appending = evaluation_input('industry', secid, date)
-    if appending is None:
-        appending = DATAVENDOR.risk_industry_exp(secid , date).to_dataframe().fillna('unknown')
-        appending = pd.DataFrame(appending.idxmax(axis=1).rename('industry') , index = appending.index)
+    from src.res.factor.util.classes.analysis_inputs import risk_industry_labels
+    exposures = DATAVENDOR.risk_industry_exp(secid, date).to_dataframe()
+    appending = risk_industry_labels(exposures).to_frame('industry')
     df = df.merge(appending , on = ['secid','date']).set_index(old_index)
     return df
 

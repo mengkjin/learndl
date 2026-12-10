@@ -210,8 +210,7 @@ audit date of 2026-12-07. It repairs the three quality factors and their stored
 statistics, CNE5 leverage exposure, next-session factor returns and residuals,
 and covariance and specific risk whose 504-session windows use those returns.
 It refreshes existing `quality` and `style` DataBlocks for fitting and
-prediction. The weekly training-analysis snapshot detects changed exposure
-inputs. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
+prediction. Factor evaluation reads these exposures through the live data interface. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
 machine-local maintenance root.
 
 The independent `citic_industry_repair` stages fetch CITIC level-one index

@@ -5,22 +5,20 @@ from __future__ import annotations
 __all__ = [
     'Axis',
     'LabelParams',
-    'EvaluationKind',
     'Quote',
     'LabelKey',
     'LABEL',
     'MarketInputs',
-    'AnalysisInputs',
     'CURRENT',
     'return_label_scope',
-    'evaluation_input',
+    'risk_industry_labels',
     'return_labels',
 ]
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Literal, Protocol, TypeAlias
+from typing import Protocol, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -30,7 +28,6 @@ from src.proj import Base
 
 Axis: TypeAlias = Sequence[int] | np.ndarray
 LabelParams: TypeAlias = tuple[int, int, Base.lit.ReturnType]
-EvaluationKind: TypeAlias = Literal["ret", "industry", "style"]
 Quote: TypeAlias = tuple[np.ndarray, np.ndarray]
 LabelKey: TypeAlias = tuple[LabelParams, tuple[int, ...], tuple[int, ...]]
 LABEL: LabelParams = (10, 2, "close")
@@ -41,13 +38,7 @@ class MarketInputs(Protocol):
     def industry(self, date: int) -> pd.DataFrame | None: ...
 
 
-class AnalysisInputs(MarketInputs, Protocol):
-    def evaluation(
-        self, kind: EvaluationKind, secids: Axis, dates: Axis, params: LabelParams
-    ) -> pd.DataFrame | None: ...
-
-
-CURRENT: ContextVar[AnalysisInputs | None] = ContextVar("analysis_inputs", default=None)
+CURRENT: ContextVar[MarketInputs | None] = ContextVar("portfolio_inputs", default=None)
 _RETURN_LABELS: ContextVar[dict[LabelKey, pd.DataFrame] | None] = ContextVar(
     "training_return_labels", default=None
 )
@@ -62,13 +53,12 @@ def return_label_scope() -> Iterator[None]:
         _RETURN_LABELS.reset(token)
 
 
-def evaluation_input(
-    kind: EvaluationKind, secids: Axis, dates: Axis, params: LabelParams = LABEL
-) -> pd.DataFrame | None:
-    provider = CURRENT.get()
-    return (
-        None if provider is None else provider.evaluation(kind, secids, dates, params)
-    )
+def risk_industry_labels(exposures: pd.DataFrame) -> pd.Series:
+    """Resolve CNE5 industry exposures, including rows without an assignment."""
+    if exposures.empty:
+        return pd.Series("unknown", index=exposures.index, dtype=object)
+    assigned = exposures.gt(0).any(axis=1)
+    return exposures.fillna(0).idxmax(axis=1).where(assigned, "unknown")
 
 
 def return_labels(secids: Axis, dates: Axis, params: LabelParams) -> pd.DataFrame:
@@ -78,12 +68,10 @@ def return_labels(secids: Axis, dates: Axis, params: LabelParams) -> pd.DataFram
         key = (params, tuple(map(int, secids)), tuple(map(int, dates)))
         if key in cache:
             return cache[key]
-    labels = evaluation_input("ret", secids, dates, params)
-    if labels is None:
-        nday, lag, ret_type = params
-        labels = DATAVENDOR.nday_fut_ret(
-            np.asarray(secids), np.asarray(dates), nday, lag, ret_type=ret_type
-        ).to_dataframe()
+    nday, lag, ret_type = params
+    labels = DATAVENDOR.nday_fut_ret(
+        np.asarray(secids), np.asarray(dates), nday, lag, ret_type=ret_type
+    ).to_dataframe()
     if cache is not None and key is not None:
         cache[key] = labels
     return labels

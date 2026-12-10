@@ -2,6 +2,11 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.30
+
+- 日更直接发布年度组合输入。训练与续测只读行情收益和股票池年度文件，缺失日期按需读取逐日数据。因子评估沿用实时数据接口，行业无暴露时记为 `unknown`。日常构建不再回看多年来源指纹，也不生成逐项差异审计。[组合输入](src/res/factor/fmp/annual_inputs.md)
+- 版本补丁 `0.7.30/001` 从本机行情补建并核验 2017 年起可用年度，成功后删除旧共享分析快照。历史数据订正后通过手动入口重建受影响年份。[迁移说明](scripts/.version_patch/README.md#annual-portfolio-inputs-in-0730001)
+
 ## v0.7.29
 
 - CLI Hub 的 Project Upgrade 和本机 Project Upgrade (Remote) 在任务持有业务锁时也直接清理并拉取。Git 操作仍互斥；拉取后按需登记 Watchdog 安装，补丁与安装等对应资源空闲再执行。失败分屏保留错误和退出码，按 Enter 关闭。Watchdog 自动拉取继续遵守原有准入条件。[手动升级](configs/automation/README.md#一条命令升级服务器)

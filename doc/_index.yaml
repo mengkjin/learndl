@@ -56,6 +56,13 @@
     - configs/algo/opt_portfolio/
     - scripts/3_factor/
 
+- doc: src/res/factor/fmp/annual_inputs.md
+  sources:
+    - src/res/factor/fmp/annual_inputs.py
+    - src/api/pkgs/update.py
+    - src/res/model/callback/test/detail.py
+    - scripts/.version_patch/0.7.30/
+
 - doc: doc/modules/nn_models.md
   sources:
     - src/res/algo/nn/

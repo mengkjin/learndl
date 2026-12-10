@@ -165,10 +165,7 @@ def calc_style_corr(
     # include historical report dates supplied by set_pseudo_date.
     actual = cache.dates_not_in_stat(params, factor.data_date)
     if len(actual):
-        from src.res.factor.util.classes.analysis_inputs import evaluation_input
-        style = evaluation_input('style', factor.secid, actual)
-        if style is None:
-            style = DATAVENDOR.risk_style_exp(factor.secid, actual).to_dataframe()
+        style = DATAVENDOR.risk_style_exp(factor.secid, actual).to_dataframe()
 
         def df_style_corr(subdf: pd.DataFrame):
             return subdf.corr(method='spearman').loc[factor.factor_names, style.columns.values]

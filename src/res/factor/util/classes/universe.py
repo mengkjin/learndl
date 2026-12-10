@@ -92,14 +92,14 @@ class Universe:
                 raise Exception(f'{self.name} is not a valid benchmark')
  
         old_columns = tuple(df.columns)
-        df_new = UniverseExclusions.append_exclusions(df , date)
+        df_new = UniverseExclusions.append_exclusions(df, date, write_cache=write_cache)
         if write_cache and (rebuild or not path.exists() or old_columns != tuple(df_new.columns)):
             Save.df(df_new , path)
         return df
     
     def get(
         self , dates : Base.alias.DateType | Base.ALL = None , 
-        exclusions : str = 'st_lowprice_bse_loser_warnst'
+        exclusions : str = 'st_lowprice_bse_loser_warnst', *, write_cache: bool = True
     ) -> Portfolio:
         if isinstance(dates , str) and dates == 'all':
             dates = Dates(list(self._cache_universes[self.name].keys()))
@@ -123,12 +123,12 @@ class Universe:
                 return Portfolio.from_dataframe(frame, name=self.name)
         dfs : list[pd.DataFrame] = []
         for d in dates:
-            if self.name in self._cache_universes:
+            if write_cache and self.name in self._cache_universes:
                 if d not in self._cache_universes[self.name]:
-                    self._cache_universes[self.name][d] = self.get_universe_df(d)
+                    self._cache_universes[self.name][d] = self.get_universe_df(d, write_cache=write_cache)
                 universe_df = self._cache_universes[self.name][d]
             else:
-                universe_df = self.get_universe_df(d)
+                universe_df = self.get_universe_df(d, write_cache=write_cache)
             dfs.append(universe_df)
         df = self._combine_caches_with_exclusion(dfs , exclusions = exclusions)
         return Portfolio.from_dataframe(df , name = self.name)
@@ -148,18 +148,18 @@ class UniverseExclusions:
         return list(cls._possible_exclusions)
 
     @classmethod
-    def append_exclusions(cls , df : pd.DataFrame , date : int) -> pd.DataFrame:
+    def append_exclusions(cls , df : pd.DataFrame , date : int, *, write_cache=True) -> pd.DataFrame:
         """
         Get the exclusion list for the given exclusion and date
         """
         assert 'secid' in df.columns or df.empty , f'secid column is required : {df.columns}'
         for exclusion in UniverseExclusions.get_possible_exclusions():
             if exclusion not in df.columns:
-                df[exclusion] = df['secid'].isin(UniverseExclusions.get_exclusion_list(exclusion , date))
+                df[exclusion] = df['secid'].isin(UniverseExclusions.get_exclusion_list(exclusion, date, write_cache=write_cache))
         return df
 
     @classmethod
-    def get_exclusion_list(cls , exclusion : str , date : int) -> np.ndarray:
+    def get_exclusion_list(cls , exclusion : str , date : int, *, write_cache=True) -> np.ndarray:
         """
         Get the exclusion list for the given exclusion and date
         """
@@ -174,7 +174,7 @@ class UniverseExclusions:
             elif exclusion == 'lowprice':
                 exc = cls.get_lowprice(date)
             elif exclusion == 'warnst':
-                exc = cls.get_warnst(date)
+                exc = cls.get_warnst(date, write_cache=write_cache)
             else:
                 exc = cls.get_loser(date)
             cls._cache_exclusions[exclusion][date] = exc
@@ -200,9 +200,8 @@ class UniverseExclusions:
                  for ex in ('bse', 'szse', 'sse') for d in days]
         frame = Load.df(paths, key_column=None)
         if frame.empty:
-            if refresh:
-                for date in needed:
-                    cache[date] = np.array([], dtype=int)
+            for date in needed:
+                cache[date] = np.array([], dtype=int)
             return
         matched = frame['title'].str.contains(
             r'可能.*(?:风险警示)|可能.*(?:退市)', regex=True, na=False)
@@ -248,7 +247,7 @@ class UniverseExclusions:
             return np.array([])
         return df.query('loser')['secid'].to_numpy(int)
     @classmethod
-    def get_warnst(cls , date : int , window: int = 90) -> np.ndarray:
+    def get_warnst(cls , date : int , window: int = 90, *, write_cache=True) -> np.ndarray:
         """
         Warnst stocks
         """
@@ -265,7 +264,8 @@ class UniverseExclusions:
         pats = [r"可能.*(?:风险警示)",r"可能.*(?:退市)"]
         cond = pd.concat([df["title"].str.contains(pat, regex=True, na=False) for pat in pats] , axis = 1).any(axis = 1)
         df = df.loc[cond].loc[:,['sec_name','secid','title','date']].sort_values(by = 'secid')
-        Save.df(df , DB.path('exposure' , f'warns_st_and_delist_{window}' , date))
+        if write_cache:
+            Save.df(df , DB.path('exposure' , f'warns_st_and_delist_{window}' , date))
         return df['secid'].astype(int).unique()
 
 

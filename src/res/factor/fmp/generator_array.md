@@ -5,9 +5,8 @@ All four FMP entrypoints (top/T50, screen, revscreen, reinforce) use
 share one production implementation. Differential tests compare it with the
 original builder.
 
-Default training uses TrainingAnalysisSnapshot for available inputs and the
-original vendor for misses. See ../../model/util/data/training_analysis_snapshot.md for storage,
-fallback, weekly maintenance and manual rebuild instructions.
+Default training uses [annual portfolio inputs](annual_inputs.md) for available dates
+and the daily data sources for misses.
 
 `auto` selects the array implementation for supported default creator parameters
 and falls back to the original builder otherwise. `array` requires supported

@@ -11,6 +11,7 @@ The ``INFO`` singleton is instantiated at import time and loaded from the
 from __future__ import annotations
 import numpy as np
 import pandas as pd
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from src.proj import MACHINE , CALENDAR , DB , Base
@@ -175,12 +176,20 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
         Returns a secid-indexed DataFrame with a single ``indus`` column.
         """
         self.ensure_initiation()
-        if date is None: 
-            df = self._indus_data.copy()
-        else:
-            df = self._indus_data[self._indus_data['in_date'] <= int(date)]
-        df = df.groupby('secid')[['indus']].last()
-        return df
+        return self._industry_as_of(self._indus_data, date)
+
+    @staticmethod
+    def _industry_as_of(history: pd.DataFrame, date: Base.intDateNone) -> pd.DataFrame:
+        if date is not None:
+            history = history.loc[history.in_date.le(int(date))]
+        return history.groupby('secid')[['indus']].last()
+
+    def iter_daily_industry(self, dates: Iterable[int]) -> Iterator[tuple[int, pd.DataFrame]]:
+        """Load one point-in-time industry history for a batch of requested dates."""
+        self.ensure_initiation()
+        history = self._indus_data
+        for date in dates:
+            yield date, self._industry_as_of(history, date)
 
     def add_indus(self , df : pd.DataFrame , date : Base.intDateNone = None , na_industry_as : Any = None):
         """

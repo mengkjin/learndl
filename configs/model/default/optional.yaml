@@ -106,7 +106,7 @@ callbacks.StatusLogger: {}
 callbacks.SummaryWriter: {}
 callbacks.MemoryOptimization: {'batch_interval' : 20}
 callbacks.ActivationCheckpointing: {'enabled': false}
-callbacks.DetailedAlphaAnalysis: {'t50_backend': 'auto', 'analysis_snapshot': 'auto'}
+callbacks.DetailedAlphaAnalysis: {'t50_backend': 'auto'}
 
 conditional.short_test:
   model.beg_date: 20170101 #20241101

@@ -52,10 +52,10 @@ date before charging turnover. The configured `trailing_5` replays up to five
 previous signal dates for FMP evaluation. Prediction coverage and the dates
 on which forward returns become available are tracked separately.
 
-After daily inputs are committed, each nonempty resume-testing batch refreshes
-the shared [training analysis snapshot](../../src/res/model/util/data/training_analysis_snapshot.md)
-once, before evaluating factors and models. The same refresh runs for an
-explicit batch. Each model then uses its configured snapshot reader.
+Daily update publishes the [annual portfolio inputs](../../src/res/factor/fmp/annual_inputs.md)
+before resume testing. Training and testing read the published annual files and use daily source
+data for missing dates. Neither training nor a standalone resume-testing batch builds the cache.
+Factor evaluation reads risk exposures and forward labels through the original data interfaces.
 
 ## Resume testing
 

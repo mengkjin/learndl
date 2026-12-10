@@ -94,11 +94,12 @@ class FactorStatsResumeTest(unittest.TestCase):
             [(d, i, (i + k) % 7, 6 - i) for k, d in enumerate(self.dates) for i in range(7)],
             columns=['date', 'secid', 'best', 'last'])
         style = frame.set_index(['date', 'secid'])[['best']].rename(columns={'best': 'size'})
-        def exposures(kind, secids, dates):
-            return style[style.index.get_level_values('date').isin(dates)]
+        def exposures(secids, dates):
+            frame = style[style.index.get_level_values('date').isin(dates)]
+            return SimpleNamespace(to_dataframe=lambda: frame)
         def factor(dates):
             return StockFactor(frame[frame.date.isin(dates)].copy(), factor_names=['best', 'last'])
-        with patch('src.res.factor.util.classes.analysis_inputs.evaluation_input', side_effect=exposures) as load:
+        with patch('src.res.factor.util.stats.factor.DATAVENDOR.risk_style_exp', side_effect=exposures) as load:
             full = calc_style_corr(factor(self.dates))
             first = factor(self.dates[:2])
             calc_style_corr(first)
@@ -106,7 +107,7 @@ class FactorStatsResumeTest(unittest.TestCase):
             last = factor(self.dates[2:]).set_pseudo_date(self.dates)
             last.cache_factor_stats.load(self.path)
             resumed = calc_style_corr(last)
-            np.testing.assert_array_equal(load.call_args.args[2], self.dates[2:])
+            np.testing.assert_array_equal(load.call_args.args[1], self.dates[2:])
         pd.testing.assert_frame_equal(full, resumed)
         self.assertEqual(len(resumed), 6)
 

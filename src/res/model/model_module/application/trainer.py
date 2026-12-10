@@ -215,13 +215,6 @@ class ModelTrainer(BaseTrainer):
             cls.logger.alert1('No models or factors to resume testing!')
             return
 
-        from src.res.model.util.data.training_analysis_snapshot import refresh_snapshot
-        try:
-            report = refresh_snapshot("resume_testing")
-            cls.logger.info(f"共享分析快照 {report['generation']} · 重算 {report['recomputed_years']} · 复用 {report['reused_years']}")
-        except Exception as error:
-            cls.logger.warning(f"共享分析快照刷新失败，本批按各模型的快照读取策略继续: {error}")
-
         testees = [('Factor' , factor) for factor in resumable_factors] + [('Model' , model) for model in resumable_models]
                             
         cls.logger.stdout_pairs(testees , title = f'Resume Testing {len(resumable_models) + len(resumable_factors)} factors and models:')

@@ -7,6 +7,7 @@ import numpy as np
 from typing import Any , Literal , TypeAlias
 from matplotlib.figure import Figure
 
+from contextlib import ExitStack
 from pathlib import Path
 from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets, save_report
 
@@ -26,7 +27,7 @@ FactorChoice : TypeAlias = Literal['first' , 'avg']
 class DetailedAlphaAnalysis(BaseCallBack):
     """Detailed Factor and Portfolio Level Analysis"""
     CB_ORDER : int = 50
-    CB_KEY_PARAMS = ['tasks', 't50_backend', 'generator_backend', 'prepared_universe_mode', 'analysis_snapshot']
+    CB_KEY_PARAMS = ['tasks', 't50_backend', 'generator_backend', 'prepared_universe_mode']
     TABLE_VB_LEVELS = {'factor@frontface':'max'}
     FIGURE_VB_LEVELS = {
         'factor@ic_curve@best.market': 2 , 
@@ -41,7 +42,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
         trainer , 
         tasks : list[TestType | str] = ['factor' , 't50'] , t50_backend: str = 'auto',
         prepared_universe_root=None, prepared_universe_mode='off',
-        generator_backend=None, prepared_market_root=None, analysis_snapshot='auto', **kwargs
+        generator_backend=None, prepared_market_root=None, **kwargs
     ) -> None:
         super().__init__(trainer , **kwargs)
         if t50_backend not in ('legacy', 'array', 'auto'):
@@ -56,9 +57,6 @@ class DetailedAlphaAnalysis(BaseCallBack):
             raise ValueError(generator_backend)
         if generator_backend is not None and t50_backend != 'auto' and generator_backend != t50_backend:
             raise ValueError('conflicting generator_backend and t50_backend')
-        if analysis_snapshot not in ('off', 'auto', 'required'):
-            raise ValueError(analysis_snapshot)
-        self.analysis_snapshot = analysis_snapshot
         self.generator_backend = generator_backend
         self.prepared_market_root = prepared_market_root
         self.prepared_universe_root = prepared_universe_root
@@ -179,29 +177,23 @@ class DetailedAlphaAnalysis(BaseCallBack):
         if not self.fmp_tasks:
             return
         self.logger.note('Factor FMP Test')
-        with self.logger.subprocess(idt = 1):
+        with self.logger.subprocess(idt = 1), ExitStack() as inputs:
             with self.logger.timer(f'FactorFMPTest.get_factor'):
                 factor = self.get_factor_for_fmp_test()
             with self.logger.timer(f'FactorFMPTest.load_alpha_models'):
                 factor.alpha_models()
             with self.logger.timer(f'FactorFMPTest.load_risk_models'):
                 factor.risk_model()
-            with self.logger.timer(f'FactorFMPTest.load_universe'):
+            with self.logger.timer('FactorFMPTest.load_universe'):
+                from src.res.factor.fmp.annual_inputs import AnnualPortfolioInputs
                 from src.res.factor.util.classes.universe import Universe
-                from src.res.factor.util.classes.analysis_inputs import CURRENT
-                from src.res.model.util.data.training_analysis_snapshot import TrainingAnalysisSnapshot
-                snapshot = CURRENT.get()
-                universe_portfolio = (
-                    snapshot.universe(factor.date, name='top-1000')
-                    if isinstance(snapshot, TrainingAnalysisSnapshot) else None
+
+                annual = inputs.enter_context(AnnualPortfolioInputs.activate(factor.date))
+                source = Universe(
+                    'top-1000', prepared_root=self.prepared_universe_root,
+                    prepared_mode=self.prepared_universe_mode,
                 )
-                if universe_portfolio is None:
-                    universe_portfolio = Universe(
-                        'top-1000', prepared_root=self.prepared_universe_root,
-                        prepared_mode=self.prepared_universe_mode).get(factor.date).rename('univ')
-            with self.logger.timer(f'FactorFMPTest.load_day_quotes' ):
-                if snapshot is None:
-                    factor.day_quotes()
+                universe_portfolio = annual.universe(factor.date, source)
 
             for task in self.fmp_tasks:
                 self.logger.divider(vb = 2)
@@ -209,9 +201,6 @@ class DetailedAlphaAnalysis(BaseCallBack):
                     task_kwargs: dict[str, Any] = {'t50_backend': self.t50_backend} if task == TestType.T50 else {}
                     if task in (TestType.T50, TestType.SCREEN, TestType.REVSCREEN, TestType.REINFORCE):
                         task_kwargs['universe_portfolio'] = universe_portfolio
-                        if snapshot is not None:
-                            task_kwargs['generator_backend'] = self.t50_backend if task == TestType.T50 else 'auto'
-                            task_kwargs.pop('t50_backend', None)
                         if getattr(self, 'generator_backend', None) is not None:
                             task_kwargs['generator_backend'] = self.generator_backend
                             task_kwargs.pop('t50_backend', None)
@@ -309,20 +298,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
 
     def analysis_scope(self):
         from src.res.factor.util.classes.analysis_inputs import return_label_scope
-        from src.res.model.util.data.training_analysis_snapshot import TrainingAnalysisSnapshot
-        scope = return_label_scope()
-        mode = getattr(self, 'analysis_snapshot', 'auto')
-        if mode != 'off':
-            try:
-                snapshot = TrainingAnalysisSnapshot(
-                    dates=self.test_dates, allow_partial=mode == 'auto',
-                )
-                scope = snapshot.activate()
-            except (OSError, ValueError, KeyError) as error:
-                if mode == 'required':
-                    raise
-                self.logger.note(f'Training analysis snapshot unavailable; using original inputs: {error}')
-        return scope
+        return return_label_scope()
 
     def on_test_end(self):
         if not self.tasks:

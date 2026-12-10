@@ -16,6 +16,7 @@ from .summary import SummaryAPI
 from .notification import NotificationAPI
 
 from src.api.util.wrapper import wrap_update , print_update_records
+from src.res.factor.fmp.annual_inputs import refresh_daily
 
 __all__ = ['UpdateAPI']
 
@@ -58,6 +59,7 @@ class UpdateAPI:
         FactorAPI.update_pooling_factors(timeout = 3, missing_since=factor_start)
         FactorAPI.update_factor_stats(missing_since=factor_start)
         FactorAPI.export_factor_table()
+        refresh_daily()
         ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
         TradingAPI.update()
         SummaryAPI.update()
@@ -89,6 +91,7 @@ class UpdateAPI:
             return
         CALENDAR.check_rollback_date(rollback_date)
         DataAPI.rollback(rollback_date)
+        refresh_daily()
         FactorAPI.rollback_market_factors(rollback_date)
         FactorAPI.rollback_stock_factors(rollback_date , timeout = 10)
         FactorAPI.rollback_affiliate_factors(rollback_date)
@@ -103,7 +106,7 @@ class UpdateAPI:
     @classmethod
     def weekly(cls):
         """
-        Refresh training analysis inputs and extend historical fit data.
+        Extend historical fit data.
 
         [API Interaction]:
           expose: true
@@ -119,16 +122,6 @@ class UpdateAPI:
         if not MACHINE.updatable:
             Logger.conclude(f'{MACHINE.name} is not updatable, skip rollback update' , level = 'error')
             return
-        from src.res.model.util.data.training_analysis_snapshot import weekly_update
-        with Logger.Paragraph('Training Analysis Snapshot', 3):
-            try:
-                report = weekly_update()
-                Logger.info(f"重算 {len(report['recomputed_years'])} 年，写入数据 {len(report['rewritten_years'])} 年，"
-                            f"直接复用 {len(report['reused_years'])} 年。"
-                            f"计算 {report['compute_seconds']:.1f} 秒，保存 {report['save_seconds']:.1f} 秒，"
-                            f"构建总计 {report['total_seconds']:.1f} 秒。快照版本 {report['generation']}")
-            except Exception as error:
-                Logger.warning(f'Training analysis snapshot maintenance failed: {error}')
         if MACHINE.cuda_server:
             wrap_update(ModelAPI.prepare_fit_data, 'prepare fit data')
         print_update_records()

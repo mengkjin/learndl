@@ -21,7 +21,12 @@ class DailyFactorWindowTest(unittest.TestCase):
                     stack.enter_context(patch.object(update, name))
 
                 api = stack.enter_context(patch.object(update, 'FactorAPI'))
+                events = []
+                refresh = stack.enter_context(patch.object(update, 'refresh_daily'))
+                refresh.side_effect = lambda: events.append('publish')
+                models.resume_testing.side_effect = lambda **kwargs: events.append('test')
                 update.UpdateAPI.daily()
+                self.assertEqual(events, ['publish', 'test'])
                 models.update.assert_called_once_with()
                 for name in ('market_factors', 'stock_factors', 'affiliate_factors', 'pooling_factors', 'factor_stats'):
                     self.assertEqual(getattr(api, 'update_' + name).call_args.kwargs['missing_since'], expected)
@@ -66,6 +71,7 @@ class DailyFactorWindowTest(unittest.TestCase):
             patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
             patch.object(trainer, 'MACHINE', SimpleNamespace(cuda_server=True)),
             patch.object(trainer, 'Proj'),
+            patch('src.res.model.util.model_update.scan_model_updates', return_value=[]),
             patch.object(ModelLifecycle, 'inspect_registered', return_value=[
                 {'base': '/tmp/day', 'name': 'day'},
                 {'base': '/tmp/week', 'name': 'week'},
