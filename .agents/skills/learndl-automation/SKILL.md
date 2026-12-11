@@ -63,8 +63,10 @@ calendar slots.
 
 Continuous data maintenance uses a fixed scheduler service and discovers repair
 jobs from configs/automation/continuous.yaml. Ordinary priority lanes make it
-wait in the same process at the next safe checkpoint. Git, version patches and
-Watchdog installation make it exit and later resume. Place checkpoints outside
+wait in the same process at the next safe checkpoint. Version upgrades, version
+patches and Watchdog installation make it exit and later resume. Ordinary Git
+updates request a bounded checkpoint handoff only when continuous maintenance
+holds the remaining leases. Place checkpoints outside
 data writer locks. Persist a fixed target, per-item receipts and stage completion
 markers. Report stage completion with `maintenance_stages.stage` and cumulative
 persisted progress with `progress`. Keep calculation versions independent of

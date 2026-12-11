@@ -112,6 +112,29 @@ class DataMaintenanceTest(unittest.TestCase):
             self.assertEqual(control.read('checkpoint-fixture')['status'], 'waiting')
             self.assertFalse(worker.acquired)
 
+    def test_patch_upgrade_and_installation_still_request_a_checkpoint_exit(self):
+        from src.automation.scheduling import channels, install_request, priority
+        from src.automation.scheduling.autofix_store import Store, initialize
+        from src.automation.scheduling.training_maintenance import publish_request
+
+        directory = self.root.resolve() / 'control'
+        initialize(directory, self.root / 'checkout')
+        store = Store(directory)
+        channels.initialize(store)
+        priority.initialize(store)
+        with (patch('src.automation.scheduling.autofix_store.state_dir', return_value=directory),
+              patch.object(install_request, 'current', return_value={}) as installation):
+            channels.reserve(store, 'git', channels.GROUPS)
+            self.assertEqual(control._system_request(), 'Git update')
+            channels.reserve(store, 'git', channels.GROUPS, version_upgrade=True)
+            self.assertEqual(control._system_request(), 'Git update')
+            channels.reserve(store, 'git', channels.GROUPS, version_upgrade=False)
+            self.assertIsNone(control._system_request())
+            publish_request('patch', '0.7.30', directory=self.root, interval=60)
+            self.assertEqual(control._system_request(), 'patch maintenance')
+            installation.return_value = {'phase': 'draining'}
+            self.assertEqual(control._system_request(), 'watchdog installation')
+
     def test_start_timeout_and_parked_heartbeat_quarantine(self):
         run = dict(id='a', task=control.TASK, maintenance_head='old', checkpoint_started=20)
         with patch.object(control.time, 'monotonic', return_value=920):

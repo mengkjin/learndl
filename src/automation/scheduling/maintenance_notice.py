@@ -6,6 +6,7 @@ __all__ = [
     'stamp',
     'duration',
     'MaintenanceSnapshot',
+    'flock_holders',
     'lock_reason',
     'capture',
     'render',
@@ -30,23 +31,30 @@ from .autofix_store import state_dir
 PREFIX = 'maintenance-snapshot:'
 
 
-def lock_reason(path: Path, mode: str) -> str:
-    """Snapshot granted Linux locks matching this file's device and inode."""
-    pids = set()
+def flock_holders(*paths: Path) -> dict[Path, set[tuple[str, int]]] | None:
+    """Read granted Linux flock owners in one snapshot, retaining unknown PIDs."""
     try:
-        stat = path.stat()
-        identity = (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino)
+        identities = {}
+        for path in paths:
+            info = path.stat()
+            identities[os.major(info.st_dev), os.minor(info.st_dev), info.st_ino] = path
+        holders: dict[Path, set[tuple[str, int]]] = {path: set() for path in paths}
         for line in Path('/proc/locks').read_text().splitlines():
             fields = line.split()
             if len(fields) < 6 or fields[1] != 'FLOCK':
                 continue
-            if mode == 'shared' and fields[3] != 'WRITE':
-                continue
             major, minor, inode = fields[5].split(':')
-            if (int(major, 16), int(minor, 16), int(inode)) == identity and int(fields[4]) > 0:
-                pids.add(int(fields[4]))
+            if path := identities.get((int(major, 16), int(minor, 16), int(inode))):
+                holders[path].add((fields[3], int(fields[4])))
     except (OSError, ValueError):
-        pass
+        return None
+    return holders
+
+
+def lock_reason(path: Path, mode: str) -> str:
+    """Describe current Linux holders of a contested physical lease."""
+    locks = flock_holders(path)
+    pids = {pid for kind, pid in locks[path] if pid > 0 and (mode != 'shared' or kind == 'WRITE')} if locks else set()
     holders = ','.join(map(str, sorted(pids))) or 'unknown'
     return f'{mode} lock busy: {path}, holder PID(s): {holders}'
 

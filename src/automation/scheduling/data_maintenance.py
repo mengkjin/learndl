@@ -203,7 +203,7 @@ def _yield_reason():
 
 
 def _system_request():
-    from . import channels, install_request, priority
+    from . import channels, git_handoff, install_request, priority
     from .autofix_store import Store, state_dir
     from .task_pause import paused
 
@@ -228,8 +228,13 @@ def _system_request():
             return f'{kind} maintenance'
     if git['phase'] == 'draining':
         return 'Git verification'
-    if channels.request(store, 'git').get('phase') == 'waiting':
+    request = channels.request(store, 'git')
+    # A durable request from an older updater may be a version upgrade even
+    # after its short-lived training request has expired.
+    if request.get('phase') == 'waiting' and request.get('version_upgrade') is not False:
         return 'Git update'
+    if git_handoff.ready_to_yield(store, runtime_dir()):
+        return git_handoff.REQUEST
     return None
 
 

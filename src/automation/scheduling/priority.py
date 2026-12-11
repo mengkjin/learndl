@@ -109,7 +109,10 @@ def status():
     if channels.enabled():
         with store.connect(readonly=True) as db:
             observations = [json.loads(row[0]) for row in db.execute("SELECT value FROM metadata WHERE key LIKE 'calendar:%' ORDER BY json_extract(value, '$.scheduled_at') DESC LIMIT 100")]
-        extra = {'maintenance': channels.read(store), 'calendar_observations': observations}
+        maintenance = channels.read(store)
+        if maintenance['phase'] == 'idle':
+            maintenance = channels.request(store, 'git') or maintenance
+        extra = {'maintenance': maintenance, 'calendar_observations': observations}
     return {'scheduler_version': 3 if channels.enabled() else 2, **extra, 'git': read(store), 'git_due': git_due(store),
             'calendar_queue': store.scheduled(),
             'autofix_queue': [r['id'] for r in store.rows() if r['phase'] == 'queued'],

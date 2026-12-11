@@ -8,7 +8,10 @@ Use `DateDataAccess` singleton classes or the `DATAVENDOR` facade for research q
 Nightly maintenance fills historical gaps in CB, futures and ETF minute tables
 within the RCQuant evening window. Continuous maintenance handles local historical
 minute consumers and factor repairs. It waits at safe checkpoints for daily,
-weekly and nightly work, then resumes in the same process. See the
+weekly and nightly work, then resumes in the same process. While an ordinary
+Git update is waiting for other tasks to finish, continuous maintenance can
+keep computing. It yields at a checkpoint when its own leases are the last
+ones Git needs, then resumes after checkout verification. See the
 [data maintenance runbook](../../configs/automation/README.md#installation-and-maintenance).
 
 ---

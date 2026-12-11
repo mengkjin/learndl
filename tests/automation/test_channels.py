@@ -147,6 +147,27 @@ class ChannelsTest(unittest.TestCase):
         self.assertTrue(channels.reserve(self.store, 'autofix:first', ['research'], start + 4500))
         self.assertEqual(channels.request(self.store, 'autofix:first')['requested_at'], start)
 
+    def test_ordinary_git_wait_is_invisible_to_older_continuous_workers(self):
+        start = time.time()
+        channels.reserve(self.store, 'git', channels.GROUPS, start)
+        for version_upgrade in (False, True, False):
+            with self.subTest(version_upgrade=version_upgrade):
+                channels.reserve(self.store, 'git', channels.GROUPS, start + 1, version_upgrade=version_upgrade)
+                request = channels.request(self.store, 'git')
+                self.assertEqual(request['phase'], 'waiting')
+                self.assertEqual(request['requested_at'], start)
+                self.assertEqual(request['version_upgrade'], version_upgrade)
+                with self.store.connect(readonly=True) as db:
+                    legacy = db.execute('SELECT value FROM metadata WHERE key=?', (channels.KEY + ':git',)).fetchone()
+                self.assertEqual(channels.read(self.store)['phase'], 'waiting' if version_upgrade else 'idle')
+                self.assertEqual(json.loads(legacy[0]) if legacy else None, request if version_upgrade else None)
+
+        channels.running(self.store, 'git')
+        self.assertEqual(channels.read(self.store)['phase'], 'running')
+        channels.release(self.store, 'git')
+        self.assertEqual(channels.request(self.store, 'git'), {})
+        self.assertEqual(channels.read(self.store)['phase'], 'idle')
+
     def test_git_retries_without_cooldown_and_notice_survives_reopening_store(self):
         start = time.time()
         with patch('src.automation.scheduling.auxiliary.control_error') as notice, \
@@ -785,7 +806,8 @@ class ChannelsTest(unittest.TestCase):
                     if stop:
                         self.assertIn('"id": "new"', marker.read_text())
             update.assert_not_called()
-        self.assertEqual(channels.read(self.store)['phase'], 'waiting')
+        self.assertEqual(channels.request(self.store, 'git')['phase'], 'waiting')
+        self.assertEqual(channels.read(self.store)['phase'], 'idle')
 
     def test_scoped_autofix_does_not_wait_for_independent_channel(self):
         with channels.leases(self.store, 'independent'):

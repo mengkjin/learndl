@@ -39,6 +39,8 @@ from .config import installed_config
 from .worker_bootstrap import INSTALL_GIT_CHECK, pending_install_git_check
 
 KEY = 'channel_maintenance'
+_GIT = KEY + ':git'
+_ORDINARY_GIT = KEY + ':git-ordinary'
 WAIT_SECONDS = 3600
 COOLDOWN_SECONDS = 900
 GROUPS = ('data', 'research', 'independent', 'manual', 'system', 'autofix')
@@ -89,8 +91,10 @@ def write(store, state):
 
 
 def request(store, owner):
+    key = KEY + ':' + owner
+    alternate = _ORDINARY_GIT if owner == 'git' else key
     with store.connect(readonly=True) as db:
-        row = db.execute('SELECT value FROM metadata WHERE key=?', (KEY + ':' + owner,)).fetchone()
+        row = db.execute('SELECT value FROM metadata WHERE key IN (?,?) ORDER BY key LIMIT 1', (key, alternate)).fetchone()
     if row:
         return json.loads(row[0])
     # Migrate only the passive record. A live legacy reservation remains authoritative.
@@ -98,10 +102,22 @@ def request(store, owner):
     return legacy if legacy.get('owner') == owner else {}
 
 
+def _ordinary_git_wait(state):
+    return state['owner'] == 'git' and state['phase'] == 'waiting' and state.get('version_upgrade') is False
+
+
 def save_request(store, state):
+    key = _ORDINARY_GIT if _ordinary_git_wait(state) else KEY + ':' + state['owner']
     with store.connect() as db:
-        db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)',
-                   (KEY + ':' + state['owner'], json.dumps(state)))
+        if state['owner'] == 'git':
+            obsolete = _GIT if key == _ORDINARY_GIT else _ORDINARY_GIT
+            db.execute('DELETE FROM metadata WHERE key=?', (obsolete,))
+        if key == _ORDINARY_GIT:
+            # Installed older workers interpret a legacy Git waiting record as
+            # a checkpoint exit. Swap out its projection in the same transaction.
+            db.execute("""UPDATE metadata SET value=? WHERE key=? AND json_extract(value, '$.owner')='git'
+                          AND json_extract(value, '$.phase')!='running'""", (json.dumps({'phase': 'idle'}), KEY))
+        db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', (key, json.dumps(state)))
 
 
 def _expire(store, state, now):
@@ -131,7 +147,7 @@ def _expire(store, state, now):
     return state
 
 
-def reserve(store, owner, groups, now=None):
+def reserve(store, owner, groups, now=None, *, version_upgrade: bool | None = None):
     """Record an independent waiting request, without reserving business admission."""
     now = time.time() if now is None else now
     with portalocker.Lock(str(store.directory / 'reservation.lock'), timeout=0):
@@ -140,9 +156,11 @@ def reserve(store, owner, groups, now=None):
         if not state:
             state = dict(phase='waiting', owner=owner, groups=list(groups),
                          requested_at=now, deadline=now + WAIT_SECONDS)
+        if version_upgrade is not None:
+            state = dict(state, version_upgrade=version_upgrade)
         state = _expire(store, state, now)
         save_request(store, state)
-        if active['phase'] != 'running':
+        if active['phase'] != 'running' and not _ordinary_git_wait(state):
             write(store, state)  # Compatibility/status projection, not an admission barrier.
         return (state['phase'] in {'waiting', 'running'} and
                 (active['phase'] != 'running' or active.get('owner') == owner))
@@ -152,6 +170,8 @@ def release(store, owner):
     with portalocker.Lock(str(store.directory / 'reservation.lock'), timeout=0):
         with store.connect() as db:
             db.execute('DELETE FROM metadata WHERE key=?', (KEY + ':' + owner,))
+            if owner == 'git':
+                db.execute('DELETE FROM metadata WHERE key=?', (_ORDINARY_GIT,))
         if read(store).get('owner') == owner:
             write(store, {'phase': 'idle'})
 
@@ -231,6 +251,12 @@ def preferred_maintenance(store, task_class):
     """Called under admission.lock before taking leases; probes never retain locks."""
     if task_class == 'research' and pending_install_git_check(store.directory):
         return 'Waiting for the post-install Git check before starting automatic training'
+    if task_class not in {'git', 'installation'}:
+        from . import git_handoff
+        from .task_pause import paused
+
+        if git_handoff.pending(store) and not paused(store.directory, scope='system', admission_locked=True):
+            return git_handoff.REQUEST
     if task_class != 'git' and not task_class.startswith('autofix:'):
         return None
     from . import install_request

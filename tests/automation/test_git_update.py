@@ -11,13 +11,17 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
-from contextlib import chdir
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, chdir, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from threading import Event
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
+import portalocker
 import psutil
 
 from src.automation.scheduling import git_update as updater
@@ -44,6 +48,7 @@ class GitUpdateTest(unittest.TestCase):
         self.before = self.git(self.checkout, 'rev-parse', 'HEAD')
         self.commit('code.py', 'VALUE = 2\n')
         self.after = self.git(self.source, 'rev-parse', 'HEAD')
+        self.training_blocker = updater.training_blocker
         self.busy = self.enterContext(patch.object(updater, 'training_blocker', return_value=None))
         self.enterContext(patch.object(updater, 'runtime_dir', return_value=self.root / 'runtime'))
         self.enterContext(patch('src.proj.MACHINE', SimpleNamespace(platform_server=True, name='test-server')))
@@ -170,6 +175,147 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual(updater.check_and_update(options, root=self.checkout)['status'], 'verified')
         with research():
             self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.after)
+
+    def test_ordinary_git_only_drains_continuous_maintenance_after_other_leases_end(self):
+        from src.automation import maintenance_work, version_patch
+        from src.automation.scheduling import channels, data_maintenance, git_handoff, maintenance_gate, priority, runner
+        from src.automation.scheduling import config as schedule_config, runtime as runtime_state
+        from src.automation.scheduling.autofix_store import Store, initialize
+        from src.automation.scheduling.runtime import RunStore
+
+        control = self.root.resolve() / 'control'
+        runtime = self.root.resolve() / 'runtime'
+        initialize(control, self.checkout.resolve())
+        store = Store(control)
+        priority.initialize(store)
+        channels.initialize(store)
+        task = data_maintenance.TASK
+        config = {'scheduler_version': 3, 'version_patch': True, 'watchdog': {'jobs': {task: {'enabled': True}}}}
+        for module in (channels, priority, data_maintenance, schedule_config):
+            self.enterContext(patch.object(module, 'installed_config', return_value=config))
+        for module in (updater, schedule_config, data_maintenance, runtime_state):
+            self.enterContext(patch.object(module, 'runtime_dir', return_value=runtime))
+        self.enterContext(patch('src.automation.scheduling.autofix_store.state_dir', return_value=control))
+        self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
+        self.enterContext(patch('src.automation.scheduling.install_request.current', return_value={}))
+        self.enterContext(patch('src.automation.scheduling.install_request.reconcile', return_value={}))
+        self.enterContext(patch.object(version_patch, 'admission_reason', return_value=None))
+        self.enterContext(patch.object(version_patch, 'needs_migration', return_value=False))
+        self.enterContext(patch('src.automation.patch_services.PatchServices.reconcile_needed', return_value=False))
+        apply_patches = self.enterContext(patch.object(version_patch, 'apply_pending', return_value={'status': 'ready'}))
+        self.enterContext(patch.object(data_maintenance, '_yield_reason', return_value=None))
+        self.enterContext(patch.object(git_handoff, '_HANDOFF_SECONDS', 5.))
+        self.enterContext(patch.dict(os.environ, LEARNDL_MANAGED_RUN='repair'))
+        runtime.mkdir()
+        folder = runtime / 'data-maintenance'
+        folder.mkdir()
+        supervisor_pid, worker_pid = os.getppid(), os.getpid()
+        runs = RunStore(runtime / 'runs.sqlite')
+        run = dict(id='repair', phase='running', task=task, owner=task, runner_pid=supervisor_pid, pid=worker_pid,
+                   runner_created=psutil.Process(supervisor_pid).create_time(),
+                   process_created=psutil.Process(worker_pid).create_time())
+        runs.put(run)
+        self.busy.side_effect = self.training_blocker
+        self.enterContext(patch.object(updater, 'RunStore', return_value=runs))
+        self.enterContext(patch.object(FitLock, 'is_held', return_value=False))
+        self.enterContext(patch.object(PATH, 'lc_machine', self.root))
+
+        # Exercise real exclusion on macOS too. Only the Linux kernel's owner
+        # snapshot is supplied by the fixture, including ScriptTool's extra reader.
+        supervisor, gate, code = folder / 'supervisor.lock', control / 'gate.lock', runtime / 'git_update.lock'
+        git_worker = runtime / 'git-worker.lock'
+        owners = {supervisor: {('WRITE', supervisor_pid)}, gate: {('READ', supervisor_pid)},
+                  code: {('READ', supervisor_pid), ('READ', worker_pid)}, git_worker: {('WRITE', worker_pid)}}
+        self.enterContext(patch.object(git_handoff, 'flock_holders', side_effect=lambda *paths: {
+            path: owners[path].copy() for path in paths}))
+
+        published = Event()
+        atomic_json = git_handoff.atomic_json
+
+        def publish(path, row):
+            atomic_json(path, row)
+            published.set()
+
+        options = {'enabled': True}
+        guard = data_maintenance.checkpoint()
+        self.addCleanup(guard.close)
+        with (patch.object(git_handoff, 'atomic_json', side_effect=publish),
+              ThreadPoolExecutor(1) as pool, ExitStack() as continuous):
+            continuous.enter_context(portalocker.Lock(supervisor, timeout=0))
+            continuous.enter_context(portalocker.Lock(gate, timeout=0, flags=portalocker.LOCK_SH | portalocker.LOCK_NB))
+            continuous.enter_context(version_patch.code_lease(runtime, shared=True))
+            for index, channel in enumerate(('research', 'data'), 1):
+                other_pid = max(supervisor_pid, worker_pid) + index
+                with self.subTest(channel=channel), version_patch.code_lease(runtime, shared=True):
+                    owners[code].add(('READ', other_pid))
+                    if channel == 'research':
+                        owners[gate].add(('READ', other_pid))
+                    self.assertEqual(pool.submit(updater.check_and_update, options, root=self.checkout).result(10)['status'],
+                                     'deferred')
+                    self.assertFalse(git_handoff.pending(store))
+                    self.assertIsNone(data_maintenance._system_request())
+                    guard.last_probe = 0.
+                    guard(task='formulas', stage='values', item=str(index))
+                    data_maintenance.show_progress(guard, 'factor_values', index, 3, 'factor_dates')
+                    owners[gate].discard(('READ', other_pid))
+                    owners[code].remove(('READ', other_pid))
+            self.assertFalse(published.is_set())
+            self.assertFalse((runtime / 'training-git-request.json').exists())
+            # A still-running process from before a manual rollout cannot
+            # acknowledge the new handoff. It keeps its existing compute lease.
+            self.assertEqual(pool.submit(updater.check_and_update, options, root=self.checkout).result(10)['status'],
+                             'deferred')
+            self.assertFalse(published.is_set())
+            self.assertFalse(git_handoff.pending(store))
+            run['git_handoff'] = True
+            runs.put(run)
+            with patch.object(git_handoff, '_HANDOFF_SECONDS', .02):
+                timed_out = pool.submit(updater.check_and_update, options, root=self.checkout).result(10)
+                self.assertEqual(timed_out['status'], 'deferred')
+                self.assertTrue(published.is_set())
+                self.assertFalse(git_handoff.pending(store))
+                self.assertIsNone(data_maintenance._system_request())
+                published.clear()
+
+            update = pool.submit(updater.check_and_update, options, root=self.checkout)
+            self.assertTrue(published.wait(3))
+            with portalocker.Lock(control / 'admission.lock', mode='r+', timeout=2):
+                self.assertEqual(channels.preferred_maintenance(store, 'research'), git_handoff.REQUEST)
+                owners[git_worker].clear()
+                self.assertIsNone(channels.preferred_maintenance(store, 'research'))
+                self.assertIsNone(data_maintenance._system_request())
+                owners[git_worker].add(('WRITE', worker_pid))
+            with version_patch.code_lease(runtime, shared=True):
+                owners[code].add(('READ', other_pid))
+                self.assertIsNone(data_maintenance._system_request())
+                owners[code].remove(('READ', other_pid))
+            guard.last_probe = 0.
+            with self.assertRaisesRegex(data_maintenance.MaintenanceYield, 'Git update ready'):
+                guard(item='3')
+            self.assertEqual(guard.position['work_progress']['done'], 2)
+            data_maintenance.report(task, status='waiting', reason=git_handoff.REQUEST, **guard.position)
+            guard.close()
+            runs.put(dict(run, returncode=75, exited_at=time.time()))
+            continuous.close()
+            outcome = update.result(10)
+            self.assertEqual(outcome['status'], 'updated', outcome)
+            self.assertTrue(priority.read(store)['ordinary_git'])
+            self.assertEqual(runs.get('repair')['phase'], 'running')  # Watchdog finalizes separately.
+
+        with (patch.object(maintenance_work, 'reconcile_continuous') as reconcile,
+              patch.object(maintenance_work, 'ready', return_value={'formulas': 0}),
+              patch.object(data_maintenance, 'head', side_effect=lambda: self.git(self.checkout, 'rev-parse', 'HEAD')),
+              patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as resume):
+            data_maintenance.tick()
+            resume.assert_not_called()
+            self.assertEqual(data_maintenance.read(task)['work_progress']['done'], 2)
+            self.assertEqual(updater._channel_update(self.checkout, options, verify_only=True)['status'], 'verified')
+            apply_patches.assert_called_once()
+            runs.put(dict(runs.get('repair'), phase='paused'))
+            data_maintenance.tick()
+            reconcile.assert_called_once_with(self.after)
+            resume.assert_called_once()
+            self.assertEqual(resume.call_args.kwargs['maintenance_head'], self.after)
 
     def test_success_mail_is_durable_retried_and_not_repeated(self):
         result = self.update()
@@ -422,6 +568,43 @@ class GitUpdateTest(unittest.TestCase):
 
 
 class TrainingActivityTest(unittest.TestCase):
+    def test_handoff_accepts_duplicate_linux_reader_records_for_the_same_process(self):
+        from src.automation.scheduling import git_handoff
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            supervisor = base / 'data-maintenance' / 'supervisor.lock'
+            supervisor.parent.mkdir()
+            gate, code, git_worker = (base / name for name in ('gate.lock', 'git_update.lock', 'git-worker.lock'))
+            for path in (supervisor, gate, code, git_worker):
+                path.touch()
+
+            def row(index: int, path: Path, mode: str, pid: int) -> str:
+                info = path.stat()
+                device = f'{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}'
+                return f'{index}: FLOCK ADVISORY {mode} {pid} {device} 0 EOF'
+
+            records = [row(1, supervisor, 'WRITE', 100), row(2, gate, 'READ', 100),
+                       row(3, code, 'READ', 100), row(4, code, 'READ', 100), row(5, code, 'READ', 101),
+                       row(6, git_worker, 'WRITE', 102)]
+            with patch.object(Path, 'read_text', return_value='\n'.join(records)) as proc:
+                self.assertEqual(git_handoff._lease_owners(base, base, 102), (100, {100, 101}))
+                proc.return_value += '\n' + row(7, code, 'READ', -1)
+                self.assertIsNone(git_handoff._lease_owners(base, base, 102))
+
+    def test_git_does_not_retry_acquiring_leases_after_handoff_deadline(self):
+        from src.automation.scheduling import git_handoff, maintenance_gate
+
+        busy = maintenance_gate.MaintenanceLockBusy('occupied')
+        clock = SimpleNamespace(monotonic=Mock(side_effect=(0., 0., 1.)), sleep=Mock())
+        with (patch.object(updater, 'time', clock), patch.object(git_handoff, 'begin', return_value=nullcontext(1.)),
+              patch.object(maintenance_gate, 'permit', side_effect=(busy, busy, nullcontext())) as permit):
+            with self.assertRaisesRegex(maintenance_gate.MaintenanceLockBusy, 'occupied'):
+                with updater._checkout_leases(Mock(), Path(), version_upgrade=False):
+                    self.fail('Git took the leases after the handoff expired')
+        self.assertEqual(permit.call_count, 2)
+        clock.sleep.assert_called_once_with(.5)
+
     def test_full_pipeline_and_old_fit_lock_are_checked(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(PATH, 'lc_machine', Path(temp)), \
              patch.object(FitLock, 'is_held', return_value=False) as held, patch.object(updater, 'RunStore') as store:

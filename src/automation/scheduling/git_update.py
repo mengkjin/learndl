@@ -23,9 +23,10 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 import portalocker
@@ -362,14 +363,21 @@ def repository_blocker(root: Path, deadline: float) -> str | None:
     return None
 
 
-def training_blocker() -> str | None:
+def training_blocker(exclude_run_id: str | None = None, *, allow_exited_continuous: bool = False) -> str | None:
     """FitLock plus full lifecycle records cover data loading and final evaluation."""
     from src.proj import PATH
     from src.proj.util.script import FitLock
+    from .data_maintenance import TASK
+
     if FitLock.is_held():
         return 'fit lock occupied'
-    if runs := RunStore().active():
-        run = runs[0]
+    for run in RunStore().active():
+        if run['id'] == exclude_run_id:
+            continue
+        # The supervisor writes this after the child and its descendants exit.
+        # The watchdog can finalize the run row after Git takes the leases.
+        if allow_exited_continuous and run.get('owner') == TASK and 'exited_at' in run:
+            continue
         pid = f' (PID {run["pid"]})' if run.get('pid') else ''
         return f'managed task {run["id"]}{pid} is active'
     for path in (PATH.lc_machine / 'training_history').glob('*/run.json'):
@@ -385,6 +393,42 @@ def training_blocker() -> str | None:
         except (OSError, psutil.Error, ValueError, KeyError, TypeError):
             return 'training activity cannot be verified'
     return None
+
+
+@contextmanager
+def _checkout_leases(store, directory: Path, *, version_upgrade: bool):
+    from src.automation.version_patch import CodeBusy, code_lease
+    from . import git_handoff
+    from .maintenance_gate import MaintenanceLockBusy, permit
+
+    busy = (MaintenanceLockBusy, CodeBusy)
+    with ExitStack() as leases:
+        def acquire():
+            with ExitStack() as attempt:
+                attempt.enter_context(permit(exclusive=True, blocking=False, task_class='git', automatic=True))
+                attempt.enter_context(code_lease(directory))
+                leases.enter_context(attempt.pop_all())
+
+        try:
+            acquire()
+        except busy:
+            if version_upgrade:
+                raise
+            with git_handoff.begin(store, directory, partial(training_blocker, allow_exited_continuous=True)) as deadline:
+                if deadline is None:
+                    raise
+                while time.monotonic() < deadline:
+                    try:
+                        acquire()
+                    except busy:
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0:
+                            time.sleep(min(.5, remaining))
+                    else:
+                        break
+                else:
+                    raise
+        yield
 
 
 def _file_lock_reason(exc: portalocker.LockException) -> str:
@@ -434,7 +478,7 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
         return {'status': 'deferred', 'reason': 'execution/code lease occupied; Git retains priority'}
 
 
-def _admitted_update(root, options, *, target_snapshot=None, migrate=None):
+def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordinary_git: bool = False):
     from . import priority
     if not priority.enabled():
         return _update(root, options)
@@ -474,7 +518,10 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None):
         priority.write(store, {'phase': 'idle', 'last_completed': time.time()})
         return {'status': 'disabled'}
     try:
-        result = _update(root, options) if target_snapshot is None else _update(root, options, target_snapshot=target_snapshot)
+        if target_snapshot is None:
+            result = _update(root, options)
+        else:
+            result = _update(root, options, target_snapshot=target_snapshot, ordinary_git=ordinary_git)
     except Exception as exc:
         # Even a notice/database error after merge must end this Python process.
         result = {'status': 'error', 'reason': f'{type(exc).__name__}: {exc}',
@@ -511,9 +558,10 @@ def _installation_summary(root: Path, deadline: float) -> str:
     return unavailable
 
 
-def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
+def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bool = False) -> dict:
     deadline = time.monotonic() + options.get('max_seconds', 45)
     result: dict = {}
+    check_training = partial(training_blocker, allow_exited_continuous=True) if ordinary_git else training_blocker
     try:
         if reason := repository_blocker(root, deadline):
             return {'status': 'deferred', 'reason': reason}
@@ -537,7 +585,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
         base = _git(root, ['merge-base', before, target], deadline, allow_failure=True)
         if base != before:
             return dict(result, status='deferred', reason='local commits or divergent master; manual review required')
-        if reason := training_blocker():
+        if reason := check_training():
             return dict(result, status='deferred', reason=reason)
         if target_snapshot is None and (reason := _contract_blocker(root, before, target)):
             return dict(result, status='blocked', reason=reason)
@@ -547,7 +595,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
             return dict(result, status='deferred', reason=reason)
         if _git(root, ['rev-parse', 'HEAD'], deadline) != before:
             return dict(result, status='deferred', reason='local HEAD changed during check')
-        if reason := training_blocker():
+        if reason := check_training():
             return dict(result, status='deferred', reason=reason)
         if deadline - time.monotonic() < 10:
             return dict(result, status='deferred', reason='insufficient remaining checkout time budget')
@@ -558,7 +606,7 @@ def _update(root: Path, options: dict, *, target_snapshot=None) -> dict:
             # Intent precedes the first write to the checkout; crashes remain
             # blocked until a new process verifies the exact intended commit.
             priority.write(store, dict(priority.read(store), phase='checkout', target=target, before=before,
-                                       version_verified=False))
+                                       version_verified=False, ordinary_git=ordinary_git))
         result['checkout_attempted'] = True
         _git(root, ['-c', 'merge.autostash=false', 'merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', target], deadline)
         after = _git(root, ['rev-parse', 'HEAD'], deadline)
@@ -704,7 +752,7 @@ def _channel_update(root, options, *, verify_only=False):
                 activated and (version.needs_migration(root, runtime) or PatchServices(root, runtime).reconcile_needed()))
 
             def migrate(fd):
-                if reason := training_blocker():
+                if reason := training_blocker(allow_exited_continuous=checkout_pending and state.get('ordinary_git') is True):
                     return {'status': 'deferred', 'reason': reason}
                 try:
                     def apply(retry):
@@ -796,15 +844,16 @@ def _channel_update(root, options, *, verify_only=False):
             else:
                 publish_request('git', directory=directory)
             keep_reservation = True
-            if not channels.reserve(store, 'git', channels.GROUPS):
+            if not channels.reserve(store, 'git', channels.GROUPS, version_upgrade=confirmed_git):
                 result = dict(result, status='deferred', reason='maintenance occupied or cooling down')
                 return result
-            with permit(exclusive=True, blocking=False, task_class='git', automatic=True), version.code_lease(directory):
-                if reason := training_blocker():
+            check_training = training_blocker if confirmed_git else partial(training_blocker, allow_exited_continuous=True)
+            with _checkout_leases(store, directory, version_upgrade=confirmed_git):
+                if reason := check_training():
                     result = dict(result, status='deferred', reason=reason)
                     return result
                 channels.running(store, 'git')
-                result = _admitted_update(root, options, target_snapshot=(before, target))
+                result = _admitted_update(root, options, target_snapshot=(before, target), ordinary_git=not confirmed_git)
                 keep_reservation = False
                 return result
         except (portalocker.LockException, MaintenanceBusy, version.CodeBusy) as exc:

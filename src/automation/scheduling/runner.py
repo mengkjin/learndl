@@ -192,7 +192,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         run_record['registered_at'] = run_record['started_at']
         nightly_env = {}
         if maintenance_head is not None:
-            run_record.update(owner=task_id, maintenance_head=maintenance_head, checkpoint_started=time.monotonic())
+            run_record.update(owner=task_id, maintenance_head=maintenance_head, checkpoint_started=time.monotonic(),
+                              git_handoff=True)
         if task['entrypoint'] in NIGHTLY_ENTRYPOINTS:
             now = time.time()
             manual = script_args is not None and request_id is None

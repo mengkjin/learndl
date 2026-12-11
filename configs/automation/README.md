@@ -154,10 +154,19 @@ The worker checks for work every minute and has no time window. The numbered
 `8_continuous_maintenance.py` script uses the same supervisor. When daily,
 weekly or nightly work is ready, continuous maintenance waits at the next
 safe checkpoint. Its process and in-memory state remain alive, and it resumes
-after the priority workers release their compute leases. It exits at a
-checkpoint for Git updates, version patches and Watchdog installation, then
-resumes from the ledger once admission reopens. Ordinary research training may
-run in parallel. A separate supervisor stops the managed process group after
+after the priority workers release their compute leases. Version upgrades,
+version patches and Watchdog installation request an exit at a checkpoint.
+An ordinary Git update stays pending while other business tasks hold their
+leases. The Git worker requests a checkpoint exit only after verifying that
+continuous maintenance holds the remaining leases. The handoff ends when the
+Git worker exits or after 60 seconds if it cannot acquire its leases. After
+checkout verification, continuous maintenance resumes from the ledger and can
+run alongside ordinary research training. During a manual rollout, a worker
+already running the older code can finish normally, and the next launch will
+support this handoff. To activate it sooner, use **Pause Business Tasks**, wait
+for continuous maintenance to exit at its checkpoint, and resume business
+tasks. Version upgrades still request a checkpoint exit from older workers.
+A separate supervisor stops the managed process group after
 15 minutes without a checkpoint, persists the failing Git commit in the
 scheduling runtime and alerts once. A verified different commit reopens the lane.
 
@@ -1050,7 +1059,9 @@ is sent when the script eventually finishes or reports an error.
 
 A confirmed Git fast-forward that raises the project version, an applicable
 version patch or an authorized background installation can request the pause.
-Ordinary Git changes wait for the existing code locks to become free.
+Ordinary Git changes wait for the existing code locks to become free. Continuous
+maintenance continues alongside training until the Git worker can hand off at
+a safe checkpoint.
 
 When the [overnight production batch](#overnight-production-training) requests the fit
 lock, checkpoint-aware worklist and CLI fits yield after saving their current node
