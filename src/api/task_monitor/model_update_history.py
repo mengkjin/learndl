@@ -141,8 +141,10 @@ def main(argv=None):
         for _, meta, _ in publisher_mail(PATH.email_outbox):
             count(config.source_host, meta)
     if args.apply:
-        atomic_json(config.state / _INDEX,
-                    [[host, task, status] for (host, task), status in sorted(tasks.items())])
+        path = config.state / _INDEX
+        records = [[host, task, status] for (host, task), status in sorted(tasks.items())]
+        if not path.exists() or records != _read(path):
+            atomic_json(path, records)
     Logger.stdout(json.dumps({'mode': 'apply' if args.apply else 'preview',
                               'tasks': sum(value != 'conflict' for value in tasks.values()),
                               'task_conflicts': sum(value == 'conflict' for value in tasks.values()),
