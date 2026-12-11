@@ -123,6 +123,8 @@ def main(kind, *, state=STATE):
                     return self.reply(catalog.listing(param('run')))
                 if url.path == '/api/mail-issues' and kind == 'mail_archive':
                     return self.reply(catalog.mail_issues())
+                if url.path == '/api/publisher-mail-body' and kind == 'mail_archive':
+                    return self.reply({'body': catalog.publisher_body(catalog.available_row(param('id')))})
                 if url.path == '/api/mail-headers' and kind == 'mail_archive':
                     return self.reply(catalog.mail_headers(catalog.available_row(param('id'))))
                 if (url.path, kind) in (('/api/mail-html', 'mail_archive'), ('/api/preview-html', 'model_preview')):

@@ -13,7 +13,8 @@ const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
 const viewKey = 'learndl-tasks-list-view';
 const keywordsKey = 'learndl-tasks-category-keywords';
-const defaultKeywords = ['schedule_model', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
+const modelUpdateKeyword = 'non_production_model_update';
+const defaultKeywords = [modelUpdateKeyword, 'schedule_model', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
 const maxKeywords = 32;
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
@@ -182,6 +183,7 @@ function readKeywords() {
     if (Array.isArray(words) && words.length <= maxKeywords &&
         words.every(word => typeof word === 'string' && word.trim() && word.trim().length <= 64)) {
       const distinct = new Map(words.map(word => [word.trim().toLowerCase(), word.trim()]));
+      if (!distinct.has(modelUpdateKeyword) && distinct.size < maxKeywords) distinct.set(modelUpdateKeyword, modelUpdateKeyword);
       return [...distinct.values()];
     }
   } catch {}
@@ -189,7 +191,8 @@ function readKeywords() {
 }
 
 function categoryLabel(index) {
-  return keywords[index] ?? t('other');
+  return keywords[index]?.toLowerCase() === modelUpdateKeyword ?
+    (lang === 'zh' ? '非生产模型更新' : 'Non-production Model Update') : (keywords[index] ?? t('other'));
 }
 
 function visiblePages() {
@@ -953,7 +956,9 @@ $('list-view').onchange = event => {
   if (categorized && selectedGroup) {
     const names = [displayName(selectedGroup), nameOf(selectedGroup.script),
       ...(selectedGroup.parts || []).map(part => nameOf(part.script))].map(name => name.toLowerCase());
-    const index = keywords.findIndex(word => names.some(name => name.includes(word.toLowerCase())));
+    const activity = selectedGroup.cmd === 'watchdog / idle_worklist / ' + modelUpdateKeyword ?
+      keywords.findIndex(word => word.toLowerCase() === modelUpdateKeyword) : -1;
+    const index = activity >= 0 ? activity : keywords.findIndex(word => names.some(name => name.includes(word.toLowerCase())));
     openCategory = index < 0 ? keywords.length : index;
     if (!finished) pinned.set(JSON.stringify([computer, openCategory]), taskKey(selectedGroup));
   } else {

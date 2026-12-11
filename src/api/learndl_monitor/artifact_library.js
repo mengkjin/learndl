@@ -107,6 +107,7 @@ const terms={
  From:['发件人','From'], To:['收件人','To'], Cc:['抄送','Cc'], Date:['邮件时间','Message date'],
  research:['研究','Research'], daily:['日更','Daily update'], weekly:['周更','Weekly update'],
  data_update:['数据更新','Data update'], watchdog:['Watchdog 告警','Watchdog alert'],
+ non_production_model_update:['非生产模型更新','Non-production Model Update'],
  maintenance:['系统维护','Maintenance'], storage:['存储报告','Storage report'], other:['其他','Other'],
  stop:['停止','Stop'], ready:['实例尚未就绪','The instance is not ready'],
  stopped:['实例已停止。','Instance stopped.'], openInstance:['打开实验实例','Open experiment instance'],
@@ -743,6 +744,7 @@ function mailStatusKey(value){
  return '';
 }
 function mailStatus(row){
+ if(row.activity_status)return mailStatusKey(row.activity_status)||'unknown';
  const [subject,phase,event]=mailSubjectWithoutPlatform(row).toLowerCase().split(/\s+[-–—]\s+/);
  const raw=row.metadata?.status?.trim(), status=mailStatusKey(raw);
  // Older Watchdog notifications have no structured event status.
@@ -1398,9 +1400,10 @@ async function details(r){
  attachments.append(buttons.childElementCount?buttons:label('p','noAttachments'));
  const content=element('pre'), bodyIndex=r.mail_parts?.indexOf('body')??-1;
  body.append(content);pane.append(info,body,attachments,preview);
- if(bodyIndex<0){localized(content,()=>t('noBody'));return;}
- const response=await api(url('/api/file',{id:r.id,index:bodyIndex}));
- const message=await response.text();
+ if(bodyIndex<0&&!r.publisher_copy){localized(content,()=>t('noBody'));return;}
+ const response=await api(r.publisher_copy ? url('/api/publisher-mail-body',{id:r.id}) :
+   url('/api/file',{id:r.id,index:bodyIndex}));
+ const message=r.publisher_copy ? (await response.json()).body : await response.text();
  if(message.trim())content.textContent=message;else localized(content,()=>t('noBody'));
 }
 const ticketPoll=modelPage&&managing?setInterval(async()=>{

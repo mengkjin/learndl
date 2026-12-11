@@ -1,6 +1,8 @@
 """Read-only monitor adapter for scheduler and autofix process groups."""
 from __future__ import annotations
 
+from src.shared.model_update_activity import task_command
+
 __all__ = [
     'PHASES',
     'rows', 'group_status', 'schedule_log_links',
@@ -140,7 +142,7 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                 result.append(TaskSnapshot(
                     task_id=identity,
                     script=doc.get('script') or item.get('script') or doc.get('task') or doc['id'],
-                    cmd=f'watchdog / {doc.get("owner",kind)} / {doc.get("task_kind",kind)}',
+                    cmd=task_command(doc, kind),
                     create_time=float(queued), status=status, source='watchdog', pid=pid,
                     start_time=started, end_time=doc.get('finished_at'), exit_code=doc.get('returncode', doc.get('code')),
                     exit_message=doc.get('result_reason') or f'Managed phase: {phase}; '+str(doc.get('blocked_by') or ''),

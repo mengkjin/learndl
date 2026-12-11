@@ -99,7 +99,8 @@ def snapshot_warning(server):
 def task_summary(task):
     return dict(task_id=task.task_id, script=task.script, status=task.display_status,
                 start_time=task.effective_start, end_time=task.end_time, pid=task.pid,
-                source=task.source, background=task.is_background, phase=task.managed_phase)
+                source=task.source, background=task.is_background, phase=task.managed_phase,
+                cmd=task.cmd)
 
 
 def remote_task_status(task):
@@ -266,13 +267,13 @@ class TaskCenter:
                 parts = row.get('parts', ())
                 accepted = logical in statuses if finished else logical in ACTIVE or logical == 'stale'
                 if not accepted or not host_filters.matches_summary(row['script'], parts, row['start_time'],
-                                                                     row['end_time'], task_id):
+                                                                     row['end_time'], task_id, cmd=row.get('cmd')):
                     continue
                 if finished:
                     counts[logical] += 1
                 summary = dict(row, computer=host['name'], host_id=host['id'], display_name=names.get(task_id))
                 if category_counts is not None:
-                    index = host_filters.category_of(task_id, row['script'], parts)
+                    index = host_filters.category_of(task_id, row['script'], parts, cmd=row.get('cmd'))
                     category_counts[index] += 1
                     summary['category'] = index
                 remote_rows.append(summary)
@@ -452,7 +453,7 @@ class TaskCenter:
                                               lambda row: log_prefix(row, SCHEDULE_LOG_PREFIX_BYTES))
                 summaries = {row['task_id']: dict(task_id=row['task_id'], script=row['script'],
                              status=remote_task_status(row), start_time=row.get('start_time'),
-                             end_time=row.get('end_time'), phase=row.get('phase'), pid_alive=row.get('pid_alive'))
+                             end_time=row.get('end_time'), phase=row.get('phase'), pid_alive=row.get('pid_alive'), cmd=row.get('cmd'))
                              for row in tasks}
                 hidden = set()
                 parents = {}

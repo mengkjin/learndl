@@ -12,6 +12,7 @@ from typing import Literal, TypeAlias
 import psutil
 
 from src.proj import PATH
+from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
 from src.api.task_monitor.training_titles import is_schedule_script
 from src.api.util.backend.task import TaskDatabase
@@ -112,21 +113,26 @@ class TaskFilters:
     category: int | None = None
 
     def matches(self, task: TaskSnapshot) -> bool:
-        return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time, task.task_id)
+        return self.matches_summary(task.script, task.parts, task.effective_start, task.end_time, task.task_id, cmd=task.cmd)
 
     def names(self, task_id, script, parts):
         return (_script_name(self.display_names.get(task_id)), _script_name(script),
                 *(_script_name(part['script']) for part in parts))
 
-    def category_of(self, task_id, script, parts=()):
+    def category_of(self, task_id, script, parts=(), *, cmd=None):
+        if cmd == MODEL_UPDATE_COMMAND and MODEL_UPDATE in self.keywords:
+            return self.keywords.index(MODEL_UPDATE)
         names = self.names(task_id, script, parts)
         return next((index for index, keyword in enumerate(self.keywords)
                      if any(keyword in name for name in names)), len(self.keywords))
 
-    def matches_summary(self, script, parts, start, end, task_id=None) -> bool:
-        if self.script and not any(self.script.casefold() in name for name in self.names(task_id, script, parts)):
-            return False
-        if self.category is not None and self.category_of(task_id, script, parts) != self.category:
+    def matches_summary(self, script, parts, start, end, task_id=None, *, cmd=None) -> bool:
+        search = self.script.casefold()
+        if search:
+            activity = cmd == MODEL_UPDATE_COMMAND and (search in MODEL_UPDATE or search in '非生产模型更新')
+            if not activity and not any(search in name for name in self.names(task_id, script, parts)):
+                return False
+        if self.category is not None and self.category_of(task_id, script, parts, cmd=cmd) != self.category:
             return False
         for value, (lower, upper) in ((start, self.started), (end, self.ended)):
             if lower is not None and (value is None or value < lower):
@@ -304,7 +310,7 @@ class TaskMonitorRepository:
         counts = [0] * (len(filters.keywords) + 1)
         for task in runs:
             if ('running' if task.is_active else task.status) in statuses and filters.matches(task):
-                counts[filters.category_of(task.task_id, task.script, task.parts)] += 1
+                counts[filters.category_of(task.task_id, task.script, task.parts, cmd=task.cmd)] += 1
         database_statuses = self._database_statuses(statuses)
         if not database_statuses or not self.db_path.is_file():
             return counts

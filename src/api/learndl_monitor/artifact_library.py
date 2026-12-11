@@ -24,6 +24,8 @@ from src.automation.artifact_exchange.model_metadata import BACKFILL_TASK, INVEN
 from .experiments import Instances
 from .model_catalog import describe_html_logs, html_log_run
 from .services import ROOT, STATE
+from src.api.task_monitor.model_update_history import mail_classification, publisher_mail, task_index
+from src.shared.model_update_activity import MODEL_UPDATE
 
 
 __all__ = ['Library', 'open_folder', 'open_local']
@@ -47,7 +49,7 @@ def existing(root, relative):
 
 def _mail_type(metadata):
     explicit = metadata.get('mail_type')
-    if explicit in ('research', 'daily', 'weekly', 'data_update', 'watchdog', 'maintenance', 'storage', 'other'):
+    if explicit in ('research', 'daily', 'weekly', 'data_update', 'watchdog', 'maintenance', 'storage', 'other', MODEL_UPDATE):
         return explicit
     keywords = re.sub(r'[_/-]+', ' ', ' '.join(str(metadata.get(key) or '') for key in
                                                      ('task', 'script', 'subject')))
@@ -81,7 +83,7 @@ def _read_mail_headers(path):
 def _mail_is_outbound(row):
     """Recognize mail addressed outside the sending account, including older archives."""
     try:
-        original = row['path'] / 'mail/message.eml'
+        original = row['path'] / ('message.eml' if row.get('publisher_copy') else 'mail/message.eml')
         archived = next((path for _, path in row.get('files', ()) if path == original), None)
         if row.get('trashed'):
             archived = existing(row['path'], 'mail/message.eml')
@@ -179,6 +181,7 @@ class Library:
             catalog[key] = dict(id=key, path=path, label=label, archived=key in marks, **data)
 
         if self.kind == 'mail_archive':
+            seen_mail = set()
             for folder, manifest in self._batches('mail_archive'):
                 try:
                     meta = read_json(folder / 'mail/mail.json')
@@ -191,8 +194,24 @@ class Library:
                             files.append((name, path))
                     add(folder, meta['subject'], metadata=meta, files=files, type='mail',
                         stamp=meta['created_at'], host=manifest['host'])
+                    seen_mail.add((manifest['host'], meta.get('notification_id')))
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
+            if self.config.role == 'publisher':
+                from src.proj import PATH
+
+                tasks = task_index(self.config, PATH.runtime)
+                host = self.config.source_host
+                for folder, meta, source in publisher_mail(PATH.email_outbox):
+                    if (host, meta['notification_id']) in seen_mail or not mail_classification(host, meta, tasks):
+                        continue
+                    try:
+                        subject = str(_read_mail_headers(source).get('Subject', ''))
+                        if subject:
+                            add(folder, subject, metadata=meta, files=[('原始邮件', source)], type='mail',
+                                stamp=meta['created_at'], host=host, readonly=True, publisher_copy=True)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        continue
         else:
             from src.res.model.workflow.model_management.tickets import TicketStore
 
@@ -310,6 +329,10 @@ class Library:
         annotations = self._mail_annotations() if self.kind == 'mail_archive' else {}
         records = (self.rows() if catalog is None else catalog).values()
         html_logs = describe_html_logs(records) if self.kind == 'model_preview' else {}
+        tasks = {}
+        if self.kind == 'mail_archive':
+            from src.proj import PATH
+            tasks = task_index(self.config, PATH.runtime)
         for row in records:
             if row['type'] == 'metadata_index':
                 continue
@@ -329,12 +352,16 @@ class Library:
             files = row.get('files', [])
             public['files'] = [name for name, _ in files]
             if row['type'] == 'mail':
-                public['mail_type'] = _mail_type(row['metadata'])
+                classification = mail_classification(row['host'], row['metadata'], tasks)
+                public['mail_type'] = classification.get('mail_type') or _mail_type(row['metadata'])
+                if classification:
+                    public['activity_status'] = classification['status']
                 public['outbound'] = _mail_is_outbound(row)
                 annotation = annotations.get(_mail_annotation_id(row), {})
                 public.update(hidden=annotation.get('hidden', False), flagged=annotation.get('flagged', False))
                 public['mail_parts'] = [{'body.txt': 'body', 'message.eml': 'original'}.get(
-                    path.name, '') if path.parent == row['path'] / 'mail' else '' for _, path in files]
+                    path.name, '') if path.parent == row['path'] / 'mail' or row.get('publisher_copy')
+                    else '' for _, path in files]
             if row.get('type') == 'mail' and not row.get('trashed'):
                 public['bytes'] = sum(path.stat().st_size for _, path in files)
             elif row['path'].is_file():
@@ -391,13 +418,31 @@ class Library:
         return self.rows()[key]
 
     def mail_headers(self, row):
-        original = row['path'] / 'mail/message.eml'
+        original = row['path'] / ('message.eml' if row.get('publisher_copy') else 'mail/message.eml')
         for index, (_, path) in enumerate(row.get('files', ())):
             if path == original:
                 path, _, _ = self.file(row, index)
                 message = _read_mail_headers(path)
                 return {key: str(message.get(key, '')) for key in ('From', 'To', 'Cc', 'Date')}
         return {}
+
+    def publisher_body(self, row):
+        if not row.get('publisher_copy'):
+            raise ValueError('Select a retained publisher message')
+        from email.parser import BytesParser
+
+        path, _, _ = self.file(row, 0)
+        with path.open('rb') as stream:
+            raw = stream.read(16 * 1024 * 1024 + 1)
+        if len(raw) > 16 * 1024 * 1024:
+            raise ValueError('Message exceeds the browser preview limit')
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        for part in message.walk():
+            if part.get_content_type() == 'text/plain' and not part.get_filename():
+                payload = part.get_payload(decode=True)
+                if isinstance(payload, bytes):
+                    return payload.decode(part.get_content_charset() or 'utf-8', 'replace')
+        return ''
 
     def open_mail_attachment(self, row, index):
         path, name, _ = self.file(row, index)
@@ -527,7 +572,7 @@ class Library:
                 try:
                     row = catalog[key]
                     if row.get('readonly'):
-                        raise ValueError('Model configuration and provenance are read-only')
+                        raise ValueError('This archived item is read-only')
                     if action in ('archive', 'unarchive'):
                         if row.get('trashed'):
                             raise ValueError('Restore the item before archiving it')
