@@ -24,6 +24,14 @@ tasks:
       statistics: {revision: v1, after: [valuation_augment]}
       blocks/fit: {revision: v1, after: [valuation_augment]}
       blocks/predict: {revision: v1, after: [valuation_augment]}
+  - id: financial_pit_302132
+    revision: financial_pit_302132_v1
+    handler: src.automation.maintenance_jobs.financial_302132:run
+    stages:
+      values: {revision: v1}
+      statistics: {revision: v1, after: [values]}
+      blocks/fit: {revision: v1, after: [values]}
+      blocks/predict: {revision: v1, after: [values]}
   - id: minute_downstream
     revision: historical_minutes_v1
     handler: src.automation.nightly_maintenance:minute_downstream

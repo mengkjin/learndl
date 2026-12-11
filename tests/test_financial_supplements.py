@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.data.loader import DATAVENDOR
+from src.data.loader import DATAVENDOR, financial_data
 from src.data.loader.financial_data import FDataAccess
 from src.data.loader.financial_supplements import FinancialSupplements
 from src.proj import DB, PATH
@@ -44,6 +44,33 @@ class FinancialSupplementsTest(unittest.TestCase):
             self.assertEqual(result.at[(123, period), 'money_cap'], 100.)
             self.assertEqual(bs.acc('money_cap', 20200601, lastn=4).at[key, 'money_cap'], 230000000.)
         pd.testing.assert_frame_equal(original, snapshot)
+
+    def test_indicator_supplement_preserves_original_code_and_disclosure_date(self):
+        period, announced, secid = 20240630, 20240829, 302132
+        row = PATH.read_json(_ROOT / 'indicator' / '20240630-302132-20240829.json')['row']
+        self.assertEqual(row['ts_code'], '300114.SZ')
+        original = pd.DataFrame([
+            dict(row, update_flag='1'),
+            dict(row, update_flag='1', ts_code='302132.SZ', fcfe=-85728135.5448),
+            dict(row, update_flag='1', ann_date='20241031', fcfe=-84000000.),
+            dict(row, update_flag='1', secid=123, ts_code='000123.SZ', fcfe=100.),
+        ])
+        indicator = DATAVENDOR.INDI
+        self.addCleanup(indicator.clear_all)
+        with patch.object(financial_data, '_warn_pit_conflict') as warn:
+            for frame in (original, original.iloc[::-1]):
+                indicator.clear_all()
+                snapshot = frame.copy()
+                with patch.object(DB, 'load', side_effect=lambda _, key, day, **__: (
+                        frame if (key, day) == ('indicator', period) else pd.DataFrame())):
+                    key = secid, period
+                    self.assertNotIn(key, indicator.acc('fcfe', 20240828, lastn=4).index)
+                    visible = indicator.acc('fcfe', announced, lastn=4)['fcfe']
+                    self.assertEqual(visible.at[key], -85801602.4548)
+                    self.assertEqual(visible.at[(123, period)], 100.)
+                    self.assertEqual(indicator.acc('fcfe', 20241031, lastn=4)['fcfe'].at[key], -84000000.)
+                pd.testing.assert_frame_equal(frame, snapshot)
+        warn.assert_not_called()
 
     def test_cashflow_uses_its_actual_date_and_cannot_leak_to_another_partition(self):
         period, announced = 20240930, 20241028

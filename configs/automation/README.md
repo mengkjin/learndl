@@ -232,6 +232,18 @@ cross-section. It refreshes existing statistics and the affected date slices of
 the published `value` DataBlocks. Its stage and item receipts live in a separate
 `financial_pit_600816_v1/progress.sqlite` under the machine-local maintenance root.
 
+The `financial_pit_302132` job applies the verified 2024-06-30 FCFE supplement
+for the original `300114.SZ` disclosure on 2024-08-29. Its
+[frozen replay list](../../.resources/default_data/maintenance/financial_pit_302132_v1.json)
+contains only stored dates where the supplement changes one of the six FCFE
+valuation factors and the stored value still differs from the corrected value.
+Each entry records the trading date, audited stored value and corrected value,
+with JSON null representing a missing value. The job compares the stored
+302132 value with the audited input before publishing,
+then refreshes existing statistics and the affected dates of the `value`
+DataBlocks. Stage and item receipts are in
+`financial_pit_302132_v1/progress.sqlite` under the machine-local maintenance root.
+
 The independent `citic_industry_repair` stages fetch CITIC level-one index
 histories in bounded requests, then fill absent keys or null closes in both
 the per-index histories and the daily trade partitions. Existing quote values
