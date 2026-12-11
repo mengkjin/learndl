@@ -34,6 +34,7 @@
 
 - doc: doc/modules/data_pipeline.md
   sources:
+    - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
     - configs/automation/continuous.yaml
     - src/automation/scheduling/data_maintenance.py

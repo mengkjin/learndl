@@ -236,6 +236,10 @@ RISK.get_exret(start, end)     # cumulative residual (alpha) returns
 
 Early cash-flow filings are sparse in the local archive. A single-period read of an empty `financial.cashflow` table raises the usual empty-table diagnostic starting with the 2005-06-30 reporting period. Earlier filings are returned whenever available.
 
+`DATAVENDOR` loads reviewed filing supplements at startup from `.resources/default_data/supplement/financial/<table>/*.json`. Balance sheets, income statements, cash-flow statements, and financial indicators use the same format. Each file supplies the complete `row` with `update_flag` set to `99`, a `scope` with `secid`, `end_date`, and the point-in-time `ann_date`, and can record source provenance. For the three statements, the scope's announcement date matches the row's `f_ann_date`. Indicators use `ann_date`.
+
+Financial accessors append supplemental rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.
+
 ```python
 from src.data.loader import BS, IS, CF, INDI, FINA
 

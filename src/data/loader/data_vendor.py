@@ -19,10 +19,11 @@ import polars as pl
 from functools import cached_property
 from typing import Literal , TypeAlias
 
-from src.proj import CALENDAR , Proj , DB , Const , Base , Dates
+from src.proj import CALENDAR , Proj , DB , Const , Base , Dates , PATH
 from src.data.util import DataBlock , INFO
 
-from .financial_data import BS , IS , CF , INDI , FINA , FinData , DiffMethod, financial_change
+from .financial_data import BS , IS , CF , INDI , FINA , FDataAccess , FinData , DiffMethod, financial_change
+from .financial_supplements import FinancialSupplements
 from .analyst import ANALYST
 from .min_kline import MKLINE
 from .model_data import RISK
@@ -75,8 +76,12 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     CUSTOM_DATA = {}
     
     def __init__(self , * , indent: int = 1 , vb_level: int = 2 , **kwargs):
-        """Initialise per-date caches and load the full stock listing at startup."""
+        """Initialise per-date caches and load reviewed financial filings."""
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
+        FDataAccess.supplements = FinancialSupplements(
+            PATH.resource / 'default_data' / 'supplement' / 'financial',
+            {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (self.BS, self.IS, self.CF, self.INDI)},
+        )
         # Protects ``day_secids`` and lazy ``_block_*`` attrs (parallel factor updates).
         self._lock = threading.Lock()
         self.initiated = False

@@ -25,11 +25,12 @@ from contextvars import ContextVar
 from functools import lru_cache
 from collections.abc import Callable
 
-from typing import Any , Literal , TypeAlias , get_args
+from typing import Any , ClassVar , Literal , TypeAlias , get_args
 from src.proj import CALENDAR , DB, Logger
 from src.data.util import INFO
 
 from .access import DateDataAccess
+from .financial_supplements import FinancialSupplements
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
@@ -244,10 +245,14 @@ class FDataAccess(DateDataAccess):
     DEFAULT_QTR_METHOD : QtrMethod = 'diff'
     DEFAULT_QOQ_METHOD : QoQMethod = 'qtr'
     DEFAULT_YOY_METHOD : YoyMethod = 'ttm'
+    supplements: ClassVar[FinancialSupplements | None] = None
 
     def data_loader(self , date , data_type):
         """Load a single-date slice for ``data_type`` without NA column checking."""
-        return DB.load(self.DB_SRC , self.DB_KEYS[data_type] , date , check_na_cols=False)
+        table = self.DB_KEYS[data_type]
+        frame = DB.load(self.DB_SRC, table, date, check_na_cols=False)
+        supplements = self.supplements
+        return frame if supplements is None else supplements.append(table, date, frame)
 
     def get_ann_dt(self , date , latest_n = 1 , within_days = 365):
         """
