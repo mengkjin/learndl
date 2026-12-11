@@ -13,7 +13,7 @@ const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
 const viewKey = 'learndl-tasks-list-view';
 const keywordsKey = 'learndl-tasks-category-keywords';
-const defaultKeywords = ['schedule_mode', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
+const defaultKeywords = ['schedule_model', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
 const maxKeywords = 32;
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],

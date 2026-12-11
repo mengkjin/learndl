@@ -240,7 +240,7 @@ class TaskArchiveTest(unittest.TestCase):
         self.receive_at(due + 1)
         self.index.unlink()
         with patch.object(ZipFile, 'open', side_effect=AssertionError('List should use the index')):
-            result = center.combined_list('finished', dict(query, keywords='["schedule_mode"]'))
+            result = center.combined_list('finished', dict(query, keywords='["schedule_model"]'))
         first, older = result['tasks']
         self.assertEqual([first['display_name'], older['display_name']], ['astgnn_15m', 'astgnn_15m - 1'])
         self.assertEqual([part['task_id'] for part in first['parts']], [parent_id, child_id])
