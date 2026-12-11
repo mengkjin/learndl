@@ -351,9 +351,9 @@ def rebuild_minute_consumers(job, bounds):
     frames: tuple[Literal['fit'], Literal['predict']] = ('fit', 'predict')
     for frame in frames:
         for key in keys:
-            options = {'repair_bounds': (start, end)} if tracked else {}
             if not checked(f'block_{frame}/{key}', 'datablocks', lambda rev: rebuild_block(
-                    job, rev, cast(Literal['fit', 'predict'], frame), key, **options)):
+                    job, rev, cast(Literal['fit', 'predict'], frame), key,
+                    repair_bounds=(start, end) if tracked else None)):
                 all_published = False
     if not all_published:
         return False

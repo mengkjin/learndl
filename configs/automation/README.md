@@ -222,6 +222,16 @@ It refreshes existing `quality` and `style` DataBlocks for fitting and
 prediction. Factor evaluation reads these exposures through the live data interface. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
 machine-local maintenance root.
 
+The independent `financial_pit_600816` job uses the reviewed 2019-12-31 balance
+sheet announced on 2020-04-30. It intersects the frozen 600816 valuation replay
+calendar with existing partitions. The four EV ratios start on 2020-06-01 and
+end on 2021-04-29. The longest rolling effects end on 2024-05-15. The job updates
+only the 600816 row in these factor partitions, then evaluates the two affected
+valuation enhancements on eligible dates, where normalization can change the
+cross-section. It refreshes existing statistics and the affected date slices of
+the published `value` DataBlocks. Its stage and item receipts live in a separate
+`financial_pit_600816_v1/progress.sqlite` under the machine-local maintenance root.
+
 The independent `citic_industry_repair` stages fetch CITIC level-one index
 histories in bounded requests, then fill absent keys or null closes in both
 the per-index histories and the daily trade partitions. Existing quote values

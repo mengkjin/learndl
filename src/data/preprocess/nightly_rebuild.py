@@ -32,8 +32,8 @@ def _identity(path):
     return [stat.st_dev, stat.st_ino, stat.st_mtime_ns]
 
 
-def _preserve_live(job, frame, key, base, bounds, live):
-    """Snapshot the published dates outside the repair interval in bounded slices."""
+def _preserve_live(job, frame, key, base, bounds, live, repair_dates=None):
+    """Snapshot published dates outside the repair selection in bounded slices."""
     if not live.exists():
         return [], None
     with DataBlock.preprocess_lock(key, frame):
@@ -52,11 +52,18 @@ def _preserve_live(job, frame, key, base, bounds, live):
                 shutil.rmtree(path)
         job.mark(f'live/{frame}/{key}', 'identity', identity)
     shards = []
-    intervals = ((None, bounds[0] - 1), (bounds[1] + 1, None))
+    selected = ((block.date >= bounds[0]) & (block.date <= bounds[1]) if repair_dates is None
+                else np.isin(block.date, list(repair_dates)))
+    positions = np.flatnonzero(~selected)
+    sections = np.diff(positions) != 1
+    split_dates = sorted(repair_dates) if repair_dates is not None else [bounds[0]]
+    intervals = np.searchsorted(split_dates, block.date[positions])
+    sections |= np.diff(intervals) != 0
+    runs = np.split(positions, np.flatnonzero(sections) + 1)
     bytes_per_day = max(1, block.values.element_size() * block.shape[0] * block.shape[2] * block.shape[3])
-    for first, last in intervals:
+    for run in runs:
         # Limit each copy independently of intraday frequency and universe size.
-        dates = block.date[(block.date >= (first or 0)) & (block.date <= (last or 99999999))]
+        dates = block.date[run]
         for days in batched(dates, max(1, (128 << 20) // bytes_per_day)):
             job.guard()
             path = path_base / f'{days[0]}-{days[-1]}.mmap'
@@ -80,8 +87,14 @@ def _finish_norm(path, key):
 
 
 def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: str,
-                  *, repair_bounds: tuple[int, int] | None = None) -> bool:
+                  *, repair_bounds: tuple[int, int] | None = None, repair_dates: set[int] | None = None) -> bool:
     """Return False when publication must wait for shards covering live dates."""
+    if repair_dates is not None:
+        if repair_bounds is not None:
+            raise ValueError('Specify repair_bounds or repair_dates')
+        if not repair_dates:
+            return True
+        repair_bounds = min(repair_dates), max(repair_dates)
     processor = PrePros.get_processor(key, frame, vb_level=1)
     stage = f'{revision}_block'
     ledger_stage = job.prefix + stage
@@ -116,7 +129,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         slot = f'{item}/fixed_bounds'
         bounds = job.read(stage, slot)
         if bounds is None:
-            bounds = [max(repair_bounds[0], int(processor.load_start)), end]
+            bounds = (list(repair_bounds) if repair_dates is not None
+                      else [max(repair_bounds[0], int(processor.load_start)), end])
             job.mark(stage, slot, bounds)
         if bounds[0] > bounds[1]:
             return True
@@ -127,12 +141,16 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         bounds[1] = int(processor.load_end)
         job.mark(stage, f'{item}/bounds', bounds)
     dates = list(map(int, Dates(*bounds)))
-    groups = {}
+    groups: dict[tuple[int, int], list[int]] = {}
+    run = 0
     for day in dates:
-        groups.setdefault(day // 100, []).append(day)
+        if repair_dates is not None and day not in repair_dates:
+            run += 1
+            continue
+        groups.setdefault((day // 100, run), []).append(day)
 
     plan = []
-    for month, days in groups.items():
+    for (month, _), days in groups.items():
         if repair_bounds is not None:
             checkpoint_item(job.guard, f'{item}/plan/{month}')
         month_path = base / f'{month}-{days[-1]}.mmap'
@@ -168,7 +186,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     if not shards:
         raise RuntimeError(f'Maintenance DataBlock {item}: no output')
     live_path = DataBlock.path_preprocess(key, frame)
-    preserved, live_identity = _preserve_live(job, frame, key, base, bounds, live_path) if repair_bounds else ([], None)
+    preserved, live_identity = (_preserve_live(job, frame, key, base, bounds, live_path, repair_dates)
+                                if repair_bounds else ([], None))
     preserved_paths = set(preserved)
     shards = sorted([*shards, *preserved], key=lambda path: int(path.stem.split('-')[-1]))
 
@@ -289,7 +308,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             job.mark(stage, f'{item}/bounds', [bounds[0], max(bounds[1], int(missing[-1]))])
             months = set(missing // 100)
             with job.db:
-                for month, days in groups.items():
+                for (month, _), days in groups.items():
                     if month in months:
                         job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item=?',
                                        (ledger_stage, f'{item}/{month}-{days[-1]}'))
