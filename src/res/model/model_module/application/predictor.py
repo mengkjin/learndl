@@ -6,8 +6,10 @@ import torch
 import numpy as np
 import pandas as pd
 import polars as pl
+from portalocker.exceptions import LockException
 
 from functools import cached_property
+from contextlib import ExitStack
 from typing import Any , ClassVar , Self , overload , TypeAlias , cast
 
 from src.automation.artifact_exchange.production import batched
@@ -15,10 +17,15 @@ from src.proj import MACHINE , Proj , CALENDAR , Base , Save , Load , Dates
 from src.data.util import DataBlock
 from src.res.model.util import PredictorPath , ModelConfig , DataModule , PredictorModel
 from src.res.model.model_module.module import get_predictor_module
+from src.res.model.util.core import ModelPath
+from src.res.model.util.hidden_source import HiddenSource, HiddenSourceError, HiddenSourceIssue, hold_hidden_sources
+from src.res.model.util.hidden_provenance import configured_sources, lock_inputs, representation_version
+from src.shared.model_manifest import json_digest
 
 __all__ = ['ArchivedPredictorModel']
 
 ModelNumInputType : TypeAlias = Base.intNums | Base.ALL | Any | None
+
 
 class _Grads:
     def __init__(self , require_grad : bool = True):
@@ -56,7 +63,10 @@ class ArchivedPredictorModel(Base.BoundLogger):
         indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs
     ) -> None:
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
+        self._representation_versions: dict[tuple[int, int, str], str] = {}
         self._strict_model_source = False
+        self._version_source_cache = False
+        self._hidden_source: HiddenSource | None = None
         if isinstance(model_input , PredictorPath):
             self.path = model_input
         else:
@@ -90,7 +100,28 @@ class ArchivedPredictorModel(Base.BoundLogger):
         from src.res.model.util.model_source import model_source_path
         instance = cls(model_source_path(model_str))
         instance._strict_model_source = True
+        instance._version_source_cache = True
         return instance
+
+    @classmethod
+    def from_hidden_source(cls, source: HiddenSource):
+        """Use the already resolved build and retain its original feature names."""
+        instance = cls(source.path)
+        instance._strict_model_source = True
+        instance._hidden_source = source
+        return instance
+
+    @property
+    def bound_hidden_source(self) -> HiddenSource | None:
+        return self._hidden_source
+
+    def _bound_cache_version(self, model_num: int, model_date: int, submodel: str, *,
+                             dates: Dates | None = None) -> str:
+        source = self._hidden_source
+        version = representation_version(ModelPath(self.path.base), model_date, model_num, submodel,
+                                         start=None if dates is None else int(dates.min),
+                                         end=None if dates is None else int(dates.max))
+        return json_digest([source.fingerprint if source else None, version])
 
     @property
     def model_name(self) -> str:
@@ -339,9 +370,44 @@ class ArchivedPredictorModel(Base.BoundLogger):
         dates = self._get_dates(dates, start, end, step)
         if dates.empty:
             return {kind: pl.DataFrame() for kind in kinds}
+        with ExitStack() as locks:
+            model = ModelPath(self.path.base)
+            dependent = False
+            if model.requires_fit and model.base.is_dir():
+                from src.res.model.util.lifecycle import ModelLifecycle
+
+                try:
+                    locks.enter_context(ModelLifecycle(model.base).lock(existing_only=True))
+                except LockException as exc:
+                    raise HiddenSourceError(HiddenSourceIssue(
+                        'busy', model.full_name, '', 'prediction', f'Source is locked: {model.full_name}',
+                        'Retry when available', retryable=True)) from exc
+                ModelLifecycle.approved_path(model)
+                sources = configured_sources(model, phase='prediction')
+                dependent = lock_inputs(locks, model, sources)
+            if self._hidden_source is not None:
+                # The caller usually holds this lock already. Recheck the build for direct uses too.
+                locks.enter_context(hold_hidden_sources(model, (self._hidden_source,), phase='execution'))
+            return self._read_representation_values(
+                dates, model_date, kinds=kinds, model_num=model_num, submodel=submodel,
+                load_first=load_first, silent=silent, print_dates=print_dates, async_save=async_save,
+                bound=bool(dependent or self._hidden_source or self._version_source_cache))
+
+    def _read_representation_values(self, dates, model_date, *, kinds, model_num, submodel,
+                                    load_first, silent, print_dates, async_save, bound):
+        version = self._bound_cache_version(model_num, model_date, submodel, dates=dates) if bound else None
+        if version is not None:
+            key = model_num, model_date, submodel
+            if self._representation_versions.get(key, version) != version:
+                for name in ('config', 'model', 'data', 'dataloader'):
+                    self.__dict__.pop(name, None)
+                self._representation_versions.clear()
+            self._representation_versions[key] = version
         paths = {
             kind: (self.hidden_values_path if kind == 'hidden' else self.pred_values_path)(
-                model_num, model_date, submodel)
+                model_num, model_date, submodel) if version is None else
+            self._representation_path(f'{"hidden" if kind == "hidden" else "pred"}_values',
+                                      model_num, model_date, submodel, version=version)
             for kind in kinds
         }
         frames: dict[str, list[pl.DataFrame]] = {}
@@ -435,17 +501,27 @@ class ArchivedPredictorModel(Base.BoundLogger):
 
         block = DataBlock.from_polars(df)
         if feature_prefix:
-            prefix = '@'.join([self.config.model_module , self.config.model_clean_name , str(model_num) , submodel])
+            source = self._hidden_source
+            prefix = (source.feature_prefix if source else
+                      '@'.join([self.config.model_module, self.config.model_clean_name, str(model_num), submodel]))
             block.update(feature = [f'{prefix}.{col}' for col in block.feature])
 
         block = block.align_secid_date(align_secid , align_date)
         return block
 
     def hidden_values_path(self , model_num : int , model_date : int , submodel : str):
-        return self.path.snapshot('hidden_values' , f'{model_num}.{model_date}.{submodel}.feather')
+        return self._representation_path('hidden_values', model_num, model_date, submodel)
 
     def pred_values_path(self , model_num : int , model_date : int , submodel : str):
-        return self.path.snapshot('pred_values' , f'{model_num}.{model_date}.{submodel}.feather')
+        return self._representation_path('pred_values', model_num, model_date, submodel)
+
+    def _representation_path(self, folder: str, model_num: int, model_date: int, submodel: str, *, version=None):
+        path = self.path.snapshot(folder)
+        if version is None and (self._hidden_source is not None or self._version_source_cache):
+            version = self._bound_cache_version(model_num, model_date, submodel)
+        if version is not None:
+            path /= version
+        return path / f'{model_num}.{model_date}.{submodel}.feather'
 
     def predict_dates(self , dates : Base.alias.DateType) -> Self:
         """predict recent days"""

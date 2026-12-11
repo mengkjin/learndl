@@ -24,6 +24,7 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         from src.proj.util.script.result import TrainingCudaUnavailable
         config = Mock(queue_of_stages=['data', 'fit'])
         with (patch.object(MACHINE, 'cuda_server', True),
+              patch('src.res.model.util.hidden_source.check_retired'),
               patch('src.automation.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
             with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
                 ModelConfig.start_model(config)
@@ -376,7 +377,8 @@ class ModelLifecycleTest(unittest.TestCase):
         dates = [20240102, 20240103]
         config = self.config()
         ModelLifecycle.configured(config)
-        trainer = Mock(config=config, base_path=config.base_path, queue_of_stages=['fit', 'test'])
+        trainer = Mock(config=config, base_path=config.base_path, queue_of_stages=['fit', 'test'], deferred_saves=None)
+        trainer.callback.callbacks = []
         trainer.status = SimpleNamespace(epoch=1, phase=1, attempt=1)
         trainer.prev_model_date = 0
         trainer.logger.paragraph.return_value = trainer.model_phase_log.return_value = nullcontext()

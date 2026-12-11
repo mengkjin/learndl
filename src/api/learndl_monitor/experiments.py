@@ -510,6 +510,9 @@ def main():
             common = warnings.get('warnings')
             entries: list[dict] = list(common) if isinstance(common, list) else []
 
+            from .model_update_warnings import model_warnings
+
+            entries.extend(item.payload() for item in model_warnings())
             changes = []
 
             def add(name, files, **target):

@@ -13,10 +13,12 @@ from src.proj import CALENDAR, Const, Logger
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
 from src.res.model.util.lifecycle import ModelLifecycle
+from src.res.model.util.hidden_provenance import checkpoint
+from src.res.model.util.hidden_source import HiddenSourceError, resolve_hidden_sources
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
-__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update']
+__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible']
 
 
 class ModelUpdate(TypedDict):
@@ -32,6 +34,7 @@ class ModelUpdate(TypedDict):
     gap_sessions: int
     reason: str
     training_start: NotRequired[int]
+    input_issues: NotRequired[list[dict]]
 
 
 def _prior_session() -> int:
@@ -156,6 +159,12 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     result = ModelUpdate(model=model.full_name, build=build, production=production, target=end,
                          limiting_dates=limits, ready_through=min(end, available), missing_nodes=[],
                          missing_tests=[], pending_metrics=[], gap_sessions=0, reason='current')
+    try:
+        sources = resolve_hidden_sources(model, config.input_hidden_types, phase='scan')
+    except HiddenSourceError as exc:
+        result['reason'] = str(exc)
+        result['input_issues'] = exc.payload()
+        return result
     if manager.state.get('promotion_version') and not production:
         result['reason'] = 'promotion candidate'
         return result
@@ -183,6 +192,13 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
         start, wanted = manager.registered_nodes(wanted, registered_start)
         result['training_start'] = start
         tests = [day for day in tests if day >= registered_start and wanted and day > wanted[0]]
+    if sources and wanted:
+        try:
+            for index, source in enumerate(sources, 1):
+                checkpoint(model, source, min(wanted), phase='scan', index=index)
+        except HiddenSourceError as exc:
+            result.update(reason=str(exc), input_issues=exc.payload())
+            return result
     required = manager.required_weights(config)
 
     def has_weights(number: int, node: int, submodel: str) -> bool:
@@ -229,6 +245,13 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     return result
 
 
+def automatic_model_eligible(model: ModelPath) -> bool:
+    policy = Const.Model.non_production_updates
+    return (model.module_type in ('nn', 'boost')
+            and (not model.is_short_test or bool(policy.get('include_short_test', False)))
+            and model.full_name not in policy.get('exclude', ()))
+
+
 def scan_model_updates(models: Iterable[str] | None = None, *, target: int | None = None,
                        automatic: bool = False, production_only: bool = False,
                        on_error: Callable[[str, Exception], None] | None = None) -> list[ModelUpdate]:
@@ -245,17 +268,16 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
     _input_end.cache_clear()
     registrations = ModelLifecycle.registrations()
     registered = {Path(row['base']): row for row in registrations}
-    excluded = set(policy.get('exclude', ()))
     names = (models if models is not None else
              [row['name'] for row in registrations] if production_only
-             else ModelTrainer.available_models(include_short_test=True))
+             else ModelTrainer.available_models(include_short_test=not automatic or bool(policy.get('include_short_test', False))))
     results = []
     for name in dict.fromkeys(names):
         production = False
         try:
             model = ModelPath(name)
             production = model.base in registered
-            if automatic and (production or model.full_name in excluded):
+            if automatic and (production or not automatic_model_eligible(model)):
                 continue
             if model.module_type not in ('nn', 'boost') or not model.conf_file('model').is_file():
                 if models is not None or (production_only and model.requires_fit):
@@ -283,6 +305,8 @@ def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
 
     if not plan['target']:
         return plan | {'status': 'failed'}
+    if plan.get('input_issues'):
+        return plan | {'status': 'blocked'}
     model = ModelPath(plan['model'])
     manager = ModelLifecycle(model.base)
     kind = 'production' if plan['production'] else 'non_production' if automatic else 'manual'
@@ -298,6 +322,8 @@ def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
         cutoff = 5 if automatic else 0
         if current['build'] != plan['build'] or current['production'] != plan['production']:
             return current | {'status': 'skipped', 'reason': 'build changed'}
+        if current.get('input_issues'):
+            return current | {'status': 'blocked'}
         if current['reason'] != 'due' or current['gap_sessions'] <= cutoff:
             return current | {'status': 'skipped'}
         if test_only and current['missing_nodes']:

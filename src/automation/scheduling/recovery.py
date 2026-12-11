@@ -102,6 +102,9 @@ def exit_reason(store: RunStore, run: dict) -> str:
             data.get('service_exit_status') in ('TERM', 'INT', 'SIGTERM', 'SIGINT', '15', '2')) or (
             data.get('service_exit_code') == 'exited' and data.get('service_exit_status') in ('130', '143')):
         return 'interrupted'
+    if data.get('script_outcome') == 'waiting_for_model_input' or (
+            data.get('input_issues') and data.get('script_outcome') in ('blocked', 'deferred', 'superseded')):
+        return 'model_inputs_blocked'
     if data.get('script_outcome') == 'error' or data.get('training_status') == 'failed':
         return 'script_error'
     if data.get('script_outcome') == 'skipped' and run.get('returncode') == 0:

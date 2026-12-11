@@ -87,7 +87,8 @@ def _finish_norm(path, key):
 
 
 def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: str,
-                  *, repair_bounds: tuple[int, int] | None = None, repair_dates: set[int] | None = None) -> bool:
+                  *, repair_bounds: tuple[int, int] | None = None, repair_dates: set[int] | None = None,
+                  source_stamps: dict[str, int] | None = None) -> bool:
     """Return False when publication must wait for shards covering live dates."""
     if repair_dates is not None:
         if repair_bounds is not None:
@@ -123,6 +124,18 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             job.mark(stage, completion, {'path': str(canonical), 'dates': len(index['date'])})
             shutil.rmtree(base, ignore_errors=True)
             return True
+        if source_stamps is not None and job.read(stage, f'{item}/source_stamps') != source_stamps:
+            # Unpublished shards may predate a targeted financial replay.
+            # The catalog and preparation directory are private to this revision.
+            prefix = f'{item}/'
+            with job.db:
+                job.db.execute('DELETE FROM checkpoints WHERE stage=? AND substr(item,1,?)=?',
+                               (ledger_stage, len(prefix), prefix))
+            job.mark(stage, f'{item}/source_stamps', source_stamps)
+        if repair_dates is not None:
+            repair_dates = repair_dates.intersection(map(int, DataBlock.preprocess_dates(key, frame)))
+            if not repair_dates:
+                return True
     bounds = job.read(stage, f'{item}/bounds')
     if repair_bounds is not None:
         end = min(repair_bounds[1], int(processor.load_end))
@@ -293,6 +306,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         if repair_bounds is not None and _identity(original) != live_identity:
             return False
         live_dates = DataBlock.preprocess_dates(key, frame)
+        if repair_dates is not None and len(np.setdiff1d(coords['date'], live_dates)):
+            return False
         required = live_dates if repair_bounds is not None else live_dates[live_dates >= bounds[0]]
         missing = np.setdiff1d(required, coords['date'])
         if repair_bounds is not None and len(missing):

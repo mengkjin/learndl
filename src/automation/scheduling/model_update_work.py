@@ -6,10 +6,11 @@ from pathlib import Path
 
 from .config import installed_config
 from .runtime import RunStore
+from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
 
 __all__ = ['TASK', 'enabled', 'candidate', 'execute', 'resume']
 
-TASK = 'non_production_model_update'
+TASK = MODEL_UPDATE
 
 
 def enabled() -> bool:
@@ -23,15 +24,42 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     from src.res.model.util.model_update import scan_model_updates
     from .idle_worklist import settings
     from .recovery import exit_reason, recovery_plan
+    from .model_update_health import inspect_health, pending_updates
 
-    attempts = [row for row in store.owned('idle_worklist')
-                if row.get('task_kind') == TASK and row.get('started_at')]
+    runs = store.owned('idle_worklist')
+    attempts = [row for row in runs if row.get('task_kind') == TASK and row.get('started_at')]
     previous = {(row['task'], row['version']): row for row in attempts}
     last_started = {row['task']: row['started_at'] for row in attempts}
+    from . import model_update_notifications as notices
+
+    latest_by_build = {}
+    for row in sorted(runs, key=lambda item: item.get('started_at') or 0):
+        if not is_model_update(row) or not row.get('model_update_work_id') or not row.get('started_at'):
+            continue
+        build = (row.get('model_plan') or {}).get('build') or row.get('model_update_build')
+        if build:
+            latest_by_build[build] = row
     due = []
-    for plan in scan_model_updates([selected] if selected else None, automatic=True):
+    graph = inspect_health()
+    if graph.cycle():
+        return None
+    plans = scan_model_updates([selected] if selected else None, automatic=True)
+    pending = {plan['model'] for plan in plans if plan.get('input_issues')
+               or (plan['reason'] == 'due' and plan['gap_sessions'] > 5)}
+    if any(graph.edges.get(name) for name in pending):
+        pending.update(pending_updates(production=True, non_production=selected is not None))
+    for plan in plans:
+        notices.record_input_issues(store, dict(plan))
+    notices.resolve_inputs(store, [plan['build'] for plan in plans
+                                   if plan['build'] and not plan.get('input_issues')])
+    inspection_failed = any(not plan['target'] for plan in plans)
+    retry_waiting = False
+    for plan in plans:
         name = plan['model']
         if (selected is not None and name != selected) or plan['reason'] != 'due' or plan['gap_sessions'] <= 5:
+            continue
+        if graph.waiting_for(name, pending):
+            retry_waiting = True
             continue
         revision = f"{plan['build']}:{plan['target']}:{plan['missing_nodes']}:{plan['missing_tests']}:{plan['pending_metrics']}"
         row = previous.get((name, revision))
@@ -42,14 +70,21 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
             if row['phase'] == 'error':
                 decision = recovery_plan(store, row, settings())
                 if not decision['retry']:
+                    retry_waiting |= 'retry_not_before' in decision
                     continue
                 recovery = {key: decision[key] for key in ('parent_run_id', 'retry_index', 'retry_not_before')}
             elif row['phase'] != 'deferred' or exit_reason(store, row) == 'maintenance_pause':
                 continue
-        due.append((last_started.get(name, 0), -plan['gap_sessions'], name, revision, plan, recovery))
+        due.append((bool(graph.edges.get(name)), last_started.get(name, 0), -plan['gap_sessions'], name, revision, plan, recovery))
     if not due:
+        if selected is None and not inspection_failed and not retry_waiting:
+            notices.scan_finished(store)
         return None
-    _, _, name, revision, plan, recovery = min(due)
+    _, _, _, name, revision, plan, recovery = min(due)
+    last = latest_by_build.get(plan['build'], {})
+    if (last.get('phase') in {'deferred', 'error', 'killed'} and not last.get('suppress_auto_recovery')
+            and not last.get('operator_stop') and not last.get('installation_stop')):
+        recovery['model_update_work_id'] = last['model_update_work_id']
     return {'task': name, 'task_kind': TASK, 'version': revision, 'model_plan': plan,
             'training_priority': 'non_production', 'script_email_enabled': False, **recovery}
 
@@ -57,34 +92,47 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
 def execute(request: Mapping, store: RunStore) -> int:
     from src.proj import Logger
     from src.proj.util.script.result import TrainingCudaUnavailable
+    from src.res.model.util.hidden_source import HiddenSourceError
     from src.res.model.util.model_update import advance_model_update
 
-    from . import training_maintenance as maintenance
+    from . import model_update_notifications as notices, training_maintenance as maintenance
     from .recovery import record, validate_recovery_request
+    from .model_update_health import AutomaticUpdateWaiting, check_admission
 
     try:
         if request.get('parent_run_id'):
             validate_recovery_request(store, dict(request), request['task'], request['version'])
-        with maintenance.model_update_entry():
+        check_admission(request['model_plan']['model'])
+        with notices.collect(store, dict(request)), maintenance.model_update_entry():
             result = advance_model_update(request['model_plan'], automatic=True)
     except maintenance.TrainingPaused as pause:
         maintenance.enqueue(pause)
         maintenance.record_pause(store, request['id'])
         return 75
-    except TrainingCudaUnavailable as exc:
+    except (TrainingCudaUnavailable, AutomaticUpdateWaiting) as exc:
         record(store, request['id'], script_outcome='deferred', reason=str(exc))
         return 75
+    except HiddenSourceError as exc:
+        retryable = all(issue.retryable for issue in exc.issues)
+        record(store, request['id'], script_outcome='deferred' if retryable else 'blocked',
+               reason=str(exc), input_issues=exc.payload())
+        return 75
     except Exception as exc:
-        record(store, request['id'], script_outcome='error', error=str(exc))
+        record(store, request['id'], script_outcome='error', error=f'{type(exc).__name__}: {exc}')
         raise
     Logger.info(f"Model update {result['model']}: {result['status']} ({result.get('reason', '')})")
-    record(store, request['id'], script_outcome=result['status'], reason=result.get('reason', ''))
+    details = {'input_issues': result['input_issues']} if result.get('input_issues') else {}
+    if result['status'] == 'blocked':
+        record(store, request['id'], script_outcome='blocked', reason=result['reason'], **details)
+        return 75
+    record(store, request['id'], script_outcome=result['status'], reason=result.get('reason', ''), **details)
     return 0
 
 
 def resume(ticket: dict):
     from src.res.model.model_module.application.trainer import ModelTrainer
     from src.res.model.util.core import ModelPath
+    from src.res.model.util.hidden_source import HiddenSourceIssue, HiddenSourceError
     from src.res.model.util.model_update import scan_model_updates
     from src.res.model.util.lifecycle import ModelLifecycle
     from src.res.model.workflow.worklist_state import AutomaticDeferred
@@ -93,10 +141,17 @@ def resume(ticket: dict):
     from . import training_maintenance as maintenance
 
     model = ModelPath(Path(ticket['model_path']))
+    from .model_update_health import check_admission
+
+    check_admission(model.full_name)
     manager = ModelLifecycle(model.base)
     with manager.lock():
         plans = scan_model_updates([model.full_name], automatic=True)
-        if not plans or plans[0]['target'] < ticket['end'] or plans[0]['build'] != ticket['model_build']:
+        if not plans or plans[0]['build'] != ticket['model_build']:
+            raise AutomaticDeferred('Paused model build is no longer present')
+        if issues := plans[0].get('input_issues'):
+            raise HiddenSourceError(*(HiddenSourceIssue(**item) for item in issues))
+        if plans[0]['target'] < ticket['end']:
             raise AutomaticDeferred('Paused model is no longer eligible for this cutoff')
         if 'node_digest' in ticket and ModelManifest.read(manager.manifest_file).artifact_digest() != ticket['node_digest']:
             raise AutomaticDeferred('Training nodes changed since the test checkpoint')

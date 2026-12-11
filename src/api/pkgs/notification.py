@@ -34,6 +34,27 @@ class TempFile:
 
 class NotificationAPI:
     @classmethod
+    def model_update_warnings(cls, health: dict, *, host: str, timezone: str) -> bool:
+        """Queue one operations digest per local calendar day while warnings are active."""
+        from zoneinfo import ZoneInfo
+
+        cycle, drift = health.get('cycle', []), health.get('drift', [])
+        if not (cycle or drift):
+            return False
+        today = datetime.now(ZoneInfo(timezone)).date().isoformat()
+        lines = [f'Host: {host}']
+        if cycle:
+            lines.append('Automatic model updates are paused because of a dependency cycle.')
+            lines.extend(f"{edge['upstream']} [{edge['source_build']}] → {edge['downstream']} "
+                         f"[{edge['downstream_build']}] ({', '.join(edge['expressions'])})" for edge in cycle)
+        for item in drift:
+            nodes = ', '.join(change['node'] for change in item['changes'])
+            lines.append(f"{item['model']} [{item['build']}]: hidden inputs changed for {nodes}. "
+                         'The model can continue. Retrain and validate the affected nodes.')
+        return Email.enqueue_once('Model update warnings', '\n'.join(lines),
+                                  delivery_id=f'model-update-health:{host}:{today}')
+
+    @classmethod
     def update(cls):
         """
         Run the wrapped notification pipeline (CUDA check, email, cache reset).

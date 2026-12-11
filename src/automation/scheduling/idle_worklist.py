@@ -34,10 +34,11 @@ import portalocker
 import psutil
 
 from .config import installed_config, runtime_dir
-from .runtime import RunStore, members, process_cgroup, boot_id
+from .runtime import RunStore, members, process_cgroup, boot_id, finish_idle_event
 
 from src.automation import version_patch
 from src.automation.console import logger
+from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
 
 OWNER = 'idle_worklist'
 ACTIVE = {'queued', 'starting', 'running', 'terminating', 'finalizing'}
@@ -205,7 +206,17 @@ def _defer_retired_requests(store: RunStore) -> None:
     retired = {'nn_metrics_ab': 'NN metrics A/B workflow retired',
                'model_lifecycle': 'Production training runs in production_model_update'}
     for run in store.owned(OWNER):
-        if run['phase'] == 'queued' and run.get('task_kind') in retired:
+        if run['phase'] != 'queued':
+            continue
+        if run.get('task_kind') == MODEL_UPDATE:
+            from src.res.model.util.core import ModelPath
+            from src.res.model.util.model_update import automatic_model_eligible
+
+            if not automatic_model_eligible(ModelPath(run['task'])):
+                run.update(phase='cancelled', result_reason='Automatic update eligibility changed',
+                           suppress_auto_recovery=True, finished_at=time.time())
+                store.put(run)
+        if run.get('task_kind') in retired:
             run.update(phase='deferred', blocked_by=retired[run['task_kind']])
             store.put(run)
 
@@ -216,12 +227,13 @@ def dispatch(options: dict, store: RunStore | None = None) -> dict:
         return {'idle_worklist': PAUSE_REASON}
     try:
         with version_patch.business_lease(runtime_dir()):
-            return _dispatch(options, store or RunStore())
+            return _dispatch(options, store or RunStore(), admit_update_resumes=False)
     except version_patch.CodeBusy as exc:
         return {'idle_worklist': str(exc)}
 
 
-def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = None) -> dict:
+def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = None,
+              blocked_resumes: frozenset[str] = frozenset(), admit_update_resumes: bool = True) -> dict:
     from . import model_lifecycle
     from . import rl_experiment as rl
     from . import training_maintenance as maintenance
@@ -258,7 +270,8 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             reason = f'waiting for {blocker["kind"]}'
             rl.waiting(store, reason)
             return {'idle_worklist': reason, **diagnostics}
-        resume = _continuation(store, mode) if maintenance_enabled else None
+        resume = (_continuation(store, mode, omit=blocked_resumes, include_updates=admit_update_resumes)
+                  if maintenance_enabled else None)
         releasing = ({proc.pid for run in active for proc in members(run)} if yielding else set())
         if reason := idle_reason(options, continuation=bool(resume), releasing=releasing):
             rl.waiting(store, reason)
@@ -290,9 +303,31 @@ def _promotion_resources_ready(options, store, idle_runs):
     return idle_reason(options, releasing=releasing) is None
 
 
-def _continuation(store, mode):
+def _continuation(store, mode, *, omit=frozenset(), include_updates=True):
     from . import training_maintenance as maintenance
-    return maintenance.candidate(store, unified=True) if mode == 'unified' else maintenance.candidate(store)
+    return maintenance.candidate(store, unified=mode == 'unified', omit=omit, include_updates=include_updates)
+
+
+def _blocked_update_resumes(store):
+    """Preflight pending tickets outside the scheduler queue lock."""
+    from . import training_maintenance as maintenance
+    from .model_update_health import inspect_health, pending_updates
+    from src.res.model.util.model_update import scan_model_updates
+
+    queued = [row for row in store.owned(OWNER) if row['phase'] == 'queued']
+    tickets = {row.get('resume_ticket_id', row['id']): row['model_update_model']
+               for row in (*queued, *maintenance.candidates(store)) if row.get('model_update_model')}
+    if not tickets:
+        return frozenset()
+    graph = inspect_health()
+    if graph.cycle():
+        return frozenset(tickets)
+    due = pending_updates(production=True, non_production=True) if any(
+        graph.edges.get(name) for name in tickets.values()) else set()
+    plans = {plan['model']: plan for plan in scan_model_updates(tickets.values(), automatic=True)}
+    return frozenset(identity for identity, name in tickets.items()
+                     if name not in plans or plans[name].get('input_issues') or not plans[name]['target']
+                     or graph.waiting_for(name, due))
 
 
 def _prefer_promotion(store, options, mode, request):
@@ -318,6 +353,9 @@ def _launch(request: dict, store: RunStore, code_fd: int) -> int:
     if store.get(request['id']).get('suppress_auto_recovery'):
         return DEFERRED
     from src.proj import PATH
+    if is_model_update(request) and not request.get('model_update_work_id'):
+        parent = store.get(request['parent_run_id']) if request.get('parent_run_id') else {}
+        request['model_update_work_id'] = parent.get('model_update_work_id') or request['id']
     log = runtime_dir() / 'idle_worklist' / f'{request["id"]}.log'
     log.parent.mkdir(parents=True, exist_ok=True)
     request.update(phase='starting', started_at=time.time(), uid=os.getuid(), log_path=str(log),
@@ -348,7 +386,11 @@ def _launch(request: dict, store: RunStore, code_fd: int) -> int:
             child.wait()
         request.update(phase='error', finished_at=time.time())
         store.put(request)
-        store.event(request, 'finished', f'Launcher failed: {type(exc).__name__}: {exc}')
+        detail = f'Launcher failed: {type(exc).__name__}: {exc}'
+        if is_model_update(request):
+            finish_idle_event(store, request, detail)
+        else:
+            store.event(request, 'finished', detail)
         raise
     finally:
         os.close(read_fd)
@@ -379,15 +421,22 @@ def worker() -> int:
               ScriptLock('idle_worklist_worker', timeout=1, wait_time=2), ExitStack() as leases):
             store = RunStore()
             mode, switching = scheduler.policy()
+            blocked_resumes = _blocked_update_resumes(store) if mode == 'unified' and not switching else frozenset()
+            if blocked_resumes:
+                with queue_lock():
+                    for queued in store.owned(OWNER):
+                        if (queued['phase'] == 'queued'
+                                and queued.get('resume_ticket_id') in blocked_resumes):
+                            store.put(queued | {'phase': 'deferred'})
             if (mode == 'unified' and not switching and model_update_work.enabled()
                     and not any(row['phase'] in ACTIVE for row in store.owned(OWNER))
                     and not maintenance.maintenance_request('research') and not idle_reason(settings())):
                 # Legacy inventories can take minutes to read. Keep the Watchdog and
                 # the shared queue available for higher-priority arrivals throughout.
-                if _dispatch(settings(), store).get('idle_worklist') == 'no eligible schedules':
+                if _dispatch(settings(), store, blocked_resumes=blocked_resumes).get('idle_worklist') == 'no eligible schedules':
                     discovered = model_update_work.candidate(store, mode)
                     if discovered and not paused():
-                        _dispatch(settings(), store, non_production=discovered)
+                        _dispatch(settings(), store, non_production=discovered, blocked_resumes=blocked_resumes)
             with queue_lock():
                 mode, switching = scheduler.policy()
                 if switching:
@@ -396,10 +445,11 @@ def worker() -> int:
                 options = settings()
                 if maintenance.available() and maintenance.maintenance_request('research'):
                     return 0
-                queued = [run for run in store.owned(OWNER) if run['phase'] == 'queued']
+                queued = [run for run in store.owned(OWNER) if run['phase'] == 'queued'
+                          and run.get('resume_ticket_id') not in blocked_resumes]
                 if (maintenance.available() and (mode == 'unified'
                         or not any(run.get('task_kind') == maintenance.TASK for run in queued))
-                        and (resume := _continuation(store, mode))):
+                        and (resume := _continuation(store, mode, omit=blocked_resumes))):
                     _queue(resume, store, options)
                     queued.append(resume)
                 if mode == 'unified':
@@ -491,9 +541,20 @@ def _run_child(run_id: str) -> int:
         return model_update_work.execute(request, store)
 
     if request.get('task_kind') == maintenance.TASK:
+        from src.res.model.util.hidden_source import HiddenSourceError
+        from .model_update_health import AutomaticUpdateWaiting
         from src.res.model.workflow.worklist_state import AutomaticDeferred
         try:
-            paused = maintenance.execute(request)
+            from .model_update_notifications import collect
+            with collect(store, request):
+                paused = maintenance.execute(request)
+        except HiddenSourceError as exc:
+            outcome = 'waiting_for_model_input' if request.get('model_update_work_id') else 'superseded'
+            record(store, run_id, script_outcome=outcome, reason=str(exc), input_issues=exc.payload())
+            return DEFERRED
+        except AutomaticUpdateWaiting as exc:
+            record(store, run_id, script_outcome='waiting_for_model_input', reason=str(exc))
+            return DEFERRED
         except AutomaticDeferred as exc:
             record(store, run_id, script_outcome='superseded', reason=str(exc))
             return DEFERRED

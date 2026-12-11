@@ -54,11 +54,19 @@ class ModelBuildTest(unittest.TestCase):
                     (self.base / 'logs/test.md').write_text('completed testing')
                 self.assertEqual(receive(self.rec), [])
                 (self.base / 'metadata/evaluation_manifest.json').write_text('{"status":"passed"}')
+                atomic_json(self.base / 'metadata/hidden_sources.json',
+                            {'version': 1, 'build': build['fingerprint'], 'inputs': []})
+                atomic_json(self.base / 'metadata/model_retirement.json',
+                            {'build': build['fingerprint'], 'reason': 'test fixture'})
             self.assertEqual(receive(self.rec)[0]['status'], 'received')
             archive, index = next(archived_builds(self.rec))
             self.assertEqual(index['build']['fingerprint'], build['fingerprint'])
             self.assertIn('repair-run', index['runs'])
             self.assertEqual((archive / 'metadata/evaluation_manifest.json').read_text(), '{"status":"passed"}')
+            for filename in ('hidden_sources.json', 'model_retirement.json'):
+                member = f'metadata/{filename}'
+                self.assertEqual((archive / member).read_bytes(), (self.base / member).read_bytes())
+                self.assertIn(member, index['files'])
 
     def test_reconcile_missing_archive_member_even_when_publisher_has_digest(self):
         from src.automation.artifact_exchange import model_reconcile

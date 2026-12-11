@@ -233,6 +233,14 @@ class ModelPath:
             return new_model_path
 
     def rename(self , new_clean_name : str , new_index : int = 1):
+        from src.res.model.util.lifecycle import ModelLifecycle
+
+        if not self.base.is_dir():
+            return self._rename(new_clean_name, new_index)
+        with ModelLifecycle(self.base).lock(existing_only=True):
+            return self._rename(new_clean_name, new_index)
+
+    def _rename(self, new_clean_name: str, new_index: int):
         """rename model directory"""
         # get new full name
         if new_clean_name == self.model_clean_name and new_index == self.model_name_index:
@@ -378,12 +386,15 @@ class ModelPath:
 
     def move_to_archive(self):
         """move model to archive"""
-        assert self.base.exists() , f'{self.base} does not exist'
-        self.log_operation('move_to_archive')
+        from src.res.model.util.lifecycle import ModelLifecycle
+
         source = self.base
-        target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
-        assert not target.exists() , f'{target} already exists'
-        shutil.move(source , target)
+        assert source.is_dir(), f'{source} does not exist'
+        with ModelLifecycle(source).lock(existing_only=True):
+            self.log_operation('move_to_archive')
+            target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
+            assert not target.exists(), f'{target} already exists'
+            shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been moved to archive {PATH.relative(target)}')
 
     def get_creation_time(self , all_resumables : bool = False):

@@ -100,6 +100,17 @@ def _new_candidate(source, request, target):
         head = target['model']['model.module.nn.boost_head.boost']
         _write(path.conf_file(f'algo.{head}'), target['boost_head'])
     staged = ModelLifecycle(path.base)
+    from .config import ModelConfig
+    from .hidden_source import hold_hidden_sources, persist_hidden_sources, resolve_hidden_sources
+    from .model_identity import build_identity
+
+    origin = ModelPath(source.base)
+    config = ModelConfig(origin, stage=2, resume=1, selection=0, short_test=False, override=target['model'])
+    if config.input_hidden_types:
+        sources = resolve_hidden_sources(origin, config.input_hidden_types, phase='promotion')
+        with staged.lock(), hold_hidden_sources(origin, sources, phase='promotion'):
+            build_identity(path.base, fresh=True)
+            persist_hidden_sources(path, sources)
     _write(staged.target_file, target)
     staged.save(stage='validation', status='upgrading', legacy=False, budget={'enabled': False},
                 target_version=request['target_version'], origin_model=ModelPath(source.base).full_name,
@@ -126,6 +137,9 @@ def _copy_weights(source, staged, request, target):
         shutil.copytree(source.base / relative, staged.base / relative)
         copied.set_node(key, manifest.expanded_node(key) | {'files': staged.file_stats(int(number), int(date), submodel)})
     copied.write(staged.manifest_file)
+    from .hidden_provenance import copy_inputs
+
+    copy_inputs(ModelPath(source.base), ModelPath(staged.base), copied)
 
 
 def execute(request, run, *, expected_candidate=None):

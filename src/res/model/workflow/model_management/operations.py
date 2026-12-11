@@ -22,6 +22,12 @@ __all__ = ['MOVE_JOURNAL', 'manage', 'operation_history', 'undo_latest']
 MOVE_JOURNAL = 'model_move.json'
 
 
+def _model_lock(path):
+    from src.res.model.util.lifecycle import ModelLifecycle
+
+    return ModelLifecycle(real_tree(path / '.lifecycle.lock').parent).lock(existing_only=True)
+
+
 def _fallback_build(context, path):
     return path.name.rsplit('.', 1)[-1] if path.parent == context.model_archive else ''
 
@@ -137,7 +143,7 @@ def manage(context, action, items, *, apply=False, entry='web', copies_only=Fals
             source = real_tree(pending['source'])
             with ExitStack() as recovery:
                 if not pending['row']['external'] and source.is_dir():
-                    recovery.enter_context(portalocker.Lock(str(real_tree(source / '.lifecycle.lock')), timeout=0))
+                    recovery.enter_context(_model_lock(source))
                 _finish(context, journal, pending)
         if recovering:
             return [{'ok': True}] if resumed else []
@@ -179,7 +185,7 @@ def manage(context, action, items, *, apply=False, entry='web', copies_only=Fals
                         if not row['external']:
                             marker = real_tree(source / '.lifecycle.lock')
                             if apply or marker.exists():
-                                guards.enter_context(portalocker.Lock(str(marker), timeout=0))
+                                guards.enter_context(_model_lock(source))
                         _ensure_idle(context, source)
                         if apply:
                             operation = dict(row=row, name=name, source=str(source), target=str(target), action=action, history_id=batch['id'])
@@ -266,7 +272,7 @@ def undo_latest(context, *, apply=False, expected=None, copies_only=False):
             location = target if replay and not source.exists() else source
             with ExitStack() as guards:
                 if not row['external']:
-                    guards.enter_context(portalocker.Lock(str(real_tree(location / '.lifecycle.lock')), timeout=0))
+                    guards.enter_context(_model_lock(location))
                 if (location / PENDING).exists():
                     raise ValueError('A model update is pending')
                 if context.running_instances and any(real_tree(value).is_relative_to(location)

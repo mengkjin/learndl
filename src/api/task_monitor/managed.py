@@ -1,7 +1,7 @@
 """Read-only monitor adapter for scheduler and autofix process groups."""
 from __future__ import annotations
 
-from src.shared.model_update_activity import task_command
+from src.shared.model_update_activity import is_model_update, task_command
 
 __all__ = [
     'PHASES',
@@ -104,11 +104,14 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                 if task_id is not None and task_id != identity:
                     continue
                 phase = doc.get('phase')
-                if phase not in PHASES:
+                if phase == 'cancelled' and is_model_update(doc):
+                    status = 'skipped'
+                elif phase in PHASES:
+                    status = PHASES[phase]
+                else:
                     if hidden is not None and phase == 'deferred':
                         hidden.add(identity)
                     continue
-                status = PHASES[phase]
                 pid = doc.get('pid')
                 created = doc.get('process_created')
                 linked_ids = sorted(links.get(doc['id'], ())) if kind == 'scheduler' else []
@@ -139,6 +142,11 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                 events = tuple((field, doc[field]) for field in
                                ('queued_at', 'registered_at', 'started_at', 'term_at', 'kill_at', 'exited_at', 'finished_at')
                                if isinstance(doc.get(field), (float, int))) if detail and kind == 'scheduler' else ()
+                failure = None
+                if detail and kind == 'scheduler' and is_model_update(doc) and phase in ('error', 'killed'):
+                    evidence = next(iter(rows(path, 'SELECT data FROM run_evidence WHERE run_id=?', (doc['id'],))), None)
+                    if evidence:
+                        failure = json.loads(evidence[0]).get('model_update_failure')
                 result.append(TaskSnapshot(
                     task_id=identity,
                     script=doc.get('script') or item.get('script') or doc.get('task') or doc['id'],
@@ -146,7 +154,7 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                     create_time=float(queued), status=status, source='watchdog', pid=pid,
                     start_time=started, end_time=doc.get('finished_at'), exit_code=doc.get('returncode', doc.get('code')),
                     exit_message=doc.get('result_reason') or f'Managed phase: {phase}; '+str(doc.get('blocked_by') or ''),
-                    exit_error=doc.get('error'), exit_files=(log,) if detail and log else (),
+                    exit_error=failure or doc.get('error'), exit_files=(log,) if detail and log else (),
                     pid_alive=alive, managed_kind=kind, managed_phase=phase,
                     process_created=created, child_pids=children, scheduler_events=events, linked_ids=tuple(linked_ids)))
             except (TypeError, ValueError, KeyError):

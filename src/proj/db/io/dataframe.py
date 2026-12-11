@@ -280,6 +280,11 @@ def load_df(
                                                    read_with_polars=read_with_polars)
             if not dfs and missing_ok:
                 return pd.DataFrame()
+            # A targeted historical repair can leave older partitions with a
+            # named secid index beside new partitions with an explicit column.
+            if any('secid' in frame.columns for frame in dfs.values()):
+                dfs = {key: frame.reset_index('secid') if 'secid' in frame.index.names
+                       and 'secid' not in frame.columns else frame for key, frame in dfs.items()}
             temp_key = f'_concat_index_{np.random.randint(1000000)}'
             df = pd.concat(dfs , names = [temp_key])
             if key_column is None:

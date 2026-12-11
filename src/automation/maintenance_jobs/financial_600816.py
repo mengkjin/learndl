@@ -96,7 +96,8 @@ def _freeze(guard, factors):
     blocks = {}
     for frame in _FRAMES:
         guard(stage='direct', item=f'inventory/{frame}/value')
-        blocks[frame] = sorted(affected.intersection(map(int, DataBlock.preprocess_dates('value', frame))))
+        with DataBlock.preprocess_lock('value', frame):
+            blocks[frame] = sorted(affected.intersection(map(int, DataBlock.preprocess_dates('value', frame))))
     return {'values': values, 'statistics': statistics, 'blocks': blocks}
 
 
@@ -111,7 +112,7 @@ def _same(previous, current):
 
 def _repair_value(ledger, factor, day, *, cross_section):
     name = factor.factor_name
-    result = factor(day)
+    result = factor.validate_value(factor(day), day, strict=True)
     path = factor.target_path(day)
     with output_lock(path):
         if not path.is_file():

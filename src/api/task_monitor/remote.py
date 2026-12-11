@@ -105,6 +105,10 @@ def publish_once() -> int:
                 from src.automation.artifact_exchange.share import RUNTIME_STATE
                 from src.automation.scheduling.data_maintenance import snapshot
                 destination = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host)
+                from src.automation.scheduling.model_update_health import FILENAME, read_health
+
+                if model_health := read_health(repository.runtime_dir / 'scheduling'):
+                    RUNTIME_STATE.publish_json(destination / FILENAME, {'host': config.source_host, **model_health})
                 maintenance = snapshot(repository.runtime_dir / 'scheduling')
                 if maintenance:
                     RUNTIME_STATE.publish_json(destination / 'data-maintenance.json', maintenance)

@@ -149,7 +149,10 @@ def main(kind, *, state=STATE):
                         from src.res.model.workflow.model_management.tickets import TicketStore
 
                         tickets = TicketStore(catalog.config)
-                        ticket_data = {'tickets': tickets.list(), 'ticket_host': tickets.paired_server()}
+                        from .model_update_warnings import model_warnings
+
+                        ticket_data = {'tickets': tickets.list(), 'ticket_host': tickets.paired_server(),
+                                       'warnings': [warning.payload() for warning in model_warnings()]}
                     return self.reply({'records': records, **ticket_data,
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
                 if url.path == '/api/restart-needed':

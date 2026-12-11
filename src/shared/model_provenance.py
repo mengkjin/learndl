@@ -18,6 +18,7 @@ PROPERTY_FILE = 'logs/property.jsonl'
 METADATA_PATHS = {Path(old).name: old for old in (
     PROPERTY_FILE, 'configs/schedule_source.json', 'configs/lifecycle.yaml',
     'snapshot/model_manifest.json', 'snapshot/evaluation_manifest.json',
+    'metadata/hidden_sources.json', 'metadata/hidden_node_inputs.json', 'metadata/model_retirement.json',
 )}
 LOG_PHASES = ('train', 'test')
 BUILD_NAME = re.compile(r'build[0-9]{8}\.[0-9]{6}\.[0-9]+')

@@ -359,7 +359,8 @@ def model_result_specs(base, name, *, exclude_results=()):
     for path in sorted((results / 'optuna').glob('*.sqlite3')):
         if path.is_file() and not path.is_symlink():
             specs.append(ArtifactSpec(path, kind='optuna', category='model_training'))
-    files = [relative for _, relative in metadata_files(base) if relative not in METADATA_PATHS.values()]
+    legacy_paths = {relative for relative in METADATA_PATHS.values() if not relative.startswith('metadata/')}
+    files = [relative for _, relative in metadata_files(base) if relative not in legacy_paths]
     for name in METADATA_PATHS:
         path = metadata_path(base, name)
         if path.parent != base / 'metadata' and path.is_file() and not path.is_symlink():

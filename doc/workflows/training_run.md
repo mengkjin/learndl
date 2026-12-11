@@ -37,6 +37,61 @@ current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
+### Hidden source builds
+
+On the first fit, each `hidden` input, including the hidden portion of a
+`combo`, selects an exact active source directory. For
+`gru@daily@2@0@best`, the directory is `@2`, the model number is 0 and the
+submodel is `best`. Omitted fields default to directory 1, model 0 and `best`.
+The downstream build records the ordered selectors and source fingerprints in
+`metadata/hidden_sources.json` before reading features. Later fits and tests
+look up the same fingerprints and preserve the original feature names after
+source renames. The source checkpoint date is still the latest eligible date
+at or before the downstream model date. Hidden and prediction caches for
+bound inputs use a separate version derived from the source fingerprint,
+saved configuration and selected checkpoint content.
+
+Each published training node records the selected upstream checkpoint and
+representation version in `metadata/hidden_node_inputs.json`. Restoring
+identical inputs preserves the version. When a source backfills an older
+checkpoint or changes weights that a production downstream used, Project
+Console identifies the affected nodes and shows their old and current source
+versions. Existing downstream weights remain usable. A production operator can
+request retraining through the usual lifecycle repair and validation. The daily
+warning continues until the affected nodes pass validation or the downstream
+leaves production. Historical builds without node-level evidence appear as
+unverified. Binding them to a proven build does not invent historical node
+versions.
+
+On the host that owns the active build, inspect the source diagnostics with
+`uv run --frozen python -m src.res.model.workflow.hidden_source_admin inspect MODEL`.
+If a fixed build was archived, use model management to restore that fingerprint
+to a free active location. If an active directory contains another build or
+several directories claim the original fingerprint, inspect those locations
+and recover or identify the authoritative copy before continuing.
+
+For historical models, use `adopt MODEL --build FINGERPRINT --evidence FILE`
+only after verifying which exact build supplied each saved input. The JSON
+file contains `references` in saved order, a parallel `builds` array of
+`{"name": "build…", "fingerprint": "…"}` objects, and an `evidence` object
+mapping the one-based input positions to the supporting historical records.
+The command checks recorded node provenance before writing the binding and
+leaves historical nodes and evaluation approvals intact.
+
+To fully replace the sources, run
+`replace MODEL --build FINGERPRINT --target NEW_MODEL --sources FILE` with the
+same `references` and `builds` structure for the complete new input list.
+The command creates a fresh build in the vacant target and starts fit and
+test. Previous weights, predictions and approvals stay with the old build.
+If fit completes only partially, use the normal resume command on the new
+target after diagnosing the failure.
+
+`retire MODEL --build FINGERPRINT --reason REASON` records retirement on an
+unregistered active build while retaining its history. Repository-wide
+decisions are keyed by fingerprint in
+[retired_builds.json](../../configs/model/retired_builds.json). Retirement
+blocks fitting, testing, and automatic updates for the identified build.
+
 Model evaluation saves `results/basic_test.tar` and
 `results/detailed_alpha_data.tar`. Each bundle contains one Feather file per
 report sheet. The model preview offers a read-only worksheet selector, and

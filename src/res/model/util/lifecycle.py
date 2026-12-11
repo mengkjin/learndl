@@ -224,17 +224,19 @@ class ModelLifecycle:
         manager = cls(config.base_path.base)
         state = manager.state
         if (not state and not config.model_config.schedule_name and not config.short_test
-                and not config.base_path.conf_file('model').exists()):
+                and not config.base_path.conf_file('model').exists() and not config.input_hidden_types):
             return
         if not state:
             # Existing directories retain their historical budget until explicitly enabled.
             legacy = config.base_path.conf_file('model').exists()
+            manual_full = not config.model_config.schedule_name and not config.short_test
+
             target = cls.snapshot(config)
             _write(manager.target_file, target)
             manager.save(schema_version=1, stage='exploration', status='legacy' if legacy else 'pending',
                          legacy=legacy, short_test=config.short_test, target_version=_target_digest(target),
-                         budget={'enabled': not legacy and not config.short_test,
-                                 'mode': ('quick' if config.module_type == 'nn' else 'sparse') if not legacy and not config.short_test else 'full',
+                         budget={'enabled': not legacy and not config.short_test and not manual_full,
+                                 'mode': ('quick' if config.module_type == 'nn' else 'sparse') if not legacy and not config.short_test and not manual_full else 'full',
                                  'max_epoch': 20, 'window': 1200, 'step': 2})
             state = manager.state
         if state.get('short_test') and state.get('stage') != 'exploration':
@@ -309,24 +311,38 @@ class ModelLifecycle:
 
     @classmethod
     def configured(cls, config) -> None:
+        from .hidden_source import resolve_hidden_sources
+
         manager = cls(config.base_path.base)
         if manager.state:
             effective = cls.snapshot(config)
-            effective['dependencies'] = cls.dependencies(config, production=manager.state.get('stage') != 'exploration')
+            sources = config.value_dict.get('hidden_sources')
+            if sources is None:
+                sources = resolve_hidden_sources(config.base_path, config.input_hidden_types, phase='setup')
+            effective['dependencies'] = cls.dependencies(
+                config, production=manager.state.get('stage') != 'exploration', hidden=sources)
+            if sources:
+                effective['hidden_sources'] = [source.binding for source in sources]
             config.value_dict['lifecycle_effective'] = effective
 
     @classmethod
-    def dependencies(cls, config, *, production: bool) -> dict[str, str]:
+    def dependencies(cls, config, *, production: bool, hidden=None) -> dict[str, str]:
         from .model_source import model_source_path
         from .final_source import FinalSource
-        references = list(config.input_hidden_types)
+        from .hidden_source import resolve_hidden_sources
+
+        if hidden is None:
+            hidden = resolve_hidden_sources(config.base_path, config.input_hidden_types, phase='lifecycle')
+        paths = []
+        if production:
+            for source in hidden:
+                cls.approved_path(source.path, registered=True)
         for expression in config.input_final_types:
             source = FinalSource.parse(expression)
             if source.kind == 'model_pred':
-                references.append(source.reference)
+                paths.append((source.reference, model_source_path(source.reference)))
         signatures = {}
-        for reference in references:
-            path = model_source_path(reference)
+        for reference, path in paths:
             if production:
                 cls.approved_path(path, registered=True)
             signatures[reference] = _digest({str(file.relative_to(path.base)): (file.stat().st_size, file.stat().st_mtime_ns)
@@ -371,7 +387,15 @@ class ModelLifecycle:
                 if legacy:
                     continue
                 return False
-            if record.get('definition') != expected or record.get('weights') != weights:
+            definition = record.get('definition')
+            if definition != expected and config.input_hidden_types and 'effective' in (saved := manifest.expanded_node(
+                    f'{number}:{date}:{submodel}')):
+                effective = saved['effective']
+                hidden_refs = {source.binding['reference'] for source in config.value_dict.get('hidden_sources', ())}
+                effective['dependencies'] = {key: value for key, value in effective.get('dependencies', {}).items()
+                                             if key not in hidden_refs}
+                definition = _digest(self.semantic(effective))
+            if definition != expected or record.get('weights') != weights:
                 return False
         return True
 
@@ -422,6 +446,14 @@ class ModelLifecycle:
                 'data_end': int(trainer.data.datas.date[max(trainer.data.d0, trainer.data.d1 - 1)]),
             })
         manifest.write(manager.manifest_file)
+        if inputs := config.value_dict.get('hidden_sources'):
+            from .hidden_provenance import node_inputs, record_inputs
+
+            date, number = int(trainer.model_date), int(trainer.model_num)
+            record_inputs(config.base_path, date, number, config.submodels, manifest,
+                          node_inputs(config.base_path, inputs, date,
+                                      start=int(trainer.data.datas.date[trainer.data.d0]),
+                                      end=int(trainer.data.datas.date[max(trainer.data.d0, trainer.data.d1 - 1)])))
 
     @classmethod
     def approved_path(cls, path, *, registered: bool = False):
@@ -432,7 +464,7 @@ class ModelLifecycle:
             raise ValueError(f'Model is not registered in prediction: {path.full_name}')
         state = manager.state
         if listed:
-            updating = state.get('update_in_place') and state.get('status') in ('updating', 'failed')
+            updating = state.get('update_in_place') and state.get('status') in ('updating', 'failed', 'cycle_paused')
             awaiting_acceptance = (registered and state and not state.get('legacy')
                                    and (state.get('stage') != 'production' or state.get('status') == 'needs_training'))
             if updating or awaiting_acceptance:
@@ -508,6 +540,48 @@ class ModelLifecycle:
         check_data_cutoff = not folds and not model.get('input.factor_sequence.dataset')
         return request, dependency_config, check_data_cutoff
 
+    def _legacy_weights_available(self, config, grid: list[int]) -> bool:
+        weights = self.required_weights(config)
+        return all(all(self.file_stats(number, date, submodel).get(name, [0])[0] > 0 for name in weights)
+                   for date in grid for number in config.model_num_list for submodel in config.submodels)
+
+    def _accepted_artifacts(self, config, grid: list[int]) -> bool:
+        manifest = ModelManifest.read(self.manifest_file)
+        evaluation = _read(metadata_path(self.base, 'evaluation_manifest.json'))
+        required = {f'{n}:{d}:{s}' for d in grid for n in config.model_num_list for s in config.submodels}
+        return (required.issubset(manifest.nodes) and evaluation.get('status') == 'passed'
+                and evaluation.get('artifacts') == manifest.artifact_digest()
+                and all(self.healthy_record(key, record) for key, record in manifest.nodes.items()))
+
+    @classmethod
+    def pending_registered_repairs(cls) -> set[str]:
+        """Check the production lifecycle request without preparing or updating a model."""
+        from yaml import YAMLError
+
+        from .core import ModelPath
+
+        pending = set()
+        for registration in cls.registrations():
+            model = ModelPath(registration['name'])
+            manager = cls(model.base)
+            if not model.requires_fit or not manager.target_file.is_file():
+                continue
+            try:
+                state = manager.state
+                if (state.get('force_retrain') or state.get('target_changed')
+                        or state.get('status') in {'updating', 'cycle_paused', 'failed', 'needs_training'}):
+                    pending.add(model.full_name)
+                    continue
+                request, config, _ = manager.repair_plan(registration, state)
+                grid = request['nodes']
+                validated = (manager._legacy_weights_available(config, grid) if state.get('legacy')
+                             else manager._accepted_artifacts(config, grid))
+                if grid and (state.get('accepted_request') != request['version'] or not validated):
+                    pending.add(model.full_name)
+            except (OSError, ValueError, KeyError, TypeError, AssertionError, YAMLError):
+                pending.add(model.full_name)
+        return pending
+
     @classmethod
     def inspect_registered(cls, *, force_check: bool = False, on_error=None,
                            only: str | None = None, end_override: int | None = None) -> list[dict[str, Any]]:
@@ -558,22 +632,14 @@ class ModelLifecycle:
                             manager.save(audit_version=request['version'], status='legacy',
                                          audit_note='Historical training evidence incomplete; existing artifacts retained')
                         if (first_audit or accepted) and not force_check:
-                            weights = cls.required_weights(dependency_config)
-                            files = (manager.file_stats(n, d, sub) for d in grid
-                                     for n in dependency_config.model_num_list for sub in dependency_config.submodels)
-                            if all(all(record.get(w, [0])[0] > 0 for w in weights) for record in files):
+                            if manager._legacy_weights_available(dependency_config, grid):
                                 if first_audit:
                                     manager.save(accepted_request=request['version'])
                                 continue
                         if accepted:
                             manager.save(accepted_request=None)
                     elif accepted:
-                        manifest = ModelManifest.read(manager.manifest_file)
-                        evaluation = _read(metadata_path(active.base, 'evaluation_manifest.json'))
-                        required = {f'{n}:{d}:{s}' for d in grid for n in dependency_config.model_num_list
-                                    for s in dependency_config.submodels}
-                        if (required.issubset(manifest.nodes) and evaluation.get('artifacts') == manifest.artifact_digest()
-                                and all(manager.healthy_record(key, record) for key, record in manifest.nodes.items())):
+                        if manager._accepted_artifacts(dependency_config, grid):
                             continue
                         request['repair_generation'] += 1
                         manager.save(accepted_request=None, status='needs_training',
@@ -646,6 +712,7 @@ class ModelLifecycle:
         from .core import ModelPath
         from .config import ModelConfig
         from src.automation.artifact_exchange.research import final_model_delivery
+        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
 
         with self.lock(), final_model_delivery():
             target = _read(self.target_file)
@@ -705,6 +772,9 @@ class ModelLifecycle:
                 _write(metadata_path(model.base, 'evaluation_manifest.json'), evaluation)
                 self.save(status='ready', accepted_request=request['version'], approved_path=str(self.base),
                           approved_model=model.full_name, candidate_path=None, error=None)
+            except AutomaticUpdateWaiting:
+                self.save(status='cycle_paused')
+                raise
             except BaseException as exc:
                 self.save(status='failed', error=f'{type(exc).__name__}: {exc}')
                 raise

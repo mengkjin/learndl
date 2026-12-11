@@ -95,11 +95,16 @@ class Config:
     source_host: str = field(default_factory=socket.gethostname)
     production_root: Path | None = None
     task_log_cleanup: str = TASK_LOGS.cleanup
+    trading_ports_mail_dir: Path | None = None
+    trading_ports_mail_host: str = ''
+    trading_ports_mail_since: str = ''
 
     def __post_init__(self):
         paths = ('shared_root', 'state', 'results')
         if self.production_root is not None:
             paths += ('production_root',)
+        if self.trading_ports_mail_dir is not None:
+            paths += ('trading_ports_mail_dir',)
         for name in paths:
             p = Path(os.path.expandvars(os.path.expanduser(str(getattr(self, name)))))
             if not p.is_absolute():
@@ -114,6 +119,17 @@ class Config:
                 continue
             if p.is_relative_to(self.shared_root) or self.shared_root.is_relative_to(p):
                 raise ValueError('Shared and private paths must not overlap')
+        target = self.trading_ports_mail_dir
+        if target is not None:
+            if self.role != 'receiver' or not self.trading_ports_mail_host:
+                raise ValueError('Trading ports mail delivery requires a receiver and a source host')
+            if self.trading_ports_mail_since:
+                if not re.fullmatch(r'[0-9]{8}', self.trading_ports_mail_since):
+                    raise ValueError('trading_ports_mail_since must be YYYYMMDD')
+                datetime.strptime(self.trading_ports_mail_since, '%Y%m%d')
+            for private in (self.shared_root, self.state, self.results):
+                if target.is_relative_to(private) or private.is_relative_to(target):
+                    raise ValueError('Trading ports mail destination must be separate from the archive and share')
 
     @classmethod
     def load(cls, path=None):
@@ -835,6 +851,13 @@ def receive(config):
                 output.append(_receive(p, config))
             except Exception as exc:
                 output.append({'status': 'failed', 'file': str(p), 'error': str(exc)})
+        if config.trading_ports_mail_dir is not None:
+            from .trading_ports_mail import deliver
+
+            try:
+                output.extend(deliver(config, config.trading_ports_mail_dir))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                output.append({'status': 'failed', 'target': str(config.trading_ports_mail_dir), 'error': str(exc)})
         output.extend(_prune_empty_routes(config))
         from src.api.task_monitor.remote_archive import receive_task_logs
         output.extend(receive_task_logs(config))

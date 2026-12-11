@@ -165,7 +165,15 @@ def checkpoint(trainer, *, testing: bool = False,
                after_stage: Literal['setup', 'data', 'fit'] | None = None):
     from . import training_scheduler
 
-    group = checkpoint_group()
+    if _model_update.get():
+        from .model_update_health import read_health
+
+        cycle = bool(read_health().get('cycle'))
+    else:
+        cycle = False
+    from .model_update_health import production_checkpoint
+    production_checkpoint()
+    group = checkpoint_group() or ('research' if cycle else None)
     if group is None or (testing and (not _model_update.get() or 'fit' in trainer.queue_of_stages
                                       or trainer.record.retrained_models or trainer.record.test_predictions_purged)):
         return
@@ -179,7 +187,8 @@ def checkpoint(trainer, *, testing: bool = False,
     if config.module_type not in ('nn', 'boost') or config.is_null_model:
         return
     priority_request = training_scheduler.pause_request()
-    request = maintenance_request(group) or priority_request
+    request = ({'kind': 'model_dependency_cycle', 'id': 'model_dependency_cycle'} if cycle
+               else maintenance_request(group) or priority_request)
     if request is None:
         return
     Save.async_wait_all(raise_first_error=True, caller_name='maintenance checkpoint')
@@ -291,9 +300,16 @@ def _parent_released(store, ticket):
     return True
 
 
+def _update_ticket_model(ticket):
+    from src.res.model.util.core import ModelPath
+
+    return ModelPath(Path(ticket['model_path']))
+
+
 def candidates(store):
     from .idle_worklist import OWNER, settings, version
-    from .recovery import recovery_plan
+    from .recovery import evidence, recovery_plan
+    from .model_update_health import read_health
 
     folder = runtime_dir() / 'maintenance-resumes'
     attempts = None
@@ -305,6 +321,30 @@ def candidates(store):
             continue
         identity = ticket['id']
         existing = store.get(identity)
+        model = None
+        if ticket.get('entry') == 'model_update' and ticket.get('training_priority') == 'non_production':
+            from src.res.model.util.model_update import automatic_model_eligible
+
+            if read_health().get('cycle'):
+                continue
+            model = _update_ticket_model(ticket)
+            if not automatic_model_eligible(model):
+                # A previously queued retry can have a different managed ID from its ticket.
+                if attempts is None:
+                    attempts = store.owned(OWNER)
+                cancellation = dict(owner=OWNER, task_kind=TASK, phase='cancelled',
+                                    task=model.full_name, training_priority='non_production',
+                                    suppress_auto_recovery=True, finished_at=time.time(),
+                                    result_reason='Automatic update eligibility changed')
+                for prior in attempts:
+                    if (prior.get('resume_ticket_id') == identity and prior['id'] != identity
+                            and prior['phase'] in {'queued', 'deferred'} and not prior.get('started_at')):
+                        store.put(prior | cancellation)
+                if not existing or (existing['phase'] in {'queued', 'deferred'} and not existing.get('started_at')):
+                    store.put(dict(existing, id=identity, **cancellation))
+                continue
+            if existing.get('phase') == 'cancelled':
+                continue
         if ticket.get('training_priority'):
             if attempts is None:
                 attempts = store.owned(OWNER)
@@ -315,6 +355,11 @@ def candidates(store):
             if existing['phase'] == 'deferred' and not existing.get('started_at'):
                 identity = existing['id']
                 retry = {key: existing[key] for key in ('parent_run_id', 'retry_index', 'retry_not_before') if key in existing}
+            elif (model is not None and existing['phase'] == 'deferred'
+                  and evidence(store, existing['id']).get('script_outcome') == 'waiting_for_model_input'):
+                if existing.get('finished_at', 0) + 60 > time.time():
+                    continue
+                identity = uuid.uuid5(uuid.NAMESPACE_URL, f'model-input-resume:{ticket["id"]}:{existing["id"]}').hex
             elif ticket.get('training_priority') and existing['phase'] == 'error':
                 decision = recovery_plan(store, existing, settings())
                 if not decision['retry']:
@@ -339,11 +384,18 @@ def candidates(store):
                'retry_index': parent.get('retry_index', 0), 'no_email': not ticket['email'] and not promotion,
                **({'resume_ticket_id': ticket['id']} if ticket.get('training_priority') else {}),
                **retry,
-               **({'script_email_enabled': False} if promotion else {})}
+               **({'script_email_enabled': False} if promotion else {}),
+               **({'model_update_work_id': parent.get('model_update_work_id') or parent.get('id') or identity,
+                   'model_update_model': model.full_name, 'model_update_build': ticket.get('model_build')}
+                  if model is not None else {})}
 
 
-def candidate(store, *, unified=False):
+def candidate(store, *, unified=False, omit=frozenset(), include_updates=True):
     waiting = candidates(store)
+    if not include_updates:
+        waiting = (row for row in waiting if not row.get('model_update_model'))
+    if omit:
+        waiting = (row for row in waiting if row.get('resume_ticket_id', row['id']) not in omit)
     if not unified:
         return next(waiting, None)
     from .training_scheduler import PRIORITY

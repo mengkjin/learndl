@@ -377,12 +377,15 @@ function createModelTicket(model,operation){
  });
  body.append(submit);
 }
-let ticketSignature;
-const ticketStateKey=tickets=>JSON.stringify(tickets.map(ticket=>[ticket.id,ticket.status]));
+let managementSignature;
+const managementStateKey=(tickets,warnings)=>JSON.stringify([
+ tickets.map(ticket=>[ticket.id,ticket.status]),
+ warnings.map(warning=>[warning.id,warning.title,warning.fields.map(field=>[field.label,field.value])]),
+]);
 async function renderManagement(data){
  const pane=$('management');$('management-error').textContent='';
- const {records,tickets=[],ticket_host:ticketHost}=data??await (await api('/api/model-management')).json();
- ticketSignature=ticketStateKey(tickets);
+ const {records,tickets=[],ticket_host:ticketHost,warnings=[]}=data??await (await api('/api/model-management')).json();
+ managementSignature=managementStateKey(tickets,warnings);
  const table=element('table'),head=table.createTHead(),titles=head.insertRow(),
  body=table.createTBody(),scroll=element('div'),toolbar=element('div'),countLabel=element('small');
  scroll.className='management-table';scroll.append(table);toolbar.className='toolbar';
@@ -512,6 +515,14 @@ async function renderManagement(data){
 
  const rejected=records.filter(model=>model.last_ticket?.status==='rejected');
  const alerts=element('div');alerts.setAttribute('role','alert');
+ for(const warning of warnings){
+  const details=element('details');
+  details.append(localized(element('summary'),()=>tr(...warning.title)+' · '+tr(...warning.source)));
+  for(const field of warning.fields||[]){
+   details.append(localized(element('p'),()=>tr(...field.label)+' '+field.value));
+  }
+  alerts.append(details);
+ }
  for(const model of rejected){
   alerts.append(button(tr('服务器拒绝工单','Server ticket rejected')+' · '+model.name+' · '+model.build,
    ()=>openModelTicket(model.last_ticket)));
@@ -1412,7 +1423,7 @@ const ticketPoll=modelPage&&managing?setInterval(async()=>{
  refreshing=true;
  try{
   const data=await (await api('/api/model-management')).json();
-  if(ticketStateKey(data.tickets||[])!==ticketSignature)await renderManagement(data);
+  if(managementStateKey(data.tickets||[],data.warnings||[])!==managementSignature)await renderManagement(data);
  }catch(error){
   if(error.name!=='AbortError')$('management-error').textContent=t('catalogError')+' · '+error.message;
  }finally{refreshing=false;}

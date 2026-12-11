@@ -321,6 +321,10 @@ class BaseTrainer(BasePipeline):
         from src.automation.scheduling.training_maintenance import checkpoint, checkpoint_group
         from src.proj.util.script.fit_lock import FitLockNN
 
+        from src.automation.scheduling.model_update_notifications import mark_phase
+
+        mark_phase('setup')
+
         def admit_fit(config):
             if 'fit' in config.queue_of_stages:
                 resource = 'nn' if config.try_cuda and FitLockNN.enabled() else 'shared'
@@ -341,9 +345,21 @@ class BaseTrainer(BasePipeline):
             from src.automation.artifact_exchange.research import model_run
             tracker_label = self.config.model_name or self.config.full_module_name
             from src.res.model.util.lifecycle import ModelLifecycle
+            from src.res.model.util.hidden_source import resolve_hidden_sources
+            from src.res.model.util.hidden_provenance import lock_inputs
             from src.automation.scheduling.training_maintenance import validate_active_checkpoint
             from .resume_evaluation import EvaluationResume
             with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
+                if self.config.input_hidden_types:
+                    from src.shared.model_provenance import metadata_path, read_properties
+
+                    identity = read_properties(metadata_path(self.base_path.base, 'property.jsonl')).get('build', {})
+                    if identity.get('fingerprint') != self.config.value_dict['setup_hidden_build']:
+                        raise ValueError('Downstream hidden build changed between setup and execution')
+                    sources = resolve_hidden_sources(self.base_path, self.config.input_hidden_types, phase='execution')
+                    lock_inputs(output, self.base_path, sources)
+                    self.config.value_dict['hidden_sources'] = sources
+                    ModelLifecycle.configured(self.config)
                 if self.deferred_saves is None:
                     output.enter_context(AsyncSaver.verified_writes())
                 receipt = EvaluationResume.read_state(self.base_path.base)
@@ -355,6 +371,8 @@ class BaseTrainer(BasePipeline):
 
                 evaluation = EvaluationResume(self) if 'test' in self.queue_of_stages else None
                 test_only = 'fit' not in self.queue_of_stages
+                if evaluation is not None:
+                    evaluation.invalidate_hidden_predictions(receipt)
                 if evaluation is not None and test_only:
                     evaluation.plan(receipt)
                     self.logger.note(f'Resume evaluation path: {evaluation.route}')
@@ -370,6 +388,7 @@ class BaseTrainer(BasePipeline):
                 output.enter_context(model_run(self))
                 if evaluation is not None and evaluation.route == 'metrics':
                     with self.model_phase_log('test'):
+                        mark_phase('reports')
                         evaluation.repair()
                         self.wait_test_reports()
                     evaluation.finish()
@@ -378,12 +397,14 @@ class BaseTrainer(BasePipeline):
                 if 'data' in self.queue_of_stages:
                     if evaluation is not None and test_only:
                         self.data.resume_input = evaluation.short_input_window()
+                    mark_phase('data')
                     self.stage_data()
                     if 'fit' in self.queue_of_stages or 'test' in self.queue_of_stages:
                         checkpoint(self, after_stage='data')
 
                 if 'fit' in self.queue_of_stages:
                     with self.model_phase_log('train'):
+                        mark_phase('fit')
                         self.stage_fit()
                     self.data.clear_disk_batches('fit')
                     if 'test' in self.queue_of_stages:
@@ -393,10 +414,12 @@ class BaseTrainer(BasePipeline):
                     if not test_only:
                         evaluation.begin()
                     with self.model_phase_log('test'):
+                        mark_phase('test')
                         self.stage_test()
                     self.data.clear_disk_batches('test')
 
                 # Finalize the in-memory summary and reports before releasing admission.
+                mark_phase('reports')
                 self.stage_summary()
                 if evaluation is not None:
                     evaluation.finish()
@@ -474,6 +497,8 @@ class BaseTrainer(BasePipeline):
         from src.res.model.util.model_properties import track_phase
         from src.automation.scheduling.training_maintenance import checkpoint, checkpoint_group
 
+        from src.automation.scheduling.model_update_notifications import completed_node
+
         with (FitLock.trainer_guard(try_cuda=self.config.try_cuda,
                                     respect_production=bool(self.config.lifecycle_promotion) or checkpoint_group() is not None),
               track_phase(self, 'initial_training')):
@@ -489,6 +514,7 @@ class BaseTrainer(BasePipeline):
                     self.on_fit_model_end()
                     from src.res.model.util.lifecycle import ModelLifecycle
                     ModelLifecycle.record_node(self)
+                    completed_node('fit', int(self.model_date), int(self.model_num))
                     self.record_model_work(self.data.datas.date[self.data.d0],
                                            self.data.datas.date[self.data.d1 - 1])
                     if self.status.model_num == self.config.model_num_list[-1]:

@@ -37,7 +37,8 @@ def _directory(root, notification_id):
 
 
 def retain(root, message, *, notification_id=None, override=None, main_task=False,
-           smtp=True, task=None, volumes: tuple[Path, ...] | list[Path] = ()):
+           smtp=True, task=None, volumes: tuple[Path, ...] | list[Path] = (),
+           metadata_fields: dict[str, str] | None = None):
     """Commit an immutable logical message. SMTP callers keep their own retry policy."""
     from src.proj.util.web.mail_package import fingerprint, wire
 
@@ -50,6 +51,8 @@ def retain(root, message, *, notification_id=None, override=None, main_task=Fals
         metadata = mail_metadata(owner, notification_id)
         if task is not None:
             metadata['task'] = task
+        if metadata_fields:
+            metadata.update({key: metadata_fields[key] for key in ('task', 'mail_type', 'status') if key in metadata_fields})
         notification_id = metadata['notification_id']
         folder = real_tree(_directory(root, notification_id))
         signature = fingerprint(message, normalize_body_newlines=True, normalize_header_folding=True)

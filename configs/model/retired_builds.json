@@ -1,0 +1,7 @@
+{
+  "566853bab4a04256807afcf50d0e5604": {"model": "boost@lgbm@gru_day_lgbm", "reason": "Retired by operator after the 2026-12-11 hidden source incident. Historical source build unverified."},
+  "e46c50db8bad45b79c4b520a34d66380": {"model": "boost@lgbm@lgbm_of_hidden", "reason": "Retired by operator after the 2026-12-11 hidden source incident. Historical source build unverified."},
+  "dcee8e7a0e2440bfad9d9c740f956468": {"model": "boost@lgbm@lgbm_of_hidden@2", "reason": "Retired by operator after the 2026-12-11 hidden source incident. Historical source build unverified."},
+  "0089891b58da4cf59bc2d886b470e099": {"model": "boost@lgbm@lgbm_of_hidden_fast", "reason": "Retired by operator after the 2026-12-11 hidden source incident. Historical source build unverified."},
+  "b5e14fa782694f8385240afd92fc7a51": {"model": "boost@lgbm@lgbm_of_hidden_fast@2", "reason": "Retired by operator after the 2026-12-11 hidden source incident. Historical source build unverified."}
+}

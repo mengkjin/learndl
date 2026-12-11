@@ -346,6 +346,10 @@ class PredRecorder(TrainerPipeline):
             return
         new_preds = pd.concat(self.pred_dict.values())
         self.save_preds(new_preds , self.model_date , self.model_num , append = True , async_save = True)
+        from src.automation.scheduling.model_update_notifications import completed_node
+
+        if not new_preds.empty:
+            completed_node('test', int(self.model_date), int(self.model_num))
         self.pred_dict.clear()
         self.updated_test_nodes.add(int(self.model_date))
 

@@ -108,6 +108,15 @@ class RunStore:
             return [row[0] for row in connection.execute('SELECT task_id FROM task_links WHERE run_id=?', (run_id,))]
 
     def event(self, run: dict, kind: str, detail: str, *, awaiting_exit: bool = False) -> bool:
+        if kind in {'started', 'finished'} and run.get('model_update_work_id'):
+            from .model_update_notifications import enabled_for
+            if enabled_for(run):
+                if kind != 'started':
+                    return False
+                with self.connect() as connection:
+                    connection.execute('INSERT OR IGNORE INTO events VALUES (?,?, -1)',
+                                       (f'{run["id"]}:started', json.dumps(dict(run=run, detail=detail, kind=kind))))
+                return False
         body = json.dumps({'run': run, 'detail': detail, 'kind': kind})
         with self.connect() as connection:
             inserted = connection.execute('INSERT OR IGNORE INTO events(id,body,sent) VALUES (?,?,?)',
@@ -365,6 +374,13 @@ def finish_idle_event(store: RunStore, run: dict, detail: str) -> None:
     if run.get('returncode') == 75 and 'term_at' not in run:
         run['phase'] = 'deferred'
         store.put(run)
+    if run.get('model_update_work_id'):
+        from .model_update_notifications import enabled_for, finish
+        from .recovery import evidence
+
+        if enabled_for(run):
+            finish(store, run, evidence(store, run['id']), detail)
+            return
     if not idle_exit_needs_email(store, run):
         return
     # Preserve the outcome context even if a later manual run replaces worklist state.
@@ -567,17 +583,24 @@ def _send_operator_stop(sender: Any, event_id: str, event: dict, mail_options: d
 
 def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
     store = store or RunStore()
+    from .model_update_notifications import deliver as deliver_model_updates, enabled_for
+
     _recover_operator_task_events(store)
+    success = deliver_model_updates(sender, store)
     with store.connect() as connection:
         rows = connection.execute('SELECT id,body FROM events WHERE sent=0').fetchall()
-    success = True
     for event_id, body in rows:
         event = json.loads(body)
         run = event['run']
+        model_update = enabled_for(run)
+        if event['kind'] in {'started', 'finished'} and model_update:
+            with store.connect() as connection:
+                connection.execute('UPDATE events SET sent=-1 WHERE id=?', (event_id,))
+            continue
         promotion = run.get('task_kind') == 'model_promotion' or run.get('training_priority') == 'promotion'
         mail_options = ({'recipient': run.get('recipient') or run.get('config', {}).get('recipient')}
                         if run.get('task_kind') == 'rl_experiment' else {})
-        if run.get('no_email'):
+        if run.get('no_email') and not (model_update and event['kind'] == 'failed'):
             with store.connect() as connection:
                 connection.execute('UPDATE events SET sent=-1 WHERE id=?', (event_id,))
             continue

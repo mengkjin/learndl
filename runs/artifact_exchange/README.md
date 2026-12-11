@@ -345,6 +345,26 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
 SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通知仅更新本机 SMTP 状态。
 共享目录临时不可用时，已有的归档 worker 会重试。接收端的到达时间仍取决于 Syncthing 同步和导入周期。
 
+### 日更 trading_ports 附件交付
+
+在本机已有的接收器配置 `.local_resources/artifact_exchange/config.json` 中加入以下字段。
+目标目录必须已存在。`trading_ports_mail_host` 填发布端的固定 `source_host`。
+`trading_ports_mail_since` 可选，按 CSV 文件名中的交易日期过滤，包含起始日。
+
+```json
+{
+  "trading_ports_mail_dir": "~/workspace/share/trading/gtja/trading_ports",
+  "trading_ports_mail_host": "mengkjin-server",
+  "trading_ports_mail_since": "20261210"
+}
+```
+
+接收器每轮检查已落盘的成功 `daily_update` 邮件，并校验 `trading_ports.YYYYMMDD.csv`
+附件。保留带日期的原文件名。同名附件以邮件创建时间较新的版本为准，内容变化时原子替换，
+已有相同内容时直接登记。交付失败会写入 `receiver.log` 并在下一轮重试，邮件档案继续保留。
+可用 `.venv/bin/python -m src.automation.artifact_exchange receive --once` 立即检查一次。
+现有 Mac 接收任务每五分钟加载配置，无需重新安装。移除 `trading_ports_mail_dir` 可停止交付。
+
 ## 10. 0.7.2 目录迁移与历史邮件补投
 
 空环境会以当前代码版本建账并跳过这些历史补丁。迁入旧环境的文件时，先恢复原版本台账。
@@ -456,6 +476,12 @@ normalized historical capture path in `build.json` under `layout_aliases`, so la
 packets for an old path update its own file. Adoption keeps those routes. If the
 two indexes disagree on a route, adoption stops before moving either build. Upgrade receivers before publishers. See the
 [model layout runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
+
+Model builds also deliver `metadata/hidden_sources.json`,
+`metadata/hidden_node_inputs.json`, and `metadata/model_retirement.json` when present. These files travel with the
+original build fingerprint and are retained in full model archives even when
+snapshot caches are omitted. Update the receiver before publishing these
+metadata files.
 
 Compact training workbooks in `results/metrics/` travel in ordinary model-build
 packages. The receiver indexes them at the same relative path, so Project Console

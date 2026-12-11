@@ -8,8 +8,10 @@ import pandas as pd
 import gc , torch
 
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cached_property
-from typing import Any , Callable
+from typing import Any , Callable, TYPE_CHECKING
 from pathlib import Path
 
 from src.proj import CALENDAR , Const, MACHINE , Base , Proj , Dates
@@ -25,6 +27,13 @@ from .batch_input_loader import DataloaderParam , BatchInputLoader
 from .data_callback import DataCallbacks
 from .operations import DataOperator
 from .prenorm import PrenormOperator
+from ..hidden_provenance import checkpoint
+from ..hidden_source import (
+    hold_hidden_sources, resolve_hidden_sources,
+)
+
+if TYPE_CHECKING:
+    from src.res.model.model_module.application.predictor import ArchivedPredictorModel
 
 __all__ = ['DataModule']
 
@@ -242,19 +251,14 @@ class DataModule(Base.BoundLogger):
         if self.input_type not in ['hidden' , 'combo'] or not self.input_keys_hidden: 
             return
         import gc
-        from src.res.model.model_module.application import ArchivedPredictorModel
         self.logger.stdout(f'Ensuring hidden values for {self.input_keys_hidden}')
 
-        with Proj.vb.temporary_vb('max'):
-            for hd_key in self.input_keys_hidden:
-                hd_model = ArchivedPredictorModel.from_model_str(hd_key)
-                assert hd_model.model_dates.size > 0 , f'hidden model {hd_key} has no model dates'
+        with Proj.vb.temporary_vb('max'), self.hidden_predictors('data') as predictors:
+            for hd_key, hd_model in predictors:
                 hd_model_hd_dates : dict[int,list[int]] = defaultdict(list)
 
                 for model_date in self.model_date_list:
-                    assert hd_model.model_dates[0] <= model_date , \
-                        f'hidden model {hd_key} has no model date before {model_date}'
-                    hd_model_date = hd_model.model_dates[hd_model.model_dates <= model_date][-1]
+                    hd_model_date = self.hidden_checkpoint(hd_key, hd_model, int(model_date))
 
                     # fit dates
                     if 'fit' in self.config.queue_of_stages:
@@ -445,21 +449,36 @@ class DataModule(Base.BoundLogger):
         """additional input prepare for hidden input , calculate hiddens and temporary store them"""
         if self.input_type not in ['hidden' , 'combo'] or not self.input_keys_hidden: 
             return
-        from src.res.model.model_module.application import ArchivedPredictorModel
-        
         hd_dates = self.y_date[self.step_idx]
 
-        for hd_key in self.input_keys_hidden:
-            hd_model = ArchivedPredictorModel.from_model_str(hd_key)
-            assert hd_model.model_dates.size > 0 , f'hidden model {hd_key} has no model dates'
-            assert hd_model.model_dates[0] <= self.model_date , f'hidden model {hd_key} has no model date before {self.model_date}'
-            model_date = hd_model.model_dates[hd_model.model_dates <= self.model_date][-1]
-            bd_block = hd_model.hidden_block(
-                hd_dates , model_date , align_secid = self.datas.secid , align_date = self.datas.date ,
-                include_pred = self.config.input_hidden_include_pred)
-            self.datas.x[hd_key] = bd_block
+        with self.hidden_predictors(self.stage) as predictors:
+            for hd_key, hd_model in predictors:
+                model_date = self.hidden_checkpoint(hd_key, hd_model, int(self.model_date))
+                bd_block = hd_model.hidden_block(
+                    hd_dates, model_date, align_secid=self.datas.secid, align_date=self.datas.date,
+                    async_save=False, include_pred=self.config.input_hidden_include_pred)
+                self.datas.x[hd_key] = bd_block
         self.config.update_data_param(self.datas.x)
-    
+
+    @contextmanager
+    def hidden_predictors(self, phase: str) -> Iterator[list[tuple[str, ArchivedPredictorModel]]]:
+        from src.res.model.model_module.application.predictor import ArchivedPredictorModel
+
+        config = self.config
+        sources = config.value_dict.get('hidden_sources')
+        if sources is None:
+            sources = resolve_hidden_sources(config.base_path, config.input_hidden_types, phase=phase)
+        with hold_hidden_sources(config.base_path, sources, phase=phase):
+            yield [(key, ArchivedPredictorModel.from_hidden_source(source))
+                   for key, source in zip(self.input_keys_hidden, sources, strict=True)]
+
+    def hidden_checkpoint(self, key: str, predictor: ArchivedPredictorModel, model_date: int) -> int:
+        source = predictor.bound_hidden_source
+        if source is None:  # Unbound representations have no provenance record.
+            return int(predictor.model_dates[predictor.model_dates <= model_date][-1])
+        return checkpoint(self.config.base_path, source, model_date, phase=self.stage,
+                          index=self.input_keys_hidden.index(key) + 1)
+
     def setup_loader_static(self) -> None:
         if self.day_len == 0:
             self.emptry_dataloader()

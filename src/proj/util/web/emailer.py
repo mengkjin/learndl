@@ -438,7 +438,8 @@ class Email(BoundLogger, metaclass=NoInstance):
              project_attachments: bool = False, title_prefix: str | None = f'Learndl [{MACHINE.nickname}]:',
              confirmation_message: str = '', queue_on_failure: bool = True,
              delivery_id: str | None = None, mail_sync: bool | None = None,
-             archive_task: bool = False, already_retained: bool = False) -> bool:
+             archive_task: bool = False, already_retained: bool = False,
+             archive_metadata: dict[str, str] | None = None) -> bool:
         """Prepare bounded mail; True only when all parts have SMTP acceptance.
 
         Automatic mail has a single durable outbox owner. External callers use
@@ -455,9 +456,16 @@ class Email(BoundLogger, metaclass=NoInstance):
         if already_retained and not delivery_id:
             raise ValueError('An already retained notification requires its delivery ID')
         notice = delivery_id if already_retained else cls.retain_notification(
-            message, override=mail_sync, main_task=archive_task, notification_id=delivery_id, smtp=smtp)
+            message, override=mail_sync, main_task=archive_task, notification_id=delivery_id, smtp=smtp,
+            metadata_fields=archive_metadata)
         if not smtp:
             return False
+        if archive_metadata:
+            from src.automation.artifact_exchange.mail_spool import retained_message
+
+            if not notice or (original := retained_message(PATH.email_outbox, notice)) is None:
+                return False
+            message = original
         if not queue_on_failure:
             sent = cls.send_with_smtplib(message, recipient, confirmation_message, delivery_id=delivery_id,
                                          archive=False)

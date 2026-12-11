@@ -346,6 +346,45 @@ class ExchangeTest(unittest.TestCase):
         finally:
             CURRENT_TASK.reset(token)
 
+    def test_daily_trading_attachment_retries_and_keeps_newest_version(self):
+        from dataclasses import replace
+        from email.message import EmailMessage
+        from src.automation.artifact_exchange.mail_archive import publish_archive
+
+        target = self.root / 'downstream'
+        config = replace(self.rec, trading_ports_mail_dir=target,
+                         trading_ports_mail_host=self.pub.source_host,
+                         trading_ports_mail_since='20261210')
+        name = 'trading_ports.20261210.csv'
+
+        def send(day, data, status='Success', task='daily_update'):
+            message = EmailMessage()
+            message.set_content('Daily update')
+            for filename in (name, 'trading_ports.20261209.csv', 'other.csv'):
+                message.add_attachment(data, maintype='text', subtype='csv', filename=filename)
+            return publish_archive(self.pub, message, {
+                'notification_id': f'daily-{day}', 'created_at': f'2026-12-{day:02d}T00:00:00+00:00',
+                'task': task, 'status': status,
+            })
+
+        send(12, b'latest')
+        received, failed = receive(config)
+        self.assertEqual(failed['status'], 'failed')
+        target.mkdir()
+        csv = target / name
+        csv.write_bytes(b'previous manual copy')
+        self.assertEqual(receive(config)[0]['status'], 'trading_ports_delivered')
+        self.assertEqual(csv.read_bytes(), b'latest')
+        self.assertTrue(Path(received['target']).is_dir())
+
+        send(11, b'late old version')
+        send(13, b'failed version', status='Error')
+        send(14, b'other task', task='tracking_update')
+        self.assertEqual([row['status'] for row in receive(config)], ['received'] * 3)
+        self.assertEqual(list(target.iterdir()), [csv])
+        self.assertEqual(csv.read_bytes(), b'latest')
+        self.assertEqual(receive(config), [])
+
     def test_self_contained_mail_archive_and_trash(self):
         from datetime import datetime
         from email.message import EmailMessage

@@ -122,6 +122,7 @@ def automatic_schedule_config(config_kwargs: dict, model_kwargs: dict):
     Candidate selection is rechecked once before returning to start_model().
     """
     from .config import ModelConfig
+    from .hidden_source import HiddenSourceError, check_retired
     from .resume_validation import validate_resume
 
     schedule_name = config_kwargs['schedule_name']
@@ -155,6 +156,7 @@ def automatic_schedule_config(config_kwargs: dict, model_kwargs: dict):
                 if differences:
                     logger.note(f'Automatic resume: skip {path.base}; definition differs: {differences}')
                     continue
+                check_retired(path, phase='schedule_resume')
                 if saved.boost_head_config:
                     validate_saved_configs(path, boost_head=saved.boost_head_config.model_module)
                 # Validate archived artifacts without invoking start_model, which writes.
@@ -172,6 +174,8 @@ def automatic_schedule_config(config_kwargs: dict, model_kwargs: dict):
                     break
                 logger.note(f'Automatic resume: selected={path.base}; final_resume=True')
                 return chosen
+            except HiddenSourceError:
+                raise
             except (OSError, ValueError, AssertionError, KeyError, TypeError) as exc:
                 if not path.base.is_dir():
                     break

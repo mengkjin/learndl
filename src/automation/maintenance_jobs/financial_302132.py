@@ -82,10 +82,27 @@ def _execute(db, guard, reserve):
         if key in before.index or announced.get(key) != -85801602.4548:
             return 'waiting on data', 'reviewed 302132 FCFE is unavailable at its announcement'
         Logger.info('Verified 302132 FCFE on 20240829: -85801602.4548', vb_level=0)
-        values = PATH.read_json(PATH.resource / 'default_data' / 'maintenance' / f'{_REVISION}.json')
+        plan_path = PATH.resource / 'default_data' / 'maintenance' / f'{_REVISION}.json'
+        if not plan_path.is_file():
+            return 'waiting on data', f'302132 audited plan is unavailable: {plan_path.name}'
+        audited = PATH.read_json(plan_path)
+        expected = {f'fcfetop_{method}{suffix}' for method in ('qtr', 'ttm')
+                    for suffix in ('', '_rank1y', '_rank3y')}
+        if audited.keys() != expected or not all(audited.values()):
+            raise ValueError('302132 replay plan must contain the six audited FCFE factors')
+        values = {}
+        for name, items in audited.items():
+            guard(stage='values', item=f'inventory/{name}')
+            factor = FactorCalculator.get(name)
+            values[name] = [item for item in items if factor.target_path(item[0]).is_file()]
+        if not any(values.values()):
+            return 'waiting on data', 'No 302132 audited factor partitions are available on this host'
         changed_days = {day for targets in values.values() for day, _, _ in targets}
-        blocks = {frame: sorted(changed_days.intersection(map(int, DataBlock.preprocess_dates('value', frame))))
-                  for frame in _FRAMES}
+        blocks = {}
+        for frame in _FRAMES:
+            guard(stage='values', item=f'inventory/{frame}/value')
+            with DataBlock.preprocess_lock('value', frame):
+                blocks[frame] = sorted(changed_days.intersection(map(int, DataBlock.preprocess_dates('value', frame))))
         manifest = {'values': values, 'blocks': blocks}
         scope.mark('scope', 'manifest', manifest)
     values = manifest['values']

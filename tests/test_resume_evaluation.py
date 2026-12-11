@@ -50,6 +50,7 @@ class ResumeEvaluationTest(TestCase):
         self.pred_path = preds / '0.20170103.20170112.20170112.feather'
         scores[['submodel','date']].to_feather(self.pred_path)
         config = SimpleNamespace(Param={}, algo_config=SimpleNamespace(Param={}), value_dict={},
+                                 input_hidden_types=[],
                                  module_type='nn', beg_date=self.date, end_date=self.date,
                                  model_num_list=[0], submodels=['best'], is_resuming=True)
         self.trainer = SimpleNamespace(config=config, callback=SimpleNamespace(callbacks=[basic]),
@@ -277,13 +278,25 @@ class ResumeEvaluationTest(TestCase):
         result.path.write_text(json.dumps({'version': 0}))
         self.assertEqual(self.plan().route, 'full')
 
+    def test_hidden_versions_mark_only_changed_nodes_for_prediction_refresh(self):
+        from src.res.model.util.trainer.resume_evaluation import EvaluationResume
+
+        receipt = object.__new__(EvaluationResume)
+        overwritten = []
+        receipt.trainer = SimpleNamespace(record=SimpleNamespace(retrained_models=overwritten))
+        receipt.config = SimpleNamespace(model_num_list=[0, 1])
+        receipt.identity_fields = []
+        receipt.hidden_inputs = {'20240102': 'changed', '20240201': 'same'}
+        receipt.invalidate_hidden_predictions({'hidden_inputs': {'20240102': 'before', '20240201': 'same'}})
+        self.assertEqual(overwritten, [(20240102, 0), (20240102, 1)])
+
     def test_daily_force_check_reaches_build_planner_after_earlier_run(self):
         from src.api.pkgs import model as api
         recent = Mock(valid_value=True)
         with patch.object(api.DiskTTLCache, 'get', return_value=recent), patch.object(api, 'wrap_update') as dispatch:
             api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
             dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume testing',
-                                             force_resume=True, test_plot=False, wait_async_save=True)
+                                             force_resume=True, test_plot=False, wait_async_save=True, automatic=True)
 
     def test_configured_last_node_replay_uses_ordinary_test(self):
         with patch.object(type(Const.Model), 'resume_test_start', new_callable=PropertyMock, return_value='last_model_date'):

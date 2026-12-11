@@ -238,11 +238,15 @@ for the original `300114.SZ` disclosure on 2024-08-29. Its
 contains only stored dates where the supplement changes one of the six FCFE
 valuation factors and the stored value still differs from the corrected value.
 Each entry records the trading date, audited stored value and corrected value,
-with JSON null representing a missing value. The job compares the stored
-302132 value with the audited input before publishing,
+with JSON null representing a missing value. On first admission, the job records
+the intersection with local partitions. If no audited partition is present, the
+job waits for data. Before publishing, it compares the stored 302132 value
+with the audited input,
 then refreshes existing statistics and the affected dates of the `value`
 DataBlocks. Stage and item receipts are in
 `financial_pit_302132_v1/progress.sqlite` under the machine-local maintenance root.
+An unfinished formula rebuild discards its private `value` shards after the
+financial replay ledger changes, so a later publication cannot restore stale slices.
 
 The independent `citic_industry_repair` stages fetch CITIC level-one index
 histories in bounded requests, then fill absent keys or null closes in both
@@ -1261,11 +1265,37 @@ Production 自动更新同时遵守注册的截止日，从注册起点及其前
 非 production NN 和 boost 模型，缺口严格超过五个交易日才入队。到期前的正常训练间隔不算缺口。
 全库扫描在独立 training worker 中执行，扫描期间队列可接收新任务。扫描结束后重新比较优先级，
 模型开始运行时在模型锁内复核实际缺口。
+Hidden 输入预检返回 `input_issues`，记录下游指纹、输入位置、期望源、候选位置及恢复动作。
+缺失、归档、历史身份未确认、冲突或作废的 build 不入队，其他模型照常选择。入队后才发现的
+输入阻塞也会写入退出证据，与脚本异常的重试分开。恢复原 build 后，由下一轮扫描复核。
+[Hidden 输入排查与迁移](../../doc/workflows/training_run.md#hidden-source-builds)。
 同一构建和缺口的失败重试沿用闲时 worker 安装配置的退避、次数和资源限制；主动中止的请求不会重试。
 在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
+自动更新检查 hidden 固定源与 final `model_pred` 的依赖。先更新实际待办的上游，同一优先级内
+把可运行的依赖模型排在普通模型后面。上游锁暂时不可用时保留原恢复票据和模型身份。
+检测到循环时停止生产与非生产自动更新、自动续跑及日更中的模型补测，显示完整依赖链。
+生产批次在安全检查点停止，下一次生产批次从已保存的节点和评估记录重新对齐。
+修复循环后由下一次扫描恢复准入。独立的因子补测继续执行。
+
+项目控制台及模型管理显示生产 hidden 历史输入变化与循环依赖预警。Watchdog 使用现有邮件队列，
+按安装配置的时区自然日合并发送一次。生产输入变化待重训验收，循环待依赖修正。运维可在本机
+查看服务器同步状态。
 可恢复任务在 Setup、Data 以及有后续测试的 Fit 阶段结束时检查让出请求。训练中每个
 `model_date × model_num` 在权重及节点清单持久化后也检查请求。Setup 和 Data 的内存数据会在恢复时重新准备。
 非 production 追赶完成 Fit 后让出时，从测试阶段续跑。
+
+`non_production_updates.include_short_test` 默认为 `false`。已有 short-test 自动请求和维护续跑票据
+按资格变更取消。后续重新打开开关时，工作由新一轮扫描发现。手工调用继续接受明确指定的模型。
+
+非生产自动更新无启动邮件。成功按每台主机 10 个不同 build 发一封，每行记录模型全名和实际
+落盘的 fit/test 节点数。阶段回执按 `model_date × model_num` 去重，跨续跑和重试合并。
+暂时无资源、维护抢占或扫描失败时保留尾批。一次完整扫描确认无可执行候选且无在途更新，或
+首条待报成功已满 24 小时，即发送尾批。成功补算指标但未重新推理时记为 0/0。
+每个模型的独立故障只在首次打开时告警，重试及耗尽记录可在任务中心查看。
+
+任务中心和邮件档案使用“非生产模型更新”分类。升级后分别在服务器与本机运行
+`python -m src.api.task_monitor.model_update_history` 预览，再加 `--apply` 保存可重建的分类索引。
+旧邮件按来源主机和 Watchdog Run ID 匹配任务记录。通知与任务原件保留，重复运行可补齐晚到记录。
 
 独立追赶测试在当前日期各模型成员及均值预测写完后检查断点。重训触发的派生结果更新在同一测试阶段完成。
 测试结束后随即完成内存汇总、报告写盘和产物交接，再释放通道。非 production 对齐和续跑关闭绘图，继续写数值报告。

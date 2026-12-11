@@ -2,6 +2,16 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.31
+
+- 补充 600816 的历史资产负债表及 302132 对应的原始半年报 FCFE 披露。取值遵循公告日，持续维护按冻结范围更新因子、已有统计和 `value` DataBlock。302132 回放在本机仅处理已存在的审计分区，写入前核验原值。DataBlock 局部修复保留线上日期集合。[历史维护](configs/automation/README.md#continuous-data-maintenance)
+- Hidden 输入随下游保存源 build 指纹，并记录每个训练节点使用的上游检查点和内容版本。修复显式替换选错目录、已退役模型读取缓存、上游临时锁冲突丢失续跑票据，以及同一未恢复故障重复告警。登记五个历史下游 build 的作废决定。[训练与来源管理](doc/workflows/training_run.md#hidden-source-builds)
+- 自动模型更新和补测按 hidden 与 `model_pred` 依赖排序。循环依赖暂停自动模型更新，修正后恢复。项目控制台显示循环和生产 hidden 历史输入变化，Watchdog 每个自然日合并一次告警。已登记模型继续使用可用权重，受影响节点重训并验收后解除提醒。[运维说明](configs/automation/README.md)
+- 非生产模型自动更新默认排除 `st@`。启动免邮件，每十个成功模型汇总一次 fit/test 节点数，扫描清空或首条满 24 小时发送尾批。相同未恢复故障只发送首封。任务中心和邮件档案按活动身份或来源主机与 Run ID 归类，可在两端重建历史分类。[通知与历史索引](configs/automation/README.md)
+- 桌面端可选择自动升级。手动 Project Upgrade 拉取后检查 Watchdog 安装差异，按需登记延时安装。Watchdog 后台负责版本补丁，自动 Git 更新可在连续维护释放代码租约后推进。[升级说明](configs/automation/README.md#一条命令升级服务器)
+- 接收端可按来源主机将已验证的成功日更邮件中的交易 CSV 投递到指定位置。模型包可携带新的 hidden 来源、节点版本及作废元数据。先升级接收端，再发送新模型元数据。[交付说明](runs/artifact_exchange/README.md#日更-trading_ports-附件交付)
+- 本版无新增版本补丁。服务器上线前按现有流程核对训练 worker 与 Watchdog 的安装差异。上线后检查 302132 的正式回放回执，以及生产 GPU 更新和告警投递。
+
 ## v0.7.30
 
 - Project Upgrade 拉取后先验证本机所有缺失补丁，再按配置差异安装 Watchdog。服务器与桌面端遇到仅版本号变化、没有待执行补丁的升级时，可在训练或日更期间自动推进账本。实际数据补丁仍等待维护窗口。[升级说明](configs/automation/README.md#一条命令升级服务器)

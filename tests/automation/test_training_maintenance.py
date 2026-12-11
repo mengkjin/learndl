@@ -341,7 +341,12 @@ with guard:
         trainer.logger.paragraph.return_value = nullcontext()
         trainer.data.datas.date = [20240101]
         trainer.data.d0, trainer.data.d1 = 0, 1
-        trainer.on_fit_model_end.side_effect = lambda: events.append('dumped')
+        def dump_node():
+            trainer.model_date = trainer.status.model_date
+            trainer.model_num = trainer.status.model_num
+            events.append('dumped')
+
+        trainer.on_fit_model_end.side_effect = dump_node
         trainer.on_fit_model_date_end.side_effect = lambda: events.append('date closed')
         trainer.on_fit_end_after.side_effect = lambda: events.append('fit closed')
 
@@ -443,6 +448,7 @@ with guard:
 
         events = []
         trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'],
+                       config=Mock(input_hidden_types=[]),
                        callback=SimpleNamespace(callbacks=[]), deferred_saves=None, record=Mock(retrained_models=[]))
         for stage in ('setup', 'data', 'fit', 'test', 'summary'):
             getattr(trainer, f'stage_{stage}').side_effect = lambda name=stage: events.append(name)
@@ -477,6 +483,36 @@ with guard:
 
         AsyncSaver._register_future(failed, 'daily-test')
         self.assertEqual(AsyncSaver.wait_all('daily-test'), [])
+
+    def test_temporary_source_lock_preserves_resume_identity(self):
+        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.automation.scheduling.recovery import record
+
+        identity = 'b' * 32
+        work = 'a' * 32
+        parent = 'automatic-parent'
+        self.store.put({'id': parent, 'owner': 'idle_worklist', 'task_kind': 'non_production_model_update',
+                        'phase': 'deferred', 'returncode': 75, 'model_update_work_id': work})
+        model = SimpleNamespace(full_name='nn@gru@downstream')
+        maintenance.enqueue(maintenance.TrainingPaused(dict(
+            id=identity, entry='model_update', worklist=None, managed_parent=parent,
+            model_path=str(self.root / 'downstream'), email=False, schedule_name=None,
+            maintenance={'kind': 'git'},
+            model_build='fixed', training_priority='non_production')))
+        with (patch.object(maintenance, '_update_ticket_model', return_value=model),
+              patch('src.res.model.util.model_update.automatic_model_eligible', return_value=True),
+              patch('src.automation.scheduling.model_update_health.read_health', return_value={})):
+            request = next(maintenance.candidates(self.store))
+            self.store.put(request | dict(owner='idle_worklist', phase='running', started_at=time.time() - 120))
+            with (patch.object(idle_worklist, 'RunStore', return_value=self.store),
+                  patch.object(maintenance, 'execute', side_effect=AutomaticUpdateWaiting('source busy'))):
+                self.assertEqual(idle_worklist._run_child(identity), 75)
+            self.store.put(self.store.get(identity) | dict(phase='deferred', finished_at=time.time() - 61))
+            record(self.store, identity, script_outcome='waiting_for_model_input')
+            retry = next(maintenance.candidates(self.store))
+        self.assertNotEqual(retry['id'], identity)
+        self.assertEqual(retry['resume_ticket_id'], identity)
+        self.assertEqual(retry['model_update_work_id'], work)
 
     def test_worker_waits_for_maintenance_without_consuming_queued_resume(self):
         idle_worklist._queue({'id': 'resume', 'task': 'manual', 'version': 'resume',

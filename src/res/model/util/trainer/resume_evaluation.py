@@ -70,6 +70,9 @@ class EvaluationResume:
         self.metrics = np.array([], dtype=int)
         self.factor_dates = np.array([], dtype=int)
         self.identity = ''
+        self.hidden_inputs: dict[str, str] = {}
+        self.hidden_windows: dict[str, list[int]] = {}
+        self.identity_fields: list = []
         self.observed_labels = None
         self.started_ns = time_ns()
         self.market = int(CALENDAR.updated()) if self.can_record else 0
@@ -86,12 +89,24 @@ class EvaluationResume:
             self.preds_folder = trainer.record.folder_preds
             self.avg_folder = trainer.record.folder_avg_preds if self.detail else None
             cfg = self.config
-            self.identity = _digest([dict(cfg.Param), dict(cfg.algo_config.Param), cfg.beg_date,
+            identity = [dict(cfg.Param), dict(cfg.algo_config.Param), cfg.beg_date,
                                      cfg.end_date, trainer.use_data, Const.Model.resume_test_start,
                                      Const.Model.resume_fmp, Const.Model.resume_fmp_account,
                                      Const.Model.resume_factor_perf, cfg.model_num_list, cfg.submodels, FMP_RESUME_VERSION, GROUPING_VERSION,
-                                     cfg.value_dict.get('lifecycle_effective', {}).get('dependencies')])
+                                     cfg.value_dict.get('lifecycle_effective', {}).get('dependencies')]
+            self.identity_fields = identity
+            self._refresh_identity()
         self.route = 'full'
+
+    def _refresh_identity(self) -> None:
+        identity = self.identity_fields.copy()
+        if sources := self.config.value_dict.get('hidden_sources'):
+            from ..hidden_provenance import evaluation_inputs
+
+            self.hidden_inputs = {str(date): _digest(inputs) for date, inputs in
+                                  evaluation_inputs(self.config, self.hidden_windows).items()}
+            identity.extend([[source.binding for source in sources], self.hidden_inputs])
+        self.identity = _digest(identity)
 
     def outputs(self):
         paths = []
@@ -152,6 +167,19 @@ class EvaluationResume:
 
     def begin(self) -> None:
         self.mark_writing(self.base, self.trainer.record.retrained_models)
+
+    def invalidate_hidden_predictions(self, saved: dict) -> None:
+        if not self.hidden_inputs:
+            return
+        if saved.get('hidden_plan') == _digest(self.identity_fields) and saved.get('horizon') == self.input_end:
+            self.hidden_windows = saved.get('hidden_windows', {})
+            self._refresh_identity()
+        previous = saved.get('hidden_inputs', {})
+        marked = self.trainer.record.retrained_models
+        for day, digest in self.hidden_inputs.items():
+            if previous.get(day) != digest:
+                marked.extend((int(day), int(member)) for member in self.config.model_num_list
+                              if (int(day), int(member)) not in marked)
 
     def plan(self, state: dict | None = None):
         t = self.trainer
@@ -434,6 +462,13 @@ class EvaluationResume:
         t = self.trainer
         if self.can_record:
             self.dates = np.array(getattr(t.data, 'test_full_dates', []), dtype=int, copy=True)
+            if self.config.value_dict.get('hidden_sources') and self.route != 'metrics':
+                self.hidden_windows = {}
+                for date in t.data.model_date_list:
+                    scoped = self.dates[(self.dates > date) & (self.dates <= t.data.next_model_date(date))]
+                    if len(scoped):
+                        self.hidden_windows[str(int(date))] = [int(scoped[0]), int(scoped[-1])]
+                self._refresh_identity()
         if (self.can_record and self.config.module_type == 'linear' and self.config.input_final_types
                 and self.route != 'metrics' and not np.isin(t.data.data_dates, self.dates).all()):
             return  # A late final-source download can enable an earlier signal date.
@@ -466,7 +501,8 @@ class EvaluationResume:
             labels = None  # The source changed during this run. Probe again under the next lock.
         atomic_json(self.path, dict(version=2, identity=self.identity, horizon=horizon,
                     dates=self.dates.tolist(), dates_digest=_digest(self.dates.tolist()), market=self.market, outputs=self.outputs(),
-                    pending=missing.tolist(), label_state=labels,
+                    pending=missing.tolist(), label_state=labels, hidden_inputs=self.hidden_inputs,
+                    hidden_windows=self.hidden_windows, hidden_plan=_digest(self.identity_fields),
                     submodels=sorted(map(str, self.config.submodels)),
                     coverage=self.saved['coverage'] if self.route == 'metrics' else self.coverage,
                     basic_outputs=self.basic_outputs(),

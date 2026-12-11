@@ -16,6 +16,39 @@ from src.res.model.util import model_update
 
 
 class ModelUpdateTest(TestCase):
+    def test_fixed_source_error_exits_without_generic_retry(self):
+        from src.automation.scheduling import recovery
+        from src.res.model.util.hidden_source import HiddenSourceError, HiddenSourceIssue
+
+        issue = HiddenSourceIssue('retired', 'boost@lgbm@old', 'original', 'fit',
+                                  'Build retired', 'Create a new build')
+        request = {'id': 'run', 'model_plan': {'model': 'nn@gru@downstream'}}
+        with (patch.object(model_update, 'advance_model_update', side_effect=HiddenSourceError(issue)),
+              patch.object(recovery, 'record') as record):
+            self.assertEqual(model_update_work.execute(request, Mock()), 75)
+        evidence = record.call_args.kwargs
+        self.assertEqual(evidence['script_outcome'], 'blocked')
+        with patch.object(recovery, 'evidence', return_value=evidence):
+            row = {'id': 'run', 'returncode': 75, 'task_kind': model_update_work.TASK}
+            self.assertEqual(recovery.exit_reason(Mock(), row), 'model_inputs_blocked')
+            self.assertFalse(recovery.recovery_plan(Mock(), row, {})['retry'])
+
+    def test_nonproduction_skips_blocked_build_and_admits_another(self):
+        from src.automation.scheduling.runtime import RunStore
+
+        plans = [
+            {'model': 'blocked', 'reason': 'retired', 'input_issues': [{'code': 'retired'}],
+             'gap_sessions': 7, 'build': 'retired-build', 'target': 20261210},
+            {'model': 'ready', 'reason': 'due', 'gap_sessions': 6, 'build': 'new', 'target': 20261210,
+             'missing_nodes': [], 'missing_tests': [20261210], 'pending_metrics': []},
+        ]
+        with (TemporaryDirectory() as temporary,
+              patch.object(model_update_work, 'enabled', return_value=True),
+              patch.object(model_update, 'scan_model_updates', return_value=plans)):
+            candidate = model_update_work.candidate(RunStore(Path(temporary) / 'runs.sqlite'), 'unified')
+        assert candidate is not None
+        self.assertEqual(candidate['task'], 'ready')
+
     def test_worker_reopens_absolute_path_from_test_ticket(self):
         from src.proj import PATH
         from src.res.model.model_module.application.trainer import ModelTrainer
@@ -71,7 +104,7 @@ class ModelUpdateTest(TestCase):
             dates = [20261201, 20261202, 20261203, 20261204, 20261207]
             model = Mock(base=base, full_name='nn@gru@test', is_short_test=False)
             model.archive.return_value = base / 'archive'
-            config = Mock(beg_date=dates[0], model_num_list=[0], submodels=['best'], Param={},
+            config = Mock(beg_date=dates[0], model_num_list=[0], submodels=['best'], Param={}, input_hidden_types=[],
                           module_type='nn', boost_head_config=None, callbackes=['BasicTestResult'])
             config.model_config = MagicMock(beg_date=dates[0], end_date=dates[-1], input_type='final')
             weights = base / 'archive/0/20261203/best/state_dict.pt'
@@ -117,7 +150,7 @@ class ModelUpdateTest(TestCase):
         with TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             model = Mock(base=base, full_name='nn@gru@test', is_short_test=False)
-            config = Mock()
+            config = Mock(input_hidden_types=[])
             config.model_config.end_date = 20261112
             config.beg_date = 20270104
             with (patch.object(model_update, 'ModelConfig', return_value=config),
@@ -132,6 +165,8 @@ class ModelUpdateTest(TestCase):
         self.assertTrue(production['production'])
 
     def test_automatic_threshold_and_worker_mode(self):
+        from src.automation.scheduling.runtime import RunStore
+
         def plan(name: str, gap: int, reason='due'):
             return {'model': name, 'build': name, 'target': 20261204, 'missing_nodes': [],
                     'missing_tests': list(range(gap)), 'pending_metrics': [], 'gap_sessions': gap,
@@ -139,10 +174,10 @@ class ModelUpdateTest(TestCase):
 
         plans = [plan('five', 5), plan('six', 6), plan('unready', 8, 'waiting for model inputs')]
         installed = {'watchdog': {'jobs': {model_update_work.TASK: {'enabled': True}}}}
-        with (patch.object(model_update_work, 'installed_config', return_value=installed),
+        with (TemporaryDirectory() as temporary,
+              patch.object(model_update_work, 'installed_config', return_value=installed),
               patch.object(model_update, 'scan_model_updates', return_value=plans) as scan):
-            store = Mock()
-            store.owned.return_value = []
+            store = RunStore(Path(temporary) / 'runs.sqlite')
             self.assertIsNone(model_update_work.candidate(store, 'legacy'))
             scan.assert_not_called()
             self.assertIsNone(model_update_work.candidate(store, 'unified', selected='five'))

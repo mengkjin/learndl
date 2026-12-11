@@ -107,7 +107,8 @@ class ModelAPI:
                 Logger.skipping(f'Resume testing already done {record_entry.time_str} ...')
                 return
             with Proj.vb.temporary_vb(1):
-                wrap_update(ModelTrainer.resume_testing , 'resume testing' , force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)
+                wrap_update(ModelTrainer.resume_testing, 'resume testing', force_resume=force_resume,
+                            test_plot=test_plot, wait_async_save=wait_async_save, automatic=True)
                 record_entry.put(True , ttl_hours = 24)
         else:
             ModelTrainer.resume_testing(force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)

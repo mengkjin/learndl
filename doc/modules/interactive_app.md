@@ -26,7 +26,7 @@ The command without `--restart` reuses a responding controller. The controller h
 
 If a legacy controller does not accept a restart, on Linux use `ss -ltnp 'sport = :8500'` to find the listener. Verify its command with `ps -p PID -o pid=,args=` and its checkout with `readlink /proc/PID/cwd`. After confirming it is the checkout's `src.api.learndl_monitor --serve` process and no upgrade is underway, run `kill -TERM PID`. Check that the port is free, then run the server restart command from the current checkout.
 
-Project Console includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters.
+Project Console includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters. Project Console warnings and Model Management show automatic model dependency cycles and production hidden input changes. The desktop reads the server's last published warning snapshot.
 
 Model Preview opens `basic_test.tar` and `detailed_alpha_data.tar` in the
 worksheet viewer. Select a sheet to see its header and sample rows. The full

@@ -1025,6 +1025,7 @@ class ModelConfig(BaseModelConfig):
         self.set_vb(vb_level , indent)
         self.lifecycle_repair = bool(kwargs.pop("lifecycle_repair", False))
         self.lifecycle_promotion = kwargs.pop('lifecycle_promotion', None)
+        self.prepared_build = kwargs.pop('prepared_build', None)
         self.preserve_saved_config = bool(kwargs.pop('preserve_saved_config', False))
         from src.res.model.util.lifecycle import ModelLifecycle
         self.lifecycle_options = ModelLifecycle.training_options(
@@ -1102,6 +1103,9 @@ class ModelConfig(BaseModelConfig):
     def start_model(self, *, before_prepare=None):
         self.start_time = datetime.now()
         self.process_parser()
+        from src.res.model.util.hidden_source import check_retired
+
+        check_retired(self.base_path, phase='setup')
         if 'fit' in self.queue_of_stages and MACHINE.cuda_server:
             from src.automation.scheduling.cuda_health import require_training_cuda
             require_training_cuda()
@@ -1116,14 +1120,55 @@ class ModelConfig(BaseModelConfig):
             return self._prepare_model(source)
 
     def _prepare_model(self, source: Path | None):
+        from src.shared.model_provenance import metadata_path, read_properties
+        from src.res.model.util.lifecycle import ModelLifecycle
+        from src.res.model.util.hidden_source import check_retired, hold_hidden_sources, resolve_hidden_sources
+
+        model = self.base_path
+        binding = metadata_path(model.base, 'hidden_sources.json')
+        if self.prepared_build and not binding.is_file():
+            raise ValueError('Prepared replacement is missing its hidden binding')
+        if not self.input_hidden_types and not binding.is_file():
+            saved = get_config_dict(model.conf_file('model'))
+            if (saved.get('input.hidden.types') and
+                    (saved.get('input.type') == 'hidden' or
+                     (saved.get('input.type') == 'combo' and 'hidden' in saved.get('input.combo.types', [])))):
+                raise ValueError('Saved hidden inputs cannot be removed from an existing model build')
+            if model.base.is_dir() and model.module_type in ('nn', 'boost'):
+                with ModelLifecycle(model.base).lock(existing_only=True):
+                    check_retired(model, phase='setup')
+                    return self._prepare_model_files(source)
+            return self._prepare_model_files(source)
+        with ModelLifecycle(model.base).lock():
+            has_outputs = (any(model.archive().glob('*/*/*/*.pt'))
+                           or metadata_path(model.base, 'model_manifest.json').exists()
+                           or metadata_path(model.base, 'evaluation_manifest.json').exists())
+            identity = read_properties(metadata_path(model.base, 'property.jsonl')).get('build', {})
+            if self.prepared_build and (identity.get('fingerprint') != self.prepared_build
+                                        or has_outputs or not binding.is_file()):
+                raise ValueError('Prepared hidden replacement no longer matches its empty target build')
+            start_fit = 'fit' in self.queue_of_stages and not self.is_resuming
+            fresh = start_fit and not has_outputs and not model.conf_file('model').exists()
+            selected = resolve_hidden_sources(model, self.input_hidden_types, phase='setup', initial=fresh)
+            if start_fit and has_outputs:
+                raise ValueError('A fresh hidden training run requires a new downstream build directory')
+            with hold_hidden_sources(model, selected, phase='setup'):
+                prepared = self._prepare_model_files(source, hidden=selected)
+                self.value_dict['setup_hidden_build'] = read_properties(
+                    metadata_path(model.base, 'property.jsonl'))['build']['fingerprint']
+                return prepared
+
+    def _prepare_model_files(self, source: Path | None, *, hidden=None):
         from src.res.model.util.resume_validation import validate_resume
         from src.res.model.util.lifecycle import ModelLifecycle
+        from src.res.model.util.hidden_source import persist_hidden_sources
+        from src.res.model.util.model_identity import build_identity
         ModelLifecycle.validate_entry(self)
         if not self.lifecycle_repair:
             validate_resume(self)
         existed = self.base_path.base.exists()
-        reset = "fit" in self.queue_of_stages and not self.is_resuming and existed
-        if "fit" in self.queue_of_stages and not self.is_resuming:
+        reset = hidden is None and "fit" in self.queue_of_stages and not self.is_resuming and existed
+        if hidden is None and "fit" in self.queue_of_stages and not self.is_resuming:
             if self.base_path.base.exists():
                 if (not self.short_test and not self.base_path.is_null_model and self.base_path.is_resumable):
                     raise Exception(f"{self.model_name} resumable , re-train has to delete folder manually")
@@ -1133,14 +1178,16 @@ class ModelConfig(BaseModelConfig):
         if self.module_type == 'linear':
             from src.res.model.util.linear_lifecycle import prepare_linear_run
             prepare_linear_run(self)
+        if hidden is not None:
+            build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
+            persist_hidden_sources(self.base_path, hidden)
         ModelLifecycle.prepare(self)
         self.base_path.mkdir(model_nums=self.model_num_list, exist_ok=True)
         if source is not None:
             from src.res.model.util.schedule_output import save_model_source
             save_model_source(self.base_path, source)
-        from src.res.model.util.model_identity import build_identity
-
-        build_identity(self.base_path.base, fresh=not existed, reset=reset)
+        if hidden is None:
+            build_identity(self.base_path.base, fresh=not existed, reset=reset)
         dump_kwargs = {'overwrite': (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config,
                        'vb_level': 'never'}
         ModelLifecycle.dump_training_config(self, dump_kwargs)
@@ -1418,6 +1465,8 @@ class ModelConfig(BaseModelConfig):
                     value = int(input(f"Which Model to Resume?"))
                     assert value in candidates, (f"value {value} is not in candidates_indices {candidates}")
         elif value == 0:
+            if self.prepared_build:
+                return
             if self.manual_deletion_required:
                 value = self.base_path.find_new_index(folder_not_exist=True)
             else:

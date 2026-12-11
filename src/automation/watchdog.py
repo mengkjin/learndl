@@ -205,6 +205,20 @@ def _run_email_outbox(context: _WatchdogContext) -> JobResult:
     from src.proj.util.web.emailer import Email
     from src.automation.artifact_exchange.mail_spool import deliver_pending
 
+    if MACHINE.cuda_server and MACHINE.updatable:
+        from src.automation.scheduling.model_update_health import inspect_health, read_health
+        from src.automation.scheduling.config import installed_config
+        from src.api.pkgs.notification import NotificationAPI
+
+        try:
+            health = read_health()
+            if time.time() - health.get('drift_checked_at', 0) >= 300:
+                inspect_health(refresh_alerts=True)
+                health = read_health()
+            if config := installed_config():
+                NotificationAPI.model_update_warnings(health, host=config['host'], timezone=config['timezone'])
+        except Exception as exc:
+            Logger.warning(f'Model update warning inspection failed: {exc}')
     try:
         stats = Email.retry_pending()
     finally:

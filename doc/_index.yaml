@@ -91,6 +91,7 @@
 - doc: doc/modules/trading.md
   sources:
     - src/res/trading/
+    - src/automation/artifact_exchange/trading_ports_mail.py
     - src/api/pkgs/trading.py
     - src/api/pkgs/summary.py
     - configs/strategy/trading_port.yaml
@@ -135,6 +136,9 @@
     - src/shared/model_provenance.py
     - src/res/model/util/lifecycle.py
     - src/res/model/util/model_update.py
+    - src/res/model/util/model_update_graph.py
+    - src/res/model/util/hidden_provenance.py
+    - src/automation/scheduling/model_update_health.py
     - src/automation/scheduling/training_maintenance.py
     - scripts/.version_patch/0.7.23/
     - src/res/model/analytic/compare/README.md

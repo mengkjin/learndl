@@ -314,7 +314,17 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
                     if not relevant:
                         return True
                     repair_bounds = (min(relevant), max(relevant)) if isinstance(guard, Checkpoint) else None
-                    if not rebuild_block(repair, repair.revision, cast(Literal['fit', 'predict'], frame), key, repair_bounds=repair_bounds):
+                    source_stamps = None
+                    if key == 'value':
+                        source_stamps = {}
+                        for revision in ('financial_pit_600816_v1', 'financial_pit_302132_v1'):
+                            source = PATH.local / MACHINE.name / revision / 'progress.sqlite'
+                            try:
+                                source_stamps[revision] = source.stat().st_mtime_ns
+                            except FileNotFoundError:
+                                source_stamps[revision] = 0
+                    if not rebuild_block(repair, repair.revision, cast(Literal['fit', 'predict'], frame), key,
+                                         repair_bounds=repair_bounds, source_stamps=source_stamps):
                         return False
                     repair.mark('stage_complete', identity)
                     return True
