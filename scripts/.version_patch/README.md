@@ -135,9 +135,10 @@ verification outcome, plus periodic processed counts during long stages.
 
 On an initialized host, the desktop Monitor worker and the Watchdog Git worker
 automatically advance the applied version when the committed checkout contains
-no pending migrations. Project Upgrade and manual patch apply use the same
-ledger transaction. Business tasks can keep their shared leases throughout.
+no pending migrations. Business tasks can keep their shared leases throughout.
 A pending patch, unfinished attempt or interface recovery uses normal maintenance.
+Server CLI Project Upgrade leaves patch processing to the Watchdog Git worker
+and proceeds directly to the installation check. See the [server upgrade runbook](../../configs/automation/README.md#一条命令升级服务器).
 
 Scheduling and Watchdog installation has its own warning and preview.
 Run the displayed `plan --diff` and `defer` commands on the target server

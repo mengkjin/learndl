@@ -611,7 +611,7 @@ managed bootstrap to enable migration checks before new business work.
 
 Watchdog 的 Git 定时轮询先更新私有远端引用，再处理本机补丁账本和 checkout 准入。远端发现无需业务独占锁，工作目录有改动或本机已有待应用补丁时也可查看。项目管理的版本页分别显示本机代码、已应用数据版本、远端版本和从本机账本推算的远端补丁清单。抓取失败时保留上一次成功采样和采样时间。账本不可读时仍显示远端版本，补丁清单标为不可用。远端清单供查看，实际 checkout 和补丁继续使用原有锁、兼容性和校验流程。
 
-已初始化账本的主机在补丁清单为空时，由本机项目控制台后台或 Watchdog 自动确认数据版本。手动升级也使用此路径。校验当前提交、补丁目录和恢复状态后，仅更新账本，运行中的训练、日更可继续持有共享租约。
+已初始化账本的主机在补丁清单为空时，由本机项目控制台后台或 Watchdog 自动确认数据版本，包括手动拉取后的版本变化。校验当前提交、补丁目录和恢复状态后，仅更新账本，运行中的训练、日更可继续持有共享租约。
 
 CLI Hub 的第一项 **Project Upgrade** 会在新分屏运行升级命令。成功后自动关闭分屏，失败时保留错误输出和退出码，按 Enter 关闭。
 升级改变 Git HEAD 后，在原 Hub 下次确认选择时会先重载菜单。单独拉取代码可用 **Non-Research Operations → Git Pull**。
@@ -626,15 +626,10 @@ ssh -t mengkjin-server 'cd ~/workspace/learndl && bash runs/install_schedules.sh
 
 两个按钮共用同一条升级指令，固定按以下顺序执行：
 
-1. **清理拉取。** 有新提交时直接执行 Git Clear Pull，即使任务正在运行。清理会丢弃已跟踪文件的未提交修改和未忽略的未跟踪文件；确认目标提交后快进。没有新提交时保留工作区，继续后两步。上游变动、分叉或进程契约不兼容会中止切换。Watchdog 自动拉取仍遵守原有锁和准入规则。
-2. **执行并验证版本补丁。** 新进程使用当前提交及本机账本，只执行缺失的补丁。资源忙时分屏显示等待原因，补丁运行时显示进度。成功记录可在再次升级时复用；失败时保留日志并停止，修复后按补丁手册重试。补丁完成前不会开始本次 Watchdog 安装。可用 `.venv/bin/python -m src.automation.version_patch status` 查看账本与日志路径。从仍向子进程传递独占锁的旧安装器首次升级时，若提示旧安装器持锁，重新点击一次升级即可使用新入口继续。
-3. **按差异安装 Watchdog。** 只有存在安装差异时，才显示精简 diff（变更类别、代表条目、等待范围），并在终端重新进行 sudo 认证。使用密码认证的服务器会要求输入密码，无需输入 `y`。免密 sudo 遵循主机策略。没有差异直接完成。授权后登记最长 24 小时的后台安装请求，待对应资源空闲后执行。用 `bash runs/install_schedules.sh pending` 查看结果，完整 diff 可通过 `bash runs/install_schedules.sh plan --diff` 查看。
+1. **清理拉取。** 有新提交时直接执行 Git Clear Pull，即使任务正在运行。清理会丢弃已跟踪文件的未提交修改和未忽略的未跟踪文件；确认目标提交后快进。没有新提交时保留工作区，仍检查安装差异。上游变动、分叉或进程契约不兼容会中止切换。Watchdog 自动拉取仍遵守原有锁和准入规则。
+2. **检查 Watchdog 安装差异。** 拉取后立即比较安装配置。没有差异时报告成功并关闭分屏。有差异时显示精简 diff（变更类别、代表条目、等待范围），再重新进行 sudo 认证。密码认证的服务器会提示输入密码，无需输入 `y`。免密 sudo 遵循主机策略。授权后登记最长 24 小时的后台安装请求，登记成功即关闭分屏，安装由后台按既有准入规则在相应资源可用时执行。用 `bash runs/install_schedules.sh pending` 查看安装状态，完整 diff 可通过 `bash runs/install_schedules.sh plan --diff` 查看。
 
-普通 SSH 会话须保持到补丁完成，并在需要安装时完成密码认证和后台登记。需要中途断开时可先使用 tmux；稍后重新连接同一会话完成认证：
-
-```bash
-ssh -t mengkjin-server 'tmux new-session -A -s learndl-upgrade "cd ~/workspace/learndl && bash runs/install_schedules.sh upgrade"'
-```
+待办版本补丁由 Watchdog 的 Git 维护轮询读取账本，资源可用时执行并验证。手动升级无需在前台等待任务空闲、补丁完成或实际安装。分屏成功退出表示拉取和安装检查或登记已完成。用 `.venv/bin/python -m src.automation.version_patch status` 查看后台补丁结果和日志路径。SSH 会话只需保持到安装差异确认或授权登记完成。
 
 With automatic Git updates and version patches enabled, a recorded patch
 failure blocks new business work. Git maintenance can still fetch a fix into

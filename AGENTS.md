@@ -95,7 +95,7 @@ Do not suggest committing paths under `.local_resources/` or `.secret/` to git.
 
 Watchdog 手动安装按生效任务、监视配置和实际安装目标的差异判定。Git 邮件与定期巡检共用同一判定。更改租约、队列、账本或恢复票据时，检查新旧进程和持久状态的兼容性；破坏兼容性的变更需更新 `configs/automation/process_contracts.json` 并提供迁移步骤。
 
-服务器手动清理拉取并更新 Watchdog 时，使用 `bash runs/install_schedules.sh upgrade`。手动 Git Pull、Project Upgrade 及其 SSH 远程入口默认在业务任务运行时也直接拉取，不以任务中心状态、维护锁或代码租约作为拉取条件。Watchdog 自动拉取继续遵守任务准入和锁。两个 Project Upgrade 入口固定依次执行清理拉取、等待并验证全部缺失版本补丁、按差异延时安装 Watchdog。没有新提交仍执行后两步。各主机已初始化账本且仅需确认空补丁版本时，通过共享代码租约和账本事务自动推进，业务任务可继续运行。补丁失败必须先停止；需要安装时先显示精简 diff，再按主机策略重新进行 sudo 密码认证，无需输入 y。变更此顺序须有明确需求并同步维护回归测试及运维文档。SSH 调用与版本补丁时序见[升级说明](configs/automation/README.md#一条命令升级服务器)。
+服务器手动清理拉取并更新 Watchdog 时，使用 `bash runs/install_schedules.sh upgrade`。手动 Git Pull、Project Upgrade 及其 SSH 远程入口默认在业务任务运行时也直接拉取，不以任务中心状态、维护锁或代码租约作为拉取条件。Watchdog 自动拉取继续遵守任务准入和锁。两个 Project Upgrade 入口拉取后立即检查 Watchdog 安装差异，没有新提交也照常检查。无差异即报告成功；有差异时显示精简 diff，按主机策略重新进行 sudo 密码认证，无需输入 y，登记延时安装后退出。前台不等待空闲、版本补丁或实际安装。版本补丁由后台 Git 维护按账本和原有准入规则执行，空补丁版本可在共享代码租约和账本事务下自动推进。变更此行为须有明确需求并同步维护回归测试及运维文档。SSH 调用与版本补丁时序见[升级说明](configs/automation/README.md#一条命令升级服务器)。
 
 ## Post-edit checks (substantive code changes)
 

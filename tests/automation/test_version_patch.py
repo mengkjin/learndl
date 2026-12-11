@@ -206,24 +206,17 @@ class VersionPatchTest(unittest.TestCase):
             self.assertTrue(version.status(self.root, self.runtime)['ready'])
 
     def test_empty_ledger_advances_automatically_on_each_host_with_shared_business_lock(self):
-        from src.automation.scheduling import installer
-
         self.git_worker(self.control())
         with (version.code_lease(self.scheduling, shared=True),
               patch.object(maintenance_gate, 'permit', side_effect=AssertionError('exclusive maintenance')),
-              patch.object(git_update, 'training_blocker', side_effect=AssertionError('training check')),
-              patch.object(installer, 'ROOT', self.root),
-              patch.object(installer, 'runtime_dir', return_value=self.scheduling)):
-            for target, entry in [('0.7.2', 'desktop'), ('0.7.3', 'watchdog'), ('0.7.4', 'upgrade')]:
+              patch.object(git_update, 'training_blocker', side_effect=AssertionError('training check'))):
+            for target, entry in [('0.7.2', 'desktop'), ('0.7.3', 'watchdog')]:
                 self.release(target)
                 self.commit()
                 if entry == 'desktop':
                     upgrade_requests.desktop_tick(self.root, self.scheduling)
-                elif entry == 'watchdog':
-                    self.assertEqual(git_update._channel_update(self.root, {})['patches'], [])
                 else:
-                    head = self.git('rev-parse', 'HEAD').decode().strip()
-                    installer._apply_upgrade_patches(head)
+                    self.assertEqual(git_update._channel_update(self.root, {})['patches'], [])
                 state = version.status(self.root, self.runtime)
                 self.assertEqual((state['applied'], state['ready'], state['records']), (target, True, []))
             from src.proj import MACHINE
@@ -260,35 +253,32 @@ class VersionPatchTest(unittest.TestCase):
         self.assertIsNone(version.advance_empty_ledger(self.root, self.runtime))
         self.assertEqual(version.status(self.root, self.runtime)['applied'], '0.7.1')
 
-    def test_project_upgrade_waits_for_reader_and_verifies_missing_patch_once(self):
-        from contextlib import ExitStack
-        from src.automation.scheduling import installer
+    def test_project_upgrade_checks_installation_while_background_patch_waits_for_reader(self):
+        from src.automation.scheduling import install_flow, installer
 
         self.git_worker(self.control())
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_example', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
         self.commit()
         head = self.git('rev-parse', 'HEAD').decode().strip()
-        with (patch.object(installer, 'ROOT', self.root),
-              patch.object(installer, 'runtime_dir', return_value=self.scheduling),
-              patch.object(version, 'verify_manual_checkout') as verify_checkout,
-              ExitStack() as reader):
-            reader.enter_context(version.code_lease(self.scheduling, shared=True))
-
-            def release_task(_seconds):
-                self.assertFalse(version.status(self.root, self.runtime)['records'])
-                self.assertTrue((self.scheduling / 'training-patch-request.json').is_file())
-                reader.close()
-
-            with patch.object(installer, 'sleep', side_effect=release_task) as wait:
-                installer._apply_upgrade_patches(head)
-            wait.assert_called_once()
-            installer._apply_upgrade_patches(head)
-            verify_checkout.assert_called_once_with(self.root, self.runtime, retry=None)
-            state = version.status(self.root, self.runtime)
-            self.assertTrue(state['ready'])
-            self.assertEqual([(r['patch'], r['status']) for r in state['records']], [('0.7.2/001', 'success')])
-            self.assertFalse((self.scheduling / 'training-patch-request.json').exists())
+        with (
+            version.code_lease(self.scheduling, shared=True),
+            patch.object(sys, 'argv', ['installer', 'defer', '--host', 'server', '--approved-head', head]),
+            patch.object(installer, 'ROOT', self.root),
+            patch.object(installer, 'runtime_dir', return_value=self.scheduling),
+            patch.object(maintenance_gate, 'permit', side_effect=AssertionError('Foreground requested maintenance admission')),
+            patch.object(install_flow, 'run_interactive', return_value=0) as install,
+        ):
+            self.assertEqual(installer.main(), 0)
+            install.assert_called_once_with(deferred=True, force=False, host='server', config_dir=None,
+                                            approved_head=head)
+            self.assertFalse(version.status(self.root, self.runtime)['records'])
+        with version.code_lease(self.scheduling, shared=True):
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': False})['status'], 'deferred')
+        self.assertEqual(git_update._channel_update(self.root, {'enabled': False})['status'], 'ready')
+        state = version.status(self.root, self.runtime)
+        self.assertTrue(state['ready'])
+        self.assertEqual([(r['patch'], r['status']) for r in state['records']], [('0.7.2/001', 'success')])
 
     def test_monitor_request_is_cancelled_on_changed_checkout(self):
         self.release('0.7.2')

@@ -55,7 +55,7 @@ def main(target: str) -> int:
                 subprocess.run(['git', 'merge', '--ff-only', target], cwd=ROOT, check=True)
                 if git('rev-parse', 'HEAD') != target:
                     raise RuntimeError('Unexpected checkout after fast-forward')
-        logger.info('Queue/ticket migration completed at %s. Checking version patches and installed resources.', target)
+        logger.info('Queue/ticket migration completed at %s. Checking installed resources.', target)
         return subprocess.run([sys.executable, '-m', 'src.automation.scheduling.installer', 'defer',
                                '--host', socket.gethostname().split('.')[0], '--approved-head', target]).returncode
 

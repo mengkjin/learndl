@@ -34,7 +34,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-from time import sleep
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -619,7 +618,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
 
 
 def _upgrade(host: str, config_dir: Path | None) -> int:
-    """Clear-pull incoming code, then run patches and installation checks from the pinned checkout."""
+    """Clear-pull incoming code and check Watchdog installation from the pinned checkout."""
     if sys.platform != 'linux' or os.getuid() == 0:
         raise ValueError('Run upgrade as the ordinary service user on Linux')
     if Path.cwd().resolve() != ROOT.resolve():
@@ -640,7 +639,7 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
             else:
                 logger.info(f'Pulling {target}. Git will discard tracked edits and untracked, non-ignored files.')
                 GitClearPull().run(target=target)
-            logger.info('Checking version patches before Watchdog installation...')
+            logger.info('Checking Watchdog installation. Git maintenance handles version patches in the background.')
             argv = [sys.executable, '-m', 'src.automation.scheduling.installer', 'defer', '--host', host,
                     '--approved-head', target]
             if config_dir is not None:
@@ -650,67 +649,6 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
         raise MaintenanceBusy('Another Git operation is in progress. Retry after it finishes.') from None
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f'Upgrade failed: {(exc.stderr or exc.stdout or str(exc)).strip()}') from None
-
-
-def _apply_upgrade_patches(head: str) -> None:
-    """Wait for patch admission, verify every pending migration, then allow installation."""
-    from src.automation import version_patch as version
-    from src.automation.patch_services import PatchServices
-    from .config import installed_config
-    from .git_update import queue_version_failure, training_blocker
-    from .maintenance_gate import MaintenanceBusy, inherited_fd, pass_fds, permit
-    from .autofix_store import state_dir
-    from .training_maintenance import publish_request
-
-    directory = runtime_dir()
-    runtime = directory.parent
-    required = version.activation(installed_config())
-    while True:
-        if version.git(ROOT, 'rev-parse', 'HEAD').decode().strip() != head:
-            raise RuntimeError('Git HEAD changed. Run Project Upgrade again.')
-        state = version.status(ROOT, runtime, required=required)
-        services = PatchServices(ROOT, runtime)
-        if state['ready'] and not services.reconcile_needed():
-            logger.info('Data version %s is current.', state['target'])
-            return
-        if inherited_fd(state_dir()) is not None:
-            raise RuntimeError('The previous installer still holds the patch lease. Code is updated; run Project Upgrade again.')
-        if not state['baseline'] or state['pending'] or state['failed'] or services.journal.exists():
-            break
-        if version.advance_empty_ledger(ROOT, runtime, expected_head=head, confirm_current=True):
-            return
-        # A concurrent ledger writer or patch worker won this tick. Recheck
-        # without asking active business tasks to yield their maintenance leases.
-        sleep(1)
-    last_reason = None
-    try:
-        while True:
-            # The parent holds git-worker.lock. Refresh the checkpoint signal while
-            # waiting so cooperative training can release its maintenance lease.
-            publish_request('patch', state['target'], directory=directory)
-            try:
-                with permit(exclusive=True, blocking=False, task_class='git'), version.code_lease(directory) as fd:
-                    if reason := training_blocker():
-                        raise MaintenanceBusy(reason)
-                    if version.git(ROOT, 'rev-parse', 'HEAD').decode().strip() != head:
-                        raise RuntimeError('Git HEAD changed while waiting for patches. Run Project Upgrade again.')
-                    version.initialize(runtime, required=required)
-                    if required:
-                        version.verify_manual_checkout(ROOT, runtime, retry=None)
-                    result = version.apply_pending(ROOT, runtime, pass_fds=(fd, *pass_fds()), notify=queue_version_failure)
-                if result['status'] == 'deferred':
-                    raise MaintenanceBusy(result['reason'])
-                if result['status'] != 'ready' or result.get('interfaces', {}).get('errors'):
-                    raise RuntimeError(f'Version patch did not finish: {result}')
-                logger.info('Verified data version %s.', result['version'])
-                return
-            except (MaintenanceBusy, version.CodeBusy) as exc:
-                if str(exc) != last_reason:
-                    logger.info('Waiting to apply version patches: %s', exc)
-                    last_reason = str(exc)
-                sleep(3)
-    finally:
-        publish_request('patch', directory=directory)
 
 
 def main() -> int:
@@ -753,8 +691,6 @@ def main() -> int:
         if args.action in {'pending', 'cancel'}:
             logger.info(json.dumps(install_request.cancel() if args.action == 'cancel' else install_request.reconcile(), indent=2))
             return 0
-        if args.approved_head:
-            _apply_upgrade_patches(args.approved_head)
         return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host,
                                config_dir=args.config_dir, approved_head=args.approved_head)
     from src.proj import PATH
