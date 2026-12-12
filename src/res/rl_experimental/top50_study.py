@@ -348,7 +348,7 @@ def run_top50(config: dict) -> dict:
                 matrix[ref_key + '/' + k] = _summary(control[k], base)
             for src in POOLS:
                 fit = fitted[src]
-                ident = fingerprint([ids[src], ids[dst]])
+                ident = fingerprint([ids[src], ids[dst], fit])
                 choice = fit['choice']
                 for arm in ARMS:
                     mode = cast(Literal['single', 'multi', 'tilt'], arm)
@@ -367,7 +367,8 @@ def run_top50(config: dict) -> dict:
             f'{year}Q{q}' for year in range(2023, 2026) for q in range(1, 5)}
     gates = {a: research_gate(matrix[f'intersection/intersection/6.5/{a}'],
                               matrix[f'intersection/intersection/8.5/{a}'], full) for a in ARMS}
-    freeze = dict(gates=gates, research_models=ids, development_cutoff=lifetime_stop)
+    freeze = dict(gates=gates, research_models=ids, development_cutoff=lifetime_stop,
+                  frozen_model_sha256={pool: _digest(folder / pool / 'frozen.json') for pool in POOLS})
     path = folder / 'holdout-freeze.json'
     if path.exists() and _read(path) != freeze:
         raise ValueError('Saved 2026 selection does not match this run')
