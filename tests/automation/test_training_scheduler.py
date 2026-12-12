@@ -84,7 +84,8 @@ class SchedulerTest(TestCase):
 
     def test_adjacent_priorities_yield_only_after_checkpoint(self):
         scheduler.status('unified')
-        for low, high in (('non_production', 'idle'), ('idle', 'promotion'),
+        for low, high in (('non_production', 'rl'), ('rl', 'idle'), ('rl', 'promotion'),
+                          ('rl', 'manual'), ('rl', 'production'), ('idle', 'promotion'),
                           ('promotion', 'manual'), ('manual', 'production')):
             with self.subTest(low=low, high=high):
                 lower, higher = f'{low}-fit', f'{high}-request'

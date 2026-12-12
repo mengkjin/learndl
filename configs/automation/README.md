@@ -685,7 +685,7 @@ without this option use the default of `true`.
 ## RL 实验：Git 配置变更后空闲运行一次
 
 `configs/strategy/rl_experiment.yaml` 是完整配置入口。`mode: single` 使用
-`single` 参数；`mode: walk_forward` 使用 `walk_forward` 参数。`enabled` 只控制
+`single` 参数；`mode: walk_forward` 使用 `walk_forward` 参数；`mode: top50_supervised` 使用 `top50_supervised` 参数。`enabled` 只控制
 自动调度，手动脚本仍可执行。`rerun_mark` 是重跑标记：修改并提交即可在下一次
 空闲时重新执行；成功、普通失败、崩溃或重启都不会自动重跑同一版本。
 
@@ -714,9 +714,14 @@ python scripts/4_train/.3_train_rl_experiment.py --config_path configs/strategy/
 
 版本由该文件最后修改的 commit 与内容指纹组成；无关 Git 提交不会触发。
 配置必须已经提交，服务器存在本地修改时暂停启动。服务器忙碌期间仅执行最终同步
-到本地的最新版，不重放未观察到的中间 Git 历史。运行中的任务使用保存的配置副本，
-结束后再考虑新版本。RL 和模型 worklist 同时等待时轮流执行，启动前检查训练锁、
-维护门禁及 GPU 显存占用低于 20%；12 小时无日志输出才超时，不限制总运行时长。
+到本地的最新版，不重放未观察到的中间 Git 历史。已启动的任务按保存的配置继续。
+训练锁、维护准入和默认 20% 显存占用阈值仍用于启动检查。12 小时无日志输出会触发超时。
+
+统一调度下从高到低依次为生产模型更新、手动训练、模型升级、worklist 空闲训练、RL 实验和
+非生产模型更新。RL 与这些任务共用训练通道。高优先级任务就绪后，RL 在安全检查点保存进度，
+等活跃进程释放资源后交接。暂停记录保留原配置、采样区间和输出路径，续跑沿用 RL 优先级。
+真正失败仍按原规则处理。正在按旧代码运行的任务按旧流程结束。切换版本后，可用
+`training_scheduler status` 和 `idle_worklist rl-status` 核对请求与续跑状态。
 
 自动输出位于配置结果根目录的 `automatic/<请求编号>` 子目录。原始 YAML、解析
 后的 JSON、Git 来源及结果位置保存在 runtime/scheduling/rl_experiment 下；实验包的
@@ -1270,7 +1275,7 @@ Hidden 输入预检返回 `input_issues`，记录下游指纹、输入位置、�
 输入阻塞也会写入退出证据，与脚本异常的重试分开。恢复原 build 后，由下一轮扫描复核。
 [Hidden 输入排查与迁移](../../doc/workflows/training_run.md#hidden-source-builds)。
 同一构建和缺口的失败重试沿用闲时 worker 安装配置的退避、次数和资源限制；主动中止的请求不会重试。
-在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
+在 unified 模式下，自动任务的优先级依次为生产模型更新、模型升级、worklist 空闲训练、RL 实验、非生产模型更新。手动训练处于生产更新与模型升级之间。
 自动更新检查 hidden 固定源与 final `model_pred` 的依赖。先更新实际待办的上游，同一优先级内
 把可运行的依赖模型排在普通模型后面。上游锁暂时不可用时保留原恢复票据和模型身份。
 检测到循环时停止生产与非生产自动更新、自动续跑及日更中的模型补测，显示完整依赖链。

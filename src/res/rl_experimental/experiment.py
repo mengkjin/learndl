@@ -31,6 +31,7 @@ from .report import generate_report
 from .reward import RewardConfig
 from .training import ExperimentConfig, train_experiment
 from .progress import progress
+from .handoff import RLPause, check_priority
 
 
 DEFAULT_RUN_CONFIG: dict[str, Any] = {
@@ -158,8 +159,11 @@ def run_experiment(
     config = load_run_config(config_path)
     run_id = f"{config['alpha'].replace('@', '_')}_{config['start']}_{config['end']}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
     root = Path(config["output_root"]).resolve()
+    managed_id = config.get('scheduling_provenance', {}).get('run_id')
+    if managed_id:
+        run_id = managed_id
     run = root / "runs" / run_id
-    run.mkdir(parents=True, exist_ok=False)
+    run.mkdir(parents=True, exist_ok=bool(managed_id))
     _write_json(run / "experiment_config.json", config)
     _write_json(run / "system_info.json", _system_info())
     phases: list[dict[str, Any]] = []
@@ -172,20 +176,32 @@ def run_experiment(
             try:
                 progress('run', f'Start {run_id}; output={run}')
                 current_phase = "snapshot"
-                panel, snapshot = _snapshot(config)
+                check_priority()
+                prior_manifest = run / 'data_manifest.json'
+                snapshot_config = config | {'rebuild_snapshot': False} if managed_id and prior_manifest.exists() else config
+                panel, snapshot = _snapshot(snapshot_config)
+                if managed_id and prior_manifest.exists() and prior_manifest.read_bytes() != (snapshot / 'manifest.json').read_bytes():
+                    raise ValueError('Managed RL snapshot manifest changed after pause')
                 phases.append({"phase": "snapshot", "status": "success", "path": str(snapshot)})
                 shutil.copy2(snapshot / "manifest.json", run / "data_manifest.json")
                 shutil.copy2(snapshot / "quality_report.json", run / "data_quality_report.json")
                 current_phase = "training"
                 progress('run', 'Snapshot ready; configuring training device and reward')
                 experiment = _experiment_config(config)
-                metrics = train_experiment(panel, run, experiment)
+                trained = run / 'metrics.json'
+                if managed_id and trained.exists():
+                    metrics = json.loads(trained.read_text())
+                else:
+                    metrics = train_experiment(panel, run, experiment)
                 phases.append({"phase": "training", "status": "success", "updates": metrics["completed_updates"]})
                 current_phase = "report"
                 progress('report', 'Generating offline analysis report')
                 report = generate_report(run)
                 phases.append({"phase": "report", "status": "success", "path": report.name})
                 status.update({"status": "success", "completed_at": datetime.now(timezone.utc).isoformat()})
+            except RLPause:
+                status['status'] = 'paused'
+                raise
             except Exception as exc:
                 progress(current_phase, f'Failed: {type(exc).__name__}: {exc}', warning=True)
                 error = exc

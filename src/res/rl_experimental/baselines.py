@@ -6,6 +6,7 @@ __all__ = [
     'write_history',
     'history_metrics',
     'project_robust_target',
+    'RobustRanking',
     'replay_baseline',
 ]
 
@@ -97,6 +98,44 @@ def _equal_weight_target(panel: PanelData, time_index: int, constraints: Portfol
     return target
 
 
+class RobustRanking:
+    """Precompute one day's score ordering for repeated counterfactual portfolios."""
+
+    def __init__(self, panel: PanelData, time_index: int):
+        eligible = np.flatnonzero(panel.investable[time_index])
+        alpha = panel.alpha[time_index, eligible]
+        ids = panel.stock_ids[eligible]
+        descending = np.lexsort((ids, -alpha))
+        ascending = np.lexsort((ids, alpha))
+        fields = panel.industry_codes
+        industry = fields[time_index, eligible] if fields is not None else np.full(len(eligible), -1)
+        self.n_stocks = panel.n_stocks
+        self.eligible = eligible[descending]
+        _, self.industry = np.unique(industry[descending], return_inverse=True)
+        rank = np.empty(len(eligible), dtype=float)
+        if len(eligible):
+            rank[ascending] = (np.arange(len(eligible)) + 1) / len(eligible)
+        self.rank = rank[descending]
+        self.industry_rank = np.empty(len(eligible), dtype=int)
+        for code in np.unique(self.industry):
+            members = np.flatnonzero(self.industry == code)
+            self.industry_rank[members] = np.arange(1, len(members) + 1)
+
+    def target(self, current_weights: np.ndarray, constraints: PortfolioConstraints) -> np.ndarray:
+        """Calculate the original robust rule for the supplied actual holdings."""
+        selected = current_weights[self.eligible] > 1e-10
+        buffered = (self.rank >= 0.8) | ((np.cumsum(selected) <= 0.9 * constraints.max_holdings) & (self.rank >= 0.5))
+        stay = selected & buffered
+        counts = np.bincount(self.industry[stay], minlength=int(self.industry.max()) + 1 if self.industry.size else 0)
+        entry_ok = ~stay & (self.industry_rank < constraints.max_holdings * 0.1 - counts[self.industry])
+        entry = np.flatnonzero(entry_ok)[:max(0, constraints.max_holdings - int(stay.sum()))]
+        chosen = self.eligible[np.r_[np.flatnonzero(stay), entry]]
+        target = np.zeros(self.n_stocks, dtype=np.float32)
+        if chosen.size:
+            target[chosen] = min(constraints.max_weight, 1.0 / chosen.size)
+        return target
+
+
 def _robust_target(
     panel: PanelData,
     time_index: int,
@@ -104,40 +143,7 @@ def _robust_target(
     constraints: PortfolioConstraints,
 ) -> np.ndarray:
     """Dependency-free translation of the project's robust top-stock rule."""
-    eligible = np.flatnonzero(panel.investable[time_index])
-    target = np.zeros(panel.n_stocks, dtype=np.float32)
-    if eligible.size == 0:
-        return target
-    alpha = panel.alpha[time_index, eligible]
-    ids = panel.stock_ids[eligible]
-    industry = panel.industry_codes[time_index, eligible] if panel.industry_codes is not None else np.full(len(eligible), -1)
-    descending = np.lexsort((ids, -alpha))
-    ascending = np.lexsort((ids, alpha))
-    rank_percentile = np.empty(len(eligible), dtype=float)
-    rank_percentile[ascending] = (np.arange(len(eligible)) + 1) / len(eligible)
-    industry_rank = np.empty(len(eligible), dtype=float)
-    for code in np.unique(industry):
-        members = np.flatnonzero(industry == code)
-        order = members[np.lexsort((ids[members], -alpha[members]))]
-        industry_rank[order] = np.arange(1, len(order) + 1)
-
-    selected = current_weights[eligible] > 1e-10
-    selected_cumulative = np.empty(len(eligible), dtype=int)
-    selected_cumulative[descending] = np.cumsum(selected[descending])
-    stay_number = (1.0 - 0.1) * constraints.max_holdings
-    buffered = (rank_percentile >= 0.8) | ((selected_cumulative <= stay_number) & (rank_percentile >= 0.5))
-    stay = selected & buffered
-    stay_count = {int(code): int(np.count_nonzero(stay & (industry == code))) for code in np.unique(industry)}
-    industry_slots = constraints.max_holdings * 0.1
-    entry_ok = np.asarray([
-        (not stay[index]) and industry_rank[index] < industry_slots - stay_count[int(industry[index])]
-        for index in range(len(eligible))
-    ])
-    entry_order = [index for index in descending if entry_ok[index]][: max(0, constraints.max_holdings - int(stay.sum()))]
-    chosen_local = np.union1d(np.flatnonzero(stay), np.asarray(entry_order, dtype=np.int64))
-    if chosen_local.size:
-        target[eligible[chosen_local]] = min(constraints.max_weight, 1.0 / chosen_local.size)
-    return target
+    return RobustRanking(panel, time_index).target(current_weights, constraints)
 
 
 def project_robust_target(

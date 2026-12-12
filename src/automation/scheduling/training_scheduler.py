@@ -18,11 +18,11 @@ from .config import installed_config, runtime_dir
 
 __all__ = [
     'MODES', 'PRIORITY', 'available', 'policy', 'bind', 'current', 'active_idle_runs',
-    'automatic_kind', 'admit', 'managed_context', 'pause_request', 'discover_promotion', 'status', 'main',
+    'automatic_kind', 'request_kind', 'admit', 'managed_context', 'pause_request', 'discover_promotion', 'status', 'main',
 ]
 
 MODES = ('legacy', 'observe', 'unified')
-PRIORITY = {'production': 0, 'manual': 1, 'promotion': 2, 'idle': 3, 'non_production': 4}
+PRIORITY = {'production': 0, 'manual': 1, 'promotion': 2, 'idle': 3, 'rl': 4, 'non_production': 5}
 _current: ContextVar[dict | None] = ContextVar('training_admission', default=None)
 
 
@@ -103,8 +103,13 @@ def policy():
         return state['mode'], state['target'] != state['mode']
 
 
+def request_kind(row):
+    # Keep the persisted kind readable by older live workers and status readers.
+    return row.get('task_priority', row['kind'])
+
+
 def _order(row):
-    return PRIORITY[row['kind']], row['requested_at'], row['id']
+    return PRIORITY[request_kind(row)], row['requested_at'], row['id']
 
 
 def _conflict(left, right):
@@ -116,7 +121,7 @@ def _conflict(left, right):
 
 def _blocker(state, row):
     others = list(state['requests'].values())
-    if state.get('promotion') and row['kind'] in ('idle', 'non_production'):
+    if state.get('promotion') and request_kind(row) in ('idle', 'rl', 'non_production'):
         others.append(state['promotion'])
     conflicts = [other for other in others if other['id'] != row['id'] and _conflict(row, other)
                  and (other['phase'] == 'active' or _order(other) < _order(row))]
@@ -156,7 +161,7 @@ def active_idle_runs():
         return ()
     with _transaction() as state:
         active = [row for row in state['requests'].values() if row['phase'] == 'active']
-        if active and all(row['kind'] in ('idle', 'non_production') and row['managed_run'] for row in active):
+        if active and all(request_kind(row) in ('idle', 'rl', 'non_production') and row['managed_run'] for row in active):
             return tuple(row['managed_run'] for row in active)
     return ()
 
@@ -164,6 +169,8 @@ def active_idle_runs():
 def automatic_kind(run):
     if run.get('task_kind') == 'model_promotion':
         return 'promotion'
+    if run.get('task_kind') == 'rl_experiment':
+        return 'rl'
     return run.get('training_priority', 'idle')
 
 
@@ -176,10 +183,12 @@ def admit(kind, label, *, resource='all', request_id=None, requested_at=None, ma
         return
     process = psutil.Process()
     identity = request_id or uuid.uuid4().hex
-    row = {'id': identity, 'kind': kind, 'label': label, 'resource': resource,
+    row = {'id': identity, 'kind': 'idle' if kind == 'rl' else kind, 'label': label, 'resource': resource,
            'requested_at': requested_at if requested_at is not None else time.time(),
            'pid': process.pid, 'process_created': process.create_time(), 'managed_run': managed_run,
            'phase': 'waiting', 'checkpointable': checkpointable}
+    if kind == 'rl':
+        row['task_priority'] = kind
     started = time.monotonic()
     last_report = None
     try:
@@ -249,19 +258,19 @@ def pause_request():
                    if other['phase'] == 'waiting' or row['mode'] == 'observe']
         if state.get('promotion'):
             waiting.append(state['promotion'])
-        if row['kind'] == 'non_production':
+        if request_kind(row) in ('rl', 'non_production'):
             from .runtime import RunStore
 
             waiting.extend({'id': run['id'], 'kind': automatic_kind(run), 'resource': 'all',
                             'requested_at': run.get('training_requested_at', run['queued_at'])}
                            for run in RunStore().owned('idle_worklist') if run['phase'] == 'queued')
-        higher = [other for other in waiting if PRIORITY[other['kind']] < PRIORITY[row['kind']]
+        higher = [other for other in waiting if PRIORITY[request_kind(other)] < PRIORITY[request_kind(row)]
                   and _conflict(row, other)]
         blocker = min(higher, key=_order, default=None)
         if row['mode'] == 'observe':
             _observe(state, row, 'checkpoint', blocker)
         elif blocker and state['mode'] == state['target']:
-            return {'kind': 'training_priority', 'id': blocker['id'], 'priority': blocker['kind']}
+            return {'kind': 'training_priority', 'id': blocker['id'], 'priority': request_kind(blocker)}
     return None
 
 

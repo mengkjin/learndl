@@ -196,6 +196,19 @@ class PortfolioEnv(gym.Env):
         self._cash, self._nav = cash, nav
         self._cached_observation = None
 
+    def checkpoint_state(self) -> dict:
+        """State needed for the next rollout of this environment."""
+        return dict(account=self.export_account(), time=self._time, episode_end=self._episode_end,
+                    history=self.history, random_state=self.np_random.bit_generator.state)
+
+    def restore_checkpoint_state(self, saved: dict) -> None:
+        self.restore_account(saved['account'])
+        self._time = saved['time']
+        self._episode_end = saved['episode_end']
+        self.history = saved['history']
+        self.np_random.bit_generator.state = saved['random_state']
+        self._observation()
+
     def _base_info(self) -> dict[str, Any]:
         return {
             "time_index": self._time,

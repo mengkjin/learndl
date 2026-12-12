@@ -43,7 +43,7 @@ Manual inference and ordinary standalone tests keep their existing admission.
 ## Trial and acceptance
 
 - Use observation mode on the CUDA server to compare the unified policy's
-  decisions with existing dispatch. Switch to unified mode to test all five
+  decisions with existing dispatch. Switch to unified mode to test all six
   priorities, then return to legacy mode.
 - Test admission races between each adjacent priority pair, queued requests
   with unavailable data and research attempting to enter between two
@@ -75,11 +75,12 @@ policy after the same handoff. Paused promotions can finish in their original
 candidate directories after returning to `legacy`.
 
 Use `observe` to see recent admission and checkpoint decisions alongside the
-existing dispatch. Use `unified` to trial all five priorities. Foreground manual
+existing dispatch. Use `unified` to trial all six priorities. Foreground manual
 training displays its request ID and wait reason. Ctrl+C during this wait
 cancels the request. Manual fits that do not contend for the exclusive NN
-resource can still overlap. Equal-priority requests contending for the same
-resource use their original submission order, including after a pause.
+resource can still overlap. Automatic RL is below worklist training and above non-production model updates.
+Higher-priority requests trigger a cooperative pause at the next durable RL checkpoint.
+Equal-priority requests contending for the same resource use their original submission order, including after a pause.
 
 For CUDA acceptance, start a worklist fit and make an eligible lifecycle
 upgrade available. Verify a checkpoint handoff, then submit a manual fit and
