@@ -6,7 +6,7 @@ Multi-block data loader and cache manager for model training and prediction.
 training or prediction session.  It handles:
 
 - Incremental extension: only missing dates are loaded from preprocessed dumps.
-- Alignment: all blocks are brought to a common (secid, date) grid.
+- Alignment: stock blocks share a (secid, date) grid; market context shares only dates.
 - Caching: fully-aligned blocks are saved to disk via ``DataCache`` and
   reloaded on subsequent calls (only if the cache is up-to-date).
 - Normalisation: ``PreProHistNorm`` objects are loaded alongside the data.
@@ -34,7 +34,11 @@ from src.res.model.util.label_spec import LabelSpec, parse_labels
 from src.data import DataBlock
 from src.data.preprocess import PreProHistNorm , SpecialDataSet
 
-__all__ = ["ModuleData"]
+__all__ = ["ModuleData", "SHARED_INPUT_KEYS"]
+
+SHARED_INPUT_KEYS = ('factorperf', 'factormarket', 'market63')
+
+
 @dataclass
 class ModuleDataConfig:
     data_type_list: tuple[str, ...]
@@ -309,8 +313,9 @@ class ModuleData(Base.BoundLogger):
         self._load_norms()
         self._load_factor()
         from src.data.preprocess import DIRECT_FFILL_DATABLOCK_KEYS
+        exclude = ["y", "factorseq", *SHARED_INPUT_KEYS]
         DataBlock.blocks_ffill(
-            self.blocks , exclude = ["y", "factorseq", "factorperf", "factormarket"] , direct_ffill_keys = DIRECT_FFILL_DATABLOCK_KEYS ,
+            self.blocks , exclude = exclude , direct_ffill_keys = DIRECT_FFILL_DATABLOCK_KEYS ,
         )
         self.loaded = True
         return self
@@ -324,16 +329,24 @@ class ModuleData(Base.BoundLogger):
         return self
 
     def _load_blocks(self) -> ModuleData:
-        """Load each label source once, then assemble labels on their union grid."""
+        """Align targets to the price grid for daily peer models, otherwise to their union."""
         from src.data.preprocess import PrePros
         unknown = set(self.label_sources) - set(PrePros.keys())
         if unknown:
             raise ValueError(f'Unknown label sources: {sorted(unknown)}')
         date = self.date_filter(CALENDAR.range(*self.target_start_end()))
+        # Prediction membership comes from information available at the signal date.
+        # A recent listing need not have an observed forward return yet.
+        use_prices = {'day', 'market63'}.issubset(self.data_type_list)
+        price_grid = self.load_one('day', dates=date) if use_prices else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)
         sources = {}
         for key in self.label_sources:
             block = self.load_one(key, dates=date)
+            if not block.initiated and price_grid is not None and specs is not None and self.use_data == 'predict':
+                features = [sp.feature for sp in specs if sp.source == key]
+                block = DataBlock(torch.full((0, 0, 1, len(features)), torch.nan),
+                                  price_grid.secid[:0], date[:0], np.array(features))
             if not block.initiated:
                 raise ValueError(f'Label source {key!r} has no data or feature schema')
             if block.shape[2] != 1:
@@ -347,7 +360,8 @@ class ModuleData(Base.BoundLogger):
             sources[key] = block.align_feature(features)
         if specs is None:
             specs = [LabelSpec('y', str(feature)) for feature in sources['y'].feature]
-        secid = self.secid_filter(np.unique(np.concatenate([block.secid for block in sources.values()])))
+        secid = self.secid_filter(price_grid.secid if price_grid is not None else
+                                  np.unique(np.concatenate([block.secid for block in sources.values()])))
         aligned = {}
         coverage = {}
         for key, block in sources.items():
@@ -361,7 +375,7 @@ class ModuleData(Base.BoundLogger):
         self.blocks['y'] = DataBlock.concat_feature(columns)
         self.label_coverage = torch.stack([coverage[spec.source] for spec in specs], dim=-1)
         for key in self.data_type_list:
-            self.blocks[key] = self.load_one(key, dates=date)
+            self.blocks[key] = price_grid if key == 'day' and price_grid is not None else self.load_one(key, dates=date)
         return self
 
     def _align_blocks(self) -> ModuleData:
@@ -371,6 +385,10 @@ class ModuleData(Base.BoundLogger):
         date = self.date_filter(CALENDAR.range(*self.target_start_end()))
         secid = self.secid
         for key , block in self.blocks.items():
+            if key == 'market63':
+                if not block.initiated or block.shape != (1, len(date), 1, 63) or not np.array_equal(block.date, date):
+                    raise ValueError('market63 requires one shared 63-feature row per requested date')
+                continue
             if key in ('factorseq', 'factorperf', 'factormarket'):
                 from src.data.preprocess.factor_sequence.processors import load_block
                 self.blocks[key] = load_block(self.config.factor_sequence_dataset, key, date, secid, view=self.config.factor_sequence_view)
@@ -383,7 +401,7 @@ class ModuleData(Base.BoundLogger):
                 block = block.update(values = values , secid = secid , inplace = True)
             self.blocks[key] = block.align_secid_date(secid , date , inplace = True)
         index_lens = [block.shape[:2] for key, block in self.blocks.items()
-                      if key not in ('factorperf', 'factormarket')]
+                      if key not in SHARED_INPUT_KEYS]
         if index_lens:
             assert all([lens == (len(secid), len(date)) for lens in index_lens]), (
                 f"{[(name, block.shape) for name, block in self.blocks.items()]}"
@@ -450,7 +468,7 @@ class ModuleData(Base.BoundLogger):
         """Load ``PreProHistNorm`` objects for all X block types from disk (no-op if already loaded)."""
         if self.norms:
             return
-        keys = [key for key in self.data_type_list if key not in ('factorseq','factorperf','factormarket')]
+        keys = [key for key in self.data_type_list if key not in ('factorseq', *SHARED_INPUT_KEYS)]
         norms = PreProHistNorm.load_keys(keys, dtype = self.config.dtype) if keys else {}
         self.norms.update(norms)
 
@@ -476,6 +494,15 @@ class ModuleData(Base.BoundLogger):
         """Normalise a data-type key via ``data_type_abbr``."""
         return DataBlock.data_type_abbr(data_type)
 
+    @staticmethod
+    def _market63_dates() -> np.ndarray:
+        """On-demand index features have no fit or predict dump to query."""
+        from src.data.preprocess import PrePros
+        block = SpecialDataSet.load('market63', start=PrePros.start_date('fit'), end=CALENDAR.updated())
+        if not block.initiated:
+            return np.array([], dtype=int)
+        return block.date[torch.isfinite(block.values[0, :, 0]).all(-1).numpy()]
+
     @classmethod
     def min_data_date(
         cls, data_type_list: list[str], factor_names: list[str] | None = None,
@@ -492,6 +519,12 @@ class ModuleData(Base.BoundLogger):
         if label_dates:
             dates.append(min(label_dates))
         for data_type in data_type_list:
+            if data_type == 'market63':
+                ready = cls._market63_dates()
+                if not len(ready):
+                    return None
+                dates.append(int(ready[0]))
+                continue
             fit_min_date = DataBlock.min_data_date(data_type, "fit")
             predict_min_date = DataBlock.min_data_date(data_type, "predict")
             if fit_min_date is None and predict_min_date is None:
@@ -513,6 +546,8 @@ class ModuleData(Base.BoundLogger):
 
         dates: list[int] = []
         for data_type in data_type_list:
+            if data_type == 'market63':
+                continue
             fit_max_date = DataBlock.max_data_date(data_type, "fit")
             predict_max_date = DataBlock.max_data_date(data_type, "predict")
             if fit_max_date is None and predict_max_date is None:
@@ -521,6 +556,11 @@ class ModuleData(Base.BoundLogger):
         if factor_names:
             for factor_name in factor_names:
                 dates.append(StockFactorHierarchy.get_factor(factor_name).max_date)
+        if 'market63' in data_type_list:
+            ready = cls._market63_dates()
+            if not len(ready):
+                return None
+            return min(max(dates, default=int(ready[-1])), int(ready[-1]))
         if len(dates) == 0:
             return None
         return CALENDAR.td(max(dates), backward=True).as_int()

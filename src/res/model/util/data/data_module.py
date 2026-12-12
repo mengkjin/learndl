@@ -21,7 +21,7 @@ from src.res.model.util.core import BatchInput
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.storage import TorchFileStorage , StoredTorchFileLoader
 from src.res.model.util.trainer import BaseTrainer
-from .module_data import ModuleData
+from .module_data import ModuleData, SHARED_INPUT_KEYS
 from .dynamic_buffer import DynamicDataBuffer
 from .batch_input_loader import DataloaderParam , BatchInputLoader
 from .data_callback import DataCallbacks
@@ -114,6 +114,11 @@ class DataModule(Base.BoundLogger):
 
     def load_data(self , use_data : Base.lit.DataBlockTimeFrames | None = None):
         """load prepared data at training begin , only load data once in a fitting"""
+        if 'market63' in self.input_keys_data:
+            if self.config.module_type != 'nn' or self.config.sample_method != 'sequential':
+                raise ValueError('market63 requires a sequential, single-date neural network batch')
+            if self.config.seq_lens.get('market63') != 1 or self.config.seq_steps.get('market63') != 1:
+                raise ValueError('market63 requires one shared row at the signal date')
         if self.config.Param.get('input.factor_sequence.dataset'):
             keys = tuple(self.input_keys)
             if keys not in (
@@ -174,6 +179,10 @@ class DataModule(Base.BoundLogger):
             else:
                 self.logger.note(f'Resume inference inputs: predict window {self.resume_input[0]}', vb=1)
         self.datas.load()
+        if self.config.model_module == 'master':
+            from src.data.preprocess.core import TRADE_FEAT
+            if tuple(self.datas.x['day'].feature) != TRADE_FEAT:
+                raise ValueError(f'MASTER requires daily columns in order {TRADE_FEAT}')
         self._memory_mark(
             'module_data_load_end',
             block_shapes={key: list(block.shape) for key, block in self.datas.blocks.items()},
@@ -347,6 +356,8 @@ class DataModule(Base.BoundLogger):
         slens = self.config.seq_lens | param.get('seqlens',{})
         slens = {key:int(val) for key,val in slens.items() if key in self.input_keys}
         slens.update({key:int(val) for key,val in param.items() if key.endswith('_seq_len')})
+        if 'market63' in slens and slens['market63'] != 1:
+            raise ValueError('market63 requires sequence length 1, including algorithm overrides')
         
         if any(slens.get(key) != 1 for key in self.config.input_final_types):
             raise ValueError('Final inputs require sequence length 1, including algorithm overrides')
@@ -508,7 +519,7 @@ class DataModule(Base.BoundLogger):
         if max_nan > 0:
             autofill_kw = self.config.input_verify_x_autofill
             for key in self.input_keys_data:
-                if key in x_full and key not in ("factorseq", "factorperf", "factormarket"):
+                if key in x_full and key not in ("factorseq", *SHARED_INPUT_KEYS):
                     # week-like packs: axis=1 only; 15m/30m: stretch date×inday
                     stretch = not PrePros.use_direct_ffill(key)
                     DataBlock.autofill_values(
@@ -517,7 +528,10 @@ class DataModule(Base.BoundLogger):
                     )
         self._memory_mark('loader_static_autofill_end')
 
-        if 'factorseq' in x_full:
+        # Peers are selected using information available at the close. An
+        # unobserved forward return is neither a zero nor a reason to drop a peer.
+        master = getattr(self.config, 'model_module', None) == 'master'
+        if 'factorseq' in x_full or master:
             self.y_std = self.labels[:,self.d0:self.d1].clone()
         else:
             self.y_std = self.data_operator.fill_y_zero_no_trade(
@@ -528,15 +542,27 @@ class DataModule(Base.BoundLogger):
                 coverage = self.datas.label_coverage[:,self.d0:self.d1] ,
             )
 
-        x_shapes = [x.shape[:2] for key, x in x_full.items() if key not in ("factorperf", "factormarket")]
+        x_shapes = [x.shape[:2] for key, x in x_full.items() if key not in SHARED_INPUT_KEYS]
         assert all(x == self.y_std.shape[:2] for x in x_shapes) , (x_shapes , self.y_std.shape)
 
         x_input = self.data_operator.model_x_input(x_full)
-        y_to_check = self.y_std if self.is_fitting or ('factorseq' in x_full and self.stage == 'test') else None
+        check_targets = (self.is_fitting and not master) or ('factorseq' in x_full and self.stage == 'test')
+        y_to_check = self.y_std if check_targets else None
 
         eff_mask = self.data_operator.effective_samples(
             x_input , y_to_check , self.step_idx , x_finite = x_finite ,
         )
+        if master:
+            assert eff_mask is not None
+            # A longer replay must never supply a pre-window fill for a peer
+            # that would be absent from a single-date forecast.
+            first = self.step_idx - self.seq_lens['day'] + 1
+            eff_mask &= x_finite['day'][:, first].flatten(2).all(-1)
+            eff_mask &= x_finite['day'][:, self.step_idx].flatten(2).all(-1)
+            if self.is_fitting:
+                observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
+                # Apply the loader's existing >50-stock minimum at date level.
+                eff_mask &= observed.sum(dim=0) > 50
         self._memory_mark(
             'loader_static_effective_samples_end',
             effective_shape=list(eff_mask.shape) if eff_mask is not None else None,
@@ -584,17 +610,24 @@ class DataModule(Base.BoundLogger):
         self.logger.stdout(f'Sample Dates Range: {Dates(self.y_date)}' , idt = 1)
 
         if eff_mask is not None:
-            from src.data import DATAVENDOR
             count_dates = np.atleast_1d(self.y_date[self.step_idx])
             eff_counts = pd.DataFrame({
                 'date' : count_dates,
                 'Year' : count_dates // 10000,
                 'Effective Count' : eff_mask.sum(dim=0).cpu().numpy(),
-                'listed_num' : DATAVENDOR.INFO.list_num_by_date(count_dates , self.model_date)
             })
-            eff_counts['Coverage'] = eff_counts['Effective Count'] / eff_counts['listed_num']
-            eff_stats = eff_counts.groupby('Year').agg({'Effective Count' : stat_types , 'Coverage' : stat_types}).\
-                rename_axis(['' , 'Stat'] , axis = 1).astype({('Effective Count',) : int , ('Coverage',) : float}).round(3)
+            if getattr(self.config, 'model_module', None) == 'master':
+                # Price-only peers need not belong to the risk model universe.
+                # Report the fraction of peers that actually supervise the loss.
+                labeled = eff_mask & torch.isfinite(self.y_std[:, self.step_idx, 0])
+                coverage = 'Label Coverage'
+                eff_counts[coverage] = labeled.sum(0).cpu().numpy() / eff_counts['Effective Count'].replace(0, np.nan)
+            else:
+                from src.data import DATAVENDOR
+                coverage = 'Coverage'
+                eff_counts[coverage] = eff_counts['Effective Count'] / DATAVENDOR.INFO.list_num_by_date(count_dates, self.model_date)
+            eff_stats = eff_counts.groupby('Year').agg({'Effective Count': stat_types, coverage: stat_types}).\
+                rename_axis(['', 'Stat'], axis=1).astype({('Effective Count',): int, (coverage,): float}).round(3)
             self.logger.stdout(f'Effective Count Statistics by Year:' , idt = 1)
             self.logger.display(eff_stats , idt = 1)
 
@@ -778,7 +811,7 @@ class DataModule(Base.BoundLogger):
     ) -> list[torch.Tensor]:
         datas = []
         for model_data_type , data in x.items():
-            if model_data_type in ('factorperf', 'factormarket'):
+            if model_data_type in SHARED_INPUT_KEYS:
                 if len(torch.unique(torch.as_tensor(index1))) != 1:
                     raise ValueError('Shared context requires single-date batches')
                 shared_i0 = torch.zeros(1, dtype=torch.long)

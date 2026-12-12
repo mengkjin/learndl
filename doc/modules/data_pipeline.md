@@ -365,6 +365,10 @@ Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`
 `src/data/preprocess/processors/` for current keys and
 `src/data/preprocess/task.py` for the update entry point.
 
+### Shared index features for MASTER
+
+The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Only `day` and `y` need the usual preprocessed blocks.
+
 ### Registered processor keys
 | Key | Description |
 |-----|-------------|

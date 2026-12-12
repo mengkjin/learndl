@@ -24,6 +24,7 @@ NN_MODULES = {
     'risk_att_gru': 'RiskAttGRU.risk_att_gru',
     'ple_gru': 'PLE.ple_gru',
     'moe_gru': 'MoE.moe_gru',
+    'master': 'master.MASTER',
     'tft': 'TFT.TemporalFusionTransformer',
     'astgnn': 'gnn.Astgnn',
     'resnet_gru': 'resnet_gru.resnet_gru',

@@ -1,0 +1,40 @@
+env:
+  random_seed: 42
+
+model:
+  module: master
+  labels: [std_lag1_10]
+  submodels: [best]
+  special: {paired_fit_seed: true}
+
+input:
+  type: data
+  data.types: day+market63
+  data.prenorm.day: {divlast: false, histnorm: false}
+  sequence.lens: {day: 36, market63: 1}
+  sequence.steps: {day: 1, market63: 1}
+
+train:
+  max_epoch: 40
+  fitting_step: 5
+  skip_horizon: 12
+  dataloader.purge_horizon: 11
+  dataloader.sample_method: sequential
+  trainer.transfer: false
+  trainer.optimizer: {name: AdamW, param: {weight_decay: 0.01}}
+  trainer.learn_rate.base: 0.0003
+  trainer.scheduler: {name: step, param: {step_size: 10, gamma: 0.5}}
+  trainer.gradient.clip_value: 1.0
+  torch_compile: false
+  label_normalization: standardize_first
+  criterion.loss: {mse: {}}
+  criterion.weight: {fit: equal, test: equal}
+
+callbacks:
+  EarlyStoppage: {peak_patience: 8, converge_patience: 5, converge_dataset: valid}
+  BadAttemptRetrain: {max_attempt: 1}
+  ActivationCheckpointing: {enabled: true}
+
+algo:
+  master:
+    peer_mode: local

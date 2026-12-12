@@ -1,0 +1,12 @@
+hidden_dim: 64
+temporal_heads: 4
+spatial_heads: 2
+dropout: 0.1
+tokens: 16
+weekly_tokens: 0
+peer_mode: latent
+slots: 32
+query_chunk: 256
+market_gate: true
+temperature: 2.0
+num_output: [1]

@@ -14,6 +14,7 @@ Sub-modules:
     FactorVAE  — VAE-based factor model
     PLE        — Progressive Layered Extraction multi-task GRU
     MoE        — Mixture-of-Experts GRU with market-aware expert
+    master     — Market-guided stock Transformer
     RiskAttGRU — GRU with risk-factor cross-attention
     TFT        — Temporal Fusion Transformer
     gnn        — Alpha-Beta Co-Mining GRU (Astgnn)
@@ -24,7 +25,7 @@ Sub-modules:
 """
 from . import (
     CNN, TFT , ModernTCN , PatchTST , PLE , RNN , RiskAttGRU , MoE ,
-    TSMixer , TRA , FactorVAE ,
+    TSMixer , TRA , FactorVAE , master ,
     Attention , gnn , resnet_gru ,
     transformer_gru , resnet_transformer , resnet_mlp ,
 )

@@ -7,6 +7,7 @@
 - [项目基础设施](modules/project_infra.md)与 [终端启动](modules/shell_opener.md)
 - [数据管线](modules/data_pipeline.md)与 [因子引擎](modules/factor_engine.md)
 - [神经网络](modules/nn_models.md)、[Boosting 模型](modules/boost_models.md)与 [遗传规划](modules/gp_strategy.md)
+- [日频 MASTER 模型族与单卡验证](modules/master.md)
 - [交易与组合](modules/trading.md)
 - [API 层](modules/api_layer.md)与 [交互应用](modules/interactive_app.md)
 

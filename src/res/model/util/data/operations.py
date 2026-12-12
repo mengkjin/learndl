@@ -25,6 +25,7 @@ from src.res.model.util.config import ModelConfig
 from src.res.model.util.label_spec import LabelSpec
 
 from .batch_input_loader import DataloaderParam
+from .module_data import SHARED_INPUT_KEYS
 
 __all__ = ['DataOperator']
 
@@ -264,9 +265,15 @@ class DataOperator:
                         k , v , index1 ,
                         finite_mask = None if x_finite is None else x_finite.get(k) ,
                     )
-                    for k , v in x.items() if k not in ('factorperf','factormarket')
+                    for k , v in x.items() if k not in SHARED_INPUT_KEYS
                 ]
+                if not finites:
+                    raise ValueError('Shared input requires a per-stock input block')
                 eff = torch.stack(finites , dim = -1).all(dim=-1)
+                if 'market63' in x:
+                    # A missing index session excludes the whole date, without
+                    # expanding the 63 channels to a stock-sized panel.
+                    eff &= torch.isfinite(x['market63'][0, index1]).flatten(1).all(-1)
                 effs.append(eff)
             elif self.config.module_type == 'boost':
                 finites : list[torch.Tensor] = []
@@ -283,7 +290,8 @@ class DataOperator:
             else:
                 pass
             if self.config.input_data_types:
-                keys = [k for k in x.keys() if k in self.config.input_data_types and not PrePros.allow_inactive(k)]
+                keys = [k for k in x if k not in SHARED_INPUT_KEYS
+                        and k in self.config.input_data_types and not PrePros.allow_inactive(k)]
                 if keys:
                     eff = torch.stack([self.active_position(k , x[k] , index1) for k in keys] , dim = -1).any(dim=-1)
                     effs.append(eff)

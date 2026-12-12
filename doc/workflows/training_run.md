@@ -12,6 +12,8 @@ On a configured CUDA server, fit stages check CUDA in a fresh process before pre
 
 The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
 
+For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
+
 The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) fits and tests experiments A–D in order with sparse mode and step 2. The earlier [z5 worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) resumes two evaluations from saved checkpoints. See the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) for both comparisons.
 
 The [daily ASTGNN Top50 worklist](../../configs/schedule/worklists/astgnn_day_top50.yaml) queues five fresh candidates against the archived `gru_day_new_best@2`. Use the [candidate comparisons and Top50 evaluation window](../modules/nn_models.md#daily-top50-candidates-against-the-new-gru-baseline) when reviewing their results.

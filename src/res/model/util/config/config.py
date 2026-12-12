@@ -331,6 +331,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
         if self.model_module == 'astgnn':
             self.check_astgnn_config()
+        elif self.model_module == 'master':
+            self.check_master_config()
         nn_category = AlgoModule.nn_category(self.model_module)
         
         if nn_category == "vae":
@@ -387,6 +389,21 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             horizons.append(sum(horizon))
         if self.skip_horizon <= max(horizons):
             raise ValueError('astgnn train.skip_horizon must be strictly greater than max(label lag + days)')
+
+    def check_master_config(self) -> None:
+        """Protect the as-of universe and the units of the rolling day features."""
+        if self.sample_method != 'sequential':
+            raise ValueError('MASTER requires sequential single-date batches')
+        if (self.input_type != 'data' or sorted(self.input_data_types) != ['day', 'market63']
+                or self.seq_lens['market63'] != 1 or self.seq_steps != {'day': 1, 'market63': 1}
+                or any(self.input_data_prenorm.get('day', {}).values())):
+            raise ValueError('MASTER requires unnormalized daily bars and one signal-date market63 row')
+        horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
+        if (horizon is None or self.skip_horizon <= sum(horizon)
+                or self['train.dataloader.purge_horizon'] < sum(horizon)):
+            raise ValueError('MASTER requires one dated return ending before validation and testing')
+        if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
+            raise ValueError('MASTER uses standardize_first and MSE on observed returns only')
 
     def generate_model_full_name(self):
         if self.module_type == 'linear':
@@ -1035,6 +1052,13 @@ class ModelConfig(BaseModelConfig):
             base_path, module=module, schedule_name=schedule_name, override=override,
             resume_saved_config=resume == 1, indent=indent , vb_level=vb_level, **kwargs)
         self.algo_config = self.model_config.generate_algo_config()
+        if self.model_module == 'master':
+            from src.res.algo.nn.model.master import MASTER
+            for param in self.model_param:
+                lens = self.seq_lens | param.get('seqlens', {})
+                history = MASTER.history_length(param['tokens'], param['weekly_tokens'])
+                if lens['day'] != history or lens['market63'] != 1:
+                    raise ValueError(f'MASTER requires {history} daily rows and one market63 row')
         if 'swa' in self.submodels and self.algo_config.max_num_output > 1:
             raise ValueError('swa continuation supports single-output objectives')
         assert self.base_path, self.base_path
