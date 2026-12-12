@@ -14,7 +14,12 @@ const sizeKey = 'learndl-tasks-terminal-size';
 const viewKey = 'learndl-tasks-list-view';
 const keywordsKey = 'learndl-tasks-category-keywords';
 const modelUpdateKeyword = 'non_production_model_update';
-const defaultKeywords = [modelUpdateKeyword, 'schedule_model', 'daily_update', 'weekly_update', 'nightly_maintenance', 'production_model_update', 'continuous_maintenance'];
+const rlExperimentKeyword = 'rl_experiment';
+const rlKeywordMigration = 'learndl-tasks-category-rl-added';
+const defaultKeywords = [
+  modelUpdateKeyword, rlExperimentKeyword, 'schedule_model', 'daily_update', 'weekly_update',
+  'nightly_maintenance', 'production_model_update', 'continuous_maintenance',
+];
 const maxKeywords = 32;
 const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
@@ -184,6 +189,13 @@ function readKeywords() {
         words.every(word => typeof word === 'string' && word.trim() && word.trim().length <= 64)) {
       const distinct = new Map(words.map(word => [word.trim().toLowerCase(), word.trim()]));
       if (!distinct.has(modelUpdateKeyword) && distinct.size < maxKeywords) distinct.set(modelUpdateKeyword, modelUpdateKeyword);
+      if (!localStorage.getItem(rlKeywordMigration)) {
+        if (!distinct.has(rlExperimentKeyword) && distinct.size < maxKeywords) {
+          distinct.set(rlExperimentKeyword, rlExperimentKeyword);
+          localStorage.setItem(keywordsKey, JSON.stringify([...distinct.values()]));
+        }
+        localStorage.setItem(rlKeywordMigration, '1');
+      }
       return [...distinct.values()];
     }
   } catch {}
@@ -191,8 +203,7 @@ function readKeywords() {
 }
 
 function categoryLabel(index) {
-  return keywords[index]?.toLowerCase() === modelUpdateKeyword ?
-    (lang === 'zh' ? '非生产模型更新' : 'Non-production Model Update') : (keywords[index] ?? t('other'));
+  return keywords[index] ?? t('other');
 }
 
 function visiblePages() {
@@ -227,6 +238,7 @@ function renderKeywords() {
 }
 
 function saveKeywords() {
+  localStorage.setItem(rlKeywordMigration, '1');
   localStorage.setItem(keywordsKey, JSON.stringify(keywords));
   renderKeywords();
   applyFilters();

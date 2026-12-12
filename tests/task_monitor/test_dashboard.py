@@ -345,9 +345,11 @@ class DashboardTest(unittest.TestCase):
             scroll = page.locator('.task-category:has(> [aria-expanded=true]) #cards')
             expect(scroll).to_have_css('overflow-y', 'auto')
             expect(page.locator('#category-list')).to_have_css('overflow-y', 'visible')
-            before = headers.evaluate_all('(els) => els.map(el => el.getBoundingClientRect().top)')
+            header_offsets = """els => els.map(el => el.getBoundingClientRect().top -
+                el.closest('#category-list').getBoundingClientRect().top)"""
+            before = headers.evaluate_all(header_offsets)
             self.assertGreater(scroll.evaluate('(el) => { el.scrollTop = el.scrollHeight; return el.scrollTop; }'), 0)
-            self.assertEqual(headers.evaluate_all('(els) => els.map(el => el.getBoundingClientRect().top)'), before)
+            self.assertEqual(headers.evaluate_all(header_offsets), before)
             resize = page.locator('#task-list > #category-list + #task-list-height')
             resize.press('Home')
             resize.press('ArrowUp')
@@ -404,6 +406,34 @@ class DashboardTest(unittest.TestCase):
             expect(page.locator('#list-view')).to_have_value('category')
             page.locator('#category-settings summary').click()
             expect(page.get_by_role('button', name='Remove daily_update', exact=True)).to_have_count(0)
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_uses_english_category_keywords_and_adds_rl_to_saved_settings(self):
+        now = time.time()
+        db = self.root / 'rl-category.sqlite'
+        _create_database(db, [
+            (str(index), script, '', now - 2, 'complete', 'script', None, now - 2, now, 0, None, None)
+            for index, script in enumerate([
+                '.3_train_rl_experiment.py', '.4_resume_rl_experiment.py', 'non_production_model_update.py',
+            ])
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.add_init_script("""
+                if (!localStorage.getItem('learndl-tasks-category-keywords')) {
+                    localStorage.setItem('learndl-tasks-category-keywords', '["non_production_model_update"]');
+                }
+                localStorage.setItem('learndl-tasks-list-view', 'category');
+            """)
+            for language in ('zh', 'en'):
+                page.goto(self.base + '/finished?lang=' + language)
+                headers = page.locator('.category-toggle')
+                expect(headers).to_have_count(2)
+                expect(headers.filter(has_text='non_production_model_update')).to_be_visible()
+                expect(headers.filter(has_text='rl_experiment')).to_contain_text('2')
             browser.close()
 
     def test_report_preview_and_download_are_task_scoped(self):
