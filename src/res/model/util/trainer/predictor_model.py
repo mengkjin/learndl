@@ -257,6 +257,8 @@ class PredictorModel(TrainerPipeline):
         self.metrics.collect_attempt()
         if self.metrics.epoch_train_metrics.nanloss:
             return
+        if self.config.training_phases and self.metrics.attempt_metrics.best_epoch() is None:
+            raise RuntimeError('No final-phase checkpoint available for model selection')
         self.trainer.on_before_stack_model()
         history = self.metrics.model_metrics
         attempt = self.status.attempt_key

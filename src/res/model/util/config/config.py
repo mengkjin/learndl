@@ -22,6 +22,7 @@ from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
 from src.res.factor.calculator import StockFactorHierarchy, FactorCalculator
 
+from src.res.model.util.config.phases import PhaseOptions, limit_phase_budget, uses_global2top, validate_phase_plan
 from src.res.model.util.config.status_logger import rename_status_callback
 from src.res.model.util.label_spec import LabelSpec, parse_labels
 from src.res.model.util.core import ModelPath , model_module_type, is_null_module_type
@@ -41,7 +42,7 @@ def get_config_dict(input: dict | Path | list[Path] | Base.FlattenDict | None) -
     def keep_nested(k: str) -> bool:
         exclude_keys = ('input.sequence.lens' , 'input.sequence.steps' , 'input.factor.types' ,
                         'train.criterion.loss' , 'train.criterion.accuracy' , 'train.criterion.multilosses' ,
-                        'train.trainer.optimizer.param' ,
+                        'train.trainer.optimizer.param' , 'train.phases' ,
                         'train.boost.param' , 'train.boost.weight' , 'train.boost.valid_metric')
         return (k.endswith(exclude_keys) or not k.islower())
     config = input if isinstance(input, Base.FlattenDict) else Base.FlattenDict.from_input(input, keep_nested=keep_nested)
@@ -169,10 +170,12 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         return get_config_dict([PATH.conf.joinpath("model", f"{cfg}.yaml") for cfg in self.CONFIG_LIST])
 
     def optional_load_params(self , option : ConfigSourceOption):
+        self.using_saved_model_params = False
         if self.base_path and self.base_path.module_type == 'linear':
             # Both schedule and model-path entry points start from the same defaults.
             return self.default_config_param()
         Param = None if self.start_with_none else self.resumed_config_param()
+        self.using_saved_model_params = Param is not None
         if Param is None:
             Param = self.current_config_param() if option == "current" else self.default_config_param()
         return Param
@@ -230,6 +233,13 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             self.override["env.short_test"] = True
         if "env.short_test" in self.override:
             self.Param['env.short_test'] = self.override.pop("env.short_test")
+        # Keep the declared plan and its full budget together until validation.
+        # Saved models may have overridden or disabled their schedule's phases.
+        phases = self.Param.get('train.phases')
+        phase_budget = self.Param.get('train.max_epoch')
+        if not self.using_saved_model_params:
+            phases = self.schedule_config.get('train.phases', phases)
+            phase_budget = self.schedule_config.get('train.max_epoch', phase_budget)
         if self.short_test:
             self.logger.alert1(f'Short test is enabled, will update conditional config' , vb = 1)
             self.Param.update(self.Param.get("conditional.short_test", {}))
@@ -272,6 +282,10 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         explicit = get_config_dict(self.override)
         if activation_key in explicit:
             self.Param.update({activation_key: explicit[activation_key]}, relevant_only=False)
+        phases = explicit.get('train.phases', phases)
+        self.Param.update({'train.phases': phases}, relevant_only=False)
+        if phases is not None:
+            self['train.max_epoch'] = explicit.get('train.max_epoch', phase_budget)
         for key in ('train.swa.epochs', 'train.swa.lr_ratio'):
             if key in explicit:
                 self.Param.update({key: explicit[key]}, relevant_only=False)
@@ -326,6 +340,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         elif self.input_type == 'final':
             raise ValueError('input.final.types must not be empty')
 
+        self.check_phase_config()
+
         # check sample_method is set correctly
         if self.label_normalization not in ('raw', 'standardize', 'standardize_first'):
             raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
@@ -376,6 +392,34 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             self.logger.alert1(f"{redundant_keys} in config files are not in default config params" , vb = 1)
 
         return self
+
+    def check_phase_config(self) -> None:
+        """Validate the effective plan before constructing the training callbacks."""
+        phases = self.Param.get('train.phases')
+        if phases is None:
+            # Keep the semantic configuration and fingerprint of ordinary runs unchanged.
+            self.Param.flattened.pop('train.phases', None)
+            if 'PhaseController' in self.callbackes:
+                raise ValueError('PhaseController requires train.phases')
+            return
+        validate_phase_plan(phases)
+        if self.module_type != 'nn' or self.boost_head:
+            raise ValueError('train.phases requires a neural network without a boost head')
+        if (uses_global2top(self.special, self.model_module, self.model_clean_name)
+                or any(name in self.callbackes for name in ('SpecificCB_Global2Top', 'Global2Top'))
+                or 'global2top' in (self['train.criterion.loss'] or {})
+                or 'global2top' in (self['train.criterion.accuracy'] or {})):
+            raise ValueError('train.phases cannot be combined with Global2Top')
+        if self.callbackes.count('PhaseController') > 1:
+            raise ValueError('train.phases supports only one PhaseController')
+        if type(self['train.max_epoch']) is not int or self.max_epoch < 1:
+            raise ValueError('train.phases requires a positive integer train.max_epoch')
+        if sum(phase['max_epochs'] for phase in phases) > self.max_epoch:
+            raise ValueError('The sum of train.phases max_epochs exceeds train.max_epoch')
+        if self.short_test and not self.using_saved_model_params and 'train.max_epoch' not in get_config_dict(self.override):
+            short_limit = self.Param.get('conditional.short_test.train.max_epoch', self.max_epoch)
+            self['train.max_epoch'] = min(self.max_epoch, short_limit)
+            self['train.phases'] = limit_phase_budget(phases, self.max_epoch)
 
     def check_astgnn_config(self):
         """A stock graph requires one complete date and two forward return targets."""
@@ -790,6 +834,10 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
     @property
     def max_epoch(self) -> int:
         return int(self["train.max_epoch"])
+
+    @property
+    def training_phases(self) -> list[PhaseOptions]:
+        return self.Param.get('train.phases', [])
 
     @property
     def skip_horizon(self) -> int:
@@ -1234,6 +1282,9 @@ class ModelConfig(BaseModelConfig):
             build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
             persist_hidden_sources(self.base_path, hidden)
         ModelLifecycle.prepare(self)
+        if self.training_phases:
+            # Quick exploration can lower max_epoch after saving the full training target.
+            self['train.phases'] = limit_phase_budget(self.training_phases, self.max_epoch)
         self.base_path.mkdir(model_nums=self.model_num_list, exist_ok=True)
         if source is not None:
             from src.res.model.util.schedule_output import save_model_source

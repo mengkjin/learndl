@@ -280,8 +280,11 @@ class EpochMetrics(AggregatedMetrics):
 
 class AttemptMetrics(AggregatedMetrics):
     """record a list of dataset metric and perform agg operations, usually used in an attempt"""
-    def new(self , * , attempt : int = 0 , redo : int = 0 , **kwargs):
+    selection_phase: int | None = None
+
+    def new(self, *, attempt: int = 0, redo: int = 0, selection_phase: int | None = None, **kwargs):
         super().new(attempt = attempt , redo = redo)
+        self.selection_phase = selection_phase
         self.epoch_metric_results : list[EpochMetricResult] = []
 
     def append(self , train : EpochMetrics , valid : EpochMetrics):
@@ -316,8 +319,24 @@ class AttemptMetrics(AggregatedMetrics):
             return None
         return self.epoch_metric_results[-1]
 
+    def can_select(self, phase: int) -> bool:
+        """Restrict production candidates only when an explicit phase plan exists."""
+        return self.selection_phase is None or phase == self.selection_phase
+
+    def selection_epoch(self, epoch: EpochMetricResult) -> int:
+        """Return the zero-based peak position used by quality retry thresholds."""
+        if self.selection_phase is None:
+            return epoch.epoch
+        if not self.can_select(epoch.phase):
+            raise ValueError(f'{epoch.epoch_key} is outside the final training phase')
+        return [row.epoch for row in self.epoch_metric_results if self.can_select(row.phase)].index(epoch.epoch)
+
     def best_epoch(self , aggregator : AggregatorType | None = None) -> EpochMetricResult | None:
         """return the index of the best epoch, the IC and the accuracies of the best epoch (determined by the accuracy)"""
+        if self.selection_phase is not None:
+            # Select before concatenation: other phases may emit unrelated metric keys.
+            candidates = [row for row in self.epoch_metric_results if self.can_select(row.phase)]
+            return candidates[self.aggregator.argbest(candidates, aggregator=aggregator)] if candidates else None
         metrics = self.get_table(f'valid_epoch_accuracies')
         if metrics.empty:
             return None
@@ -353,12 +372,12 @@ class ModelMetrics(AggregatedMetrics):
         self.selected_submodel_attempts: dict[str, str] = {}
         self.accuracy_verdict : dict[str, float] | Callable[[dict[str, float]], float] | None = None
 
-    def append(self , attempt : AttemptMetrics):
+    def append(self, attempt: AttemptMetrics, *, discard: bool = False):
         super().append(attempt)
         self.indices['attempt'].append(attempt.attempt_key)
         for name in attempt.tables:
             self.tables[name].append(attempt.get_table(name))
-        self.attempt_metric_results.append(attempt.best_epoch())
+        self.attempt_metric_results.append(None if discard else attempt.best_epoch())
 
     def close(self):
         self.collect()

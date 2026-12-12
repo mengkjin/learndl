@@ -56,6 +56,9 @@ class ConsolidateCallBack(BaseCallBack):
 
     def get_callbacks_by_order(self) -> list[BaseCallBack]:
         callback_classes = [self.get_callback_class(cb) for cb in self.config.callbackes]
+        phases = self.config.training_phases
+        if isinstance(phases, list) and phases and fit.PhaseController not in callback_classes:
+            callback_classes.append(fit.PhaseController)
         # Explicit opt-in also works with older saved/custom callback lists.
         activation = self.config.callback_kwargs.get('ActivationCheckpointing', {})
         if activation.get('enabled', False):
@@ -63,6 +66,9 @@ class ConsolidateCallBack(BaseCallBack):
             if cls not in callback_classes:
                 callback_classes.append(cls)
         callback_classes.extend(specific.get_specific_cbs(self.config))
+        if fit.PhaseController in callback_classes and any(
+                cls.__name__ == 'SpecificCB_Global2Top' for cls in callback_classes):
+            raise ValueError('train.phases cannot be combined with Global2Top')
 
         callback_kwargs = self.config.callback_kwargs
         callbacks = [cls(self.binder , **callback_kwargs.get(cls.__name__ , {})) for cls in callback_classes]

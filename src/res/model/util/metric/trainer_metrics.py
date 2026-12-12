@@ -146,6 +146,9 @@ class TrainerMetrics(TrainerPipeline):
         if self.status.dataset == 'train':
             self.epoch_train_metrics.append(self.batch_metrics)
         elif self.status.dataset == 'valid':
+            if self.attempt_metrics.selection_phase is not None:
+                # There is no backward pass to materialize a monitored validation total.
+                _ = self.batch_metrics.total_loss
             self.epoch_valid_metrics.append(self.batch_metrics)
         elif self.status.dataset == 'test':
             self.epoch_test_metrics.append(self.batch_metrics)
@@ -184,7 +187,8 @@ class TrainerMetrics(TrainerPipeline):
         #assert self.initiated , 'BatchMetrics is not initiated , please call new(batch_key) before or call close() after'
         self.model_metrics.set_accuracy_verdict(verdict)
 
-    def new_model(self , model : nn.Module | Any , model_param : dict[str,Any]):
+    def bind_model_metrics(self , model : nn.Module | Any , model_param : dict[str,Any]):
+        """Bind model-owned metric methods to the network for the current attempt."""
         self.model_param  = model_param
         net = _get_net(model)
         self.loss_function = LossFunction(self.config.criterion_loss , net , self.ignore_loss , self.multilosses_kwargs)
@@ -194,13 +198,19 @@ class TrainerMetrics(TrainerPipeline):
                 model_param=self.model_param, label_count=len(self.config.labels))
         else:
             self.accuracy_function = AccuracyFunction(self.config.criterion_accuracy , net , self.ignore_accuracy)
-        
+
+    def new_model(self , model : nn.Module | Any , model_param : dict[str,Any]):
+        self.bind_model_metrics(model, model_param)
         self.model_metrics.new(self.status.stage , self.status.model_num , self.status.model_date , self.status.model_submodel)
         self.new_attempt()
+        if self.attempt_metrics.selection_phase is not None:
+            self.model_metrics.set_accuracy_verdict({})
         return self
 
     def new_attempt(self):
-        self.attempt_metrics.new(attempt = self.status.next_attempt , redo = self.status.next_redo)
+        phases = self.config.training_phases
+        self.attempt_metrics.new(attempt=self.status.next_attempt, redo=self.status.next_redo,
+                                 selection_phase=len(phases) - 1 if phases else None)
         self.aggregator.reset()
         return self
 
@@ -217,15 +227,7 @@ class TrainerMetrics(TrainerPipeline):
         self.batch_metrics.new(batch_key = batch_key)
 
     def new_in_test_mode(self , model : nn.Module | Any , model_param : dict[str,Any] , batch_key : Any = 'test'):
-        self.model_param  = model_param
-        net = _get_net(model)
-        self.loss_function = LossFunction(self.config.criterion_loss , net , self.ignore_loss , self.multilosses_kwargs)
-        if self.experimental_fastpath:
-            self.accuracy_function = ReusingAccuracyFunction(
-                self.config.criterion_accuracy, net, self.ignore_accuracy,
-                model_param=self.model_param, label_count=len(self.config.labels))
-        else:
-            self.accuracy_function = AccuracyFunction(self.config.criterion_accuracy , net , self.ignore_accuracy)
+        self.bind_model_metrics(model, model_param)
         self.model_metrics.new()
         self.attempt_metrics.new()
         self.epoch_train_metrics.new('train')
@@ -243,7 +245,8 @@ class TrainerMetrics(TrainerPipeline):
         return self
 
     def collect_attempt(self):
-        self.model_metrics.append(self.attempt_metrics)
+        discarded = self.attempt_metrics.selection_phase is not None and self.epoch_train_metrics.nanloss
+        self.model_metrics.append(self.attempt_metrics, discard=discarded)
         self.attempt_metrics.close()
 
     def evaluate_split(self, net, forward, dataset, *, loss_function, loss_weights):
@@ -325,6 +328,10 @@ class TrainerMetrics(TrainerPipeline):
     def on_train_epoch_start(self):
         self.new_fit_epoch()
 
+    def on_new_phase(self):
+        if self.attempt_metrics.selection_phase is not None:
+            self.aggregator.reset()
+
     def on_train_batch_end(self):
         self.collect_calculation()
 
@@ -333,5 +340,7 @@ class TrainerMetrics(TrainerPipeline):
 
     def on_validation_epoch_end(self):
         self.collect_fit_epoch()
+        if not self.attempt_metrics.can_select(self.status.phase):
+            return
         for submodel in getattr(self.model, "submodels", {}).values():
             submodel.assess(self.status, self)

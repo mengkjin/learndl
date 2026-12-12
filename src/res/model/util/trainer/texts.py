@@ -34,7 +34,11 @@ class TrainerTexts(TrainerPipeline):
         last_lr = self.model.optimizer.last_lr if hasattr(self.model , 'optimizer') else 0.
         best_epoch = self.metrics.attempt_metrics.best_epoch()
         if best_epoch is None:
-            return 'Loss{:.4f}, TrainIC{:.4f}, ValidIC{:.4f}, LR{:.1e}'
+            latest = self.metrics.attempt_metrics.latest_epoch()
+            if latest is None:
+                return f'Waiting for validation, LR={last_lr:.1e}'
+            losses = ', '.join(f'{key}={val:.4f}' for key, val in latest.valid_losses.items())
+            return f'Valid {losses}, ValidIC={latest.valid_rankic:.4f}, LR={last_lr:.1e}'
         train_losses = f'{{{",".join(f"{k}:{v:.4f}" for k,v in best_epoch.train_losses.items())}}}'
         valid_accuracies = f'{{{",".join(f"{k}:{v:.4f}" for k,v in best_epoch.valid_accuracies.items())}}}'
         return 'Loss={:.4f}, TrainIC={:.4f}, ValidIC={:.4f}, Best at {:s} with Loss={:s} Accu={:s} IC={:.4f}, LR={:.1e}'.format(
@@ -48,7 +52,9 @@ class TrainerTexts(TrainerPipeline):
         return f'{self.config.model_name}.{self.model_num}.{self.model_submodel}.{self.model_date}'
     @property
     def progress(self) -> str:
-        return f'{self.attempt_key} {self.status.epoch_key}: {self.info}'
+        details = self.status.current.details
+        phase = f" {details['phase_name']}[{details['phase_epoch']}]" if 'phase_epoch' in details else ''
+        return f'{self.attempt_key} {self.status.epoch_key}{phase}: {self.info}'
 
     @property
     def model_summary(self) -> str:

@@ -57,6 +57,7 @@ input.verify.x.autofill:
   vol_other: forward
 
 train.dataloader.sample_method: sequential
+train.phases: null # Ordered phase mappings for models with phase_specs and set_phase.
 train.label_normalization: standardize # standardize all columns, standardize_first, or raw
 train.swa.epochs: 5
 train.swa.lr_ratio: 0.05

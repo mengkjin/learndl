@@ -27,6 +27,24 @@ The [GRU increment worklist](../../configs/schedule/worklists/astgnn_day_increme
 
 [Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning has separate configuration and recovery instructions in `src/res/rl_experimental/README.md`.
 
+## Training phase schedules
+
+For a [phase-aware neural network](../modules/nn_models.md#model-defined-training-phases), add an ordered list to the schedule. The worklist's `stage` still selects fit and test. The phase plan runs inside each fit attempt.
+
+```yaml
+train:
+  max_epoch: 200
+  phases:
+    - {name: common, max_epochs: 40}
+    - {name: stock, max_epochs: 60}
+    - {name: joint, max_epochs: 100, lr_multiplier: 0.2}
+```
+
+- The framework adds one `PhaseController` and removes ordinary `EarlyStoppage`. A plan alongside Global2Top raises a configuration error. Schedules without `train.phases` retain their existing callbacks. Saved builds use their saved plan on resume, including builds that predate this option.
+- The sum of phase caps must fit within `train.max_epoch`. Override the model's `min_epochs`, `patience` and `min_delta` per entry. Set `patience: null` to disable the default plateau rule. Unused epochs expire. Quick and short runs scale down the budgets, keeping at least one epoch per entry.
+- Each subsequent phase starts from `init_from: previous_best` by default. Use `last` for the last epoch. The default `optimizer: reset` creates a fresh optimizer and scheduler with the attempt's learning-rate multiplier times the phase multiplier. With `optimizer: keep`, inherit the same checkpoint's optimizer and scheduler with compatible parameter groups and no new rate multiplier.
+- The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
+
 ### Model directories since v0.7.23
 
 The saved training parameters, schedule and production target live in `configs/`.

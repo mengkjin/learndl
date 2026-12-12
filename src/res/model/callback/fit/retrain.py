@@ -41,6 +41,10 @@ class BadAttemptRetrain(BaseCallBack):
     @property
     def _end_effective_epoch(self) -> int | None:
         ev = self.status.end_attempt_event
+        if ev and self.config.training_phases:
+            attempt = self.metrics.attempt_metrics
+            best = attempt.best_epoch()
+            return attempt.selection_epoch(best) if best is not None else None
         return None if not ev else ev.effective_epoch
 
     @property
@@ -51,6 +55,11 @@ class BadAttemptRetrain(BaseCallBack):
     @property
     def is_early_exit(self):
         ep = self._end_effective_epoch
+        phases = self.config.training_phases
+        if phases and phases[-1]['max_epochs'] - 1 <= self.early_exit:
+            # Even a peak in the last allowed epoch would force every quick
+            # run to exhaust its retries. Low IC and NaN checks still apply.
+            return False
         return ep is not None and ep <= self.early_exit
 
     @property

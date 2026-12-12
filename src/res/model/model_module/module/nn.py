@@ -2,6 +2,8 @@
 NN predictor module for trainer
 """
 from __future__ import annotations
+from copy import deepcopy
+
 import torch
 from torch import set_grad_enabled
 from typing import Any
@@ -51,8 +53,41 @@ class NNPredictor(PredictorModel):
             if prev_model_file.exists() and prev_model_file['state_dict']:
                 self.persist_net().load_state_dict(prev_model_file['state_dict'])
                 transferred = True
+        self.attempt_lr_multiplier = lr_multiplier
+        phases = self.config.training_phases
+        if phases:
+            lr_multiplier *= phases[0].get('lr_multiplier', 1.)
         self.optimizer = Optimizer(self.net , self.config , transferred , lr_multiplier , trainer = self.trainer)
         return self
+
+    def _optimizer_names(self) -> list[list[str]]:
+        names = {id(param): name for name, param in self.persist_net().named_parameters()}
+        return [[names[id(param)] for param in group['params']] for group in self.optimizer.optimizer.param_groups]
+
+    def enter_training_phase(self, name: str, source: tuple[int, int] | None, optimizer: str, lr_multiplier: float):
+        """Inherit one checkpoint without rewinding the attempt's training clock."""
+        from src.res.algo.nn.phase import TrainingPhaseMixin
+
+        net = self.persist_net()
+        if not isinstance(net, TrainingPhaseMixin):
+            raise TypeError('Staged fitting requires TrainingPhaseMixin')
+        if source is not None:
+            state = self.checkpoint.load(*source)
+            if (state['epoch'], state['phase']) != source:
+                raise ValueError(f'Wrong source checkpoint for phase {name}')
+            if optimizer == 'keep':
+                if (state['optimizer_param_names'] != self._optimizer_names()
+                        or state['optimizer_type'] != type(self.optimizer.optimizer).__name__
+                        or state['scheduler_type'] != type(self.optimizer.scheduler).__name__):
+                    raise ValueError(f'Incompatible optimizer or scheduler for phase {name}')
+                # Optimizer state tensors on CPU can alias the in-memory checkpoint.
+                self.load_state_dict({**state, 'optimizer': deepcopy(state['optimizer'])})
+            else:
+                net.load_state_dict(state['net'])
+        net.set_phase(name)
+        if source is not None and optimizer == 'reset':
+            self.optimizer = Optimizer(self.net, self.config, lr_multiplier=self.attempt_lr_multiplier * lr_multiplier,
+                                       trainer=self.trainer)
     
     def load_model(self , model_num = None , model_date = None , submodel = None , *args , cache_model = False , **kwargs):
         """call when testing new model"""
@@ -74,11 +109,12 @@ class NNPredictor(PredictorModel):
             'optimizer': optimizer.state_dict(),
             'scheduler': self.optimizer.scheduler.state_dict(),
         }
+        if self.config.training_phases:
+            state['optimizer_type'] = type(optimizer).__name__
+            state['scheduler_type'] = type(self.optimizer.scheduler).__name__
+        if 'swa' in self.submodels or self.config.training_phases:
+            state['optimizer_param_names'] = self._optimizer_names()
         if 'swa' in self.submodels:
-            names = {id(param): name for name, param in net.named_parameters()}
-            state['optimizer_param_names'] = [
-                [names[id(param)] for param in group['params']] for group in optimizer.param_groups
-            ]
             state['swa_loss_weights'] = self.metrics.aggregator.loss_aggregator().aggregator
         return state
 

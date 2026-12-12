@@ -92,8 +92,13 @@ def update_swa_bn(loader, model: nn.Module):
         return
 
     with preserve_module_modes(model):
+        model.train()
+        # A phase may keep frozen branches in eval mode. Their fixed running
+        # statistics must survive calibration of the trainable branches.
+        momenta = {module: value for module, value in momenta.items() if module.training}
+        if not momenta:
+            return
         try:
-            model.train()
             for module in momenta:
                 module.reset_running_stats()
                 module.momentum = None

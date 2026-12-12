@@ -121,6 +121,11 @@ class Checkpoint:
         self.disjoin(self , epoch , phase - 1)
         self.disjoin(self , epoch - self.memory_buffer_epochs , phase)
 
+    def release_phase_buffer(self, phase: int, last_epoch: int) -> None:
+        """Drop this buffer's references only, retaining any independently pinned epochs."""
+        for epoch in range(max(0, last_epoch + 1 - self.memory_buffer_epochs), last_epoch + 1):
+            self.disjoin(self, epoch, phase)
+
     def join(self , src : Any , epoch : int , phase : int , state_dict : Any | None = None):
         if epoch < 0: 
             return

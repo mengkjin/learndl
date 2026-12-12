@@ -737,7 +737,8 @@ class BaseTrainer(BasePipeline):
         self.new_attempt('model')
 
     def on_fit_epoch_end_before(self):
-        self.status.check_loop_end(self.config.max_epoch)
+        if not (self.status.loop_end and self.config.training_phases):
+            self.status.check_loop_end(self.config.max_epoch)
 
     def on_before_dump_model(self):
         from .resume_evaluation import EvaluationResume
@@ -802,6 +803,7 @@ class BaseTrainer(BasePipeline):
         self.model.new_model(**kwargs)
         self.checkpoint.new_model(**self.status.status)
         if type == 'attempt':
+            self.metrics.bind_model_metrics(self.model, self.model.complete_model_param)
             self.metrics.new_attempt()
         elif type == 'model':
             self.metrics.new_model(self.model , self.model.complete_model_param)

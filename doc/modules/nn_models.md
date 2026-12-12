@@ -15,6 +15,14 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 - `src/res/model/util/core/model_path.py` resolves named builds and artifact paths. For checkpoint selection, exploratory training and production promotion, consult `configs/strategy/MODEL_LIFECYCLE.md`.
 - Use the model comparison guide at `src/res/model/analytic/compare/README.md` to compare existing reports and optional prediction or hidden representations.
 
+## Model-defined training phases
+
+Neural networks can opt in through [TrainingPhaseMixin](../../src/res/algo/nn/phase.py). Define `phase_specs()` with one `PhaseSpec` per name, then implement `set_phase(name)` to apply the full module policy on every entry. Use `train_only(*modules)` or `train_all()` for networks in which all parameters can ultimately be trained. These helpers clear gradients and keep frozen subtrees in evaluation mode across calls to `train()`. Models with permanently frozen teachers should explicitly preserve their own policy. Keep the default inference behavior valid when loading a plain state dict. The active phase is transient.
+
+Use the existing `forward`, `loss` and optional `accuracy` methods for phase-dependent computations. A monitor such as `valid.common_mse` reads a component emitted by the model. Both `train` and `valid` also expose `rankic`, `total_loss` and `total_accuracy`. Choose `mode='min'` or `'max'` and declare the minimum duration, patience and minimum improvement. Set `requires_previous=True` for a phase that needs a trained representation and `can_finish=False` for an intermediate objective.
+
+The [PhaseController](../../src/res/model/callback/fit/phase_controller.py) compares each validation result with the best result for that phase. The minimum improvement controls patience. The exact best checkpoint remains eligible for transfer even if its improvement is smaller. Optional `phase_ready(context)` can refine `context.default_ready` using read-only current metrics, best metrics, history and stale count. The controller enforces the schedule's minimum and maximum durations. Phase names may repeat, with separate counters and histories for each occurrence.
+
 ## Daily MASTER
 
 The [MASTER guide](master.md) covers the 24-feature baseline, Qlib Alpha158 and Alpha360 inputs, market gate, full and low-rank peer attention, matched controls and GPU test. The model accepts one daily stock cross section and one shared market row. Stocks without observed returns can supply context during fitting.
