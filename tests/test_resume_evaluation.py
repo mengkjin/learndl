@@ -290,13 +290,13 @@ class ResumeEvaluationTest(TestCase):
         receipt.invalidate_hidden_predictions({'hidden_inputs': {'20240102': 'before', '20240201': 'same'}})
         self.assertEqual(overwritten, [(20240102, 0), (20240102, 1)])
 
-    def test_daily_force_check_reaches_build_planner_after_earlier_run(self):
+    def test_daily_force_check_resumes_only_factor_tests_after_earlier_run(self):
         from src.api.pkgs import model as api
         recent = Mock(valid_value=True)
         with patch.object(api.DiskTTLCache, 'get', return_value=recent), patch.object(api, 'wrap_update') as dispatch:
             api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
-            dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume testing',
-                                             force_resume=True, test_plot=False, wait_async_save=True, automatic=True)
+            dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume factor testing', models=False,
+                                             force_resume=True, test_plot=False, wait_async_save=True)
 
     def test_configured_last_node_replay_uses_ordinary_test(self):
         with patch.object(type(Const.Model), 'resume_test_start', new_callable=PropertyMock, return_value='last_model_date'):

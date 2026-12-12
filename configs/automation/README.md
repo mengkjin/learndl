@@ -80,6 +80,11 @@ notices once a model update starts. Batch completion has its own summary.
 A completed check with no due models records `Skipped`. If data readiness changes after
 admission, the attempt records `Paused` and the calendar request returns to the queue.
 
+Daily update refreshes prediction inputs, publishes daily predictions and updates
+their portfolios. It resumes factor tests before trading and summary generation.
+The overnight production task handles model fits, tests and evaluation metrics.
+The evening summary may show the previous trading day's model evaluation.
+
 Daily update also records `Skipped` when a scheduled run finds a successful
 record for its target trading date and `forfeit_if_done` is enabled. A started
 script with a `Skipped` result archives its summary and reason without queuing SMTP,
@@ -1274,8 +1279,8 @@ Hidden 输入预检返回 `input_issues`，记录下游指纹、输入位置、�
 [Hidden 输入排查与迁移](../../doc/workflows/training_run.md#hidden-source-builds)。
 同一构建和缺口的失败重试沿用闲时 worker 安装配置的退避、次数和资源限制；主动中止的请求不会重试。
 在 unified 模式下，三类自动任务的优先级依次为 production 更新、闲时训练、非 production 更新。
-自动更新检查 hidden 固定源与 final `model_pred` 的依赖。日更模型补测、生产更新、非生产追赶和
-自动续跑共用本机依赖图。模型创建、改名、归档、恢复、作废或正式修改绑定时增量刷新。手工修改
+自动更新检查 hidden 固定源与 final `model_pred` 的依赖。生产更新、非生产追赶和自动续跑共用
+本机依赖图。模型创建、改名、归档、恢复、作废或正式修改绑定时增量刷新。手工修改
 模型配置或直接复制模型目录后，在启动自动更新前运行
 `uv run --frozen python scripts/4_train/3_refresh_model_dependencies.py`。
 周更全量核验。若核验失败且上次快照有效、没有已知依赖变更，继续使用上次依赖图，告警并重试。
@@ -1285,7 +1290,7 @@ Hidden 输入预检返回 `input_issues`，记录下游指纹、输入位置、�
 先更新实际待办的上游，同一优先级内把可运行的依赖模型排在普通模型后面。批次中发现新依赖图
 时，按最新关系重新排列未启动的模型。使用 `wait_async_save=False` 时无关模型可与后台保存并行，
 相关下游等必要的上游产物写入成功后才能开始。上游锁暂时不可用时保留原恢复票据和模型身份。
-检测到循环时停止生产与非生产自动更新、自动续跑及日更中的模型补测，并显示完整依赖链。
+检测到循环时停止生产与非生产自动更新及自动续跑，并显示完整依赖链。
 生产批次在安全检查点停止，下一次生产批次从已保存的节点和评估记录重新对齐。
 
 非生产候选清单在 training worker 之间复用。数据批次变化后在可调度时检查全库，同日的迟到

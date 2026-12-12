@@ -101,10 +101,11 @@ class ModelAPI:
     def resume_testing(cls, force_resume: bool = False, daily_update_component: bool = False,
                        test_plot: bool = True, wait_async_save: bool = True):
         """
-        Resume testing models for both laptop and server:
+        Resume testing models and factors. The daily update only resumes factor testing.
 
         Args:
             force_resume: Run the per-build check even for recently tested models.
+            daily_update_component: Run the daily factor tests with daily update reporting.
             test_plot: Regenerate the detailed report figures for this invocation.
             wait_async_save: Finish all asynchronous writes for each model before the next model starts.
 
@@ -124,8 +125,8 @@ class ModelAPI:
                 Logger.skipping(f'Resume testing already done {record_entry.time_str} ...')
                 return
             with Proj.vb.temporary_vb(1):
-                wrap_update(ModelTrainer.resume_testing, 'resume testing', force_resume=force_resume,
-                            test_plot=test_plot, wait_async_save=wait_async_save, automatic=True)
+                wrap_update(ModelTrainer.resume_testing, 'resume factor testing', models=False,
+                            force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)
                 record_entry.put(True , ttl_hours = 24)
         else:
             ModelTrainer.resume_testing(force_resume=force_resume, test_plot=test_plot, wait_async_save=wait_async_save)
