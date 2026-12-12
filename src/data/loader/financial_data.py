@@ -30,6 +30,7 @@ from src.proj import CALENDAR , DB, Logger
 from src.data.util import INFO
 
 from .access import DateDataAccess
+from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for
 from .financial_supplements import FinancialSupplements
 
 __all__ = [
@@ -93,42 +94,16 @@ def _resolve_pit_tie(candidates: pd.DataFrame, visible: pd.DataFrame) -> pd.Data
     return candidates
 
 
-# TuShare publishes these indicator values to four decimal places.
-_BALANCE_RATIOS = {
-    'bps': ('total_hldr_eqy_exc_min_int', 'total_share', 1),
-    'debt_to_assets': ('total_liab', 'total_assets', 100),
-    'assets_to_eqt': ('total_assets', 'total_hldr_eqy_inc_min_int', 1),
-    'debt_to_eqt': ('total_liab', 'total_hldr_eqy_inc_min_int', 1),
-    'longdeb_to_debt': ('total_ncl', 'total_liab', 100),
-}
-
-
-def _match_balance_ratio(candidates: pd.DataFrame, field: str, date: int) -> pd.DataFrame:
-    """Corroborate a disputed indicator against the visible consolidated statement."""
-    if 'ts_code' in candidates and (candidates.ts_code.nunique(dropna=False) != 1 or candidates.ts_code.isna().any()):
-        return candidates
-    first = candidates.iloc[0]
-    balance = BS.get(int(first.end_date), 'balance')
-    numerator, denominator, scale = _BALANCE_RATIOS[field]
-    required = {'secid', 'ann_date', 'f_ann_date', 'report_type', 'update_flag', numerator, denominator}
-    if not required.issubset(balance.columns):
-        return candidates
-    filings = balance.loc[balance.secid.eq(first.secid) & pd.to_numeric(balance.report_type, errors='coerce').eq(1)
-                          & pd.to_numeric(balance.ann_date, errors='coerce').eq(first.ann_date)]
-    if 'ts_code' in candidates and 'ts_code' in filings:
-        filings = filings.loc[filings.ts_code.isin(candidates.ts_code)]
-    actual = pd.to_numeric(filings.f_ann_date, errors='coerce')
-    latest = actual[actual.between(int(first.ann_date), date)].max()
-    filings = filings.loc[actual.eq(latest)]
-    flags = pd.to_numeric(filings.update_flag, errors='coerce').fillna(-1)
-    filings = filings.loc[flags.eq(flags.max())]
-    ratios = filings[numerator].div(filings[denominator].replace(0, np.nan)).mul(scale).unique()
-    if len(ratios) == 1 and np.isfinite(ratios[0]):
-        match = candidates.loc[np.isclose(candidates[field].to_numpy(dtype=float, na_value=np.nan),
-                                          ratios[0], rtol=0, atol=0.00005)]
-        if not match.empty:
-            return match
-    return candidates
+def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.DataFrame:
+    """Use the previous annual filing as visible at the cutoff, without interpolation."""
+    year_end = (period // 10000 - 1) * 10000 + 1231
+    annual = INDI.get(year_end, 'indicator')
+    if not {'secid', 'ann_date', 'update_flag', 'invest_capital'}.issubset(annual):
+        return group
+    annual = annual.loc[annual.secid.isin(group.secid)].reset_index(drop=True)
+    annual = annual.assign(end_date=year_end, ann_date=pd.to_numeric(annual.ann_date, errors='coerce'))
+    visible = _select_pit_rows(annual, 'invest_capital', date, 'indicator')
+    return group.assign(opening_capital=group.secid.map(visible.invest_capital.droplevel('end_date')))
 
 
 def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.DataFrame:
@@ -141,14 +116,28 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
     ties = latest.loc[latest.duplicated(_PIT_KEYS, keep=False)]
     selected = latest.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)[[val]].sort_index()
     blocked = set()
+    if not ties.empty:
+        ties = ties.loc[ties.groupby(_PIT_KEYS, sort=False)[val].transform('nunique', dropna=False).gt(1)]
+    if table == 'indicator' and not ties.empty:
+        ties = indicator_candidates(ties.reset_index(drop=True))
+        if source := statement_for(val):
+            access = _STATEMENTS[source]
+            for period, group in ties.groupby('end_date', sort=False):
+                end = int(group.end_date.iloc[0])
+                filing = access.get(end, source)
+                if val == 'roic':
+                    group = _with_opening_capital(group, date, end)
+                values = corroborated_values(group, val, date, filing)
+                if not values.empty:
+                    keys = pd.MultiIndex.from_product([values.index, [period]])
+                    selected.loc[keys, val] = values.to_numpy()
+                    ties = ties.loc[~(ties.end_date.eq(period) & ties.secid.isin(values.index))]
     for key, group in ties.groupby(_PIT_KEYS, sort=False):
-        if group[val].nunique(dropna=False) <= 1:
-            continue
         secid, end_date = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
-        earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
-        remaining = _resolve_pit_tie(group, earlier)
-        if table == 'indicator' and val in _BALANCE_RATIOS and remaining[val].nunique(dropna=False) > 1:
-            remaining = _match_balance_ratio(remaining, val, date)
+        remaining = group
+        if 'comp_type' in group or ('ts_code' in group and group.ts_code.nunique(dropna=False) > 1):
+            earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
+            remaining = _resolve_pit_tie(group, earlier)
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:
@@ -718,6 +707,7 @@ BS   = BalanceSheetAccess()
 CF   = CashFlowAccess()
 IS   = IncomeStatementAccess()
 FINA = FinancialDataAccess()
+_STATEMENTS = {'balance': BS, 'cashflow': CF, 'income': IS}
 
 
 def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str, field: str) -> pd.DataFrame:
@@ -726,6 +716,9 @@ def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str,
         return raw
     fields = ['secid', access.ANN_DATA_COL, 'update_flag', field]
     fields.extend(key for key in ('ts_code', 'comp_type') if key in raw)
+    if table == 'indicator':
+        evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital')}
+        fields.extend(key for key in evidence.get(field, ()) if key in raw)
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
     return rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
@@ -942,8 +935,8 @@ class FinData:
         cache = _observation_cache.get()
         latest, disclosure = cache[:2] if cache is not None else (_latest_observation, _disclosure_dates)
         events = disclosure(access, tuple(map(int, quarters)))
-        if source == 'indi' and field in _BALANCE_RATIOS:
-            events = np.union1d(events, disclosure(BS, tuple(map(int, quarters))))
+        if source == 'indi' and (statement := statement_for(field)):
+            events = np.union1d(events, disclosure(_STATEMENTS[statement], tuple(map(int, quarters))))
         if len(events) == 0:
             return pd.DataFrame(index=dates)
         previous = events.searchsorted(dates, side='right') - 1

@@ -65,6 +65,12 @@ current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
+普通续训检查 `archive/<编号>/<日期>/<子模型>/` 下已创建的日期目录。每个子模型需要非空的
+`state_dict.pt` 或 `boost_dict.pt`，配置了 boost head 时还需要 `boost_head.pt`。
+非生产自动更新在训练数据就绪后、入队前检查这些文件。缺失或空文件会阻止续训，尚未创建的训练日期仍可正常新增。
+恢复时只使用同一构建可验证的权重。无法恢复时，按构建指纹退役旧目录并用 `resume: false` 重训。
+正式续训仍会在 CPU 上逐个加载并校验权重。
+
 生产和非生产自动模型更新共用本机依赖图。手工编辑输入配置或直接复制模型目录后，可用
 `uv run --frozen python scripts/4_train/3_refresh_model_dependencies.py` 刷新。
 周检、批内重排和非生产候选清单的复查规则见[模型统一推进](../../configs/automation/README.md#模型统一推进与非-production-追赶)。

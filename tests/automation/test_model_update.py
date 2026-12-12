@@ -16,6 +16,57 @@ from src.res.model.util import model_update
 
 
 class ModelUpdateTest(TestCase):
+    def test_incomplete_date_blocks_fit_but_untrained_date_is_due(self):
+        from src.automation.scheduling.runtime import RunStore
+        from src.proj import Load
+
+        base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        dates = [20191217, 20201214, 20211210]
+        sessions = [dates[0], 20201203, 20201204, 20201207, 20201208, 20201209, 20201210, *dates[1:]]
+        model = Mock(base=base, full_name='nn@astgnn@test', is_short_test=False)
+        model.archive.return_value = base / 'archive'
+        config = Mock(beg_date=dates[0], model_num_list=[0], submodels=['best'], Param={}, input_hidden_types=[],
+                      module_type='nn', boost_head_config=None, callbackes=[])
+        config.model_config = MagicMock(beg_date=dates[0], end_date=dates[-1], input_type='data')
+        weights = base / 'archive/0/20191217/best/state_dict.pt'
+        weights.parent.mkdir(parents=True)
+        weights.write_bytes(b'weights')
+        partial = base / 'archive/0/20201214/best/state_dict.pt'
+        partial.parent.mkdir(parents=True)
+        with (patch.object(model_update, 'ModelConfig', return_value=config),
+              patch.object(model_update.CALENDAR, 'td', side_effect=lambda day: day),
+              patch.object(model_update.CALENDAR, 'range', return_value=sessions),
+              patch.object(model_update.ModelLifecycle, 'training_nodes', return_value=dates),
+              patch.object(Load, 'torch', side_effect=AssertionError('scan must not deserialize tensors'))):
+            def scan():
+                return model_update._scan(model, None, dates[-1], dates[-1], 20261231, None)
+
+            blocked = scan()
+            self.assertIn('20201214/best/state_dict.pt', blocked['reason'])
+            self.assertEqual(blocked.get('input_issues', [])[0]['code'], 'incomplete_checkpoint')
+            self.assertEqual(model_update.advance_model_update(blocked, automatic=True)['status'], 'blocked')
+            earlier = model_update._scan(model, None, dates[-1], 20201210, 20261231, None)
+            self.assertEqual(earlier['reason'], 'due')
+            self.assertNotIn('input_issues', earlier)
+            self.assertNotIn('resume_verified', earlier)
+            self.assertIn(20201210, earlier['missing_tests'])
+            with (patch.object(model_update_work, 'enabled', return_value=True),
+                  patch.object(model_update, 'scan_model_updates', return_value=[blocked])):
+                self.assertIsNone(model_update_work.candidate(RunStore(base / 'runs.sqlite'), 'unified'))
+            partial.touch()
+            self.assertIn('input_issues', scan())
+            partial.write_bytes(b'restored')
+            due = scan()
+            self.assertNotIn('input_issues', due)
+            self.assertTrue(due.get('resume_verified'))
+            self.assertEqual(due['reason'], 'due')
+            self.assertEqual(due['missing_nodes'], [20211210])
+            with (patch.object(model_update_work, 'enabled', return_value=True),
+                  patch.object(model_update, 'scan_model_updates', return_value=[due])):
+                candidate = model_update_work.candidate(RunStore(base / 'runs.sqlite'), 'unified',
+                                                        selected=model.full_name)
+                self.assertIsNotNone(candidate)
+
     def test_fixed_source_error_exits_without_generic_retry(self):
         from src.automation.scheduling import recovery
         from src.res.model.util.hidden_source import HiddenSourceError, HiddenSourceIssue

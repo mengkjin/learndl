@@ -119,9 +119,10 @@ def _input_faults(db, model, build, issues, run_id, now):
         expected = issue.get('expected') or {}
         source = expected.get('fingerprint') or issue.get('reference')
         signature = [issue['code'], issue.get('input_index'), source]
-        present.add(sha256(json.dumps([build, 'hidden input', signature], sort_keys=True).encode()).hexdigest())
+        kind = 'resume checkpoint' if issue.get('code') == 'incomplete_checkpoint' else 'hidden input'
+        present.add(sha256(json.dumps([build, kind, signature], sort_keys=True).encode()).hexdigest())
         detail = '\n'.join(filter(None, (issue.get('reference'), issue.get('detail'), issue.get('action'))))
-        _fault(db, build, 'hidden input', signature, model, detail, run_id, now)
+        _fault(db, build, kind, signature, model, detail, run_id, now)
     if present:
         db.execute("""UPDATE model_update_faults SET closed=? WHERE build=? AND kind='hidden input'
                       AND closed IS NULL AND identity NOT IN (SELECT value FROM json_each(?))""",
@@ -135,12 +136,16 @@ def record_input_issues(store: RunStore, plan: dict) -> None:
             _input_faults(db, plan['model'], plan.get('build') or plan['model'], issues, '', time.time())
 
 
-def resolve_inputs(store: RunStore, builds: list[str]) -> None:
-    if builds:
+def resolve_inputs(store: RunStore, builds: list[str], *, verified_checkpoints: tuple[str, ...] = ()) -> None:
+    if builds or verified_checkpoints:
         with _transaction(store) as db:
             db.execute("""UPDATE model_update_faults SET closed=? WHERE kind='hidden input'
                           AND closed IS NULL AND last_run='' AND build IN (SELECT value FROM json_each(?))""",
                        (time.time(), json.dumps(builds)))
+            if verified_checkpoints:
+                db.execute("""UPDATE model_update_faults SET closed=? WHERE kind='resume checkpoint'
+                              AND closed IS NULL AND build IN (SELECT value FROM json_each(?))""",
+                           (time.time(), json.dumps(verified_checkpoints)))
 
 
 def finish(store: RunStore, run: dict, evidence: dict, detail: str) -> None:

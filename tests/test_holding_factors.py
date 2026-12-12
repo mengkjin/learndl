@@ -26,6 +26,19 @@ def _reports(period: int, rows: list[tuple[str, int, str, int, float]]) -> pl.Da
 
 
 class HoldingDisclosureTest(TestCase):
+    def test_renamed_security_counts_once_and_overseas_symbols_remain_distinct(self):
+        rows = _reports(Q2, [
+            ('F1', 920985, '835985.BJ', 20240720, 100.),
+            ('F1', 920985, '920985.BJ', 20240829, 125.),
+            ('F1', -1, '0123.HK', 20240720, 80.),
+            ('F1', -1, '0456.HK', 20240720, 75.),
+        ])
+        versions = inputs._prepare_disclosures(rows, Q2)
+        for day, expected in [(20240720, 100.), (20240829, 125.)]:
+            visible = inputs._visible_positions(versions, day, FUNDS)
+            self.assertEqual(visible.height, 3)
+            self.assertEqual(inputs._top_positions(visible)['mkv'].to_list(), [expected])
+
     def test_disclosures_are_resolved_by_position_and_asof(self):
         rows = _reports(Q2, [
             ('F1', 101, '101.SZ', 20240720, 100),

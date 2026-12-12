@@ -15,7 +15,8 @@ from src.res.model.util.core import ModelPath
 from src.res.model.util.lifecycle import ModelLifecycle
 from src.res.model.util.prediction_scores import evaluation_score_names
 from src.res.model.util.hidden_provenance import checkpoint
-from src.res.model.util.hidden_source import HiddenSourceError, resolve_hidden_sources
+from src.res.model.util.hidden_source import HiddenSourceError, HiddenSourceIssue, resolve_hidden_sources
+from src.res.model.util.resume_validation import resume_weight_paths
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
@@ -37,6 +38,7 @@ class ModelUpdate(TypedDict):
     training_start: NotRequired[int]
     input_issues: NotRequired[list[dict]]
     recheck_data: NotRequired[bool]
+    resume_verified: NotRequired[bool]
 
 
 def model_update_session() -> int:
@@ -250,6 +252,17 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     result.update(missing_nodes=missing, missing_tests=missing_tests, pending_metrics=pending_metrics,
                   gap_sessions=max(fit_gap, len(set(missing_tests) | set(pending_metrics))),
                   reason=reason, ready_through=min(end, ready_through))
+    # Test-only work can advance while a later training node waits for data.
+    # Ordinary fit resumes validate every materialized date, even off-grid dates.
+    if not production and any(node <= result['ready_through'] for node in missing):
+        try:
+            resume_weight_paths(model.archive(), config)
+        except FileNotFoundError as exc:
+            issue = HiddenSourceIssue('incomplete_checkpoint', model.full_name, build, 'scan', str(exc),
+                                      'Restore the verified checkpoint for this build or retire it and train a new build')
+            result.update(reason=str(exc), input_issues=HiddenSourceError(issue).payload())
+        else:
+            result['resume_verified'] = True
     return result
 
 

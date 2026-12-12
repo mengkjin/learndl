@@ -238,7 +238,12 @@ class AstgnnIncrementTest(unittest.TestCase):
         losses = loss_fn.components['net_specific'].calculator(pred, torch.randn(32, 2, device=device), **factors)
         assert isinstance(losses, dict)
         loss = losses['graph_gate_l2']
-        loss.backward()
+        gradient, = torch.autograd.grad(loss, new_graph.gate, retain_graph=True)
+        torch.testing.assert_close(gradient, torch.tensor(.01, device=device))
+        total = actual_metrics.aggregator.total_loss(losses)
+        self.assertEqual(total.device, pred.device)
+        total.backward()
         self.assertEqual(loss.device, pred.device)
         self.assertIsNone(old_graph.gate.grad)
-        torch.testing.assert_close(new_graph.gate.grad, torch.tensor(.01, device=device))
+        assert new_graph.gate.grad is not None
+        self.assertTrue(torch.isfinite(new_graph.gate.grad).all())

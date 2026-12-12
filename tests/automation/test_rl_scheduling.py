@@ -128,6 +128,19 @@ class RLSchedulingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             recheck(request, self.root)
 
+    def test_committed_top50_is_observed_once_across_restarts(self):
+        self.doc.update(mode='top50_supervised', top50_supervised={
+            'kind': 'top50_supervised', 'output_root': 'results/custom/test', 'alpha': 'pred@test',
+            'train': [20170104, 20201230], 'valid': [20210104, 20221229], 'development': [20230103, 20251230]})
+        self.commit()
+        request = require_rl(self.store)
+        self.assertEqual(request['config']['experiment']['kind'], 'top50_supervised')
+        self.store.put(request | dict(id='top50', owner=idle.OWNER, phase='complete', returncode=0))
+        restarted = runtime.RunStore(self.store.path)
+        self.assertIsNone(rl.observe(restarted))
+        self.assertEqual(rl.status(restarted)['status'], 'complete')
+        self.assertIsNone(rl.status(restarted).get('error'))
+
     def test_both_formats_and_invalid_values(self):
         self.assertEqual(rl.read_config(self.path)['mode'], 'single')
         self.doc['mode'] = 'walk_forward'

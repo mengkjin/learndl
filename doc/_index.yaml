@@ -51,6 +51,7 @@
     - src/automation/nightly_factor_repair.py
     - src/automation/maintenance_jobs/
     - src/data/loader/financial_data.py
+    - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
     - src/api/pkgs/factor.py
@@ -200,6 +201,7 @@
     - src/shared/model_provenance.py
     - src/res/model/util/lifecycle.py
     - src/res/model/util/model_update.py
+    - src/res/model/util/resume_validation.py
     - src/res/model/util/model_update_graph.py
     - src/res/model/util/hidden_provenance.py
     - src/automation/scheduling/model_update_health.py

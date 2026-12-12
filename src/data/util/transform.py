@@ -62,11 +62,12 @@ def secid_adjust(
         else: 
             return df
 
-    df[code_col]  = DB.code2secid(df[code_col] , decode_first = decode_first)
+    mapped = DB.code2secid(df[code_col], decode_first=decode_first)
     if drop_old: 
+        df[code_col] = mapped
         df = df.rename(columns={code_col:'secid'})
     else:
-        df['secid'] = df[code_col]
+        df['secid'] = mapped
 
     return df
 

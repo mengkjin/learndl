@@ -41,6 +41,9 @@ def _prepare_disclosures(raw: pl.DataFrame, period: int) -> pl.DataFrame:
     variants = (
         raw.filter(pl.col('end_date').eq(period) & pl.col('ann_date').gt(0))
         .select(*_VERSION, pl.col(_VALUES).fill_nan(None))
+        # Mapped A-share aliases are one holding. Other instruments can share secid=-1.
+        .with_columns(symbol=pl.when(pl.col('secid').ge(0)).then(pl.col('secid').cast(pl.String))
+                      .otherwise(pl.col('symbol').cast(pl.String)))
         .drop_nulls(_POSITION)
         .unique()
     )

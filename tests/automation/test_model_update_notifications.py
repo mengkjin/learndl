@@ -91,6 +91,22 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
         errors = [call for call in self.send() if call.kwargs['archive_metadata']['status'] == 'error']
         self.assertEqual(len(errors), 1)
 
+    def test_checkpoint_fault_reopens_only_after_repair(self):
+        plan = {'model': 'nn@astgnn@test', 'build': 'old',
+                'input_issues': [{'code': 'incomplete_checkpoint', 'detail': 'missing weights'}]}
+        for _ in range(2):
+            notice.record_input_issues(self.store, plan)
+        message, = self.send()
+        self.assertIn('Stage: resume checkpoint', message.args[1])
+        notice.record_input_issues(self.store, plan | {'input_issues': [{'code': 'missing_source'}]})
+        self.assertEqual(len(self.send()), 1)
+        notice.resolve_inputs(self.store, ['old'])
+        notice.record_input_issues(self.store, plan)
+        self.assertEqual(len(self.send()), 0)
+        notice.resolve_inputs(self.store, ['old'], verified_checkpoints=('old',))
+        notice.record_input_issues(self.store, plan)
+        self.assertEqual(len(self.send()), 1)
+
     def test_history_requires_host_and_run_identity(self):
         run = 'a' * 32
         tasks = {('server', 'managed:scheduler:' + run): 'error'}

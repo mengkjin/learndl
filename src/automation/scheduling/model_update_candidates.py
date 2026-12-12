@@ -42,7 +42,7 @@ class CandidateChecks:
 
     def __init__(self, store: RunStore, revision: str, runs: list[dict]):
         self.path = store.path.with_name(store.path.name + '.model-update-candidates.json')
-        self.key = json_digest([3, revision, model_update_session(), CALENDAR.updated(),
+        self.key = json_digest([4, revision, model_update_session(), CALENDAR.updated(),
                                 Const.Model.non_production_updates])
         self.finished: dict[str, _Finished] = {}
         for run in runs:

@@ -61,8 +61,11 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
         observations = plans if selected is not None else checked
         for plan in observations:
             notices.record_input_issues(store, dict(plan))
-        notices.resolve_inputs(store, [plan['build'] for plan in observations
-                                       if plan['build'] and plan['target'] and not plan.get('input_issues')])
+        notices.resolve_inputs(
+            store, [plan['build'] for plan in observations
+                    if plan['build'] and plan['target'] and not plan.get('input_issues')],
+            verified_checkpoints=tuple(plan['build'] or plan['model'] for plan in observations
+                                       if plan.get('resume_verified')))
         due = []
         inspection_failed = any(not plan['target'] for plan in plans)
         retry_waiting = False

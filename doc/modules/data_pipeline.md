@@ -241,6 +241,8 @@ Early cash-flow filings are sparse in the local archive. A single-period read of
 
 `DATAVENDOR` loads reviewed filing supplements at startup from `.resources/default_data/supplement/financial/<table>/*.json`. Balance sheets, income statements, cash-flow statements, and financial indicators use the same format. Each file supplies the complete `row` with `update_flag` set to `99`, a `scope` with `secid`, `end_date`, and the point-in-time `ann_date`, and can record source provenance. For the three statements, the scope's announcement date matches the row's `f_ann_date`. Indicators use `ann_date`.
 
+Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
+
 Financial accessors append supplemental rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.
 
 ```python

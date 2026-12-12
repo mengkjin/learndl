@@ -83,3 +83,18 @@ tasks:
     handler: src.automation.maintenance_jobs.alpha158:run
     stages:
       values: {revision: v1}
+  - id: financial_indicators_2025
+    revision: financial_indicators_2025_v1
+    handler: src.automation.maintenance_jobs.financial_indicators:run
+    after: [factor_formula_repair]
+    stages:
+      values: {revision: v1}
+      statistics: {revision: v1, after: [values]}
+      blocks/fit/quality: {revision: v1, after: [values]}
+      blocks/predict/quality: {revision: v1, after: [values]}
+      blocks/fit/value: {revision: v1, after: [values]}
+      blocks/predict/value: {revision: v1, after: [values]}
+      blocks/fit/earning: {revision: v1, after: [values]}
+      blocks/predict/earning: {revision: v1, after: [values]}
+      blocks/fit/growth: {revision: v1, after: [values]}
+      blocks/predict/growth: {revision: v1, after: [values]}

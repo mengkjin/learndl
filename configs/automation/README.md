@@ -227,6 +227,17 @@ It refreshes existing `quality` and `style` DataBlocks for fitting and
 prediction. Factor evaluation reads these exposures through the live data interface. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
 machine-local maintenance root.
 
+The `financial_indicators_2025` job follows `factor_formula_repair`. It freezes
+the affected Beijing securities and existing factor partitions from the first
+disputed announcement for each input through 2026-12-11. It reads the
+2024 annual indicators and the 2025 first-quarter and half-year filings. It
+reconciles each field at the observation date. Industry ranks and normalized
+valuation composites can also change peer values. Only changed partitions trigger statistics updates and
+rebuilds of existing dates in the `quality`, `earning`, `growth` and `value`
+fit and predict DataBlocks. Write intents and completion receipts in the
+machine-local `financial_indicators_2025_v1/progress.sqlite` preserve pending
+downstream work across interruptions. Vendor partitions remain unchanged.
+
 The independent `financial_pit_600816` job uses the reviewed 2019-12-31 balance
 sheet announced on 2020-04-30. It intersects the frozen 600816 valuation replay
 calendar with existing partitions. The four EV ratios start on 2020-06-01 and
@@ -1305,6 +1316,11 @@ RL 实验、非生产模型更新的顺序调度。
 非生产候选清单在 training worker 之间复用。数据批次变化后在可调度时检查全库，同日的迟到
 输入和收益标签每小时只复查可能受影响的模型。忙碌时顺延到下一次可以选择非生产任务，只补查一次。
 实际执行前依然在模型锁中复核资格、构建和缺口。构建替换、上游完成和现有恢复票据按各自规则处理。
+
+非生产模型有输入已就绪的待训练节点时，扫描器按普通续训规则检查已有日期的权重文件。
+如果训练节点仍在等待数据，先前可评估的日期可以继续测试。
+文件缺失或为空时，以 `incomplete_checkpoint` 阻止入队，并按构建合并 `resume checkpoint` 告警。
+候选复查会重新检查文件，修复后按正常条件入队。生产模型沿用已登记节点的修复流程。
 
 项目控制台及模型管理显示生产 hidden 历史输入变化与循环依赖预警。Watchdog 使用现有邮件队列，
 按安装配置的时区自然日合并发送一次。生产输入变化待重训验收，循环待依赖修正。运维可在本机
