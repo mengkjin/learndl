@@ -15,6 +15,31 @@ __all__ = ['DataAPI']
 class DataAPI:
     """API for data operations of this project."""
     @classmethod
+    def backfill_alpha158(
+        cls, start: int = 20100101, end: int = 0, *, workers: int = 0,
+        batch_days: int = 4, overwrite: bool = False,
+    ) -> int:
+        """Build or verify daily Alpha158 files, up to the last available local close."""
+        from src.data.update.custom.alpha158 import Alpha158Updater
+
+        available = Alpha158Updater.available_end()
+        if start < Alpha158Updater.START_DATE or (end and end < start):
+            raise ValueError('Alpha158 requires 20100101 <= start <= end, or end=0 for the latest close')
+        if available < start:
+            raise FileNotFoundError(f'Alpha158 requires trade/day from the warmup before {start}')
+        if end and end > available:
+            raise ValueError(f'Alpha158 end {end} exceeds available trade/day through {available}')
+        dates = CALENDAR.range(start, end or available).tolist()
+        completed = 0
+        for day in Alpha158Updater.iter_backfill(
+            dates, workers=workers, batch_days=batch_days, overwrite=overwrite,
+        ):
+            completed += 1
+            if completed % 50 == 0 or completed == len(dates):
+                Logger.stdout(f'Alpha158 verified {completed}/{len(dates)} through {day}', vb_level=0)
+        return completed
+
+    @classmethod
     def update(cls , sellside : bool = True , risk : bool = True , affiliated : bool = True): 
         """
         Update core, sellside, risk, custom, and announcement data pipelines for laptop and server roles.

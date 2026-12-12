@@ -370,7 +370,7 @@ Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`
 
 ### Shared index features for MASTER
 
-The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Baseline models use the regular `day` and `y` blocks. The two Qlib variants keep `y` and request `dayohlcv` directly from the local `trade/day` source. No new scheduled dump or external feed is needed.
+The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Baseline models use the regular `day` and `y` blocks. Both Qlib variants keep `y`. Alpha360 expands 67 adjusted `dayohlcv` rows into eight tokens during the forward pass. Alpha158 loads eight daily `exposure/alpha158` rows per security through a [file-backed index](../../src/data/preprocess/alpha158.py). Missing daily files fail the load before training. Both use the local `trade/day` source.
 
 ### Full Stock JEPA inputs
 
@@ -454,10 +454,13 @@ Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`)
 |---------|-----------|
 | `ClassicLabelsUpdater` | `labels/ret5`, `ret10`, `ret20`, `ret5_lag`, ... |
 | `DailyRiskUpdater` | `exposure/daily_risk` |
+| [Alpha158Updater](../../src/data/update/custom/alpha158.py) | `exposure/alpha158` with 158 raw features per eligible stock |
 | `MultiKlineUpdater` | `trade/5day`, `10day`, `20day` |
 | `CustomIndexUpdater` | `index_daily_custom/<index_name>` |
 | `MarketDailyRiskUpdater` | `market_daily/risk` |
 | `WeekRankLoserUpdater` | `exposure/week_rank_loser` |
+
+The continuous maintenance job `alpha158_backfill` builds the first history from 20100101 on each server. See the [MASTER backfill guide](master.md#alpha158-日更与首次回补) for the standalone script, parallel batches, overwrite bounds after corrections and temporary disk usage.
 
 ---
 

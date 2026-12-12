@@ -20,19 +20,20 @@ __all__ = ['MASTER']
 class MASTER(ActivationCheckpointMixin, BaseNNModel):
     """One shared market gate, intra-stock attention, peer messages and a last-query readout.
 
-    The loader supplies adjusted, unnormalized day bars and one market row per
-    signal date. The last token represents that close. No intermediate token
-    is used to forecast an earlier date.
+    The loader supplies adjusted bars or raw persisted Alpha158 rows, plus one
+    market row per signal date. The last token represents that close.
     """
 
     daily_context = ('market63',)
     activation_checkpoint_regions = ('intra', 'attend', 'spatial_ff')
 
     @staticmethod
-    def history_length(tokens: int, weekly_tokens: int, feature_set: str = 'daily') -> int:
+    def history_length(
+        tokens: int, weekly_tokens: int, feature_set: str = 'daily', *, persisted: bool = False,
+    ) -> int:
         if not 0 <= weekly_tokens < tokens:
             raise ValueError('MASTER requires at least one daily token')
-        warmups = {'daily': WARMUP, 'alpha158': 60, 'alpha360': 59}
+        warmups = {'daily': WARMUP, 'alpha158': 0 if persisted else 60, 'alpha360': 59}
         if feature_set not in warmups:
             raise ValueError(f'Unknown MASTER feature set: {feature_set}')
         return warmups[feature_set] + tokens + 4 * weekly_tokens
@@ -45,8 +46,9 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
         weekly_tokens: int = 0, num_output: int = 1, feature_set: str = 'daily', **kwargs,
     ):
         super().__init__()
-        if tuple(input_dim) != (6, 63) or num_output != 1:
-            raise ValueError('MASTER expects six daily fields, market63 and one prediction per stock')
+        self.persisted = feature_set == 'alpha158' and tuple(input_dim) == (len(ALPHA158), 63)
+        if (not self.persisted and tuple(input_dim) != (6, 63)) or num_output != 1:
+            raise ValueError('MASTER expects six daily fields or raw Alpha158, market63 and one prediction per stock')
         if peer_mode not in ('latent', 'dense', 'local'):
             raise ValueError(f'Unknown MASTER peer mode: {peer_mode}')
         if (min(temporal_heads, spatial_heads, hidden_dim, slots, query_chunk) < 1
@@ -60,7 +62,7 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
         self.temperature = temperature
         self.weekly_tokens = weekly_tokens
         self.feature_set = feature_set
-        self.history = self.history_length(tokens, weekly_tokens, feature_set)
+        self.history = self.history_length(tokens, weekly_tokens, feature_set, persisted=self.persisted)
         self.feature_names = {'daily': DAILY_FEATURES, 'alpha158': ALPHA158, 'alpha360': ALPHA360}[feature_set]
 
         width = len(self.feature_names)
@@ -128,12 +130,17 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
     ) -> tuple[Tensor, dict[str, Tensor]]:
         if market63 is None:
             raise ValueError('MASTER requires market63')
-        if x.ndim != 3 or x.shape[1:] != (self.history, 6):
-            raise ValueError(f'MASTER requires {self.history} unnormalized daily rows of six features')
+        width = len(ALPHA158) if self.persisted else 6
+        if x.ndim != 3 or x.shape[1:] != (self.history, width):
+            raise ValueError(f'MASTER requires {self.history} unnormalized daily rows of {width} features')
         if self.feature_set == 'daily':
             x = daily_features(x)
         else:
-            raw = alpha158(x) if self.feature_set == 'alpha158' else alpha360(x)
+            if self.persisted:
+                # The batch integrity check requires finite values even for undefined correlations.
+                raw = x.masked_fill(x == torch.finfo(torch.float32).min, torch.nan)
+            else:
+                raw = alpha158(x) if self.feature_set == 'alpha158' else alpha360(x)
             x = scale_alpha(raw).to(x.dtype)
             del raw
         if self.weekly_tokens:

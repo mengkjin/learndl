@@ -78,3 +78,8 @@ tasks:
       blocks/predict/quality: {revision: v1, after: [values]}
       blocks/fit/style: {revision: v1, after: [exposure]}
       blocks/predict/style: {revision: v1, after: [exposure]}
+  - id: alpha158_backfill
+    revision: alpha158_daily_v1
+    handler: src.automation.maintenance_jobs.alpha158:run
+    stages:
+      values: {revision: v1}

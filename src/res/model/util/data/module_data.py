@@ -282,6 +282,7 @@ class ModuleData(Base.BoundLogger):
 
     resume_bounds: tuple[int, int] | None = None
     observed_risk: torch.Tensor | None = None
+    alpha158_rows: torch.Tensor | None = None
 
     def target_start_end(self) -> tuple[int, int]:
         """
@@ -305,6 +306,9 @@ class ModuleData(Base.BoundLogger):
             if self.use_data == "fit"
             else CALENDAR.updated()
         )
+        if 'alpha158' in self.data_type_list:
+            from src.data.update.custom.alpha158 import Alpha158Updater
+            start = max(start, Alpha158Updater.START_DATE)
         return start, end
 
     def load(self) -> ModuleData:
@@ -324,7 +328,7 @@ class ModuleData(Base.BoundLogger):
         self._load_norms()
         self._load_factor()
         from src.data.preprocess import DIRECT_FFILL_DATABLOCK_KEYS
-        exclude = ["y", "factorseq", *SHARED_INPUT_KEYS]
+        exclude = ["y", "factorseq", "alpha158", *SHARED_INPUT_KEYS]
         if self.config.require_observed_risk:
             exclude.append('indus')
         DataBlock.blocks_ffill(
@@ -354,6 +358,7 @@ class ModuleData(Base.BoundLogger):
         self.__dict__.pop("y", None)
         self.__dict__.pop("label_coverage", None)
         self.observed_risk = None
+        self.alpha158_rows = None
         self.blocks.clear()
         self.norms.clear()
         return self
@@ -369,8 +374,8 @@ class ModuleData(Base.BoundLogger):
         # A recent listing need not have an observed forward return yet.
         use_prices = (self.config.use_day_universe or self.config.require_observed_risk
                       or {'day', 'market63'}.issubset(self.data_type_list))
-        price_key = 'dayohlcv' if 'dayohlcv' in self.data_type_list else 'day'
-        price_grid = self.load_one(price_key, dates=date) if use_prices or price_key == 'dayohlcv' else None
+        price_key = next((k for k in ('alpha158', 'dayohlcv') if k in self.data_type_list), 'day')
+        price_grid = self.load_one(price_key, dates=date) if use_prices or price_key != 'day' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)
         sources = {}
         for key in self.label_sources:
@@ -454,6 +459,10 @@ class ModuleData(Base.BoundLogger):
         secid = Base.ensure_secid(secid , np.array([]))
         if len(dates) == 0:
             return DataBlock()
+        if key == 'alpha158':
+            from src.data.preprocess.alpha158 import load_alpha158_rows
+            block, self.alpha158_rows = load_alpha158_rows(dates)
+            return block.align_secid(secid, inplace=True)
         from src.data.preprocess import PrePros
         if key in PrePros.keys():
             return self.load_preprocess_block(
@@ -500,7 +509,7 @@ class ModuleData(Base.BoundLogger):
         """Load ``PreProHistNorm`` objects for all X block types from disk (no-op if already loaded)."""
         if self.norms:
             return
-        keys = [key for key in self.data_type_list if key not in ('factorseq', *SHARED_INPUT_KEYS)]
+        keys = [key for key in self.data_type_list if key not in ('alpha158', 'factorseq', *SHARED_INPUT_KEYS)]
         norms = PreProHistNorm.load_keys(keys, dtype = self.config.dtype) if keys else {}
         self.norms.update(norms)
 
@@ -551,6 +560,12 @@ class ModuleData(Base.BoundLogger):
         if label_dates:
             dates.append(min(label_dates))
         for data_type in data_type_list:
+            if data_type == 'alpha158':
+                first = DB.min_date('exposure', 'alpha158')
+                if first == 99991231:
+                    return None
+                dates.append(first)
+                continue
             if data_type == 'dayohlcv':
                 first = DB.min_date('trade', 'day', use_alt=True)
                 if first == 99991231:
@@ -584,6 +599,12 @@ class ModuleData(Base.BoundLogger):
 
         dates: list[int] = []
         for data_type in data_type_list:
+            if data_type == 'alpha158':
+                last = DB.max_date('exposure', 'alpha158')
+                if not last:
+                    return None
+                dates.append(last)
+                continue
             if data_type == 'dayohlcv':
                 last = DB.max_date('trade', 'day', use_alt=True)
                 if not last:

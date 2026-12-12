@@ -9,10 +9,10 @@ model:
 
 input:
   type: data
-  data.types: dayohlcv+market63
+  data.types: alpha158+market63
   verify.x.max_nan_ratio: 0.0
-  sequence.lens: {dayohlcv: 68, market63: 1}
-  sequence.steps: {dayohlcv: 1, market63: 1}
+  sequence.lens: {alpha158: 8, market63: 1}
+  sequence.steps: {alpha158: 1, market63: 1}
 
 train:
   max_epoch: 40

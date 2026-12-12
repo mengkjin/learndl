@@ -8,17 +8,20 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 import torch
 
 from src.data import DataBlock
+from src.data.preprocess.alpha158 import load_alpha158_rows
 from src.data.preprocess.core import TRADE_FEAT
-from src.proj import CALENDAR, Logger, PATH
+from src.proj import CALENDAR, DB, Logger, PATH
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.master import MASTER
 from src.res.model.callback.consolidate import ConsolidateCallBack
 from src.res.model.util import BatchData, BatchInput, BatchOutput, DataModule, ModelConfig, Optimizer, TrainerMetrics
 from src.res.model.util.core import ModelPath
 from src.res.model.util.data.module_data import ModuleData
+from src.shared.numeric.qlib import ALPHA158, alpha158
 
 __all__ = []
 
@@ -28,7 +31,7 @@ _VARIANTS = {
     'multiscale': ('latent', True, 60),
     'local': ('local', True, 36),
     'ungated': ('latent', False, 36),
-    'alpha158': ('latent', True, 68),
+    'alpha158': ('latent', True, 8),
     'alpha360': ('latent', True, 67),
 }
 
@@ -43,7 +46,8 @@ class MasterSchedulesTest(unittest.TestCase):
         self.enterContext(torch.random.fork_rng(devices=[]))
         torch.manual_seed(17)
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        for key, subdir in [('model', 'models'), ('model_nn', 'models/nn'), ('lc_machine', 'local')]:
+        for key, subdir in [('model', 'models'), ('model_nn', 'models/nn'), ('lc_machine', 'local'),
+                            ('minibatch', 'batches')]:
             self.enterContext(patch.object(PATH, key, root / subdir))
         self.enterContext(patch.object(ModelPath, 'log_operation'))
 
@@ -53,7 +57,8 @@ class MasterSchedulesTest(unittest.TestCase):
                 cfg = _config(name)
                 self.assertEqual(cfg.labels, ['std_lag1_10'])
                 alpha = name.startswith('alpha')
-                key = 'dayohlcv' if alpha else 'day'
+                key = {'alpha158': 'alpha158', 'alpha360': 'dayohlcv'}.get(name, 'day')
+                width = 158 if key == 'alpha158' else 6
                 self.assertEqual(cfg.seq_lens, {key: history, 'market63': 1})
                 if alpha:
                     self.assertEqual(cfg.input_verify_x_max_nan_ratio, 0)
@@ -69,14 +74,14 @@ class MasterSchedulesTest(unittest.TestCase):
                 self.assertEqual(cfg.trainer_learn_rate['base'], 0.0003)
                 params, = cfg.model_param
                 self.assertEqual((params['peer_mode'], params['market_gate']), (mode, gated))
-                params = params | {'input_dim': [6, 63]}
+                params = params | {'input_dim': [width, 63]}
                 model = AlgoModule.get_nn(cfg.model_module, params).train()
                 assert isinstance(model, MASTER)
                 self.assertEqual(model.history, history)
                 self.assertEqual(model.feature_set, name if alpha else 'daily')
                 self.assertEqual(model.position.size(1), 8 if alpha else 16)
                 n = 70
-                batch = BatchInput([torch.randn(n, history, 6).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
+                batch = BatchInput([torch.randn(n, history, width).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
                                    torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
                                    torch.ones(n, dtype=torch.bool), np.array([20240102]), np.arange(n))
                 batch.y[0] = torch.nan
@@ -111,8 +116,82 @@ class MasterSchedulesTest(unittest.TestCase):
             _config('alpha360', feature_set='daily')
         with self.assertRaisesRegex(ValueError, 'complete'):
             _config('alpha158', **{'input.verify.x.max_nan_ratio': 0.1})
-        with self.assertRaisesRegex(ValueError, '68 daily rows'):
-            _config('alpha158', **{'input.sequence.lens': {'dayohlcv': 67, 'market63': 1}})
+        with self.assertRaisesRegex(ValueError, '8 daily rows'):
+            _config('alpha158', **{'input.sequence.lens': {'alpha158': 7, 'market63': 1}})
+        legacy = _config('alpha158', **{'input.data.types': 'dayohlcv+market63',
+                                        'input.sequence.lens': {'dayohlcv': 68, 'market63': 1}})
+        self.assertEqual(legacy.seq_lens, {'dayohlcv': 68, 'market63': 1})
+
+    def test_alpha158_invalid_or_missing_table_fails_before_training(self):
+        dates = np.array([20240102, 20240103])
+        good = pd.DataFrame(np.ones((2, 158), dtype=np.float32), columns=ALPHA158)
+        good.insert(0, 'secid', [10, 20])
+        for bad in (good.assign(secid=[10, 10]), good.astype({'secid': 'int32'}),
+                    good.astype({'KMID': 'float64'}), good.iloc[:, ::-1],
+                    good.assign(KMID=np.float32(np.nan)), good.assign(RSQR5=np.float32(np.inf))):
+            with self.subTest(), patch.object(DB, 'load', side_effect=[good, bad]):
+                with self.assertRaisesRegex(ValueError, '20240103'):
+                    load_alpha158_rows(dates)
+        with patch.object(DB, 'load', side_effect=[good, pd.DataFrame()]):
+            with self.assertRaisesRegex(FileNotFoundError, '20240103.*3_backfill_alpha158.py'):
+                load_alpha158_rows(dates)
+
+    def test_persisted_alpha158_matches_old_universe_scores_and_unlabeled_predictions(self):
+        dates = CALENDAR.range(20230103, 20231229)[:130]
+        n = 72
+        stocks = np.arange(n, dtype=np.int64)
+        bars = torch.randn(n, len(dates) + 60, 6).mul_(0.02).exp_()
+        bars[3] = 1.  # Valid trading history, undefined correlations.
+        bars[0, -68] = bars[1, -1] = bars[2, -69] = torch.nan
+        eligible = torch.isfinite(bars).all(-1).unfold(1, 61, 1).all(-1)
+        raw = alpha158(bars.nan_to_num(1.))
+        context = DataBlock(torch.randn(1, len(dates), 1, 63), [0], dates, np.arange(63))
+        target = DataBlock(torch.randn(n - 1, len(dates), 1, 1), stocks[:-1], dates, ['std_lag1_10'])
+
+        def read(source, key, date, **kwargs):
+            self.assertEqual((source, key), ('exposure', 'alpha158'))
+            j = int(np.searchsorted(dates, date))
+            ids = stocks[eligible[:, j].numpy()]
+            # Vary row order so that a positional join across daily files fails.
+            ids = np.roll(ids, j)
+            frame = pd.DataFrame(raw[ids, j].numpy(), columns=ALPHA158)
+            frame.insert(0, 'secid', ids)
+            return frame
+
+        calls = self.enterContext(patch.object(DB, 'load', side_effect=read))
+        self.enterContext(patch.object(ModuleData, 'target_start_end', return_value=(dates[0], dates[-1])))
+        self.enterContext(patch.object(ModuleData, 'load_special_block', return_value=context))
+        labels = self.enterContext(patch.object(ModuleData, 'load_preprocess_block', return_value=target))
+        node, last = int(dates[-5]), int(dates[-1])
+        cfg = _config('alpha158', **{'model.beg_date': node, 'model.end_date': last, 'model.window': 80})
+        cfg.process_parser()
+        data = DataModule(cfg, vb_level='never').load_data()
+        params, = cfg.model_param
+        self.assertEqual(params['input_dim'], [158, 63])
+        data.setup('fit', params, node)
+        for split in ('train', 'valid'):
+            for batch in data.loader_dict[split]:
+                self.assertEqual(batch.x[0].shape[1:], (8, 158))
+                self.assertTrue(batch.y[-1].isnan())
+                self.assertFalse(batch.x_has_nan)
+        data.setup('test', params, node)
+        sample = data.get_batch_input_of_date(last)
+        keep = torch.isfinite(bars[:, -68:]).all(dim=(1, 2))
+        np.testing.assert_array_equal(sample.secid, stocks[keep.numpy()])
+        model = AlgoModule.get_nn('master', params)
+        old = AlgoModule.get_nn('master', params | {'input_dim': [6, 63]}, state_dict=model.state_dict())
+        with torch.no_grad():
+            expected = old([bars[keep, -68:], context.values[:, -1]])
+            torch.testing.assert_close(model(sample), expected)
+        self.assertEqual(calls.call_count, len(dates))
+        labels.return_value = DataBlock()
+        predict = DataModule(cfg, use_data='predict', vb_level='never').load_data()
+        predict.setup('predict', params, node)
+        forecast = predict.get_batch_input_of_date(last)
+        self.assertTrue(forecast.y.isnan().all())
+        np.testing.assert_array_equal(forecast.secid, sample.secid)
+        torch.testing.assert_close(forecast.x, sample.x)
+        self.assertEqual(calls.call_count, 2 * len(dates))
 
     def test_price_grid_label_missingness_split_and_replay_boundary(self):
         dates = CALENDAR.range(20230103, 20231229)
@@ -177,7 +256,8 @@ class MasterSchedulesTest(unittest.TestCase):
 
     def _measure_cuda(self, name: str, n: int, recompute: bool):
         cfg = _config(name)
-        params = cfg.model_param[0] | {'input_dim': [6, 63]}
+        width = 158 if name == 'alpha158' else 6
+        params = cfg.model_param[0] | {'input_dim': [width, 63]}
         model = AlgoModule.get_nn(cfg.model_module, params, device='cuda').train()
         assert isinstance(model, MASTER)
         model.set_activation_checkpointing(recompute)
@@ -185,7 +265,7 @@ class MasterSchedulesTest(unittest.TestCase):
         metrics.batch_metrics.collect()
         metrics.batch_metrics.close()
         optimizer = Optimizer(model, cfg)
-        batch = BatchInput([torch.randn(n, model.history, 6).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
+        batch = BatchInput([torch.randn(n, model.history, width).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
                            torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
                            torch.ones(n, dtype=torch.bool), np.array([20240102]), np.arange(n)).cuda()
         for step in range(2):

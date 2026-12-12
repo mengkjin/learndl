@@ -290,7 +290,7 @@ class DataOperator:
             else:
                 pass
             if self.config.input_data_types:
-                keys = [k for k in x if k not in SHARED_INPUT_KEYS
+                keys = [k for k in x if k not in ('alpha158', *SHARED_INPUT_KEYS)
                         and k in self.config.input_data_types and not PrePros.allow_inactive(k)]
                 if keys:
                     eff = torch.stack([self.active_position(k , x[k] , index1) for k in keys] , dim = -1).any(dim=-1)

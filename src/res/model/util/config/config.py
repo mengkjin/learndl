@@ -459,12 +459,12 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         """Protect the as-of universe and the units of the rolling day features."""
         if self.sample_method != 'sequential':
             raise ValueError('MASTER requires sequential single-date batches')
-        key = 'dayohlcv' if 'dayohlcv' in self.input_data_types else 'day'
+        key = next((k for k in ('alpha158', 'dayohlcv') if k in self.input_data_types), 'day')
         if (self.input_type != 'data' or sorted(self.input_data_types) != [key, 'market63']
                 or self.seq_lens['market63'] != 1 or self.seq_steps != {key: 1, 'market63': 1}
                 or any(self.input_data_prenorm.get(key, {}).values())):
             raise ValueError('MASTER requires unnormalized daily bars and one signal-date market63 row')
-        if key == 'dayohlcv' and self.input_verify_x_max_nan_ratio != 0:
+        if key != 'day' and self.input_verify_x_max_nan_ratio != 0:
             raise ValueError('MASTER Alpha features require complete daily price and volume windows')
         horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
         if (horizon is None or self.skip_horizon <= sum(horizon)
@@ -1155,8 +1155,11 @@ class ModelConfig(BaseModelConfig):
             for param in self.model_param:
                 lens = self.seq_lens | param.get('seqlens', {})
                 features = param.get('feature_set', 'daily')
-                history = MASTER.history_length(param['tokens'], param['weekly_tokens'], features)
+                persisted = features == 'alpha158' and 'alpha158' in self.seq_lens
+                history = MASTER.history_length(param['tokens'], param['weekly_tokens'], features, persisted=persisted)
                 key = 'day' if features == 'daily' else 'dayohlcv'
+                if persisted:
+                    key = 'alpha158'
                 if key not in self.seq_lens:
                     raise ValueError(f'MASTER {features} requires {key} + market63')
                 if lens[key] != history or lens['market63'] != 1:

@@ -10,6 +10,7 @@ import gc , torch
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import cached_property
 from typing import Any , Callable, TYPE_CHECKING
 from pathlib import Path
@@ -37,6 +38,24 @@ if TYPE_CHECKING:
     from .jepa import JEPAPanel
 
 __all__ = ['DataModule']
+
+
+class _Alpha158Loader(StoredTorchFileLoader):
+    """Expand the stored row numbers only for the batch being consumed."""
+
+    rows: torch.Tensor
+
+    def _expand(self, batch: BatchInput) -> BatchInput:
+        indices, market = batch.x
+        return replace(batch, x=[self.rows[indices.squeeze(-1).long()], market])
+
+    def __getitem__(self, i):
+        return self._expand(super().__getitem__(i))
+
+    def __iter__(self):
+        for batch in super().__iter__():
+            yield self._expand(batch)
+
 
 class DataModule(Base.BoundLogger):
     """
@@ -120,6 +139,8 @@ class DataModule(Base.BoundLogger):
                 raise ValueError('market63 requires a sequential, single-date neural network batch')
             if self.config.seq_lens.get('market63') != 1 or self.config.seq_steps.get('market63') != 1:
                 raise ValueError('market63 requires one shared row at the signal date')
+        if 'alpha158' in self.input_keys_data and self.config.model_module != 'master':
+            raise ValueError('Raw alpha158 rows require MASTER cross-sectional scaling')
         if self.config.Param.get('input.factor_sequence.dataset'):
             keys = tuple(self.input_keys)
             if keys not in (
@@ -183,7 +204,7 @@ class DataModule(Base.BoundLogger):
             else:
                 self.logger.note(f'Resume inference inputs: predict window {self.resume_input[0]}', vb=1)
         self.datas.load()
-        if self.config.model_module == 'master':
+        if self.config.model_module == 'master' and 'alpha158' not in self.datas.x:
             from src.data.preprocess.core import TRADE_FEAT
             from src.data.preprocess.processors.trade import PrePro_dayohlcv
             key = 'dayohlcv' if 'dayohlcv' in self.datas.x else 'day'
@@ -196,7 +217,11 @@ class DataModule(Base.BoundLogger):
         )
         self.logger.stdout(f'Data loaded, shape: {self.datas.shape}' , vb = 1)
         
-        self.config.update_data_param(self.datas.x)
+        inputs = self.datas.x
+        if self.datas.alpha158_rows is not None:
+            # Infer feature width from the observation table, not its compact row index.
+            inputs = inputs | {'alpha158': self.datas.alpha158_rows[:, None, None, :]}
+        self.config.update_data_param(inputs)
         
         self.set_critical_dates()
         self.ensure_hidden_values()
@@ -523,6 +548,8 @@ class DataModule(Base.BoundLogger):
         x_full = {k: v.values[:,self.d0:self.d1].clone() for k , v in self.datas.x.items()}
         self._memory_mark('loader_static_clone_end')
         for k , v in x_full.items():
+            if k == 'alpha158':
+                continue  # Exact float64 row numbers or NaN. Values are already validated.
             if v.dtype != torch.float32:
                 v = v.to(dtype = torch.float32)
             x_full[k] = torch.where(torch.isfinite(v) , v , torch.nan)
@@ -577,7 +604,7 @@ class DataModule(Base.BoundLogger):
             assert eff_mask is not None
             # A longer replay must never supply a pre-window fill for a peer
             # that would be absent from a single-date forecast.
-            key = 'dayohlcv' if 'dayohlcv' in x_finite else 'day'
+            key = next((k for k in ('alpha158', 'dayohlcv') if k in x_finite), 'day')
             first = self.step_idx - self.seq_lens[key] + 1
             eff_mask &= x_finite[key][:, first].flatten(2).all(-1)
             eff_mask &= x_finite[key][:, self.step_idx].flatten(2).all(-1)
@@ -845,7 +872,13 @@ class DataModule(Base.BoundLogger):
                 if set_key in ['predict' , 'test' , 'retrospective']:
                     self.loader_dates[set_key].append(self.y_date[int(xindex1[0].item())])
                 
-            self.loader_dict[set_key] = StoredTorchFileLoader(self.storage , batch_keys , shuf_opt)
+            if 'alpha158' in x:
+                assert self.datas.alpha158_rows is not None
+                loader = _Alpha158Loader(self.storage, batch_keys, shuf_opt)
+                loader.rows = self.datas.alpha158_rows
+                self.loader_dict[set_key] = loader
+            else:
+                self.loader_dict[set_key] = StoredTorchFileLoader(self.storage , batch_keys , shuf_opt)
             self._memory_mark(
                 f'static_dataloader_{set_key}_end', stored_batch_count=len(batch_keys),
                 memory_storage=bool(self.storage.is_mem),
@@ -992,6 +1025,9 @@ class DataModule(Base.BoundLogger):
     def input_keys_subkeys(self) -> dict[str,str]:
         try:
             subkeys = {f'{key}.{subkey}' : str(list(self.datas.x[subkey].feature)) for key , value in self.input_keys_all.items() for subkey in value if subkey in self.datas.x}
+            if 'data.alpha158' in subkeys:
+                from src.shared.numeric.qlib import ALPHA158
+                subkeys['data.alpha158'] = str(list(ALPHA158))
         except Exception as e:
             self.logger.alert2(f'Error getting input keys subkeys: {e}')
             self.logger.alert2(f'Input keys: {self.input_keys}')
