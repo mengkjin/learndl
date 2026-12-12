@@ -531,7 +531,9 @@ class DataModule(Base.BoundLogger):
         # Peers are selected using information available at the close. An
         # unobserved forward return is neither a zero nor a reason to drop a peer.
         master = getattr(self.config, 'model_module', None) == 'master'
-        if 'factorseq' in x_full or master:
+        # JEPA also keeps unobserved labels missing, without querying the risk
+        # universe at a future date during prediction.
+        if 'factorseq' in x_full or model_module in ('master', 'stock_jepa'):
             self.y_std = self.labels[:,self.d0:self.d1].clone()
         else:
             self.y_std = self.data_operator.fill_y_zero_no_trade(
@@ -758,6 +760,25 @@ class DataModule(Base.BoundLogger):
                     raise ValueError(f'No {group} batches for the explicit purged split')
         else:
             sample_index = self.data_operator.split_sample(effective , index0 , index1)
+        need_prior = False
+        first_valid = None
+        if getattr(self.config, 'model_module', None) == 'stock_jepa':
+            from src.data.preprocess.core import TRADE_FEAT
+            from src.data.preprocess.jepa import HISTORY_DAYS
+
+            if (tuple(x) != ('day',) or tuple(self.datas.x['day'].feature) != TRADE_FEAT
+                    or x['day'].shape[2:] != (1, len(TRADE_FEAT))):
+                raise ValueError(f'stock_jepa requires daily features in order {TRADE_FEAT}')
+            if (self.seq_lens != {'day': HISTORY_DAYS} or self.seq_steps['day'] != 1
+                    or self.config.sample_method != 'sequential' or self.prenorm_operator['day']):
+                raise ValueError(f'stock_jepa requires single-date batches of {HISTORY_DAYS} raw daily rows')
+            # One materialized loader may serve multiple model numbers in a sweep.
+            variants = {p.get('variant', 'anchor') for p in getattr(self.config, 'model_param', [{}])}
+            need_prior = bool(variants - {'direct', 'supervised'})
+            if self.is_fitting and variants - {'supervised'}:
+                # Sequential split retains empty dates. The first valid *slot* is the
+                # boundary even when that particular day has no usable stocks.
+                first_valid = int(index1[len(sample_index['train'])])
         self._memory_mark(
             'static_dataloader_split_end',
             batches={key: len(value) for key, value in sample_index.items()},
@@ -789,6 +810,9 @@ class DataModule(Base.BoundLogger):
                 b_v = self.batch_data_y(effective , index0 , yindex1)
 
                 batch_input = BatchInput(b_x , b_y , b_w , b_i , b_v , self.y_date , self.y_secid)
+                boundary = first_valid if set_key == 'train' else None
+                if need_prior or boundary is not None:
+                    self._attach_jepa_inputs(batch_input, x['day'], need_prior, boundary)
                 if self.config.module_type == 'nn':
                     batch_input = batch_input.check_x_integrity_for_nn(auto_fix = False)
 
@@ -803,6 +827,29 @@ class DataModule(Base.BoundLogger):
                 f'static_dataloader_{set_key}_end', stored_batch_count=len(batch_keys),
                 memory_storage=bool(self.storage.is_mem),
             )
+
+    def _attach_jepa_inputs(
+        self, batch: BatchInput, day: torch.Tensor, need_prior: bool, first_valid: int | None,
+    ) -> None:
+        """Build the market prior before label filtering and expose raw forward bars only for training."""
+        from src.data.preprocess.jepa import FUTURE_DAYS, HISTORY_DAYS, rolling_prior
+
+        rows = batch.i[:, 0]
+        t = int(batch.i[0, 1])
+        if t < HISTORY_DAYS - 1 or not batch.i[:, 1].eq(t).all():
+            raise ValueError('stock_jepa needs one signal date with complete history')
+        if need_prior:
+            history = day[:, t + 1 - HISTORY_DAYS:t + 1, 0]
+            batch.kwargs['jepa_prior'] = rolling_prior(history)[rows]
+        if first_valid is None:
+            return
+        if not self.is_fitting or t + FUTURE_DAYS >= first_valid or first_valid >= self.day_len:
+            raise ValueError('stock_jepa future window crosses the validation boundary')
+        # Loader autofill may impute missing prices. Preserve the original gaps in
+        # the target so the model can exclude those stocks from the auxiliary loss.
+        start = self.d0 + t + 1
+        future = self.datas.x['day'].values[rows, start:start + FUTURE_DAYS, 0]
+        batch.kwargs['jepa_future'] = future.to(dtype=torch.float32)
 
     def batch_data_x(
         self , x : dict[str,torch.Tensor] , 

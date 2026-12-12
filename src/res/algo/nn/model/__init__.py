@@ -18,6 +18,7 @@ Sub-modules:
     RiskAttGRU — GRU with risk-factor cross-attention
     TFT        — Temporal Fusion Transformer
     gnn        — Alpha-Beta Co-Mining GRU (Astgnn)
+    stock_jepa — Daily latent path prediction with optional ridge anchors
     ResNetGru  — ResNet-GRU
     TransformerGru — Intra-day Transformer + day GRU
     ResNetTransformer — ResNet bar encoder + day Transformer
@@ -26,6 +27,6 @@ Sub-modules:
 from . import (
     CNN, TFT , ModernTCN , PatchTST , PLE , RNN , RiskAttGRU , MoE ,
     TSMixer , TRA , FactorVAE , master ,
-    Attention , gnn , resnet_gru ,
+    Attention , gnn , stock_jepa , resnet_gru ,
     transformer_gru , resnet_transformer , resnet_mlp ,
 )

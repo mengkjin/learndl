@@ -93,6 +93,22 @@
     - tests/test_master_model.py
     - tests/test_master_schedules.py
 
+- doc: doc/modules/stock_jepa.md
+  sources:
+    - src/data/preprocess/jepa.py
+    - src/res/algo/nn/model/base.py
+    - src/res/algo/nn/model/stock_jepa.py
+    - src/res/algo/registry.py
+    - src/res/model/util/config/config.py
+    - src/res/model/util/data/data_module.py
+    - src/res/model/util/trainer/optimizer.py
+    - configs/algo/nn/stock_jepa.yaml
+    - configs/schedule/current/stock_jepa/
+    - tests/test_stock_jepa.py
+    - tests/test_stock_jepa_pilot.py
+    - tests/test_jepa_data.py
+    - tests/test_jepa_prior.py
+
 - doc: doc/modules/boost_models.md
   sources:
     - src/res/algo/boost/

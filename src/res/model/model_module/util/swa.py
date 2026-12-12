@@ -330,7 +330,7 @@ class EnsembleSWA(EnsembleBestOne):
                 optimizer.optimizer.zero_grad()
                 loss.backward()
                 optimizer.clip_gradients()
-                optimizer.optimizer.step()
+                optimizer.step()
                 total_loss += loss.detach().item()
                 count += 1
             if not count:

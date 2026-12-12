@@ -10,7 +10,9 @@ uv run --frozen python scripts/4_train/2_schedule_model.py --schedule_name NAME 
 
 On a configured CUDA server, fit stages check CUDA in a fresh process before preparing the model. An unavailable device or inconclusive probe defers training. Test-only stages keep their configured device policy. See the [CUDA health checks](../../configs/automation/README.md#cuda-健康巡检).
 
-The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
+The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs.model`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
+
+For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The loader computes the ridge prior once per batch and supplies future paths only to training batches. The guide includes the paired controls and a full-date CUDA check.
 
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 

@@ -74,7 +74,14 @@ class Optimizer:
         if hasattr(self.trainer , 'on_before_clip_gradients'):
             getattr(self.trainer , 'on_before_clip_gradients')()
         self.clip_gradients()
+        self.step()
+
+    def step(self) -> None:
+        """Advance model-owned moving averages only after a successful weight update."""
         self.optimizer.step()
+        after_step = getattr(self.net, 'on_optimizer_step', None)
+        if callable(after_step):
+            after_step()
 
     def scheduler_step(self , epoch : int = 0) -> str | None:
         """scheduler step on learn rate , reset learn rate to base_lr on conditions"""
@@ -184,4 +191,3 @@ class CosineScheduler:
         self._step_count += 1
         self._linear_phase = self._step_count / self.warmup_stage
         self._cos_phase = math.pi / 2 * (self._step_count - self.warmup_stage) / self.anneal_stage
-                

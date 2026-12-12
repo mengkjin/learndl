@@ -15,7 +15,7 @@ from torch import nn
 from src.proj.util.functional.device import Device
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp
 from src.res.model.model_module.module.nn import NNPredictor
-from src.res.model.model_module.util.swa import EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
+from src.res.model.model_module.util.swa import EnsembleSWA, EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import BatchData, BatchInput, BatchOutput, ModelDict
 from src.res.model.util.metric.aggregator import MetricAggregator
@@ -37,6 +37,7 @@ class SWASelectionTests(TestCase):
         candidate = deepcopy(net)
         function = SimpleNamespace(net=original, weight=net[0].weight)
         copied = copy_metric_function(function, candidate)
+        assert isinstance(copied, SimpleNamespace)
         self.assertIs(copied.net, candidate)
         self.assertIs(copied.weight, candidate[0].weight)
 
@@ -128,7 +129,8 @@ class SWASelectionTests(TestCase):
         trainer._callback = SimpleNamespace(callbacks=[])
         trainer._checkpoint = Checkpoint()
         trainer._checkpoint.model_key = 'swa_test'
-        trainer._model = model = NNPredictor().bound_with(trainer)
+        model = NNPredictor()
+        trainer._model = model.bound_with(trainer)
         trainer._metrics = metrics = TrainerMetrics(trainer)
         trainer.on_before_stack_model = model.on_before_stack_model
         trainer.on_before_dump_model = Mock()
@@ -150,8 +152,12 @@ class SWASelectionTests(TestCase):
         model.reset_submodels()
         model.optimizer = Optimizer(net, cfg, lr_multiplier=.3)
         metrics.new_model(model, {})
+        # Keep compact workbook publication real. Patching Save.dfs on the
+        # shared class also prevents the atomic writer from creating its file.
         with patch('src.res.model.util.storage.checkpoint.PATH', SimpleNamespace(checkpoint=directory)), \
-                patch('src.res.model.util.metric.stage_metrics.Save.dfs') as save:
+                patch.object(cfg.base_path, 'snapshot', return_value=directory / 'metrics_full'), \
+                patch.object(cfg.base_path, 'rslt', return_value=directory / 'metrics'), \
+                patch('src.res.model.util.metric.stage_metrics.Save') as save:
             # Produce and assess a real checkpoint using the regular metric path.
             for epoch in range(2):
                 trainer.status.epoch = epoch
@@ -173,6 +179,7 @@ class SWASelectionTests(TestCase):
                 metrics.on_validation_epoch_end()
 
             method = model.submodels['swa']
+            assert isinstance(method, EnsembleSWA) and method.loss_function is not None
             source = method.source_epochs()[0]
             anchor = trainer.checkpoint.load(*source)
             self.assertTrue(anchor['optimizer']['state'])
@@ -229,7 +236,8 @@ class SWASelectionTests(TestCase):
                 torch.testing.assert_close(value, repeated_swa[key])
             torch.testing.assert_close(torch.get_rng_state(), rng)
             self.assertEqual(set(metrics.model_metrics.selected_submodel_attempts), {'best', 'swalast', 'swa'})
-            self.assertEqual(len(save.call_args.args[0]['submodel_attempts']), 3)
+            self.assertTrue((directory / 'metrics' / 'model.0.20230101.xlsx').is_file())
+            self.assertEqual(len(save.dfs.call_args.args[0]['submodel_attempts']), 3)
 
             # Stack another attempt with distinct weights. Only SWA should choose it.
             records['Trial1-0', 'best'] = {**records['Trial0-0', 'best'], 'attempt': 'Trial1-0'}

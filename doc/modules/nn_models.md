@@ -19,6 +19,10 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 
 The [MASTER guide](master.md) describes the 24 causal features, market gate, full and low-rank peer attention, matched controls and GPU test. The model accepts one daily stock cross section and one shared market row. Stocks without observed returns can supply context during fitting.
 
+## Daily Stock JEPA
+
+The [Stock JEPA guide](stock_jepa.md) covers the 5/20-session targets, ridge anchors, isolated return probe and two controls. The model implements [BaseNNModel](../../src/res/algo/nn/model/base.py) for both direct batches and unpacked inputs. The optimizer calls `on_optimizer_step()` on models that provide it, keeping the EMA updates outside forward passes and validation.
+
 ## Daily ASTGNN standardized-return comparison
 
 The original daily z5 comparison used three fresh model names. Its [worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) now lists the two evaluation retries. The schedules cover 2017-01-03 through 2026-11-12, the common evaluation endpoint of the earlier GRU comparison. Each uses 30 days of day+style, seed 42, the same sparse rolling dates, window, optimizer and stopping policy. The three modes are alpha-only MSE, four joint losses with a per-stock beta head, and the same four losses with the directed beta graph. All three schedules cap each attempt at 200 epochs in a 2,400-trading-day window. They evaluate every second rolling model date and select the best checkpoint by validation Spearman on the 5-day target. A 21-trading-day purge at the training/validation boundary keeps the longer target from overlapping validation. The alpha-only run keeps both label columns to match eligible stocks. The independent 15m and mincr schedules are outside this worklist.

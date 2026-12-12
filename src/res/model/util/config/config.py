@@ -331,6 +331,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
         if self.model_module == 'astgnn':
             self.check_astgnn_config()
+        elif self.model_module == 'stock_jepa':
+            self.check_stock_jepa_config()
         elif self.model_module == 'master':
             self.check_master_config()
         nn_category = AlgoModule.nn_category(self.model_module)
@@ -404,6 +406,25 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('MASTER requires one dated return ending before validation and testing')
         if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
             raise ValueError('MASTER uses standardize_first and MSE on observed returns only')
+
+    def check_stock_jepa_config(self) -> None:
+        """Keep return labels and the training-only future path inside the fit split."""
+        from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
+
+        if self.sample_method != 'sequential':
+            raise ValueError('stock_jepa requires sequential single-date batches')
+        if (self.input_type != 'data' or self.input_data_types != ['day']
+                or self.seq_lens != {'day': HISTORY_DAYS} or self.seq_steps != {'day': 1}
+                or any(self.input_data_prenorm.get('day', {}).values())):
+            raise ValueError(f'stock_jepa requires {HISTORY_DAYS} raw daily rows without prenorm')
+        horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
+        if horizon is None:
+            raise ValueError('stock_jepa requires one dated return label')
+        span = max(FUTURE_DAYS, sum(horizon))
+        if self.skip_horizon <= span or self['train.dataloader.purge_horizon'] < span:
+            raise ValueError('stock_jepa requires the entire future path to precede validation and testing')
+        if self.transfer_training:
+            raise ValueError('stock_jepa requires fresh fits to keep the EMA teacher paired with the encoder')
 
     def generate_model_full_name(self):
         if self.module_type == 'linear':

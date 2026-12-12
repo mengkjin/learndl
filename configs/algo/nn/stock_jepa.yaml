@@ -1,0 +1,6 @@
+variant: anchor
+hidden_dim: 64
+ema_decay: 0.99
+spread_weight: 0.1
+dropout: 0.1
+num_output: [1]

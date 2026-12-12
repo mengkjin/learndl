@@ -101,6 +101,7 @@ src/data/
 │   └── loader.py               # BlockLoader, FrameLoader, FactorLoader, FactorCategory1Loader
 ├── preprocess/        # Preprocessing pipeline
 │   ├── core.py                 # PreProcessorMeta, PreProcessorProperty, PreProcessor hierarchy
+│   ├── jepa.py                 # Stock JEPA ridge prior from an existing daily panel
 │   ├── processors/             # PrePro_* concrete subclasses + PrePros accessor
 │   └── task.py                 # PreProcessorTask (CLI entry point)
 ├── update/            # Orchestrated data update pipelines
