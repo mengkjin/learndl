@@ -53,6 +53,7 @@ class ModuleDataConfig:
     factor_sequence_view: str = "full"
     factor_sequence_label_snapshot: str | None = None
     factor_sequence_dataset: str | None = None
+    use_day_universe: bool = False
 
     def __post_init__(self):
         if self.y_labels is not None:
@@ -77,6 +78,7 @@ class ModuleDataConfig:
             self.filter_secid == other.filter_secid and
             self.filter_date == other.filter_date and
             self.dtype == other.dtype and
+            self.use_day_universe == getattr(other, 'use_day_universe', False) and
             self.factor_sequence_label_snapshot == getattr(other, "factor_sequence_label_snapshot", None) and
             self.factor_sequence_view == getattr(other, "factor_sequence_view", "full") and
             self.factor_sequence_dataset == getattr(other, "factor_sequence_dataset", None)
@@ -139,6 +141,7 @@ class ModuleData(Base.BoundLogger):
         indent: int = 1, vb_level: Base.lit.VerbosityLevel = 2, dtype=torch.float,
         factor_sequence_dataset: str | None = None, factor_sequence_view: str = "full",
         factor_sequence_label_snapshot: str | None = None,
+        use_day_universe: bool = False,
     ) -> ModuleData:
         config = ModuleDataConfig(
             data_type_list=tuple(sorted([cls.abbr(data_type) for data_type in data_type_list])),
@@ -152,6 +155,7 @@ class ModuleData(Base.BoundLogger):
             dtype=ModuleDataConfig.get_torch_dtype(dtype),
             factor_sequence_label_snapshot=factor_sequence_label_snapshot,
             factor_sequence_dataset=factor_sequence_dataset, factor_sequence_view=factor_sequence_view,
+            use_day_universe=use_day_universe,
         )
         if factor_sequence_label_snapshot and (not factor_sequence_dataset or config.y_labels != ["std_lag1_10"]):
             raise ValueError("Graph label snapshot requires a factor-sequence dataset and std_lag1_10")
@@ -337,7 +341,7 @@ class ModuleData(Base.BoundLogger):
         date = self.date_filter(CALENDAR.range(*self.target_start_end()))
         # Prediction membership comes from information available at the signal date.
         # A recent listing need not have an observed forward return yet.
-        use_prices = {'day', 'market63'}.issubset(self.data_type_list)
+        use_prices = self.config.use_day_universe or {'day', 'market63'}.issubset(self.data_type_list)
         price_key = 'dayohlcv' if 'dayohlcv' in self.data_type_list else 'day'
         price_grid = self.load_one(price_key, dates=date) if use_prices or price_key == 'dayohlcv' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)

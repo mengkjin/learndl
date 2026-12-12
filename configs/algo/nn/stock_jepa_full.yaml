@@ -1,0 +1,7 @@
+hidden_dim: 128
+layers: 2
+heads: 4
+ema_decay: 0.99
+dropout: 0.1
+use_revision: true
+num_output: [1]

@@ -14,6 +14,8 @@ The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)`
 
 For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The loader computes the ridge prior once per batch and supplies future paths only to training batches. The guide includes the paired controls and a full-date CUDA check.
 
+For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
+
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
 The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) fits and tests experiments A–D in order with sparse mode and step 2. The earlier [z5 worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) resumes two evaluations from saved checkpoints. See the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) for both comparisons.

@@ -347,7 +347,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
         if self.model_module == 'astgnn':
             self.check_astgnn_config()
-        elif self.model_module == 'stock_jepa':
+        elif self.model_module in ('stock_jepa', 'stock_jepa_full'):
             self.check_stock_jepa_config()
         elif self.model_module == 'master':
             self.check_master_config()
@@ -456,7 +456,14 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
 
     def check_stock_jepa_config(self) -> None:
         """Keep return labels and the training-only future path inside the fit split."""
-        from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
+        if self.model_module == 'stock_jepa_full':
+            from src.data.preprocess.jepa_full import HISTORY_DAYS, FUTURE_DAYS
+            if [p['name'] for p in self.training_phases] != ['representation', 'readout']:
+                raise ValueError('stock_jepa_full requires representation followed by readout')
+            if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
+                raise ValueError('stock_jepa_full requires standardize_first and MSE on observed labels')
+        else:
+            from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
 
         if self.sample_method != 'sequential':
             raise ValueError('stock_jepa requires sequential single-date batches')

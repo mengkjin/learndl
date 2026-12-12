@@ -1,10 +1,12 @@
 # 日线 Stock JEPA 实验
 
+本页介绍首轮五组日线实验。后续的[完整版管线](stock_jepa_full.md)使用 28 个个股特征、12 个市场特征和年度先验，分阶段学习表征和训练收益头。
+
 第一轮优先比较 `direct` 与 `supervised`，检验预测未来行情表征能否改善收益排序。评估修正量在传统先验之上的增量时，将 `anchor` 和 `no_revision` 成对运行。两者用相同维数的探针和相同的训练目标，唯一的读出差异是修正量是否可见。
 
 ## 五组实验
 
-[训练配置目录](../../configs/schedule/current/stock_jepa/)中的文件名就是调度名称。所有模型共用 [算法参数](../../configs/algo/nn/stock_jepa.yaml) 和 [实现](../../src/res/algo/nn/model/stock_jepa.py)。模型随训练节点重新初始化，单次只拟合一组参数。
+[训练配置目录](../../configs/schedule/current/stock_jepa/)中的文件名就是调度名称。这五组共用 [算法参数](../../configs/algo/nn/stock_jepa.yaml) 和 [实现](../../src/res/algo/nn/model/stock_jepa.py)。模型随训练节点重新初始化，单次只拟合一组参数。
 
 | 调度名 | 预测的潜在状态 | 收益预测头的输入 | 可训练参数 / 含教师总参数 |
 | --- | --- | --- | ---: |

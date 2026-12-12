@@ -19,6 +19,7 @@ Sub-modules:
     TFT        — Temporal Fusion Transformer
     gnn        — Alpha-Beta Co-Mining GRU (Astgnn)
     stock_jepa — Daily latent path prediction with optional ridge anchors
+    stock_jepa_full — Point-in-time market and stock descriptors with a frozen readout stage
     ResNetGru  — ResNet-GRU
     TransformerGru — Intra-day Transformer + day GRU
     ResNetTransformer — ResNet bar encoder + day Transformer
@@ -27,6 +28,6 @@ Sub-modules:
 from . import (
     CNN, TFT , ModernTCN , PatchTST , PLE , RNN , RiskAttGRU , MoE ,
     TSMixer , TRA , FactorVAE , master ,
-    Attention , gnn , stock_jepa , resnet_gru ,
+    Attention , gnn , stock_jepa , stock_jepa_full , resnet_gru ,
     transformer_gru , resnet_transformer , resnet_mlp ,
 )

@@ -34,6 +34,7 @@ from ..hidden_source import (
 
 if TYPE_CHECKING:
     from src.res.model.model_module.application.predictor import ArchivedPredictorModel
+    from .jepa import JEPAPanel
 
 __all__ = ['DataModule']
 
@@ -147,6 +148,7 @@ class DataModule(Base.BoundLogger):
         if self.no_need_to_load_data(use_data):
             return self
         self._memory_mark('module_data_initialize_start')
+        self.__dict__.pop('jepa_panel', None)
         self.datas = ModuleData.initialize(
             self.input_keys_data + self.input_keys_factor ,  self.config.labels , 
             use_data = self.target_use_data(use_data) ,
@@ -158,6 +160,7 @@ class DataModule(Base.BoundLogger):
             dtype = self.config.precision,
             factor_sequence_label_snapshot=self.config.Param.get('input.factor_sequence.label_snapshot'),
             factor_sequence_dataset=self.config.Param.get('input.factor_sequence.dataset'),
+            use_day_universe=self.config.model_module == 'stock_jepa_full',
             factor_sequence_view=self.config.Param.get('input.factor_sequence.view','full'))
 
         self._memory_mark(
@@ -493,9 +496,18 @@ class DataModule(Base.BoundLogger):
         return checkpoint(self.config.base_path, source, model_date, phase=self.stage,
                           index=self.input_keys_hidden.index(key) + 1)
 
+    @cached_property
+    def jepa_panel(self) -> JEPAPanel:
+        from .jepa import JEPAPanel
+        return JEPAPanel(self.datas)
+
     def setup_loader_static(self) -> None:
         if self.day_len == 0:
             self.emptry_dataloader()
+            return
+        if getattr(self.config, 'model_module', None) == 'stock_jepa_full':
+            from .jepa import setup_jepa_loaders
+            setup_jepa_loaders(self, self.jepa_panel)
             return
 
         from src.data.util import DataBlock

@@ -102,6 +102,8 @@ src/data/
 ├── preprocess/        # Preprocessing pipeline
 │   ├── core.py                 # PreProcessorMeta, PreProcessorProperty, PreProcessor hierarchy
 │   ├── jepa.py                 # Stock JEPA ridge prior from an existing daily panel
+│   ├── jepa_full.py            # Causal stock and market descriptors for full Stock JEPA
+│   ├── jepa_ridge.py           # Expanding path statistics and ridge calibration
 │   ├── processors/             # PrePro_* concrete subclasses + PrePros accessor
 │   └── task.py                 # PreProcessorTask (CLI entry point)
 ├── update/            # Orchestrated data update pipelines
@@ -369,6 +371,10 @@ Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`
 ### Shared index features for MASTER
 
 The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Baseline models use the regular `day` and `y` blocks. The two Qlib variants keep `y` and request `dayohlcv` directly from the local `trade/day` source. No new scheduled dump or external feed is needed.
+
+### Full Stock JEPA inputs
+
+The [full Stock JEPA dataset](stock_jepa_full.md) combines the existing six-field `day` grid with CSI 300 closes from `index_daily`. The loader builds one shared market row per day before filtering the stock examples, keeps missing labels separate from price eligibility and expands 126-session windows on demand. Inference uses the calibration stored with the model.
 
 ### Registered processor keys
 | Key | Description |

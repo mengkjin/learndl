@@ -97,6 +97,25 @@
     - tests/test_master_model.py
     - tests/test_master_schedules.py
 
+- doc: doc/modules/stock_jepa_full.md
+  sources:
+    - src/data/preprocess/jepa_full.py
+    - src/data/preprocess/jepa_ridge.py
+    - src/res/algo/nn/model/stock_jepa_full.py
+    - src/res/algo/registry.py
+    - src/res/model/util/config/config.py
+    - src/res/model/util/data/jepa.py
+    - src/res/model/util/data/data_module.py
+    - src/res/model/util/data/module_data.py
+    - src/res/algo/nn/phase.py
+    - src/res/model/callback/fit/phase_controller.py
+    - configs/algo/nn/stock_jepa_full.yaml
+    - configs/schedule/current/stock_jepa/
+    - tests/test_jepa_full_features.py
+    - tests/test_jepa_ridge.py
+    - tests/test_jepa_full_data.py
+    - tests/test_stock_jepa_full_model.py
+
 - doc: doc/modules/stock_jepa.md
   sources:
     - src/data/preprocess/jepa.py
