@@ -1,6 +1,6 @@
 # 服务器空闲时运行一次；仅已提交并同步到服务器的本文件变更触发自动调度。
 # enabled 只控制自动调度；手动 CLI 仍可运行。修改 rerun_mark 并提交可重新训练。
-# mode: single（单次实验）或 walk_forward（季度滚动，完整方案计算量较大）。
+# mode: single（单次 PPO）、walk_forward（季度 PPO）或 top50_supervised（换股与主动调权）。
 # recipient: null 沿用项目邮箱；no_email: true 关闭本任务及兜底邮件。
 # single.start/end 是行情范围；train_end_date/valid_end_date 是按时间划分的边界。
 # total_timesteps 是 PPO 训练步数，seed 是随机种子，device 默认 cuda。
@@ -11,8 +11,8 @@
 # output/output_root 是结果根目录；自动任务在其 automatic/<请求编号> 下隔离结果。
 # 自动执行默认每版本一次，失败不自动重试；运行期间的新版本在本次结束后等待执行。
 enabled: true
-rerun_mark: '20261026-walk-forward-low-turnover'
-mode: walk_forward
+rerun_mark: '20261212-top50-supervised'
+mode: top50_supervised
 recipient: null
 no_email: false
 single:
@@ -79,3 +79,14 @@ walk_forward:
   profile_report: results/rl_experimental/profile/profile.json
   bundle_max_mb: 20
   recipient: null
+
+top50_supervised:
+  kind: top50_supervised
+  alpha: pred@gru_day_V1
+  output_root: results/custom/rl_experimental/top50_supervised
+  train: [20170104, 20201230]
+  valid: [20210104, 20221229]
+  development: [20230103, 20251230]
+  development_settlement_cutoff: 20260101
+  full_development: true
+  holdout_end: 20261231

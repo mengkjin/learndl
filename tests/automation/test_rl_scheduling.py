@@ -201,19 +201,49 @@ class RLSchedulingTest(unittest.TestCase):
             self.assertEqual(require_rl(self.store, throttle=True)['version'], first['version'])
             self.assertNotEqual(require_rl(self.store)['version'], first['version'])
 
-    def test_alternating_model_and_rl(self):
-        self.store.put(dict(id='last', owner=idle.OWNER, task='model', phase='complete', started_at=1))
+    def test_eligible_worklist_precedes_rl_and_rl_precedes_non_production(self):
+        from src.automation.scheduling import training_scheduler
+
         with patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
-             patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}):
+             patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}) as model, \
+             patch.object(training_scheduler, 'policy', return_value=('unified', False)):
             idle.dispatch({'enabled': True}, self.store)
             queued = self.store.owned(idle.OWNER)[-1]
-            self.assertEqual(queued['task_kind'], rl.TASK)
-            queued.update(phase='complete', started_at=2)
-            self.store.put(queued)
-            self.doc['rerun_mark'] = 'next'
-            self.commit()
+            self.assertEqual(queued['task'], 'model')
+            self.store.put(queued | {'phase': 'complete'})
+            model.return_value = None
+            idle._dispatch({'enabled': True}, self.store, non_production={
+                'task': 'update', 'version': 'u', 'training_priority': 'non_production'})
+            self.assertEqual(self.store.owned(idle.OWNER)[-1]['task_kind'], rl.TASK)
+
+    def test_worklist_is_visible_while_rl_holds_the_channel(self):
+        from src.automation.scheduling import training_scheduler
+
+        running = require_rl(self.store) | dict(id='active-rl', owner=idle.OWNER, phase='running', queued_at=2, started_at=3)
+        self.store.put(running)
+        with patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
+             patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}), \
+             patch.object(idle, 'members', return_value=[]), \
+             patch.object(training_scheduler, 'policy', return_value=('unified', False)), \
+             patch.object(idle, '_promotion_resources_ready', return_value=False):
             idle.dispatch({'enabled': True}, self.store)
-            self.assertEqual(self.store.owned(idle.OWNER)[-1]['task'], 'model')
+        self.assertEqual(self.store.owned(idle.OWNER)[-1]['task'], 'model')
+
+    def test_pause_uses_original_run_and_is_not_a_fresh_git_request(self):
+        from src.automation.scheduling.recovery import record
+
+        first = require_rl(self.store) | dict(id='paused-rl', owner=idle.OWNER, phase='deferred', queued_at=1, started_at=2)
+        self.store.put(first)
+        record(self.store, 'paused-rl', script_outcome='maintenance_paused', checkpoint_config_sha256='a'*64)
+        self.assertIsNone(rl.observe(self.store))
+        resumed = rl.paused_candidate(self.store)
+        if resumed is None:
+            self.fail('Expected a durable RL continuation')
+        self.assertEqual(resumed['rl_logical_id'], first['id'])
+        self.assertEqual(resumed['rl_paused_parent'], first['id'])
+        self.assertEqual(resumed['config'], first['config'])
+        self.store.put(resumed | dict(id='resumed-rl', owner=idle.OWNER, phase='complete', queued_at=3, started_at=4))
+        self.assertIsNone(rl.paused_candidate(self.store))
 
     def test_mail_single_result_suppression_and_no_email(self):
         request = require_rl(self.store) | dict(id='run', owner=idle.OWNER, phase='complete',

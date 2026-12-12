@@ -245,12 +245,14 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         if switching:
             return {'idle_worklist': 'waiting for training scheduler mode transition'}
         _defer_retired_requests(store)
-        rl_request = rl.observe(store, throttle=True)
+        observed_rl = rl.observe(store, throttle=True)
+        resumed_rl = rl.paused_candidate(store) if mode == 'unified' and rl.settings().get('enabled') else None
+        rl_request = resumed_rl or observed_rl
         # Superseded queues are deferrals, not attempted training. Running jobs
         # keep their exact snapshot even if the configuration changes.
         state = rl.status(store)
         for run in store.owned(OWNER):
-            if run.get('task_kind') == rl.TASK and run['phase'] == 'queued':
+            if run.get('task_kind') == rl.TASK and run['phase'] == 'queued' and not run.get('rl_paused_parent'):
                 if state.get('version') != run['version'] or state.get('status') not in {'queued', 'pending'}:
                     run['phase'] = 'deferred'
                     store.put(run)
@@ -264,7 +266,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             scheduler.discover_promotion(upgrade, ready)
         active = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE]
         yielding = (mode == 'unified' and active and all(
-            scheduler.automatic_kind(run) == 'non_production' and run['phase'] != 'queued' for run in active))
+            scheduler.automatic_kind(run) in ('rl', 'non_production') and run['phase'] != 'queued' for run in active))
         if active and not yielding:
             rl.waiting(store, 'another idle training is queued or active')
             return {'idle_worklist': 'queued or active', **diagnostics}
@@ -279,15 +281,17 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             rl.waiting(store, reason)
             return {'idle_worklist': reason, **diagnostics}
         model_request = _candidate(store, worklist, schedules, options=options) if schedules else None
-        last = next((r for r in reversed(store.owned(OWNER)) if r.get('started_at') and r['phase'] != 'deferred'), {})
-        request = (rl_request if rl_request and (not model_request or last.get('task_kind') != rl.TASK)
-                   else model_request)
+        request = model_request or rl_request
         from .factor_sequence import observe as observe_factor_sequence
         request = (observe_factor_sequence(store) if options.get('enabled') else None) or request
-        if resume and (scheduler.automatic_kind(resume) != 'non_production' or not request):
+        if resume and (not request or scheduler.PRIORITY[scheduler.automatic_kind(resume)]
+                       <= scheduler.PRIORITY[scheduler.automatic_kind(request)]):
             request = resume
         request = _prefer_promotion(store, options, mode, request)
-        if yielding and request and scheduler.automatic_kind(request) == 'non_production':
+        if yielding and request and any(
+            scheduler.PRIORITY[scheduler.automatic_kind(request)] >= scheduler.PRIORITY[scheduler.automatic_kind(run)]
+            for run in active
+        ):
             request = None
         if request is None and not yielding and mode == 'unified':
             request = non_production
@@ -341,7 +345,7 @@ def _prefer_promotion(store, options, mode, request):
 
     if not options.get('enabled'):
         return request
-    if request and (automatic_kind(request) not in ('idle', 'non_production')
+    if request and (automatic_kind(request) not in ('idle', 'rl', 'non_production')
                     or (mode != 'unified' and request.get('task_kind') == training_maintenance.TASK)):
         return request
     return model_lifecycle.candidate(store, options) or request
@@ -457,13 +461,18 @@ def worker() -> int:
                         and (resume := _continuation(store, mode, omit=blocked_resumes))):
                     _queue(resume, store, options)
                     queued.append(resume)
+                if any(r.get('task_kind') == 'rl_experiment' for r in queued) and options.get('enabled') and not idle_reason(options):
+                    urgent = candidate(store, options=options)
+                    if urgent and not any(r['task'] == urgent['task'] and r['version'] == urgent['version'] for r in queued):
+                        _queue(urgent, store, options)
+                        queued.append(urgent)
                 if mode == 'unified':
                     queued.sort(key=lambda run: (scheduler.PRIORITY[scheduler.automatic_kind(run)],
                                                  run.get('training_requested_at', run['queued_at']), run['id']))
                 else:
-                    queued.sort(key=lambda run: run.get('task_kind') != maintenance.TASK)
+                    queued.sort(key=lambda run: (run.get('task_kind') != maintenance.TASK, run.get('task_kind') == 'rl_experiment'))
                 request = queued[0] if queued else None
-                if mode == 'unified' and request and scheduler.automatic_kind(request) == 'idle' and not idle_reason(options):
+                if mode == 'unified' and request and scheduler.automatic_kind(request) in ('idle', 'rl', 'non_production') and not idle_reason(options):
                     preferred = _prefer_promotion(store, options, mode, request)
                     if preferred is not request:
                         _queue(preferred, store, options)
@@ -486,13 +495,15 @@ def worker() -> int:
                     # The child rechecks this single build under its model lock at entry.
                     next_candidate = request if mode == 'unified' and model_update_work.enabled() else None
                 elif request.get('task_kind') == 'rl_experiment':
-                    from .rl_experiment import observe
-                    next_candidate = observe(store)
+                    from . import rl_experiment as rl
+                    next_candidate = (rl.paused_candidate(store) if request.get('rl_paused_parent')
+                                      and mode == 'unified' and rl.settings().get('enabled') else rl.observe(store))
                 else:
                     next_candidate = candidate(store, options=options) if options.get('enabled') else None
                 if (others or idle_reason(options, continuation=request.get('task_kind') == maintenance.TASK)
                         or not next_candidate or next_candidate['task'] != request['task'] or next_candidate['version'] != request['version']
                         or (request.get('task_kind') == maintenance.TASK and next_candidate['id'] != request['id'])
+                        or next_candidate.get('rl_paused_parent') != request.get('rl_paused_parent')
                         or next_candidate.get('parent_run_id') != request.get('parent_run_id')
                         or next_candidate.get('retry_index') != request.get('retry_index')):
                     return 0
@@ -508,7 +519,7 @@ def worker() -> int:
                     scheduler.automatic_kind(request), request['task'], request_id=request['id'],
                     requested_at=request.get('training_requested_at', request.get('queued_at')),
                     resource=request.get('training_resource', 'all'), managed_run=request['id'],
-                    checkpointable=request.get('task_kind') not in ('factor_sequence', 'rl_experiment'), wait=False))
+                    checkpointable=request.get('task_kind') != 'factor_sequence' and not request.get('resume_request_id'), wait=False))
                 if decision is None:
                     request.update(phase='queued', blocked_by='training scheduler admission')
                     store.put(request)

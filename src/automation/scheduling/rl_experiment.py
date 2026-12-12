@@ -16,6 +16,7 @@ __all__ = [
     'waiting',
     'fit_guard',
     'execute',
+    'paused_candidate',
 ]
 
 import hashlib
@@ -36,6 +37,7 @@ from src.automation.console import logger
 
 CONFIG_PATH = 'configs/strategy/rl_experiment.yaml'
 TASK = 'rl_experiment'
+MODES = ('single', 'walk_forward', 'top50_supervised')
 
 
 class ConfigurationPending(ValueError):
@@ -51,16 +53,17 @@ def parse_config(content: str, *, yaml_format: bool = True) -> dict:
     if not isinstance(doc, dict):
         raise ValueError('RL configuration must be a mapping')
     if not yaml_format:  # Legacy experiment JSON, not a scheduling envelope.
-        mode = 'walk_forward' if doc.get('kind') == 'walk_forward' else 'single'
+        kind = doc.get('kind')
+        mode = kind if isinstance(kind, str) and kind in MODES else 'single'
         result = dict(enabled=True, rerun_mark=None, mode=mode, no_email=False,
                       recipient=doc.get('recipient'), experiment=doc)
     else:
-        extra = set(doc) - {'enabled', 'rerun_mark', 'mode', 'recipient', 'no_email', 'single', 'walk_forward'}
+        extra = set(doc) - {'enabled', 'rerun_mark', 'mode', 'recipient', 'no_email', *MODES}
         if extra:
             raise ValueError(f'Unknown RL scheduling keys: {sorted(extra)}')
         mode = doc.get('mode', 'single')
-        if mode not in {'single', 'walk_forward'}:
-            raise ValueError('mode must be single or walk_forward')
+        if not isinstance(mode, str) or mode not in MODES:
+            raise ValueError(f'mode must be one of {MODES}')
         result = dict(enabled=doc.get('enabled', True), rerun_mark=doc.get('rerun_mark'),
                       mode=mode, recipient=doc.get('recipient'), no_email=doc.get('no_email', False),
                       experiment=doc.get(mode))
@@ -75,16 +78,25 @@ def parse_config(content: str, *, yaml_format: bool = True) -> dict:
     if not isinstance(config, dict):
         raise ValueError(f'{mode} must contain the experiment parameters')
     config = dict(config)
-    required = (('alpha', 'start', 'end', 'snapshot_dir', 'output_root') if mode == 'single'
-                else ('panel', 'output', 'screen', 'first_quarter', 'last_quarter'))
+    required = {
+        'single': ('alpha', 'start', 'end', 'snapshot_dir', 'output_root'),
+        'walk_forward': ('panel', 'output', 'screen', 'first_quarter', 'last_quarter'),
+        'top50_supervised': ('alpha', 'output_root', 'train', 'valid', 'development'),
+    }[mode]
     if any(config.get(key) in (None, '') for key in required):
         raise ValueError(f'{mode} requires {required}')
     if not isinstance(config.get('training', {}), dict):
         raise ValueError('training must be a mapping')
-    if mode == 'walk_forward':
-        config['kind'] = 'walk_forward'
-    elif config.get('kind') == 'walk_forward':
-        raise ValueError('single configuration cannot use kind=walk_forward')
+    if config.get('kind', mode) != mode:
+        raise ValueError(f'{mode} configuration cannot use kind={config["kind"]}')
+    if mode != 'single':
+        config['kind'] = mode
+    if mode == 'top50_supervised':
+        for key in ('train', 'valid', 'development'):
+            span = config[key]
+            if (not isinstance(span, (list, tuple)) or len(span) != 2
+                    or any(type(value) is not int for value in span) or span[0] > span[1]):
+                raise ValueError(f'{key} must contain two ordered integer dates')
     config['recipient'] = result['recipient']
     result['experiment'] = relocated_config(config)
     try:
@@ -177,7 +189,7 @@ def observe(store, *, root: Path | None = None, throttle: bool = False) -> dict 
                 if config['enabled']:
                     previous = next((r for r in reversed(store.owned('idle_worklist'))
                                      if r.get('task_kind') == 'rl_experiment' and r['version'] == version
-                                     and r['phase'] != 'deferred'), None)
+                                     and (r['phase'] != 'deferred' or r.get('started_at') and _acknowledged_pause(store, r))), None)
                     state['status'] = previous['phase'] if previous else 'pending'
                     if previous:
                         state['run_id'] = previous['id']
@@ -206,6 +218,33 @@ def observe(store, *, root: Path | None = None, throttle: bool = False) -> dict 
         state['wait_reason'] = old.get('wait_reason')
     save_state(store, state)
     return request
+
+
+def _acknowledged_pause(store, run):
+    from .recovery import evidence
+    return evidence(store, run['id']).get('script_outcome') == 'maintenance_paused'
+
+
+def paused_candidate(store):
+    """Find the oldest acknowledged pause that still owns its logical request."""
+    from .recovery import evidence
+
+    runs = store.owned('idle_worklist')
+    consumed = {r.get('rl_paused_parent') for r in runs if r['phase'] != 'deferred'
+                or r.get('started_at') and evidence(store, r['id']).get('script_outcome') == 'maintenance_paused'}
+    for r in runs:
+        if (r.get('task_kind') != TASK or r.get('resume_request_id') or r['id'] in consumed
+                or r['phase'] not in ('deferred', 'error') or r.get('suppress_auto_recovery') or r.get('term_at')):
+            continue
+        receipt = evidence(store, r['id'])
+        if receipt.get('script_outcome') != 'maintenance_paused' or not receipt.get('checkpoint_config_sha256'):
+            continue
+        logical = r.get('rl_logical_id', r['id'])
+        return dict(task=TASK, task_kind=TASK, version=r['version'], config=r['config'],
+                    revisions=r['revisions'], no_email=r['no_email'], rerun_mark=r.get('rerun_mark'),
+                    rl_paused_parent=r['id'], rl_logical_id=logical,
+                    training_requested_at=r.get('training_requested_at', r['queued_at']))
+    return None
 
 
 def save_state(store, state: dict) -> None:
@@ -249,7 +288,8 @@ def execute(request: dict, store) -> int:
     from src.proj import PATH
     from src.proj.util.cli.script_session import as_script_main
     from src.shared.dynamic_import import dynamic_modules
-    from .recovery import record
+    from .recovery import evidence, record
+    from src.res.rl_experimental.handoff import RLPause
     with ExitStack() as guards:
         try:
             guards.enter_context(fit_guard())
@@ -279,25 +319,33 @@ def execute(request: dict, store) -> int:
             record(store, request['id'], script_outcome='success' if success else 'error',
                    error=None if success else 'RL resumption failed; inspect its audit and task log')
             return 0 if success else 1
-        # Training exceptions (including lock errors inside the experiment) are
-        # real failed attempts, never eligibility deferrals.
-        try:
-            current = git_revision(PATH.main)
-        except ConfigurationPending:
-            return 75
-        expected = request['revisions']['rl_config']
-        if (not settings().get('enabled') or current != expected):
-            return 75
-        folder = runtime_dir() / 'rl_experiment' / request['id']
-        folder.mkdir(parents=True, exist_ok=True)
-        config = relocated_config(request['config']['experiment'])
-        output_key = 'output' if request['config']['mode'] == 'walk_forward' else 'output_root'
-        config[output_key] = str(Path(config[output_key]).expanduser().resolve() / 'automatic' / request['id'])
-        config['scheduling_provenance'] = dict(run_id=request['id'], version=request['version'],
-                                              revision=expected, rerun_mark=request.get('rerun_mark'))
-        (folder / 'rl_experiment.yaml').write_text(expected['content'])
+        logical = request.get('rl_logical_id', request['id'])
+        folder = runtime_dir() / 'rl_experiment' / logical
         resolved = folder / 'experiment.json'
-        resolved.write_text(json.dumps(config, ensure_ascii=False, indent=2))
+        if parent := request.get('rl_paused_parent'):
+            receipt = evidence(store, parent)
+            if not settings().get('enabled'):
+                return 75
+            if hashlib.sha256(resolved.read_bytes()).hexdigest() != receipt.get('checkpoint_config_sha256'):
+                raise ValueError('RL checkpoint configuration changed')
+            config = json.loads(resolved.read_text())
+            output_key = 'output' if request['config']['mode'] == 'walk_forward' else 'output_root'
+        else:
+            try:
+                current = git_revision(PATH.main)
+            except ConfigurationPending:
+                return 75
+            expected = request['revisions']['rl_config']
+            if not settings().get('enabled') or current != expected:
+                return 75
+            folder.mkdir(parents=True, exist_ok=True)
+            config = relocated_config(request['config']['experiment'])
+            output_key = 'output' if request['config']['mode'] == 'walk_forward' else 'output_root'
+            config[output_key] = str(Path(config[output_key]).expanduser().resolve() / 'automatic' / logical)
+            config['scheduling_provenance'] = dict(run_id=logical, version=request['version'],
+                                                  revision=expected, rerun_mark=request.get('rerun_mark'))
+            (folder / 'rl_experiment.yaml').write_text(expected['content'])
+            resolved.write_text(json.dumps(config, ensure_ascii=False, indent=2))
         record(store, request['id'], output_directory=config[output_key], config_path=str(resolved))
         script = resolve_entrypoint('train_rl_experiment')
         # BackendTaskRecorder parses sys.argv even for Python keyword calls.
@@ -313,6 +361,10 @@ def execute(request: dict, store) -> int:
                 record(store, request['id'], script_notification_handoff=True)
                 task = main(config_path=str(resolved), recipient=request['config']['recipient'],
                                    no_email=request['no_email'], email=not request['no_email'])
+        except RLPause as pause:
+            record(store, request['id'], script_outcome='maintenance_paused', reason=str(pause),
+                   checkpoint_config_sha256=hashlib.sha256(resolved.read_bytes()).hexdigest())
+            return 75
         finally:
             sys.argv = previous_argv
         success = bool(task.success and task.execution_success) # type: ignore

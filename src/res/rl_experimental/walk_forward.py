@@ -46,6 +46,7 @@ from .bundle import create_bundle
 from .data import PanelData, Standardizer
 from .env import EpisodeRange, PortfolioEnv
 from .progress import progress, quiet_output
+from .handoff import RLPause, check_priority
 from .training import ExperimentConfig, build_candidate_cache, history_metrics, train_experiment, write_history
 
 
@@ -169,6 +170,7 @@ def config_for(c, seed, penalty, bonus, steps):
 
 
 def train_task(panel, splits, directory, config, prepared, cache):
+    check_priority()
     directory.mkdir(parents=True, exist_ok=True)
     identity = {'contract': prepared[3], 'splits': splits, 'config': asdict(config),
                 'implementation': code_fingerprint()}
@@ -443,6 +445,7 @@ def _run_walk_forward(config_path, *, dry_run=False, stage='all', bundle_ready=N
     from .experiment import _system_info
     write_json(output/'system.json', _system_info())
     started = time.perf_counter()
+    paused = False
     try:
         selected_path = output/'selected.json'
         if stage in ('screen', 'all'):
@@ -489,8 +492,21 @@ def _run_walk_forward(config_path, *, dry_run=False, stage='all', bundle_ready=N
                     train_task(sub, splits, folder, config, prepared, cache)
                 del prepared, cache, sub
                 progress('quarter', f'{fold["name"]}: training/validation complete, {len(selected)*len(c["seeds"])} tasks', milestone=True)
-            histories, states = {}, {}
+            replay_state = output / 'evaluation_state.json'
+            if replay_state.exists():
+                saved = json.loads(replay_state.read_text())
+                if saved['fingerprint'] != identity:
+                    raise ValueError('Evaluation checkpoint identity changed')
+                histories, states, completed = saved['histories'], saved['states'], saved['completed']
+                for state in states.values():
+                    state.update(weights=np.asarray(state['weights'], dtype=np.float32),
+                                 stock_ids=np.asarray(state['stock_ids'], dtype=np.int64))
+            else:
+                histories, states, completed = {}, {}, []
             for fold in plan['folds']:
+                if fold['name'] in completed:
+                    continue
+                check_priority()
                 # Evaluate only this decision segment; preserve positions at every boundary.
                 sub = slice_panel(panel, fold['test_start'], fold['end'])
                 if fold == plan['folds'][-1]:
@@ -519,6 +535,8 @@ def _run_walk_forward(config_path, *, dry_run=False, stage='all', bundle_ready=N
                         progress('replay', f'{fold["name"]}/{key}')
                         h = model_replay(sub, interval, folder, cost, state, c['training'].get('device', 'cuda'))
                         histories.setdefault(key, []).extend(add_exhausted_rows(sub, interval, h, state))
+                completed.append(fold['name'])
+                write_json(replay_state, dict(fingerprint=identity, histories=histories, states=states, completed=completed))
                 write_json(output/'evaluation_progress.json', {'completed_quarter': fold['name'], 'paths': len(histories)})
                 progress('quarter', f'{fold["name"]}: test replay complete, {len(histories)} strategy/cost paths', milestone=True)
             # Every strategy/cost must have exactly the same decision/settlement pairs.
@@ -538,18 +556,24 @@ def _run_walk_forward(config_path, *, dry_run=False, stage='all', bundle_ready=N
             write_json(summary_dir/'summary.json', summary)
             report(summary, summary_dir)
         write_json(output/'status.json', {'status': 'success', 'stage': stage, 'elapsed_seconds': time.perf_counter()-started})
+    except RLPause:
+        paused = True
+        write_json(output/'status.json', {'status': 'paused', 'stage': stage})
+        raise
     except Exception:
         write_json(output/'status.json', {'status': 'failed', 'stage': stage, 'traceback': traceback.format_exc()})
         raise
     finally:
-        summary_dir = output/'summary'
-        summary_dir.mkdir(exist_ok=True)
-        for name in ('status.json', 'config.json', 'plan.json', 'selected.json', 'screen_results.json', 'identity.json', 'system.json'):
-            if (output/name).exists():
-                shutil.copy2(output/name, summary_dir/name)
-        metadata = create_bundle(summary_dir, output/'bundles', int(c['bundle_max_mb']*1024**2))
-        from .bundle import handoff_result
-        handoff_result(metadata, output, 'rl', json.loads((output/'status.json').read_text())['status'])
-        if bundle_ready:
-            bundle_ready(metadata)
+        if not paused:
+            summary_dir = output/'summary'
+            summary_dir.mkdir(exist_ok=True)
+            for name in ('status.json', 'config.json', 'plan.json', 'selected.json', 'screen_results.json', 'identity.json', 'system.json'):
+                if (output/name).exists():
+                    shutil.copy2(output/name, summary_dir/name)
+            metadata = create_bundle(summary_dir, output/'bundles', int(c['bundle_max_mb']*1024**2))
+            from .bundle import handoff_result
+            handoff_result(metadata, output, 'rl', json.loads((output/'status.json').read_text())['status'])
+            if bundle_ready:
+                bundle_ready(metadata)
+
     return {'output': str(output), 'bundle_metadata': str(metadata), 'status': 'success', 'stage': stage}

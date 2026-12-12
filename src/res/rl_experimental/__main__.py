@@ -22,6 +22,8 @@ def parser() -> argparse.ArgumentParser:
     walk.add_argument("config", type=Path)
     walk.add_argument("--dry-run", action="store_true")
     walk.add_argument("--stage", choices=("all", "screen", "quarters"), default="all")
+    top50 = sub.add_parser("run-top50", help="run supervised TOP50 research locally")
+    top50.add_argument("config", type=Path)
     profile = sub.add_parser("profile-env", help="measure environment and CPU/CUDA training")
     profile.add_argument("data", type=Path)
     profile.add_argument("--output", required=True, type=Path)
@@ -94,6 +96,16 @@ def main() -> None:
     if args.command == "run-walk-forward":
         from .walk_forward import run_walk_forward
         Logger.stdout(json.dumps(run_walk_forward(args.config, dry_run=args.dry_run, stage=args.stage), indent=2), vb_level=0)
+        return
+    if args.command == "run-top50":
+        from src.automation.scheduling.rl_experiment import read_config
+        from .top50_study import run_top50
+
+        config = read_config(args.config)
+        if config["mode"] != "top50_supervised":
+            raise ValueError("run-top50 requires a top50_supervised configuration")
+        result = run_top50(config["experiment"])
+        Logger.stdout(json.dumps(result["gates"], ensure_ascii=False, indent=2), vb_level=0)
         return
     if args.command == "profile-env":
         from .profiling import profile_env

@@ -17,10 +17,12 @@ __all__ = [
 import csv
 import json
 import platform
+import hashlib
+import random
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import gymnasium
 import numpy as np
@@ -39,6 +41,7 @@ from .data import PanelData, Standardizer, date_split
 from .progress import progress
 from .diagnostics import compare_metrics, comparison_figure
 from .env import EpisodeRange, PortfolioEnv
+from .handoff import check_priority
 from .policy import MaskedStockActorCriticPolicy
 from .portfolio import PortfolioConstraints
 from .reward import RewardConfig
@@ -202,6 +205,7 @@ class ValidationCallback(BaseCallback):
         self._last_rollout_seconds = 0.0
         self._sums: dict[str, float] = {}
         self._counts: dict[str, int] = {}
+        self.checkpoint: Callable[[], None] | None = None
 
     def _validate(self, *, eligible_for_selection: bool) -> dict[str, float | None]:
         progress('validation', f'Evaluating update {self.update_index}, steps={self.num_timesteps}')
@@ -235,6 +239,8 @@ class ValidationCallback(BaseCallback):
         return values
 
     def _on_training_start(self) -> None:
+        if self.update_index:
+            return
         self._validate(eligible_for_selection=False)
         self.logger.record("train/update_index", 0)
         self.logger.dump(step=0)
@@ -286,6 +292,8 @@ class ValidationCallback(BaseCallback):
 
     def _on_rollout_start(self) -> None:
         self._finish_update()
+        if self.checkpoint is not None:
+            check_priority(self.checkpoint)
         progress('train', f'Collecting rollout {self.update_index + 1}, steps={self.num_timesteps}')
         self._sums, self._counts = {}, {}
         self._rollout_started = time.perf_counter()
@@ -321,6 +329,60 @@ def _env(panel: PanelData, interval: tuple[int, int], config: ExperimentConfig, 
         record_history=not (random_start and config.lean_training),
         minimum_episode_steps=min(config.rollout_steps, interval[1] - interval[0]),
     )
+
+
+# The learner supplies observations and optimizer state in its native archive.
+# Explicitly carry the simulator state that SB3 excludes from that archive.
+_CHECKPOINT_FIELDS = (
+    'best_score', 'best_metrics', 'best_history', 'best_update', 'update_index',
+    'updates', 'validations', 'next_evaluation', 'rollout_seconds', 'update_seconds', 'validation_seconds',
+)
+
+
+def _save_fit(path: Path, identity: str, model: PPO, env: DummyVecEnv,
+              callback: ValidationCallback, initial: list[torch.Tensor]) -> None:
+    best = path.parent / 'best_model.zip'
+    payload = dict(identity=identity, initial=initial,
+                   observations=model._last_obs, episode_starts=model._last_episode_starts,
+                   environments=[cast(PortfolioEnv, entry.unwrapped).checkpoint_state() for entry in env.envs],
+                   callback={key: getattr(callback, key) for key in _CHECKPOINT_FIELDS},
+                   python_random=random.getstate(), numpy_random=np.random.get_state(),
+                   torch_random=torch.get_rng_state(),
+                   cuda_random=torch.cuda.get_rng_state_all() if model.device.type == 'cuda' else None,
+                   best_sha256=hashlib.sha256(best.read_bytes()).hexdigest() if best.exists() else None)
+    temporary = path.with_name(path.stem + '.new.zip')
+    setattr(model, 'rl_checkpoint', payload)
+    try:
+        model.save(temporary)
+        temporary.replace(path)
+    finally:
+        delattr(model, 'rl_checkpoint')
+
+
+def _restore_fit(path: Path, identity: str, env: DummyVecEnv, callback: ValidationCallback,
+                 device: str) -> tuple[PPO, list[torch.Tensor]]:
+    model = PPO.load(path, env=env, device=device, force_reset=False)
+    payload = getattr(model, 'rl_checkpoint')
+    delattr(model, 'rl_checkpoint')
+    if payload['identity'] != identity:
+        raise ValueError('Paused PPO checkpoint input or configuration changed')
+    best = path.parent / 'best_model.zip'
+    if payload['best_sha256'] is not None:
+        if not best.exists() or hashlib.sha256(best.read_bytes()).hexdigest() != payload['best_sha256']:
+            raise ValueError('Paused PPO best model changed')
+    for entry, saved in zip(env.envs, payload['environments'], strict=True):
+        simulator = cast(PortfolioEnv, entry.unwrapped)
+        simulator.restore_checkpoint_state(saved)
+    model._last_obs = payload['observations']
+    model._last_episode_starts = payload['episode_starts']
+    for key in _CHECKPOINT_FIELDS:
+        setattr(callback, key, payload['callback'][key])
+    random.setstate(payload['python_random'])
+    np.random.set_state(payload['numpy_random'])
+    torch.set_rng_state(payload['torch_random'])
+    if payload['cuda_random'] is not None:
+        torch.cuda.set_rng_state_all(payload['cuda_random'])
+    return model, payload['initial']
 
 
 def train_experiment(panel: PanelData, output_dir: str | Path, config: ExperimentConfig, *,
@@ -407,18 +469,28 @@ def train_experiment(panel: PanelData, output_dir: str | Path, config: Experimen
     callback = ValidationCallback(
         valid_env, output, config.eval_freq, valid_equal_metrics, config.gamma, config.selection_metric,
     )
-    initial_parameters = [parameter.detach().cpu().clone() for parameter in model.policy.parameters()]
+    paused_fit = output / 'paused_fit.zip'
+    identity = hashlib.sha256(json.dumps(dict(config=asdict(config), splits=splits, panel=panel_contract),
+                                          default=_json_default, sort_keys=True).encode()).hexdigest()
+    resumed = paused_fit.is_file()
+    if resumed:
+        model, initial_parameters = _restore_fit(paused_fit, identity, train_env, callback, config.device)
+    else:
+        initial_parameters = [parameter.detach().cpu().clone() for parameter in model.policy.parameters()]
+    callback.checkpoint = lambda: _save_fit(paused_fit, identity, model, train_env, callback, initial_parameters)
     started = time.perf_counter()
     # None turns off SB3's dump; the stub still annotates log_interval as int.
     progress('train', f'Start PPO: device={model.device}, seed={config.seed}, budget={config.total_timesteps}, '
              f'{config.n_envs} environments × {config.rollout_steps} steps per rollout')
     model.learn(
-        total_timesteps=config.total_timesteps,
+        total_timesteps=max(0, config.total_timesteps - model.num_timesteps),
+        reset_num_timesteps=not resumed,
         callback=callback,
         progress_bar=False,
         log_interval=cast(int, None),
     )
     elapsed = time.perf_counter() - started
+    check_priority(callback.checkpoint)
     parameter_change_l2 = float(
         np.sqrt(
             sum(
@@ -500,6 +572,7 @@ def train_experiment(panel: PanelData, output_dir: str | Path, config: Experimen
     }
     (output / "metrics.json").write_text(json.dumps(metadata, indent=2, default=_json_default), encoding="utf-8")
     progress("train", f"Finished; metrics={output / 'metrics.json'}")
+    paused_fit.unlink(missing_ok=True)
     train_env.close()
     valid_env.close()
     if test_env is not None:

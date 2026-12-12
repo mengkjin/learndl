@@ -5,7 +5,7 @@ admission. Production rollout depends on the trial results.
 
 ## Admission policy
 
-Use five training classes in descending priority.
+Use six training classes in descending priority.
 
 1. **Production continuation.** The 00:10 Asia/Shanghai trigger submits a
    batch when registered models are due and training data is ready.
@@ -15,7 +15,9 @@ Use five training classes in descending priority.
    isolated candidates. Production consumers use the exact identity in Git.
 4. **Idle worklist.** Preserve source ordering, revision handling and the
    existing idle-resource tests.
-5. **Non-production updates.** The Watchdog considers trained builds more than
+5. **RL experiments.** A new run and its continuation use the same priority.
+   Higher-priority work can request a pause at the next durable RL checkpoint.
+6. **Non-production updates.** The Watchdog considers trained builds more than
    five trading sessions behind their effective target. See the
    [deployment procedure](README.md#模型统一推进与非-production-追赶).
 
@@ -43,7 +45,7 @@ Manual inference and ordinary standalone tests keep their existing admission.
 ## Trial and acceptance
 
 - Use observation mode on the CUDA server to compare the unified policy's
-  decisions with existing dispatch. Switch to unified mode to test all five
+  decisions with existing dispatch. Switch to unified mode to test all six
   priorities, then return to legacy mode.
 - Test admission races between each adjacent priority pair, queued requests
   with unavailable data and research attempting to enter between two
@@ -75,7 +77,7 @@ policy after the same handoff. Paused promotions can finish in their original
 candidate directories after returning to `legacy`.
 
 Use `observe` to see recent admission and checkpoint decisions alongside the
-existing dispatch. Use `unified` to trial all five priorities. Foreground manual
+existing dispatch. Use `unified` to trial all six priorities. Foreground manual
 training displays its request ID and wait reason. Ctrl+C during this wait
 cancels the request. Manual fits that do not contend for the exclusive NN
 resource can still overlap. Equal-priority requests contending for the same

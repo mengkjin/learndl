@@ -20,6 +20,7 @@
 #       default: False
 
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -75,6 +76,32 @@ def main(
         if launch['mode'] == 'walk_forward':
             from src.res.rl_experimental.walk_forward import run_walk_forward
             status = run_walk_forward(resolved, stage=supplied.get('stage', 'all'), bundle_ready=attach_bundle)
+        elif launch['mode'] == 'top50_supervised':
+            from src.res.rl_experimental.top50_study import run_top50
+            from src.res.rl_experimental.bundle import create_bundle, handoff_result
+            from src.res.rl_experimental.walk_forward import write_json
+
+            def deliver(summary: Path, outcome: str) -> None:
+                run = summary.parent
+                delivery = run / 'delivery' / 'top50_supervised'
+                delivery.mkdir(parents=True, exist_ok=True)
+                for artifact in summary.iterdir():
+                    if artifact.name in {'report.html', 'primary.png', 'summary.json', 'daily.csv',
+                                         'holdout_daily.csv', 'error.json'}:
+                        shutil.copy2(artifact, delivery / artifact.name)
+                metadata = create_bundle(delivery, run / 'bundles')
+                handoff_result(metadata, delivery, 'rl', outcome)
+                attach_bundle(metadata)
+
+            try:
+                result = run_top50(supplied)
+            except Exception as exc:
+                diagnostic = Path(supplied['output_root']).resolve() / 'diagnostic'
+                write_json(diagnostic / 'error.json', {'type': type(exc).__name__, 'error': str(exc)})
+                deliver(diagnostic, 'failed')
+                raise
+            deliver(Path(supplied['output_root']).resolve() / 'summary', 'success')
+            status = dict(status='success', gates=result['gates'], holdout=result['holdout']['status'])
         else:
             status = run_experiment(resolved, no_email=True, bundle_ready=attach_bundle)
     Logger.stdout(json.dumps(status, ensure_ascii=False, indent=2), vb_level=0)

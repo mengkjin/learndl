@@ -1,0 +1,9 @@
+{
+  "kind": "top50_supervised",
+  "alpha": "pred@gru_day_V1",
+  "output_root": "results/custom/rl_experimental/top50_supervised",
+  "train": [20170104, 20201230],
+  "valid": [20210104, 20221229],
+  "development": [20230103, 20250328],
+  "full_development": false
+}
