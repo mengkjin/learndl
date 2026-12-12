@@ -195,7 +195,7 @@ class ResumeEvaluationTest(TestCase):
         from src.proj.db.io.async_saver import AsyncSaver
         from src.res.model.util.trainer.base_trainer import BaseTrainer
 
-        trainer = Mock(spec=BaseTrainer, deferred_saves=None, **vars(self.trainer))
+        trainer = Mock(spec=BaseTrainer, deferred_saves=None, _resume_build=None, **vars(self.trainer))
         trainer.config.model_name = 'example'
         base = trainer.base_path.base
         receipt = base / 'snapshot/test_resume.json'

@@ -77,35 +77,6 @@
     - configs/model/
     - configs/strategy/MODEL_LIFECYCLE.md
 
-- doc: doc/modules/master.md
-  sources:
-    - configs/automation/continuous.yaml
-    - scripts/2_data/3_backfill_alpha158.py
-    - src/api/pkgs/data.py
-    - src/automation/maintenance_jobs/alpha158.py
-    - src/data/preprocess/alpha158.py
-    - src/data/update/custom/alpha158.py
-    - src/shared/numeric/qlib.py
-    - tests/automation/test_alpha158_maintenance.py
-    - tests/test_alpha158_updater.py
-    - src/data/preprocess/processors/trade.py
-    - src/data/preprocess/special_dataset.py
-    - src/res/algo/nn/model/base.py
-    - src/res/algo/nn/model/master.py
-    - src/res/algo/nn/model/master_alpha.py
-    - src/res/algo/nn/model/master_features.py
-    - src/res/algo/registry.py
-    - src/res/model/util/config/config.py
-    - src/res/model/util/data/
-    - configs/algo/nn/master.yaml
-    - configs/schedule/current/master/
-    - tests/test_master_alpha.py
-    - tests/test_master_ohlcv.py
-    - tests/test_master_features.py
-    - tests/test_master_market.py
-    - tests/test_master_model.py
-    - tests/test_master_schedules.py
-
 - doc: doc/modules/stock_jepa_full.md
   sources:
     - src/data/preprocess/jepa_full.py
@@ -140,6 +111,35 @@
     - tests/test_stock_jepa_pilot.py
     - tests/test_jepa_data.py
     - tests/test_jepa_prior.py
+
+- doc: doc/modules/master.md
+  sources:
+    - configs/automation/continuous.yaml
+    - scripts/2_data/3_backfill_alpha158.py
+    - src/api/pkgs/data.py
+    - src/automation/maintenance_jobs/alpha158.py
+    - src/data/preprocess/alpha158.py
+    - src/data/update/custom/alpha158.py
+    - src/shared/numeric/qlib.py
+    - tests/automation/test_alpha158_maintenance.py
+    - tests/test_alpha158_updater.py
+    - src/data/preprocess/processors/trade.py
+    - src/data/preprocess/special_dataset.py
+    - src/res/algo/nn/model/base.py
+    - src/res/algo/nn/model/master.py
+    - src/res/algo/nn/model/master_alpha.py
+    - src/res/algo/nn/model/master_features.py
+    - src/res/algo/registry.py
+    - src/res/model/util/config/config.py
+    - src/res/model/util/data/
+    - configs/algo/nn/master.yaml
+    - configs/schedule/current/master/
+    - tests/test_master_alpha.py
+    - tests/test_master_ohlcv.py
+    - tests/test_master_features.py
+    - tests/test_master_market.py
+    - tests/test_master_model.py
+    - tests/test_master_schedules.py
 
 - doc: doc/modules/boost_models.md
   sources:

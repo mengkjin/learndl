@@ -9,12 +9,15 @@ from unittest.mock import patch
 
 import numpy as np
 
+from src.proj import CALENDAR, DB
 from src.res.rl_experimental.baselines import replay_baseline
 from src.res.rl_experimental.data import make_synthetic_panel
 from src.res.rl_experimental.handoff import RLPause
 from src.res.rl_experimental.portfolio import PortfolioConstraints
 from src.res.rl_experimental.top50 import DayMarket, Ridge, replay, swap_labels
-from src.res.rl_experimental.top50_study import _replay, research_gate
+from src.res.rl_experimental.top50_study import (
+    _full_development, _holdout, _holdout_end, _replay, _snapshot, research_gate,
+)
 
 
 class Top50SupervisedTest(TestCase):
@@ -80,6 +83,33 @@ class Top50SupervisedTest(TestCase):
         self.assertEqual([r['date'] for r in rows], [r['date'] for r in expected])
         np.testing.assert_array_equal([r['nav'] for r in rows], [r['nav'] for r in expected])
         np.testing.assert_array_equal(result.weights, end.weights)
+
+    def test_all_twelve_quarters_with_missing_sessions_do_not_unlock_holdout(self):
+        dates = np.asarray(CALENDAR.range(20230101, 20251231, 'td', until_today=False))[1:]
+        self.assertTrue(_full_development(dates))
+        for truncated in (dates[1:], dates[:-1], np.delete(dates, 100)):
+            self.assertFalse(_full_development(truncated))
+
+    def test_preparation_cannot_read_the_next_research_period(self):
+        with TemporaryDirectory() as tmp, patch('src.res.rl_experimental.top50_study.prepare_real_data') as prepare:
+            for name, end in (('valid', 20221230), ('development', 20251231)):
+                with self.assertRaisesRegex(ValueError, 'settlement'):
+                    _snapshot({}, name, Path(tmp), end - 10, end)
+            prepare.assert_not_called()
+
+    def test_short_holdout_can_retry_and_uses_the_declared_signal_source(self):
+        days = np.asarray(CALENDAR.range(20251231, 20260112, 'td', until_today=False))
+        config = {'alpha': 'factor@signal@score'}
+        previous = self.market().panel
+        previous.return_end_dates[-1] = days[0]
+        with TemporaryDirectory() as tmp, patch.object(CALENDAR, 'today', return_value=days[3]), \
+                patch.object(DB, 'dates', return_value=days) as dates:
+            self.assertEqual(_holdout_end(config, int(days[0])), days[2])
+            dates.assert_any_call('stock_factor', 'signal')
+            result, _ = _holdout(config, Path(tmp), previous, previous.n_steps, {}, {}, ['single'], {})
+            self.assertEqual(result['status'], 'data_unavailable')
+            self.assertFalse((Path(tmp) / 'holdout-span.json').exists())
+            self.assertFalse((Path(tmp) / 'panels').exists())
 
     def test_gate_requires_complete_years_and_all_checks(self):
         ref = dict(net=.2, turnover=.13, drawdown=-.2,

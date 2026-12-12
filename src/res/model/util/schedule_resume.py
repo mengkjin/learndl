@@ -11,7 +11,24 @@ from src.proj import MACHINE, PATH
 from src.res.model.util.core import ModelPath
 
 __all__ = ['find_schedule_runs', 'select_schedule_run', 'validate_saved_configs',
-           'training_definition', 'automatic_schedule_config']
+           'training_definition', 'automatic_schedule_config', 'pinned_schedule_run']
+
+
+def pinned_schedule_run(build: dict[str, str], *, schedule_name: str | None, short_test: bool | None) -> ModelPath:
+    """Resolve an exact existing build without the automatic fresh-run fallback."""
+    from src.proj.env.schedules import schedule_stem
+    from src.shared.model_provenance import metadata_path, read_properties, validate_build
+
+    validate_build(build)
+    path = ModelPath(build['model'])
+    if (path.full_name != build['model'] or not path.requires_fit
+            or schedule_name is not None and path.model_clean_name != schedule_stem(schedule_name)
+            or short_test is not None and short_test != path.is_short_test):
+        raise ValueError(f"Invalid pinned resume model: {build['model']}")
+    props = read_properties(metadata_path(path.base, 'property.jsonl')).get('build', {})
+    if any(props.get(key) != build[key] for key in ('name', 'fingerprint')):
+        raise FileNotFoundError(f"Pinned build {build['name']} is missing or has changed in {path.base}")
+    return path
 
 
 def find_schedule_runs(schedule_name: str, *, short_test: bool | None = None) -> list[ModelPath]:

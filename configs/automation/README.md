@@ -528,7 +528,10 @@ uses status and configuration version only; deleting or renaming a recorded mode
 directory does not invalidate completion. Use a rerun mark or explicit reset to
 request another attempt.
 
-A worklist entry can set `after` to the name of an earlier entry in the same worklist. Manual
+A worklist entry with `resume: true` can set `resume_build` with the canonical
+`model` name, published build `name`, and `fingerprint`. It must find that saved
+build. Fitting stops if it would replace an already recorded node. An entry
+can set `after` to the name of an earlier entry in the same worklist. Manual
 and automatic execution wait for that entry's success at its current revision.
 
 For automatic `resume: true`, the trainer scans current directories for the same
@@ -830,7 +833,7 @@ SMTP 接受与本地回执落盘之间仍有极小的崩溃重复窗口，不能
 
 优先级约束新任务的准入，不中断正在执行的受管任务，不拆开一个任务内部的多个模型。
 定时任务仍保留原有组内锁与普通任务共享许可；autofix 独占维护许可。
-训练与 RL 保留原有轮换、GPU 空闲条件及恢复策略。连续的高优先级日常任务可以推迟 autofix；
+统一训练队列按优先级安排模型与 RL 实验，继续检查 GPU 空闲条件。连续的高优先级日常任务可以推迟 autofix；
 连续排队的训练不能越过已发现的 autofix。
 
 独立 timer 同时唤醒时，在同一准入锁下做最终检查。训练领取前重新读取 autofix 清单，
@@ -1328,7 +1331,7 @@ RL 实验、非生产模型更新的顺序调度。
 测试结束后随即完成内存汇总、报告写盘和产物交接，再释放通道。非 production 对齐和续跑关闭绘图，继续写数值报告。
 非 production 自动更新会核验本次模型操作的异步写入，包括在检查前已经完成的写入。任一写入失败时，
 先等同组写入结束，再报告失败。成功的写入是生成恢复票据或结束本轮更新的条件。
-日更 resume testing 沿用[常规异步收尾](../../doc/workflows/training_run.md#resume-testing)，默认逐模型等待，
+日更只续跑因子测试。独立调用[模型续测](../../doc/workflows/training_run.md#resume-testing)默认逐模型等待，
 显式关闭逐模型等待时，可将报告、快照及 PDF 的异步写入延后到批次内核验。
 
 #### 安装与进程契约迁移

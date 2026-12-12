@@ -247,6 +247,7 @@ class ScheduleWorklist:
                                     **mail_options,
                                     **({'stage': entry['stage']} if 'stage' in entry else {}),
                                     **({'lifecycle_options': entry['lifecycle']} if entry.get('lifecycle') else {}),
+                                    **({'resume_build': entry['resume_build']} if entry.get('resume_build') else {}),
                                     resume_selection='latest' if automatic else 'interactive',
                                 )
                             result = getattr(task, 'result', None)

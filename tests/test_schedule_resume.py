@@ -21,10 +21,13 @@ from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
 from src.res.model.util.trainer.base_trainer import BaseTrainer
 
+__all__ = []
+
 
 class LegacyTrainer:
     training_run: history.TrainingRun
     _config: ModelConfig
+    _resume_build: dict[str, str] | None = None
 
     def __init__(self, base_path=None, short_test: bool | None = False):
         self._config_kwargs = {'base_path': base_path, 'schedule_name': 'gru_day_new_rtn'}
@@ -69,6 +72,20 @@ class LegacyScheduleTest(unittest.TestCase):
             {'schedule_name': 'gru_day_new_rtn', 'base_path': None, 'vb_level': 'never'},
             {'resume': 1, 'stage': 1, 'selection': 0, 'short_test': False,
              'resume_selection': 'latest'})
+
+    def test_pinned_resume_never_selects_a_higher_index_or_a_new_build(self):
+        from src.shared.model_provenance import metadata_path, read_properties
+
+        model = ModelPath(self.original)
+        props = read_properties(metadata_path(self.original, 'property.jsonl'))['build']
+        pin = {'model': model.full_name, 'name': props['name'], 'fingerprint': props['fingerprint']}
+        self.copy_run(2)
+        trainer = LegacyTrainer()
+        trainer._resume_build = pin
+        self.assertEqual(trainer.execute().base_path.base, self.original)
+        trainer._resume_build = pin | {'fingerprint': 'f' * 32}
+        with self.assertRaisesRegex(FileNotFoundError, 'Pinned build'):
+            trainer.execute()
 
     def copy_run(self, index):
         other = self.original.with_name(self.original.name + f'@{index}')

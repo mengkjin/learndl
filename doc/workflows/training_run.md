@@ -12,11 +12,13 @@ On a configured CUDA server, fit stages check CUDA in a fresh process before pre
 
 The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs.model`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
 
+Use `resume: true` with `resume_build` in a worklist to select an exact saved model, build name and fingerprint. If a transfer chain would overwrite a completed node, the run stops before modifying the node manifest. Use `after` to evaluate a dependent model only after its prerequisite succeeds at the current revision.
+
+For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
+
 For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The loader computes the ridge prior once per batch and supplies future paths only to training batches. The guide includes the paired controls and a full-date CUDA check.
 
 For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
-
-For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
 The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) fits and tests experiments A–D in order with sparse mode and step 2. The earlier [z5 worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) resumes two evaluations from saved checkpoints. See the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) for both comparisons.
 
@@ -144,7 +146,7 @@ Factor evaluation reads risk exposures and forward labels through the original d
 
 ## Resume testing
 
-Daily test-only resume checks `snapshot/test_resume.json` under the model lock
+Test-only model resume checks `snapshot/test_resume.json` under the model lock
 before loading training inputs. A completed receipt records the input cutoff,
 weight and output file metadata, prediction coverage for each member and
 submodel, and the dates still awaiting evaluation labels. When those inputs

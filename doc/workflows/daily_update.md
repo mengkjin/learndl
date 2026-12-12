@@ -26,8 +26,12 @@ For the sellside minute and L2 source fields, see the [Dongfang field dictionary
 ## Downstream execution
 
 `UpdateAPI.daily()` stops downstream model work when `DataAPI.is_updated()` fails.
-It updates market, stock and affiliate factors before running the model update.
-Pooling factors, factor statistics, factor table export and resumed tests follow.
+It updates market, stock and affiliate factors, publishes predictions and updates
+model portfolios. Pooling factors, factor statistics, factor table export and
+annual portfolio inputs follow. The daily run resumes factor tests only.
+The [overnight production update](../../configs/automation/README.md#overnight-production-training)
+handles model fitting and evaluation. The evening summary can show the previous
+session's model metrics.
 Trading, summaries and notifications run last.
 Standalone factor updates use `scripts/3_factor/.0_update_factors.py`; data block
 preparation uses `scripts/2_data/0_train_data.py`. Rollback uses

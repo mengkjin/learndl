@@ -139,6 +139,10 @@ class RLSchedulingTest(unittest.TestCase):
                 rl.parse_config(yaml.safe_dump(self.doc | update))
         with self.assertRaises(ValueError):
             rl.parse_config('mode: single\nmode: single')
+        top50 = dict(alpha='pred@test', output_root='results/top50', train=[20170104, 20201230],
+                     valid=[20210104, 20221229], development=[20230103, 20251230], full_development='false')
+        with self.assertRaisesRegex(ValueError, 'full_development'):
+            rl.parse_config(yaml.safe_dump(self.doc | dict(mode='top50_supervised', top50_supervised=top50)))
 
     def test_git_identity_rerun_revert_and_unrelated_commit(self):
         first = require_rl(self.store)

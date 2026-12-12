@@ -2,7 +2,7 @@
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import TestCase, main
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -25,7 +25,7 @@ DATES = np.array([20240102, 20240103, 20240104])
 
 def block(secids, dates, features, values=None, inday=1):
     shape = (len(secids), len(dates), inday, len(features))
-    values = torch.arange(np.prod(shape), dtype=torch.float32).reshape(shape) + 1 if values is None else torch.tensor(values, dtype=torch.float32).reshape(shape)
+    values = torch.arange(int(np.prod(shape)), dtype=torch.float32).reshape(shape) + 1 if values is None else torch.tensor(values, dtype=torch.float32).reshape(shape)
     return DataBlock(values, np.array(secids), np.array(dates), np.array(features))
 
 
@@ -82,7 +82,7 @@ class LabelSourceTest(TestCase):
         self.assertEqual(calls, ['y_lag0', 'day'])
         self.assertTrue(torch.isnan(data.y.values).all())
         self.assertEqual(data.y.shape, (2, 3, 1, 1))
-        op = DataOperator(SimpleNamespace(module_type='linear', input_data_types=[], input_final_types=[]))
+        op = DataOperator(Mock(spec=ModelConfig, module_type='linear', input_data_types=[], input_final_types=[]))
         self.assertIsNone(op.effective_samples({}, None, torch.arange(3)))
 
     def test_unknown_missing_duplicate_intraday_and_input_overlap(self):
@@ -100,7 +100,7 @@ class LabelSourceTest(TestCase):
         c = ModuleData.initialize([], ['y_lag0@a', 'a']).config
         self.assertTrue(a.covered_by(b))
         self.assertFalse(a.covered_by(c))
-        holder = SimpleNamespace(_use_data='fit', datas=SimpleNamespace(use_data='both', y_labels=['a']), config=SimpleNamespace(labels=['y_lag0@a']))
+        holder = Mock(spec=DataModule, _use_data='fit', datas=SimpleNamespace(use_data='both', y_labels=['a']), config=SimpleNamespace(labels=['y_lag0@a']))
         self.assertFalse(DataModule.no_need_to_load_data(holder))
         holder.config.labels = ['a']
         self.assertTrue(DataModule.no_need_to_load_data(holder))
@@ -116,7 +116,7 @@ class LabelSourceTest(TestCase):
             self.assertEqual(ModuleData.min_data_date(['day'], y_labels=['a', 'y_lag0@a']), 20190603)
 
     def test_fill_zero_only_in_source_coverage(self):
-        op = DataOperator(SimpleNamespace())
+        op = DataOperator(Mock(spec=ModelConfig))
         coverage = torch.tensor([[[True, False]], [[False, True]]])
         y = torch.full((2, 1, 2), torch.nan)
         with patch('src.res.model.util.data.operations.CALENDAR.td', side_effect=lambda date, lag=None: _Date(date)), patch('src.data.loader.RISK.get_res', return_value=pd.DataFrame({'secid': [1, 2]})):
@@ -131,7 +131,7 @@ class LabelSourceTest(TestCase):
         self.assertEqual(DataOperator.parse_label_horizon('y_lag0@std_lag0_10'), (0, 10))
         self.assertEqual(DataOperator.parse_label_horizon('y@rtn_lag1_3_open'), (1, 3))
         self.assertIsNone(DataOperator.parse_label_horizon('custom@score'))
-        config = SimpleNamespace(sample_method='sequential', labels=['y_lag0@std_lag0_10', 'res_lag1_20'], skip_horizon=22)
+        config = Mock(spec=ModelConfig, sample_method='sequential', labels=['y_lag0@std_lag0_10', 'res_lag1_20'], skip_horizon=22)
         ModelConfig.check_astgnn_config(config)
         config.skip_horizon = 21
         with self.assertRaisesRegex(ValueError, 'strictly greater'):
@@ -143,7 +143,7 @@ class LabelSourceTest(TestCase):
         data = ModuleData.initialize([], ['y_lag0@a'])
         data.blocks['y'] = block([1], DATES, ['y_lag0@a'])
         evaluation = block([1], DATES, targets)
-        callback = SimpleNamespace(data=SimpleNamespace(datas=data), EVAL_LABELS=targets)
+        callback = Mock(spec=BasicTestResult, data=SimpleNamespace(datas=data, resume_input=None), EVAL_LABELS=targets)
         preds = pd.DataFrame({'secid': [1], 'date': [DATES[1]], 'pred': [0.5]})
         with patch.object(data, 'load_one', return_value=evaluation) as loader:
             result = BasicTestResult._attach_eval_labels(callback, preds)
@@ -161,10 +161,11 @@ class LabelSourceTest(TestCase):
         for labels in [['y_lag0@a'], ['y_lag0@a', 'a']]:
             sources = {'y': block([1, 2, 3], DATES, ['a']), 'y_lag0': block([1, 2, 3], DATES, ['a']), 'day': block([1, 2, 3], DATES, ['close'])}
             data, _ = self.load(labels, sources)
-            config = SimpleNamespace(module_type='nn', input_data_types=[], input_final_types=[], seq_lens={}, seq_steps={}, label_normalization='standardize', weight_scheme=lambda *args: 'equal')
+            config = Mock(spec=ModelConfig, module_type='nn', input_data_types=[], input_final_types=[], seq_lens={}, seq_steps={}, label_normalization='standardize', weight_scheme=lambda *args: 'equal')
             op = DataOperator(config)
             y, _ = op.standardize_y(data.y.values.squeeze(2))
             effective = op.effective_samples({}, y, torch.arange(3))
+            assert effective is not None
             self.assertTrue(effective.all())
             model = get_nn_module('gru')(input_dim=1, hidden_dim=4, rnn_layers=1, dropout=0., num_output=len(labels))
             x = data.x['day'].values.squeeze(2)
@@ -189,7 +190,7 @@ class LabelProcessorTest(TestCase):
             config = ModelConfig(schedule_name=schedule, short_test=False, stage=1,
                                  resume=0, selection=0, vb_level='never')
             self.assertEqual(config.labels, ['y_lag0@std_lag0_10'])
-        for frame in ['fit', 'predict']:
+        for frame in ('fit', 'predict'):
             self.assertNotEqual(DataBlock.path_preprocess('y', frame), DataBlock.path_preprocess('y_lag0', frame))
         config = ModelConfig(schedule_name='gru_day_lag0', short_test=False, stage=1,
                              resume=0, selection=0, vb_level='never',

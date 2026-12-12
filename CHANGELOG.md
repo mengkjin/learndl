@@ -2,6 +2,16 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.7.32
+
+- 新增 [MASTER](doc/modules/master.md) 七个日频训练计划，覆盖五组市场与个股信息对照、Alpha158 和 Alpha360。Alpha158 按交易日保存到 `exposure/alpha158`，日更补近期缺口，持续维护任务 `alpha158_backfill` 按年回补并逐日记录进度。Alpha360 在模型内从日线展开。
+- 新增 [Stock JEPA](doc/modules/stock_jepa.md) 五组对照和[完整版](doc/modules/stock_jepa_full.md)两个计划。完整版使用个股与沪深 300 的 40 维历史特征和按年扩展拟合的先验，未来 21 日路径仅用于训练。新增 ASTGNN 日频 A/B/C 对照，归档原增量清单。z5 门控 L2 重新训练成功后才评估与 GRU 的固定组合。
+- 训练计划支持 [`train.phases`](doc/workflows/training_run.md#training-phase-schedules)，分阶段冻结模块、设置预算与学习率，最终阶段参与最佳权重和 SWA 选择。分阶段训练与 Global2Top 互斥。工作清单可用 `after` 等待前项成功，用 `resume_build` 指定已有构建，续跑在改写已完成节点前停止。
+- 新增 [TOP50 换股与主动调权实验](src/res/rl_experimental/README.md#top50-换股与监督调权)。两个股票池交叉回放单笔、多笔换股和主动调权，比较 6.5 与 8.5 bp 成本。逐日核对 2023–2025 年结算，完整且达标的方案才能回放 2026 年留出期。代码或数据指纹变更时需使用新输出目录。
+- 统一训练队列按生产更新、手动训练、模型升级、工作清单、RL、非生产更新的顺序安排任务。RL 可在检查点让出资源并恢复。任务中心中英文界面共用英文分类，新增 `rl_experiment`。日更继续发布预测、更新组合和续测因子，生产模型训练和评估交给夜间任务，晚间汇总可能显示上一交易日的模型指标。
+- 模型自动更新复用依赖图与候选清单，周更全量核验依赖，非生产更新按小时复查受迟到数据影响的候选。手工修改模型输入配置或直接复制模型目录后，在启动自动更新前运行 `uv run --frozen python scripts/4_train/3_refresh_model_dependencies.py`。
+- **部署**　沿用现有模型目录、队列和恢复票据，无新增版本补丁。服务器按[升级说明](configs/automation/README.md#一条命令升级服务器)运行 `bash runs/install_schedules.sh upgrade`，核对 Watchdog 安装差异。首次训练 Alpha158 前确认历史回补覆盖训练窗口，并预留批次映射空间。
+
 ## v0.7.31
 
 - 补充 600816 的历史资产负债表及 302132 对应的原始半年报 FCFE 披露。取值遵循公告日，持续维护按冻结范围更新因子、已有统计和 `value` DataBlock。302132 回放在本机仅处理已存在的审计分区，写入前核验原值。DataBlock 局部修复保留线上日期集合。[历史维护](configs/automation/README.md#continuous-data-maintenance)
@@ -137,7 +147,7 @@
 
 - RCQuant 夜间维护分批复核 183 个历史成交量告警日。遇到缺档先处理其他日期。2008-10-24、2008-10-27 仅缺上海医药时，核验通过后沿用当日已发布的原始分钟线和六个周期文件。全部日期就绪后，先将六个周期的股票行情转为 Feather V2/LZ4，逐文件回读核验，再按新的检查点回放分钟特征、风险、因子统计及 fit、predict 数据块。原始 secmin 继续使用 Zstd。升级时核对磁盘余量、逐日回执和下游完成记录。[夜间维护说明](configs/automation/README.md)
 - FactorSeq V5 增加市场版和市场事件版，另有三个训练节点的 Graph 学习率小试。三项任务复用历史 Graph 的数据集和切分，首次运行从当前 fit/Y 冻结标签并共享快照。学习率报告列出历史 Graph（0.001）和本轮小试（0.0003）各自的训练标签来源及已记录的快照文件。比较曲线时需同时考虑标签版本。新增五组周频 ResNet-GRU 实验，ASTGNN 清单改为从头训练完整图模型，旧无图权重须配合旧版代码使用。[FactorSeq 实验说明](configs/experience/model/factor_sequence/contextual_v5.md)
-- 周更为训练分析快照建立年度审计基线，分别记录重算、写入和直接复用的年份，输出历史数值差异、覆盖变化及标签成熟明细。首次升级会重新核对已有年份，内容一致的表复用原文件。审计明细随周更投递。[快照维护说明](src/res/model/util/data/training_analysis_snapshot.md)
+- 周更为训练分析快照建立年度审计基线，分别记录重算、写入和直接复用的年份，输出历史数值差异、覆盖变化及标签成熟明细。首次升级会重新核对已有年份，内容一致的表复用原文件。审计明细随周更投递。[快照维护说明](https://github.com/mengkjin/learndl/blob/v0.7.17/src/res/model/util/data/training_analysis_snapshot.md)
 - 项目邮件按逻辑通知保存原文和附件，邮件 worker 可通过 Syncthing 补投，支持显式配置仅归档通知。Watchdog 按批次独立留档，SMTP 停用或前一批仍在重试时，后续告警可继续经 Syncthing 到达接收端。训练恢复工单携带邮件选项。部署后可用小型任务核对发布回执和接收端附件。[邮件归档说明](runs/artifact_exchange/README.md)
 - 五个自动运行脚本重新编号，Watchdog 和安装器按稳定名称定位入口。手动夜间任务按实际启动时刻计算截止窗口。任务结束时先记录状态和输出，SQLite 忙时可由 Watchdog 重放。Watchdog 核对进程后，只对仍匹配原状态、PID 和启动时间的运行记录写入推断结果，保留并发写入的任务终态和附件。已完成的远程任务日志保留七天，Hub 支持沿用或更改参数重跑，存储报告可展开更多目录。升级前检查外部定时任务或自用脚本中写死的旧路径。
 

@@ -34,13 +34,16 @@ def fake_config(folder):
 
 
 class FakeTrainer:
+    training_run: history.TrainingRun | None = None
+
     def __init__(self, folder):
         self._config_kwargs = {'module': 'gru'}
         self.input_model_kwargs = {'resume': 0}
-        self.config = fake_config(folder)
+        self.config: ModelConfig | SimpleNamespace = fake_config(folder)
 
     @history.record_training
     def execute(self, error=None):
+        assert self.training_run is not None
         self.training_run.configured(self.config)
         if error:
             raise error
@@ -120,12 +123,17 @@ class WorklistTest(unittest.TestCase):
     def run_hub(self):
         CarryOutScheduleWorkList().run()
 
+    def recorded_state(self):
+        state = self.state.read()
+        assert state is not None
+        return state
+
     def test_success_skips_even_when_resume_true(self):
         self.worklist.write_text('fit: [example]\nresume: true\n')
         self.run_hub()
         self.run_hub()
         self.main.assert_called_once()
-        self.assertEqual(self.state.read()['status'], 'success')
+        self.assertEqual(self.recorded_state()['status'], 'success')
 
     def test_comment_and_schedule_edits_rerun(self):
         self.run_hub()
@@ -191,31 +199,32 @@ class WorklistTest(unittest.TestCase):
         expected = version(self.state.revisions('example'))
         with patch.object(runtime, 'runtime_dir', return_value=self.root / 'runtime'):
             store = runtime.RunStore()
-            parent = dict(id='oom-parent', owner='idle_worklist', task='example', version=expected,
+            parent_id, retry_id = 'oom-parent', 'oom-retry'
+            parent = dict(id=parent_id, owner='idle_worklist', task='example', version=expected,
                           phase='error', returncode=-9)
             store.put(parent)
-            recovery.record(store, parent['id'], service_result='oom-kill', model_path=str(self.folder))
-            request = dict(id='oom-retry', owner='idle_worklist', task='example', version=expected,
-                           phase='running', pid=os.getpid(), parent_run_id=parent['id'],
+            recovery.record(store, parent_id, service_result='oom-kill', model_path=str(self.folder))
+            request = dict(id=retry_id, owner='idle_worklist', task='example', version=expected,
+                           phase='running', pid=os.getpid(), parent_run_id=parent_id,
                            retry_index=1, resume_model_path=str(self.folder))
             store.put(request)
-            with patch.dict(os.environ, LEARNDL_MANAGED_RUN=request['id']):
+            with patch.dict(os.environ, LEARNDL_MANAGED_RUN=retry_id):
                 CarryOutScheduleWorkList(automatic=True, only_schedule='example', expected_version=expected,
-                                        recovery_run_id=request['id']).run()
+                                        recovery_run_id=retry_id).run()
             self.assertTrue(self.main.call_args.kwargs['resume'])
             self.assertNotIn('base_path', self.main.call_args.kwargs)
-            self.assertEqual(self.state.read()['reason'], 'abnormal exit recovery')
-            self.assertEqual(recovery.evidence(store, request['id'])['training_status'], 'success')
+            self.assertEqual(self.recorded_state()['reason'], 'abnormal exit recovery')
+            self.assertEqual(recovery.evidence(store, retry_id)['training_status'], 'success')
             self.assertIn('resume: false', self.worklist.read_text())
 
     def test_failed_or_swallowed_failure_is_retried(self):
         self.main.side_effect = lambda **kw: SimpleNamespace(success=False, execution_success=False)
         with self.assertRaises(RuntimeError):
             self.run_hub()
-        self.assertEqual(self.state.read()['status'], 'failed')
+        self.assertEqual(self.recorded_state()['status'], 'failed')
         self.main.side_effect = self.train
         self.run_hub()
-        self.assertEqual(self.state.read()['status'], 'success')
+        self.assertEqual(self.recorded_state()['status'], 'success')
 
     def test_active_lock_prevents_duplicate_even_when_forced(self):
         self.worklist.write_text('fit: [example]\nresume: false\nforce: true\n')
@@ -231,7 +240,7 @@ class WorklistTest(unittest.TestCase):
         self.main.side_effect = edit
         with self.assertRaises(RuntimeError):
             self.run_hub()
-        self.assertEqual(self.state.read()['status'], 'failed')
+        self.assertEqual(self.recorded_state()['status'], 'failed')
 
     def test_worklist_change_reruns_all_but_schedule_change_only_one(self):
         second = self.root / 'second.yaml'
@@ -255,8 +264,9 @@ class WorklistTest(unittest.TestCase):
             class InspectTrainer(FakeTrainer):
                 @history.record_training
                 def execute(inner):
+                    assert inner.training_run is not None
                     inner.training_run.configured(inner.config)
-                    state = self.state.read()
+                    state = self.recorded_state()
                     self.assertEqual(state['status'], 'running')
                     self.assertEqual(state['model_path'], str(self.folder.resolve()))
                     self.assertEqual(state['training_run_ids'], [inner.training_run.run_id])
@@ -265,8 +275,8 @@ class WorklistTest(unittest.TestCase):
         self.main.side_effect = train
         with self.assertRaises(KeyboardInterrupt):
             self.run_hub()
-        self.assertEqual(self.state.read()['model_path'], str(self.folder.resolve()))
-        self.assertNotEqual(self.state.read()['status'], 'success')
+        self.assertEqual(self.recorded_state()['model_path'], str(self.folder.resolve()))
+        self.assertNotEqual(self.recorded_state()['status'], 'success')
 
     def test_policy_has_no_age_limit_and_respects_incomplete_state(self):
         revisions = self.state.revisions('example')
@@ -320,7 +330,8 @@ class ResumeValidationTest(unittest.TestCase):
         base.find_resumable_candidates_indices.return_value = [1]
         base.find_new_index.return_value = 2
         config = object.__new__(ModelConfig)
-        config.model_config = SimpleNamespace(base_path=base, full_module_name='gru')
+        config.model_config = Mock(base_path=base, full_module_name='gru')
+        config.prepared_build = None
         config.queue_of_stages = ['fit']
         config.is_resuming = False
         config.logger = Mock()

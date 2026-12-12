@@ -28,6 +28,11 @@ If a legacy controller does not accept a restart, on Linux use `ss -ltnp 'sport 
 
 Project Console includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters. Project Console warnings and Model Management show automatic model dependency cycles and production hidden input changes. The desktop reads the server's last published warning snapshot.
 
+Task Center uses the same category keys in both languages. Non-production
+updates use `non_production_model_update` and RL experiments and their resumes
+use `rl_experiment`. The browser adds the RL keyword once to saved lists with
+room for it. You can remove it or change the order in Settings.
+
 Model Preview opens `basic_test.tar` and `detailed_alpha_data.tar` in the
 worksheet viewer. Select a sheet to see its header and sample rows. The full
 Feather bundle is available through Download.

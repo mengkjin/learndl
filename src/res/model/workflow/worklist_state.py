@@ -57,6 +57,14 @@ class WorklistState:
             lifecycle['mode'] = value['mode']
         if lifecycle:
             options['lifecycle'] = lifecycle
+        if 'resume_build' in value:
+            from src.shared.model_provenance import validate_build
+
+            build = value['resume_build']
+            if (not isinstance(build, dict) or set(build) != {'model', 'name', 'fingerprint'}
+                    or any(not isinstance(part, str) for part in build.values())):
+                raise ValueError('worklist resume_build requires model, name and fingerprint strings')
+            options['resume_build'] = validate_build(build)
         if 'after' in value:
             prerequisite = value['after']
             if not isinstance(prerequisite, str):
@@ -78,7 +86,7 @@ class WorklistState:
         defaults: dict[str, Any] = {'resume': False, 'force': False} | cls._options(worklist)
         entries: dict[str, dict[str, Any]] = {}
         allowed = {'name', 'resume', 'force', 'short_test', 'start', 'end', 'stage', 'mode', 'lifecycle',
-                   'after'}
+                   'resume_build', 'after'}
         for item in worklist['fit']:
             if isinstance(item, str):
                 name, local = item, {}
@@ -97,6 +105,8 @@ class WorklistState:
                 resolved['lifecycle'] = lifecycle
             if resolved.get('start', 0) > resolved.get('end', 99991231):
                 raise ValueError(f'worklist start exceeds end: {name}')
+            if 'resume_build' in resolved and not resolved['resume']:
+                raise ValueError(f'worklist resume_build requires resume: true for {name}')
             if 'after' in resolved and resolved['after'] not in {schedule_stem(prior) for prior in entries}:
                 raise ValueError(f'worklist after must name an earlier schedule in the same worklist: {name}')
             if name in entries and entries[name] != resolved:

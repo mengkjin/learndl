@@ -278,8 +278,15 @@ class ModelLifecycleTest(unittest.TestCase):
         trainer = SimpleNamespace(base_path=config.base_path, config=config)
         nodes = [(20200102, 0), (20210104, 0), (20220104, 0)]
         self.assertEqual(ModelLifecycle.pending_nodes(trainer, nodes), [(20210104, 0)])
+        self.assertEqual(ModelLifecycle.pending_nodes(trainer, nodes, protect_recorded=True), [(20210104, 0)])
         config.model_config['train.trainer.transfer'] = True
         self.assertEqual(ModelLifecycle.pending_nodes(trainer, nodes), [(20210104, 0), (20220104, 0)])
+        config.lifecycle_repair = True
+        manifest = ModelLifecycle(config.base_path.base).manifest_file
+        before = manifest.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Pinned resume would replace completed nodes'):
+            ModelLifecycle.pending_nodes(trainer, nodes, protect_recorded=True)
+        self.assertEqual(manifest.read_bytes(), before)
 
     def test_changed_recipe_and_corruption_invalidate(self):
         config = self.config()
@@ -377,7 +384,8 @@ class ModelLifecycleTest(unittest.TestCase):
         dates = [20240102, 20240103]
         config = self.config()
         ModelLifecycle.configured(config)
-        trainer = Mock(config=config, base_path=config.base_path, queue_of_stages=['fit', 'test'], deferred_saves=None)
+        trainer = Mock(config=config, base_path=config.base_path, queue_of_stages=['fit', 'test'],
+                       deferred_saves=None, _resume_build=None)
         trainer.callback.callbacks = []
         trainer.status = SimpleNamespace(epoch=1, phase=1, attempt=1)
         trainer.prev_model_date = 0

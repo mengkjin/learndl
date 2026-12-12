@@ -400,13 +400,15 @@ class ModelLifecycle:
         return True
 
     @classmethod
-    def pending_nodes(cls, trainer, nodes: list[tuple]) -> list[tuple]:
+    def pending_nodes(cls, trainer, nodes: list[tuple], *, protect_recorded: bool = False) -> list[tuple]:
         manager = cls(trainer.base_path.base)
         state = manager.state
-        if not state:
+        if not state and not protect_recorded:
             return [(date, number) for date, number in nodes
                     if not trainer.deposition.exists(number, date)]
         manifest = ModelManifest.read(manager.manifest_file)
+        if protect_recorded and (not state or not manifest.nodes):
+            raise ValueError('Pinned resume requires completed nodes in the saved manifest')
         pending = []
         changed_numbers: set[int] = set()
         for date, number in nodes:
@@ -414,6 +416,13 @@ class ModelLifecycle:
                     or not manager._compatible(trainer.config, int(number), int(date), manifest, state.get('legacy'))):
                 pending.append((date, number))
                 changed_numbers.add(int(number))
+        # Check the original records before transfer repair invalidates downstream nodes.
+        if protect_recorded:
+            overlap = [(date, number) for date, number in pending
+                       if any(f'{number}:{date}:{submodel}' in manifest.nodes
+                              for submodel in trainer.config.submodels)]
+            if overlap:
+                raise ValueError(f'Pinned resume would replace completed nodes: {overlap}')
         if pending and trainer.config.transfer_training and trainer.config.lifecycle_repair:
             # A retry after a partial transfer chain must still refit downstream nodes.
             for date, number in pending:

@@ -14,11 +14,11 @@ import numpy as np
 
 from src.proj import CALENDAR, PATH, DB
 
-from .data import PanelData
+from .data import PanelData, chronological_split
 from .handoff import check_priority
 from .portfolio import PortfolioConstraints
 from .progress import progress
-from .real_data import RealDataConfig, prepare_real_data
+from .real_data import RealDataConfig, _alpha_source, prepare_real_data
 from .top50 import Account, DayMarket, HORIZONS, Ridge, intersection, replay, swap_labels, tape_target, tilt_labels
 from .walk_forward import bootstrap_relative, fingerprint, quarter_returns, write_json
 
@@ -34,11 +34,20 @@ def _digest(path: Path) -> str:
 
 
 def _snapshot(config: dict, name: str, folder: Path, start: int, end: int) -> tuple[PanelData, dict]:
+    expected = np.asarray(CALENDAR.range(start, end, 'td', until_today=False), dtype=np.int64)
+    if not len(expected):
+        raise ValueError(f'No trading sessions in {name}')
+    settlements = np.asarray(CALENDAR.offset(expected, 1, 'td'), dtype=np.int64)
+    cutoff = {'train': 20230101, 'valid': 20230101, 'development': 20260101, 'holdout': 20270101}[name]
+    if settlements[-1] >= cutoff:
+        raise ValueError(f'{name} would read a settlement on or after {cutoff}')
     custom = config.get('panels', {}).get(name)
     source = (PATH.main / custom).resolve() if custom else folder / 'panels' / name / 'panel.npz'
     if not source.exists():
         if custom:
             raise FileNotFoundError(source)
+        # The generated panel needs a valid default split before any snapshot is written.
+        chronological_split(len(expected))
         check_priority()
         prepare_real_data(RealDataConfig(config['alpha'], start, end, source.parent))
     manifest = json.loads(source.with_name('manifest.json').read_text())
@@ -46,9 +55,10 @@ def _snapshot(config: dict, name: str, folder: Path, start: int, end: int) -> tu
     if manifest.get('panel_sha256') != digest or manifest['audit']['alpha']['expression'] != config['alpha']:
         raise ValueError(f'Snapshot data or signal fingerprint mismatch for {name}')
     p = PanelData.load_npz(source)
-    expected = np.asarray(CALENDAR.range(start, end, 'td', until_today=False), dtype=np.int64)
     if not np.array_equal(p.decision_dates, expected):
         raise ValueError(f'Snapshot {name} does not cover every requested decision day {start}–{end}')
+    if not np.array_equal(p.return_end_dates, settlements):
+        raise ValueError(f'Snapshot {name} must settle on the next trading day')
     if not p.is_execution_panel or p.schema_version != 4:
         raise ValueError(f'{name} requires a v4 next-open snapshot')
     return p, dict(sha256=digest, decisions=len(expected), alpha=manifest['audit']['alpha'],
@@ -255,10 +265,16 @@ def _fit(m: DayMarket, validation: DayMarket, directory: Path, identity: str) ->
     return frozen
 
 
+def _full_development(settlements: np.ndarray) -> bool:
+    # The first session is the first decision, so its return settles on session two.
+    sessions = CALENDAR.range(20230101, 20251231, 'td', until_today=False)
+    return len(sessions) > 1 and np.array_equal(settlements, sessions[1:])
+
+
 def _holdout_end(config: dict, start: int) -> int | None:
-    year_end = int(config.get('holdout_end', 20261231))
+    year_end = min(int(config.get('holdout_end', 20261231)), 20261231)
     today = int(CALENDAR.today())
-    if today <= start:
+    if min(today, year_end) <= start:
         return None
     days = np.asarray(CALENDAR.range(start, min(today, year_end), 'td', until_today=False), dtype=int)
     if len(days) < 2:
@@ -267,8 +283,8 @@ def _holdout_end(config: dict, start: int) -> int | None:
     available = set(map(int, DB.dates('trade', 'day'))) & set(map(int, DB.dates('trade', 'adjprice')))
     limits = set(map(int, DB.dates('trade', 'day_limit')))
     risk = set(map(int, DB.dates('models', 'tushare_cne5_exp')))
-    alpha = config['alpha'].split('@')[1]
-    signal_dates = set(map(int, DB.dates('model_prediction', alpha)))
+    source, alpha, _ = _alpha_source(config['alpha'])
+    signal_dates = set(map(int, DB.dates(source, alpha)))
     usable_decisions = risk & signal_dates
     end = None
     for a, b in zip(days[:-1], days[1:], strict=True):
@@ -362,9 +378,8 @@ def run_top50(config: dict) -> dict:
                     matrix[key]['simple_rule_delta_pp'] = _summary(result, reference, intervals=False)['delta_pp']
                     accounts[key], trajectories[key] = account, [_state_row(r) for r in result]
             progress('top50', f'{dst}: {cost} bp complete, {n} settlements')
-    full = bool(config.get('full_development')) and set(
-        matrix['intersection/intersection/6.5/single'].get('quarterly', {})) == {
-            f'{year}Q{q}' for year in range(2023, 2026) for q in range(1, 5)}
+    full = config.get('full_development') is True and _full_development(
+        panels['development'].return_end_dates[:n])
     gates = {a: research_gate(matrix[f'intersection/intersection/6.5/{a}'],
                               matrix[f'intersection/intersection/8.5/{a}'], full) for a in ARMS}
     freeze = dict(gates=gates, research_models=ids, development_cutoff=lifetime_stop,
@@ -406,9 +421,9 @@ def _holdout(config: dict, folder: Path, previous: PanelData, stop: int, account
     end = read.get('end') or _holdout_end(config, start)
     if end is None:
         return dict(status='data_unavailable', selected=selected, verified_upstream=False), {}
-    write_json(span, dict(start=start, end=end))
     try:
         panel, audit = _snapshot(config, 'holdout', folder, start, end)
+        write_json(span, dict(start=start, end=end))
         panel = intersection(panel)
     except (ValueError, OSError) as exc:
         return dict(status='data_unavailable', selected=selected, verified_upstream=False, error=str(exc)), {}

@@ -448,7 +448,7 @@ with guard:
 
         events = []
         trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'],
-                       config=Mock(input_hidden_types=[]),
+                       config=Mock(input_hidden_types=[]), _resume_build=None,
                        callback=SimpleNamespace(callbacks=[]), deferred_saves=None, record=Mock(retrained_models=[]))
         for stage in ('setup', 'data', 'fit', 'test', 'summary'):
             getattr(trainer, f'stage_{stage}').side_effect = lambda name=stage: events.append(name)

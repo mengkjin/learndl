@@ -92,6 +92,8 @@ def parse_config(content: str, *, yaml_format: bool = True) -> dict:
     if mode != 'single':
         config['kind'] = mode
     if mode == 'top50_supervised':
+        if not isinstance(config.get('full_development', False), bool):
+            raise ValueError('full_development must be a boolean')
         for key in ('train', 'valid', 'development'):
             span = config[key]
             if (not isinstance(span, (list, tuple)) or len(span) != 2

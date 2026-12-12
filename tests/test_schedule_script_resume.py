@@ -38,6 +38,8 @@ class ScheduleScriptResumeTest(unittest.TestCase):
             main(schedule_name='gru_gru_15m', resume=True,
                  lifecycle_options={'mode': 'sparse', 'step': 4})
             self.assertEqual(train.call_args.kwargs['lifecycle_options'], {'mode': 'sparse', 'step': 4})
+            main(schedule_name='gru_gru_15m', resume=True, resume_build={})
+            self.assertEqual(train.call_args.kwargs['resume_build'], {})
 
 
 if __name__ == '__main__':

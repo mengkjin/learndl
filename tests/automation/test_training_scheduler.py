@@ -88,7 +88,8 @@ class SchedulerTest(TestCase):
                           ('rl', 'manual'), ('rl', 'production'), ('idle', 'promotion'),
                           ('promotion', 'manual'), ('manual', 'production')):
             with self.subTest(low=low, high=high):
-                lower, higher = f'{low}-fit', f'{high}-request'
+                # Each pair needs its own request IDs and active, paused and release markers.
+                lower, higher = f'{low}-before-{high}', f'{high}-after-{low}'
                 with self.process(lower, low) as left:
                     self.marker(f'{lower}.active')
                     with self.process(higher, high):

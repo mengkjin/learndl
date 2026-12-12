@@ -127,7 +127,7 @@ inputs. Final sequence lengths and steps must be 1.
 
 The default is a fresh evaluation, including when the model directory exists.
 `is_resumable` stays false so automatic checkpoint discovery does not enroll
-linear models in daily resumes. Only an explicit `resume=1` enables continuation;
+linear models in automatic test resumes. Only an explicit `resume=1` enables continuation;
 there is no schedule resumability switch and no interactive resume question.
 
 Resume requires saved configuration. Input/weight/precursor or evaluation-setting

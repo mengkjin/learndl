@@ -104,6 +104,7 @@ class BaseTrainer(BasePipeline):
         self.test_pdf_future: Future | None = None
         self.test_plot_written = False
         self._use_data = use_data
+        self._resume_build: dict[str, str] | None = kwargs.pop('resume_build', None)
         self._kwargs = kwargs
 
     def __bool__(self): 
@@ -118,6 +119,16 @@ class BaseTrainer(BasePipeline):
         config_kwargs = dict(self._config_kwargs)
         model_kwargs = dict(self._kwargs)
         configure_resume(config_kwargs, model_kwargs)
+        if self._resume_build is not None:
+            from ..schedule_resume import pinned_schedule_run
+            from ..core import ModelPath
+
+            path = pinned_schedule_run(self._resume_build, schedule_name=config_kwargs['schedule_name'],
+                                       short_test=model_kwargs.get('short_test'))
+            selected = config_kwargs.get('base_path')
+            if model_kwargs.get('resume') != 1 or (selected and ModelPath(selected).base != path.base):
+                raise ValueError('Pinned build requires resuming the same model directory')
+            config_kwargs['base_path'] = path
         schedule_resume = config_kwargs.get('schedule_name') and model_kwargs.get('resume') == 1
         from src.proj.env.schedules import is_linear_schedule
         linear_schedule = is_linear_schedule(config_kwargs.get('schedule_name'))
@@ -350,6 +361,10 @@ class BaseTrainer(BasePipeline):
             from src.automation.scheduling.training_maintenance import validate_active_checkpoint
             from .resume_evaluation import EvaluationResume
             with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
+                if self._resume_build is not None:
+                    from ..schedule_resume import pinned_schedule_run
+
+                    pinned_schedule_run(self._resume_build, schedule_name=None, short_test=self.config.short_test)
                 if self.config.input_hidden_types:
                     from src.shared.model_provenance import metadata_path, read_properties
 
@@ -640,7 +655,8 @@ class BaseTrainer(BasePipeline):
                 case 'fit':
                     from src.res.model.util.lifecycle import ModelLifecycle
                     from src.automation.scheduling.training_maintenance import validate_remaining_nodes
-                    pending = set(ModelLifecycle.pending_nodes(self, model_iter))
+                    pending = set(ModelLifecycle.pending_nodes(
+                        self, model_iter, protect_recorded=self._resume_build is not None))
                     validate_remaining_nodes(model_iter, pending)
                     if self.config.lifecycle_repair and pending:
                         self.record.purge_retrained_model_preds(pending)
