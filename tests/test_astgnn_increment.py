@@ -9,6 +9,8 @@ import torch
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.gnn import Astgnn
 
+__all__ = []
+
 
 class AstgnnIncrementTest(unittest.TestCase):
     def test_recent_change_formula(self):
@@ -150,23 +152,24 @@ class AstgnnIncrementTest(unittest.TestCase):
         self.assertEqual(streams(20240202, 2), [])
 
     def test_increment_worklist_and_readout_sources(self):
-        from pathlib import Path
+        import yaml
 
+        from src.proj import PATH
         from src.res.model.util.config import ModelConfig
         from src.res.model.workflow import worklists
+        from src.res.model.workflow.worklist_state import WorklistState
 
         merged, _, errors = worklists.load()
         self.assertFalse(errors)
-        entries = [s for s in merged['_sources'].values()
-                   if Path(s['path']).name == 'astgnn_day_increment.yaml']
+        archived = PATH.sched_worklists / 'archive' / 'astgnn_day_increment.yaml'
+        entries = WorklistState.entries(yaml.safe_load(archived.read_text()))
         fits = ['neu10', 'res10', 'neu10_delta5', 'res10_delta5', 'z5_control', 'z5_gate', 'z5_gate_l2']
         readouts = ['base', 'z5', *fits]
-        self.assertEqual([s['reference'] for s in entries],
+        self.assertEqual(list(entries),
                          [f'astgnn/astgnn_day_inc_{key}' for key in fits] +
                          [f'gru_increment/gru2_inc_{key}' for key in readouts])
-        for i, item in enumerate(entries):
-            opts = item['options']
-            cfg = ModelConfig(schedule_name=item['reference'], stage=opts['stage'], resume=0, selection=0,
+        for i, (reference, opts) in enumerate(entries.items()):
+            cfg = ModelConfig(schedule_name=reference, stage=opts['stage'], resume=0, selection=0,
                               short_test=False, lifecycle_options=opts.get('lifecycle', {}), vb_level='never')
             if i < len(fits):
                 self.assertEqual((opts['stage'], opts['lifecycle']), (0, {'mode': 'sparse', 'step': 2}))
@@ -185,3 +188,57 @@ class AstgnnIncrementTest(unittest.TestCase):
                     sources.append(f'model_pred@astgnn@{other}@1@0@best@pred.0')
                 self.assertEqual((opts['stage'], cfg.requires_fit, cfg.input_final_types), (2, False, sources))
                 self.assertEqual(cfg.input_final_weights, [1.] if key == 'base' else [.8, .2])
+
+        selected = {name: item['options'] for name, item in merged['_sources'].items()
+                    if item['path'].endswith('astgnn_day_z5_gate_l2_retry.yaml')}
+        fit = 'astgnn_day_inc_z5_gate_l2'
+        readout = 'gru2_inc_z5_gate_l2'
+        self.assertEqual(list(selected), [fit, readout])
+        self.assertFalse(selected[fit]['resume'])
+        self.assertNotIn('resume_build', selected[fit])
+        self.assertEqual(selected[fit]['lifecycle'], {'mode': 'sparse', 'step': 2})
+        self.assertEqual((selected[readout]['stage'], selected[readout]['after']), (2, fit))
+
+    def test_retry_rebinds_gate_penalty_without_resetting_model_history(self):
+        from unittest.mock import MagicMock
+
+        from src.res.model.util.config import ModelConfig
+        from src.res.model.util.metric.trainer_metrics import TrainerMetrics
+        from src.res.model.util.trainer.base_trainer import BaseTrainer
+
+        config = ModelConfig(schedule_name='astgnn_day_inc_z5_gate_l2', stage=0, resume=0, selection=0,
+                             short_test=False, vb_level='never')
+        params = dict(config.algo_config.params[0], input_dim=6, alpha_num=4, beta_num=3)
+        old = AlgoModule.get_nn('astgnn', params)
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        new = AlgoModule.get_nn('astgnn', params, device=device)
+        assert isinstance(old, Astgnn) and isinstance(new, Astgnn)
+        old_graph, new_graph = old.gated_graph, new.gated_graph
+        assert old_graph is not None and old_graph.gate is not None
+        assert new_graph is not None and new_graph.gate is not None
+        with torch.no_grad():
+            old_graph.gate.fill_(.25)
+            new_graph.gate.fill_(.5)
+        actual_metrics = TrainerMetrics(config)
+        metrics = MagicMock(wraps=actual_metrics)
+        metrics.bind_model_metrics(old, params)
+        trainer = MagicMock()
+        trainer.model.net = old
+        trainer.model.complete_model_param = params
+        trainer.model.new_model.side_effect = lambda: setattr(trainer.model, 'net', new)
+        trainer.metrics = metrics
+        metrics.new_attempt = MagicMock()
+        BaseTrainer.new_attempt(trainer, 'attempt')
+        metrics.new_model.assert_not_called()
+        metrics.new_attempt.assert_called_once()
+        pred, factors = new(torch.randn(32, 5, 6, device=device))
+        loss_fn = actual_metrics.loss_function
+        self.assertIs(loss_fn.net, new)
+        self.assertIs(actual_metrics.accuracy_function.net, new)
+        losses = loss_fn.components['net_specific'].calculator(pred, torch.randn(32, 2, device=device), **factors)
+        assert isinstance(losses, dict)
+        loss = losses['graph_gate_l2']
+        loss.backward()
+        self.assertEqual(loss.device, pred.device)
+        self.assertIsNone(old_graph.gate.grad)
+        torch.testing.assert_close(new_graph.gate.grad, torch.tensor(.01, device=device))

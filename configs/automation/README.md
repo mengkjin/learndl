@@ -523,6 +523,9 @@ uses status and configuration version only; deleting or renaming a recorded mode
 directory does not invalidate completion. Use a rerun mark or explicit reset to
 request another attempt.
 
+A worklist entry can set `after` to the name of an earlier entry in the same worklist. Manual
+and automatic execution wait for that entry's success at its current revision.
+
 For automatic `resume: true`, the trainer scans current directories for the same
 schedule and chooses the highest numeric suffix with a matching effective training
 definition and valid saved artifacts (the unsuffixed directory is index 1).

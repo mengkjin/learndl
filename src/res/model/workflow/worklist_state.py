@@ -57,6 +57,11 @@ class WorklistState:
             lifecycle['mode'] = value['mode']
         if lifecycle:
             options['lifecycle'] = lifecycle
+        if 'after' in value:
+            prerequisite = value['after']
+            if not isinstance(prerequisite, str):
+                raise ValueError('worklist after must name an earlier schedule in the same worklist')
+            options['after'] = schedule_stem(prerequisite)
         return options
 
     @classmethod
@@ -72,7 +77,8 @@ class WorklistState:
             raise ValueError('worklist.fit must be a list of schedule names or mappings')
         defaults: dict[str, Any] = {'resume': False, 'force': False} | cls._options(worklist)
         entries: dict[str, dict[str, Any]] = {}
-        allowed = {'name', 'resume', 'force', 'short_test', 'start', 'end', 'stage', 'mode', 'lifecycle'}
+        allowed = {'name', 'resume', 'force', 'short_test', 'start', 'end', 'stage', 'mode', 'lifecycle',
+                   'after'}
         for item in worklist['fit']:
             if isinstance(item, str):
                 name, local = item, {}
@@ -91,6 +97,8 @@ class WorklistState:
                 resolved['lifecycle'] = lifecycle
             if resolved.get('start', 0) > resolved.get('end', 99991231):
                 raise ValueError(f'worklist start exceeds end: {name}')
+            if 'after' in resolved and resolved['after'] not in {schedule_stem(prior) for prior in entries}:
+                raise ValueError(f'worklist after must name an earlier schedule in the same worklist: {name}')
             if name in entries and entries[name] != resolved:
                 raise ValueError(f'Conflicting worklist entries for schedule: {name}')
             entries[name] = resolved
@@ -102,6 +110,19 @@ class WorklistState:
         if name and '_sources' in worklist:
             name = schedule_stem(name)
         return cls.entries(worklist).get(name, {'resume': False, 'force': False} | cls._options(worklist))
+
+    @classmethod
+    def prerequisite_ready(cls, worklist: dict, name: str, prerequisite: str) -> bool:
+        """A prior success applies only to the current worklist and schedule revisions."""
+        if prerequisite == name or prerequisite in worklist['_blocked'] or prerequisite not in worklist['_sources']:
+            return False
+        state = cls(prerequisite).read() or {}
+        if state.get('status') != 'success':
+            return False
+        try:
+            return state.get('revisions') == cls.revisions(prerequisite, worklist=worklist)
+        except (FileNotFoundError, ValueError):
+            return False
 
     def lock(self):
         self.root.mkdir(parents=True, exist_ok=True)

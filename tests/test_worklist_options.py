@@ -16,6 +16,8 @@ from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistSta
 from src.automation.scheduling import idle_worklist as idle
 from src.res.model.util.config.config import ScheduleConfig
 
+__all__ = []
+
 
 class WorklistOptionsTest(TestCase):
     def test_mixed_entries_inherit_and_override(self):
@@ -100,6 +102,20 @@ class WorklistExecutionTest(TestCase):
         assert state is not None
         self.assertEqual(state['options']['lifecycle'], {'mode': 'sparse', 'step': 3})
         CarryOutScheduleWorkList().run()
+        self.assertEqual(self.main.call_count, 2)
+
+    def test_dependent_run_waits_for_success_at_current_revision(self):
+        self.config['fit'][1]['after'] = 'one'
+        self.write()
+        with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
+            CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
+        self.main.assert_not_called()
+        CarryOutScheduleWorkList().run()
+        self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['one', 'two'])
+        self.config['rerun_mark'] = 'revised'
+        self.write()
+        with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
+            CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
         self.assertEqual(self.main.call_count, 2)
 
     def test_deferred_cuda_fit_keeps_worklist_retryable(self):

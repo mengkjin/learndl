@@ -170,6 +170,8 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
         resume, force = entry['resume'], entry['force']
         if only is not None and name != only:
             continue
+        if (prerequisite := entry.get('after')) and not WorklistState.prerequisite_ready(worklist, name, prerequisite):
+            continue
         key = version(revisions)
         latest = next((run for run in reversed(attempts) if run['task'] == name and run['version'] == key
                        and run['phase'] != 'deferred'), None)

@@ -1,0 +1,14 @@
+# Train a fresh z5 L2 build, then evaluate the original fixed GRU blend.
+fit:
+  - name: astgnn/astgnn_day_inc_z5_gate_l2
+    stage: 0
+    resume: false
+    mode: sparse
+    lifecycle: {step: 2}
+  - name: gru_increment/gru2_inc_z5_gate_l2
+    stage: 2
+    after: astgnn_day_inc_z5_gate_l2
+
+short_test: false
+resume: false
+force: false

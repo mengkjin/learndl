@@ -78,7 +78,7 @@ All five candidates use the previous daily experiment window, seed 42, 200-epoch
 
 ### Incremental signals for the frozen daily GRU
 
-The [daily increment worklist](../../configs/schedule/worklists/astgnn_day_increment.yaml) starts with four per-stock ASTGNNs. Each uses the same 30-day day+style inputs, equal-weight alpha MSE, 20-day joint target, no beta graph, and sparse step 2. Their first labels come from the processed daily label block and are standardized again on the eligible cross-section.
+The [archived daily increment worklist](../../configs/schedule/worklists/archive/astgnn_day_increment.yaml) starts with four per-stock ASTGNNs. Each uses the same 30-day day+style inputs, equal-weight alpha MSE, 20-day joint target, no beta graph, and sparse step 2. Their first labels come from the processed daily label block and are standardized again on the eligible cross-section.
 
 | First target | Last GRU state | Last GRU state with a gated five-day change |
 | --- | --- | --- |
@@ -100,6 +100,8 @@ The last three fits are paired z5 runs. They share a fresh initialization (seed 
 Both gated variants initialize the shared scalar g to zero, keep the control's local beta readout initialization, and share the gate across the two window endpoints. The alpha head still consumes only the stock's own encoded state. The first training batch of each epoch logs the window-end gate, the norm ratio of gated neighbor message to local state, and the mean effective neighbor count (inverse sum of squared attention weights per stock, zero for a singleton). The z5 diagnostic also logs the cosine of the combined weighted R², correlation and turnover gradients with the MSE gradient on the shared GRU. These are sampled diagnostics. Compare the two gated candidates against the fresh paired control and its GRU blend; the archived z5 blend is a separate historical reference.
 
 The nine [fixed readouts](../../configs/schedule/linear/gru_increment) use GRU directory 2, model 0, checkpoint `best` (`gru_day_new_best@2`, historical build `build20261125.074543.0`). Verify this build identity on the evaluation machine. One readout uses the GRU alone. Eight combine daily percentile scores with fixed weights of 80% GRU and 20% satellite, including the archived `astgnn_day_z5_no_graph` as a control. The seven fits and nine readouts have distinct model directories. Compare blends over dates where both sources exist and on their common finite stocks. The generic linear loader can otherwise return a score on a date with just one source. The two target families each select checkpoints on their own first target. All nine final readouts use the same ten-day evaluation label.
+
+In the December increment experiment, all seven ASTGNN fits used 30 days of daily market inputs and 30 days of CNE5 style exposures. The shared encoder concatenates the two feature blocks before its input projection and GRU. The archived GRU @2 uses day inputs alone. Since the ASTGNN experiments hold style constant, the results do not isolate the effect of adding style. A paired day-only versus day+style run on the same z5 structure would isolate that input choice.
 
 ### Daily ASTGNN industry and size return decomposition
 

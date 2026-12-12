@@ -172,6 +172,13 @@ class ScheduleWorklist:
                     Logger.note(f'Skip [{schedule_name}]: another worklist process is running it')
                     continue
                 try:
+                    if (prerequisite := entry.get('after')) and not WorklistState.prerequisite_ready(
+                            worklist, schedule_name, prerequisite):
+                        message = f'Waiting for successful worklist entry [{prerequisite}] before [{schedule_name}]'
+                        if self.kwargs.get('only_schedule'):
+                            raise AutomaticDeferred(message)
+                        Logger.note(message)
+                        continue
                     previous = state.read()
                     revisions = state.revisions(schedule_name, worklist=worklist)
                     resume_ticket = ticket if ticket and ticket['worklist']['name'] == schedule_name else None
