@@ -170,7 +170,7 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
         resume, force = entry['resume'], entry['force']
         if only is not None and name != only:
             continue
-        if (prerequisite := entry.get('after')) and not WorklistState.prerequisite_ready(worklist, name, prerequisite):
+        if WorklistState.wait_reason(worklist, name, entry):
             continue
         key = version(revisions)
         latest = next((run for run in reversed(attempts) if run['task'] == name and run['version'] == key
@@ -686,15 +686,17 @@ def main() -> int:
         files = []
         for doc in docs:
             states = {}
-            for name in doc['entries']:
+            for name, entry in doc['entries'].items():
                 saved = WorklistState(name).read()
                 try:
                     from src.proj.env.schedules import schedule_stem
                     revisions = WorklistState.revisions(schedule_stem(name), worklist=worklist)
                     reason, _ = WorklistState.decision(saved, revisions, force=False, resume=False)
                     paused = saved and saved.get('status') == 'paused' and saved.get('revisions') == revisions
-                    states[name] = {'status': 'paused' if paused else 'completed' if reason == 'completed' else 'pending',
-                                    'reason': reason, 'record': saved}
+                    status = 'paused' if paused else 'completed' if reason == 'completed' else 'pending'
+                    if status == 'pending' and (waiting := WorklistState.wait_reason(worklist, schedule_stem(name), entry)):
+                        status, reason = 'waiting', waiting
+                    states[name] = {'status': status, 'reason': reason, 'record': saved}
                 except (ValueError, FileNotFoundError) as exc:
                     states[name] = {'status': 'blocked', 'reason': str(exc), 'record': saved}
             files.append(dict(path=doc['path'], git_time=doc['time'],

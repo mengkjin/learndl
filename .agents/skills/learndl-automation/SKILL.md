@@ -80,6 +80,11 @@ Use `checkpoint_item` to identify the next safe work item and `show_progress`
 for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
 
+For worklists that depend on a continuous repair, put `after_maintenance` on
+the consuming entry and use the stable task ID from `continuous.yaml`. Verify
+the wait reason with `worklist-status` and leave the maintenance ledger to the
+worker. See [idle worklist training](../../../configs/automation/README.md#idle-worklist-training).
+
 ## Version patches for local project files
 
 When a release changes Git-ignored data, model configs, or directory layouts,

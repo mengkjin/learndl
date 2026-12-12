@@ -1,7 +1,8 @@
 """Mixed worklist entries share validated options across dispatch and execution."""
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -10,9 +11,12 @@ import tempfile
 
 import yaml
 
-from src.proj import PATH
+from src.proj import Logger, PATH
 from src.api.calls.research import CarryOutScheduleWorkList
+from src.automation import maintenance_work as maintenance
+from src.automation.scheduling.data_maintenance import TASK
 from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
+from src.res.model.workflow.worklists import load
 from src.automation.scheduling import idle_worklist as idle
 from src.res.model.util.config.config import ScheduleConfig
 
@@ -38,8 +42,36 @@ class WorklistOptionsTest(TestCase):
         self.assertEqual(WorklistState.options({'fit': [], 'resume': True}, 'standalone'),
                          {'resume': True, 'force': False})
 
+    def test_daily_comparisons_only_defer_the_persisted_alpha158_input(self):
+        from src.res.model.util import ModelConfig
+
+        worklist, _, errors = load()
+        self.assertEqual(errors, [])
+        for folder, filename, prefix, variants in [
+                ('stock_jepa', 'jepa.yaml', 'stock_jepa_',
+                 ['direct', 'supervised', 'anchor', 'no_revision', 'dual', 'full', 'full_no_revision']),
+                ('master', 'master_day.yaml', 'master_day_',
+                 ['latent', 'local', 'ungated', 'multiscale', 'dense', 'alpha158', 'alpha360'])]:
+            items = {name: source for name, source in worklist['_sources'].items()
+                     if Path(source['path']).name == filename}
+            self.assertEqual(list(items), [prefix + variant for variant in variants])
+            for name, source in items.items():
+                with self.subTest(name=name):
+                    opts = source['options']
+                    self.assertEqual(source['reference'], f'{folder}/{name}')
+                    self.assertEqual(opts['lifecycle'], {'mode': 'sparse', 'step': 2})
+                    self.assertEqual((opts['stage'], opts['resume'], opts['force'], opts['short_test']),
+                                     (0, False, False, False))
+                    cfg = ModelConfig(schedule_name=source['reference'], stage=opts['stage'], selection=0,
+                                      resume=0, lifecycle_options=opts['lifecycle'], short_test=False, vb_level='never')
+                    self.assertEqual('alpha158' in cfg.seq_lens, name == 'master_day_alpha158')
+                    expected = 'alpha158_backfill' if 'alpha158' in cfg.seq_lens else None
+                    self.assertEqual(opts.get('after_maintenance'), expected)
+                    self.assertNotIn('after', opts)
+
     def test_invalid_entries_rejected(self):
         for entry in ({'name': 'a', 'resume': 'false'}, {'name': 'a', 'mode': 'quik'},
+                      {'name': 'a', 'after_maintenance': True}, {'name': 'a', 'after_maintenance': 'bad/id'},
                       {'name': 'a', 'resuem': True}, {'name': 'a', 'lifecycle': {'step': 0}},
                       {'name': 'a', 'lifecycle': {'step': True}}, {'name': 'a', 'lifecycle': {'stage': 'production'}},
                       {'name': 'a', 'start': 20260230}, {'name': 'a', 'start': 20260101, 'end': 20250101},
@@ -117,6 +149,70 @@ class WorklistExecutionTest(TestCase):
         with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
             CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
         self.assertEqual(self.main.call_count, 2)
+
+    def test_maintenance_gate_skips_without_an_attempt_then_releases_once(self):
+        self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))
+        self.enterContext(patch.object(maintenance, 'report'))
+        self.config['fit'] = [{'name': 'one', 'after_maintenance': 'alpha158_backfill'}, 'two']
+        self.write()
+        store = Mock()
+        store.owned.return_value = []
+        self.assertEqual((idle.candidate(store, options={}) or {})['task'], 'two')
+        self.assertFalse((self.root / 'data-maintenance').exists())
+        with patch('sys.argv', ['idle', 'worklist-status']), patch.object(Logger, 'stdout') as log:
+            idle.main()
+            status = json.loads(log.call_args.args[0])['files'][0]['schedules']['one']
+            self.assertEqual(status['status'], 'waiting')
+            self.assertIn('alpha158_backfill', status['reason'])
+        CarryOutScheduleWorkList().run()
+        self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two'])
+        self.assertIsNone(WorklistState('one').read())
+
+        maintenance.reconcile_continuous('original')
+        task = next(job for job in maintenance._continuous() if job.identity == 'alpha158_backfill')
+        with closing(maintenance._db()) as db, db:
+            db.executemany('INSERT INTO work VALUES (?,?,?,?,?)',
+                           [(TASK, f'{task.identity}/old', 'complete', '', 0),
+                            ('nightly_maintenance', task.key, 'complete', '', 0)])
+        self.assertIsNone(idle.candidate(store, options={}))
+        for state in ['waiting on data', 'error', 'pending', 'complete']:
+            with closing(maintenance._db()) as db, db:
+                db.execute('INSERT OR REPLACE INTO work VALUES (?,?,?,?,?)', (TASK, task.key, state, '', 0))
+            if state != 'complete':
+                self.assertIsNone(idle.candidate(store, options={}))
+        request = idle.candidate(store, options={})
+        assert request is not None
+        self.assertEqual(request['task'], 'one')
+        # A stage change between dispatch and launch invalidates the old receipt.
+        config = maintenance._declarations()
+        declaration = next(row for row in config['tasks'] if row['id'] == task.identity)
+        declaration['stages']['values']['revision'] = 'v2'
+        with patch.object(maintenance, '_declarations', return_value=config):
+            with self.assertRaisesRegex(AutomaticDeferred, 'changed maintenance plan'):
+                CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+            self.assertIsNone(WorklistState('one').read())
+            maintenance.reconcile_continuous('new')
+            self.assertIsNone(idle.candidate(store, options={}))
+            updated = next(job for job in maintenance._continuous() if job.identity == task.identity)
+            maintenance.run_work(TASK, [updated], lambda _: ('complete', 'verified'), lambda: None)
+            self.assertEqual(idle.candidate(store, options={}), request)
+            CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+            self.assertIsNone(idle.candidate(store, options={}))
+        self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two', 'one'])
+        store.put.assert_not_called()
+
+    def test_maintenance_gate_preserves_an_admitted_fit_but_checks_remaining_work(self):
+        self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))
+        self.config['fit'] = [{'name': name, 'after_maintenance': 'alpha158_backfill'} for name in ('one', 'two')]
+        self.write()
+        revisions = WorklistState.revisions('one')
+        WorklistState('one').save(status='paused', revisions=revisions, maintenance_resume_id='paused')
+        ticket = {'id': 'paused', 'worklist': {'name': 'one', 'remaining': ['two'], 'revisions': revisions}}
+        CarryOutScheduleWorkList(automatic=True, maintenance_ticket=ticket).run()
+        self.main.assert_called_once()
+        self.assertTrue(self.main.call_args.kwargs['resume'])
+        self.assertEqual(self.main.call_args.kwargs['schedule_name'], 'one')
+        self.assertIsNone(WorklistState('two').read())
 
     def test_deferred_cuda_fit_keeps_worklist_retryable(self):
         from src.proj.util.script.result import ScriptResult

@@ -1,7 +1,8 @@
 """Track maintenance worklist outcomes and publish deduplicated notifications."""
 from __future__ import annotations
 
-__all__ = ['Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs', 'nightly_idle', 'timeout', 'reconcile_continuous']
+__all__ = ['Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs',
+           'nightly_idle', 'timeout', 'reconcile_continuous', 'continuous_wait_reason']
 
 from collections.abc import Callable
 from contextlib import closing, nullcontext
@@ -15,6 +16,8 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import time
 from typing import NamedTuple, TYPE_CHECKING, TypedDict
+
+import yaml
 
 from src.automation.paths import ROOT
 from src.automation.scheduling.config import read_yaml, runtime_dir
@@ -125,6 +128,48 @@ def reconcile_continuous(commit):
 def ready(channel):
     with closing(_db()) as db:
         return _remaining(_continuous(), _states(db, channel))
+
+
+def continuous_wait_reason(identity: str) -> str | None:
+    """Check a single job's current receipt without creating or reconciling the maintenance ledger."""
+    from src.automation.maintenance_stages import SCHEMA, _tasks
+
+    waiting = f'Waiting for continuous maintenance [{identity}]'
+    try:
+        config = _declarations()
+        jobs = _continuous(config)
+        target = next((job for job in jobs if job.identity == identity), None)
+        if target is None:
+            return f'{waiting}: unknown task in continuous.yaml'
+        path = runtime_dir() / 'data-maintenance' / 'work.sqlite'
+        if not path.is_file():
+            return f'{waiting}: no ledger'
+        # Reconciliation can invalidate a receipt without changing the job revision.
+        # Read both parts in one snapshot, even while the maintenance worker is active.
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
+            row = db.execute("""
+                SELECT m.value, w.status FROM continuous_manifest m
+                LEFT JOIN work w ON w.channel=? AND w.job=? WHERE m.singleton=1
+            """, (TASK, target.key)).fetchone()
+        if not row or row[1] != 'complete':
+            return f'{waiting}: {row and row[1] or "pending"}'
+        manifest = json.loads(row[0])
+        if (not isinstance(manifest, dict) or manifest.get('schema') != SCHEMA
+                or manifest.get('mechanism') != config.get('mechanism', 1)):
+            return f'{waiting}: maintenance manifest not reconciled'
+        # Parents are declared before children. Unrelated tasks and code-only updates
+        # must not block a receipt that still covers the requested data.
+        required = {identity}
+        for job in reversed(jobs):
+            if job.identity in required:
+                required.update(job.after)
+        recorded = manifest.get('tasks')
+        for name, contract in _tasks(jobs).items():
+            if name in required and (not isinstance(recorded, dict) or recorded.get(name) != contract):
+                return f'{waiting}: changed maintenance plan for {name}'
+    except (OSError, sqlite3.Error, yaml.YAMLError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return f'{waiting}: {exc}'
+    return None
 
 
 def _event(db, channel, status, detail, smtp, key, *, log=None, started=None, source=None):

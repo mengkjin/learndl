@@ -545,6 +545,17 @@ build. Fitting stops if it would replace an already recorded node. An entry
 can set `after` to the name of an earlier entry in the same worklist. Manual
 and automatic execution wait for that entry's success at its current revision.
 
+Use `after_maintenance` to wait for a task ID from [continuous.yaml](continuous.yaml).
+For example, the [MASTER worklist](../schedule/worklists/master_day.yaml) sets
+`after_maintenance: alpha158_backfill` only on `master_day_alpha158`. Idle selection
+and the worklist runner check the local task's committed `complete` receipt against
+its current revision, stages, ranges and dependencies. A missing or unreadable
+ledger, an outdated plan or a partial backfill keeps that entry waiting. Later
+entries can run. The next eligible poll after completion can select it without a
+reset or another Git edit. Both prerequisites apply when `after` is also present.
+Use `worklist-status` to see the waiting reason. An already admitted fit keeps its
+normal checkpoint continuation. Maintenance alone does not rerun successful fits.
+
 For automatic `resume: true`, the trainer scans current directories for the same
 schedule and chooses the highest numeric suffix with a matching effective training
 definition and valid saved artifacts (the unsuffixed directory is index 1).

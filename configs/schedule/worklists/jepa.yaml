@@ -1,0 +1,15 @@
+fit:
+  - stock_jepa/stock_jepa_direct
+  - stock_jepa/stock_jepa_supervised
+  - stock_jepa/stock_jepa_anchor
+  - stock_jepa/stock_jepa_no_revision
+  - stock_jepa/stock_jepa_dual
+  - stock_jepa/stock_jepa_full
+  - stock_jepa/stock_jepa_full_no_revision
+
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false

@@ -1,0 +1,16 @@
+fit:
+  - master/master_day_latent
+  - master/master_day_local
+  - master/master_day_ungated
+  - master/master_day_multiscale
+  - master/master_day_dense
+  - name: master/master_day_alpha158
+    after_maintenance: alpha158_backfill
+  - master/master_day_alpha360
+
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false

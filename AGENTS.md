@@ -43,6 +43,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 ## Model training
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
+- For idle training that needs a historical repair, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](configs/automation/continuous.yaml). See [worklist prerequisites](configs/automation/README.md#idle-worklist-training).
 - Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.
 - New architectures: subclass `BaseNNModel` in `src/res/algo/nn/`, implement `forward(batch: BatchInput)` — auto-registered by class name.
 - For staged NN training, define phase behavior and freezing in the model with `TrainingPhaseMixin`. Set the order and budgets in [train.phases](doc/workflows/training_run.md#training-phase-schedules). The shared `PhaseController` handles transitions and is incompatible with Global2Top.

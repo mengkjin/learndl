@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any
 from collections.abc import Mapping
 
@@ -70,6 +71,11 @@ class WorklistState:
             if not isinstance(prerequisite, str):
                 raise ValueError('worklist after must name an earlier schedule in the same worklist')
             options['after'] = schedule_stem(prerequisite)
+        if 'after_maintenance' in value:
+            task = value['after_maintenance']
+            if not isinstance(task, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', task):
+                raise ValueError('worklist after_maintenance must name a continuous maintenance task')
+            options['after_maintenance'] = task
         return options
 
     @classmethod
@@ -86,7 +92,7 @@ class WorklistState:
         defaults: dict[str, Any] = {'resume': False, 'force': False} | cls._options(worklist)
         entries: dict[str, dict[str, Any]] = {}
         allowed = {'name', 'resume', 'force', 'short_test', 'start', 'end', 'stage', 'mode', 'lifecycle',
-                   'resume_build', 'after'}
+                   'resume_build', 'after', 'after_maintenance'}
         for item in worklist['fit']:
             if isinstance(item, str):
                 name, local = item, {}
@@ -133,6 +139,18 @@ class WorklistState:
             return state.get('revisions') == cls.revisions(prerequisite, worklist=worklist)
         except (FileNotFoundError, ValueError):
             return False
+
+    @classmethod
+    def wait_reason(cls, worklist: dict, name: str, entry: Mapping, *, continuing: bool = False) -> str | None:
+        """Share admission checks between idle selection, worklist execution and status."""
+        if (prior := entry.get('after')) and not cls.prerequisite_ready(worklist, name, prior):
+            return f'Waiting for successful worklist entry [{prior}] before [{name}]'
+        # A paused fit already passed admission. Keep its existing continuation ticket valid.
+        if not continuing and (task := entry.get('after_maintenance')):
+            from src.automation.maintenance_work import continuous_wait_reason
+
+            return continuous_wait_reason(task)
+        return None
 
     def lock(self):
         self.root.mkdir(parents=True, exist_ok=True)
