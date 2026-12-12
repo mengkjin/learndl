@@ -52,6 +52,13 @@ def _hidden(context, row, name, target, hidden):
 def _finish(context, journal, operation):
     row, source, target, name, action = (operation[k] for k in ('row', 'source', 'target', 'name', 'action'))
     source, target = real_tree(source), real_tree(target)
+    from src.automation.scheduling.model_dependency_changes import dependency_change
+
+    with dependency_change(source, target):
+        _apply_move(context, journal, operation, row, source, target, name, action)
+
+
+def _apply_move(context, journal, operation, row, source, target, name, action):
     if source.exists() and target.exists():
         raise ValueError('Both model locations exist. Resolve the conflict before continuing.')
     if source.exists():

@@ -159,6 +159,8 @@ def apply_ticket(context: ModelManagementContext, request: dict, state: Path) ->
     identity = {key: request[key] for key in ('host', 'build', 'fingerprint')}
     discard = real_tree(source.with_name('.ticket-' + ticket_id))
     stage = real_tree(target.with_name('.ticket-' + ticket_id))
+    from src.automation.scheduling.model_dependency_changes import dependency_change
+
     marker = '.model-ticket'
     with ExitStack() as locks:
         root = source if source.is_dir() else target
@@ -172,6 +174,7 @@ def apply_ticket(context: ModelManagementContext, request: dict, state: Path) ->
             raise OSError('Staged model identity differs from the pending archive')
         if not recovering_archive and source.is_dir() and _fingerprint(source) != request['fingerprint']:
             raise ValueError('Source build changed')
+        locks.enter_context(dependency_change(source, target))
         target.parent.mkdir(parents=True, exist_ok=True)
         if not pending:
             atomic_json(journal, paths | {'id': ticket_id})

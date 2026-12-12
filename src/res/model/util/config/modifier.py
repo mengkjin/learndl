@@ -232,8 +232,15 @@ class ModelConfigsBatchModifier:
         return PATH.read_yaml(self.current_path)
 
     def dump_config(self , config : DictLoader):
-        if isinstance(config , dict):
-            PATH.dump_yaml(config , self.current_path , overwrite = True)
+        if isinstance(config, dict):
+            from src.automation.scheduling.model_dependency_changes import dependency_change
+
+            path = self.current_path
+            if path.parent.name == 'configs' and len(path.relative_to(self.root).parts) == 4:
+                with dependency_change(path.parent.parent):
+                    PATH.dump_yaml(config, path, overwrite=True)
+            else:
+                PATH.dump_yaml(config, path, overwrite=True)
 
     def batch_modify(self):
         for path in self.root.rglob('*.yaml'):

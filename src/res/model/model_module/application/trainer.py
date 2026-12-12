@@ -4,15 +4,19 @@ Trainer for model , which can train the model
 from __future__ import annotations
 from src.res.model.util.schedule_output import linear_model_available
 from contextlib import ExitStack, nullcontext
+from itertools import chain
 from pathlib import Path
 from time import monotonic
 from collections.abc import Callable
-from typing import Literal , TypeAlias
+from typing import Literal , TypeAlias, TYPE_CHECKING
 
 from src.proj import MACHINE , Proj , PATH , Base
 from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
 from src.res.model.util import BaseTrainer , ModelPath , PredictorPath
 from src.res.factor.calculator import StockFactorHierarchy , FactorCalculator
+
+if TYPE_CHECKING:
+    from src.res.model.util.model_update_graph import UpdateGraph
 
 __all__ = ['ModelTrainer']
 
@@ -91,10 +95,14 @@ class ModelTrainer(BaseTrainer):
             from src.automation.scheduling import training_scheduler
             from src.res.model.util.model_update import ModelUpdate, advance_model_update, scan_model_updates
             from src.automation.scheduling.model_update_health import (
-                AutomaticUpdateWaiting, check_admission, inspect_health, production_update, read_health,
+                AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update, read_health,
+                verify_scheduled_build,
             )
 
-            graph = inspect_health() if production_notice else None
+            try:
+                graph = inspect_health() if production_notice else None
+            except AutomaticUpdateWaiting as exc:
+                return ScriptResult.deferred(str(exc))
             if graph is not None and (cycle := graph.cycle()):
                 return ScriptResult.deferred('Automatic model updates paused: ' + ' → '.join(cycle))
             successes = []
@@ -161,35 +169,47 @@ class ModelTrainer(BaseTrainer):
 
                 repair_errors = []
                 pending: dict[str, tuple[dict | None, ModelUpdate | None]] = {
-                    (graph.names.get(request['name'], request['name']) if graph is not None else request['name']): (request, None)
+                    (graph.names.get(str(request['name']), str(request['name'])) if graph is not None else str(request['name'])):
+                    (request, None)
                     for request in requests}
                 pending.update({plan['model']: (None, plan) for plan in tests})
-                ordered = list(pending) if graph is None else graph.order(pending)
                 blocked: set[str] = set()
+                ordered = (((name, name, None) for name in pending) if graph is None
+                           else ordered_models(pending, graph, deferred=blocked.update))
                 failed_upstreams: set[str] = set()
-                for name in ordered:
-                    request, plan = pending[name]
-                    normalized = name
+                for original, normalized, graph in ordered:
+                    request, plan = pending[original]
+                    name = normalized
                     try:
                         if graph is not None:
-                            if graph.waiting_for(normalized, failed_upstreams):
+                            if failed_upstream(graph, normalized, failed_upstreams):
                                 raise AutomaticUpdateWaiting(f'{normalized} waiting for a failed upstream update')
-                            check_admission(normalized, production=True)
+                            check_admission(normalized, production=True, graph=graph)
                             context = production_update()
                         else:
                             context = nullcontext()
                         with context:
                             if request is not None:
-                                if graph is not None and graph.edges.get(normalized):
+                                if graph is not None and (normalized != original or graph.edges.get(normalized)):
                                     fresh = ModelLifecycle.inspect_registered(only=normalized, on_error=scan_error)
                                     if not fresh:
                                         already_updated.append(name)
                                         continue
                                     request = fresh[0]
-                                changed = ModelLifecycle(Path(request['base'])).repair(
-                                    request, cls.GO, on_start=on_repair_start if production_notice else None)
+                                manager = ModelLifecycle(Path(request['base']))
+                                expected = graph.builds.get(normalized, '') if graph is not None else ''
+                                with manager.lock(existing_only=True) if expected else nullcontext():
+                                    verify_scheduled_build(manager.base, expected)
+                                    changed = manager.repair(
+                                        request, cls.GO, on_start=on_repair_start if production_notice else None)
                             else:
                                 assert plan is not None
+                                if normalized != original:
+                                    fresh_tests = scan_model_updates([normalized], production_only=True)
+                                    if not fresh_tests or fresh_tests[0]['build'] != plan['build']:
+                                        blocked.add(normalized)
+                                        continue
+                                    plan = fresh_tests[0]
                                 result = advance_model_update(plan, test_only=True)
                                 if result['status'] == 'blocked':
                                     raise AutomaticUpdateWaiting(result['reason'])
@@ -199,6 +219,8 @@ class ModelTrainer(BaseTrainer):
                         cls.logger.note(str(exc))
                         blocked.add(name)
                         failed_upstreams.add(normalized)
+                        if graph is not None and (build := graph.builds.get(normalized)):
+                            failed_upstreams.add(build)
                         if read_health().get('cycle'):
                             break
                     except TrainingCudaUnavailable as exc:
@@ -209,6 +231,8 @@ class ModelTrainer(BaseTrainer):
                         repair_errors.append(f'{name}: {type(exc).__name__}: {exc}')
                         failures.append(exc)
                         failed_upstreams.add(normalized)
+                        if graph is not None and (build := graph.builds.get(normalized)):
+                            failed_upstreams.add(build)
             summary = '\n'.join([
                 f'Wait for training lock: {wait_seconds:.1f}s',
                 f'Batch execution: {monotonic() - batch_started:.1f}s',
@@ -240,10 +264,15 @@ class ModelTrainer(BaseTrainer):
         """
 
         from src.automation.scheduling.model_update_health import (
-            AutomaticUpdateWaiting, check_admission, inspect_health, production_update,
+            AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update,
+            verify_scheduled_build,
         )
 
-        graph = inspect_health() if automatic and models else None
+        try:
+            graph = inspect_health() if automatic and models else None
+        except AutomaticUpdateWaiting as exc:
+            cls.logger.warning(str(exc))
+            graph, models = None, False
         if graph is not None and (cycle := graph.cycle()):
             cls.logger.note('Automatic model tests paused: ' + ' → '.join(cycle))
             models = False
@@ -270,6 +299,8 @@ class ModelTrainer(BaseTrainer):
         cls.logger.info(f'Resume testing options · test_plot={test_plot} · wait_async_save={wait_async_save}')
         failures: set[str] = set()
         pending: dict[Path, tuple[str, DeferredModelSaves, ExitStack, bool]] = {}
+        failed_models: set[str] = set()
+        saved_builds: dict[Path, str] = {}
 
         def failed(title: str, error: Exception) -> None:
             failures.add(title)
@@ -277,30 +308,61 @@ class ModelTrainer(BaseTrainer):
             cls.logger.print_exc(error)
             cls.logger.conclude(f'Resume testing {title} failed: {error}', level='error')
 
-        def finish(path: Path) -> None:
+        def finish(path: Path) -> bool:
             title, saves, lease, succeeded = pending.pop(path)
+            build = saved_builds.pop(path, '')
             with lease:
                 try:
                     saves.finish(model_succeeded=succeeded)
                 except Exception as error:
                     failed(title, error)
+                    if build:
+                        failed_models.add(build)
+                    return False
+            return succeeded
+
+        def saving_paths(current: UpdateGraph, name: str) -> list[tuple[str, Path]]:
+            return [(upstream, path) for upstream in sorted(current.upstream(name))
+                    if (path := ModelPath(upstream).base.resolve()) in pending]
+
+        def finish_upstreams(current: UpdateGraph, name: str) -> None:
+            for upstream, previous in saving_paths(current, name):
+                if not finish(previous):
+                    failed_models.add(upstream)
+
+        def work():
+            if graph is None or not models:
+                yield from ((kind, path, None) for kind, path in testees)
+                return
+            factors_only = (('Factor', factor, None) for factor in resumable_factors)
+            models_only = (('Model', ModelPath(name), current) for _, name, current in ordered_models(
+                (model.full_name for model in resumable_models), graph,
+                lambda current, name: any(not pending[path][1].ready() for _, path in saving_paths(current, name)),
+                finish_upstreams=finish_upstreams))
+            yield from chain(factors_only, models_only)
 
         try:
-            for testee_type, testee_path in testees:
+            for testee_type, testee_path, current_graph in work():
                 path = testee_path.base.resolve()
                 for previous in list(pending):
                     if previous == path or pending[previous][1].ready():
-                        finish(previous)
+                        if not finish(previous) and automatic:
+                            failed_models.add(ModelPath(previous).full_name)
                 title = f'{testee_type} {testee_path.base.name}'
                 saves = None if wait_async_save else DeferredModelSaves()
                 succeeded = False
                 with ExitStack() as lease:
                     try:
                         is_automatic_model = automatic and testee_type == 'Model'
-                        if is_automatic_model:
-                            check_admission(testee_path.full_name)
-                        if saves is not None:
-                            lease.enter_context(ModelLifecycle(path).lock())
+                        if is_automatic_model and current_graph is not None:
+                            finish_upstreams(current_graph, testee_path.full_name)
+                            if failed_upstream(current_graph, testee_path.full_name, failed_models):
+                                raise AutomaticUpdateWaiting(f'{testee_path.full_name} waiting for an upstream update')
+                            check_admission(testee_path.full_name, graph=current_graph)
+                        if saves is not None or is_automatic_model:
+                            lease.enter_context(ModelLifecycle(path).lock(existing_only=is_automatic_model))
+                        if current_graph is not None:
+                            verify_scheduled_build(path, current_graph.builds.get(testee_path.full_name, ''))
                         with (production_update() if is_automatic_model else nullcontext(),
                               saves.scope() if saves is not None else AsyncSaver.verified_writes()):
                             cls.GO(base_path=testee_path, short_test=False, title=f'Resume Testing {title}',
@@ -310,11 +372,21 @@ class ModelTrainer(BaseTrainer):
                             succeeded = True
                     except AutomaticUpdateWaiting as error:
                         cls.logger.note(str(error))
+                        if is_automatic_model:
+                            failed_models.add(testee_path.full_name)
+                            if current_graph is not None and (build := current_graph.builds.get(testee_path.full_name)):
+                                failed_models.add(build)
                     except Exception as error:
                         failed(title, error)
+                        if is_automatic_model:
+                            failed_models.add(testee_path.full_name)
+                            if current_graph is not None and (build := current_graph.builds.get(testee_path.full_name)):
+                                failed_models.add(build)
                     finally:
                         if saves is not None:
                             pending[path] = (title, saves, lease.pop_all(), succeeded)
+                            if current_graph is not None and (build := current_graph.builds.get(testee_path.full_name)):
+                                saved_builds[path] = build
         finally:
             for path in list(pending):
                 finish(path)

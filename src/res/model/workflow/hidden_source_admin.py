@@ -52,7 +52,9 @@ def _replace(origin: ModelPath, fingerprint: str, target: ModelPath, declaration
             validate_build(build)
         sources = resolve_hidden_sources(target, references, phase='replacement', initial=True,
                                          expected_builds=builds)
-        with hold_hidden_sources(target, sources, phase='replacement'):
+        from src.automation.scheduling.model_dependency_changes import dependency_change
+
+        with hold_hidden_sources(target, sources, phase='replacement'), dependency_change(target.base):
             target.base.mkdir(parents=True, exist_ok=False)
             with ModelLifecycle(target.base).lock(existing_only=True):
                 identity = build_identity(target.base, fresh=True)

@@ -6,6 +6,7 @@ import os
 import re
 import zipfile
 from concurrent.futures import Future
+from contextlib import nullcontext
 from contextvars import ContextVar
 from functools import wraps
 from hashlib import sha256
@@ -113,15 +114,20 @@ def install(config, manifest, staging, mapped):
                 continue
         updates.append((staging / mapped[name], target, stamp, previous))
 
-    for source, target, stamp, previous in updates:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if source.stat().st_dev == target.parent.stat().st_dev:
-            _install_file(source, target, stamp, previous)
-        else:
-            with TemporaryDirectory(dir=target.parent, prefix='.production-receive-') as tmp:
-                temporary = Path(tmp) / target.name
-                _copy(source, temporary)
-                _install_file(temporary, target, stamp, previous)
+    from src.automation.scheduling.model_dependency_changes import dependency_change
+
+    changed_models = {target.parent.parent for _, target, _, _ in updates
+                      if target.parent.name == 'configs'}
+    with dependency_change(*changed_models) if changed_models else nullcontext():
+        for source, target, stamp, previous in updates:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.stat().st_dev == target.parent.stat().st_dev:
+                _install_file(source, target, stamp, previous)
+            else:
+                with TemporaryDirectory(dir=target.parent, prefix='.production-receive-') as tmp:
+                    temporary = Path(tmp) / target.name
+                    _copy(source, temporary)
+                    _install_file(temporary, target, stamp, previous)
     return {'target': str(root), 'installed': len(updates), 'retained': retained}
 
 

@@ -55,7 +55,10 @@ def build_identity(base, *, fresh=False, reset=False):
         atomic_json(ledger, names)
         props['build'] = {'kind': 'build', 'name': name, 'fingerprint': uuid4().hex,
                           'created_at': when.isoformat(), 'time_source': source}
-        write_properties(path, props)
+        from src.automation.scheduling.model_dependency_changes import dependency_change
+
+        with dependency_change(base):
+            write_properties(path, props)
         return props['build']
 
 

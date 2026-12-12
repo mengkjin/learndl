@@ -313,7 +313,7 @@ def _continuation(store, mode, *, omit=frozenset(), include_updates=True):
 def _blocked_update_resumes(store):
     """Preflight pending tickets outside the scheduler queue lock."""
     from . import training_maintenance as maintenance
-    from .model_update_health import inspect_health, pending_updates
+    from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
     from src.res.model.util.model_update import scan_model_updates
 
     queued = [row for row in store.owned(OWNER) if row['phase'] == 'queued']
@@ -321,11 +321,14 @@ def _blocked_update_resumes(store):
                for row in (*queued, *maintenance.candidates(store)) if row.get('model_update_model')}
     if not tickets:
         return frozenset()
-    graph = inspect_health()
+    try:
+        graph = inspect_health()
+    except AutomaticUpdateWaiting:
+        return frozenset(tickets)
     if graph.cycle():
         return frozenset(tickets)
-    due = pending_updates(production=True, non_production=True) if any(
-        graph.edges.get(name) for name in tickets.values()) else set()
+    related = set().union(*(graph.upstream(name) for name in tickets.values()))
+    due = pending_updates(production=True, non_production=True, only=related)
     plans = {plan['model']: plan for plan in scan_model_updates(tickets.values(), automatic=True)}
     return frozenset(identity for identity, name in tickets.items()
                      if name not in plans or plans[name].get('input_issues') or not plans[name]['target']

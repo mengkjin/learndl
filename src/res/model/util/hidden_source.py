@@ -136,7 +136,10 @@ def retire_hidden_build(model: ModelPath, fingerprint: str, reason: str) -> None
         if (existing := _document(model.base, 'model_retirement.json')) and existing != receipt:
             raise ValueError('This build already has a different retirement record')
         if not existing:
-            atomic_json(path, receipt)
+            from src.automation.scheduling.model_dependency_changes import dependency_change
+
+            with dependency_change(model.base):
+                atomic_json(path, receipt)
 
 
 def _selector(reference: str) -> tuple[ModelPath, int, str]:
@@ -358,7 +361,10 @@ def persist_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *,
         if any(existing.get(key) != item for key, item in value.items()):
             raise ValueError('Cannot overwrite a persisted hidden source binding')
         return
-    atomic_json(path, value if evidence is None else value | {'historical_evidence': evidence})
+    from src.automation.scheduling.model_dependency_changes import dependency_change
+
+    with dependency_change(model.base):
+        atomic_json(path, value if evidence is None else value | {'historical_evidence': evidence})
 
 
 @contextmanager

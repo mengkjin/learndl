@@ -203,6 +203,10 @@
     - src/res/model/util/model_update_graph.py
     - src/res/model/util/hidden_provenance.py
     - src/automation/scheduling/model_update_health.py
+    - src/automation/scheduling/model_dependency_snapshot.py
+    - src/automation/scheduling/model_dependency_changes.py
+    - src/automation/scheduling/model_update_candidates.py
+    - src/automation/scheduling/model_update_work.py
     - src/automation/scheduling/training_maintenance.py
     - scripts/.version_patch/0.7.23/
     - src/res/model/analytic/compare/README.md

@@ -81,6 +81,23 @@ class ModelAPI:
         return ModelTrainer.update_models(force_update=force_update)
 
     @classmethod
+    def refresh_model_dependencies(cls):
+        """Rebuild the local model dependency graph after an out-of-band change."""
+        from src.automation.scheduling.model_update_health import refresh_dependencies
+        from src.proj import Logger
+
+        graph = refresh_dependencies()
+        if graph is None:
+            raise ValueError('Model dependency refresh did not complete')
+        Logger.info(f'Model dependency graph {graph.revision}: {len(graph.builds)} models, '
+                    f'{sum(map(len, graph.edges.values()))} links, {len(graph.unreadable)} unreadable')
+        if graph.unreadable:
+            Logger.warning('Unreadable model dependency records: ' + ', '.join(sorted(graph.unreadable)))
+        if cycle := graph.cycle():
+            Logger.warning('Model dependency cycle: ' + ' → '.join(cycle))
+        return graph
+
+    @classmethod
     def resume_testing(cls, force_resume: bool = False, daily_update_component: bool = False,
                        test_plot: bool = True, wait_async_save: bool = True):
         """

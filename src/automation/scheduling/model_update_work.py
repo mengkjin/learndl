@@ -24,7 +24,8 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     from src.res.model.util.model_update import scan_model_updates
     from .idle_worklist import settings
     from .recovery import exit_reason, recovery_plan
-    from .model_update_health import inspect_health, pending_updates
+    from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
+    from .model_update_candidates import CandidateChecks
 
     runs = store.owned('idle_worklist')
     attempts = [row for row in runs if row.get('task_kind') == TASK and row.get('started_at')]
@@ -39,46 +40,63 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
         build = (row.get('model_plan') or {}).get('build') or row.get('model_update_build')
         if build:
             latest_by_build[build] = row
-    due = []
-    graph = inspect_health()
+    try:
+        graph = inspect_health()
+    except AutomaticUpdateWaiting:
+        return None
     if graph.cycle():
         return None
-    plans = scan_model_updates([selected] if selected else None, automatic=True)
-    pending = {plan['model'] for plan in plans if plan.get('input_issues')
-               or (plan['reason'] == 'due' and plan['gap_sessions'] > 5)}
-    if any(graph.edges.get(name) for name in pending):
-        pending.update(pending_updates(production=True, non_production=selected is not None))
-    for plan in plans:
-        notices.record_input_issues(store, dict(plan))
-    notices.resolve_inputs(store, [plan['build'] for plan in plans
-                                   if plan['build'] and not plan.get('input_issues')])
-    inspection_failed = any(not plan['target'] for plan in plans)
-    retry_waiting = False
-    for plan in plans:
-        name = plan['model']
-        if (selected is not None and name != selected) or plan['reason'] != 'due' or plan['gap_sessions'] <= 5:
-            continue
-        if graph.waiting_for(name, pending):
-            retry_waiting = True
-            continue
-        revision = f"{plan['build']}:{plan['target']}:{plan['missing_nodes']}:{plan['missing_tests']}:{plan['pending_metrics']}"
-        row = previous.get((name, revision))
-        recovery = {}
-        if row:
-            if row.get('suppress_auto_recovery') or row.get('installation_stop'):
+    inventory = None if selected is not None else CandidateChecks(store, graph.revision, runs)
+    if inventory is not None:
+        plans, checked = inventory.checks(scan_model_updates)
+    else:
+        assert selected is not None
+        plans, checked = scan_model_updates([selected], automatic=True), []
+    while True:
+        pending = {plan['model'] for plan in plans if plan.get('input_issues') or not plan['target']
+                   or (plan['reason'] == 'due' and plan['gap_sessions'] > 5)}
+        related = set().union(*(graph.upstream(name) for name in pending))
+        if related:
+            pending.update(pending_updates(production=True, non_production=selected is not None, only=related))
+        observations = plans if selected is not None else checked
+        for plan in observations:
+            notices.record_input_issues(store, dict(plan))
+        notices.resolve_inputs(store, [plan['build'] for plan in observations
+                                       if plan['build'] and plan['target'] and not plan.get('input_issues')])
+        due = []
+        inspection_failed = any(not plan['target'] for plan in plans)
+        retry_waiting = False
+        for plan in plans:
+            name = plan['model']
+            if (selected is not None and name != selected) or plan['reason'] != 'due' or plan['gap_sessions'] <= 5:
                 continue
-            if row['phase'] == 'error':
-                decision = recovery_plan(store, row, settings())
-                if not decision['retry']:
-                    retry_waiting |= 'retry_not_before' in decision
+            if graph.waiting_for(name, pending):
+                retry_waiting = True
+                continue
+            revision = f"{plan['build']}:{plan['target']}:{plan['missing_nodes']}:{plan['missing_tests']}:{plan['pending_metrics']}"
+            row = previous.get((name, revision))
+            recovery = {}
+            if row:
+                if row.get('suppress_auto_recovery') or row.get('installation_stop'):
                     continue
-                recovery = {key: decision[key] for key in ('parent_run_id', 'retry_index', 'retry_not_before')}
-            elif row['phase'] != 'deferred' or exit_reason(store, row) == 'maintenance_pause':
+                if row['phase'] == 'error':
+                    decision = recovery_plan(store, row, settings())
+                    if not decision['retry']:
+                        retry_waiting |= 'retry_not_before' in decision
+                        continue
+                    recovery = {key: decision[key] for key in ('parent_run_id', 'retry_index', 'retry_not_before')}
+                elif row['phase'] != 'deferred' or exit_reason(store, row) == 'maintenance_pause':
+                    continue
+            due.append((bool(graph.edges.get(name)), last_started.get(name, 0), -plan['gap_sessions'], name, revision, plan, recovery))
+        if due:
+            break
+        if inventory is not None and not inspection_failed and not retry_waiting:
+            if inventory.needs_completion_check() and notices.has_success_tail(store):
+                plans, checked = inventory.complete_check(scan_model_updates)
+                inventory.mark_completion_checked()
                 continue
-        due.append((bool(graph.edges.get(name)), last_started.get(name, 0), -plan['gap_sessions'], name, revision, plan, recovery))
-    if not due:
-        if selected is None and not inspection_failed and not retry_waiting:
             notices.scan_finished(store)
+            inventory.mark_drained()
         return None
     _, _, _, name, revision, plan, recovery = min(due)
     last = latest_by_build.get(plan['build'], {})

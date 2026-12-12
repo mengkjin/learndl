@@ -249,22 +249,25 @@ class ModelPath:
         new_full_name = combine_full_name(**self.full_name_kwargs | {'model_clean_name' : new_clean_name , 'model_name_index' : new_index})
         assert not ModelPath(new_full_name).base.exists() , f'{new_full_name} already exists , cannot rename to it!'
         
-        if (model_config_file := self.conf_file('model')).exists():
-            configs = PATH.read_yaml(model_config_file) | {'model.name' : new_clean_name}
-            PATH.dump_yaml(configs , model_config_file , overwrite = True)
-        if (schedule_config_file := self.conf_file('schedule')).exists():
-            configs = PATH.read_yaml(schedule_config_file) | {'model.name' : new_clean_name}
-            PATH.dump_yaml(configs , schedule_config_file , overwrite = True)
+        from src.automation.scheduling.model_dependency_changes import dependency_change
 
-        if self.log_file.host_file.exists():
-            self.log_file.rename(new_full_name)
+        with dependency_change(self.base, ModelPath(new_full_name).base):
+            if (model_config_file := self.conf_file('model')).exists():
+                configs = PATH.read_yaml(model_config_file) | {'model.name' : new_clean_name}
+                PATH.dump_yaml(configs , model_config_file , overwrite = True)
+            if (schedule_config_file := self.conf_file('schedule')).exists():
+                configs = PATH.read_yaml(schedule_config_file) | {'model.name' : new_clean_name}
+                PATH.dump_yaml(configs , schedule_config_file , overwrite = True)
+
+            if self.log_file.host_file.exists():
+                self.log_file.rename(new_full_name)
         
-        if self.base.exists():
-            old_base_path = self.base
-            self.full_name_kwargs['model_clean_name'] = new_clean_name
-            self.parse_input(new_full_name)
-            old_base_path.rename(self.base)
-            self.log_operation(f'rename_model_path from {old_full_name} to {new_full_name}')
+            if self.base.exists():
+                old_base_path = self.base
+                self.full_name_kwargs['model_clean_name'] = new_clean_name
+                self.parse_input(new_full_name)
+                old_base_path.rename(self.base)
+                self.log_operation(f'rename_model_path from {old_full_name} to {new_full_name}')
         return self
 
     def clear_model_path(self):
@@ -272,7 +275,9 @@ class ModelPath:
         from src.res.model.util.model_identity import preserve_build
         from src.res.model.util.lifecycle import ModelLifecycle
 
-        with ModelLifecycle(self.base).lock():
+        from src.automation.scheduling.model_dependency_changes import dependency_change
+
+        with ModelLifecycle(self.base).lock(), dependency_change(self.base):
             if self.is_resumable and not self.is_short_test:
                 Logger.error(f'{self} is resumable and not a short test model, cannot clear , you have to delete it manually')
                 return
@@ -394,7 +399,10 @@ class ModelPath:
             self.log_operation('move_to_archive')
             target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
             assert not target.exists(), f'{target} already exists'
-            shutil.move(source, target)
+            from src.automation.scheduling.model_dependency_changes import dependency_change
+
+            with dependency_change(source):
+                shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been moved to archive {PATH.relative(target)}')
 
     def get_creation_time(self , all_resumables : bool = False):
@@ -429,7 +437,10 @@ class ModelPath:
         model_path = cls(source.name.split('.')[0])
         model_path = model_path.with_new_index(model_path.find_new_index(folder_not_exist = True))
         target = model_path.base
-        shutil.move(source , target)
+        from src.automation.scheduling.model_dependency_changes import dependency_change
+
+        with dependency_change(target):
+            shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been reverted from archive {PATH.relative(target)}')
         model_path.log_operation('resume_from_archive')
         return model_path

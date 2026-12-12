@@ -10,6 +10,7 @@ from __future__ import annotations
 import os, random, torch
 import numpy as np
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
@@ -1249,6 +1250,7 @@ class ModelConfig(BaseModelConfig):
             return self._prepare_model(source)
 
     def _prepare_model(self, source: Path | None):
+        from src.automation.scheduling.model_dependency_changes import dependency_change
         from src.shared.model_provenance import metadata_path, read_properties
         from src.res.model.util.lifecycle import ModelLifecycle
         from src.res.model.util.hidden_source import check_retired, hold_hidden_sources, resolve_hidden_sources
@@ -1268,7 +1270,8 @@ class ModelConfig(BaseModelConfig):
                     check_retired(model, phase='setup')
                     return self._prepare_model_files(source)
             return self._prepare_model_files(source)
-        with ModelLifecycle(model.base).lock():
+        mutation = nullcontext() if model.base.is_dir() else dependency_change(model.base)
+        with mutation, ModelLifecycle(model.base).lock():
             has_outputs = (any(model.archive().glob('*/*/*/*.pt'))
                            or metadata_path(model.base, 'model_manifest.json').exists()
                            or metadata_path(model.base, 'evaluation_manifest.json').exists())
@@ -1297,36 +1300,41 @@ class ModelConfig(BaseModelConfig):
             validate_resume(self)
         existed = self.base_path.base.exists()
         reset = hidden is None and "fit" in self.queue_of_stages and not self.is_resuming and existed
-        if hidden is None and "fit" in self.queue_of_stages and not self.is_resuming:
-            if self.base_path.base.exists():
-                if (not self.short_test and not self.base_path.is_null_model and self.base_path.is_resumable):
-                    raise Exception(f"{self.model_name} resumable , re-train has to delete folder manually")
-                self.base_path.clear_model_path()
-                self.logger.alert1(f"{self.base_path} is cleared" , vb = 1)
+        from src.automation.scheduling.model_dependency_changes import dependency_change
 
-        if self.module_type == 'linear':
-            from src.res.model.util.linear_lifecycle import prepare_linear_run
-            prepare_linear_run(self)
-        if hidden is not None:
-            build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
-            persist_hidden_sources(self.base_path, hidden)
-        ModelLifecycle.prepare(self)
-        if self.training_phases:
-            # Quick exploration can lower max_epoch after saving the full training target.
-            self['train.phases'] = limit_phase_budget(self.training_phases, self.max_epoch)
-        self.base_path.mkdir(model_nums=self.model_num_list, exist_ok=True)
-        if source is not None:
-            from src.res.model.util.schedule_output import save_model_source
-            save_model_source(self.base_path, source)
-        if hidden is None:
-            build_identity(self.base_path.base, fresh=not existed, reset=reset)
-        dump_kwargs = {'overwrite': (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config,
-                       'vb_level': 'never'}
-        ModelLifecycle.dump_training_config(self, dump_kwargs)
-        self.schedule_config.Param.dump_yaml(self.base_path.conf_file("schedule") , **dump_kwargs)
-        self.algo_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.algo_config.model_module}") , **dump_kwargs)
-        if self.boost_head_config:
-            self.boost_head_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.boost_head_config.model_module}") , **dump_kwargs)
+        changing = (not existed or reset or not self.base_path.conf_file('model').is_file()
+                    or (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config)
+        with dependency_change(self.base_path.base) if changing else nullcontext():
+            if hidden is None and "fit" in self.queue_of_stages and not self.is_resuming:
+                if self.base_path.base.exists():
+                    if (not self.short_test and not self.base_path.is_null_model and self.base_path.is_resumable):
+                        raise Exception(f"{self.model_name} resumable , re-train has to delete folder manually")
+                    self.base_path.clear_model_path()
+                    self.logger.alert1(f"{self.base_path} is cleared" , vb = 1)
+
+            if self.module_type == 'linear':
+                from src.res.model.util.linear_lifecycle import prepare_linear_run
+                prepare_linear_run(self)
+            if hidden is not None:
+                build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
+                persist_hidden_sources(self.base_path, hidden)
+            ModelLifecycle.prepare(self)
+            if self.training_phases:
+                # Quick exploration can lower max_epoch after saving the full training target.
+                self['train.phases'] = limit_phase_budget(self.training_phases, self.max_epoch)
+            self.base_path.mkdir(model_nums=self.model_num_list, exist_ok=True)
+            if source is not None:
+                from src.res.model.util.schedule_output import save_model_source
+                save_model_source(self.base_path, source)
+            if hidden is None:
+                build_identity(self.base_path.base, fresh=not existed, reset=reset)
+            dump_kwargs = {'overwrite': (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config,
+                           'vb_level': 'never'}
+            ModelLifecycle.dump_training_config(self, dump_kwargs)
+            self.schedule_config.Param.dump_yaml(self.base_path.conf_file("schedule") , **dump_kwargs)
+            self.algo_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.algo_config.model_module}") , **dump_kwargs)
+            if self.boost_head_config:
+                self.boost_head_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.boost_head_config.model_module}") , **dump_kwargs)
         return self
 
     def set_value(self, key: str, value: Any):

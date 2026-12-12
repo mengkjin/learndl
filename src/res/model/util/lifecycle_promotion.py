@@ -92,6 +92,13 @@ def _new_candidate(source, request, target):
     registered = ModelLifecycle.production_names()
     while path.full_name in registered or path.base.exists():
         path.with_new_index(path.model_name_index + 1)
+    from src.automation.scheduling.model_dependency_changes import dependency_change
+
+    with dependency_change(path.base):
+        return _prepare_candidate(source, request, target, path)
+
+
+def _prepare_candidate(source, request, target, path):
     path.base.mkdir(parents=True, exist_ok=False)
     _write(path.conf_file('model'), target['model'])
     _write(path.conf_file('schedule'), {})

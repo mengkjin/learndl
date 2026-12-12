@@ -39,10 +39,13 @@ class NotificationAPI:
         from zoneinfo import ZoneInfo
 
         cycle, drift = health.get('cycle', []), health.get('drift', [])
-        if not (cycle or drift):
+        weekly_error = health.get('weekly_error')
+        if not (cycle or drift or weekly_error):
             return False
         today = datetime.now(ZoneInfo(timezone)).date().isoformat()
         lines = [f'Host: {host}']
+        if weekly_error:
+            lines.append(f'Weekly model dependency verification failed and will retry: {weekly_error}')
         if cycle:
             lines.append('Automatic model updates are paused because of a dependency cycle.')
             lines.extend(f"{edge['upstream']} [{edge['source_build']}] → {edge['downstream']} "

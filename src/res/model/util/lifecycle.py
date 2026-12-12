@@ -554,7 +554,7 @@ class ModelLifecycle:
                 and all(self.healthy_record(key, record) for key, record in manifest.nodes.items()))
 
     @classmethod
-    def pending_registered_repairs(cls) -> set[str]:
+    def pending_registered_repairs(cls, *, only: set[str] | None = None) -> set[str]:
         """Check the production lifecycle request without preparing or updating a model."""
         from yaml import YAMLError
 
@@ -563,6 +563,8 @@ class ModelLifecycle:
         pending = set()
         for registration in cls.registrations():
             model = ModelPath(registration['name'])
+            if only is not None and model.full_name not in only:
+                continue
             manager = cls(model.base)
             if not model.requires_fit or not manager.target_file.is_file():
                 continue
@@ -696,7 +698,9 @@ class ModelLifecycle:
         """Explicitly replace the full target; never implicitly follow a live schedule."""
         if not all(key in target for key in ('model', 'algo')):
             raise ValueError('Production target requires model and algo mappings')
-        with self.lock():
+        from src.automation.scheduling.model_dependency_changes import dependency_change
+
+        with self.lock(), dependency_change(self.base):
             _write(self.target_file, rename_status_callback(target))
             self.save(target_version=_target_digest(target), status='needs_training', accepted_request=None,
                       repair_generation=int(self.state.get('repair_generation', 0)) + 1, force_retrain=retrain, target_changed=True)
@@ -748,17 +752,20 @@ class ModelLifecycle:
                                                      'files': self.file_stats(number, date, submodel)}
                 manifest.write(self.manifest_file)
                 if state.get('target_changed') or not matches_target:
-                    # The production snapshot is fully resolved. Keep the
-                    # original schedule for provenance before removing its overrides.
-                    schedule = model.conf_file('schedule')
-                    if schedule.is_file() and _read(schedule):
-                        _write(model.snapshot(f'schedule_before_{request["target_version"]}.yaml'), _read(schedule))
-                    _write(schedule, {})
-                    _write(model.conf_file('model'), target['model'])
-                    _write(model.conf_file(f'algo.{model.model_module}'), target['algo'])
-                    if target.get('boost_head'):
-                        head = target['model']['model.module.nn.boost_head.boost']
-                        _write(model.conf_file(f'algo.{head}'), target['boost_head'])
+                    from src.automation.scheduling.model_dependency_changes import dependency_change
+
+                    with dependency_change(self.base):
+                        # The production snapshot is fully resolved. Keep the
+                        # original schedule for provenance before removing its overrides.
+                        schedule = model.conf_file('schedule')
+                        if schedule.is_file() and _read(schedule):
+                            _write(model.snapshot(f'schedule_before_{request["target_version"]}.yaml'), _read(schedule))
+                        _write(schedule, {})
+                        _write(model.conf_file('model'), target['model'])
+                        _write(model.conf_file(f'algo.{model.model_module}'), target['algo'])
+                        if target.get('boost_head'):
+                            head = target['model']['model.module.nn.boost_head.boost']
+                            _write(model.conf_file(f'algo.{head}'), target['boost_head'])
                 self.save(legacy=False, force_retrain=False, target_changed=False)
                 trainer = self.fit_and_validate(
                     request, run, title=f'Updating {model.full_name}', log_operation='update_models')

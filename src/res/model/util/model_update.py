@@ -19,7 +19,7 @@ from src.res.model.util.hidden_source import HiddenSourceError, resolve_hidden_s
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
-__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible']
+__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible', 'model_update_session']
 
 
 class ModelUpdate(TypedDict):
@@ -36,6 +36,11 @@ class ModelUpdate(TypedDict):
     reason: str
     training_start: NotRequired[int]
     input_issues: NotRequired[list[dict]]
+    recheck_data: NotRequired[bool]
+
+
+def model_update_session() -> int:
+    return _prior_session()
 
 
 def _prior_session() -> int:
@@ -224,6 +229,8 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
         if index >= 0 and (day > changed_after or any(day not in coverage.get((number, wanted[index]), ())
                                                       for number in config.model_num_list)):
             missing_tests.append(day)
+    if receipt.get('pending'):
+        result['recheck_data'] = True
     pending_metrics = _metric_gaps(config, model.base, sorted(set(tests) - set(missing_tests)), receipt, available)
     if state.get('state') == 'writing' and tests and not missing_tests and not pending_metrics:
         pending_metrics = tests[-1:]  # A report or account may still be awaiting publication.
@@ -264,8 +271,8 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
         if automatic:
             raise ValueError('Automatic updates use the saved model deadline')
     policy = Const.Model.non_production_updates
-    previous = _prior_session()
-    available = CALENDAR.updated()
+    previous = model_update_session()
+    available = int(CALENDAR.updated())
     _input_end.cache_clear()
     registrations = ModelLifecycle.registrations()
     registered = {Path(row['base']): row for row in registrations}

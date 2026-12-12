@@ -14,7 +14,7 @@ from src.shared.model_update_activity import MODEL_UPDATE, is_model_update
 from .runtime import RunStore
 
 __all__ = ['collect', 'completed_node', 'mark_phase', 'finish', 'scan_finished',
-           'record_input_issues', 'resolve_inputs', 'deliver', 'enabled_for']
+           'record_input_issues', 'resolve_inputs', 'has_success_tail', 'deliver', 'enabled_for']
 
 BATCH_SIZE = 10
 MAX_BATCH_AGE = 86400
@@ -205,6 +205,11 @@ def _seal(db, now, *, drained=False):
                 'Non-production Model Update - success', body, 'success')
         db.execute("""UPDATE model_update_outcomes SET batch=? WHERE fit IS NOT NULL AND batch IS NULL
                       AND build IN (SELECT value FROM json_each(?))""", (identity, builds))
+
+
+def has_success_tail(store: RunStore) -> bool:
+    with _transaction(store) as db:
+        return db.execute('SELECT 1 FROM model_update_outcomes WHERE fit IS NOT NULL AND batch IS NULL LIMIT 1').fetchone() is not None
 
 
 def scan_finished(store: RunStore) -> None:

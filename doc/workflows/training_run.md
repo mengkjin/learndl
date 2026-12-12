@@ -63,6 +63,10 @@ current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
 receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
 
+日更补测和自动模型更新共用本机依赖图。手工编辑输入配置或直接复制模型目录后，可用
+`uv run --frozen python scripts/4_train/3_refresh_model_dependencies.py` 刷新。
+周检、批内重排和非生产候选清单的复查规则见[模型统一推进](../../configs/automation/README.md#模型统一推进与非-production-追赶)。
+
 ### Hidden source builds
 
 On the first fit, each `hidden` input, including the hidden portion of a
