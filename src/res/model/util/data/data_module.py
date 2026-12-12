@@ -181,8 +181,11 @@ class DataModule(Base.BoundLogger):
         self.datas.load()
         if self.config.model_module == 'master':
             from src.data.preprocess.core import TRADE_FEAT
-            if tuple(self.datas.x['day'].feature) != TRADE_FEAT:
-                raise ValueError(f'MASTER requires daily columns in order {TRADE_FEAT}')
+            from src.data.preprocess.processors.trade import PrePro_dayohlcv
+            key = 'dayohlcv' if 'dayohlcv' in self.datas.x else 'day'
+            columns = PrePro_dayohlcv.columns if key == 'dayohlcv' else TRADE_FEAT
+            if tuple(self.datas.x[key].feature) != columns:
+                raise ValueError(f'MASTER requires daily columns in order {columns}')
         self._memory_mark(
             'module_data_load_end',
             block_shapes={key: list(block.shape) for key, block in self.datas.blocks.items()},
@@ -530,7 +533,8 @@ class DataModule(Base.BoundLogger):
 
         # Peers are selected using information available at the close. An
         # unobserved forward return is neither a zero nor a reason to drop a peer.
-        master = getattr(self.config, 'model_module', None) == 'master'
+        model_module = getattr(self.config, 'model_module', None)
+        master = model_module == 'master'
         # JEPA also keeps unobserved labels missing, without querying the risk
         # universe at a future date during prediction.
         if 'factorseq' in x_full or model_module in ('master', 'stock_jepa'):
@@ -558,9 +562,10 @@ class DataModule(Base.BoundLogger):
             assert eff_mask is not None
             # A longer replay must never supply a pre-window fill for a peer
             # that would be absent from a single-date forecast.
-            first = self.step_idx - self.seq_lens['day'] + 1
-            eff_mask &= x_finite['day'][:, first].flatten(2).all(-1)
-            eff_mask &= x_finite['day'][:, self.step_idx].flatten(2).all(-1)
+            key = 'dayohlcv' if 'dayohlcv' in x_finite else 'day'
+            first = self.step_idx - self.seq_lens[key] + 1
+            eff_mask &= x_finite[key][:, first].flatten(2).all(-1)
+            eff_mask &= x_finite[key][:, self.step_idx].flatten(2).all(-1)
             if self.is_fitting:
                 observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
                 # Apply the loader's existing >50-stock minimum at date level.

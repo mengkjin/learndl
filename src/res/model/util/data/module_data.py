@@ -28,7 +28,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial, cached_property
 
-from src.proj import CALENDAR , Base , Logger
+from src.proj import CALENDAR , DB , Base , Logger
 
 from src.res.model.util.label_spec import LabelSpec, parse_labels
 from src.data import DataBlock
@@ -338,7 +338,8 @@ class ModuleData(Base.BoundLogger):
         # Prediction membership comes from information available at the signal date.
         # A recent listing need not have an observed forward return yet.
         use_prices = {'day', 'market63'}.issubset(self.data_type_list)
-        price_grid = self.load_one('day', dates=date) if use_prices else None
+        price_key = 'dayohlcv' if 'dayohlcv' in self.data_type_list else 'day'
+        price_grid = self.load_one(price_key, dates=date) if use_prices or price_key == 'dayohlcv' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)
         sources = {}
         for key in self.label_sources:
@@ -375,7 +376,7 @@ class ModuleData(Base.BoundLogger):
         self.blocks['y'] = DataBlock.concat_feature(columns)
         self.label_coverage = torch.stack([coverage[spec.source] for spec in specs], dim=-1)
         for key in self.data_type_list:
-            self.blocks[key] = price_grid if key == 'day' and price_grid is not None else self.load_one(key, dates=date)
+            self.blocks[key] = price_grid if key == price_key and price_grid is not None else self.load_one(key, dates=date)
         return self
 
     def _align_blocks(self) -> ModuleData:
@@ -519,6 +520,12 @@ class ModuleData(Base.BoundLogger):
         if label_dates:
             dates.append(min(label_dates))
         for data_type in data_type_list:
+            if data_type == 'dayohlcv':
+                first = DB.min_date('trade', 'day', use_alt=True)
+                if first == 99991231:
+                    return None
+                dates.append(first)
+                continue
             if data_type == 'market63':
                 ready = cls._market63_dates()
                 if not len(ready):
@@ -546,6 +553,12 @@ class ModuleData(Base.BoundLogger):
 
         dates: list[int] = []
         for data_type in data_type_list:
+            if data_type == 'dayohlcv':
+                last = DB.max_date('trade', 'day', use_alt=True)
+                if not last:
+                    return None
+                dates.append(last)
+                continue
             if data_type == 'market63':
                 continue
             fit_max_date = DataBlock.max_data_date(data_type, "fit")

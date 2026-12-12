@@ -11,6 +11,7 @@ from src.res.algo.nn.layer.checkpoint import ActivationCheckpointMixin
 from src.shared.numeric.metric import mse
 
 from .base import BaseNNModel
+from .master_alpha import ALPHA158, ALPHA360, alpha158, alpha360, scale_alpha
 from .master_features import DAILY_FEATURES, WARMUP, daily_features
 
 __all__ = ['MASTER']
@@ -24,26 +25,28 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
     is used to forecast an earlier date.
     """
 
-    _default_data_type = 'day+market63'
     daily_context = ('market63',)
     activation_checkpoint_regions = ('intra', 'attend', 'spatial_ff')
 
     @staticmethod
-    def history_length(tokens: int, weekly_tokens: int) -> int:
+    def history_length(tokens: int, weekly_tokens: int, feature_set: str = 'daily') -> int:
         if not 0 <= weekly_tokens < tokens:
             raise ValueError('MASTER requires at least one daily token')
-        return WARMUP + tokens + 4 * weekly_tokens
+        warmups = {'daily': WARMUP, 'alpha158': 60, 'alpha360': 59}
+        if feature_set not in warmups:
+            raise ValueError(f'Unknown MASTER feature set: {feature_set}')
+        return warmups[feature_set] + tokens + 4 * weekly_tokens
 
     def __init__(
         self, input_dim: list[int] | tuple[int, ...], hidden_dim: int = 64,
         temporal_heads: int = 4, spatial_heads: int = 2, dropout: float = 0.1,
         peer_mode: str = 'latent', slots: int = 32, query_chunk: int = 256,
         market_gate: bool = True, temperature: float = 2., tokens: int = 16,
-        weekly_tokens: int = 0, num_output: int = 1, **kwargs,
+        weekly_tokens: int = 0, num_output: int = 1, feature_set: str = 'daily', **kwargs,
     ):
         super().__init__()
         if tuple(input_dim) != (6, 63) or num_output != 1:
-            raise ValueError('MASTER expects day + market63 and one prediction per stock')
+            raise ValueError('MASTER expects six daily fields, market63 and one prediction per stock')
         if peer_mode not in ('latent', 'dense', 'local'):
             raise ValueError(f'Unknown MASTER peer mode: {peer_mode}')
         if (min(temporal_heads, spatial_heads, hidden_dim, slots, query_chunk) < 1
@@ -56,9 +59,11 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
         self.query_chunk = query_chunk
         self.temperature = temperature
         self.weekly_tokens = weekly_tokens
-        self.history = self.history_length(tokens, weekly_tokens)
+        self.feature_set = feature_set
+        self.history = self.history_length(tokens, weekly_tokens, feature_set)
+        self.feature_names = {'daily': DAILY_FEATURES, 'alpha158': ALPHA158, 'alpha360': ALPHA360}[feature_set]
 
-        width = len(DAILY_FEATURES)
+        width = len(self.feature_names)
         self.embed = nn.Linear(width, hidden_dim)
         self.position = nn.Parameter(torch.randn(1, tokens, hidden_dim) * 0.02)
         self.intra = nn.TransformerEncoderLayer(
@@ -87,7 +92,7 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
         if market.shape != (1, 1, 63):
             raise ValueError('MASTER expects one shared [1, 1, 63] signal-date market row')
         if self.gate is None:
-            return market.new_ones(1, 1, len(DAILY_FEATURES))
+            return market.new_ones(1, 1, len(self.feature_names))
         # Each index has one return, then five groups of return and amount moments.
         # Returns are percentage points. Map a 20% amount change to one unit.
         index = market.reshape(3, 21)
@@ -125,7 +130,12 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
             raise ValueError('MASTER requires market63')
         if x.ndim != 3 or x.shape[1:] != (self.history, 6):
             raise ValueError(f'MASTER requires {self.history} unnormalized daily rows of six features')
-        x = daily_features(x)
+        if self.feature_set == 'daily':
+            x = daily_features(x)
+        else:
+            raw = alpha158(x) if self.feature_set == 'alpha158' else alpha360(x)
+            x = scale_alpha(raw).to(x.dtype)
+            del raw
         if self.weekly_tokens:
             cut = 5 * self.weekly_tokens
             weeks = x[:, :cut].unflatten(1, (self.weekly_tokens, 5)).mean(dim=2)

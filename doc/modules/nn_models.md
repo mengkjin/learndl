@@ -17,7 +17,7 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 
 ## Daily MASTER
 
-The [MASTER guide](master.md) describes the 24 causal features, market gate, full and low-rank peer attention, matched controls and GPU test. The model accepts one daily stock cross section and one shared market row. Stocks without observed returns can supply context during fitting.
+The [MASTER guide](master.md) covers the 24-feature baseline, Qlib Alpha158 and Alpha360 inputs, market gate, full and low-rank peer attention, matched controls and GPU test. The model accepts one daily stock cross section and one shared market row. Stocks without observed returns can supply context during fitting.
 
 ## Daily Stock JEPA
 

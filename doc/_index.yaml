@@ -79,15 +79,19 @@
 
 - doc: doc/modules/master.md
   sources:
+    - src/data/preprocess/processors/trade.py
     - src/data/preprocess/special_dataset.py
     - src/res/algo/nn/model/base.py
     - src/res/algo/nn/model/master.py
+    - src/res/algo/nn/model/master_alpha.py
     - src/res/algo/nn/model/master_features.py
     - src/res/algo/registry.py
     - src/res/model/util/config/config.py
     - src/res/model/util/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
+    - tests/test_master_alpha.py
+    - tests/test_master_ohlcv.py
     - tests/test_master_features.py
     - tests/test_master_market.py
     - tests/test_master_model.py

@@ -28,6 +28,8 @@ _VARIANTS = {
     'multiscale': ('latent', True, 60),
     'local': ('local', True, 36),
     'ungated': ('latent', False, 36),
+    'alpha158': ('latent', True, 68),
+    'alpha360': ('latent', True, 67),
 }
 
 
@@ -50,7 +52,11 @@ class MasterSchedulesTest(unittest.TestCase):
             with self.subTest(name=name):
                 cfg = _config(name)
                 self.assertEqual(cfg.labels, ['std_lag1_10'])
-                self.assertEqual(cfg.seq_lens, {'day': history, 'market63': 1})
+                alpha = name.startswith('alpha')
+                key = 'dayohlcv' if alpha else 'day'
+                self.assertEqual(cfg.seq_lens, {key: history, 'market63': 1})
+                if alpha:
+                    self.assertEqual(cfg.input_verify_x_max_nan_ratio, 0)
                 self.assertEqual((cfg.fitting_step, cfg.skip_horizon, cfg.Param['train.dataloader.purge_horizon']),
                                  (5, 12, 11))
                 self.assertEqual(cfg.sample_method, 'sequential')
@@ -67,6 +73,8 @@ class MasterSchedulesTest(unittest.TestCase):
                 model = AlgoModule.get_nn(cfg.model_module, params).train()
                 assert isinstance(model, MASTER)
                 self.assertEqual(model.history, history)
+                self.assertEqual(model.feature_set, name if alpha else 'daily')
+                self.assertEqual(model.position.size(1), 8 if alpha else 16)
                 n = 70
                 batch = BatchInput([torch.randn(n, history, 6).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
                                    torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
@@ -95,6 +103,16 @@ class MasterSchedulesTest(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
                 _config('latent', **{key: value})
+
+    def test_require_matching_price_and_volume_channels(self):
+        with self.assertRaisesRegex(ValueError, 'dayohlcv'):
+            _config('latent', feature_set='alpha158')
+        with self.assertRaisesRegex(ValueError, 'requires day '):
+            _config('alpha360', feature_set='daily')
+        with self.assertRaisesRegex(ValueError, 'complete'):
+            _config('alpha158', **{'input.verify.x.max_nan_ratio': 0.1})
+        with self.assertRaisesRegex(ValueError, '68 daily rows'):
+            _config('alpha158', **{'input.sequence.lens': {'dayohlcv': 67, 'market63': 1}})
 
     def test_price_grid_label_missingness_split_and_replay_boundary(self):
         dates = CALENDAR.range(20230103, 20231229)
@@ -146,7 +164,7 @@ class MasterSchedulesTest(unittest.TestCase):
     def test_cuda_peak(self):
         """Full synthetic stock cross section including gradients, optimizer state and evaluation."""
         n = int(os.environ['MASTER_CUDA_STOCKS'])
-        for name in ('latent', 'multiscale', 'dense'):
+        for name in ('latent', 'multiscale', 'alpha158', 'alpha360', 'dense'):
             for recompute in (False, True):
                 with self.subTest(variant=name, recompute=recompute):
                     torch.cuda.empty_cache()

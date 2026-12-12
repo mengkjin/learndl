@@ -1,4 +1,5 @@
 hidden_dim: 64
+feature_set: daily
 temporal_heads: 4
 spatial_heads: 2
 dropout: 0.1

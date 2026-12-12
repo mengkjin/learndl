@@ -368,13 +368,14 @@ Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`
 
 ### Shared index features for MASTER
 
-The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Only `day` and `y` need the usual preprocessed blocks.
+The [daily MASTER schedules](master.md) load `market63` on demand through `SpecialDataSet`. Three `index_daily` series supply one shared row per signal date. The loader requires 60 complete trading sessions, including that close. It skips dates with incomplete context and keeps the index row separate from the security grid. Baseline models use the regular `day` and `y` blocks. The two Qlib variants keep `y` and request `dayohlcv` directly from the local `trade/day` source. No new scheduled dump or external feed is needed.
 
 ### Registered processor keys
 | Key | Description |
 |-----|-------------|
 | `y` | Return labels + cross-sectionally neutralised variants |
-| `day` | Daily adjusted OHLCV |
+| `day` | Adjusted daily OHLC, VWAP and free-float turnover |
+| `dayohlcv` | On demand, adjusted daily OHLC, VWAP and share volume for Alpha158 and Alpha360 |
 | `15m`, `30m`, `60m` | Intraday bars normalised by daily preclose and turnover |
 | `week` | 5-day rolling OHLCV reshaped into inday dimension |
 | `style`, `indus` | CNE5 risk model factor exposures |

@@ -396,10 +396,13 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         """Protect the as-of universe and the units of the rolling day features."""
         if self.sample_method != 'sequential':
             raise ValueError('MASTER requires sequential single-date batches')
-        if (self.input_type != 'data' or sorted(self.input_data_types) != ['day', 'market63']
-                or self.seq_lens['market63'] != 1 or self.seq_steps != {'day': 1, 'market63': 1}
-                or any(self.input_data_prenorm.get('day', {}).values())):
+        key = 'dayohlcv' if 'dayohlcv' in self.input_data_types else 'day'
+        if (self.input_type != 'data' or sorted(self.input_data_types) != [key, 'market63']
+                or self.seq_lens['market63'] != 1 or self.seq_steps != {key: 1, 'market63': 1}
+                or any(self.input_data_prenorm.get(key, {}).values())):
             raise ValueError('MASTER requires unnormalized daily bars and one signal-date market63 row')
+        if key == 'dayohlcv' and self.input_verify_x_max_nan_ratio != 0:
+            raise ValueError('MASTER Alpha features require complete daily price and volume windows')
         horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
         if (horizon is None or self.skip_horizon <= sum(horizon)
                 or self['train.dataloader.purge_horizon'] < sum(horizon)):
@@ -1077,8 +1080,12 @@ class ModelConfig(BaseModelConfig):
             from src.res.algo.nn.model.master import MASTER
             for param in self.model_param:
                 lens = self.seq_lens | param.get('seqlens', {})
-                history = MASTER.history_length(param['tokens'], param['weekly_tokens'])
-                if lens['day'] != history or lens['market63'] != 1:
+                features = param.get('feature_set', 'daily')
+                history = MASTER.history_length(param['tokens'], param['weekly_tokens'], features)
+                key = 'day' if features == 'daily' else 'dayohlcv'
+                if key not in self.seq_lens:
+                    raise ValueError(f'MASTER {features} requires {key} + market63')
+                if lens[key] != history or lens['market63'] != 1:
                     raise ValueError(f'MASTER requires {history} daily rows and one market63 row')
         if 'swa' in self.submodels and self.algo_config.max_num_output > 1:
             raise ValueError('swa continuation supports single-output objectives')

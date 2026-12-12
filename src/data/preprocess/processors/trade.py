@@ -3,6 +3,7 @@ from __future__ import annotations
 
 __all__ = [
     'PrePro_day',
+    'PrePro_dayohlcv',
     'PrePro_15m',
     'PrePro_15mraw',
     'PrePro_30m',
@@ -59,6 +60,36 @@ class PrePro_day(TradePreProcessor):
     def process(self , blocks):
         """Apply price adjustment and return the result."""
         return blocks['day'].adjust_price()
+
+
+class PrePro_dayohlcv(PrePro_day):
+    """On-demand adjusted daily prices and share volume on the same security grid."""
+
+    ENABLED = False  # Query the existing trade/day source, without another scheduled dump.
+    columns = ('open', 'close', 'high', 'low', 'vwap', 'volume')
+
+    def final_feat(self) -> list[str]:
+        return list(self.columns)
+
+    def process(self, blocks: dict[str, DataBlock]) -> DataBlock:
+        block = blocks['day']
+        missing = {'adjfactor', *self.columns} - set(block.feature)
+        if missing:
+            raise ValueError(f'dayohlcv missing trade/day columns: {sorted(missing)}')
+        factor = block.loc(feature=['adjfactor'])
+        valid = torch.isfinite(factor) & (factor > 0)
+        # adjust_price normally substitutes close for missing VWAP. Keep gaps
+        # observable for the complete-window Alpha schedules.
+        valid &= torch.isfinite(block.loc(feature=['vwap']))
+        # trade/day stores volume in thousands of shares. Preserve VWAP × shares.
+        block.adjust_price().adjust_volume(
+            multiply=1000., divide=factor.masked_fill(~valid, 1.), vol_feat=['volume'],
+        )
+        block = block.align_feature(self.columns, inplace=True)
+        valid &= (block.values > 0).all(-1, keepdim=True) & torch.isfinite(block.values).all(-1, keepdim=True)
+        block.values.masked_fill_(~valid, torch.nan)
+        return block
+
 
 class _AdjustedMinuteBars(_VwapInfClosePreProcessor):
     bar_key: str
