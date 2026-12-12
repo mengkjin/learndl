@@ -10,6 +10,7 @@ from pathlib import Path
 
 from src.proj import PATH , Const , CALENDAR , Save , Load , Base , Dates
 from src.res.model.util.config import ModelConfig
+from src.res.model.util.prediction_scores import evaluation_score_names
 from .pipeline import TrainerPipeline
 from .base_trainer import BaseTrainer
 
@@ -333,11 +334,17 @@ class PredRecorder(TrainerPipeline):
         df = self.batch_data.pred_df().dropna(how = 'all').query('date in @self.data.test_full_dates')
         if df.empty:
             return
-        if (which_output := self.trainer.model_param.get('which_output' , 0)) is None:
+        df['submodel'] = self.model_submodel
+        if 'score_stock' in self.batch_output.other:
+            df = pd.concat((
+                df.assign(pred=df['pred.0']),
+                df.assign(pred=df['pred.1'], submodel=f'{self.model_submodel}_stock'),
+            ), ignore_index=True)
+        elif (which_output := self.trainer.model_param.get('which_output' , 0)) is None:
             df['pred'] = df.loc[:,[col for col in df.columns if col.startswith('pred.')]].mean(axis=1)
         else:
             df['pred'] = df[f'pred.{which_output}']
-        df = df.assign(model_num = self.model_num , submodel = self.model_submodel , model_date = self.model_date , batch_idx = self.batch_idx)
+        df = df.assign(model_num = self.model_num , model_date = self.model_date , batch_idx = self.batch_idx)
         df = df.loc[:,self.PRED_KEYS + self.PRED_IDXS + self.PRED_COLS]
         self.pred_dict[self.pred_idx] = df
 
@@ -373,8 +380,9 @@ class PredRecorder(TrainerPipeline):
             pairs = pd.read_feather(paths[0], columns=['date', 'submodel']).drop_duplicates()
         except (OSError, ValueError, KeyError):
             return False
-        counts = pairs[pairs.submodel.isin(self.config.submodels)].groupby('date').size()
-        return bool(np.isin(dates, counts.index[counts == len(self.config.submodels)]).all())
+        names = evaluation_score_names(self.config)
+        counts = pairs[pairs.submodel.isin(names)].groupby('date').size()
+        return bool(np.isin(dates, counts.index[counts == len(names)]).all())
 
     def completed_test_node(self, model_date: int, model_num: int) -> bool:
         if (not self.can_skip_test_nodes or self.retrained_models or self.test_predictions_purged):

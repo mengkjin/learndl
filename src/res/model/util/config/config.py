@@ -347,6 +347,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             raise ValueError('train.label_normalization must be raw, standardize or standardize_first')
         if self.model_module == 'astgnn':
             self.check_astgnn_config()
+        elif self.model_module == 'astgnn_base':
+            self.check_astgnn_base_config()
         elif self.model_module in ('stock_jepa', 'stock_jepa_full'):
             self.check_stock_jepa_config()
         elif self.model_module == 'master':
@@ -435,6 +437,23 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             horizons.append(sum(horizon))
         if self.skip_horizon <= max(horizons):
             raise ValueError('astgnn train.skip_horizon must be strictly greater than max(label lag + days)')
+
+    def check_astgnn_base_config(self) -> None:
+        """A common-return target uses one complete date and signal-date risk exposures."""
+        if self.sample_method != 'sequential':
+            raise ValueError('astgnn_base requires sequential sampling of complete daily cross sections')
+        if self.input_type != 'data' or sorted(self.input_data_types) != ['day', 'indus', 'style']:
+            raise ValueError('astgnn_base requires daily market, industry and style inputs')
+        lens, steps = self.seq_lens, self.seq_steps
+        if lens['indus'] != 1 or lens['day'] != lens['style'] or steps['day'] != steps['style']:
+            raise ValueError('astgnn_base requires matched day/style histories and one signal-date industry row')
+        if len(self.labels) != 1:
+            raise ValueError('astgnn_base expects one total-return label')
+        horizon = LabelSpec.parse(self.labels[0]).horizon
+        if horizon is None:
+            raise ValueError(f'Cannot validate astgnn_base label horizon: {self.labels[0]}')
+        if self.skip_horizon <= sum(horizon) or self['train.dataloader.purge_horizon'] < sum(horizon):
+            raise ValueError('astgnn_base requires the entire forward return to precede validation and testing')
 
     def check_master_config(self) -> None:
         """Protect the as-of universe and the units of the rolling day features."""

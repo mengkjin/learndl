@@ -13,6 +13,7 @@ from src.proj import CALENDAR, Const, Logger
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
 from src.res.model.util.lifecycle import ModelLifecycle
+from src.res.model.util.prediction_scores import evaluation_score_names
 from src.res.model.util.hidden_provenance import checkpoint
 from src.res.model.util.hidden_source import HiddenSourceError, resolve_hidden_sources
 from src.shared.model_provenance import metadata_path, read_properties
@@ -132,7 +133,7 @@ def _metric_gaps(config: ModelConfig, base: Path, covered: list[int], receipt: d
     if not mature:
         return []
     complete = _complete_metric_dates(stats, (stat.st_size, stat.st_mtime_ns),
-                                      tuple(config.model_num_list), tuple(config.submodels))
+                                      tuple(config.model_num_list), tuple(evaluation_score_names(config)))
     return [day for day in mature if day not in complete]
 
 
@@ -216,7 +217,7 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     receipt = state if state.get('version') == 2 and isinstance(state.get('coverage'), dict) else {}
     changed_after = min((node for node, number in EvaluationResume.pending_nodes(state)
                          if number in config.model_num_list), default=99991231)
-    coverage = _test_coverage(model.base, config.submodels, config.model_num_list, receipt) if tests else {}
+    coverage = _test_coverage(model.base, evaluation_score_names(config), config.model_num_list, receipt) if tests else {}
     missing_tests = []
     for day in tests:
         index = bisect_left(wanted, day) - 1

@@ -28,7 +28,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial, cached_property
 
-from src.proj import CALENDAR , DB , Base , Logger
+from src.proj import CALENDAR , DB , Base , Const , Logger
 
 from src.res.model.util.label_spec import LabelSpec, parse_labels
 from src.data import DataBlock
@@ -53,6 +53,7 @@ class ModuleDataConfig:
     factor_sequence_view: str = "full"
     factor_sequence_label_snapshot: str | None = None
     factor_sequence_dataset: str | None = None
+    require_observed_risk: bool = False
     use_day_universe: bool = False
 
     def __post_init__(self):
@@ -78,6 +79,7 @@ class ModuleDataConfig:
             self.filter_secid == other.filter_secid and
             self.filter_date == other.filter_date and
             self.dtype == other.dtype and
+            self.require_observed_risk == getattr(other, 'require_observed_risk', False) and
             self.use_day_universe == getattr(other, 'use_day_universe', False) and
             self.factor_sequence_label_snapshot == getattr(other, "factor_sequence_label_snapshot", None) and
             self.factor_sequence_view == getattr(other, "factor_sequence_view", "full") and
@@ -141,6 +143,7 @@ class ModuleData(Base.BoundLogger):
         indent: int = 1, vb_level: Base.lit.VerbosityLevel = 2, dtype=torch.float,
         factor_sequence_dataset: str | None = None, factor_sequence_view: str = "full",
         factor_sequence_label_snapshot: str | None = None,
+        require_observed_risk: bool = False,
         use_day_universe: bool = False,
     ) -> ModuleData:
         config = ModuleDataConfig(
@@ -155,6 +158,7 @@ class ModuleData(Base.BoundLogger):
             dtype=ModuleDataConfig.get_torch_dtype(dtype),
             factor_sequence_label_snapshot=factor_sequence_label_snapshot,
             factor_sequence_dataset=factor_sequence_dataset, factor_sequence_view=factor_sequence_view,
+            require_observed_risk=require_observed_risk,
             use_day_universe=use_day_universe,
         )
         if factor_sequence_label_snapshot and (not factor_sequence_dataset or config.y_labels != ["std_lag1_10"]):
@@ -277,6 +281,7 @@ class ModuleData(Base.BoundLogger):
         return self.date[(self.date >= start) & (self.date <= end)][::step]
 
     resume_bounds: tuple[int, int] | None = None
+    observed_risk: torch.Tensor | None = None
 
     def target_start_end(self) -> tuple[int, int]:
         """
@@ -314,20 +319,41 @@ class ModuleData(Base.BoundLogger):
         self._init_data()
         self._load_blocks()
         self._align_blocks()
+        if self.config.require_observed_risk:
+            self.observed_risk = self._observed_risk_mask()
         self._load_norms()
         self._load_factor()
         from src.data.preprocess import DIRECT_FFILL_DATABLOCK_KEYS
         exclude = ["y", "factorseq", *SHARED_INPUT_KEYS]
+        if self.config.require_observed_risk:
+            exclude.append('indus')
         DataBlock.blocks_ffill(
             self.blocks , exclude = exclude , direct_ffill_keys = DIRECT_FFILL_DATABLOCK_KEYS ,
         )
         self.loaded = True
         return self
 
+    def _observed_risk_mask(self) -> torch.Tensor:
+        """Keep original signal-date membership and size before any history fill."""
+        for key, names in (('style', Const.Factor.RISK.style), ('indus', Const.Factor.RISK.indus)):
+            block = self.blocks[key]
+            if block.shape[2] != 1 or len(set(block.feature)) != len(block.feature) or not set(names).issubset(block.feature):
+                raise ValueError(f'{key} requires daily named CNE5 exposure columns: {names}')
+            self.blocks[key] = block.align_feature(names, inplace=True)
+        indus = self.blocks['indus'].values[:, :, 0]
+        size = self.blocks['style'].values[:, :, 0, Const.Factor.RISK.style.index('size')]
+        valid = torch.isfinite(size)
+        # Limit temporaries on the full multi-year industry panel.
+        for start in range(0, indus.size(1), 64):
+            group = indus[:, start:start + 64]
+            valid[:, start:start + 64] &= (group.eq(0) | group.eq(1)).all(-1) & group.sum(-1).eq(1)
+        return valid
+
     def _init_data(self) -> ModuleData:
         self.__dict__.pop("x", None)
         self.__dict__.pop("y", None)
         self.__dict__.pop("label_coverage", None)
+        self.observed_risk = None
         self.blocks.clear()
         self.norms.clear()
         return self
@@ -341,7 +367,8 @@ class ModuleData(Base.BoundLogger):
         date = self.date_filter(CALENDAR.range(*self.target_start_end()))
         # Prediction membership comes from information available at the signal date.
         # A recent listing need not have an observed forward return yet.
-        use_prices = self.config.use_day_universe or {'day', 'market63'}.issubset(self.data_type_list)
+        use_prices = (self.config.use_day_universe or self.config.require_observed_risk
+                      or {'day', 'market63'}.issubset(self.data_type_list))
         price_key = 'dayohlcv' if 'dayohlcv' in self.data_type_list else 'day'
         price_grid = self.load_one(price_key, dates=date) if use_prices or price_key == 'dayohlcv' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)

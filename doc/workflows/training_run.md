@@ -24,6 +24,8 @@ The [daily ASTGNN Top50 worklist](../../configs/schedule/worklists/astgnn_day_to
 
 The [GRU increment worklist](../../configs/schedule/worklists/astgnn_day_increment.yaml) runs seven daily fits followed by nine fixed readouts. It combines the four label/readout experiments with the paired z5 graph experiments. See the [model definitions and graph diagnostics](../modules/nn_models.md#incremental-signals-for-the-frozen-daily-gru).
 
+The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) fits and tests A, B and C in order with sparse mode and step 2. Each builds its own weights from scratch and selects its own `best` checkpoint. B and C each run three phases within a single attempt. C evaluates its two rankings from that checkpoint. See the [three objectives and score definitions](../modules/nn_models.md#daily-astgnn-industry-and-size-return-decomposition).
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
@@ -43,7 +45,7 @@ train:
 ```
 
 - The framework adds one `PhaseController` and removes ordinary `EarlyStoppage`. A plan alongside Global2Top raises a configuration error. Schedules without `train.phases` retain their existing callbacks. Saved builds use their saved plan on resume, including builds that predate this option.
-- The sum of phase caps must fit within `train.max_epoch`. Override the model's `min_epochs`, `patience` and `min_delta` per entry. Set `patience: null` to disable the default plateau rule. Unused epochs expire. Quick and short runs scale down the budgets, keeping at least one epoch per entry.
+- The sum of phase caps must fit within `train.max_epoch`. Override the model's `min_epochs`, `patience` and `min_delta` per entry. Set `patience: null` to disable the default plateau rule. Unused epochs expire. Quick and short runs scale down the budgets, keeping at least one epoch per entry. For B/C the default quick budget gives 4/6/10 and the short test gives 1/1/1.
 - Each subsequent phase starts from `init_from: previous_best` by default. Use `last` for the last epoch. The default `optimizer: reset` creates a fresh optimizer and scheduler with the attempt's learning-rate multiplier times the phase multiplier. With `optimizer: keep`, inherit the same checkpoint's optimizer and scheduler with compatible parameter groups and no new rate multiplier.
 - The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
 

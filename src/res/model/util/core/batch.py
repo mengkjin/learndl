@@ -158,7 +158,7 @@ class BatchInput:
 
     @property
     def label0(self) -> np.ndarray:
-        label = self.y.cpu().squeeze().numpy()
+        label = self.y.cpu().numpy()
         if label.ndim == 1:
             return label
         elif label.ndim == 2:
@@ -305,7 +305,12 @@ class BatchOutput:
         narrow_df = False , colnames : Base.alias.NamesType = None , colname_prefix : str = '' ,
         **kwargs
     ):
-        pred = self.pred.cpu().numpy()
+        pred = self.pred
+        # An unnamed representation exposes both C scores. A named production
+        # prediction and all training metrics continue to use the primary score.
+        if colnames is None and 'score_stock' in self.other:
+            pred = torch.cat((pred, self.other['score_stock']), dim=1)
+        pred = pred.cpu().numpy()
         if pred.ndim == 1: 
             pred = pred[:,None]
         assert pred.ndim == 2 , pred.shape

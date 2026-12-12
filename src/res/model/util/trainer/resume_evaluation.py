@@ -18,6 +18,7 @@ from src.res.factor.fmp.builder import FMP_RESUME_VERSION, PortfolioBuilder
 from src.res.factor.util.classes.analysis_inputs import LABEL
 from src.shared.numeric.factor_groups import GROUPING_VERSION
 from src.res.model.util.data.module_data import ModuleData
+from src.res.model.util.prediction_scores import evaluation_score_names
 
 __all__ = ['EvaluationResume', 'evaluation_label_state']
 
@@ -92,7 +93,7 @@ class EvaluationResume:
             identity = [dict(cfg.Param), dict(cfg.algo_config.Param), cfg.beg_date,
                                      cfg.end_date, trainer.use_data, Const.Model.resume_test_start,
                                      Const.Model.resume_fmp, Const.Model.resume_fmp_account,
-                                     Const.Model.resume_factor_perf, cfg.model_num_list, cfg.submodels, FMP_RESUME_VERSION, GROUPING_VERSION,
+                                     Const.Model.resume_factor_perf, cfg.model_num_list, evaluation_score_names(cfg), FMP_RESUME_VERSION, GROUPING_VERSION,
                                      cfg.value_dict.get('lifecycle_effective', {}).get('dependencies')]
             self.identity_fields = identity
             self._refresh_identity()
@@ -129,7 +130,7 @@ class EvaluationResume:
     def missing_metrics(self):
         assert self.basic is not None
         frame = pd.read_feather(self.test_df)
-        return self.basic.pending_dates(frame, self.dates, self.config.model_num_list, self.config.submodels)
+        return self.basic.pending_dates(frame, self.dates, self.config.model_num_list, evaluation_score_names(self.config))
 
     def label_state(self, dates):
         return evaluation_label_state(dates, predict=self.use_data == 'predict')
@@ -300,7 +301,7 @@ class EvaluationResume:
         for task in tasks:
             folder = self.detail.snap_folder / f'{task}_fmp_test' / FMP_RESUME_VERSION
             category = 'top' if task == 't50' else task
-            for submodel in self.config.submodels:
+            for submodel in evaluation_score_names(self.config):
                 name = PortfolioBuilder.get_full_name(category, submodel, 'univ', n_best=50).lower()
                 pairs.append((folder / 'portfolio' / f'{name}.feather', folder / 'account' / f'{name}.tar'))
         if not pairs or not all(p.is_file() for pair in pairs for p in pair):
@@ -382,7 +383,7 @@ class EvaluationResume:
                     return None
             input_stamps.extend(((fit_path, fit_stamp), (predict_path, predict_stamp)))
         active_nodes = [node for node in nodes if node < last]
-        evidence = self.saved.get('coverage', {}) if self.saved.get('submodels') == sorted(cfg.submodels) else {}
+        evidence = self.saved.get('coverage', {}) if self.saved.get('submodels') == sorted(evaluation_score_names(cfg)) else {}
         for number, param in enumerate(cfg.model_param):
             if any(int(value) != 1 for key, value in param.items() if key.endswith('_seq_len')):
                 return None  # Additional pre-test batches may be needed for stateful inputs.
@@ -440,7 +441,7 @@ class EvaluationResume:
         groups = [self.preds_folder.glob(f'{member}.*.feather') for member in self.config.model_num_list]
         if self.avg_folder is not None:
             groups.append(self.avg_folder.glob('*.feather'))
-        expected = sorted(map(str, self.config.submodels))
+        expected = sorted(evaluation_score_names(self.config))
         previous = self.saved.get('coverage', {}) if self.saved.get('submodels') == expected else {}
         previous = previous | self.coverage
         self.coverage = {}
@@ -503,7 +504,7 @@ class EvaluationResume:
                     dates=self.dates.tolist(), dates_digest=_digest(self.dates.tolist()), market=self.market, outputs=self.outputs(),
                     pending=missing.tolist(), label_state=labels, hidden_inputs=self.hidden_inputs,
                     hidden_windows=self.hidden_windows, hidden_plan=_digest(self.identity_fields),
-                    submodels=sorted(map(str, self.config.submodels)),
+                    submodels=sorted(evaluation_score_names(self.config)),
                     coverage=self.saved['coverage'] if self.route == 'metrics' else self.coverage,
                     basic_outputs=self.basic_outputs(),
                     plot_current=self.saved.get('plot_current') if self.probe_only else plot_generated))

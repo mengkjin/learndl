@@ -45,6 +45,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
 - Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.
 - New architectures: subclass `BaseNNModel` in `src/res/algo/nn/`, implement `forward(batch: BatchInput)` — auto-registered by class name.
+- For staged NN training, define phase behavior and freezing in the model with `TrainingPhaseMixin`. Set the order and budgets in [train.phases](doc/workflows/training_run.md#training-phase-schedules). The shared `PhaseController` handles transitions and is incompatible with Global2Top.
 
 ## Backtesting and strategies
 - Model all trading costs: commission, slippage, stamp duty, suspension limits.

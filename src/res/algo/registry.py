@@ -27,6 +27,7 @@ NN_MODULES = {
     'master': 'master.MASTER',
     'tft': 'TFT.TemporalFusionTransformer',
     'astgnn': 'gnn.Astgnn',
+    'astgnn_base': 'astgnn_base.AstgnnBase',
     'stock_jepa': 'stock_jepa.StockJEPA',
     'stock_jepa_full': 'stock_jepa_full.StockJEPAFull',
     'resnet_gru': 'resnet_gru.resnet_gru',

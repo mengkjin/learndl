@@ -23,6 +23,8 @@ Use the existing `forward`, `loss` and optional `accuracy` methods for phase-dep
 
 The [PhaseController](../../src/res/model/callback/fit/phase_controller.py) compares each validation result with the best result for that phase. The minimum improvement controls patience. The exact best checkpoint remains eligible for transfer even if its improvement is smaller. Optional `phase_ready(context)` can refine `context.default_ready` using read-only current metrics, best metrics, history and stale count. The controller enforces the schedule's minimum and maximum durations. Phase names may repeat, with separate counters and histories for each occurrence.
 
+See [phase schedules](../workflows/training_run.md#training-phase-schedules) for execution rules and [AstgnnBase](../../src/res/algo/nn/model/astgnn_base.py) for a complete example.
+
 ## Daily MASTER
 
 The [MASTER guide](master.md) covers the 24-feature baseline, Qlib Alpha158 and Alpha360 inputs, market gate, full and low-rank peer attention, matched controls and GPU test. The model accepts one daily stock cross section and one shared market row. Stocks without observed returns can supply context during fitting.
@@ -98,3 +100,27 @@ The last three fits are paired z5 runs. They share a fresh initialization (seed 
 Both gated variants initialize the shared scalar g to zero, keep the control's local beta readout initialization, and share the gate across the two window endpoints. The alpha head still consumes only the stock's own encoded state. The first training batch of each epoch logs the window-end gate, the norm ratio of gated neighbor message to local state, and the mean effective neighbor count (inverse sum of squared attention weights per stock, zero for a singleton). The z5 diagnostic also logs the cosine of the combined weighted R², correlation and turnover gradients with the MSE gradient on the shared GRU. These are sampled diagnostics. Compare the two gated candidates against the fresh paired control and its GRU blend; the archived z5 blend is a separate historical reference.
 
 The nine [fixed readouts](../../configs/schedule/linear/gru_increment) use GRU directory 2, model 0, checkpoint `best` (`gru_day_new_best@2`, historical build `build20261125.074543.0`). Verify this build identity on the evaluation machine. One readout uses the GRU alone. Eight combine daily percentile scores with fixed weights of 80% GRU and 20% satellite, including the archived `astgnn_day_z5_no_graph` as a control. The seven fits and nine readouts have distinct model directories. Compare blends over dates where both sources exist and on their common finite stocks. The generic linear loader can otherwise return a score on a date with just one source. The two target families each select checkpoints on their own first target. All nine final readouts use the same ten-day evaluation label.
+
+### Daily ASTGNN industry and size return decomposition
+
+The [A/B/C worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) runs three independent daily GRUs registered as `astgnn_base`. Each uses 30 sessions of daily market and CNE5 style features. Eligibility uses the same signal-date industry and size exposures across all three runs. The label `z` is the adjusted close return from T+1 to T+6, standardized across eligible stocks on the signal date. The common target `c` is the equal-weight least-squares projection of `z` onto that day's industry indicators and size exposure. The stock-specific target is `z - c`. Both components retain the scale of `z`.
+
+| Schedule | Stock-head target | Common-head target | Ranking in the test report |
+| --- | --- | --- | --- |
+| `astgnn_day_base_a` | Total `z` | — | Stock score (`best`) |
+| `astgnn_day_base_b` | Total `z` | Common `c` | Stock score (`best`) |
+| `astgnn_day_base_c` | Stock-specific `z - c` | Common `c` | Sum (`best`) and stock score (`best_stock`) |
+
+The common head predicts an industry return from the industry's mean GRU state and a size slope from the whole date's mean GRU state. Signal-date exposures map those estimates to stocks. Realized forward returns enter only the training targets. C evaluates both rankings from a single checkpoint selected by the validation Spearman correlation of its summed score with `z`.
+
+A keeps the original single-head training path. The [B](../../configs/schedule/current/astgnn/astgnn_day_base_b.yaml) and [C](../../configs/schedule/current/astgnn/astgnn_day_base_c.yaml) schedules use the same three phases.
+
+| Phase | Trainable modules | Objective | Validation monitor | Min / max epochs | Patience |
+| --- | --- | --- | --- | --- | --- |
+| `common` | Input projection, GRU, industry and size heads | MSE against `c` | Common MSE | 10 / 40 | 10 |
+| `stock` | Stock head only | MSE against B's `z` or C's `z - c` | Stock MSE | 10 / 60 | 15 |
+| `joint` | All modules | Sum of equally weighted MSEs | Final score RankIC | 20 / 100 | 20 |
+
+The stock phase holds the learned representation fixed. Joint training can change it again at 0.2 times the base learning rate. Saved B/C configurations without a phase plan retain joint training throughout.
+
+The schedules share seed 42 with date/attempt pairing, a 2,400-session training window, a 200-epoch cap per attempt and the same chronological split and purging as the previous z5 controls. The sparse lifecycle uses step 2. Each schedule starts a fresh build with weight transfer disabled.

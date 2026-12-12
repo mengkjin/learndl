@@ -160,6 +160,7 @@ class DataModule(Base.BoundLogger):
             dtype = self.config.precision,
             factor_sequence_label_snapshot=self.config.Param.get('input.factor_sequence.label_snapshot'),
             factor_sequence_dataset=self.config.Param.get('input.factor_sequence.dataset'),
+            require_observed_risk=self.config.model_module == 'astgnn_base',
             use_day_universe=self.config.model_module == 'stock_jepa_full',
             factor_sequence_view=self.config.Param.get('input.factor_sequence.view','full'))
 
@@ -534,6 +535,8 @@ class DataModule(Base.BoundLogger):
         if max_nan > 0:
             autofill_kw = self.config.input_verify_x_autofill
             for key in self.input_keys_data:
+                if key == 'indus' and self.datas.observed_risk is not None:
+                    continue  # Membership is always the observed signal-date row.
                 if key in x_full and key not in ("factorseq", *SHARED_INPUT_KEYS):
                     # week-like packs: axis=1 only; 15m/30m: stretch date×inday
                     stretch = not PrePros.use_direct_ffill(key)
@@ -582,6 +585,9 @@ class DataModule(Base.BoundLogger):
                 observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
                 # Apply the loader's existing >50-stock minimum at date level.
                 eff_mask &= observed.sum(dim=0) > 50
+        if self.datas.observed_risk is not None:
+            assert eff_mask is not None
+            eff_mask &= self.datas.observed_risk[:, self.d0:self.d1][:, self.step_idx]
         self._memory_mark(
             'loader_static_effective_samples_end',
             effective_shape=list(eff_mask.shape) if eff_mask is not None else None,

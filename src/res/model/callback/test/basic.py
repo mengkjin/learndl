@@ -12,6 +12,7 @@ from typing import Any, cast
 from src.proj import Save , Load
 
 from src.res.model.util import BaseCallBack
+from src.res.model.util.prediction_scores import evaluation_score_names
 
 __all__ = ['BasicTestResult', 'basic_group_stats']
 
@@ -112,7 +113,8 @@ class BasicTestResult(BaseCallBack):
         if target_dates is None:
             for node, member in self.record.retrained_models:
                 df = df.loc[~((df.model_num == member) & (df.date > node))]
-            target_dates = BasicTestResult.pending_dates(df, self.test_full_dates, self.config.model_num_list, self.config.submodels)
+            target_dates = BasicTestResult.pending_dates(
+                df, self.test_full_dates, self.config.model_num_list, evaluation_score_names(self.config))
             preds = self.record.get_preds(target_dates)
         else:
             preds = self.record.read_metric_preds(target_dates)

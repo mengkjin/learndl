@@ -1,0 +1,37 @@
+env:
+  random_seed: 42
+
+model:
+  module: astgnn_base
+  beg_date: 20170103
+  end_date: 20261112
+  window: 2400
+  labels: [y_raw5@rtn_lag1_5]
+  submodels: [best]
+  special: {paired_fit_seed: true}
+
+input:
+  type: data
+  data.types: day+indus+style
+  sequence.lens: {day: 30, indus: 1, style: 30}
+  sequence.steps: {day: 1, indus: 1, style: 1}
+
+train:
+  max_epoch: 200
+  phases:
+    - {name: common, max_epochs: 40}
+    - {name: stock, max_epochs: 60}
+    - {name: joint, max_epochs: 100, lr_multiplier: 0.2}
+  trainer.transfer: false
+  trainer.gradient.clip_value: null
+  callbacks: [StatusLogger, BasicTestResult, DetailedAlphaAnalysis, EarlyStoppage, BadAttemptRetrain, CallbackTimer, MemoryOptimization, ActivationCheckpointing, SummaryWriter]
+  torch_compile: false
+  label_normalization: standardize_first
+  skip_horizon: 22
+  dataloader.purge_horizon: 21
+  dataloader.sample_method: sequential
+  criterion.weight: {fit: equal, test: equal}
+
+algo:
+  astgnn_base:
+    variant: auxiliary

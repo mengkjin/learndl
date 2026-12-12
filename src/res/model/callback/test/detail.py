@@ -19,6 +19,7 @@ from src.proj.bases import TestType
 from src.res.factor.util import StockFactor 
 from src.res.factor.api import FactorTestAPI
 from src.res.model.util import BaseCallBack
+from src.res.model.util.prediction_scores import evaluation_score_names
 
 __all__ = ['DetailedAlphaAnalysis']
 
@@ -87,7 +88,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def figure_vb_levels(self) -> dict[str,Any]: return {k:v for k,v in self.FIGURE_VB_LEVELS.items() if k in self.test_figures}
     @property
     def factor_names(self) -> list[str] | Any: 
-        return self.trainer.model_submodels
+        return evaluation_score_names(self.config)
     @property
     def test_dates(self) -> np.ndarray: return self.trainer.data.test_full_dates
 

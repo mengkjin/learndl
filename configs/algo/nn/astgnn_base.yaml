@@ -1,0 +1,6 @@
+variant: single
+hidden_dim: [64]
+dropout: [0.1]
+rnn_layers: [2]
+num_output: [1]
+common_weight: 1.0
