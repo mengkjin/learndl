@@ -13,6 +13,7 @@ from typing import TypedDict
 from src.automation.artifact_exchange.core import Config
 from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.console import logger
+from src.automation.remote_operations.protocol import Pairing
 from src.shared.file_ops import atomic_json, real_tree
 from src.shared.resource.host import sample_resources
 
@@ -101,6 +102,10 @@ def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostS
             or not host or generation is None or sampled_at is None
             or not 0 < generation <= sampled_at <= now + 10):
         return None
+    available = data.get('capabilities')
+    capabilities = ['host_summary']
+    if isinstance(available, list) and 'remote_inspect' in available:
+        capabilities.append('remote_inspect')
     installation = _mapping(data.get('installation'))
     git = _mapping(data.get('git'))
     queue = _mapping(data.get('queue'))
@@ -127,7 +132,7 @@ def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostS
                              'next_at': _number(service.get('next_at'))}
     return {
         'schema': 1, 'source_host': host, 'sampled_at': sampled_at, 'generation': generation,
-        'capabilities': ['host_summary'],
+        'capabilities': capabilities,
         'installation': {'state': _enum(installation.get('state'), {'current', 'drift', 'pending'}),
                          'checked_at': _number(installation.get('checked_at'))},
         'git': {'checkout': _revision(git.get('checkout')), 'upstream': _revision(git.get('upstream')),
@@ -229,7 +234,15 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         upstream = _mapping(patch.get('upstream'))
         status = _read(runtime / 'scheduling' / 'installation-check.json')
         event = status.get('event')
+        capabilities = ['host_summary']
+        try:
+            Pairing.load(config)
+        except (OSError, ValueError):
+            pass
+        else:
+            capabilities.append('remote_inspect')
         raw: dict[str, object] = {
+            'capabilities': capabilities,
             'schema': 1, 'source_host': config.source_host, 'sampled_at': now, 'generation': psutil.boot_time(),
             'git': {'checkout': checkout.get('revision'), 'upstream': upstream.get('revision'),
                     'upstream_sampled_at': upstream.get('sampled_at')},

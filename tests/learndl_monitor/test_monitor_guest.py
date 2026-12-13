@@ -279,6 +279,27 @@ class GuestAccessTest(unittest.TestCase):
             self.assertEqual(request(api, {'action':'resume','scope':'system'}, guest=False)[0], 200)
             self.assertEqual(json.loads(marker.read_text()), before)
 
+    def test_remote_inspection_uses_admin_route_only(self):
+        from src.api.pkgs import RemoteAPI
+
+        instances = MagicMock(state=self.state / 'experiments')
+        instances.state.mkdir()
+        instances.discover.return_value = []
+        with (patch.object(experiments, 'Instances', return_value=instances),
+              patch.object(experiments, 'Manager'), patch.object(experiments, 'STATE', self.state)):
+            request = self.handler(experiments, 8505, experiments.main)
+        with (patch.object(RemoteAPI, 'submit', return_value={'status': 'pending'}) as submit,
+              patch.object(RemoteAPI, 'status', return_value=None) as status):
+            self.assertEqual(request('/api/remote-inspect', {'host': 'server'})[0], 403)
+            submit.assert_not_called()
+            self.assertEqual(request('/api/remote-inspect', {'host': 'server', 'operation': 'other'}, guest=False)[0], 409)
+            submit.assert_not_called()
+            self.assertEqual(request('/api/remote-inspect', {'host': 'server'}, guest=False)[0], 200)
+            submit.assert_called_once_with('host.inspect', expected_host='server')
+            identity = '1' * 32
+            self.assertEqual(request('/api/remote-inspect', {'host': 'server', 'request_id': identity}, guest=False)[0], 200)
+            status.assert_called_once_with(identity, expected_host='server')
+
     def test_archive_resource_totals_use_visible_services(self):
         from src.api.learndl_monitor.archive.resources import ServiceUsage
         from src.api.task_monitor.resources import ResourceSnapshot

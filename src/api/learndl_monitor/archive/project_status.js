@@ -2,7 +2,9 @@
 function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, showTasks, showDetails}) {
   let data, localServer, error, pending, sampled = -Infinity, lang = language;
   const expanded = new Set();
-  let selectedHost;
+  let selectedHost, remoteInspectHost;
+  const inspections = new Map();
+  const pendingHosts = new Set();
   const tr = (zh, en) => lang === 'en' ? en : zh;
   const element = (tag, text) => {
     const node = document.createElement(tag);
@@ -108,6 +110,19 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     }
     return card;
   }
+  async function inspect(host, previous) {
+    pendingHosts.add(host);
+    renderOverview();
+    try {
+      const result = await api('remote-inspect', previous ? {host, request_id:previous} : {host});
+      inspections.set(host, {id:result.request_id ?? previous, state:result.status, receipt:result.receipt});
+    } catch (failure) {
+      inspections.set(host, {id:previous, error:failure.message});
+    } finally {
+      pendingHosts.delete(host);
+      renderOverview();
+    }
+  }
   function renderOverview() {
     overviewHeading.textContent = tr('服务器概览','Server overview');
     const servers = data?.filter(row => !row.local || localServer) ?? [];
@@ -133,8 +148,16 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     const fields = element('dl');
     const field = (name, value) => fields.append(element('dt', name), element('dd', value ?? tr('未知','Unknown')));
     const description = (table, value) => tr(...(Object.hasOwn(table, value) ? table[value] : ['未知','Unknown']));
-    const status = row.summary?.status, queue = status?.queue, gpu = status?.resources;
-    const freshness = row.summary?.freshness;
+    const result = inspections.get(row.host)?.receipt;
+    const candidate = result?.state === 'succeeded' ? result.result : null;
+    const captured = row.summary?.status;
+    const newer = candidate?.source_host === row.host && Number.isFinite(candidate.sampled_at)
+      && candidate.sampled_at > (captured?.sampled_at ?? 0)
+      && candidate.sampled_at <= Date.now() / 1000 + 10;
+    const status = newer ? candidate : captured;
+    const queue = status?.queue, gpu = status?.resources;
+    const age = newer ? Date.now() / 1000 - candidate.sampled_at : 0;
+    const freshness = newer ? (age > 180 ? 'stale' : age > 60 ? 'waiting' : 'current') : row.summary?.freshness;
     field(tr('快照状态','Snapshot status'), freshness ? description({
       current:['近期快照','Recent snapshot'], waiting:['等待新快照','Waiting for a new snapshot'],
       stale:['快照过期','Snapshot expired'],
@@ -189,6 +212,27 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       }
     }
     const actions = element('div');
+    if (!row.local && remoteInspectHost === row.host && status?.capabilities?.includes('remote_inspect')) {
+      const prior = inspections.get(row.host);
+      const checkPending = prior?.id && !prior.receipt && prior.state !== 'denied';
+      const button = element('button', checkPending ? tr('查询原回执','Check receipt') : tr('核查服务器','Inspect server'));
+      button.type = 'button';
+      button.disabled = pendingHosts.has(row.host);
+      button.onclick = () => inspect(row.host, checkPending ? prior.id : null);
+      actions.append(button);
+      if (prior) {
+        const phrase = prior.error ?? (prior.receipt ? description({
+          succeeded:['核查完成','Inspected'], unavailable:['服务器暂无近期摘要','Server has no recent snapshot'],
+          rejected:['核查被拒绝','Inspection rejected'],
+        }, prior.receipt.state) : description({pending:['等待服务器回执','Awaiting receipt'],
+          uncertain:['送达待核实','Delivery uncertain'], denied:['服务器拒绝请求','Server rejected the request']},
+          prior.state ?? 'pending'));
+        field(tr('主动核查','Active inspection'), [phrase, prior.id].filter(Boolean).join(' · '));
+        if (prior.receipt?.result?.sampled_at != null) {
+          field(tr('核查数据时间','Inspected data time'), date(prior.receipt.result.sampled_at));
+        }
+      }
+    }
     for (const [title, action] of [
       [tr('版本与补丁','Versions and patches'), () => showDetails('archive-versions')],
       [tr('任务中心','Task Center'), () => showTasks(row.host)],
@@ -233,6 +277,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       const result = await api('project-status');
       data = result.hosts;
       localServer = result.local_server === true;
+      remoteInspectHost = result.remote_inspect_host;
       error = '';
     } catch (failure) {
       error = tr('读取版本信息失败。','Could not load version information.') + ' ' + failure.message;

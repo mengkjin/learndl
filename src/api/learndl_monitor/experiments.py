@@ -555,8 +555,14 @@ def main():
                 from src.proj import MACHINE
 
                 local_server = MACHINE.platform_server
-                hosts = project_status(ROOT, runtime_dir().parent, guest=is_guest(self.headers), local_server=local_server)
-                self.reply({'hosts': hosts, 'local_server': local_server})
+                guest = is_guest(self.headers)
+                hosts = project_status(ROOT, runtime_dir().parent, guest=guest, local_server=local_server)
+                paired = None
+                if not guest and not local_server:
+                    from src.api.pkgs import RemoteAPI
+
+                    paired = RemoteAPI.paired_host()
+                self.reply({'hosts': hosts, 'local_server': local_server, 'remote_inspect_host': paired})
             elif self.path == '/api/watchdog-status':
                 from src.api.learndl_monitor.archive.watchdog_status import watchdog_status
                 from src.automation.scheduling.config import runtime_dir
@@ -625,7 +631,7 @@ def main():
             control_write = self.path.startswith('/api/control/') and control_path in (
                 'preferences', 'restart-services', 'restart', 'action')
             if (not self.local() or not (task_write or control_write or self.path in (
-                    '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', *model_actions))
+                    '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', '/api/remote-inspect', *model_actions))
                     or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
@@ -638,6 +644,18 @@ def main():
                 if not isinstance(data, dict):
                     raise ValueError('Expected object')
                 guest = is_guest(self.headers)
+                if self.path == '/api/remote-inspect':
+                    if guest:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    from src.api.pkgs import RemoteAPI
+                    host = data.get('host')
+                    if not isinstance(host, str) or not host:
+                        raise ValueError('A paired server is required')
+                    if set(data) == {'host'}:
+                        return self.reply(RemoteAPI.submit('host.inspect', expected_host=host))
+                    if set(data) == {'host', 'request_id'} and isinstance(identity := data['request_id'], str):
+                        return self.reply({'receipt': RemoteAPI.status(identity, expected_host=host)})
+                    raise ValueError('Invalid remote inspection request')
                 if self.path == '/api/watchdog-pause':
                     from src.api.learndl_monitor.archive.watchdog_pause import change_pause
                     from src.proj import MACHINE

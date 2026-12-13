@@ -82,6 +82,19 @@ class RemoteOperationsTest(unittest.TestCase):
         with self.assertRaisesRegex(ProtocolError, 'already has different content'):
             accept(self.linux, peer.sign('request', altered))
 
+    def test_forged_receipt_cannot_replace_a_valid_receipt(self):
+        from src.automation.remote_operations.protocol import canonical
+        from src.shared.file_ops import atomic_bytes
+
+        client = OperationsClient(self.mac)
+        sent = client.submit('host.inspect', prefer_ssh=False)
+        self.assertEqual(mailbox_tick(self.linux), 1)
+        original = client.status(sent['request_id'])
+        receipt_path, = self.share.glob('remote_operations/*/receipts/*.json')
+        signed = read_message(receipt_path)
+        atomic_bytes(receipt_path, canonical(dict(signed, tag='0' * 64)))
+        self.assertEqual(OperationsClient(self.mac).status(sent['request_id']), original)
+
     def test_denied_ssh_has_no_automatic_ticket_fallback(self):
         from subprocess import CompletedProcess
         client = OperationsClient(self.mac)
