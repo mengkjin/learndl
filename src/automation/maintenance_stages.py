@@ -1,8 +1,10 @@
 """Reconcile continuous maintenance plans and archive durable stage reports."""
 from __future__ import annotations
 
-__all__ = ['reconcile', 'StageReports', 'stage', 'namespace', 'bounds', 'progress', 'stage_changed', 'receipt_revisions',
-           'confirm_stage_group', 'stat_receipt_dates']
+__all__ = [
+    'reconcile', 'StageReports', 'stage', 'namespace', 'bounds', 'progress', 'stage_changed',
+    'receipt_revisions', 'confirm_stage_group', 'stat_receipt_dates', 'rebuild_data_block',
+]
 
 from bisect import bisect_left, bisect_right
 from contextlib import closing, contextmanager
@@ -14,7 +16,7 @@ import re
 import threading
 import time
 from uuid import uuid4
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Literal, TextIO
 
 if TYPE_CHECKING:
     from src.automation.maintenance_work import Job
@@ -381,6 +383,23 @@ def progress(guard, count, detail):
     reporter = getattr(guard, 'stage_reports', None)
     if isinstance(reporter, StageReports):
         reporter.progress(count, detail)
+
+
+def rebuild_data_block(
+    job, revision: str, frame: Literal['fit', 'predict'], key: str, *,
+    repair_bounds: tuple[int, int] | None = None, repair_dates: set[int] | None = None,
+    source_stamps: dict[str, int] | None = None,
+) -> bool:
+    """Connect maintenance checkpoints and reporting to the independent DataBlock writer."""
+    from functools import partial
+
+    from src.data.preprocess.nightly_rebuild import RebuildHooks, rebuild_block
+    from src.automation.scheduling.data_maintenance import checkpoint_item, show_progress
+
+    guard = job.guard
+    hooks = RebuildHooks(partial(checkpoint_item, guard), partial(show_progress, guard), partial(progress, guard))
+    return rebuild_block(job, revision, frame, key, repair_bounds=repair_bounds, repair_dates=repair_dates,
+                         source_stamps=source_stamps, hooks=hooks)
 
 
 def stage_changed(guard, name, contract):

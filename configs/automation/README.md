@@ -1033,6 +1033,8 @@ bash runs/install_schedules.sh force --host mengkjin-server   # 预览、确认�
 Linux 验收使用上文 `LEARNDL_SYSTEMD_ACCEPTANCE=1` 命令；本机测试通过不代表已经部署或完成 Linux 隔离验收。
 
 
+Nightly DataBlock rebuilds use the standard preprocessors and keep checkpoints outside the writer lock. Maintenance entry points provide checkpoint and progress callbacks through `maintenance_stages.rebuild_data_block`.
+
 ### Maintenance delay diagnostics
 
 Git checks retain their 60-second interval, with no admission cooldown after an

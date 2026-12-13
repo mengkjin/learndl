@@ -20,7 +20,8 @@ from src.automation.maintenance_stages import (
     stat_receipt_dates,
 )
 from src.automation.nightly_maintenance import log_date_plan
-from src.data.preprocess.nightly_rebuild import rebuild_block, retire_60m
+from src.automation.maintenance_stages import rebuild_data_block as rebuild_block
+from src.data.preprocess.nightly_rebuild import retire_60m
 from src.proj import CALENDAR, DB, Logger
 from src.automation.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
 from src.proj.db.basic import dfHandler

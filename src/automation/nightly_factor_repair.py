@@ -27,7 +27,7 @@ from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
 from src.data.loader.financial_data import financial_observation_cache
-from src.data.preprocess.nightly_rebuild import rebuild_block
+from src.automation.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.proj.db.basic import dfHandler

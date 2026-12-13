@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -191,11 +191,26 @@ class DataMaintenanceTest(unittest.TestCase):
         import numpy as np
         import torch
 
+        from src.automation.maintenance_stages import rebuild_data_block
         from src.automation.nightly_factor_repair import Repair
         from src.data.preprocess import nightly_rebuild as rebuild
         from src.data.util import DataBlock
         from src.proj import Save
         from src.proj.db.io.mmap import ArrayMemoryMap
+
+        writing = False
+
+        @contextmanager
+        def writer(*args):
+            nonlocal writing
+            writing = True
+            try:
+                yield
+            finally:
+                writing = False
+
+        def checkpoint():
+            self.assertFalse(writing)
 
         target = self.root / 'X_holding.mmap'
         days = [20251031, 20251103, 20251104, 20251105]
@@ -207,10 +222,11 @@ class DataMaintenanceTest(unittest.TestCase):
         with (closing(sqlite3.connect(':memory:')) as db,
               patch.object(rebuild.PrePros, 'get_processor', return_value=processor),
               patch.object(DataBlock, 'path_preprocess', return_value=target),
-              patch.object(DataBlock, 'preprocess_lock'),
+              patch.object(DataBlock, 'preprocess_lock', side_effect=writer),
               patch.object(DataBlock, 'preprocess_dates', return_value=index['date']),
               patch.object(rebuild, 'Dates', return_value=[days[1]])):
-            job = Repair(db, Mock(), 0)
+            guard = Mock(side_effect=checkpoint)
+            job = Repair(db, guard, 0)
             publish = ArrayMemoryMap._publish
 
             def interrupt(live, staging):
@@ -221,10 +237,11 @@ class DataMaintenanceTest(unittest.TestCase):
 
             with patch.object(ArrayMemoryMap, '_publish', side_effect=interrupt):
                 with self.assertRaisesRegex(RuntimeError, 'interrupted'):
-                    rebuild.rebuild_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1]))
+                    rebuild_data_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1]))
             self.assertFalse(target.exists())
-            self.assertTrue(rebuild.rebuild_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1])))
-            self.assertTrue(rebuild.rebuild_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1])))
+            self.assertTrue(rebuild_data_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1])))
+            self.assertTrue(rebuild_data_block(job, 'test', 'predict', 'holding', repair_bounds=(days[1], days[1])))
+        guard.assert_called()
         processor.pre_process.assert_called_once_with(days[1], days[1])
         result = ArrayMemoryMap.load(target, index=True)
         self.assertEqual(result['index']['date'].tolist(), days)
