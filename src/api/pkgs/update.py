@@ -71,10 +71,10 @@ class UpdateAPI:
     @classmethod
     def rollback(cls , rollback_date : int):
         """
-        Roll back data and factor layers to *rollback_date* (no model/trading rollback here).
+        Coordinate a rollback after the last trusted trading day.
 
         Args:
-            rollback_date: Calendar-validated trade date (YYYYMMDD).
+            rollback_date: Last trusted trading day (YYYYMMDD). Raw data for that day is retained.
 
         [API Interaction]:
           expose: true

@@ -44,3 +44,9 @@ Explicit data repairs live under `src/data/maintenance`, with task-specific entr
 Quiesce in-flight jobs before updating source and installed module commands together.
 Keep runtime ledgers, locks, request IDs and historical manifests in place; rollback
 requires the matching old source and installation snapshot, not mixed entrypoints.
+
+## 数据与因子回滚
+
+脚本 `scripts/1_autorun/3_rollback_update.py` 与 `UpdateAPI.rollback` 使用同一入口。参数 `rollback_date` 表示最后一个可信交易日。下一交易日才进入原始数据更新范围，备份清理保留可信日及此前的文件。日期必须在最近十个交易日允许的范围内。可信日已达到本次截止日期时，流程直接结束。
+
+回滚入口在首笔写入前检查因子计算能力。当前统一入口遇到不支持回滚的市场、股票、组合或统计因子步骤时会报错并保持数据原状。跨进程的暂停、续跑和全链路重算仍需完成验证，不能用单项更新代替整套回滚。

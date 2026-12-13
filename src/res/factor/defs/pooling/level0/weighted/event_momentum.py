@@ -326,7 +326,6 @@ class event_factor_momentum_test(WeightedPoolingCalculator):
     def calc_factor(self , date : int) -> pd.DataFrame:
         factor_weight = self.get_pooling_weight(date)
         if not np.isin(self.sub_factors , factor_weight.columns).all():
-            self.purge_pooling_weight(confirm = True)
             raise ValueError(f'factor weight is missing for {np.setdiff1d(self.sub_factors , factor_weight.columns)}')
         sfactors = [SignedFactor(factor).eval(date).frame(factor_weight) for factor in self.sub_factors]
         factor_df = pd.concat(sfactors , axis = 1).sum(axis = 1).rename(self.factor_name).reset_index(drop = False)
@@ -368,7 +367,6 @@ class event_factor_momentum(WeightedPoolingCalculator):
     def calc_factor(self , date : int) -> pd.DataFrame:
         factor_weight = self.get_pooling_weight(date)
         if not np.isin(self.sub_factors , factor_weight.columns).all():
-            self.purge_pooling_weight(confirm = True)
             raise ValueError(f'factor weight is missing for {np.setdiff1d(self.sub_factors , factor_weight.columns)}')
         sfactors = [SignedFactor(factor).eval(date).frame(factor_weight) for factor in self.sub_factors]
         factor_df = pd.concat(sfactors , axis = 1).sum(axis = 1).rename(self.factor_name).reset_index(drop = False)

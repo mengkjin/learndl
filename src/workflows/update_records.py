@@ -62,13 +62,14 @@ def wrap_update(update_func : Callable[..., T] , message : str , skip : bool = F
         skip: If true, skip execution and log a skip warning.
     """
     record = _UpdateWrapperRecord.start(update_func , message , skip)
-    if skip:
-        Logger.warning(f'Process [{message.title()}] is Skipped')
-    else:
-        with Logger.Paragraph(message , 3):
-            ret = update_func(*args , **kwargs)
-    record.close()
-    return ret
+    try:
+        if skip:
+            Logger.warning(f'Process [{message.title()}] is Skipped')
+            return None
+        with Logger.Paragraph(message, 3):
+            return update_func(*args, **kwargs)
+    finally:
+        record.close()
 
 def print_update_records():
     """Print the update records during this process."""

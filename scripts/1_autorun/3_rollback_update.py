@@ -10,7 +10,7 @@
 # parameters:
 #   rollback_date : 
 #       type : int
-#       desc : from which date to rollback and update subsequent data (update start at +1 date)
+#       desc : Last trusted trading day (YYYYMMDD). Refresh starts on the next trading session.
 #       required : True
 #       default : 20250814
 

@@ -1212,27 +1212,41 @@ class WeightedPoolingCalculator(PoolingCalculator):
     
     def update_all_factors(self , start : int | None = None , end : int | None = None , overwrite = False) -> None:
         """update all factor data until date"""
-        dates = self.target_dates(start = start , end = end , overwrite = overwrite)
-        self.update_all_pooling_weight(date = end)
+        dates = self.target_dates(start=start, end=end, overwrite=overwrite)
+        if not len(dates):
+            return
+        self.update_all_pooling_weight(date=end, overwrite=overwrite, start=start if overwrite else None)
         for date in dates:
             self.update_day_factor(date , overwrite = overwrite , show_warning = False)
 
-    def update_all_pooling_weight(self , date : int | None = None , overwrite = False) -> None:
-        """update all factor data until date"""
-        target_dates = self.update_calendar.slice(end = date)
-        if not overwrite:
-            old_weights = self.load_pooling_weight()
-            if not old_weights.empty:
-                target_dates = np.setdiff1d(target_dates , old_weights['date'])
-        else:
-            old_weights = pd.DataFrame()
-        if len(target_dates) == 0:
+    def update_all_pooling_weight(
+        self, date: int | None = None, overwrite: bool = False, *, start: int | None = None,
+    ) -> None:
+        """Publish calculated weights while retaining stored rows outside the target range."""
+        target_dates = self.update_calendar.slice(start=start, end=date)
+        if not len(target_dates):
             return
-        new_weight = self.calc_pooling_weight(dates = target_dates)
+        old_weights = self.load_pooling_weight()
+        if not overwrite and not old_weights.empty:
+            target_dates = np.setdiff1d(target_dates, old_weights['date'])
+        if not len(target_dates):
+            return
+
+        new_weight = self.calc_pooling_weight(dates=target_dates, overwrite=overwrite)
         if 'date' not in new_weight.columns:
-            new_weight = new_weight.reset_index(drop = False)
-        weights = pd.concat([old_weights , new_weight]).drop_duplicates(subset = ['date'] , keep = 'last').sort_values('date')
-        DB.save(weights , 'pooling_weight' , self.db_key , indent = self.indent , vb_level = self.vb_level)
+            new_weight = new_weight.reset_index(drop=False)
+        if overwrite:
+            if 'date' not in new_weight or not np.array_equal(np.sort(new_weight['date'].unique()), np.sort(target_dates)):
+                raise ValueError(f'Incomplete replacement weights for {self.factor_name}')
+            if not old_weights.empty:
+                old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
+        weights = pd.concat([old_weights, new_weight]).drop_duplicates(subset=['date'], keep='last').sort_values('date')
+        if not DB.save(weights, 'pooling_weight', self.db_key, indent=self.indent, vb_level=self.vb_level):
+            raise OSError(f'Could not publish pooling weights for {self.factor_name}')
+        try:
+            del self.loaded_weight
+        except AttributeError:
+            pass
 
     @cached_property
     def loaded_weight(self) -> pd.DataFrame:

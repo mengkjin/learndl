@@ -179,6 +179,7 @@ class TSBackUpDataTransform(Base.BoundLogger):
             start = CALENDAR.td(rollback_date)
             dates = CALENDAR.range(start , None , type = 'td' , updated = True)
             dates = np.intersect1d(dates , transformer.get_baked_dates())
+            dates = dates[dates > int(start)]
         else:
             dates = transformer.get_baked_dates()
         for date in dates:

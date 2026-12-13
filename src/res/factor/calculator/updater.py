@@ -17,7 +17,7 @@ from src.proj.util.functional.parallel import parallel, parallel_method
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 from src.data import DATAVENDOR
 
-from .factor_calc import FactorCalculator , WeightedPoolingCalculator
+from .factor_calc import FactorCalculator
 from .factor_families import factor_family, group_factor_families
 from .family_timings import ExecutionMode, FamilyTimings, TimingEstimates
 from .update_jobs import (
@@ -106,7 +106,7 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         """
         self.jobs.clear()
         record_entry = DiskTTLCache.get('daily_update', f'{self.name}_empty_jobs')
-        if record_entry.valid_value:
+        if not overwrite and record_entry.valid_value:
             self.logger.skipping(f'There is no {self.name} Jobs to Proceed ({record_entry.time_str}) ...' , idt = 1 , vb = 1)
             return
         
@@ -137,16 +137,9 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
             self.logger.success(f'Collecting {len(self.jobs)} Jobs for {self.name}' , idt = 1 , vb = 1)
         else:
             self.logger.skipping(f'There is no {self.name} Jobs to Proceed...' , idt = 1 , vb = 1)
-            record_entry.put(True , ttl_hours = 8)
+            if not overwrite:
+                record_entry.put(True , ttl_hours = 8)
         
-    def before_process_jobs(self , start : int | None = None , end : int | None = None , 
-                            all = True , selected_factors : Base.alias.NamesType = None ,
-                            overwrite = False , **kwargs) -> None:
-        """before process jobs"""
-        for calc in self.calculators(all , selected_factors , **kwargs):
-            if isinstance(calc , WeightedPoolingCalculator):
-                calc.drop_pooling_weight(after = start , overwrite = overwrite)
-
     def preview_jobs(self , start : int | None = None , end : int | None = None , 
                      all = True , selected_factors : Base.alias.NamesType = None ,
                      overwrite = False , **kwargs) -> None:
@@ -182,7 +175,6 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         self.collect_jobs(start, end, all, selected_factors, overwrite)
         if self.update_type == 'stock':
             self.logger.stdout(f'Stock factor task discovery took {monotonic() - started:.2f}s', idt=1, vb=1)
-        self.before_process_jobs(start, end, all, selected_factors, overwrite)
 
         deadline = monotonic() + timeout * 3600 if timeout > 0 else None
         for level, level_jobs in self.leveled_jobs():

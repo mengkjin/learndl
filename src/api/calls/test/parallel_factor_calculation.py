@@ -112,9 +112,6 @@ def _run_once(
             n_jobs = _collect_jobs_force(date, factors, overwrite)
             if n_jobs == 0:
                 raise RuntimeError('force_jobs: no jobs collected')
-            stock.before_process_jobs(
-                start=date, end=date, all=False, selected_factors=factors, overwrite=overwrite,
-            )
             for level, level_jobs in stock.leveled_jobs():
                 stock.process_level_jobs(level, level_jobs, timeout=-1)
             stock.after_process_jobs(indent=1, vb_level=1)
