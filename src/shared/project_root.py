@@ -6,7 +6,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
 
 __all__ = ['checkout_python', 'execute_in_checkout', 'find_project_root']
 
@@ -33,10 +32,13 @@ def checkout_python(root: Path) -> str:
     local = root / relative
     if shutil.which(str(local)):
         return str(local)
-    secret = root / '.secret'
-    if (secret / 'machines.yaml').is_file() or (secret / 'machines.json').is_file():
-        from .machine_config import UnknownMachineError, resolve_machine_profile
+    from .machine_config import UnknownMachineError, read_interpreter_hint, resolve_machine_profile
 
+    secret = root / '.secret'
+    hint = read_interpreter_hint(secret)
+    if hint and shutil.which(hint):
+        return hint
+    if (secret / 'machines.yaml').is_file() or (secret / 'machines.json').is_file():
         try:
             configured = resolve_machine_profile(secret).python_path
         except (ModuleNotFoundError, UnknownMachineError):
@@ -47,7 +49,7 @@ def checkout_python(root: Path) -> str:
     return sys.executable
 
 
-def execute_in_checkout(root: Path, command: Sequence[str]) -> int:
+def execute_in_checkout(root: Path, command: list[str]) -> int:
     """Run the selected program with the checkout as its working directory."""
     if sys.platform == 'win32':
         # subprocess quotes argv for CreateProcess. CRT exec does not preserve argument boundaries.

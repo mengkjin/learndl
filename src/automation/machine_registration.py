@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 
 from src.automation.console import logger
 from src.shared.file_ops import fsync_dir
-from src.shared.machine_config import MachineProfile, machine_identity, read_machine_registry
+from src.shared.machine_config import MachineProfile, interpreter_hint_path, machine_identity, read_machine_registry
 from src.shared.project_root import find_project_root
 
 __all__ = ['register_machine', 'main']
@@ -74,6 +74,7 @@ def register_machine(
             )
             _write_config(registry, profiles | {name: asdict(profile)})
         _write_config(binding, {'name': name})
+        _write_config(interpreter_hint_path(secret), {'python_path': profile.python_path})
     return profile
 
 

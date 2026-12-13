@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -9,7 +10,7 @@ import socket
 from typing import Any
 
 __all__ = ['MachineProfile', 'UnknownMachineError', 'machine_identity',
-           'read_machine_registry', 'resolve_machine_profile']
+           'read_interpreter_hint', 'interpreter_hint_path', 'read_machine_registry', 'resolve_machine_profile']
 
 
 class UnknownMachineError(RuntimeError):
@@ -70,6 +71,22 @@ def _read_mapping(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f'Expected a mapping in {path}')
     return data
+
+
+def interpreter_hint_path(secret: Path) -> Path:
+    """Locate the registration receipt for this host without external dependencies."""
+    hostname = socket.gethostname().split('.', 1)[0].lower()
+    digest = sha256(hostname.encode()).hexdigest()[:16]
+    return secret / f'launcher.{digest}.json'
+
+
+def read_interpreter_hint(secret: Path) -> str | None:
+    """Read the registered interpreter from a standard-library-only bootstrap."""
+    try:
+        python = _read_mapping(interpreter_hint_path(secret)).get('python_path')
+    except FileNotFoundError:
+        return None
+    return python if isinstance(python, str) and Path(python).is_absolute() else None
 
 
 def read_machine_registry(secret: Path) -> tuple[Path, dict[str, Any]]:

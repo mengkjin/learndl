@@ -61,6 +61,19 @@ class MachineRegistrationTest(unittest.TestCase):
             root = Path(directory)
             python = Path(sys.executable)
             register_machine(root, name='research-node', python=python)
+            clean_bootstrap = """
+from pathlib import Path
+import os
+import sys
+from src.shared.project_root import checkout_python
+os.environ.pop('LEARNDL_PYTHON', None)
+root = Path(sys.argv[1])
+sys.executable = str(root / 'system bootstrap')
+assert checkout_python(root) == sys.argv[2]
+"""
+            result = subprocess.run([sys.executable, '-S', '-c', clean_bootstrap, str(root), str(python)],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
             with patch.dict('os.environ', {'LEARNDL_PYTHON': ''}), patch(
                 'src.shared.project_root.sys.executable', str(root / 'unused bootstrap Python'),
             ):
@@ -120,7 +133,24 @@ manager = PortfolioAccountManager(account_dir).load_dir()
 assert not manager.accounts
 assert not PATH.fmp_acc.exists()
 
+import tarfile
+from src.data.update.hfm.updater import JSDataUpdater
 from unittest.mock import patch
+
+share = PATH.production / 'incoming updates'
+share.mkdir()
+incoming = share / 'DB_updater.shared.tar'
+incoming.touch()
+with patch.object(JSDataUpdater, 'UPDATER_SEARCH_DIRS', [PATH.updater, share]):
+    assert JSDataUpdater.get_updater_paths() == [incoming]
+    assert not PATH.updater.exists()
+    updater = JSDataUpdater()
+    output = DBPath.PathExact('models', 'risk_exp', 20240102)
+    updater.handle_result(pd.DataFrame({'secid': [1]}), output)
+    with tarfile.open(updater.Updater) as archive:
+        assert archive.getnames() == [output.relative_to(PATH.data).as_posix()]
+    assert updater.Updater in JSDataUpdater.get_updater_paths()
+
 from src.data.containers.datacache import DataCache
 from src.res.factor.calculator.hierarchy import StockFactorHierarchy
 

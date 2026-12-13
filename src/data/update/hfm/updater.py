@@ -37,8 +37,13 @@ class JSDataUpdater(Base.BoundLogger):
 
         paths : list[Path] = []
         for sdir in cls.UPDATER_SEARCH_DIRS:
-            add_paths = [p for p in sdir.iterdir() if p.name.startswith(cls.UPDATER_TITLE + '.')]
-            paths += add_paths
+            try:
+                add_paths = [p for p in sdir.iterdir() if p.name.startswith(cls.UPDATER_TITLE + '.')]
+            except FileNotFoundError:
+                if sdir == PATH.updater:
+                    continue
+                raise
+            paths.extend(add_paths)
         return paths
     
     @classmethod
@@ -93,6 +98,8 @@ class JSDataUpdater(Base.BoundLogger):
         """
         abs_path = str(target_path.absolute())
         rel_path = str(target_path.relative_to(self.UPDATER_BASE))
+        if isinstance(result, (pd.DataFrame, Path)):
+            self.Updater.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(result , pd.DataFrame):
             Save.df(result , target_path , prefix = f'JS Data')
             with tarfile.open(self.Updater, 'a') as tar:  
