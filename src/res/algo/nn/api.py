@@ -12,26 +12,27 @@ Special class attributes read by the training loop:
                         plain daily feature tensor.
 """
 from __future__ import annotations
-from torch import nn
-from src.res.algo.registry import NN_MODULES
+from importlib import import_module
+from typing import TYPE_CHECKING, cast
 
-from . import layer as Layer
-from . import model as Model
-from .model.factor_sequence import MODELS as FACTOR_SEQUENCE_MODELS
+from src.res.algo.registry import AVAILABLE_NNS
+
+if TYPE_CHECKING:
+    from torch import nn
+    from . import layer as Layer
+    from . import model as Model
 
 __all__ = [
     'AVAILABLE_NNS' , 'get_nn_module' , 'get_nn_category' , 'get_nn_datatype' ,
     'Layer' , 'Model']
 
-# Mapping from registry key to model constructor.
-# Names and constructor paths are also used by dependency-free CLI discovery.
-AVAILABLE_NNS = {name: getattr(getattr(Model, path.split(".")[0]), path.split(".")[1])
-                 for name, path in NN_MODULES.items()}
+def __getattr__(name: str):
+    if name in ('Layer', 'Model'):
+        return import_module(f'{__package__}.{name.lower()}')
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
-# Factor-sequence models share the standard prediction/hidden contract.
-AVAILABLE_NNS.update(FACTOR_SEQUENCE_MODELS)
 
-def get_nn_module(module_name : str) -> nn.Module:
+def get_nn_module(module_name: str) -> type[nn.Module]:
     """Return the model constructor for a given registry key.
 
     Args:
@@ -44,7 +45,7 @@ def get_nn_module(module_name : str) -> nn.Module:
     Raises:
         KeyError: If ``module_name`` is not in ``AVAILABLE_NNS``.
     """
-    return AVAILABLE_NNS[module_name]
+    return cast('type[nn.Module]', AVAILABLE_NNS[module_name])
 
 def get_nn_category(module_name : str) -> str | None:
     """Return the special training-loop category for a model, or ``None``.

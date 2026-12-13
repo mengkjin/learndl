@@ -10,7 +10,8 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 
 ## Architecture and lifecycle
 
-- Neural models live under `src/res/algo/nn/model/`, with shared layers, losses and optimizers under the same package. For a new architecture, follow the `BaseNNModel` contract and existing registration patterns.
+- Neural models live under `src/res/algo/nn/model/`. For a new architecture, implement `BaseNNModel.forward_tensor(x, **kwargs)`, then add its public name and constructor path to [the registry](../../src/res/algo/registry.py). The base class adapts `BatchInput` and unpacked tensors to this method.
+- `AlgoModule.available_modules_str()` and the keys of `AlgoModule.available_modules()` use the registry metadata. Looking up a constructor loads its implementation and checks that the class is concrete. Use `AlgoModule` or `ModelAPI` to create models.
 - `src/res/model/model_module/application/trainer.py` implements `ModelTrainer`. Training and evaluation callbacks live under `src/res/model/callback/`. The configured lifecycle governs dates, stage, checkpoints and evaluation.
 - `src/res/model/runtime/core/model_path.py` resolves named builds and artifact paths. For checkpoint selection, exploratory training and production promotion, consult `configs/strategy/MODEL_LIFECYCLE.md`.
 - Use the model comparison guide at `src/res/model/analytic/compare/README.md` to compare existing reports and optional prediction or hidden representations.
@@ -52,7 +53,7 @@ The [neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neu
 Use the sparse lifecycle and the same date step for each schedule, for example:
 
 ```python
-from src.api.pkgs.model import ModelAPI
+from src.api.pkgs import ModelAPI
 
 ModelAPI.schedule_model(
     "astgnn_day_neu5_mse_full", short_test=False, resume=0, stage=0,

@@ -25,7 +25,7 @@ Choose a remedy from the observed cause. Activation recomputation can reduce ten
 
 ## Entry points and model contracts
 
-- Architectures: `src/res/algo/nn/model/`; registration: `src/res/algo/registry.py`, `src/res/algo/nn/api.py` and model package exports.
+- Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
 - Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/runtime/config/config.py`.
 - Training entry: `src/res/model/model_module/application/trainer.py`; NN training: `src/res/model/model_module/module/nn.py`.
 - For multi-phase NN fits, use `TrainingPhaseMixin` in `src/res/algo/nn/phase.py`. Implement `phase_specs()`, idempotent `set_phase(name)` and optional `phase_ready(context)` in the model. The schedule's `train.phases` selects order and budgets. The shared `PhaseController` handles switching and excludes Global2Top. Check the effective plan, freezing after `train()`, retry reset and final-phase selection. See `doc/workflows/training_run.md#training-phase-schedules`.

@@ -7,15 +7,25 @@ Classes:
 """
 from __future__ import annotations
 from pathlib import Path
-import torch
-from typing import Any , Literal , TypeAlias
+from typing import Any, Literal, TYPE_CHECKING, TypeAlias
 
-from .nn.api import get_nn_module , get_nn_category , get_nn_datatype , AVAILABLE_NNS
-from .boost.api import AVAILABLE_BOOSTS , OptunaBoostModel , GeneralBoostModel
+from .nn.api import get_nn_module, get_nn_category, get_nn_datatype
+from .registry import AVAILABLE_BOOSTS, AVAILABLE_MODELS, AVAILABLE_NNS
+
+if TYPE_CHECKING:
+    import torch
+    from .boost.api import GeneralBoostModel, OptunaBoostModel
 
 __all__ = ['AlgoModule' , 'get_nn_module' , 'get_nn_category' , 'get_nn_datatype' , 'OptunaBoostModel' , 'GeneralBoostModel']
 
 GetModuleType : TypeAlias = Literal['nn' , 'boost' , 'all']
+
+def __getattr__(name: str):
+    if name in ('OptunaBoostModel', 'GeneralBoostModel'):
+        from . import boost
+        return getattr(boost, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
 
 class AlgoModule:
     """Unified registry and factory for all NN and boost models.
@@ -35,7 +45,7 @@ class AlgoModule:
     @classmethod
     def available_modules(cls , module_type : GetModuleType = 'all'):
         if module_type == 'all':
-            return {k:v for mod_type, mods in cls._availables.items() for k,v in mods.items()}
+            return AVAILABLE_MODELS
         else:
             return cls._availables[module_type]
         
@@ -66,6 +76,8 @@ class AlgoModule:
     
     @classmethod
     def get_nn(cls , model_module : str , model_param : dict | None = None , device : Any = None , state_dict : dict[str, torch.Tensor] | None = None , **kwargs):
+        import torch
+
         model_param = model_param or {}
         net : torch.nn.Module | Any = get_nn_module(model_module)(**model_param)
         assert isinstance(net , torch.nn.Module) , net.__class__
@@ -92,7 +104,12 @@ class AlgoModule:
         override_criterion : dict | None = None , 
         optuna : bool = False , *, study_directory: Path | None = None, **kwargs
     ):
-        boost_class = OptunaBoostModel if optuna else GeneralBoostModel
+        if optuna:
+            from .boost.api import OptunaBoostModel
+            boost_class = OptunaBoostModel
+        else:
+            from .boost.api import GeneralBoostModel
+            boost_class = GeneralBoostModel
         if optuna:
             kwargs['study_directory'] = study_directory
         boost_cfg = override_boost if override_boost is not None else override_criterion

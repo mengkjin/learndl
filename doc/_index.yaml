@@ -33,6 +33,8 @@
 - doc: doc/modules/project_infra.md
   sources:
     - src/shared/project_root.py
+    - src/shared/machine_config.py
+    - src/automation/machine_registration.py
     - src/proj/
     - src/shared/numeric/
     - src/shared/resource/
@@ -80,6 +82,7 @@
 
 - doc: doc/modules/nn_models.md
   sources:
+    - src/res/algo/registry.py
     - src/res/algo/nn/
     - src/res/model/model_module/
     - src/res/model/runtime/
@@ -188,6 +191,10 @@
     - src/api/task_monitor/
     - src/tasks/
     - src/api/calls/app.py
+    - src/api/calls/__main__.py
+    - src/automation/launcher.py
+    - src/shared/python_script.py
+    - scripts/5_test/3_compare_models.py
     - cli.py
     - runs/launch.sh
     - runs/launch.bat

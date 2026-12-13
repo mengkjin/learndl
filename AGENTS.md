@@ -27,7 +27,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 ## Path conventions
 - **Never hardcode paths.** Use `PATH.xxx` from `src.proj.env.path`.
-- Resolve machine-specific data locations through project configuration.
+- Resolve machine-specific data locations through the registered machine profile. Register new hosts with `python -m src.automation.launcher register-machine`. Writers create the directories they use.
 
 ## Data and factors
 - Correctness first; re-verify when changing data paths or transforms.
@@ -48,7 +48,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
 - For idle training that needs a historical repair, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](configs/automation/continuous.yaml). See [worklist prerequisites](configs/automation/README.md#idle-worklist-training).
 - Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.
-- New architectures: subclass `BaseNNModel` in `src/res/algo/nn/`, implement `forward(batch: BatchInput)` — auto-registered by class name.
+- New architectures: subclass `BaseNNModel` in `src/res/algo/nn/model/`, implement `forward_tensor(x, **kwargs)`, and add the public name and constructor path in `src/res/algo/registry.py`.
 - For staged NN training, define phase behavior and freezing in the model with `TrainingPhaseMixin`. Set the order and budgets in [train.phases](doc/workflows/training_run.md#training-phase-schedules). The shared `PhaseController` handles transitions and is incompatible with Global2Top.
 
 ## Backtesting and strategies
@@ -75,8 +75,8 @@ Every numbered pipeline script exposed to the interactive app must have a YAML h
 Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and email.
 
 ## Interactive app
-- Start: `uv run --frozen streamlit run src/api/interactive/launch.py`
-- Scripts visible to the app: numbered folders only (files/dirs starting with `.` or `_` are hidden).
+- Start Streamlit with `python -m src.automation.launcher streamlit` or the terminal menu with `python -m src.automation.launcher cli`.
+- Both menus use the numbered pipeline script catalog. Files and directories starting with `.` or `_` are hidden. A script with its own argument parser can declare `entrypoint: standalone` and have a dedicated command.
 - `Options.available_xxx()` methods provide dynamic dropdowns from the `options_cache.json`.
 
 ## 项目文档维护

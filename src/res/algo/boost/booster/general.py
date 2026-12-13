@@ -10,18 +10,13 @@ import torch
 
 from datetime import datetime
 from functools import cached_property
-from typing import Any
+from typing import Any, cast
 
 from src.proj.bases.enums import BoostModuleType
-from src.res.algo.registry import BOOST_MODULES
-from . import ada , catboost , lgbm , xgboost
+from src.res.algo.registry import AVAILABLE_BOOSTS
 from ..util import BasicBoostModel , BoostInput
 
 __all__ = ['GeneralBoostModel' , 'AVAILABLE_BOOSTS']
-
-_BACKENDS = {'ada': ada, 'lgbm': lgbm, 'xgboost': xgboost, 'catboost': catboost}
-AVAILABLE_BOOSTS = {BoostModuleType(name): getattr(_BACKENDS[path.split(".")[0]], path.split(".")[1])
-                    for name, path in BOOST_MODULES.items()}
 
 class GeneralBoostModel:
     """Unified wrapper around LGBM / XGBoost / CatBoost / AdaBoost back-ends.
@@ -77,7 +72,7 @@ class GeneralBoostModel:
 
     @cached_property
     def boost(self) -> BasicBoostModel:
-        return AVAILABLE_BOOSTS[self.boost_type]()
+        return cast(type[BasicBoostModel], AVAILABLE_BOOSTS[self.boost_type])()
         
     @property
     def data(self):

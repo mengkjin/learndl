@@ -1,7 +1,7 @@
 """NN model implementations.
 
 Each sub-module defines one or more model architectures that are registered
-in ``nn/api.py:AVAILABLE_NNS``.
+in ``src.res.algo.registry``.
 
 Sub-modules:
     Attention  — Transformer building blocks (mod_transformer, SampleWiseTranformer, ...)
@@ -26,9 +26,28 @@ Sub-modules:
     ResNetTransformer — ResNet bar encoder + day Transformer
     ResNetMlp  — ResNet bar encoder + temporal MLP
 """
-from . import (
-    CNN, TFT , ModernTCN , PatchTST , PLE , RNN , RiskAttGRU , MoE ,
-    TSMixer , TRA , FactorVAE , master ,
-    Attention , gnn , astgnn_base , stock_jepa , stock_jepa_full , resnet_gru ,
-    transformer_gru , resnet_transformer , resnet_mlp ,
-)
+from __future__ import annotations
+
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import (
+        Attention, CNN, FactorVAE, MoE, ModernTCN, PatchTST, PLE, RiskAttGRU,
+        RNN, TFT, TRA, TSMixer, astgnn_base, factor_sequence, gnn, master,
+        resnet_gru, resnet_mlp, resnet_transformer, stock_jepa, stock_jepa_full,
+        transformer_gru,
+    )
+
+__all__ = [
+    'CNN', 'TFT', 'ModernTCN', 'PatchTST', 'PLE', 'RNN', 'RiskAttGRU', 'MoE',
+    'TSMixer', 'TRA', 'FactorVAE', 'master', 'Attention', 'gnn', 'astgnn_base',
+    'stock_jepa', 'stock_jepa_full', 'resnet_gru', 'transformer_gru',
+    'resnet_transformer', 'resnet_mlp', 'factor_sequence',
+]
+
+
+def __getattr__(name: str):
+    if name not in __all__:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    return import_module(f'{__name__}.{name}')
