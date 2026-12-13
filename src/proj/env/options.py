@@ -53,12 +53,12 @@ class OptionsDefinition:
     @classmethod
     def available_trackingports(cls) -> list[str]:
         """Get the available tracking ports in the trade_port directory"""
-        return [p.name for p in PATH.trade_port.iterdir() if not p.name.startswith('.')]
+        return [p.name for p in PATH.trade_port.glob('*') if not p.name.startswith('.')]
 
     @classmethod
     def available_backtestports(cls) -> list[str]:
         """Get the available backtest ports in the trade_port directory"""
-        return [p.name for p in PATH.rslt_trade.joinpath('backtest').iterdir() if not p.name.startswith('.')]
+        return [p.name for p in PATH.rslt_trade.joinpath('backtest').glob('*') if not p.name.startswith('.')]
 
     @classmethod
     def available_factors(cls) -> list[str]:
@@ -74,14 +74,10 @@ class OptionsCache:
     cache_path = PATH.cache.joinpath('options_cache.json')
     cache : dict[str , list[str]] = {}
 
-    def __init__(self):
-        """Load JSON cache from disk; create empty file if missing."""
-        if not self.cache_path.exists():
-            PATH.dump_json({}, self.cache_path)
-
     def ensure_load_cache(self):
         if not hasattr(self, '_loaded'):
-            self.cache.update(PATH.read_json(self.cache_path))
+            if self.cache_path.is_file():
+                self.cache.update(PATH.read_json(self.cache_path))
             self._loaded = True
 
     def get(self , key : str , refresh : bool = False) -> list[str]:

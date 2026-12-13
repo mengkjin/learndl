@@ -47,7 +47,7 @@ class ModelArchiveOperations(DirectCall):
     @classmethod
     def _iter_current_models(cls , parents : tuple[str,...]= ('nn' , 'boost' , 'factor') , print_paths : bool = True) -> list[Path]:
         roots : list[Path] = [getattr(PATH, f'model_{parent}') for parent in parents]
-        paths = [(root.name , path) for root in roots for path in sorted(root.iterdir()) if path.is_dir()]
+        paths = [(root.name , path) for root in roots for path in sorted(root.glob('*')) if path.is_dir()]
         if paths:
             Logger.note(f'There are {len(paths)} models currently in {parents} directories...')
         else:

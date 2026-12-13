@@ -276,10 +276,8 @@ class PATH:
 
     @classmethod
     def mkdir_path(cls) -> None:
-        """Initialize the all paths under the main path"""
+        """Explicitly initialize all project directories for legacy provisioning."""
         for name in dir(cls):
             member = getattr(cls , name)
             if isinstance(member , Path) and not member.is_file() and (member.is_relative_to(cls.main) or member.is_relative_to(cls.production)):
                 member.mkdir(parents=True , exist_ok=True)
-
-PATH.mkdir_path()

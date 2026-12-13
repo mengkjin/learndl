@@ -105,7 +105,7 @@ class Checkpoint:
         self.join_messages.clear()
         for record in self.epoch_maps.values():
             record.clear()
-        for path in PATH.checkpoint.iterdir():
+        for path in PATH.checkpoint.glob('*'):
             path.unlink(missing_ok=True)
         self.epoch_maps.clear()
         gc.collect()

@@ -583,7 +583,6 @@ class PortfolioAccountManager(Base.BoundLogger):
     def __init__(self , account_dir : Base.strPath , * , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs):
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
         self.account_dir = Path(account_dir)
-        self.account_dir.mkdir(exist_ok=True)
 
         self.accounts : dict[str , PortfolioAccount] = {}
         self.account_metas : dict[str , dict[str, Any]] = {}
@@ -603,9 +602,9 @@ class PortfolioAccountManager(Base.BoundLogger):
 
     @cached_property
     def account_paths(self):
-        account_paths = {path.stem:path for path in self.account_dir.iterdir()}
-        assert all(path.name.endswith(DB.TAR_SUFFIXES) for path in account_paths.values()), \
-            f'{self.account_dir} contains non-tar files : {list(set(path.name for path in self.account_dir.iterdir()) - set(DB.TAR_SUFFIXES))}'
+        account_paths = {path.stem:path for path in self.account_dir.glob('*')}
+        invalid = [path.name for path in account_paths.values() if not path.name.endswith(DB.TAR_SUFFIXES)]
+        assert not invalid, f'{self.account_dir} contains non-tar files : {invalid}'
         return account_paths
 
     def load_dir_metas(self):
@@ -628,10 +627,10 @@ class PortfolioAccountManager(Base.BoundLogger):
     def load_dir(self):
         if self.dir_loaded:
             return self
-        for path in list(self.account_dir.iterdir()):
-            if path.suffix == '.pkl' and path.with_suffix('.tar').exists():
+        for path in self.account_dir.glob('*.pkl'):
+            if path.with_suffix('.tar').exists():
                 path.unlink()
-        func_calls = {path:(PortfolioAccount.load , (path ,)) for path in self.account_dir.iterdir()}
+        func_calls = {path:(PortfolioAccount.load , (path ,)) for path in self.account_dir.glob('*')}
         dfs : dict[Path , PortfolioAccount] = parallel(func_calls)
         for path , account in dfs.items():
             self.accounts[path.stem] = account

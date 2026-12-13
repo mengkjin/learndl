@@ -161,7 +161,7 @@ class PreProHistNorm:
     def save(self , key : str) -> None:
         """Save avg and std tensors to the norm path for ``key``."""
         path = self.norm_path(key)
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         Save.torch({'avg' : self.avg , 'std' : self.std} , self.norm_path(key))
 
     @classmethod

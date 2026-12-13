@@ -402,6 +402,7 @@ class ModelPath:
             from src.automation.scheduling.model_dependency_changes import dependency_change
 
             with dependency_change(source):
+                target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been moved to archive {PATH.relative(target)}')
 
@@ -421,7 +422,7 @@ class ModelPath:
         revert model from archive
         full_name can be the full name of the model, or the full name of the model with the datetime suffix
         """
-        candidates = [path for path in PATH.model_archive.iterdir()
+        candidates = [path for path in PATH.model_archive.glob('*')
                       if path.is_dir() and path.name.startswith(start_with)
                       and not (path / '.build-preview-only').exists()]
         if not candidates:
@@ -440,6 +441,7 @@ class ModelPath:
         from src.automation.scheduling.model_dependency_changes import dependency_change
 
         with dependency_change(target):
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been reverted from archive {PATH.relative(target)}')
         model_path.log_operation('resume_from_archive')

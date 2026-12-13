@@ -121,9 +121,6 @@ class LogFile:
         self.rotation_size_mb = rotation_size_mb
         assert self.host_file.suffix == '.log' , f'log file must have .log suffix: {self.host_file}'
 
-        self.host_file.parent.mkdir(parents=True, exist_ok=True)
-        self.host_file.touch(exist_ok=True)
-
         self.check_rotation()
 
     def __bool__(self) -> bool:
@@ -166,9 +163,12 @@ class LogFile:
         if self.rotate:
             self.rotation_files = sorted([path for path in self.parent.glob(f'{self.name}.*')], key=lambda x: x.suffix)
             self.current_file = self.rotation_files[-1] if self.rotation_files else self.host_file
-            if self.current_file.stat().st_size > self.rotation_size_mb * 1024 * 1024 and self.current_file.suffix != self.date_suffix:
+            try:
+                current_size = self.current_file.stat().st_size
+            except FileNotFoundError:
+                current_size = 0
+            if current_size > self.rotation_size_mb * 1024 * 1024 and self.current_file.suffix != self.date_suffix:
                 self.current_file = self.host_file.with_name(f'{self.name}{self.date_suffix}')
-                self.current_file.touch(exist_ok=True)
                 self.rotation_files.append(self.current_file)
         else:
             self.current_file = self.host_file
@@ -187,6 +187,7 @@ class LogFile:
         """write a log entry to log file"""
         if not entry:
             return
+        self.parent.mkdir(parents=True, exist_ok=True)
         with open(self.log_file , 'a' , encoding='utf-8') as f:
             portalocker.lock(f, portalocker.LOCK_EX)
             f.write('\n'.join(entry.to_lines()) + '\n')
@@ -202,8 +203,11 @@ class LogFile:
         read_files = reversed(self.candidates) if from_latest else self.candidates
         entries : list[LogEntry] = []
         for file in read_files:
-            with open(file  , encoding='utf-8') as f:
-                lines = f.readlines()
+            try:
+                with file.open(encoding='utf-8') as handle:
+                    lines = handle.readlines()
+            except FileNotFoundError:
+                continue
             entries.extend(LogEntry.from_lines(lines , from_latest = from_latest , pattern = pattern))
             if max_entries > 0 and len(entries) > max_entries:
                 break

@@ -29,9 +29,6 @@ final_path = BAO_PATH.joinpath(f'5min')
 secdf_path = BAO_PATH.joinpath('secdf')
 task_path = BAO_PATH.joinpath('task')
 
-final_path.mkdir(exist_ok=True , parents=True)
-secdf_path.mkdir(exist_ok=True , parents=True)
-task_path.mkdir(exist_ok=True , parents=True)
 
 def baostock_result_df(rs) -> pd.DataFrame:
     """Materialize a baostock ``ResultData`` without ``DataFrame.append``.
@@ -68,7 +65,7 @@ def baostock_secdf(date : int):
 
 def baostock_past_dates(file_type : BaostockFileType):
     path = final_path if file_type == '5min' else secdf_path
-    past_files = [p for p in path.iterdir()]
+    past_files = path.glob('*')
     past_dates = sorted([int(p.name.split('.')[-2][-8:]) for p in past_files])
     return past_dates
     
@@ -200,7 +197,7 @@ class Baostock5minBarDownloader(Base.BasicUpdater):
         retry = 0
         
         tmp_dir = tmp_file_dir(start , end)
-        tmp_dir.mkdir(exist_ok=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
 
         start_str = f'{start // 10000}-{(start // 100) % 100}-{start % 100}'
         end_str = f'{end // 10000}-{(end // 100) % 100}-{end % 100}'

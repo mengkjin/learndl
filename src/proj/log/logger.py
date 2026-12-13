@@ -706,6 +706,7 @@ class Logger:
             df = df.loc[:,column_order]
             if self.key is not None: 
                 path = PATH.logs.joinpath('profiler' , f'{self.key.replace(" ","_")}.csv')
+                path.parent.mkdir(parents=True, exist_ok=True)
                 df.to_csv(path)
                 Logger.footnote(f'Profile result saved to {path}')
             if isinstance(highlight , str): 

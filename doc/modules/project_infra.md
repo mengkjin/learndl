@@ -18,18 +18,25 @@ Machine configuration and the automation path module locate their checkout using
 
 ### `MACHINE` — `src/proj/env/machine.py`
 
-Static class (class-level attributes only, never instantiated). Auto-resolved at import time from the host name and the `.secret/machines.yaml` config.
+The infrastructure reads the machine profile from the checkout's `.secret/machines.yaml` or `.secret/machines.json`. Existing profiles resolve through the local machine ID binding or a declared short hostname. Reading the profile leaves the files untouched. On an unknown host, register explicitly from the checkout.
+
+```bash
+python -m src.automation.launcher register-machine --name local-dev
+```
+
+Supply `--production-root "/path/to/production checkout"` to choose the storage root. It defaults to the registering checkout. Use `--python` to register the interpreter fallback for a checkout without `.venv`. Binding an existing profile by `--name` preserves its settings. New profiles start with live updating, email and GPU-server settings disabled unless enabled explicitly. The registry can also supply a shared folder, license path and nickname.
 
 **Key attributes:**
 ```python
-MACHINE.name            # socket hostname (first segment)
+MACHINE.name            # registered profile name
 MACHINE.system_name     # 'linux' | 'windows' | 'macos'
-MACHINE.main_path       # project root Path (from pyproject.toml discovery)
+MACHINE.main_path       # code checkout root
+MACHINE.production_path # configured data, results and model root
 MACHINE.config          # ConfFileLazyLoader — reads configs/ YAMLs by stem key
 MACHINE.secret          # ConfFileLazyLoader — reads .secret/ YAMLs
 
 MACHINE.cuda_server     # bool: is this a dedicated GPU server
-MACHINE.python_path     # interpreter path
+MACHINE.python_path     # checkout launcher interpreter
 MACHINE.share_folder    # Path | None: optional shared network folder
 MACHINE.mosek_lic_path  # Path | None
 MACHINE.updatable       # bool: may run live data updates
@@ -70,7 +77,7 @@ MACHINE.machine_main_path('other-host') # Path: main_path of another machine fro
 
 Use `PATH` for shared path resolution. `PATH.main` identifies the code checkout,
 while `PATH.production` supplies the roots for data, models and results.
-This matters when code runs from an isolated checkout.
+This matters when code runs from an isolated checkout. To isolate data and results too, give the new checkout its own production root. Path lookup is read-only. Application writers create the parent directories they use on first write. Legacy callers can still invoke `PATH.mkdir_path()` explicitly.
 
 | Path | Role |
 | --- | --- |

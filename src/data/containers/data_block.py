@@ -96,7 +96,7 @@ def save_dict(data : dict , file_path : Base.strPath) -> None:
     """
     file_path = Path(file_path)
     assert not file_path.exists() or file_path.is_file() , file_path
-    Path(file_path).parent.mkdir(exist_ok=True)
+    Path(file_path).parent.mkdir(parents=True, exist_ok=True)
     if file_path.suffix in ['.npz' , '.npy' , '.np']:
         np.savez_compressed(file_path , **data)
     elif file_path.suffix in ['.pt' , '.pth']:
@@ -1464,7 +1464,7 @@ class DataBlock:
                 path = path.with_name(f'Y_{key[2:]}{path.suffix}')
         else:
             raise ValueError(f'Unsupported category: {flags.get("category")} , please set correct category before saving!')
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix == '.feather':
             assert not path.exists() or path.is_file() , path
             df = self.to_dataframe()

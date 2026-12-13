@@ -1,14 +1,13 @@
 """Machine identity, OS, secrets, and config loading for the current host."""
 from __future__ import annotations
-import sys , os , pytz , yaml , json
-from dataclasses import dataclass
+import os , pytz , yaml , json
 
 from pathlib import Path
 from typing import Any , Literal , TypeAlias
 from tzlocal import get_localzone
 
-from src.proj.core import stderr
-from src.shared.project_root import find_project_root
+from src.shared.project_root import checkout_python, find_project_root
+from src.shared.machine_config import resolve_machine_profile
 
 __all__ = ['MACHINE']
 
@@ -42,38 +41,6 @@ def _load_config_file(path: Path) -> dict:
             raise ValueError(f'{path} is not a yaml or json file')
     return content
 
-@dataclass
-class _MachineSettings:
-    name : str
-    cuda_server : bool
-    main_path : str
-    python_path : str
-    share_folder : str | None = None
-    mosek_lic_path : str | None = None
-    updatable : bool = False
-    emailable : bool = False
-    nickname : str = ''
-
-    def __post_init__(self):
-        if not self.nickname:
-            self.nickname = self.name
-        if Path(self.main_path) != MAIN_PATH: 
-            if self.main_path in str(MAIN_PATH):
-                stderr(f'MAIN_PATH {MAIN_PATH} is a auxiliary path of {self.main_path}' , color = 'lightyellow' , bold = True)
-            else:
-                raise Exception(f'MAIN_PATH {MAIN_PATH} is not the same as set main_path {self.main_path}')
-
-    @property
-    def belong_to_hfm(self) -> bool:
-        return self.name.lower().startswith(('hno' , 'hpo'))
-    @property
-    def belong_to_jinmeng(self) -> bool:
-        return 'jinmeng' in self.name.lower()
-    @property
-    def hfm_factor_dir(self) -> Path | None:
-        return Path('//hfm-pubshare/HFM各部门共享/量化投资部/龙昌伦/Alpha') if self.belong_to_hfm else None
-
-
 def _get_system_name() -> SystemName:
     """Normalize OS name to ``linux`` or ``windows`` or ``macos``.
 
@@ -93,62 +60,6 @@ def _get_system_name() -> SystemName:
         return 'macos'
     else:
         raise ValueError(f'Unsupported system name: {system_name}')
-
-def _machine_name_init() -> str:
-    """
-    initialize the machine name if not exists in the secret folder
-    """
-    import machineid , socket
-    # 0. get the machine uuid 
-    machine_id = machineid.id()
-
-    # 1. prepare the secret directory, if name_path exists, return the name
-    SECRET_PATH.mkdir(parents=True, exist_ok=True)
-    name_path = SECRET_PATH.joinpath(f'machine_name.{machine_id}.yaml')
-    if name_path.exists():
-        return _load_config_file(name_path)['name']
-
-    # 2. if first time to run, guess the machine name and match the machine list
-    name = socket.gethostname().split('.')[0]
-    machine_list = _load_config_file(SECRET_PATH.joinpath('machines.yaml'))
-    if name in machine_list:
-        with open(name_path, 'w' , encoding='utf-8') as f:
-            yaml.dump({'name': name}, f)
-        return name
-
-    # 3. if name is not in the machine list, ask the user to input the required attributes
-    required_attributes = {
-        'name': str,
-        'cuda_server': bool,
-        'python_path': str,
-        'share_folder': str,
-        'mosek_lic_path': str,
-        'updatable': bool,
-        'emailable': bool,
-        'nickname': str,
-    }
-    sys.stdout.write(f"Machine '{name}' is not in the known machine list, please input the following attributes:")
-    user_inputs = {'name': name}
-    for attr , attr_type in required_attributes.items():
-        if attr == 'name':
-            continue
-        value = input(f"  {attr}: ").strip()
-        if not value:
-            if attr_type is bool:
-                if value.lower() not in ['true' , 'false']:
-                    raise ValueError(f"Invalid boolean value: {value}")
-                value = value.lower()
-            else:
-                value = attr_type(value)
-        if value:
-            user_inputs[attr] = value
-    assert all(attr in user_inputs for attr in required_attributes) , f"Missing attributes: {set(required_attributes) - set(user_inputs)}"
-    machine_list[name] = user_inputs
-    with open(name_path, 'w' , encoding='utf-8') as f:
-        yaml.dump(user_inputs, f)
-    with open(SECRET_PATH.joinpath('machines.yaml'), 'w' , encoding='utf-8') as f:
-        yaml.dump(machine_list, f)
-    return name
 
 class _MissingConfElement:
     """Missing config element"""
@@ -238,20 +149,18 @@ class MACHINE:
     platform_coding : bool , is this machine a platform coding
 
     """
-    name : str = _machine_name_init()
+    setting = resolve_machine_profile(SECRET_PATH)
+    name = setting.name
     system_name : SystemName = _get_system_name()
     
     main_path = MAIN_PATH
     secret = ConfFileLazyLoader('Secret' , SECRET_PATH)
     config = ConfFileLazyLoader('Config' , CONFIG_PATH)
     dfdata = ConfFileLazyLoader('DefaultData' , DFDATA_PATH)
-    setting = _MachineSettings(**secret.get('machines' , name))
-    production_path = Path(setting.main_path)
-
-    assert setting.name == name , f'machine name mismatch: {setting.name} != {name}'
+    production_path = Path(setting.main_path).resolve()
     
     cuda_server = setting.cuda_server
-    python_path = main_path.joinpath(Path(setting.python_path).relative_to(setting.main_path))
+    python_path = Path(checkout_python(main_path))
     share_folder = Path(setting.share_folder) if setting.share_folder else None
     mosek_lic_path = Path(setting.mosek_lic_path) if setting.mosek_lic_path else None
     updatable = setting.updatable

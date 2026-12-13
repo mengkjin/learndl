@@ -20,7 +20,9 @@ def _is_stale_torch_warning(msg : warnings.WarningMessage) -> bool:
 def _atomic_torch_save(obj : Any , path : strPath) -> None:
     """Write a torch file atomically via a same-directory temp file."""
     import torch
-    tmp_path = Path(path).with_name(f'{Path(path).name}.tmp.{os.getpid()}.{uuid4().hex[:8]}')
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f'{target.name}.tmp.{os.getpid()}.{uuid4().hex[:8]}')
     try:
         torch.save(obj , tmp_path)
         tmp_path.replace(path)

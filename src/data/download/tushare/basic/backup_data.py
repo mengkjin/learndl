@@ -31,9 +31,6 @@ class TSBackUpDataTransform(Base.BoundLogger):
     REQUIRED_KEYS = ['adj_factor' , 'daily' , 'daily_basic' , 'moneyflow' , 'stk_limit']
     DB_KEYS = ['day' , 'day_val' , 'day_moneyflow' , 'day_limit']
 
-    path_bak_data.mkdir(parents=True , exist_ok=True)
-    path_bak_record.mkdir(parents=True , exist_ok=True)
-    
     def get_bak_data(self , date : int , key : str):
         """get backup data from csv"""
         assert key in self.REQUIRED_KEYS , f'{key} is not in {self.REQUIRED_KEYS}'
@@ -100,7 +97,9 @@ class TSBackUpDataTransform(Base.BoundLogger):
     def transform(self , date : int):
         """transform all data"""
         db_src = 'trade'
-        self.path_record(date).touch()
+        marker = self.path_record(date)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
         for db_key in self.DB_KEYS:
             data = getattr(self , db_key)(date)
             DB.save(data , db_src , db_key , date)

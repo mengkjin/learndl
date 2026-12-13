@@ -85,6 +85,7 @@ class StockFactorHierarchy(Base.BoundLogger):
         if MACHINE.updatable:
             df = cls.full_factor_table()
             for path in cls.factor_table_paths():
+                path.parent.mkdir(parents=True, exist_ok=True)
                 df.to_csv(path, index=False)
             return Base.UpdateFlag.SUCCESS
         return Base.UpdateFlag.SKIPPED

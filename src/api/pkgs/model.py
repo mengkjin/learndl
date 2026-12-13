@@ -396,7 +396,7 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
-        for path in PATH.model_st.iterdir():
+        for path in PATH.model_st.glob('*'):
             model_path = ModelPath(path)
             model_path.clear_model_path()
 

@@ -228,7 +228,11 @@ class DataCache:
         """eliminate all cache files and metadata"""
         if not confirm:
             raise ValueError('Purge all is not implemented')
-        for path in PATH.datacache.iterdir():
+        try:
+            paths = list(PATH.datacache.iterdir())
+        except FileNotFoundError:
+            return
+        for path in paths:
             if path.is_file():
                 path.unlink()
             if path.is_dir():

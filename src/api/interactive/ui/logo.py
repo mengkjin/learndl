@@ -35,7 +35,7 @@ def get_font() -> Path:
     
     if font_path.exists(): 
         return font_path
-    temp_dir.mkdir(exist_ok=True)
+    temp_dir.mkdir(parents=True, exist_ok=True)
     url = "https://dl.dafont.com/dl/?f=anime_ace_bb"
     response = requests.get(url, allow_redirects=True)
     

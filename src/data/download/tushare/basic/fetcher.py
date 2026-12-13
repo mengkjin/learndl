@@ -92,7 +92,6 @@ class TushareIterateFetcher(Base.BoundLogger):
     implementation to handle large paginated tables (e.g. analyst reports).
     """
     base_path : Path = PATH.cache.joinpath('tushare_fetcher_breakpoint')
-    base_path.mkdir(parents=True, exist_ok=True)
     survival_time : int = 4 # in hours
 
     def __init__(
