@@ -10,6 +10,8 @@ period return is simply ``p1 / p0 - 1``.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import pandas as pd
 import numpy as np
 import os
@@ -25,7 +27,7 @@ from src.proj import CALENDAR, DB, Save, Logger
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.snapshot import snapshot_active, snapshot_read_path
 
-__all__ = ['calc_adjprice', 'ensure_adjprice', 'publish_day', 'covers_day', 'ensure_adjprices']
+__all__ = ['calc_adjprice', 'ensure_adjprice', 'publish_day', 'replace_day_chain', 'covers_day', 'ensure_adjprices']
 
 PRICE_COLS : tuple[str , ...] = ('open' , 'high' , 'low' , 'close' , 'vwap')
 
@@ -357,3 +359,38 @@ def publish_day(day: pd.DataFrame, date: int, *, repair_history: bool = False) -
                     _ensure_adjprice(int(later), reason='source-revision', verified=verified, actions=actions)
         log_summary('history-repair' if repair_history else 'download', actions)
         return changed
+
+
+def replace_day_chain(quotes: Mapping[int, pd.DataFrame]) -> None:
+    """Replace only supplied sessions, with an existing preceding adjusted-price file."""
+    if not quotes:
+        return
+    dates = sorted(quotes)
+    anchor = int(CALENDAR.td(dates[0], -1))
+    if anchor >= dates[0] or not DB.path('trade', 'adjprice', anchor).is_file():
+        raise ValueError('Adjusted-price anchor is missing before the replacement window')
+    for date in dates:
+        validate_day(quotes[date], date)
+    # _ensure_adjprice can walk backwards only when the preceding panel is
+    # missing. Contiguity plus the trusted anchor keeps every write in scope.
+    if any(int(CALENDAR.td(current, -1)) != previous
+           for previous, current in zip(dates, dates[1:])):
+        raise ValueError('Replacement quote sessions must be contiguous')
+    from src.data.loader import TRADE
+
+    try:
+        with price_lock():
+            if not DB.path('trade', 'adjprice', anchor).is_file():
+                raise ValueError('Adjusted-price anchor disappeared before publication')
+            latest = DBPath('trade', 'adjprice').max_date(cache=False)
+            if latest > dates[-1]:
+                raise ValueError(f'Adjusted prices are already published through {latest}; replacement would leave a stale suffix')
+            verified: set[int] = set()
+            actions: list = []
+            for date in dates:
+                atomic_frame(quotes[date], DB.path('trade', 'day', date))
+                DBPath('trade', 'day').clear_date_cache()
+                _ensure_adjprice(date, force=True, reason='rollback', verified=verified, actions=actions)
+            log_summary('rollback', actions)
+    finally:
+        TRADE.clear_all()

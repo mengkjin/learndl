@@ -176,6 +176,10 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         if self.update_type == 'stock':
             self.logger.stdout(f'Stock factor task discovery took {monotonic() - started:.2f}s', idt=1, vb=1)
 
+        return self.process_collected_jobs(timeout)
+
+    def process_collected_jobs(self, timeout: float = -1) -> Base.UpdateFlag:
+        """Execute the already collected inventory without discovering other jobs."""
         deadline = monotonic() + timeout * 3600 if timeout > 0 else None
         for level, level_jobs in self.leveled_jobs():
             remaining = (deadline - monotonic()) / 3600 if deadline is not None else -1

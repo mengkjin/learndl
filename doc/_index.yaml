@@ -191,6 +191,15 @@
     - runs/launch.sh
     - runs/launch.bat
 
+- doc: configs/automation/README.md
+  sources:
+    - configs/automation/process_contracts.json
+    - src/automation/scheduling/maintenance_gate.py
+    - src/automation/scheduling/rollback_control.py
+    - src/automation/scheduling/task_pause.py
+    - src/automation/scheduling/training_maintenance.py
+    - src/workflows/rollback_transaction.py
+
 - doc: doc/workflows/daily_update.md
   sources:
     - scripts/1_autorun/
@@ -198,6 +207,13 @@
     - scripts/3_factor/.0_update_factors.py
     - src/api/pkgs/update.py
     - src/workflows/rollback.py
+    - src/workflows/rollback_quotes.py
+    - src/workflows/rollback_labels.py
+    - src/workflows/rollback_listing.py
+    - src/workflows/rollback_market.py
+    - src/workflows/rollback_stock.py
+    - src/workflows/rollback_stats.py
+    - src/workflows/rollback_transaction.py
     - src/api/pkgs/data.py
     - src/data/update/
     - src/data/util/prices/

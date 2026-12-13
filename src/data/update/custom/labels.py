@@ -48,15 +48,22 @@ class ClassicLabelsUpdater(BasicCustomUpdater):
     PRICE_LABEL_TYPES = tuple((days, price) for price in ('open', 'vwap') for days in (5, 10, 20))
 
     @classmethod
+    def label_jobs(cls) -> tuple[tuple[int, bool, PriceType, str], ...]:
+        """Return the horizon, lag, price and storage key for each label."""
+        jobs = [(days, lag1, 'close') for days, lag1 in cls.LABEL_TYPES]
+        jobs += [(days, True, price) for days, price in cls.PRICE_LABEL_TYPES]
+        return tuple(
+            (days, lag1, price, f'ret{days}' + (('_lag' if lag1 else '') if price == 'close' else f'_{price}'))
+            for days, lag1, price in jobs
+        )
+
+    @classmethod
     def proceed_update(cls , start : int | None = None , end : int | None = None , overwrite : bool = False , **kwargs) -> Base.UpdateFlag:
         """Update classic returns plus fixed-next-day open/VWAP targets."""
         start = max(start or cls.START_DATE , cls.START_DATE)
         end = end or CALENDAR.updated()
         flags = Base.UpdateFlagList()
-        jobs = [(days, lag1, 'close') for days, lag1 in cls.LABEL_TYPES]
-        jobs += [(days, True, price) for days, price in cls.PRICE_LABEL_TYPES]
-        for days , lag1 , price_type in jobs:
-            label_name = f'ret{days}' + (('_lag' if lag1 else '') if price_type == 'close' else f'_{price_type}')
+        for days, lag1, price_type, label_name in cls.label_jobs():
             sub_start = CALENDAR.td(start , - days - lag1 + 1).as_int()
             sub_end = CALENDAR.td(CALENDAR.updated() , - days - lag1).as_int()
             stored_dates = Dates() if overwrite else DB.dates(cls.DB_SRC , label_name)
@@ -74,12 +81,19 @@ class ClassicLabelsUpdater(BasicCustomUpdater):
             flags += Base.UpdateFlag.SUCCESS
         return flags.summarize()
 
+    @staticmethod
+    def calculate(date: int, days: int, lag1: bool, price_type: PriceType = 'close') -> pd.DataFrame | None:
+        """Calculate one forward label without changing stored labels."""
+        if price_type != 'close' and not lag1:
+            raise ValueError('Open/VWAP labels must start on the next trading day')
+        if price_type == 'close':
+            return calc_classic_labels(date, days, lag1)
+        return calc_price_labels(date, days, price_type)
+
     @classmethod
     def update_one(cls , date : int , days : int , lag1 : bool , label_name : str, *, price_type: PriceType = 'close'):
         """Compute and save labels for a single ``date``."""
-        if price_type != 'close' and not lag1:
-            raise ValueError('Open/VWAP labels must start on the next trading day')
-        label = calc_classic_labels(date, days, lag1) if price_type == 'close' else calc_price_labels(date, days, price_type)
+        label = cls.calculate(date, days, lag1, price_type)
         DB.save(label , cls.DB_SRC , label_name , date , indent = cls.logger.indent + 2 , vb_level = cls.logger.vb_level + 2)
 
 

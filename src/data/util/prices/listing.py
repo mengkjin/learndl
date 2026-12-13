@@ -12,11 +12,13 @@ from .adjusted import price_lock, atomic_frame, stamp
 __all__ = ['build_listing_prices', 'update_listing_prices']
 
 
-def build_listing_prices(refresh_date=None, rebuild=False, refresh_dates=()):
+def build_listing_prices(refresh_date=None, rebuild=False, refresh_dates=(), *, only_listing_dates=None):
     desc = DB.load('information', 'description')
     if desc.empty or not {'secid', 'list_dt'}.issubset(desc.columns):
         raise ValueError('Listing prices require valid description metadata')
     table = desc.loc[desc.list_dt > 0, ['secid', 'list_dt']].drop_duplicates('secid').set_index('secid')
+    if only_listing_dates is not None:
+        table = table.loc[table.list_dt.isin(only_listing_dates)]
     for column in ('list_price', 'adjfactor', 'adj_list_price'):
         table[column] = np.nan
     path = DB.path('information', 'list_day_price')

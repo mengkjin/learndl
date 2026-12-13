@@ -371,22 +371,24 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         overwrite = False, *, save=None, log_success=True, require_complete=False
     ) -> None:
         """update factor daily or weekly stats"""
-        target_dates = self.stats_target_dates()[stats_type]
         if dates is None:
-            dates = target_dates
+            dates = self.stats_target_dates()[stats_type]
         else:
             dates = Dates(dates)
             if not overwrite:
-                dates = dates.intersect(target_dates)
+                dates = dates.intersect(self.stats_target_dates()[stats_type])
         if dates.empty:
             return
         
         from src.shared.numeric.factor_groups import GROUPING_VERSION
         new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
         if require_complete:
-            missing = set(dates).difference(new_df['date'])
+            actual = new_df['date']
+            missing = set(dates).difference(actual)
             if missing:
                 raise ValueError(f'{self.factor_name} {stats_type} stats missing dates: {sorted(missing)}')
+            if len(actual) != len(dates):
+                raise ValueError(f'{self.factor_name} {stats_type} stats have duplicate or out-of-scope dates')
         new_df['grouping_version'] = GROUPING_VERSION
         with output_lock(DB.path(f'factor_stats_{stats_type}', self.db_key)):
             old_df = DB.load(f'factor_stats_{stats_type}', self.db_key, vb_level='never')
@@ -576,8 +578,6 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     @classmethod
     def recalculate_all(cls , start : int | None = None , end : int | None = None , * , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 1) -> None:
         calc = cls(indent = indent , vb_level = vb_level)
-        if isinstance(calc , WeightedPoolingCalculator):
-            calc.drop_pooling_weight(after = start , overwrite = True)
         calc.update_all_factors(start , end , True)
         calc.update_all_stats(start , end , True)
 
@@ -894,6 +894,14 @@ class AffiliateFactorCalculator(FactorCalculator):
 
 class MarketFactorCalculator(FactorCalculator):
     """base class of market factor calculator"""
+
+    def history_sources(self) -> tuple[Path, ...]:
+        """Declare the files needed by the full-history calculation."""
+        raise NotImplementedError(f'{self.factor_name} has no declared rollback sources')
+
+    def history_config(self) -> dict[str, Any]:
+        """Return non-database inputs used by the full-history calculation."""
+        return {}
     @classmethod
     def recalculate(cls , date : int | None = None , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 'max') -> bool:
         """recalculate factor data of a given date"""

@@ -2,6 +2,8 @@
 Market event factors for the project
 """
 from __future__ import annotations
+from pathlib import Path
+
 import pandas as pd
 import numpy as np
 
@@ -58,6 +60,14 @@ class high_level_switch(MarketEventFactor):
     """
     init_date = 20110101
     description = '高位出现切换'
+
+    def history_sources(self) -> tuple[Path, ...]:
+        codes = DB.load('information', 'zx_industry', vb_level='never')['l1_code'].dropna().unique()
+        return (DB.path('information', 'zx_industry'), DB.path('information', 'index_basic'),
+                DB.path('index_daily', '000985.CSI'), *(DB.path('index_daily', code) for code in sorted(codes)))
+
+    def history_config(self):
+        return {'citic_publication_dates': MACHINE.dfdata.get('mapping/industry/citic_publication_dates')}
 
     singal_columns = ['peaked' , 'peaking' , 'market_selloff' , 'tr' , 'atr']
 
@@ -221,6 +231,9 @@ class selloff_rebound(MarketEventFactor):
         quote = quote.rename(columns = {'trade_date' : 'date'}).filter(items = ['date' , cls.factor_name , *cls.singal_columns]).reset_index(drop = True)
         return quote
 
+    def history_sources(self) -> tuple[Path, ...]:
+        return (DB.path('index_daily', '000985.CSI'),)
+
     def calc_history(self , date : int) -> pd.DataFrame:
         df = self._selloff_rebound(end = date)
         return df
@@ -256,6 +269,9 @@ class platform_breakout(MarketEventFactor):
             filter(items = ['date' , cls.factor_name , 'narrowing_movement' , 'platform' , 'breakout']).\
             reset_index(drop = True)
         return quote
+
+    def history_sources(self) -> tuple[Path, ...]:
+        return (DB.path('index_daily', '000985.CSI'),)
 
     def calc_history(self , date : int) -> pd.DataFrame:
         df = self._platform_breakout(end = date)
