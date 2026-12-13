@@ -450,7 +450,26 @@ class SessionControl:
     @queue_refresh_trigger
     def click_queue_stop_item(self, item: TaskItem):
         """Stop one execution and retain its queue entry and records."""
+        from src.api.task_monitor.actions import kill_task, prepare_kill
+        from src.api.task_monitor.core import TaskMonitorRepository
+        from src.automation.scheduling.operator_stop import linked_scheduler_run_id
+
+        managed = None
+        if run_id := linked_scheduler_run_id(item.id):
+            task = TaskMonitorRepository().get_task(f'managed:scheduler:{run_id}')
+            try:
+                if task is None:
+                    raise ValueError('Supervising run was not found in Task Center.')
+                managed = prepare_kill(task)
+            except (OSError, ValueError) as exc:
+                self.queue_last_action = str(exc), False
+                return
+
         def on_confirm():
+            if managed is not None:
+                result = kill_task(managed)
+                self.queue_last_action = result.message, result.status == 'success'
+                return
             stopped = item.kill()
             self.queue_last_action = (f"Stopped {item.id}" if stopped
                                       else f"Exit not confirmed for {item.id}"), stopped
@@ -512,6 +531,7 @@ class SessionControl:
             item = runner.build_task(self.task_queue, **params)
         except TaskSubmissionConflict as exc:
             self.queue_last_action = str(exc), False
+            st.toast(str(exc), icon='⚠️')
             return
 
         self.queue_last_action = f"Add to Queue: {item.id}" , True

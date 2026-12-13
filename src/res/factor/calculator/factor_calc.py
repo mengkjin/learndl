@@ -1236,8 +1236,13 @@ class WeightedPoolingCalculator(PoolingCalculator):
         if 'date' not in new_weight.columns:
             new_weight = new_weight.reset_index(drop=False)
         if overwrite:
-            if 'date' not in new_weight or not np.array_equal(np.sort(new_weight['date'].unique()), np.sort(target_dates)):
+            required = set(getattr(self, 'sub_factors', ())) | (set(old_weights.columns) - {'date'})
+            if ('date' not in new_weight or not new_weight['date'].is_unique
+                    or not np.array_equal(np.sort(new_weight['date'].to_numpy()), np.sort(target_dates))
+                    or not required.issubset(new_weight.columns)):
                 raise ValueError(f'Incomplete replacement weights for {self.factor_name}')
+            if not np.isfinite(new_weight.loc[:, sorted(required)].to_numpy(dtype=float)).all():
+                raise ValueError(f'Nonfinite replacement weights for {self.factor_name}')
             if not old_weights.empty:
                 old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
         weights = pd.concat([old_weights, new_weight]).drop_duplicates(subset=['date'], keep='last').sort_values('date')

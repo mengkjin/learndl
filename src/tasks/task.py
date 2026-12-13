@@ -195,6 +195,7 @@ class TaskDatabase:
             
     def clear_database(self) -> None:
         """Clear all records from the database, backing up first to prevent data loss."""
+        self.reconcile_stopped_tasks()
         with self.conn_handler as (conn, cursor):
             cursor.execute('BEGIN IMMEDIATE')
             cursor.execute("SELECT 1 FROM task_records WHERE status IN ('starting', 'running') LIMIT 1")
@@ -375,6 +376,13 @@ class TaskDatabase:
                 Logger.info(f"Task {task_id} status [{new_status.upper()}]")
         return True
 
+    def record_operator_stop(
+        self, task_id: str, observed: TaskItem, *, end_time: float, exit_code: int, exit_error: str, exit_files: list[str],
+    ) -> bool:
+        """Save a confirmed operator stop only if the same execution is still active."""
+        return self._update_task(task_id, True, observed=observed, status='killed', end_time=end_time,
+                                 exit_code=exit_code, exit_error=exit_error, exit_files=exit_files)
+
     def check_task_status(self, task_id: str) -> RunStatus:
         """Check task status"""
         with self.conn_handler as (conn, cursor):
@@ -498,7 +506,7 @@ class TaskDatabase:
             return False
         # An interactive task starts inside an already-running CLI process.
         # Only a process born AFTER this task started indicates PID reuse.
-        return process_start - task.start_time > 60
+        return process_start > task.start_time
 
     def recovered_crash_logs_due(self, retention_hours: float = 24) -> list[tuple[str, Path]]:
         """Return ended crash-protector attachments whose raw retention elapsed."""
@@ -1306,29 +1314,23 @@ class TaskItem:
             self.sync()
 
     def kill(self) -> bool:
-        """Request a stop and return whether the recorded execution has exited."""
-        self.refresh()
-        if not self.is_running:
-            return True
-        if self.pid is None or self.pid <= 0 or self.pid == os.getpid() or self.start_time is None:
+        """Stop a verified ordinary execution through the operator-stop service."""
+        from src.automation.scheduling.operator_stop import stop_recorded_task
+
+        current = self.task_db.get_task(self.id)
+        if (current is None or not current.is_running or current.pid != self.pid
+                or current.pid is None or current.start_time is None):
             return False
         try:
-            proc = psutil.Process(self.pid)
-            if proc.create_time() > self.start_time:
+            created = psutil.Process(current.pid).create_time()
+            if created > current.start_time:
                 self.refresh()
-                return not self.is_running
-            proc.terminate()
-            try:
-                proc.wait(timeout=2)
-            except psutil.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2)
-        except psutil.NoSuchProcess:
-            pass
-        except (psutil.Error, OSError):
+                return False
+            stop_recorded_task(self.task_db, self.id, current.pid, created, origin='Learndl Interactive')
+        except (psutil.Error, OSError, sqlite3.Error, ValueError):
             return False
-        self.refresh()
-        return not self.is_running
+        self.reload()
+        return True
 
     @classmethod
     def status_icon(cls , status : RunStatus , tag : bool = False) -> str:

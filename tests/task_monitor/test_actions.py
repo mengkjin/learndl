@@ -29,7 +29,7 @@ def snapshot(**changes):
 class MonitorActionsTest(unittest.TestCase):
     def setUp(self):
         self.target = KillTarget('job@100', 424242, 99, 'job.py', 100)
-        self.item = MagicMock(id='job@100', pid=424242, is_running=True, exit_files=[])
+        self.item = MagicMock(id='job@100', script='job.py', pid=424242, start_time=100, is_running=True, exit_files=[])
         self.item.get_crash_protector.return_value = []
         self.db = MagicMock()
         self.db.get_task.return_value = self.item
@@ -66,18 +66,31 @@ class MonitorActionsTest(unittest.TestCase):
         self.db.get_task.assert_not_called()
         self.proc.terminate.assert_not_called()
 
+    def test_ordinary_stop_refuses_a_scheduler_link(self):
+        with patch('src.automation.scheduling.operator_stop.linked_scheduler_run_id', return_value='run'):
+            self.assertEqual(kill_task(self.target).status, 'invalid')
+        self.proc.terminate.assert_not_called()
+
+    def test_recorder_completion_during_stop_is_not_overwritten(self):
+        def finish(**kwargs):
+            self.item.is_running = False
+            return -15
+
+        self.proc.wait.side_effect = finish
+        self.assertEqual(kill_task(self.target).status, 'success')
+        self.db.record_operator_stop.assert_not_called()
+
     def test_success_persists_operator_origin_and_queues_mail(self):
         result = kill_task(self.target)
         self.assertEqual(result.status, 'success')
         self.proc.terminate.assert_called_once_with()
         self.proc.wait.assert_called_once_with(timeout=2)
-        self.db.update_task.assert_called_once()
-        values = self.db.update_task.call_args.kwargs
-        self.assertEqual(values['status'], 'killed')
+        self.db.record_operator_stop.assert_called_once()
+        values = self.db.record_operator_stop.call_args.kwargs
         self.assertEqual(values['exit_error'], 'Killed by operator from Learndl Monitor')
         self.assertEqual(values['exit_code'], -15)
         self.assertIsInstance(values['end_time'], float)
-        self.assertTrue(values['backend_updated'])
+        self.assertIs(self.db.record_operator_stop.call_args.args[1], self.item)
         sender = MagicMock(return_value=True)
         self.assertTrue(runtime.deliver_timeout_events(sender))
         sender.assert_called_once()
@@ -101,7 +114,7 @@ class MonitorActionsTest(unittest.TestCase):
 
         self.proc.wait.side_effect = wait
         self.assertEqual(kill_task(self.target).status, 'success')
-        attachment, previous = self.db.update_task.call_args.kwargs['exit_files']
+        attachment, previous = self.db.record_operator_stop.call_args.kwargs['exit_files']
         self.assertEqual(previous, 'previous.log')
         self.assertEqual(Path(attachment).read_text(), 'before stop\nduring shutdown\n')
         sender = MagicMock(side_effect=[False, True])
@@ -116,7 +129,7 @@ class MonitorActionsTest(unittest.TestCase):
         self.proc.wait.side_effect = psutil.TimeoutExpired(2)
         self.assertEqual(kill_task(self.target).status, 'failed')
         self.proc.kill.assert_called_once_with()
-        self.db.update_task.assert_not_called()
+        self.db.record_operator_stop.assert_not_called()
         self.assertNotIn(self.target.task_id, runtime.timeout_task_ids())
         sender = MagicMock()
         self.assertTrue(runtime.deliver_timeout_events(sender))
@@ -161,7 +174,7 @@ class MonitorActionsTest(unittest.TestCase):
         self.proc.create_time.side_effect = psutil.AccessDenied(424242)
         self.assertEqual(kill_task(self.target).status, 'failed')
         self.proc.terminate.assert_not_called()
-        self.db.update_task.assert_not_called()
+        self.db.record_operator_stop.assert_not_called()
 
     def test_disabled_targets(self):
         for changes in ({'pid': None}, {'pid': os.getpid()}, {'pid': 0}, {'status': 'complete'}):

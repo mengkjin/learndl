@@ -60,3 +60,24 @@ class WeightRecalculationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Incomplete replacement weights"):
                 factor_calc.WeightedPoolingCalculator.update_all_pooling_weight(cast(factor_calc.WeightedPoolingCalculator, state), 20261210, True, start=20261209)
         save.assert_not_called()
+
+    def test_incomplete_schema_and_nonfinite_rows_never_replace_weights(self):
+        state = SimpleNamespace(
+            update_calendar=SimpleNamespace(slice=Mock(return_value=np.array([20261209]))),
+            load_pooling_weight=Mock(return_value=pd.DataFrame(
+                {"date": [20261209], "growth": [0.4], "value": [0.6]})),
+            calc_pooling_weight=Mock(),
+            db_key="fixture", factor_name="fixture", indent=0, vb_level=0,
+        )
+        for replacement, message in (
+            ({"date": [20261209], "growth": [1.0]}, "Incomplete replacement"),
+            ({"date": [20261209, 20261209], "growth": [0.5, 0.5], "value": [0.5, 0.5]}, "Incomplete replacement"),
+            ({"date": [20261209], "growth": [np.nan], "value": [0.5]}, "Nonfinite replacement"),
+        ):
+            with self.subTest(message=message), patch.object(factor_calc.DB, "save") as save:
+                state.calc_pooling_weight.return_value = pd.DataFrame(replacement)
+                with self.assertRaisesRegex(ValueError, message):
+                    factor_calc.WeightedPoolingCalculator.update_all_pooling_weight(
+                        cast(factor_calc.WeightedPoolingCalculator, state), 20261209, True, start=20261209,
+                    )
+                save.assert_not_called()

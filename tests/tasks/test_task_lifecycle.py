@@ -76,6 +76,20 @@ class TaskLifecycleTest(unittest.TestCase):
             process.return_value.terminate.assert_not_called()
         self.assertEqual(self.db.check_task_status(self.task.id), "running")
 
+    def test_pidless_pending_launch_is_not_reported_stopped(self):
+        self.db.update_task(self.task.id, status="starting", pid=None, start_time=None)
+        self.task.reload()
+        with patch("src.tasks.task.psutil.Process") as process:
+            self.assertFalse(self.task.kill())
+            process.assert_not_called()
+        self.assertEqual(self.db.check_task_status(self.task.id), "starting")
+
+    def test_clear_reconciles_stale_rows_outside_the_loaded_queue(self):
+        with patch.object(TaskDatabase, "_recorded_process_stopped", return_value=True):
+            queue = TaskQueue("empty", task_db=self.db)
+            queue.clear()
+        self.assertIsNone(self.db.get_task(self.task.id))
+
     def test_queue_delist_retains_history_and_delete_does_not_stop_process(self):
         self.db.update_task(self.task.id, status="complete", end_time=800.0)
         queue = TaskQueue("fixture", task_db=self.db)

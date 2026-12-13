@@ -17,7 +17,7 @@ from typing import Literal
 import psutil
 
 from src.api.task_monitor.core import TaskSnapshot
-from src.tasks.task import TaskDatabase, timestamp
+from src.tasks.task import TaskDatabase
 
 ALIVE_STATUSES = frozenset({'running', 'sleeping', 'disk-sleep'})
 
@@ -84,46 +84,13 @@ def kill_task(target: KillTarget) -> KillResult:
         if target.task_id.startswith('managed:'):
             return KillResult('invalid','Managed task requires a confirmed group identity.')
         db = TaskDatabase()
-        current = db.get_task(target.task_id)
-        if current is None or current.id != target.task_id or not current.is_running or current.pid != target.pid:
-            return KillResult('invalid', 'The task has finished or its PID changed; kill skipped.')
-        proc = psutil.Process(target.pid)
-        if proc.create_time() != target.process_created or proc.status() not in ALIVE_STATUSES:
-            return KillResult('invalid', 'The process identity or status changed; kill skipped.')
-        from src.automation.scheduling.runtime import OPERATOR_STOP_EVENT, OPERATOR_TASK_PREFIX, RunStore, pin_crash_logs
+        from src.automation.scheduling.operator_stop import TaskStopRejected, stop_recorded_task
 
-        store = RunStore()
-        run_id = f'{OPERATOR_TASK_PREFIX}{target.task_id}'
-        paths = pin_crash_logs(store, current)
-        logs = {target.task_id: paths}
-        detail = 'Killed by operator from Learndl Monitor'
-        run = dict(id=run_id, task=target.script, pid=target.pid, process_created=target.process_created,
-                   stop_requested_at=timestamp(), operator_crash_logs=logs)
-        if not store.event(run, OPERATOR_STOP_EVENT, detail, awaiting_exit=True):
-            return KillResult('invalid', 'A stop has already been requested for this task.')
-        finished_at = None
         try:
-            proc.terminate()
-            try:
-                exit_code = proc.wait(timeout=2)
-            except psutil.TimeoutExpired:
-                try:
-                    proc.kill()
-                except psutil.NoSuchProcess:
-                    pass
-                exit_code = proc.wait(timeout=2)
-            finished_at = timestamp()
-            # The recorder may have written final output during SIGTERM cleanup.
-            latest = db.get_task(target.task_id)
-            if latest and latest.pid == target.pid:
-                paths = list(dict.fromkeys([*paths, *pin_crash_logs(store, latest)]))
-                logs[target.task_id] = paths
-                db.update_task(target.task_id, backend_updated=True, status='killed', end_time=finished_at,
-                               exit_code=exit_code if exit_code is not None else 1, exit_error=detail,
-                               exit_files=list(dict.fromkeys([*paths, *(latest.exit_files or [])])))
-        finally:
-            store.finish_operator_task(run_id, finished_at, logs)
-        return KillResult('success', f'Killed PID {target.pid} ({target.script}).')
+            message = stop_recorded_task(db, target.task_id, target.pid, target.process_created)
+        except TaskStopRejected as exc:
+            return KillResult('invalid', str(exc))
+        return KillResult('success', message)
     except psutil.NoSuchProcess:
         return KillResult('invalid', 'The process has exited; kill skipped.')
     except Exception as exc:
