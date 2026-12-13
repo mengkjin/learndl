@@ -68,6 +68,14 @@ class TaskLifecycleTest(unittest.TestCase):
         self.assertEqual(self.db.check_task_status(self.task.id), "running")
         self.assertEqual([task.id for task in self.db.get_queue_tasks("fixture")], [self.task.id])
 
+    def test_stop_does_not_signal_a_pid_reused_within_a_minute(self):
+        with (patch.object(TaskDatabase, "_recorded_process_stopped", return_value=False),
+              patch("src.tasks.task.psutil.Process") as process):
+            process.return_value.create_time.return_value = 791.0
+            self.assertFalse(self.task.kill())
+            process.return_value.terminate.assert_not_called()
+        self.assertEqual(self.db.check_task_status(self.task.id), "running")
+
     def test_queue_delist_retains_history_and_delete_does_not_stop_process(self):
         self.db.update_task(self.task.id, status="complete", end_time=800.0)
         queue = TaskQueue("fixture", task_db=self.db)

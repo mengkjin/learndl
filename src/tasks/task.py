@@ -1314,7 +1314,7 @@ class TaskItem:
             return False
         try:
             proc = psutil.Process(self.pid)
-            if proc.create_time() - self.start_time > 60:
+            if proc.create_time() > self.start_time:
                 self.refresh()
                 return not self.is_running
             proc.terminate()
