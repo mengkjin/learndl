@@ -141,10 +141,9 @@ def _get_script_page(script_key: str) -> dict:
     if 'app_script_pages' not in st.session_state: 
         st.session_state['app_script_pages'] = {}
     
-    if runner.script_key not in st.session_state['app_script_pages']:
-        if runner.script_key not in SC.script_runners: 
-            SC.script_runners[runner.script_key] = runner
-        
+    cached = st.session_state['app_script_pages'].get(runner.script_key)
+    if cached is None or cached.get('runner') is not runner:
+
         icon = SCRIPT_ICONS[runner.script_group]
         help = f"**Script**: *{str(runner.script)}*\n**Description**: {runner.content}"
         if runner.todo: 

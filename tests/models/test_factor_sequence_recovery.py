@@ -126,6 +126,24 @@ class RecoveryTests(unittest.TestCase):
                     training_mail.send_training_result(folder, run)["status"], "failed"
                 )
 
+    def test_old_training_data_receipt_accepts_only_the_verified_relocation(self):
+        from src.data.preprocess.factor_sequence.bundle import file_digest
+
+        filename = "batch_input_loader.py"
+        old = f"src/res/model/util/data/{filename}"
+        target = f"src/res/model/runtime/data/{filename}"
+        before, after = resume._LEGACY_DATA_DIGESTS[filename]
+        self.assertEqual(file_digest(ROOT / target), after)
+        self.assertTrue(resume._training_data_source_matches(ROOT, old, before))
+        self.assertTrue(resume._training_data_source_matches(ROOT, target, after))
+        self.assertFalse(resume._training_data_source_matches(ROOT, old, after))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            moved = root / target
+            moved.parent.mkdir(parents=True)
+            moved.write_bytes((ROOT / target).read_bytes() + b"\n# changed")
+            self.assertFalse(resume._training_data_source_matches(root, old, before))
+
     def test_incomplete_fold_not_reused_complete_fold_verified(self):
         from src.res.algo.nn.model.factor_sequence import MODELS
 

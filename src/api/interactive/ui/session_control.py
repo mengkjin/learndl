@@ -252,11 +252,12 @@ class SessionControl:
         Raises:
             ValueError: If the runner cannot be found.
         """
-        if script_key not in self.script_runners:
-            self.script_runners[script_key] = ScriptRunner.from_key(script_key)
-        runner = self.script_runners[script_key]
-        if runner is None:
-            raise ValueError(f"Script {script_key} not found in SC.script_runners")
+        runner = self.script_runners.get(script_key)
+        if not isinstance(runner, ScriptRunner):
+            runner = ScriptRunner.from_key(script_key)
+            if runner is None:
+                raise ValueError(f"Script {script_key} not found in SC.script_runners")
+            self.script_runners[script_key] = runner
         return runner
 
     @cached_property

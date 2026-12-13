@@ -1,2 +1,4 @@
-"""Compatibility exports for :mod:`src.res.model.runtime.storage`."""
-from src.res.model.runtime.storage import *
+from .deposition import *
+from .torch_file import *
+from .checkpoint import *
+from .container import *
