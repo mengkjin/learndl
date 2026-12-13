@@ -1,7 +1,8 @@
 /* Read-only code and patch status for the local checkout and synced hosts. */
-function mountArchiveProjectStatus(root, {api, language}) {
+function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, showTasks, showDetails}) {
   let data, localServer, error, pending, sampled = -Infinity, lang = language;
   const expanded = new Set();
+  let selectedHost;
   const tr = (zh, en) => lang === 'en' ? en : zh;
   const element = (tag, text) => {
     const node = document.createElement(tag);
@@ -107,7 +108,102 @@ function mountArchiveProjectStatus(root, {api, language}) {
     }
     return card;
   }
+  function renderOverview() {
+    overviewHeading.textContent = tr('服务器概览','Server overview');
+    const servers = data?.filter(row => !row.local || localServer) ?? [];
+    if (!servers.length) {
+      overview.replaceChildren(element('p', data
+        ? tr('等待同步服务器快照。','Waiting for a synced server snapshot.')
+        : tr('正在读取概览…','Loading overview…')));
+      return;
+    }
+    const row = servers.find(server => server.host === selectedHost) || servers[0];
+    selectedHost = row.host;
+    const label = element('label', tr('服务器','Server'));
+    const select = element('select');
+    for (const server of servers) {
+      const option = element('option', server.host);
+      option.value = server.host;
+      option.selected = server.host === selectedHost;
+      select.append(option);
+    }
+    select.onchange = () => { selectedHost = select.value; renderOverview(); };
+    label.append(select);
+    const area = element('section');
+    const fields = element('dl');
+    const field = (name, value) => fields.append(element('dt', name), element('dd', value ?? tr('未知','Unknown')));
+    const description = (table, value) => tr(...(Object.hasOwn(table, value) ? table[value] : ['未知','Unknown']));
+    const status = row.summary?.status, queue = status?.queue, gpu = status?.resources;
+    const freshness = row.summary?.freshness;
+    field(tr('快照状态','Snapshot status'), freshness ? description({
+      current:['近期快照','Recent snapshot'], waiting:['等待新快照','Waiting for a new snapshot'],
+      stale:['快照过期','Snapshot expired'],
+    }, freshness) : tr('等待新发布器的状态快照','Waiting for a host summary from the publisher'));
+    field(tr('快照时间','Snapshot time'), date(status?.sampled_at));
+    const checkout = status?.git.checkout ?? row.version.git?.revision;
+    const upstream = status?.git.upstream ?? row.version.upstream?.revision;
+    field(tr('检出与上游','Checkout and upstream'), checkout && upstream ?
+      [checkout.slice(0,12), upstream.slice(0,12), checkout === upstream ? tr('一致','In sync') :
+        tr('提交不同','Different commits')].join(' · ') : null);
+    field(tr('上游采样','Upstream observed'), date(status?.git.upstream_sampled_at ?? row.version.upstream?.sampled_at));
+    field(tr('运行中进程的代码','Running processes revision'), status?.git.running_revision?.slice(0,12));
+    field(tr('训练队列','Training queue'), queue?.queued == null ? null :
+      tr('排队 ','Queued ') + queue.queued + ' · ' + tr('运行 ','Running ') + queue.running);
+    field(tr('准入原因','Admission status'), description({
+      busy:['已有任务或锁占用','Active task or occupied lock'],
+      gpu_memory:['显存占用','GPU memory busy'],
+      data_rollback:['数据回滚保护','Data rollback protection'], backoff:['等待重试','Retry backoff'],
+      mode_transition:['调度模式切换中','Scheduler mode transition'],
+      no_eligible_schedules:['当前无可执行计划','No eligible schedule'],
+      maintenance:['维护等待','Waiting for maintenance'], paused:['已暂停','Paused'],
+    }, queue?.reason));
+    if (queue?.checked_at != null) field(tr('最近准入检查','Last admission check'), date(queue.checked_at));
+    if (gpu?.gpus.length) {
+      const metrics = gpu.gpus.map(card => 'GPU ' + card.index + ' · ' +
+        (card.utilization == null ? tr('利用率未知','Unknown utilization') : card.utilization + '%'));
+      field(tr('显卡利用率','GPU utilization'), metrics.join(' / '));
+      field(tr('资源采样','Resources observed'), date(gpu.sampled_at));
+    } else {
+      field(tr('显卡','GPU'), status ? tr('暂无可用采样','No GPU observation') : null);
+    }
+    if (status) {
+      field(tr('安装核验','Installation check'), description({
+        current:['一致','Matches'], drift:['有差异','Changes detected'], pending:['待安装','Pending'],
+      }, status.installation.state));
+      field(tr('安装核验时间','Installation checked'), date(status.installation.checked_at));
+      field(tr('百度网盘','Baidu backup'), status.backup.error ? tr('最近一轮异常','Last tick reported an error') :
+        description({idle:['批次空闲','Idle'], scan:['盘点中','Scanning'], pack:['打包中','Packing'],
+          upload:['上传中','Uploading'], commit:['提交中','Committing'], catchup:['追补中','Catching up'], initial:['初始化','Starting'],
+          awaiting_activation:['尚未启用','Awaiting activation'],
+          awaiting_first_tick:['等待首次备份','Waiting for the first tick']}, status.backup.phase));
+      if (status.backup.last_commit != null) field(tr('最近提交批次','Last backup commit'), status.backup.last_commit);
+      if (status.backup.gaps != null) field(tr('备份缺口','Backup gaps'), status.backup.gaps);
+      field(tr('备份检查','Backup checked'), date(status.backup.checked_at));
+      field(tr('最近恢复演练','Last restore drill'), date(status.backup.recovery_verified_at));
+      if (status.rollback.state === 'protected' || status.rollback.state === 'needs_review') {
+        field(tr('数据回滚','Data rollback'), status.rollback.state === 'protected'
+          ? tr('准入保护中','Admission protected') : tr('保护记录待核实','Protection record needs review'));
+        if (status.rollback.trusted != null) {
+          field(tr('可信日／冻结截止','Trusted date / frozen cutoff'), status.rollback.trusted + ' / ' + status.rollback.cutoff);
+        }
+      }
+    }
+    const actions = element('div');
+    for (const [title, action] of [
+      [tr('版本与补丁','Versions and patches'), () => showDetails('archive-versions')],
+      [tr('任务中心','Task Center'), () => showTasks(row.host)],
+      [tr('计算机状态','Computer status'), () => showDetails('archive-computer-status')],
+    ]) {
+      const button = element('button', title);
+      button.type = 'button';
+      button.onclick = action;
+      actions.append(button);
+    }
+    area.append(label, fields, actions);
+    overview.replaceChildren(area);
+  }
   function render() {
+    renderOverview();
     const content = [];
     if (error || !data) {
       const notice = element('p',error || tr('正在读取版本信息…','Loading version information…'));

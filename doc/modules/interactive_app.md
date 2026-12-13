@@ -36,6 +36,8 @@ If a legacy controller does not accept a restart, on Linux use `ss -ltnp 'sport 
 
 Project Console includes Task Center, Mail Archive, Model Preview, Model Management, Model Compare and Storage Insights. Task Center retains running and finished tasks, local and remote sources, log history, report download and confirmation before termination. Mail Archive retains browser previews, attachments, marking and administrator batch management. The former standalone addresses redirect to the corresponding archive tabs and carry their filters. Project Console warnings and Model Management show automatic model dependency cycles and production hidden input changes. The desktop reads the server's last published warning snapshot.
 
+In Project Management, use Server overview to switch between synced servers. The overview shows the checkout and upstream commits, installation evidence, queue counts, GPU observations and the last backup report. Each source carries its own timestamp. A snapshot older than 60 seconds is marked as waiting, and one older than 180 seconds is marked as expired. The queue and GPU displays describe the recorded time. Task Center and the version panel provide the corresponding details. Mobile guests can view the overview with restricted fields.
+
 Task Center uses the same category keys in both languages. Non-production
 updates use `non_production_model_update` and RL experiments and their resumes
 use `rl_experiment`. The browser adds the RL keyword once to saved lists with

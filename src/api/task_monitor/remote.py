@@ -138,6 +138,10 @@ def publish_once() -> int:
                 raise
             health.update(status='complete', error=None, last_success_at=packet['sampled_at'], finished_at=time.time())
             atomic_json(heartbeat, health)
+            # Sample after the established publication so GPU probe failures do not delay its heartbeat.
+            from src.automation.scheduling.host_status import publish_host_status
+
+            publish_host_status(config, ROOT, repository.runtime_dir, private, business=business or {})
     except portalocker.LockException:
         return 0
     return 0

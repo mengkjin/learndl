@@ -24,6 +24,7 @@ import portalocker
 import psutil
 
 from src.res.model.workflow.model_management.instances import KINDS, argument, discover_instances
+from src.shared.resource.host import sample_resources
 
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
@@ -32,7 +33,6 @@ from src.api.learndl_monitor.service_code import capture_project_code, dashboard
 from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
 from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
 from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
-from src.api.task_monitor.resources import sample_resources
 from src.api.learndl_monitor.preferences import Preferences
 from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, stop_processes, guard_service_actions

@@ -14,6 +14,7 @@ from functools import cached_property
 from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
 from src.automation.artifact_exchange.share import RUNTIME_STATE
+from src.shared.resource.host import sample_resources
 from src.automation.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
@@ -23,7 +24,6 @@ from . import business_schedule, patch_progress
 from .remote import CHUNK_BYTES, task_key
 from .remote_archive import MANIFEST, TaskArchive
 from .remote_reader import RemoteCache
-from .resources import sample_resources
 
 __all__ = ['TaskCenter']
 

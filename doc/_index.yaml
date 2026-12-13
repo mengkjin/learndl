@@ -197,6 +197,7 @@
 
 - doc: doc/modules/interactive_app.md
   sources:
+    - src/automation/scheduling/host_status.py
     - src/api/interactive/
     - src/api/learndl_monitor/
     - src/api/task_monitor/

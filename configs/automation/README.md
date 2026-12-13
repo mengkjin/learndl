@@ -1237,6 +1237,8 @@ Mac 离线或分片未齐时，服务器继续保留日志。已有的一台 Mac
 补丁和业务任务分别显示采样时间。补丁快照超过 60 秒未更新时，页面标明上次记录的状态。
 该功能沿用现有 `remote_monitor` 发布配置。
 
+同一发布轮次在任务日志与心跳提交后，最多每 30 秒生成一份可选的 `runtime/<主机键>/host-status.json`。Project Console 使用已有 Syncthing 目录读取该快照。主机摘要独立标记 Git、安装、准入、显卡和备份状态的观测时间。采样失败保留缺项，旧发布器仍按原版本与补丁协议显示。百度网盘数据与模型归档批次和灾后恢复验收分别显示。
+
 ## Installation checks and authorized business retiming
 
 The independent Git maintenance service checks installation drift on each tick,

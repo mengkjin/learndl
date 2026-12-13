@@ -188,11 +188,18 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
     if (key === managementKey) {
       if (!page.catalog) {
-        const options = {api, language:language()};
+        const options = {api, language:language(), overview:find('archive-host-overview'),
+          overviewHeading:find('archive-host-overview-heading'),
+          showTasks:computer => show('tasks', {query:'?' + new URLSearchParams({computer}), open:true}),
+          showDetails:target => {
+            const section = find(target);
+            section.open = true;
+            section.scrollIntoView({block:'start'});
+          }};
         const versionStatus = mountArchiveProjectStatus(find('archive-version-status'), options);
         const watchdogStatus = mountArchiveWatchdogStatus(find('archive-watchdog-status'), options);
         page.catalog = {
-          load:force => Promise.all([versions.open && versionStatus.load(force), watchdog.open && watchdogStatus.load(force)]),
+          load:force => Promise.all([versionStatus.load(force), watchdog.open && watchdogStatus.load(force)]),
           display:lang => { versionStatus.display(lang); watchdogStatus.display(lang); },
         };
       }

@@ -83,6 +83,13 @@ body {max-width:1640px;margin:16px auto}
 .archive-management-section > summary h2::before {content:"▸";margin-inline-end:.45em;color:#a6b8cc}
 .archive-management-section[open] > summary h2::before {content:"▾"}
 .archive-management-section-body {padding:0 14px 14px}
+#archive-host-overview-heading {font-size:17px;margin:14px}
+#archive-host-overview label {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#archive-host-overview select {max-width:100%}
+#archive-host-overview dl {display:grid;grid-template-columns:minmax(6rem,max-content) minmax(0,1fr);gap:5px 14px}
+#archive-host-overview dt {color:#a6b8cc}
+#archive-host-overview dd {margin:0;overflow-wrap:anywhere}
+#archive-host-overview section > div {display:flex;flex-wrap:wrap;gap:8px}
 #instance-groups .instance-group:last-child {margin-bottom:0}
 .archive-resource-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;margin:12px 0}
 .archive-resource-summary div {padding:6px 9px;border:1px solid #344355;border-radius:7px;min-width:0}
@@ -195,6 +202,10 @@ body {max-width:1640px;margin:16px auto}
 <div id="archive-tab-tooltip" role="tooltip" hidden></div>
 <div id="archive-pages">
 <section id="archive-project-management" class="archive-project-management" role="tabpanel" hidden>
+  <section class="archive-management-section" aria-labelledby="archive-host-overview-heading">
+    <h2 id="archive-host-overview-heading"></h2>
+    <div class="archive-management-section-body" id="archive-host-overview"></div>
+  </section>
   <details class="archive-management-section" id="archive-computer-status" open>
     <summary>
       <h2 id="archive-resource-heading"></h2>

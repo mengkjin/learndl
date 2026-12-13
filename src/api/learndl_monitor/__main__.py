@@ -294,7 +294,7 @@ def main():
             elif path == '/api/warnings':
                 self.reply(*warning_response())
             elif self.path == '/api/resources':
-                from src.api.task_monitor.resources import sample_resources
+                from src.shared.resource.host import sample_resources
 
                 self.reply(asdict(sample_resources(ROOT)))
             elif self.path.startswith('/api/log/') and self.path.split('/')[-1] in SERVICES:

@@ -5,12 +5,13 @@ import math
 from pathlib import Path
 import socket
 import time
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from src.api.task_monitor.patch_progress import FILENAME, project_snapshot
 from src.api.task_monitor.remote_transport import task_key
 from src.automation.artifact_exchange.core import Config
 from src.automation.artifact_exchange.share import RUNTIME_STATE
+from .host_summary import VisibleSummary, summary
 
 __all__ = ['HostVersion', 'project_status']
 
@@ -20,6 +21,7 @@ class HostVersion(TypedDict):
     local: bool
     stale: bool
     version: dict[str, object]
+    summary: NotRequired[VisibleSummary]
 
 
 def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
@@ -75,9 +77,12 @@ def project_status(root: Path, runtime: Path, *, guest: bool = False, local_serv
     local = project_snapshot(root, runtime)
     rows: list[HostVersion] = [{'host': local_host, 'local': True, 'stale': False,
                                'version': _visible_fields(dict(local), guest)}]
+    now = time.time()
+    if local_server and config is not None and config.enabled and config.role == 'publisher':
+        if observation := summary(config.shared_root, local_host, now=now, guest=guest):
+            rows[0]['summary'] = observation
     if local_server or config is None:
         return rows
-    now = time.time()
     for path in sorted(RUNTIME_STATE.root(config.shared_root).glob('*/' + FILENAME)):
         if path.parent.name == task_key(local_host):
             continue
@@ -89,5 +94,10 @@ def project_status(root: Path, runtime: Path, *, guest: bool = False, local_serv
             continue
         sampled = data.get('sampled_at')
         stale = not isinstance(sampled, (int, float)) or not math.isfinite(sampled) or now - sampled > 60
-        rows.append({'host': host, 'local': False, 'stale': stale, 'version': _visible_fields(data, guest)})
+        if path.parent.name != task_key(host):
+            continue
+        row: HostVersion = {'host': host, 'local': False, 'stale': stale, 'version': _visible_fields(data, guest)}
+        if observation := summary(config.shared_root, host, now=now, guest=guest):
+            row['summary'] = observation
+        rows.append(row)
     return rows
