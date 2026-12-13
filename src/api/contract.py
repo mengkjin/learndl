@@ -141,9 +141,14 @@ class APIEndpoint:
     def execute(self, **kwargs: Any) -> Any:
         return self.func(**self.bind_args(**kwargs))
 
+    @property
+    def owns_admission(self) -> bool:
+        return self.qualname in ('src.api.pkgs.update.UpdateAPI.rollback', 'src.api.pkgs.data.DataAPI.rollback')
+
     def execute_with_script_tool(self, **kwargs: Any) -> Any:
         from src.proj.util.script.script_tool import ScriptTool
-        tool = ScriptTool(task_name = self.qualname, source_mode = 'api', interaction = self.schema)
+        tool = ScriptTool(task_name=self.qualname, source_mode='api', interaction=self.schema,
+                          own_admission=self.owns_admission)
         return tool(self.func)(**kwargs)
 
     @classmethod

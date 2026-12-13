@@ -99,7 +99,12 @@ class RunPipelineScript(DirectCall):
                     kwargs = previous_kwargs
                 Logger.note(f'Running [{runner.script_key}] with {kwargs}')
                 try:
-                    with priority_scope(runner.script.stem.partition('_')[2]), script_permit():
+                    from contextlib import nullcontext
+
+                    own_admission = runner.script_key == '1_autorun/3_rollback_update.py'
+                    scope = nullcontext() if own_admission else priority_scope(runner.script.stem.partition('_')[2])
+                    admission = nullcontext() if own_admission else script_permit()
+                    with scope, admission:
                         if main is None:
                             main = self._load_main(runner)
                         try:

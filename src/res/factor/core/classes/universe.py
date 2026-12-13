@@ -71,6 +71,9 @@ class Universe:
 
     def get_universe_df(self , date : int, *, rebuild=False, write_cache=True) -> pd.DataFrame:
         path = DB.path('universe' , self.name , date)
+        if rebuild:
+            self._cache_universes.get(self.name, {}).pop(date, None)
+            UniverseExclusions.clear_date(date)
         if path.exists() and not rebuild:
             df = Load.df(path)
         else:
@@ -140,6 +143,12 @@ class UniverseExclusions:
     _possible_exclusions: tuple[str, ...] = ('bse' , 'st' , 'lowprice' , 'loser' , 'warnst')
     _cache_exclusions: dict[str , dict[int , np.ndarray]] = {}
     _block_cache: dict[str , DataBlock] = {}
+    @classmethod
+    def clear_date(cls, date: int) -> None:
+        """Discard derived exclusion flags for a corrected session."""
+        for dates in cls._cache_exclusions.values():
+            dates.pop(date, None)
+
     @classmethod
     def get_possible_exclusions(cls) -> list[str]:
         """

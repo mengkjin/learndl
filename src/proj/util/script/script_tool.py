@@ -83,6 +83,7 @@ class ScriptTool:
         source_mode : SourceMode = 'script' ,
         interaction : dict[str, Any] | None = None ,
         mail_sync: bool | None = None,
+        own_admission: bool = False,
         **kwargs
     ):  
         self.task_name = task_name
@@ -96,6 +97,7 @@ class ScriptTool:
         self._markdown_catcher = markdown_catcher
         self._verbosity = verbosity
         self._mail_sync = mail_sync
+        self._own_admission = own_admission
 
         ln , lt = lock_num , lock_timeout
         if source_mode == 'api' and interaction:
@@ -183,6 +185,8 @@ class ScriptTool:
             from src.automation.scheduling.runner import inherited_lock
             from contextlib import nullcontext
             scope = nullcontext() if inherited_lock(self.lock_name or self.task_name) else priority_scope(self.task_name)
+            if self._own_admission:
+                return admitted(*args, **kwargs)
             with scope, script_permit():
                 return admitted(*args, **kwargs)
         return wrapper

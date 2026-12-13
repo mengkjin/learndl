@@ -69,12 +69,13 @@ class UpdateAPI:
         Proj.print_disk_info()
 
     @classmethod
-    def rollback(cls , rollback_date : int):
+    def rollback(cls, rollback_date: int, source_bundle: str | None = None):
         """
         Coordinate a rollback after the last trusted trading day.
 
         Args:
             rollback_date: Last trusted trading day (YYYYMMDD). Raw data for that day is retained.
+            source_bundle: Absolute frozen source directory. Defaults to the configured updater directory.
 
         [API Interaction]:
           expose: true
@@ -87,7 +88,7 @@ class UpdateAPI:
           execution_time: long
           memory_usage: high
         """
-        rollback_update(rollback_date, data_rollback=DataAPI.rollback, factors=FactorAPI)
+        rollback_update(rollback_date, source_bundle=source_bundle)
 
     @classmethod
     def weekly(cls):

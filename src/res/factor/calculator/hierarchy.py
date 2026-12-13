@@ -73,13 +73,19 @@ class StockFactorHierarchy(Base.BoundLogger):
         return PATH.lc_share.joinpath('factor_list.csv')
     
     @classmethod
+    def factor_table_paths(cls) -> tuple[Path, ...]:
+        """Return the configured local catalog and, if present, its shared copy."""
+        local = cls.factor_table_path()
+        share = PATH.share_folder
+        return (local,) if share is None else tuple(dict.fromkeys((local, share / local.name)))
+
+    @classmethod
     def export_factor_table(cls) -> Base.UpdateFlag:
-        """export factor list to csv"""
+        """Export the factor catalog to its configured destinations."""
         if MACHINE.updatable:
             df = cls.full_factor_table()
-            df.to_csv(cls.factor_table_path() , index = False)
-            if PATH.share_folder is not None:
-                df.to_csv(PATH.share_folder.joinpath('factor_list.csv') , index = False)
+            for path in cls.factor_table_paths():
+                df.to_csv(path, index=False)
             return Base.UpdateFlag.SUCCESS
         return Base.UpdateFlag.SKIPPED
 

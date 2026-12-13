@@ -11,6 +11,7 @@ import polars as pl
 import os
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 
 from dataclasses import dataclass
@@ -27,7 +28,19 @@ from src.shared.numeric.basic import (
     intersect_pos_slice , INTERSECT_MESH_MAX_BYTES , IndexMergeMethod , IntersectCopyMethod ,
 )
 
-__all__ = ['DataBlock']
+__all__ = ['DataBlock', 'raw_sources_only']
+
+_raw_sources = ContextVar('datablock_raw_sources', default=False)
+
+
+@contextmanager
+def raw_sources_only():
+    """Read current database files without loading or republishing raw block caches."""
+    token = _raw_sources.set(True)
+    try:
+        yield
+    finally:
+        _raw_sources.reset(token)
 
 
 def _trace(tag: str, **objects) -> None:
@@ -1367,6 +1380,9 @@ class DataBlock:
         """
         dates = Dates(dates , start , end)
         db_src = canonical_db_source(db_src)
+        if _raw_sources.get():
+            block = cls.load_from_db(db_src, db_key, dates=dates, use_alt=use_alt, vb_level=vb_level)
+            return block.align(date=dates.dates, feature=feature, inplace=True)
         if f'{db_src}.{db_key}' in FREQUENT_DBS:
             if dates.size >= FREQUENT_MIN_DATES:
                 block = cls.load_dump(category = 'raw' , db_src = db_src , db_key = db_key)

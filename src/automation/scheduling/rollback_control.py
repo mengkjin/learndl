@@ -1,7 +1,7 @@
 """Hold business admission across an interrupted data rollback."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import json
@@ -98,12 +98,16 @@ def request(directory: Path | None = None) -> RollbackRequest | None:
 
 
 @contextmanager
-def rollback_admission(window: RollbackWindow, *, directory: Path | None = None) -> Iterator[RollbackRequest]:
+def rollback_admission(
+    window: RollbackWindow, *, directory: Path | None = None,
+    preflight: Callable[[RollbackRequest], None] | None = None,
+) -> Iterator[RollbackRequest]:
     """Drain the affected lanes and release them only after the writer verifies its outputs.
 
     The caller must complete required preflight before entering and raise on any
     incomplete write or verification. A failed drain, exception, or process exit
-    leaves the same request available for a later attempt.
+    leaves the same request available for a later attempt. A rejected read-only
+    preflight may release a request whose write plan has not been recorded.
     """
     from . import channels
     from .config import installed_config
@@ -126,13 +130,22 @@ def rollback_admission(window: RollbackWindow, *, directory: Path | None = None)
                 atomic_json(_path(control), {'version': 1, **asdict(pending)})
             elif pending.window != window:
                 raise ValueError(f'An unfinished rollback already has a different window: {pending.window}')
+        def release() -> None:
+            with portalocker.Lock(str(control / 'admission.lock'), mode='r+', timeout=10):
+                preserve_calendar_slots(control, time())
+                _path(control).unlink()
+                fsync_dir(control)
+
         with permit(directory=control, code=True, task_class=ROLLBACK_TASK,
                     exclusive_groups=ROLLBACK_GROUPS):
             # The lane locks prove current workers drained. Also check recognized
             # legacy launchers that might not own any of those locks.
             check_business_tasks({'impact': {'mode': 'exclusive'}}, exclude_pid=os.getpid())
+            if preflight is not None:
+                try:
+                    preflight(pending)
+                except (ValueError, FileNotFoundError):
+                    release()
+                    raise
             yield pending
-            with portalocker.Lock(str(control / 'admission.lock'), mode='r+', timeout=10):
-                preserve_calendar_slots(control, time())
-                _path(control).unlink()
-                fsync_dir(control)
+            release()

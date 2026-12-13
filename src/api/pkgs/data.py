@@ -8,6 +8,7 @@ from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater ,
 from src.data.crawler import AnnouncementAgent
 from src.res.factor.api import RiskModelUpdater
 
+from src.workflows.rollback import rollback_update
 from src.workflows.update_records import wrap_update
 
 __all__ = ['DataAPI']
@@ -77,14 +78,17 @@ class DataAPI:
 
 
     @classmethod
-    def rollback(cls , rollback_date : int , risk : bool = True , affiliated : bool = True):
+    def rollback(
+        cls, rollback_date: int, risk: bool = True, affiliated: bool = True, source_bundle: str | None = None,
+    ):
         """
-        Rollback core, risk, and affiliated data to *rollback_date* (calendar-validated by callers).
+        Rebuild verified data from the next trading session through the frozen source cutoff.
 
         Args:
-          rollback_date: Trade date (YYYYMMDD) to roll back toward.
-          risk: When false, skip risk-model rollback.
-          affiliated: When false, skip custom/affiliated rollback.
+          rollback_date: Last trusted trading session (YYYYMMDD).
+          risk: Must be enabled to keep downstream labels and factors consistent.
+          affiliated: Must be enabled to keep downstream data blocks consistent.
+          source_bundle: Absolute path to the frozen source bundle.
 
         [API Interaction]:
           expose: true
@@ -97,9 +101,9 @@ class DataAPI:
           execution_time: long
           memory_usage: high
         """
-        wrap_update(CoreDataUpdater.rollback , 'rollback download core data' ,rollback_date = rollback_date)
-        wrap_update(RiskModelUpdater.rollback , 'rollback risk models' , skip = not risk , rollback_date = rollback_date)
-        wrap_update(CustomDataUpdater.rollback , 'rollback affiliated datas' , skip = not affiliated , rollback_date = rollback_date)
+        if not (risk and affiliated):
+            raise ValueError('Data rollback requires both risk and affiliated data to be rebuilt')
+        rollback_update(rollback_date, source_bundle=source_bundle)
         
     @classmethod
     def prepare_predict_data(cls): 

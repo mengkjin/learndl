@@ -499,7 +499,7 @@ the active units from the installed configuration.
 
 ## 回滚暂停与恢复
 
-数据回滚执行器在 Watchdog 安装快照使用 `rollback_admission: 1` 时才可登记请求。上线时先拉取包含新准入协议的代码，再按[服务器升级说明](#一条命令升级服务器)运行 `bash runs/install_schedules.sh upgrade`。安装差异按独占维护流程处理。已运行的旧业务进程退出后，才可使用新协议。当前公共回滚脚本与 API 仍在执行前检查全链路重算能力。
+数据回滚执行器在 Watchdog 安装快照使用 `rollback_admission: 1` 时才可登记请求。上线时先拉取包含新准入协议的代码，再按[服务器升级说明](#一条命令升级服务器)运行 `bash runs/install_schedules.sh upgrade`。安装差异按独占维护流程处理。已运行的旧业务进程退出后，才可使用新协议。公共回滚脚本与 API 使用同一个执行器。运行参数和冻结源数据格式见[数据与因子回滚](../../doc/workflows/daily_update.md#数据与因子回滚)。
 
 回滚执行器把请求日期、影响范围和请求 ID 持久化在共用准入目录的 `data-rollback.json`。日更、独立数据任务、交互式业务任务、训练及 Autofix 等待放行。支持检查点的训练和持续维护可以交还执行租约。系统维护仍受自身的准入规则约束。异常退出后，任务继续等待，普通 `resume-tasks` 只解除操作员设定的暂停。用 `task-pause-status` 可以查看是否有待恢复回滚。
 

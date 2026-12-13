@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import file_digest
 import json
 import os
@@ -15,7 +15,7 @@ from src.automation.scheduling.rollback_control import RollbackRequest, Rollback
 from src.automation.scheduling.training_maintenance import quarantine_rollback_checkpoints
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
 
-__all__ = ['RollbackStage', 'execute_rollback']
+__all__ = ['RollbackStage', 'execute_rollback', 'recover_unwritten_preflight', 'verify_stage_inventory']
 
 
 @dataclass(frozen=True)
@@ -24,17 +24,18 @@ class RollbackStage:
 
     name: str
     outputs: tuple[Path, ...]
-    write: Callable[[], None]
-    verify: Callable[[], None]
+    write: Callable[[], None] = field(compare=False)
+    verify: Callable[[], None] = field(compare=False)
     inputs: tuple[Path, ...] = ()
     input_fingerprint: str = ""
     requires: tuple[Path, ...] = ()
+    removals: tuple[Path, ...] = ()
 
 
 class _Step(TypedDict):
     state: Literal['writing', 'verified']
     prior: list[str | None]
-    output: list[str]
+    output: list[str | None]
 
 
 def _digest(path: Path) -> str:
@@ -58,7 +59,14 @@ def _copy(source: Path, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _identity(root: Path, stages: Sequence[RollbackStage]) -> dict[str, list[str]]:
+def _location(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+
+
+def verify_stage_inventory(
+    root: Path, stages: Sequence[RollbackStage], *, external_outputs: tuple[Path, ...] = (),
+) -> dict[str, list[str]]:
+    """Validate declared files and the order of their writers."""
     result: dict[str, list[str]] = {}
     owners: set[Path] = set()
     for stage in stages:
@@ -66,17 +74,20 @@ def _identity(root: Path, stages: Sequence[RollbackStage]) -> dict[str, list[str
             raise ValueError(f'Rollback stage {stage.name} requires earlier verified outputs: {sorted(missing)}')
         if not stage.name or stage.name in result:
             raise ValueError(f'Invalid or repeated rollback stage: {stage.name!r}')
+        if not set(stage.removals).issubset(stage.outputs):
+            raise ValueError(f'Rollback stage {stage.name} removes an undeclared file')
         paths = []
         for target in stage.outputs:
             path = real_tree(target)
-            if '..' in path.parts or path != target or not path.is_relative_to(root) or path == root:
+            if ('..' in path.parts or path != target or path == root
+                    or not (path.is_relative_to(root) or path in external_outputs)):
                 raise ValueError(f'Rollback output is outside the data root: {target}')
             if path.exists() and not path.is_file():
                 raise ValueError(f'Rollback output is not a regular file: {path}')
             if path in owners:
                 raise ValueError(f'Rollback output has more than one owner: {path}')
             owners.add(path)
-            paths.append(path.relative_to(root).as_posix())
+            paths.append(_location(root, path))
         result[stage.name] = paths
     for stage in stages:
         for source in stage.inputs:
@@ -105,7 +116,8 @@ def _load_step(folder: Path, outputs: tuple[Path, ...]) -> _Step | None:
 
 def _check_outputs(stage: RollbackStage, record: _Step) -> None:
     for path, expected in zip(stage.outputs, record['output'], strict=True):
-        if not path.is_file() or _digest(path) != expected:
+        actual = _digest(path) if path.is_file() else None
+        if actual != expected or (expected is None and path.exists()):
             raise RuntimeError(f'Verified rollback output was changed: {path}')
 
 
@@ -139,23 +151,47 @@ def _prepare(folder: Path, stage: RollbackStage) -> _Step:
     return record
 
 
+def recover_unwritten_preflight(directory: Path, pending: RollbackRequest, error: str) -> None:
+    """Clear an obsolete request left by an unsuccessful drain, before any writes."""
+    manifest = _journal_path(directory, pending, 0).parent / 'plan.json'
+    if manifest.exists():
+        return
+
+    def reject(current: RollbackRequest) -> None:
+        if current.id == pending.id and not manifest.exists():
+            raise ValueError(error)
+
+    with rollback_admission(pending.window, directory=directory, preflight=reject):
+        raise ValueError(error)
+
+
 def execute_rollback(
     *, directory: Path, root: Path, window: RollbackWindow, stages: Sequence[RollbackStage],
-    verify: Callable[[], None],
+    verify: Callable[[], None], external_outputs: tuple[Path, ...] = (),
+    verify_plan: Callable[[], None] | None = None,
 ) -> None:
     """Resume the same scoped writes and reopen the queue after independent verification."""
     if '..' in root.parts or real_tree(root) != root or not root.is_dir():
         raise ValueError('Rollback data root must be an absolute real directory')
     if '..' in directory.parts or directory.is_relative_to(root):
         raise ValueError('Rollback journal must be outside the data root')
-    identity = _identity(root, stages)
-    with rollback_admission(window, directory=directory) as request:
-        manifest = directory / 'rollback-journal' / request.id / 'plan.json'
+    if any(path.is_relative_to(directory) for path in external_outputs):
+        raise ValueError('The rollback journal cannot contain an external output')
+    verify_stage_inventory(root, stages, external_outputs=external_outputs)
+    def verify_before_first_write(request: RollbackRequest) -> None:
+        if verify_plan is not None and not (_journal_path(directory, request, 0).parent / 'plan.json').exists():
+            verify_plan()
+
+    with rollback_admission(window, directory=directory, preflight=verify_before_first_write) as request:
+        identity = verify_stage_inventory(root, stages, external_outputs=external_outputs)
+        manifest = _journal_path(directory, request, 0).parent / 'plan.json'
         inputs = {str(path.relative_to(root)): _digest(path) if path.is_file() else None
                   for stage in stages for path in stage.inputs}
         plan = {'root': str(root), 'stages': [[name, paths] for name, paths in identity.items()],
                 'inputs': inputs, 'source_fingerprints': [stage.input_fingerprint for stage in stages],
-                'dependencies': [[str(path.relative_to(root)) for path in stage.requires] for stage in stages]}
+                'dependencies': [[_location(root, path) for path in stage.requires] for stage in stages]}
+        if any(stage.removals for stage in stages):
+            plan['removals'] = [[_location(root, path) for path in stage.removals] for stage in stages]
         if not manifest.exists():
             atomic_json(manifest, plan)
             # Publish each new ancestor before any output can be replaced.
@@ -196,14 +232,18 @@ def execute_rollback(
             stage.write()
             stage.verify()
             for path in stage.outputs:
+                if path in stage.removals:
+                    if path.exists():
+                        raise RuntimeError(f'Rollback did not remove {path}')
+                    continue
                 with path.open('rb') as stream:
                     os.fsync(stream.fileno())
                 parent = path.parent
-                while parent != root:
-                    fsync_dir(parent)
+                fsync_dir(parent)
+                while parent != root and parent.is_relative_to(root):
                     parent = parent.parent
-                fsync_dir(root)
-            record['output'] = [_digest(path) for path in stage.outputs]
+                    fsync_dir(parent)
+            record['output'] = [None if path in stage.removals else _digest(path) for path in stage.outputs]
             record['state'] = 'verified'
             atomic_json(folder / 'receipt.json', record)
         verify()

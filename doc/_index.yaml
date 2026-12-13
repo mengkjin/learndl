@@ -215,6 +215,11 @@
     - src/workflows/rollback_stock.py
     - src/workflows/rollback_pooling.py
     - src/workflows/rollback_stats.py
+    - src/workflows/rollback_sources.py
+    - src/workflows/rollback_affiliated.py
+    - src/workflows/rollback_export.py
+    - src/workflows/rollback_annual.py
+    - src/workflows/rollback_preprocess.py
     - src/workflows/rollback_transaction.py
     - src/api/pkgs/data.py
     - src/data/update/

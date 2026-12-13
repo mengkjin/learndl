@@ -1,39 +1,36 @@
 """No data or artifacts are touched when the aggregate rollback cannot proceed."""
-from typing import cast
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import unittest
 from unittest.mock import Mock, patch
 
-from src.api.pkgs.factor import FactorAPI
 from src.data.download.tushare.basic import TSBackUpDataTransform
 from src.workflows import rollback
 
 
 class RollbackPreflightTest(unittest.TestCase):
     def run_rollback(self, date: int, *, cutoff: int, updated: int, error: str | None = None):
-        data = Mock()
-        factors = Mock(spec=FactorAPI)
-        with (patch.object(rollback.MACHINE, "updatable", True),
+        with (TemporaryDirectory() as tmp,
+              patch.object(rollback.MACHINE, "updatable", True),
               patch.object(rollback.CALENDAR, "update_to", return_value=cutoff),
               patch.object(rollback.CALENDAR, "updated", return_value=updated),
-              patch.object(rollback, "refresh_daily") as annual,
-              patch.object(rollback.PreProcessorTask, "rollback") as preprocess):
+              patch.object(rollback.rollback_control, "request", return_value=None),
+              patch.object(rollback, "execute_rollback") as execute):
+            bundle = str(Path(tmp).resolve())
             if error is None:
-                rollback.rollback_update(date, data_rollback=data, factors=cast(type[FactorAPI], factors))
+                rollback.rollback_update(date, source_bundle=bundle)
             else:
                 with self.assertRaisesRegex((ValueError, RuntimeError), error):
-                    rollback.rollback_update(date, data_rollback=data, factors=cast(type[FactorAPI], factors))
-        self.assertEqual(factors.mock_calls, [])
-        data.assert_not_called()
-        annual.assert_not_called()
-        preprocess.assert_not_called()
+                    rollback.rollback_update(date, source_bundle=bundle)
+        execute.assert_not_called()
 
     def test_trusted_cutoff_with_no_remaining_sessions_skips_every_writer(self):
         # Saturday cutoff still maps to the preceding Friday.
         self.run_rollback(20261211, cutoff=20261212, updated=20261211)
 
-    def test_pending_range_requires_working_factor_rollback_before_any_write(self):
+    def test_pending_range_requires_frozen_sources_before_any_write(self):
         self.run_rollback(20261210, cutoff=20261211, updated=20261211, error="No data was changed")
 
     def test_backup_cleanup_keeps_the_trusted_session(self):

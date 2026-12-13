@@ -11,11 +11,15 @@ from typing import Any
 from src.api.contract import APIEndpoint
 from src.proj.util.script import ScriptTool
 
-@ScriptTool("run_api_interaction" , "@qualname" , markdown_catcher = True)
-def main(qualname: str = "" , **kwargs: Any) -> Any:
+def main(qualname: str = "", **kwargs: Any) -> Any:
     endpoint = APIEndpoint.from_qualname(qualname)
-    out = endpoint.execute(**kwargs)
-    return out
+
+    def invoke(qualname: str) -> Any:
+        return endpoint.execute(**kwargs)
+
+    tool = ScriptTool("run_api_interaction", "@qualname", markdown_catcher=True,
+                      own_admission=endpoint.owns_admission)
+    return tool(invoke)(qualname=qualname, **kwargs)
 
 
 if __name__ == "__main__":
