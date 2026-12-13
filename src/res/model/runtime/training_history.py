@@ -149,6 +149,9 @@ class TrainingRun:
             'algo_config': dict(config.algo_config.Param),
             'boost_head_config': dict(config.boost_head_config.Param) if config.boost_head_config else None,
         }, default=str)))
+        describe = getattr(config, 'effective_configuration', None)
+        if callable(describe):
+            self.data['effective_configuration'] = json.loads(json.dumps(describe(), default=str))
         self.save()
 
     def finish(self, status: str, error: BaseException | None = None):

@@ -69,6 +69,9 @@
     - src/shared/numeric/ratios.py
     - src/res/factor/
     - src/api/pkgs/factor.py
+    - src/workflows/rollback_stock.py
+    - src/workflows/rollback_market.py
+    - src/workflows/rollback_stats.py
     - configs/algo/opt_portfolio/
     - scripts/3_factor/
 
@@ -239,6 +242,9 @@
 
 - doc: doc/workflows/training_run.md
   sources:
+    - src/res/model/runtime/config/
+    - src/res/model/runtime/training_history.py
+    - src/res/model/runtime/storage/checkpoint.py
     - scripts/2_data/0_train_data.py
     - scripts/4_train/
     - src/api/pkgs/model.py

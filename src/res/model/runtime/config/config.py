@@ -25,6 +25,7 @@ from src.res.factor.calculator import StockFactorHierarchy, FactorCalculator
 
 from src.res.model.runtime.config.phases import PhaseOptions, limit_phase_budget, uses_global2top, validate_phase_plan
 from src.res.model.runtime.config.status_logger import rename_status_callback
+from .provenance import ConfigOrigin, ConfigTrace
 from src.res.model.runtime.label_spec import LabelSpec, parse_labels
 from src.res.model.runtime.core import ModelPath , model_module_type, is_null_module_type
 
@@ -68,7 +69,10 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
             source = find_schedule_path(schedule_name)
             if source is not None:
                 validate_model_source(base_path, source)
-        self.Param = self.get_config_dict(self.base_path, self.schedule_name)
+        self.source_path = self.find_path(self.base_path, self.schedule_name)
+        saved = bool(self.base_path and self.base_path.module_type != 'linear')
+        self.origin = ConfigOrigin.from_file('saved_schedule' if saved else 'current_schedule', self.source_path)
+        self.Param = self.get_config_dict(self.base_path, self.schedule_name, path=self.source_path)
 
     def __getitem__(self, key: str) -> Any:
         return self.Param[key]
@@ -79,9 +83,9 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
     def get(self, key: str, default: Any = None) -> Any:
         return self.Param.get(key, default)
 
-    def get_config_dict(self , base_path: ModelPath | None = None, schedule_name: str | None = None) -> Base.FlattenDict:
-        config_path = self.find_path(base_path, schedule_name)
-        config = get_config_dict(config_path)
+    def get_config_dict(self, base_path: ModelPath | None = None, schedule_name: str | None = None,
+                        *, path: Path | None = None) -> Base.FlattenDict:
+        config = get_config_dict(path if path is not None else self.find_path(base_path, schedule_name))
         if config.get('factor_sequence_source'):
             from src.res.model.experiment.factor_sequence.worklist import resolve_schedule
             config = get_config_dict(resolve_schedule(
@@ -139,7 +143,9 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         self.override = rename_status_callback((override or {}) | kwargs)
         self.load_params()
         self.override_params()
+        before_validation = self.Param.copy()
         self.check_validity()
+        self.trace.normalize(before_validation, self.Param, 'model_validation')
         
     def __bool__(self):
         return True
@@ -170,16 +176,28 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
     def current_config_param(self) -> Base.FlattenDict:
         return get_config_dict([PATH.conf.joinpath("model", f"{cfg}.yaml") for cfg in self.CONFIG_LIST])
 
-    def optional_load_params(self , option : ConfigSourceOption):
+    def optional_load_params(self, option: ConfigSourceOption) -> Base.FlattenDict:
         self.using_saved_model_params = False
-        if self.base_path and self.base_path.module_type == 'linear':
-            # Both schedule and model-path entry points start from the same defaults.
-            return self.default_config_param()
-        Param = None if self.start_with_none else self.resumed_config_param()
-        self.using_saved_model_params = Param is not None
-        if Param is None:
-            Param = self.current_config_param() if option == "current" else self.default_config_param()
-        return Param
+        linear = self.base_path and self.base_path.module_type == 'linear'
+        saved = None if linear or self.start_with_none else self.resumed_config_param()
+        self.using_saved_model_params = saved is not None
+        if saved is not None:
+            path = self.base_path.conf_file('model')
+            self.trace = ConfigTrace(saved, ConfigOrigin.from_file('saved_model', path))
+            return saved
+        if option == 'current' and not linear:
+            params = self.current_config_param()
+            self.trace = ConfigTrace(params, ConfigOrigin('current_model_config'))
+            for key in params.keys():
+                path = PATH.conf / 'model' / f"{key.partition('.')[0]}.yaml"
+                self.trace.origins[key] = ConfigOrigin.from_file('current_model_config', path)
+            return params
+        params = self.default_config_param().copy()
+        self.trace = ConfigTrace(params, ConfigOrigin('model_defaults'))
+        for key in params.keys():
+            file = 'optional.yaml' if key in self.OPTIONAL_CONFIG_PARAM.flattened else 'required.yaml'
+            self.trace.origins[key] = ConfigOrigin.from_file('model_defaults', PATH.conf / 'model' / 'default' / file)
+        return params
 
     def load_params(self):
         if self.force_module:
@@ -193,6 +211,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             assert ScheduleConfig.check_name_exist(self.schedule_name), f"schedule_name [{self.schedule_name}] does not exist"
             self.Param = self.optional_load_params("default")
             self['model.name'] = schedule_stem(self.schedule_name)
+            self.trace.origins['model.name'] = ConfigOrigin('schedule_identity')
         else:
             # case 2: without schedule name, resume or load current config first, then adjust according to force_module, then check schedule name conflict
             self.Param = self.optional_load_params("current")
@@ -200,6 +219,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
                 self.logger.alert1(f"force_module [{self.force_module}] is provided, will use it to load config" , vb = 1)
                 self['model.module'] = self.force_module
                 self['model.name'] = ''
+                self.trace.origins.update(dict.fromkeys(('model.module', 'model.name'), ConfigOrigin('runtime_override')))
             assert self.base_path or not (self['model.name'] and schedule_matches(self['model.name'])), \
                 f"base_path is not provided, but model.name [{self['model.name']}] is owned by a schedule model, and must not be used as a model name"
         self.schedule_config = ScheduleConfig(self.base_path, self.schedule_name, indent=self.indent, vb_level=self.vb_level)
@@ -221,83 +241,92 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         assert len({canonical_module(v) for v in model_module_candidate.values() if v}) <= 1, (
             f"only one of base_path , force_module , schedule can be provided, but got {model_module_candidate}"
         )
-        model_modules = [v for v in model_module_candidate.values() if v]
-        if model_modules:
-            self["model.module"] = model_modules[0]
+        identity_sources = {'base_path': ConfigOrigin('model_path'),
+                            'force_module': ConfigOrigin('runtime_override'),
+                            'schedule': self.schedule_config.origin}
+        selected = next(((key, module) for key, module in model_module_candidate.items() if module), None)
+        if selected is not None:
+            key, module = selected
+            self.trace.overlay(self.Param, {'model.module': module}, identity_sources[key])
 
-        # deal with short_test given short_test model path / override / should be short_test
+        runtime = ConfigOrigin('runtime_override')
+        short_test_origin = runtime
         if self.base_path and self.base_path.is_short_test:
             self.override["env.short_test"] = True
+            short_test_origin = ConfigOrigin('model_path')
         elif (short_test := self.override.pop("short_test", None)) is not None:
             self.override["env.short_test"] = short_test
         elif self.should_be_short_test and ("env.short_test" not in self.override):
             self.override["env.short_test"] = True
+            short_test_origin = ConfigOrigin('host_defaults')
         if "env.short_test" in self.override:
-            self.Param['env.short_test'] = self.override.pop("env.short_test")
-        # Keep the declared plan and its full budget together until validation.
-        # Saved models may have overridden or disabled their schedule's phases.
-        phases = self.Param.get('train.phases')
-        phase_budget = self.Param.get('train.max_epoch')
+            self.trace.overlay(self.Param, {'env.short_test': self.override.pop("env.short_test")}, short_test_origin)
+        # Stored phase plans and their training budget must stay together.
+        phase_key, budget_key = 'train.phases', 'train.max_epoch'
+        phases, phase_budget = self.Param.get(phase_key), self.Param.get(budget_key)
+        phase_origin, budget_origin = self.trace.origin(phase_key), self.trace.origin(budget_key)
+        schedule_origin = self.schedule_config.origin
         if not self.using_saved_model_params:
-            phases = self.schedule_config.get('train.phases', phases)
-            phase_budget = self.schedule_config.get('train.max_epoch', phase_budget)
+            if phase_key in self.schedule_config.Param:
+                phases, phase_origin = self.schedule_config[phase_key], schedule_origin
+            if budget_key in self.schedule_config.Param:
+                phase_budget, budget_origin = self.schedule_config[budget_key], schedule_origin
         if self.short_test:
-            self.logger.alert1(f'Short test is enabled, will update conditional config' , vb = 1)
-            self.Param.update(self.Param.get("conditional.short_test", {}))
+            self.logger.alert1('Short test is enabled, will update conditional config', vb=1)
+            self.trace.overlay(self.Param, self.Param.get('conditional.short_test', {}),
+                               ConfigOrigin('short_test_conditional'))
 
-        schedule_scheduler=self.schedule_config.get('train.trainer.scheduler',{})
-        old_scheduler=self.Param.get('train.trainer.scheduler',{})
-        self.Param.update(self.schedule_config.Param)
-        # Resumes keep their saved architecture/training configuration, but the
-        # explicitly selected schedule may opt into updated OOM recovery.
-        # Legacy model.yaml files can lack this key entirely; explicitly allow
-        # adding it because FlattenDict.update defaults to relevant keys only.
+        scheduler_key = 'train.trainer.scheduler'
+        schedule_scheduler = self.schedule_config.get(scheduler_key, {})
+        previous_scheduler = self.Param.get(scheduler_key, {})
+        self.trace.overlay(self.Param, self.schedule_config.Param, schedule_origin)
+        if schedule_scheduler.get('name') and schedule_scheduler['name'] != previous_scheduler.get('name'):
+            self.trace.overlay(self.Param, {scheduler_key: schedule_scheduler}, schedule_origin,
+                               relevant_only=False, replace=scheduler_key)
+
+        # An explicitly selected current NN schedule may refresh just the recovery callback.
         activation_key = 'callbacks.ActivationCheckpointing'
         if activation_key in self.schedule_config.Param:
-            self.Param.update({activation_key: self.schedule_config[activation_key]}, relevant_only=False)
+            self.trace.overlay(self.Param, {activation_key: self.schedule_config[activation_key]},
+                               schedule_origin, relevant_only=False)
         if self.base_path and self.schedule_name and self.module_type == 'nn':
             current_path = ScheduleConfig.find_path(None, self.schedule_name)
             current_schedule = get_config_dict(current_path)
             if activation_key in current_schedule:
-                self.Param.update({activation_key: current_schedule[activation_key]}, relevant_only=False)
+                origin = ConfigOrigin.from_file('current_schedule_recovery', current_path)
+                self.trace.overlay(self.Param, {activation_key: current_schedule[activation_key]},
+                                   origin, relevant_only=False)
                 self.logger.alert1(
                     f'Using {activation_key} from current schedule {current_path}: '
                     f'{self.Param[activation_key]}', vb=1)
-        if schedule_scheduler.get('name') and schedule_scheduler['name']!=old_scheduler.get('name'):
-            prefix='train.trainer.scheduler'
-            for key in list(self.Param.flattened):
-                if key==prefix or key.startswith(prefix+'.'):
-                    del self.Param.flattened[key]
-            self.Param.update({prefix:schedule_scheduler},relevant_only=False)
-        if self.model_module == "transformer":
-            self.logger.alert1(f'Model module is transformer, will update conditional config' , vb = 1)
-            self.Param.update(self.Param.get("conditional.transformer", {}))
-        
-        # A different scheduler has a different constructor schema. Flattened
-        # leaf merging otherwise retains CyclicLR kwargs and drops StepLR kwargs.
-        requested_scheduler = get_config_dict(self.override).get('train.trainer.scheduler', {})
-        previous_scheduler = self.Param.get('train.trainer.scheduler', {})
-        replace_scheduler = (requested_scheduler.get('name') is not None and
-                             requested_scheduler['name'] != previous_scheduler.get('name'))
-        self.Param.update(self.override)
+        if self.model_module == 'transformer':
+            self.logger.alert1('Model module is transformer, will update conditional config', vb=1)
+            self.trace.overlay(self.Param, self.Param.get('conditional.transformer', {}),
+                               ConfigOrigin('transformer_conditional'))
+
         explicit = get_config_dict(self.override)
+        requested_scheduler = explicit.get(scheduler_key, {})
+        previous_scheduler = self.Param.get(scheduler_key, {})
+        replace_scheduler = (requested_scheduler.get('name') is not None
+                             and requested_scheduler['name'] != previous_scheduler.get('name'))
+        self.trace.overlay(self.Param, self.override, runtime)
         if activation_key in explicit:
-            self.Param.update({activation_key: explicit[activation_key]}, relevant_only=False)
-        phases = explicit.get('train.phases', phases)
-        self.Param.update({'train.phases': phases}, relevant_only=False)
+            self.trace.overlay(self.Param, {activation_key: explicit[activation_key]}, runtime, relevant_only=False)
+        if phase_key in explicit:
+            phases, phase_origin = explicit[phase_key], runtime
+        self.trace.overlay(self.Param, {phase_key: phases}, phase_origin, relevant_only=False)
         if phases is not None:
-            self['train.max_epoch'] = explicit.get('train.max_epoch', phase_budget)
+            if budget_key in explicit:
+                phase_budget, budget_origin = explicit[budget_key], runtime
+            self.trace.overlay(self.Param, {budget_key: phase_budget}, budget_origin)
         for key in ('train.swa.epochs', 'train.swa.lr_ratio'):
             if key in explicit:
-                self.Param.update({key: explicit[key]}, relevant_only=False)
+                self.trace.overlay(self.Param, {key: explicit[key]}, runtime, relevant_only=False)
             elif key in self.schedule_config.Param:
-                self.Param.update({key: self.schedule_config[key]}, relevant_only=False)
+                self.trace.overlay(self.Param, {key: self.schedule_config[key]}, schedule_origin, relevant_only=False)
         if replace_scheduler:
-            prefix = 'train.trainer.scheduler'
-            for key in list(self.Param.flattened):
-                if key == prefix or key.startswith(prefix + '.'):
-                    del self.Param.flattened[key]
-            self.Param.update({prefix: requested_scheduler}, relevant_only=False)
+            self.trace.overlay(self.Param, {scheduler_key: requested_scheduler}, runtime,
+                               relevant_only=False, replace=scheduler_key)
         return self
 
     def check_validity(self):
@@ -539,7 +568,9 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             indent=self.indent, vb_level=self.vb_level,
         ).expand()
         # reversely update specific params in model_param to self.Param
-        self.Param.update(algo_config.Param)
+        self.trace.overlay(self.Param, algo_config.Param, ConfigOrigin('algorithm_config'))
+        for key in self.Param.keys() & algo_config.Param.keys():
+            self.trace.origins[key] = algo_config.trace.origin(key)
         return algo_config
 
     @property
@@ -989,12 +1020,16 @@ class AlgoConfig(Base.BoundLogger , Base.CacheProps):
         return f"{self.__class__.__name__}(model_name={self.model_name})"
 
     def load_params(self):
-        if self.base_path.is_null_model or self.module_type == 'linear':
-            self.Param = get_config_dict(None)
-        elif self.base_path and not self.start_with_none and (conf_file := self.base_path.conf_file(f"algo.{self.model_module}")).exists():
-            self.Param = get_config_dict(conf_file)
-        else:
-            self.Param = get_config_dict(self.source_conf_file())
+        path = None
+        layer = 'algorithm_defaults'
+        if not self.base_path.is_null_model and self.module_type != 'linear':
+            saved = self.base_path.conf_file(f'algo.{self.model_module}')
+            if self.base_path and not self.start_with_none and saved.exists():
+                path, layer = saved, 'saved_algorithm'
+            else:
+                path, layer = self.source_conf_file(), 'current_algorithm'
+        self.Param = get_config_dict(path)
+        self.trace = ConfigTrace(self.Param, ConfigOrigin.from_file(layer, path))
         return self
 
     def source_conf_file(self) -> Path:
@@ -1007,8 +1042,9 @@ class AlgoConfig(Base.BoundLogger , Base.CacheProps):
     def override_params(self):
         # Schedule keys such as beta_into_pred are absent from the algo yaml.
         # relevant_only would drop them, so the true/false sweep never expands n_model.
-        self.Param.update(self.schedule_config.get(f"algo.{self.model_module}", {}), relevant_only=False)
-        self.Param.update(self.override)
+        self.trace.overlay(self.Param, self.schedule_config.get(f'algo.{self.model_module}', {}),
+                           self.schedule_config.origin, relevant_only=False)
+        self.trace.overlay(self.Param, self.override, ConfigOrigin('runtime_override'))
         return self
 
     def check_validity(self):
@@ -1321,7 +1357,9 @@ class ModelConfig(BaseModelConfig):
             ModelLifecycle.prepare(self)
             if self.training_phases:
                 # Quick exploration can lower max_epoch after saving the full training target.
+                before_budget = self.Param.copy()
                 self['train.phases'] = limit_phase_budget(self.training_phases, self.max_epoch)
+                self.model_config.trace.normalize(before_budget, self.Param, 'runtime_phase_budget')
             self.base_path.mkdir(model_nums=self.model_num_list, exist_ok=True)
             if source is not None:
                 from src.res.model.runtime.schedule_output import save_model_source
@@ -1336,6 +1374,23 @@ class ModelConfig(BaseModelConfig):
             if self.boost_head_config:
                 self.boost_head_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.boost_head_config.model_module}") , **dump_kwargs)
         return self
+
+    def effective_configuration(self) -> dict[str, Any]:
+        """Return effective values with their sources for the run history."""
+        model = self.model_config
+        observed = model.trace.describe(dict(model.Param))
+        defaults = ConfigTrace(model.OPTIONAL_CONFIG_PARAM, ConfigOrigin.from_file(
+            'optional_default', PATH.conf / 'model' / 'default' / 'optional.yaml'))
+        fallback = {key: value for key, value in model.OPTIONAL_CONFIG_PARAM.items() if key not in observed}
+        groups: dict[str, Any] = {
+            'model': defaults.describe(fallback) | observed,
+            'algorithm': [self.algo_config.trace.describe(params, runtime_only='runtime_inputs')
+                          for params in self.algo_config.params],
+        }
+        if self.boost_head_config is not None:
+            groups['boost_head'] = [self.boost_head_config.trace.describe(params, runtime_only='runtime_inputs')
+                                    for params in self.boost_head_config.params]
+        return groups
 
     def set_value(self, key: str, value: Any):
         self.value_dict[key] = value

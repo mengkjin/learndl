@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import file_digest
+from inspect import unwrap
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,9 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 import torch
+import yaml
 
+from src.api.interactive.widgets import ParamInputsForm
 from src.api.pkgs.data import DataAPI
 from src.api.pkgs.update import UpdateAPI
 from src.automation.scheduling import channels, priority, rollback_control
@@ -29,7 +32,14 @@ from src.data.update.custom.multi_kline import nday_kline
 from src.data.util.prices import adjusted
 from src.proj import CALENDAR, DB, MACHINE, PATH
 from src.proj.db.interface.db_path import DBPath
+from src.res.algo import AlgoModule
 from src.res.factor.fmp import annual_inputs as annual
+from src.res.model.runtime.config import ModelConfig
+from src.res.model.runtime.storage.checkpoint import Checkpoint
+from src.res.model.runtime.storage.deposition import Deposition
+from src.tasks.recorder import BackendTaskRecorder
+from src.tasks.script import iter_runnable_scripts
+from src.tasks.task import TaskDatabase, TaskQueue
 from src.workflows import rollback, rollback_affiliated, rollback_preprocess, rollback_sources
 from src.workflows.rollback_transaction import RollbackStage
 
@@ -243,6 +253,70 @@ def _run(base: Path, crash: bool = False) -> None:
         entry.rollback(_DAYS[0], source_bundle=str(base / 'bundle'))
 
 
+def _resume_queued_rollback(base: Path) -> None:
+    """Submit from the common script catalog and resume the interrupted frozen revision."""
+    key = '1_autorun/3_rollback_update.py'
+    with (_environment(base), patch.object(MACHINE, 'name', 'integration-fixture'),
+          patch.object(PATH, 'runtime', base / 'runtime'),
+          patch.object(TaskDatabase, 'get_db_path', return_value=base / 'tasks.db')):
+        runner = next(runner for runner in iter_runnable_scripts() if runner.script_key == key)
+        queue = TaskQueue('acceptance', task_db=TaskDatabase())
+        item = runner.build_task(queue, mode='os', rollback_date=_DAYS[0], source_bundle=str(base / 'bundle'))
+        saved, = queue.task_db.get_queue_tasks(queue.queue_id)
+        assert saved.id == item.id and saved.status == 'starting'
+        params = ParamInputsForm(key, []).cmd_to_param_values(saved.cmd)
+        context = BackendTaskRecorder(parse_cli=False, task_id=item.id)
+        with context:
+            rollback_script = unwrap(runpy.run_path(str(runner.script))['main'])
+            rollback_script(rollback_date=int(params['rollback_date']), source_bundle=params['source_bundle'])
+        assert queue.task_db.check_task_status(item.id) == 'complete'
+
+
+def _verify_recovered_model_checkpoint(base: Path) -> None:
+    """Feed the corrected fit block into an archived model resume and verify disk checkpoint reads."""
+    with _environment(base), ExitStack() as patches:
+        for key, relative in (('model', 'models'), ('model_nn', 'models/nn'),
+                              ('model_boost', 'models/boost'), ('model_st', 'models/st'),
+                              ('lc_machine', 'local'), ('sched', 'schedule'), ('checkpoint', 'epochs')):
+            folder = base / relative
+            folder.mkdir(parents=True, exist_ok=True)
+            patches.enter_context(patch.object(PATH, key, folder))
+        source = PATH.sched / 'stage5_fixture.yaml'
+        source.write_text('model.module: gru\ninput.data.types: day\n')
+        original = ModelConfig(schedule_name=source.stem, stage=1, resume=0, selection=0,
+                               short_test=False, vb_level='never').start_model()
+        path = PATH.datablock / 'fit' / 'Y.mmap'
+        fit = rollback_preprocess._open_mmap(path)
+        assert fit.values[0, 1, 0, 0].item() == 12.
+        original.update_data_param({'day': fit.values})
+        net = AlgoModule.get_nn('gru', original.model_param[0], device='cpu')
+        saved = original.base_path.full_path(0, _DAYS[0], 'best') / 'state_dict.pt'
+        saved.parent.mkdir(parents=True)
+        torch.save(net.state_dict(), saved)
+        model_file = original.base_path.conf_file('model')
+        old_config = yaml.safe_load(model_file.read_text())
+        old_config.pop('callbacks.ActivationCheckpointing', None)
+        model_file.write_text(yaml.safe_dump(old_config))
+        archived_bytes = model_file.read_bytes()
+        source.write_text(source.read_text() + 'train.max_epoch: 888\n')
+
+        recovered = ModelConfig(original.base_path, schedule_name=source.stem, stage=1, resume=1, selection=0,
+                                short_test=False, vb_level='never').start_model()
+        recovered.update_data_param({'day': fit.values})
+        assert recovered.is_resuming and recovered.max_epoch != 888
+        assert archived_bytes == model_file.read_bytes()
+        weights = Deposition(recovered.base_path).load_model(0, _DAYS[0]).load('state_dict')
+        restored = AlgoModule.get_nn('gru', recovered.model_param[0], device='cpu', state_dict=weights)
+        checkpoint = Checkpoint()
+        checkpoint.new_model(0, _DAYS[1], 0, 0)
+        checkpoint.buffer(1, state_dict=restored.state_dict())
+        record = next(iter(checkpoint.epoch_maps.values()))
+        record.future.result()
+        record.state_dict = None
+        for key, value in checkpoint.load(1).items():
+            torch.testing.assert_close(net.state_dict()[key], value)
+
+
 class UnifiedRollbackTest(unittest.TestCase):
     def test_clean_recompute_matches_crash_recovery(self) -> None:
         with TemporaryDirectory() as storage:
@@ -280,7 +354,8 @@ class UnifiedRollbackTest(unittest.TestCase):
                 _run(interrupted)
             self.assertEqual(rollback_control.request(control), pending)
             bundle_manifest.write_bytes(frozen)
-            _run(interrupted)
+            _resume_queued_rollback(interrupted)
+            _verify_recovered_model_checkpoint(interrupted)
             self.assertIsNone(rollback_control.request(control))
             self.assertEqual(fit.read_bytes(), checked)
             self.assertEqual(json.loads(predict.read_bytes())['state'], 'verified')

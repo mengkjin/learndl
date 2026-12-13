@@ -302,6 +302,60 @@ class LegacyScheduleTest(unittest.TestCase):
         self.assertEqual(saved['status'], 'failed')
         self.assertIsNone(saved['model_path'])
 
+    def test_legacy_history_records_winning_layers_without_rewriting_configs(self):
+        from src.res.algo import AlgoModule
+        from src.res.model.runtime.storage.deposition import Deposition
+
+        model_path = ModelPath(self.original)
+        model_file = model_path.conf_file('model')
+        saved_model = yaml.safe_load(model_file.read_text())
+        saved_model['train.max_epoch'] = 11
+        saved_model.pop('callbacks.ActivationCheckpointing', None)
+        model_file.write_text(yaml.safe_dump(saved_model))
+        algo_file = model_path.conf_file('algo.gru')
+        saved_algo = yaml.safe_load(algo_file.read_text())
+        saved_algo['hidden_dim'] = [7]
+        algo_file.write_text(yaml.safe_dump(saved_algo))
+        saved_schedule = model_path.conf_file('schedule')
+        saved_schedule.write_text(saved_schedule.read_text() + 'model.window: 19\n')
+        self.source.write_text(self.source.read_text() + 'train.max_epoch: 99\n'
+                               + 'callbacks.ActivationCheckpointing: {enabled: true}\n')
+        expected_files = {file.name: file.read_bytes() for file in model_path.conf().glob('*.yaml')}
+
+        trainer = LegacyTrainer(self.original)
+        trainer._config_kwargs['override'] = {'model.window': 21, 'dropout': 0.25}
+        legacy_params = {key: value[0] if isinstance(value, (list, tuple)) else value
+                         for key, value in saved_algo.items()}
+        legacy_params['hidden_dim'] = 7
+        legacy_params['input_dim'] = 4
+        legacy_params['dropout'] = 0.25
+        original = AlgoModule.get_nn('gru', legacy_params, device='cpu')
+        archive = model_path.full_path(0, 20240101, 'best') / 'state_dict.pt'
+        torch.save(original.state_dict(), archive)
+        with history.collect_training_runs() as runs:
+            cfg = trainer.execute()
+        record, = runs
+        loaded = Deposition(cfg.base_path).load_model(0, 20240101, 'best').load('state_dict')
+        restored = AlgoModule.get_nn('gru', cfg.model_param[0] | {'input_dim': 4}, device='cpu', state_dict=loaded)
+        for key, value in original.state_dict().items():
+            torch.testing.assert_close(restored.state_dict()[key], value)
+        values = record['effective_configuration']
+        self.assertEqual(values['model']['train.max_epoch']['value'], 11)
+        self.assertEqual(values['model']['train.max_epoch']['layer'], 'saved_model')
+        self.assertEqual(values['model']['train.max_epoch']['file'], str(model_file))
+        self.assertEqual(values['model']['model.window']['value'], 21)
+        self.assertEqual(values['model']['model.window']['layer'], 'runtime_override')
+        recovery = values['model']['callbacks.ActivationCheckpointing']
+        self.assertEqual(recovery['file'], str(self.source))
+        self.assertEqual(recovery['layer'], 'current_schedule_recovery')
+        self.assertTrue(recovery['value']['enabled'])
+        self.assertEqual(values['algorithm'][0]['hidden_dim']['file'], str(algo_file))
+        self.assertEqual(values['algorithm'][0]['hidden_dim']['value'], 7)
+        self.assertEqual(values['algorithm'][0]['dropout']['layer'], 'runtime_override')
+        self.assertEqual({file.name: file.read_bytes() for file in model_path.conf().glob('*.yaml')}, expected_files)
+        run_file = PATH.lc_machine / 'training_history' / record['run_id'] / 'run.json'
+        self.assertEqual(history.TrainingRun.read(run_file)['effective_configuration'], values)
+
 
 if __name__ == '__main__':
     unittest.main()

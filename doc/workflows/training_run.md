@@ -10,7 +10,7 @@ uv run --frozen python scripts/4_train/2_schedule_model.py --schedule_name NAME 
 
 On a configured CUDA server, fit stages check CUDA in a fresh process before preparing the model. An unavailable device or inconclusive probe defers training. Test-only stages keep their configured device policy. See the [CUDA health checks](../../configs/automation/README.md#cuda-健康巡检).
 
-The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs.model`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
+The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
 
 Use `resume: true` with `resume_build` in a worklist to select an exact saved model, build name and fingerprint. If a transfer chain would overwrite a completed node, the run stops before modifying the node manifest. Use `after` to evaluate a dependent model only after its prerequisite succeeds at the current revision.
 
@@ -34,6 +34,19 @@ The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_bas
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
 [Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning shares the unified training channel with model jobs. See [the RL experiment guide](../../src/res/rl_experimental/README.md) for the TOP50 study, configuration, and recovery.
+
+## Effective configuration and resume precedence
+
+| Entry | Configuration layers |
+| --- | --- |
+| Fresh scheduled run | Required and optional defaults, current schedule, runtime overrides |
+| Fresh ad hoc run | Current model YAML, runtime overrides |
+| Selected saved NN or boost build | Saved model and saved algorithm YAML when present, saved schedule overlay, runtime overrides |
+| Linear run | Model defaults and the defining current linear schedule, with runtime overrides |
+
+For archived builds, the saved phase plan and its epoch budget stay paired, including builds with no saved phases. On a named NN resume, an explicit `callbacks.ActivationCheckpointing` setting from today's schedule refreshes that callback. An explicit runtime value wins. A model-path-only resume uses its saved callback settings. Selection of a different optimizer scheduler replaces its constructor settings together, so parameters from the old scheduler cannot leak into the new one. Required keys, phase budgets and model-specific constraints are validated before model preparation and saved weights are checked before a resumed fit.
+
+The existing training history `run.json` records `effective_configuration` with each effective model and algorithm value, its layer, and the input file when available. It also records values derived from loaded inputs and adjustments from validation or runtime phase budgeting. Expanded algorithm values are listed per submodel. The diagnostic is stored alongside the run history. Saved training YAML and model or evaluation identities continue to use their existing formats.
 
 ## Training phase schedules
 

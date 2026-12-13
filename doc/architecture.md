@@ -10,7 +10,7 @@
 | `src/res/factor/` | 因子定义、发现、计算、风险、组合和评估。共用数据类型、统计、绘图与组合操作位于 `core/` |
 | `src/res/algo/`、`src/res/model/` | 算法注册及实现、模型工作流和回调。模型运行所需的配置、数据、指标、存储和训练支持位于 `runtime/` |
 | `src/res/gp/`、`src/res/rl_experimental/`、`src/res/trading/` | 分属遗传规划、强化学习研究和交易业务 |
-| `src/tasks/` | 脚本发现、执行记录、任务状态与队列。任务生命周期和存储的接口随后在此处整理 |
+| `src/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
 | `src/workflows/` | 跨域业务流程及更新记录。对外入口由对应 API 持有 |
 | `src/automation/` | 任务准入、Watchdog、调度、安装和版本维护 |
 | `src/api/` | 公共 API、交互端点约定、CLI 和应用。Streamlit 组件归入 `interactive/ui/` 和 `interactive/widgets/` |
@@ -22,5 +22,7 @@
 已安装命令、脚本相对路径、API 限定名、因子层级、存储键和模型注册名属于兼容约定。旧模块转发时共享原实现的模块对象。包入口保留公开导出，子模块兼容文件转发到唯一实现，避免重复注册或单例。用迁移前样本核对历史任务、训练恢复和模型元数据定位。
 
 迁移提交只保持现有行为。运行验收应对比隔离环境中的模块来源、公开 API、脚本发现、调度计划、因子和模型注册、测试收集及已知失败，再启动业务修复。各批提交记录改动范围和回退顺序，不随代码迁移生产数据。
+
+核心契约见[任务状态与操作](modules/interactive_app.md#任务状态与操作契约)、[因子计划与发布校验](modules/factor_engine.md#batch-and-rollback-validation)和[模型配置及恢复优先级](workflows/training_run.md#effective-configuration-and-resume-precedence)。端到端回滚验收在同一冻结数据样本中检查脚本发现、入队、中断恢复和旧模型权重读取。
 
 完整阶段和验收条件见[分阶段架构改造计划](https://chatgpt.com/space/page_d843859317208191be2573b44f34d80d)。

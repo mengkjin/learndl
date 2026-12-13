@@ -492,6 +492,8 @@ class BaseTrainer(BasePipeline):
                 self.data.preload_final_inputs()
             self.on_data_end()
             self.on_data_end_after()
+            if self.training_run is not None:
+                self.training_run.configured(self.config)
         self.memory_tracker.mark('stage_data_end')
         
     property_phase: ModelPropertyPhase | None = None
