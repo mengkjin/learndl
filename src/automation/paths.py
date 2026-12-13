@@ -9,12 +9,12 @@ __all__ = [
 ]
 from pathlib import Path
 
+from src.shared.project_root import find_project_root
+
 
 def project_root() -> Path:
-    for parent in Path(__file__).resolve().parents:
-        if (parent / 'pyproject.toml').is_file() and (parent / 'src').is_dir():
-            return parent
-    raise RuntimeError('Cannot locate the learndl checkout')
+    """Locate the checkout containing the automation code."""
+    return find_project_root(__file__)
 
 
 ROOT = project_root()

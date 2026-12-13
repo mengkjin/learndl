@@ -14,6 +14,8 @@ from src.proj.env import MACHINE, PATH, Const, Proj
 
 ---
 
+Machine configuration and the automation path module locate their checkout using `src.shared.project_root.find_project_root` with their source file as the anchor. Checkout discovery uses the nearest directory containing `pyproject.toml` and `src/`. It can run before host configuration is loaded.
+
 ### `MACHINE` — `src/proj/env/machine.py`
 
 Static class (class-level attributes only, never instantiated). Auto-resolved at import time from the host name and the `.secret/machines.yaml` config.

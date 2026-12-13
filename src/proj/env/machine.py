@@ -8,18 +8,16 @@ from typing import Any , Literal , TypeAlias
 from tzlocal import get_localzone
 
 from src.proj.core import stderr
+from src.shared.project_root import find_project_root
 
 __all__ = ['MACHINE']
 
 SystemName : TypeAlias = Literal['linux' , 'windows' , 'macos']
 
 def get_project_root() -> Path:
-    """Get the project root path of the project, depending on the pyproject.toml file"""
-    current = Path(__file__).resolve()
-    for parent in [current] + list(current.parents):
-        if (parent / "pyproject.toml").exists():
-            return parent
-    raise RuntimeError("pyproject.toml not found, please confirm the project root directory contains this file")
+    """Locate the checkout containing the machine configuration code."""
+    return find_project_root(__file__)
+
 
 MAIN_PATH = get_project_root()
 SECRET_PATH = MAIN_PATH.joinpath('.secret')

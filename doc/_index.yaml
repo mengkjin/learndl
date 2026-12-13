@@ -32,6 +32,7 @@
 
 - doc: doc/modules/project_infra.md
   sources:
+    - src/shared/project_root.py
     - src/proj/
     - src/shared/numeric/
     - src/shared/resource/
