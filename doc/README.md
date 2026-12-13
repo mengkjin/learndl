@@ -5,6 +5,7 @@
 ## 模块
 
 - [项目目录与依赖边界](architecture.md)记录代码归属、迁移清单和路径兼容约定。
+- [异地服务器管理验收基线](references/remote_management_baseline.md)记录阶段回归与灾备范围。
 
 - [项目基础设施](modules/project_infra.md)与 [终端启动](modules/shell_opener.md)
 - [数据管线](modules/data_pipeline.md)与 [因子引擎](modules/factor_engine.md)

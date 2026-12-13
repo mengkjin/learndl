@@ -15,6 +15,14 @@
     - src/res/factor/core/
     - src/data/containers/
 
+- doc: doc/references/remote_management_baseline.md
+  sources:
+    - src/tasks/
+    - src/automation/scheduling/
+    - src/automation/baidu_backup/
+    - src/workflows/rollback_transaction.py
+    - configs/automation/process_contracts.json
+
 - doc: doc/overview.md
   sources:
     - src/__version__.py
