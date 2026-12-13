@@ -1,4 +1,8 @@
 #!/usr/bin/env python
+# description: Compare models
+# content: Standalone command with its own argparse options.
+# entrypoint: standalone
+
 """Compare at least two training directories or exported Excel reports.
 
 Examples:
@@ -21,8 +25,6 @@ if __package__ in (None, ''):
 
 
 def main(argv=None):
-    from src.shared.model_report import resolve_report
-    from src.proj import Logger
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('models', nargs='*')
     parser.add_argument('--specs', type=Path)
@@ -47,6 +49,7 @@ def main(argv=None):
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--no-display', action='store_true')
     args = parser.parse_args(argv)
+    from src.proj import Logger
     from src.res.model.analytic.compare import CompareConfig, CompareModelSpec, compare_models
     models = list(args.models)
     if args.specs:
@@ -54,6 +57,8 @@ def main(argv=None):
     if not models:
         from src.proj import PATH, Options
         from src.proj.util.cli import AskFor
+        from src.shared.model_report import resolve_report
+
         choices = [name for name in Options.available_models()
                    if resolve_report(PATH.model / name / 'results').is_file()]
         selection = AskFor.Selections(choices, multiple=True, confirm=False, use_checkbox=True,

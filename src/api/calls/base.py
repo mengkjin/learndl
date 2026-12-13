@@ -3,19 +3,19 @@ Basic direct calls for the project.
 """
 
 from __future__ import annotations
-import os
 import re
 import sys
 from abc import ABC , abstractmethod
 
+from src.proj.env.path import PATH
 from src.proj.log import Logger
+from src.shared.project_root import execute_in_checkout
 from src.proj.util.shell.util import DoneActionType
 from src.proj.util.cli.session import (
     ProcessQuit,
     ProcessReload,
     ProcessSpawn,
     ProcessSpawnDown,
-    build_direct_call_script,
     build_exec_argv,
     can_exec_restart,
 )
@@ -78,7 +78,7 @@ class DirectCall(ABC):
             Logger.error('Cannot exec-restart inside Streamlit; use Reboot button.')
             return
         argv = build_exec_argv(cls, kwargs)
-        os.execvp(argv[0], argv)
+        sys.exit(execute_in_checkout(PATH.main, argv))
 
     @classmethod
     def spawn_in_pane(cls , vertical : bool = False , done_action : DoneActionType = 'pause' , **kwargs) -> None:
@@ -87,9 +87,9 @@ class DirectCall(ABC):
             Logger.error('Cannot spawn inside Streamlit; use QuickCall or Reboot button.')
             return
         from src.proj.util.shell import Shell
-        script = build_direct_call_script(cls, kwargs)
         Shell.open(
-            ['uv', 'run', '--frozen', 'python', '-c', script],
+            build_exec_argv(cls, kwargs),
+            cwd=PATH.main,
             done_action=done_action,
             title=cls.__name__,
             as_from_workspace=cls.pane_workspace,

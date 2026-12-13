@@ -7,6 +7,8 @@ import os
 import subprocess
 from typing import Any
 
+from src.shared.project_root import checkout_python, find_project_root
+
 __all__ = [
     'ProcessMagicInput',
     'ProcessReload',
@@ -96,4 +98,5 @@ def build_direct_call_script(cls: type[Any], kwargs: dict[str, Any]) -> str:
 
 def build_exec_argv(cls: type[Any], kwargs: dict[str, Any]) -> list[str]:
     """Build argv for ``os.execvp`` to restart a DirectCall with the same kwargs."""
-    return ['uv', 'run', '--frozen', 'python', '-c', build_direct_call_script(cls, kwargs)]
+    root = find_project_root(__file__)
+    return [checkout_python(root), '-c', build_direct_call_script(cls, kwargs)]

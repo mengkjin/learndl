@@ -53,6 +53,7 @@ def format_python_command(
     kwargs: dict[str, Any] | None = None,
     *,
     py_path: str | None = None,
+    module: str | None = None,
 ) -> str:
     """Return a single shell line: ``python script.py arg1 …``.
 
@@ -60,25 +61,22 @@ def format_python_command(
     (``&|^<>()`` etc.); bare paths keep ``start cmd /c "…"`` escaping reliable.
     """
     exe = py_path or sys.executable
-    script_s = str(Path(script).resolve())
-    if sys.platform == "win32":
-        if exe.startswith("uv run"):
-            parts = ["uv", "run", "--frozen", _win_cmd_token(script_s)]
-        else:
-            parts = [_win_cmd_token(exe), _win_cmd_token(script_s)]
-    else:
-        if exe.startswith("uv run"):
-            parts = ["uv run --frozen", shlex.quote(script_s)]
-        else:
-            parts = [shlex.quote(exe), shlex.quote(script_s)]
+    quote = _win_cmd_token if sys.platform == 'win32' else shlex.quote
+    parts = ['uv', 'run', '--frozen'] if exe.startswith('uv run') else [quote(exe)]
+    if module:
+        parts.extend(('-m', quote(module)))
+    parts.append(quote(str(Path(script).resolve())))
     if args:
-        if sys.platform == "win32":
-            parts.extend(_win_cmd_token(a) for a in args)
-        else:
-            parts.extend(shlex.quote(a) for a in args)
+        parts.extend(quote(arg) for arg in args)
     if kwargs:
-        parts.extend(f"--{k} {str(v).replace(' ', '')}" for k, v in kwargs.items() if str(v).strip())
-    return " ".join(parts)
+        for key, value in kwargs.items():
+            token = str(value)
+            if token.strip():
+                if token.startswith('--'):
+                    parts.append(quote(f'--{key}={token}'))
+                else:
+                    parts.extend((f'--{key}', quote(token)))
+    return ' '.join(parts)
 
 def guess_command_title(command: str) -> str | None:
     """

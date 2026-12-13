@@ -65,17 +65,16 @@ def intro_pages() -> dict[str, dict]:
     """Return a dict mapping intro page name → page metadata for all intro pages."""
     return {page:_get_intro_page(page) for page in INTRO_PAGES}
 
-def script_pages() -> dict[str, dict]:
-    """Return a dict mapping script key → page metadata for all enabled scripts.
+def script_pages(*, include_history: bool = False) -> dict[str, dict]:
+    """Return run-menu pages or all script detail routes for historical reports."""
+    if include_history:
+        return {item.script_key: _get_script_page(item.script_key) for item in SC.path_items
+                if item.is_file and item.level > 0 and item.path.suffix == '.py'}
 
-    Iterates discovered :class:`PathItem` file entries and caches each
-    ``st.Page`` in session state (callable-backed; no stub ``.py`` files).
-    """
-    pages = {}
-    items = [item for item in SC.path_items if item.is_file and item.level > 0]
-    for item in items:
-        pages[item.script_key] = _get_script_page(item.script_key)
-    return pages
+    from src.tasks.script import iter_runnable_scripts
+
+    return {runner.script_key: _get_script_page(runner.script_key)
+            for runner in iter_runnable_scripts(SC.path_items)}
 
 def _script_detail_url_path(script_key: str) -> str:
     """Stable ``url_path`` for each script's ``st.Page`` (must be unique per script).
@@ -135,16 +134,13 @@ def _get_script_page(script_key: str) -> dict:
         ``help``, ``runner``.
     """
     runner = SC.get_script_runner(script_key)
-    if runner.header.disabled: 
-        st.error(f"Script {script_key} is disabled!")
-        return {}
     if 'app_script_pages' not in st.session_state: 
         st.session_state['app_script_pages'] = {}
     
     cached = st.session_state['app_script_pages'].get(runner.script_key)
     if cached is None or cached.get('runner') is not runner:
 
-        icon = SCRIPT_ICONS[runner.script_group]
+        icon = SCRIPT_ICONS.get(runner.script_group, ':material/description:')
         help = f"**Script**: *{str(runner.script)}*\n**Description**: {runner.content}"
         if runner.todo: 
             help += f"\n**TODO**: {runner.todo}"
@@ -154,6 +150,7 @@ def _get_script_page(script_key: str) -> dict:
                 title = runner.format_path,
                 icon = icon,
                 url_path = _script_detail_url_path(runner.script_key),
+                visibility = "visible" if runner.pipeline_runnable else "hidden",
             ),
             'group' : runner.script_group ,
             'label' : runner.format_path ,

@@ -177,6 +177,7 @@ class ScriptHeader:
     file_previewer: dict[str, Any] = field(default_factory=dict)
     disabled: bool = False
     autofix: bool = False
+    entrypoint: Literal['pipeline', 'standalone'] = 'pipeline'
 
     header_pattern : ClassVar[str] = r'^#(.*)'
     exit_patterns : ClassVar[tuple[str, ...]] = (r'^# exit.*', r'^$')
@@ -184,6 +185,8 @@ class ScriptHeader:
 
     def __post_init__(self) -> None:
         """Validate ``mode`` after dataclass initialisation."""
+        if self.entrypoint not in ('pipeline', 'standalone'):
+            raise ValueError(f'Invalid script entrypoint: {self.entrypoint}')
         if self.mode not in ['shell', 'os']:
             raise ValueError(f'Invalid mode: {self.mode}')
 
@@ -408,6 +411,12 @@ class ScriptRunner:
         return self.header.ready
 
     @property
+    def pipeline_runnable(self) -> bool:
+        """Whether this script belongs in the current host's run menu."""
+        group = self.path.relative.parts[0]
+        return bool(self.ready and self.header.entrypoint == 'pipeline' and re.match(r'^\d+_', group))
+
+    @property
     def information(self) -> str:
         """Combined content and todo text for display."""
         infos = f"""
@@ -456,17 +465,16 @@ class ScriptRunner:
         return TaskItem.preview_cmd(self.script , 'app' , mode , **kwargs)
 
 
-def iter_runnable_scripts() -> list[ScriptRunner]:
+def iter_runnable_scripts(items: Sequence[PathItem] | None = None) -> list[ScriptRunner]:
     """Return pipeline scripts runnable on this machine (same filters as the interactive app)."""
     runners: list[ScriptRunner] = []
-    for item in PathItem.iter_folder(PATH.scpt, min_level=0, max_level=2):
-        if not item.is_file or item.level == 0:
-            continue
-        if item.path.suffix != '.py':
+    if items is None:
+        items = PathItem.iter_folder(PATH.scpt, min_level=0, max_level=2)
+    for item in items:
+        if not item.is_file or item.level == 0 or item.path.suffix != '.py':
             continue
         runner = item.script_runner()
-        if runner.ready == 0:
-            continue
-        runners.append(runner)
+        if runner.pipeline_runnable:
+            runners.append(runner)
     runners.sort(key=lambda runner: runner.script_key)
     return runners

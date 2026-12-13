@@ -150,12 +150,14 @@ class RecoveryTest(unittest.TestCase):
 
     def test_cli_installer_apply_uses_unified_installation(self):
         from src.api.calls.app import ManageTaskSchedules
+        from src.automation.launcher import launch_command
+
         with patch('src.api.calls.app.subprocess.run', return_value=SimpleNamespace(returncode=0)) as command:
             ManageTaskSchedules(action='apply').run()
         command.assert_called_once_with(['bash', str(PATH.runs / 'install_schedules.sh'), 'apply'],
                                         cwd=PATH.main, check=False)
-        script = (PATH.runs / 'install_schedules.sh').read_text()
-        self.assertIn('-m src.automation.scheduling.installer', script)
+        self.assertEqual(launch_command(PATH.main, 'install-schedules', ['apply'])[1:],
+                         ['-m', 'src.automation.scheduling.installer', 'apply'])
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
         plan = build_plan(config, PATH.main, Path(sys.executable))
         self.assertTrue(plan['config']['watchdog']['jobs']['idle_worklist']['recovery_enabled'])

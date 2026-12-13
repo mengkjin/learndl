@@ -525,7 +525,10 @@ class SessionControl:
         
     @queue_refresh_trigger
     def click_script_runner_run(self , runner : ScriptRunner , params : dict[str, Any] | None):
-        """click run button"""
+        """Submit a script available in this checkout run menu."""
+        if not runner.pipeline_runnable:
+            st.toast("This script cannot run from the pipeline menu.", icon="⚠️")
+            return
         params = self.add_global_settings(params)
         try:
             item = runner.build_task(self.task_queue, **params)

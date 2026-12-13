@@ -50,10 +50,12 @@ def top_navigation(hidden : bool = False):
     Returns:
         The ``st.navigation`` runner returned by Streamlit.
     """
+    from src.api.interactive.ui.page import script_pages
+
     pages = {}
     intro_only = Const.Pref.interactive.get('navigation_top_intro_only' , True)
     pages[''] = [page['page'] for page in SC.intro_pages.values()]
-    for page in SC.script_pages.values():
+    for page in script_pages(include_history=True).values():
         group_name = 'hidden' if intro_only else (page['group'].title() + ' Scripts')
         if group_name not in pages: 
             pages[group_name] = []

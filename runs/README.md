@@ -80,192 +80,36 @@ runs/
 └── README.md              # 本说明文档
 ```
 
-## Shell脚本写作方式
+## 启动入口
 
-### 1. 脚本结构模式
-所有脚本都遵循相同的结构模式，包含以下几个部分：
+macOS 和 Linux 使用 `bash runs/launch.sh` 启动 Streamlit，Windows 使用 `runs/launch.bat`。从项目根目录也可以运行以下命令。
 
-#### 1.0 计算机配置系统（新增）
 ```bash
-# 引入计算机配置文件
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/computer_config.sh" ]; then
-    source "$SCRIPT_DIR/computer_config.sh"
-fi
-
-# 获取配置
-if command -v get_computer_config >/dev/null 2>&1; then
-    CONFIG=$(get_computer_config)
-    BASE_PATH=$(echo "$CONFIG" | cut -d'|' -f1)
-    PYTHON_CMD=$(echo "$CONFIG" | cut -d'|' -f2)
-else
-    # 回退配置
-    BASE_PATH=$(dirname "$SCRIPT_DIR")
-    PYTHON_CMD="python"
-fi
+python -m src.automation.launcher cli
+python -m src.automation.launcher streamlit
+python -m src.automation.launcher compare-models "first report.xlsx" "second report.xlsx"
 ```
-- 作用：自动识别计算机名称并配置相应的路径和Python命令
-- 功能：支持跨平台、跨网段的智能配置
-- 优势：无需手动修改脚本，自动适应不同环境
 
-#### 1.1 Shebang声明
-```bash
-#!/bin/bash
-```
-- 作用：指定脚本使用的解释器为bash
-- 位置：脚本第一行
+`python cli.py` 继续在单独终端打开菜单。Unix 脚本从自身位置定位 checkout，依次选择 `LEARNDL_PYTHON`、该 checkout 的 `.venv` 和系统 Python 作为引导环境。统一启动器在未设置覆盖且 checkout 中没有 `.venv` 时，也会读取可用的已登记解释器。`--checkout "/path/to/another checkout"` 可显式选择另一个 checkout，参数应在子命令前。需要工作版本的解释器和依赖时先在目标 checkout 准备环境。
 
-#### 1.2 操作系统检测
-```bash
-if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    # Linux环境配置
-elif [[ "$OSTYPE" == "darwin"* ]]; then
-    # macOS环境配置
-fi
-```
-- 作用：自动检测操作系统类型
-- 功能：根据不同的OS设置相应的路径和Python命令
-- 变量：`$OSTYPE` 系统内置变量，用于识别操作系统
+现有生产入口继续由同一调度器执行。
 
-#### 1.3 环境变量设置
-```bash
-BASE_PATH="/path/to/learndl"  # 项目根目录路径
-PYTHON_CMD="python3"          # Python解释器命令
-```
-- 作用：定义关键路径和命令
-- 跨平台：Linux和macOS使用不同的路径格式
+| 入口 | 任务 |
+| --- | --- |
+| `bash runs/daily_update.sh` | 每日更新 |
+| `bash runs/weekly_update.sh` | 每周更新 |
+| `bash runs/rcquant_sec_backfill.sh` | RCQuant 股票分钟线补全 |
+| `bash runs/install_schedules.sh` | 用 `plan` 查看安装计划，`apply` 部署，`upgrade` 升级项目 |
 
-#### 1.4 环境检查
-```bash
-# 检查Python解释器是否可用
-if ! command -v $PYTHON_CMD &> /dev/null; then
-    echo "Error: $PYTHON_CMD interpreter not found"
-    exit 1
-fi
+`runs/computer_config.sh` 保留供已引用它的 shell 脚本读取 checkout 及 Python 路径。机器能力和生产根目录配置见[项目环境](../doc/modules/project_infra.md#machine--srcprojenvmachinepy)。
 
-# 检查工作目录是否存在
-if [ ! -d "$BASE_PATH" ]; then
-    echo "Error: Directory $BASE_PATH does not exist"
-    exit 1
-fi
-```
-- 作用：验证运行环境
-- 功能：检查Python是否安装、工作目录是否存在
-- 错误处理：发现问题时输出错误信息并退出
-
-#### 1.5 工作目录切换
-```bash
-cd "$BASE_PATH"
-```
-- 作用：切换到项目根目录
-- 目的：确保脚本在正确的目录下执行
-
-#### 1.6 主命令执行
-```bash
-$PYTHON_CMD [具体Python脚本路径] [参数]
-```
-- 作用：执行具体的Python脚本
-- 参数：根据脚本需要传递相应的命令行参数
-
-### 2. 脚本特点
-- **跨平台兼容**：自动识别Linux和macOS
-- **智能配置**：基于计算机名称自动配置路径和命令
-- **短名称支持**：自动提取hostname中第一个点之前的部分，支持跨网段
-- **错误处理**：包含完整的错误检查和提示
-- **环境验证**：运行前验证必要环境
-- **路径管理**：使用绝对路径避免路径问题
-- **回退机制**：配置文件缺失时自动使用默认配置
-
-## 脚本功能说明
-
-### 1. `daily_update.sh` - 每日更新脚本
-**作用**：执行每日数据更新任务
-- **目标脚本**：`scripts/1_autorun/` 中的 `daily_update` 入口（数字前缀可选）
-- **参数**：`--source=bash --email=1`；额外参数经 `"$@"` 透传（如 `--forfeit_if_done False` 强制重跑）
-- **功能**：自动化执行每日数据更新，支持邮件通知
-- **使用场景**：定时任务、每日维护
-
-### 2. `weekly_update.sh` - 每周更新脚本
-**作用**：执行每周数据更新任务
-- **目标脚本**：`scripts/1_autorun/` 中的 `weekly_update` 入口（数字前缀可选）
-- **参数**：`--source=bash --email=1`
-- **功能**：自动化执行每周数据更新，支持邮件通知
-- **使用场景**：定时任务、每周维护
-
-### 3. `rcquant_sec_backfill.sh` - RCQuant 股票分钟线补全（可选）
+### RCQuant 股票分钟线补全
 **作用**：手动限幅向前补全 `trade/min`（默认最多 5 个交易日）。历史回补已完成，日更不再触发回补，原每日 21:01 定时计划已移除；脚本、任务注册和回补实现继续保留。
 - **目标脚本**：`scripts/1_autorun/.5_rcquant_sec_backfill.py`
 - **参数**：`--source=bash --email=1`，可选 `--force True --max_days 5`
 - **无限回补**：`--max_days none`（或 `null`、显式空字符串）；仍受配额和午夜截止限制。CLI 参数提示直接回车使用默认值 5。
 - **历史范围与质量截止**：从新到旧回补，最早到 `20090101`。完整回补逐日匹配当天股票列表，SH、SZ 各需至少 5 只不同股票存在有限且大于零的分钟收盘价；已有原始缓存也会检查。任一市场不足（包括空数据），当天不写入行情库，新下载数据也不保存原始缓存，并停止本轮所有更早日期。日志记录截止日期、两市数量和已完成日期；后续运行会重新检查截止日期。`--force` 不跳过质量检查；内部 `first_n > 0` 样本下载不适用此门槛。
 - **使用场景**：需要时手动补跑。服务器更新代码后需执行调度安装器的 `plan/apply/status`，才能移除已安装的定时触发；如有自行添加的旧 cron，也需移除。
-
-### 4. `launch.sh` `launch.bat` - 应用启动脚本
-**作用**：启动learndl的Streamlit应用
-- **目标**：启动Streamlit Web应用
-- **参数**：`--server.runOnSave=True`
-- **功能**：启动Web界面，支持代码热重载
-- **使用场景**：开发调试、应用部署
-
-### 5. `computer_config.sh` - 计算机配置文件（新增）
-**作用**：集中管理不同计算机的配置信息
-- **功能**：自动识别计算机名称并配置相应的路径和Python命令
-- **特点**：
-  - 支持短名称识别（自动去掉域名部分）
-  - 跨平台配置（Linux和macOS）
-  - 函数式设计，易于扩展和维护
-- **配置格式**：`BASE_PATH|PYTHON_CMD`
-- **使用场景**：多计算机环境、跨网段部署
-
-## 使用方法
-
-### 直接执行
-```bash
-# 给脚本添加执行权限
-chmod +x runs/*.sh
-
-# 执行脚本
-./runs/daily_update.sh
-./runs/weekly_update.sh
-./runs/rcquant_sec_backfill.sh
-./runs/launch.sh
-```
-
-### 计算机配置管理
-```bash
-# 查看当前计算机信息
-source runs/computer_config.sh
-show_computer_info
-
-# 列出所有已知计算机配置
-list_known_computers
-
-# 手动测试配置获取
-get_computer_config
-
-# 获取短名称
-get_short_name
-```
-
-### 添加新的计算机配置
-```bash
-# 编辑 computer_config.sh 文件
-# 在相应的case语句中添加新的计算机名
-
-# Linux配置示例
-case "$SHORT_HOSTNAME" in
-    "your-linux-server")
-        echo "/path/to/your/learndl|your-python-command"
-        ;;
-esac
-
-# macOS配置示例
-case "$SHORT_HOSTNAME" in
-    "your-macbook")
-        echo "/Users/username/workspace/learndl|/Users/username/workspace/learndl/.venv/bin/python"
-        ;;
-esac
-```
 
 ### 定时任务
 ```bash
@@ -284,46 +128,6 @@ esac
 ### Learndl Monitor / Watchdog 后台维护
 
 监控页只读任务数据库。Watchdog 负责任务状态收敛、异常日志缓存、缓存清理和受管任务超时保护。使用 `install_schedules.sh plan/apply` 发布 YAML 中的 systemd 日程。系统 crontab 由操作者单独管理，包括核对与这些日程重叠的触发时间。通过 runner 启动的日更默认限时 12 小时，周更默认限时 72 小时。参见[统一调度安装说明](../configs/automation/README.md)。
-
-## 计算机配置系统详解
-
-### 短名称识别机制
-系统会自动提取hostname中第一个点之前的部分，支持跨网段部署：
-
-```bash
-# 示例：不同网段下的hostname
-"ubuntu-desktop.local" → 短名称: "ubuntu-desktop"
-"learndl-server.192.168.1.100" → 短名称: "learndl-server"
-"MacBook-Pro-Mengkjin.home" → 短名称: "MacBook-Pro-Mengkjin"
-"workstation-01.corp.company.com" → 短名称: "workstation-01"
-```
-
-### 配置查找流程
-1. 获取完整hostname：`$(hostname)`
-2. 提取短名称：`$(echo "$hostname" | cut -d'.' -f1)`
-3. 根据操作系统类型和短名称查找配置
-4. 解析配置字符串：`BASE_PATH|PYTHON_CMD`
-5. 设置环境变量并执行
-
-### 扩展配置
-```bash
-# 添加新的计算机配置
-case "$SHORT_HOSTNAME" in
-    "new-server"|"new-server-alias")
-        echo "/opt/learndl|/opt/learndl/.venv/bin/python"
-        ;;
-esac
-```
-
-## 注意事项
-
-1. **权限要求**：确保脚本有执行权限
-2. **环境依赖**：需要正确安装Python和依赖包
-3. **配置管理**：通过computer_config.sh管理不同计算机的配置
-4. **短名称规则**：配置使用短名称（第一个点之前的部分）
-5. **回退机制**：配置文件缺失时自动使用默认配置
-6. **跨平台**：支持Linux和macOS系统
-7. **跨网段**：支持不同网络环境下的hostname变化
 
 ## Autofix 数据修复
 

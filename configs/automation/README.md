@@ -15,6 +15,9 @@ This directory is the single editable source for non-training automation setting
 `maintenance.yaml` configures watchdog workers, `hosts/` supplies host overrides,
 and `autofix.yaml` declares one-shot repairs. See [autofix operations](AUTOFIX.md).
 Model/worklist/RL configurations and `.secret` machine settings stay in place.
+The existing daily, weekly, backfill and installation shell commands use the shared
+checkout launcher. See the [launcher guide](../../runs/README.md#启动入口) for
+interpreter selection and [machine registration](../../doc/modules/project_infra.md#machine--srcprojenvmachinepy).
 
 Calendar task entrypoints use stable names. At launch, the runner looks in
 `scripts/1_autorun/` for either `<name>.py` or `<digits>_<name>.py`.

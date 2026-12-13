@@ -14,7 +14,8 @@ __all__ = ['show_script_detail']
 def script_detail_layout(script_key : str):
     """show script detail"""
     show_task_history(script_key)
-    show_param_settings(script_key)
+    if SC.get_script_runner(script_key).pipeline_runnable:
+        show_param_settings(script_key)
     show_report_main(script_key)
 
 def show_script_detail(script_key : str):

@@ -3,14 +3,14 @@
 Run the Streamlit pipeline manager from the repository root.
 
 ```bash
-uv run --frozen streamlit run src/api/interactive/launch.py
+python -m src.automation.launcher streamlit
 ```
 
-The platform-specific launchers are `runs/launch.sh` and `runs/launch.bat`. The terminal menu uses `uv run --frozen python cli.py` and dispatches through `DirectCallHub`.
+The platform launchers remain `runs/launch.sh` and `runs/launch.bat`. Run `python -m src.automation.launcher cli` for the terminal menu in the current terminal or `python cli.py` to open a separate terminal. New terminal panes and pipeline subprocesses use the checkout interpreter as well. The [launcher guide](../../runs/README.md#启动入口) describes interpreter selection and scheduled entry points.
 
 ## Streamlit pipeline manager
 
-`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector.
+`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Streamlit and the terminal menu use the same numbered pipeline script catalog and YAML headers. Standalone scripts can declare `entrypoint: standalone` and parse arguments on their own. Model comparison uses `python -m src.automation.launcher compare-models --help`. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector. Task history links still open the report for scripts disabled on the current host.
 
 Task queue actions distinguish stopping an execution, delisting it, and deleting its history. Stopping keeps the queue entry and outputs. Linked scheduler runs use the supervised group stop. The app records ordinary stops as operator actions so Watchdog can distinguish them from crashes. Deletion checks that the recorded execution ended. Submitting the same script twice in the same second leaves the first submission intact and reports the collision.
 

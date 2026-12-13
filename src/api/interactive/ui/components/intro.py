@@ -173,7 +173,10 @@ def show_script_structure():
             with cols[1]:
                 st.info(f"**{runner.content}**" , icon = ":material/info:")
     with st.container(key="script-structure-container"):
+        from src.tasks.script import iter_runnable_scripts
+
         items = SC.path_items
+        available = {runner.script_key: runner for runner in iter_runnable_scripts(items)}
         for item in items:
             if item.is_dir:
                 folder_name = re.sub(r'^\d+_', '', item.name).replace('_', ' ').title()
@@ -189,5 +192,5 @@ def show_script_structure():
                 """       
                 st.markdown(body , unsafe_allow_html=True)
 
-            elif item.level > 0:
-                show_script_runner(item.script_runner())
+            elif item.script_key in available:
+                show_script_runner(available[item.script_key])

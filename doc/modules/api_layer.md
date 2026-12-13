@@ -132,11 +132,14 @@ Reusable Streamlit primitives shared by the interactive app and endpoint forms:
 
 | Command | Target |
 |---------|--------|
-| `uv run --frozen python cli.py` | Terminal menu via `DirectCallHub` |
-| `uv run --frozen streamlit run src/api/interactive/launch.py` | Direct Streamlit entry |
+| `python -m src.automation.launcher cli` | Terminal menu via `DirectCallHub` |
+| `python -m src.automation.launcher streamlit` | Streamlit pipeline manager |
+| `python -m src.automation.launcher compare-models --help` | Standalone model comparison |
 | `scripts/.core/0.run_api_endpoint.py` | In-process / queued execution of `APIEndpoint` callables |
 
 ---
+
+The legacy entry points `python cli.py` and `uv run --frozen streamlit run src/api/interactive/launch.py` remain available.
 
 ## Design Patterns
 

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from src.proj.core import strPath
 from src.proj.core.literals import RunScriptMode
+from src.proj.env.path import PATH
+from src.shared.project_root import checkout_python
 
 __all__ = ['ScriptCmd']
 
@@ -17,9 +19,7 @@ class ScriptCmd:
         mode: RunScriptMode = 'shell' , **kwargs
     ):
         self.script = (str(script.absolute()) if isinstance(script , Path) else script)
-        self.py_path = "uv run --frozen"
-        # from src.proj.env import MACHINE
-        # self.py_path = MACHINE.python_path
+        self.py_path = checkout_python(PATH.main)
         self.params = params or {}
         assert mode in ['shell', 'os'] , f'Invalid mode: {mode}'
         self.mode = mode
@@ -29,8 +29,10 @@ class ScriptCmd:
         return f'TerminalCmd(script={self.script}, params={self.params}, mode={self.mode})'
 
     def __str__(self):
-        from src.proj.util.shell import Shell
-        return Shell.py_cmd(self.script, py_path=self.py_path, kwargs=self.params)
+        from src.proj.util.shell import format_python_command
+
+        return format_python_command(self.script, py_path=self.py_path, kwargs=self.params,
+                                     module="src.shared.python_script")
     
     def get_real_pid(self):
         from src.proj.util.shell import ProcessDiscovery
@@ -40,8 +42,8 @@ class ScriptCmd:
     def run(self , as_workspace: str | None = None , from_workspace: str | None = None):
         from src.proj.util.shell import Shell
         if self.mode == 'shell':
-            Shell.open_py(self.script, py_path=self.py_path, kwargs=self.params , 
-                          as_workspace=as_workspace, from_workspace=from_workspace)
+            Shell.open(str(self), cwd=PATH.main, title=Path(self.script).name,
+                       as_workspace=as_workspace, from_workspace=from_workspace)
         else:
-            Shell.run_py(self.script, py_path=self.py_path, kwargs=self.params)
+            Shell.run(str(self), cwd=PATH.main)
         return self
