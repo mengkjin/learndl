@@ -53,6 +53,24 @@
 - 对照原文件核对恢复结果与预期范围，检查网盘配额并执行 `touch "$backup_dir/enabled"`。生产 timer 会在下一轮启动。初始化先收集扫描清单，上传稳定内容，再追补改动。之后周日 03:00 上海时间开始盘点。错过的周期在服务恢复后补一次。存在活跃或读不到的候选时，十分钟后重新观察。
 - 临时暂停新一轮可使用 Watchdog Manager 的 **Pause Business Tasks**。已经开始的轮次继续运行。长期停用可移走 `enabled`，需要立即中止当前批次时可停止 `learndl-baidu-backup.service`。进度保存在 SQLite 中，恢复启用后会继续。保留目录中的状态库、上传会话和待核验包。参见 [Watchdog 暂停操作](../../configs/automation/README.md#临时暂停-watchdog-自动任务)。
 
+## 独立运行状态包
+
+当前状态包收录版本补丁账本、持续维护账本和通用远程操作回执。打包从活跃 SQLite 取得一致性副本，在封装前后复核文件与 WAL。缺少的可选账本会记录在包内。任务、回滚、训练和模型工单的完整恢复仍需相应状态来源的验收。请把这些状态包视为恢复核对材料。
+
+`backup state-point --sample --at 42` 读取已完成盘点的序号、批次 ID 与清单 SHA-256。采集时填入同一组合。服务端持有 X25519 恢复公钥与 Ed25519 签名私钥，恢复私钥独立保管。发布机使用两份公钥验证密文签名和恢复点。密钥文件与包分别保管。实现使用项目已锁定的 [Cryptography HPKE](https://cryptography.io/en/49.0.0/hazmat/primitives/hpke/)。
+
+```bash
+backup state-point --sample --at 42
+.venv/bin/python -m src.automation.launcher backup-state \
+  --base-sequence 42 --base-id <批次ID> --base-sha256 <清单SHA256> \
+  --recovery-public <恢复公钥文件> --signing-private <签名私钥文件>
+backup state-publish --sample --at 42 --base-id <批次ID> --base-sha256 <清单SHA256> \
+  --state-file <采集命令生成的密文路径> --recovery-public <恢复公钥文件> --signing-public <签名公钥文件>
+backup state-list --sample --at 42
+```
+
+先用独立样本配置和合成账本演练。状态包先传密文，读回核验后才发布提交记录。重试同一个密文文件会继续核验同一对象。原有数据和模型清单使用各自的目录，照常用 `backup list` 和 `backup restore` 查找及恢复。正式目标的手动状态发布另有 `state-enabled` 开关。状态包当前通过显式命令采集和发布。
+
 ## 恢复
 
 `backup list`、`backup list --at 42 --path models/nn/模型目录` 可查询最近或指定序号的云端恢复点。使用 `backup restore --to /空目录` 恢复整库，可附 `--at` 和 `--path`。恢复在临时目录核验 ZIP、成员和完整文件 SHA-256 后交付到目标目录，恢复工具直接从百度云端重建索引。清单 `gaps` 显示延迟、读不到及旧版本无法捕获的路径。

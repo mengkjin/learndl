@@ -151,6 +151,8 @@ def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostS
                    'checked_at': _number(backup.get('checked_at')),
                    'last_commit': _integer(backup.get('last_commit')), 'gaps': _integer(backup.get('gaps')),
                    'error': backup.get('error') is True,
+                   'state_base_sequence': _integer(backup.get('state_base_sequence')),
+                   'state_published_at': _number(backup.get('state_published_at')),
                    'recovery_verified_at': _number(backup.get('recovery_verified_at'))},
         'resources': {'sampled_at': _number(resources.get('sampled_at')),
                       'cpu_percent': _number(resources.get('cpu_percent'), maximum=100),
@@ -213,7 +215,9 @@ def _backup(runtime: Path) -> dict[str, object]:
     previous = _read(directory / 'status.json')
     if not previous:
         return {'phase': 'awaiting_first_tick'}
-    return {**previous, 'error': bool(previous.get('error'))}
+    uploaded = _read(directory / 'runtime-state-status.json')
+    return {**previous, 'error': bool(previous.get('error')), 'state_base_sequence': uploaded.get('base_sequence'),
+            'state_published_at': uploaded.get('published_at')}
 
 
 def publish_host_status(config: Config, root: Path, runtime: Path, private: Path, *,

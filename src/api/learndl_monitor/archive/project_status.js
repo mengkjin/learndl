@@ -202,6 +202,10 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       if (status.backup.last_commit != null) field(tr('最近提交批次','Last backup commit'), status.backup.last_commit);
       if (status.backup.gaps != null) field(tr('备份缺口','Backup gaps'), status.backup.gaps);
       field(tr('备份检查','Backup checked'), date(status.backup.checked_at));
+      if (status.backup.state_base_sequence != null) {
+        field(tr('运行状态包','Runtime state package'),
+          '#' + status.backup.state_base_sequence + ' · ' + date(status.backup.state_published_at));
+      }
       field(tr('最近恢复演练','Last restore drill'), date(status.backup.recovery_verified_at));
       if (status.rollback.state === 'protected' || status.rollback.state === 'needs_review') {
         field(tr('数据回滚','Data rollback'), status.rollback.state === 'protected'

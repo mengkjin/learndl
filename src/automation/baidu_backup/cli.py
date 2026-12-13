@@ -67,13 +67,18 @@ def main(argv: list[str] | None = None) -> int:
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True, type=Path)
-    parser.add_argument('command', choices=('tick', 'status', 'authorize', 'preflight', 'preview', 'list', 'restore'))
+    parser.add_argument('command', choices=('tick', 'status', 'authorize', 'preflight', 'preview', 'list', 'restore', 'state-point', 'state-list', 'state-publish'))
     parser.add_argument('--at', type=int)
     parser.add_argument('--path')
     parser.add_argument('--to', type=Path)
     parser.add_argument('--sample', action='store_true')
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--month')
+    parser.add_argument('--state-file', type=Path)
+    parser.add_argument('--base-id')
+    parser.add_argument('--base-sha256')
+    parser.add_argument('--recovery-public', type=Path)
+    parser.add_argument('--signing-public', type=Path)
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_text())
     state = Path(config['state'])
@@ -129,6 +134,44 @@ def main(argv: list[str] | None = None) -> int:
     if not target.startswith('/') or target == '/' or '..' in target.split('/') or target.endswith('/'):
         raise ValueError('Configure a dedicated absolute Baidu backup directory in target')
     cloud = Baidu(Path(config['bridge']), state, target + ('/sample' if args.sample else ''), credential)
+    if args.command == 'state-point':
+        from dataclasses import asdict
+
+        from .state_publish import completed_point
+
+        if args.at is None or args.at < 1:
+            parser.error('state-point requires --at with the completed data and model sequence')
+        _emit(asdict(completed_point(cloud, args.at)), sys.stdout)
+        return 0
+    if args.command == 'state-list':
+        from .state_publish import state_receipts
+
+        _emit({'state_receipts': state_receipts(cloud, args.at)}, sys.stdout)
+        return 0
+    if args.command == 'state-publish':
+        if (not args.sample and not (state / 'state-enabled').is_file()) or not all((
+                args.at, args.base_id, args.base_sha256, args.state_file, args.recovery_public, args.signing_public)):
+            parser.error('state-publish requires opt-in or --sample, a sealed file, exact base identity and both public keys')
+        from .state_bundle import BasePoint
+        from .state_crypto import MAX_SEALED_BYTES, verification_keys
+        from .state_publish import publish_state
+
+        from stat import S_ISREG
+
+        if args.state_file.is_symlink() or not S_ISREG(args.state_file.stat().st_mode):
+            parser.error('state-publish requires a regular sealed bundle file')
+        with args.state_file.open('rb') as stream:
+            sealed = stream.read(MAX_SEALED_BYTES + 1)
+        recipient, signer = verification_keys(args.recovery_public, args.signing_public)
+        point = BasePoint(args.at, args.base_id, args.base_sha256)
+        receipt = publish_state(cloud, point, sealed, recipient, signer, staging=state)
+        record = state / 'runtime-state-status.json'
+        previous = json.loads(record.read_text()) if record.is_file() else {}
+        if previous.get('base_sequence', 0) <= point.sequence and previous.get('sha256') != receipt['sha256']:
+            atomic_json(record, {'base_sequence': point.sequence, 'sha256': receipt['sha256'],
+                                 'published_at': time.time()})
+        _emit(receipt, sys.stdout)
+        return 0
     if args.command == 'authorize':
         cloud.authorize()
     elif args.command == 'tick':

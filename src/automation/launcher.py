@@ -21,6 +21,7 @@ _ENTRIES = {
     'install-schedules': ('-m', 'src.automation.scheduling.installer'),
     'register-machine': ('-m', 'src.automation.machine_registration'),
     'remote-operations': ('-m', 'src.automation.remote_operations'),
+    'backup-state': ('-m', 'src.automation.backup_state_export'),
 }
 
 

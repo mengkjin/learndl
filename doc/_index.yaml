@@ -33,6 +33,7 @@
 
 - doc: runs/baidu_backup/README.md
   sources:
+    - src/automation/backup_state_export.py
     - src/automation/baidu_backup/
     - src/automation/scheduling/backup_service.py
     - configs/automation/maintenance.yaml
