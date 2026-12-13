@@ -85,7 +85,7 @@ class OperatorStopTests(unittest.TestCase):
                 patch.object(operator_stop, 'store_for', return_value=store),
                 patch.object(operator_stop, 'members', return_value=[Mock()]),
                 patch.object(operator_stop, 'signal_members', side_effect=signal),
-                patch('src.api.util.backend.task.TaskDatabase', return_value=database),
+                patch('src.tasks.task.TaskDatabase', return_value=database),
                 patch.object(runtime, 'members', side_effect=[[Mock()], [], []]),
                 patch.object(runtime, 'signal_members'),
             ):

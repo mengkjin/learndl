@@ -180,7 +180,7 @@ class MonitorActionDatabaseTest(unittest.TestCase):
     def test_success_moves_a_real_record_from_running_to_finished(self):
         import tempfile
         from pathlib import Path
-        from src.api.util.backend.task import TaskDatabase, TaskItem
+        from src.tasks.task import TaskDatabase, TaskItem
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.proj import PATH
 

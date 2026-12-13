@@ -111,7 +111,7 @@ class ScriptTool:
     @cached_property
     def backend_recorder(self):
         """Get the backend recorder"""
-        from src.api.util.backend import BackendTaskRecorder
+        from src.tasks import BackendTaskRecorder
         backend_recorder = BackendTaskRecorder(**self._recorder_kwargs).resolve_task_id()
         return backend_recorder
 
@@ -133,7 +133,7 @@ class ScriptTool:
     def __call__(self , func : Callable):
         assert callable(func), 'func must be a callable'
 
-        from src.api.util.contract import filter_kwargs_explicit_only
+        from src.api.contract import filter_kwargs_explicit_only
         sig = inspect.signature(func)
         @wraps(func)
         def inner(*args: Any , **kwargs: Any) -> Any:
@@ -149,14 +149,14 @@ class ScriptTool:
             email = self._email if self._email is not None else options.get('email')
             archive = self._mail_sync
             if self.source_mode == 'api':
-                from src.api.util.contract import endpoint_schema
+                from src.api.contract import endpoint_schema
                 schema = self.interaction if self.interaction is not None else endpoint_schema(func)
                 if schema:
                     archive = schema.get('mail_sync', archive)
                     email = schema.get('email', email)
                 email = bool(email)
             elif (path := _resolve_script_header_path()) is not None:
-                from src.api.util.backend import ScriptHeader
+                from src.tasks import ScriptHeader
                 header = ScriptHeader.read_from_file(path)
                 if header.mail_sync is not None:
                     archive = header.mail_sync

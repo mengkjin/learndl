@@ -164,7 +164,7 @@ class SchedulerTest(TestCase):
 
     def test_paused_promotion_keeps_candidate_on_rollback_and_respects_cancellation(self):
         from src.automation.scheduling import model_lifecycle
-        from src.res.model.util import lifecycle_promotion
+        from src.res.model.runtime import lifecycle_promotion
         from src.res.model.workflow.worklist_state import AutomaticDeferred
 
         scheduler.status('unified')

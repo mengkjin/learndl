@@ -11,10 +11,10 @@ import torch
 from torch import nn
 from torch.optim.swa_utils import AveragedModel
 
-from src.res.model.util import BatchInput, Checkpoint, EpochMetricResult
-from src.res.model.util.trainer.phase_transition import auxiliary_batch, preserve_module_modes, preserve_rng
-from src.res.model.util.metric.aggregator import MetricAggregator
-from src.res.model.util.core import BatchData, BatchOutput
+from src.res.model.runtime import BatchInput, Checkpoint, EpochMetricResult
+from src.res.model.runtime.trainer.phase_transition import auxiliary_batch, preserve_module_modes, preserve_rng
+from src.res.model.runtime.metric.aggregator import MetricAggregator
+from src.res.model.runtime.core import BatchData, BatchOutput
 
 SWAEnsemblerType: TypeAlias = Literal['best', 'swabest', 'swalast', 'swa']
 
@@ -246,7 +246,7 @@ class EnsembleSWA(EnsembleBestOne):
         previous = self.best_epoch
         super().select_best(epoch, metrics)
         if self.best_epoch is not previous:
-            from src.res.model.util.metric.aggregator import LossAggregator
+            from src.res.model.runtime.metric.aggregator import LossAggregator
 
             net = metrics.loss_function.net
             memo = {id(net): net, **{id(p): p for p in net.parameters()}} if net is not None else {}
@@ -273,8 +273,8 @@ class EnsembleSWA(EnsembleBestOne):
 
     @torch.enable_grad()
     def continue_fit(self, trainer, state, epochs, lr_ratio):
-        from src.res.model.util.metric.functions import NonFiniteAccuracyError
-        from src.res.model.util.metric.trainer_metrics import copy_metric_function
+        from src.res.model.runtime.metric.functions import NonFiniteAccuracyError
+        from src.res.model.runtime.metric.trainer_metrics import copy_metric_function
 
         predictor = trainer.model
         original = predictor.persist_net()

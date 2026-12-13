@@ -14,7 +14,7 @@ from src.proj.util.script import ScriptTool
 
 @ScriptTool('unpack_model_files')
 def main(**kwargs):
-    from src.res.model.util import PredictorPath
+    from src.res.model.runtime import PredictorPath
     PredictorPath.UnpackModelArchives()
     
 if __name__ == '__main__':

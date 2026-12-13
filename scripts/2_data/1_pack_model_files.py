@@ -19,7 +19,7 @@ from src.proj.util.script import ScriptTool
 
 @ScriptTool('pack_model_files')
 def main(start_model_date : int = 20240101 , **kwargs):
-    from src.res.model.util import PredictorPath
+    from src.res.model.runtime import PredictorPath
     path = PredictorPath.PackModelArchives(start_model_date = start_model_date)
     Proj.email_attachments.append(path)
     

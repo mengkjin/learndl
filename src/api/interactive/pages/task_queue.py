@@ -1,7 +1,7 @@
 """Task queue page: full task list with filter controls, pagination, and inline reports."""
 from __future__ import annotations
-from src.api.interactive.util.session_control import SC
-from src.api.interactive.util.components import show_task_queue
+from src.api.interactive.ui.session_control import SC
+from src.api.interactive.ui.components import show_task_queue
 
 __all__ = ['main']
 

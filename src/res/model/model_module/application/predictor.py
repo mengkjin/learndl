@@ -15,11 +15,11 @@ from typing import Any , ClassVar , Self , overload , TypeAlias , cast
 from src.automation.artifact_exchange.production import batched
 from src.proj import MACHINE , Proj , CALENDAR , Base , Save , Load , Dates
 from src.data.util import DataBlock
-from src.res.model.util import PredictorPath , ModelConfig , DataModule , PredictorModel
+from src.res.model.runtime import PredictorPath , ModelConfig , DataModule , PredictorModel
 from src.res.model.model_module.module import get_predictor_module
-from src.res.model.util.core import ModelPath
-from src.res.model.util.hidden_source import HiddenSource, HiddenSourceError, HiddenSourceIssue, hold_hidden_sources
-from src.res.model.util.hidden_provenance import configured_sources, lock_inputs, representation_version
+from src.res.model.runtime.core import ModelPath
+from src.res.model.runtime.hidden_source import HiddenSource, HiddenSourceError, HiddenSourceIssue, hold_hidden_sources
+from src.res.model.runtime.hidden_provenance import configured_sources, lock_inputs, representation_version
 from src.shared.model_manifest import json_digest
 
 __all__ = ['ArchivedPredictorModel']
@@ -97,7 +97,7 @@ class ArchivedPredictorModel(Base.BoundLogger):
 
     @classmethod
     def from_model_reference(cls, model_str: str):
-        from src.res.model.util.model_source import model_source_path
+        from src.res.model.runtime.model_source import model_source_path
         instance = cls(model_source_path(model_str))
         instance._strict_model_source = True
         instance._version_source_cache = True
@@ -374,7 +374,7 @@ class ArchivedPredictorModel(Base.BoundLogger):
             model = ModelPath(self.path.base)
             dependent = False
             if model.requires_fit and model.base.is_dir():
-                from src.res.model.util.lifecycle import ModelLifecycle
+                from src.res.model.runtime.lifecycle import ModelLifecycle
 
                 try:
                     locks.enter_context(ModelLifecycle(model.base).lock(existing_only=True))

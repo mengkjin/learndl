@@ -181,7 +181,7 @@ def save_block(block, path):
     elif path.suffix == ".feather":
         Save.df(block.to_dataframe(), path)
     elif path.suffix == ".pt":
-        from src.data.util.classes.data_block import save_dict
+        from src.data.containers.data_block import save_dict
 
         save_dict(
             dict(
@@ -204,7 +204,7 @@ def save_block(block, path):
             data["index"]["feature"],
         )
     elif path.suffix == ".pt":
-        from src.data.util.classes.data_block import load_dict
+        from src.data.containers.data_block import load_dict
 
         restored = DataBlock(**load_dict(path))
     else:

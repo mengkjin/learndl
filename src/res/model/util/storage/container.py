@@ -1,16 +1,14 @@
-"""Container for trainer intermediate results"""
-
+"""Compatibility import for :mod:`src.res.model.runtime.storage.container`."""
 from __future__ import annotations
 
-import pandas as pd
-from collections import defaultdict
+from importlib import import_module
+import sys
+from typing import TYPE_CHECKING
 
-__all__ = ['TypedContainer']
+if TYPE_CHECKING:
+    from src.res.model.runtime.storage.container import *  # noqa: F403
 
-class TypedContainer:
-    """Container for trainer intermediate results"""
-    def __init__(self):
-        self.dataframes = defaultdict(pd.DataFrame)
+_implementation = import_module('src.res.model.runtime.storage.container')
 
-    def __repr__(self):
-        return f'TrainerContainer(dataframes={len(self.dataframes)})'
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

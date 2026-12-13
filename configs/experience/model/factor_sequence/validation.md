@@ -60,7 +60,7 @@ factorseq / factorperf / factormarket 分别为 330 / 2454 / 26 个通道，公�
 
 ## 已验证
 
-- `tests/test_factor_sequence.py`：16 项通过，CPU 人工数据。
+- `tests/models/test_factor_sequence.py`：16 项通过，CPU 人工数据。
 - 覆盖截面缩尾/掩码/常量、成熟期、事件确认、前缀不变、分块和增量一致性、
   manifest 拒绝不匹配和损坏、公共数据单份存储及真实 ModuleData 加载路径、
   五模型梯度/优化器更新/磁盘保存加载、FiLM 恒等初始化、历史情境因果性、

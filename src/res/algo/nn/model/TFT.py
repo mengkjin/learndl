@@ -452,7 +452,7 @@ class TemporalFusionTransformer(nn.Module):
 
 
 if __name__ == '__main__' :
-    from src.res.model.util import get_realistic_batch_data
+    from src.res.model.runtime import get_realistic_batch_data
     batch_input = get_realistic_batch_data('day+style+indus')
 
     rau = TemporalFusionTransformer(indus_embed=True)

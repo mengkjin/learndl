@@ -9,7 +9,7 @@ from functools import cached_property
 from typing import Literal , TypeAlias
 
 from src.proj import CALENDAR , Base , Dates
-from src.res.factor.util import StockFactor
+from src.res.factor.core import StockFactor
 from src.res.factor.calculator import WeightedPoolingCalculator , StockFactorHierarchy
 from src.data.loader.data_vendor import DATAVENDOR
 

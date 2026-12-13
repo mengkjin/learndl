@@ -10,9 +10,9 @@ The platform-specific launchers are `runs/launch.sh` and `runs/launch.bat`. The 
 
 ## Streamlit pipeline manager
 
-`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/util/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector.
+`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Script navigation discovers supported scripts from their paths and headers. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector.
 
-The backend under `src/api/util/backend/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
+The backend under `src/tasks/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
 
 ## Learndl Monitor
 

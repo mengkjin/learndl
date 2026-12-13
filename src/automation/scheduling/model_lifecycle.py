@@ -11,7 +11,7 @@ TASK = 'model_promotion'
 def candidate(store, options, *, observe=False):
     import portalocker
     from src.proj import Const
-    from src.res.model.util import lifecycle_promotion
+    from src.res.model.runtime import lifecycle_promotion
     from .idle_worklist import OWNER, ACTIVE, version
 
     declarations = Const.Model.strategies.get('lifecycle', {})
@@ -62,7 +62,7 @@ def candidate(store, options, *, observe=False):
 
 def execute(request, store, *, expected_candidate=None):
     from src.res.model.model_module.application import ModelTrainer
-    from src.res.model.util import lifecycle_promotion
+    from src.res.model.runtime import lifecycle_promotion
     from .training_maintenance import TrainingPaused, enqueue, promotion_entry, record_pause
 
     plan = request['promotion_request']

@@ -63,7 +63,7 @@ def main(schedule_name : str | None = None , short_test : bool | None = None ,
          lifecycle_options: dict | None = None, stage: int = 0,
          resume_build : dict[str, str] | None = None, **kwargs):
     from src.api.pkgs.model import ModelAPI
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     assert schedule_name is not None , 'schedule_name is required'
     options = dict(lifecycle_options or {})
     for key, value in (('step', training_step), ('max_epoch', quick_max_epoch), ('window', quick_window)):

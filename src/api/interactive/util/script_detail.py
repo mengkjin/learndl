@@ -1,22 +1,14 @@
-"""Per-script detail page: task selector, parameter form, and report viewer.
-
-This module is the main content of every auto-generated script wrapper page.
-:func:`show_script_detail` is the single entry point: it renders the page
-header, historical-task selector, parameter-settings form, and the running /
-completed task report in sequence.
-"""
+"""Compatibility import for :mod:`src.api.interactive.ui.script_detail`."""
 from __future__ import annotations
-from src.api.interactive.util.session_control import SC
-from src.api.interactive.util.components import show_task_history , show_param_settings , show_report_main
 
-__all__ = ['show_script_detail']
+from importlib import import_module
+import sys
+from typing import TYPE_CHECKING
 
-def script_detail_layout(script_key : str):
-    """show script detail"""
-    show_task_history(script_key)
-    show_param_settings(script_key)
-    show_report_main(script_key)
+if TYPE_CHECKING:
+    from src.api.interactive.ui.script_detail import *  # noqa: F403
 
-def show_script_detail(script_key : str):
-    """show main part"""
-    SC.wrap_page(script_key)(script_detail_layout)(script_key)
+_implementation = import_module('src.api.interactive.ui.script_detail')
+
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

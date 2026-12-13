@@ -71,7 +71,7 @@ boost:
   weight: {}
   valid_metric: {}
 
-# torch.compile (PyTorch 2+); see src/res/model/util/advance/torch_compile.py
+# torch.compile (PyTorch 2+); see src/res/model/runtime/advance/torch_compile.py
 torch_compile: true
 torch_compile.mode: default       # default | reduce-overhead | max-autotune
 torch_compile.fullgraph: false

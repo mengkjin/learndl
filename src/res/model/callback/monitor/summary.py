@@ -12,7 +12,7 @@ from torch.utils.tensorboard import SummaryWriter as TsboardWriter
 from typing import Any
 
 from src.proj import Proj , PATH , Base
-from src.res.model.util import BaseCallBack
+from src.res.model.runtime import BaseCallBack
 
 __all__ = ['SummaryWriter']
 

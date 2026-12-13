@@ -13,7 +13,7 @@ import torch
 
 from src.automation.version_patch import Context
 from src.data.loader.loader import FrameLoader
-from src.data.util.classes.data_block import DataBlock
+from src.data.containers.data_block import DataBlock
 from src.proj import PATH, Save
 
 
@@ -55,7 +55,7 @@ class RawCacheMigrationTest(TestCase):
                 target.rename(self.raw / f'unrelated.{ext}')
 
     def test_legacy_wins_and_business_load_extends_missing_date(self):
-        from src.data.util.classes import data_block
+        from src.data.containers import data_block
         from types import SimpleNamespace
 
         days = [20240102, 20240103, 20240104]
@@ -83,7 +83,7 @@ class RawCacheMigrationTest(TestCase):
 
     def test_canonical_only_field_survives_interrupted_publication_and_business_read(self):
         from types import SimpleNamespace
-        from src.data.util.classes import data_block
+        from src.data.containers import data_block
 
         day = 20240102
         self.write('trade_ts.day.pt', [day], [1.])

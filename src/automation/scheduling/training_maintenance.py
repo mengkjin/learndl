@@ -181,7 +181,7 @@ def checkpoint(trainer, *, testing: bool = False,
     managed = os.environ.get('LEARNDL_MANAGED_RUN')
     from src.proj import Save
     from src.automation.artifact_exchange.research import CURRENT_TASK
-    from src.res.model.util.lifecycle import ModelLifecycle, _checksum
+    from src.res.model.runtime.lifecycle import ModelLifecycle, _checksum
 
     config = trainer.config
     if config.module_type not in ('nn', 'boost') or config.is_null_model:
@@ -301,7 +301,7 @@ def _parent_released(store, ticket):
 
 
 def _update_ticket_model(ticket):
-    from src.res.model.util.core import ModelPath
+    from src.res.model.runtime.core import ModelPath
 
     return ModelPath(Path(ticket['model_path']))
 
@@ -323,7 +323,7 @@ def candidates(store):
         existing = store.get(identity)
         model = None
         if ticket.get('entry') == 'model_update' and ticket.get('training_priority') == 'non_production':
-            from src.res.model.util.model_update import automatic_model_eligible
+            from src.res.model.runtime.model_update import automatic_model_eligible
 
             if read_health().get('cycle'):
                 continue
@@ -443,7 +443,7 @@ def allows_empty_fit_resume() -> bool:
 
 
 def validate_checkpoint(ticket, field='weights'):
-    from src.res.model.util.lifecycle import _checksum
+    from src.res.model.runtime.lifecycle import _checksum
 
     base = Path(ticket['model_path'])
     if not base.is_dir():
@@ -492,7 +492,7 @@ def execute(request):
     if ticket['entry'] == 'promotion':
         from . import model_lifecycle
         from .runtime import RunStore
-        from src.res.model.util.lifecycle_promotion import still_requested
+        from src.res.model.runtime.lifecycle_promotion import still_requested
         from src.res.model.workflow.worklist_state import AutomaticDeferred
         if not still_requested(ticket['promotion_request']):
             raise AutomaticDeferred('Paused lifecycle declaration or target was superseded')

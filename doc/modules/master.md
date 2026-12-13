@@ -82,17 +82,17 @@ ModelAPI.schedule_model(
 )
 ```
 
-在目标卡上可以独立运行[显存测试](../../tests/test_master_schedules.py)。它按实际配置构造模拟批次，分别检查普通模式和激活重算模式，包含两次优化器更新和一次评估，记录峰值分配与保留字节数。将股票数调至计划覆盖的最大截面，随后用真实数据确认最密集日期能完成训练、验证和测试。
+在目标卡上可以独立运行[显存测试](../../tests/models/test_master_schedules.py)。它按实际配置构造模拟批次，分别检查普通模式和激活重算模式，包含两次优化器更新和一次评估，记录峰值分配与保留字节数。将股票数调至计划覆盖的最大截面，随后用真实数据确认最密集日期能完成训练、验证和测试。
 
 ```bash
-MASTER_CUDA_STOCKS=5500 .venv/bin/python -m unittest tests.test_master_schedules.MasterSchedulesTest.test_cuda_peak
+MASTER_CUDA_STOCKS=5500 .venv/bin/python -m unittest tests.models.test_master_schedules.MasterSchedulesTest.test_cuda_peak
 ```
 
 训练开始时应看到 `ActivationCheckpointing` 已启用。常规训练从普通模式开始，首次拟合期 CUDA OOM 才会重启当前节点并重算时序层、注意力和空间前馈层，第二次 OOM 向上传递。每张卡先串行运行一个实验。若 Dense 过慢，可先比较主力版 16、32、64 个组合的效果。调低 `train.batch_size` 无法减小按日截面，随意拆股会改变问题本身。
 
 ## 本地验证
 
-两组 Alpha 特征均用 `pyqlib 0.9.7` 的原始表达式核对过。对相同的 FP32 完整输入，7 只合成股票及 12 只本地股票各取 8 个位置，Alpha158 最大绝对误差约为 2.38×10⁻⁷，Alpha360 逐值一致，未定义值位置一致。[回归测试](../../tests/test_master_alpha.py)保留一组确定性输入和官方 Alpha158 全列参考值。此比较不涵盖不同数据源的复权基准、缺失值策略或模型缩放。
+两组 Alpha 特征均用 `pyqlib 0.9.7` 的原始表达式核对过。对相同的 FP32 完整输入，7 只合成股票及 12 只本地股票各取 8 个位置，Alpha158 最大绝对误差约为 2.38×10⁻⁷，Alpha360 逐值一致，未定义值位置一致。[回归测试](../../tests/models/test_master_alpha.py)保留一组确定性输入和官方 Alpha158 全列参考值。此比较不涵盖不同数据源的复权基准、缺失值策略或模型缩放。
 
 两个新计划均在 CPU 上通过下述同一节点的短流程。拟合及验证的有效股票数为 Alpha158 每日 5,152 至 5,257 只、Alpha360 每日 5,153 至 5,258 只，均完成四日测试。两组已加入可选 CUDA 测试。
 

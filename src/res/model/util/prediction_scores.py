@@ -1,19 +1,14 @@
-"""Names of separately evaluated scores produced by each trained checkpoint."""
+"""Compatibility import for :mod:`src.res.model.runtime.prediction_scores`."""
 from __future__ import annotations
 
+from importlib import import_module
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from src.res.model.util.config import ModelConfig
+    from src.res.model.runtime.prediction_scores import *  # noqa: F403
 
-__all__ = ['evaluation_score_names']
+_implementation = import_module('src.res.model.runtime.prediction_scores')
 
-
-def evaluation_score_names(config: ModelConfig) -> list[str]:
-    """Include the decomposed ASTGNN's stock-only score without adding a weight node."""
-    names = config.submodels
-    if getattr(config, 'model_module', None) == 'astgnn_base' and all(
-        member.get('variant') == 'decomposed' for member in config.model_param
-    ):
-        return [*names, *(f'{name}_stock' for name in names)]
-    return names
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

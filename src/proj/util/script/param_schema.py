@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from src.api.util.backend import ScriptHeader, ScriptParamInput
+from src.tasks import ScriptHeader, ScriptParamInput
 
 __all__ = ['ScriptParamSchema']
 

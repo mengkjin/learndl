@@ -2,7 +2,7 @@
 Trainer for model , which can train the model
 """
 from __future__ import annotations
-from src.res.model.util.schedule_output import linear_model_available
+from src.res.model.runtime.schedule_output import linear_model_available
 from contextlib import ExitStack, nullcontext
 from itertools import chain
 from pathlib import Path
@@ -12,11 +12,11 @@ from typing import Literal , TypeAlias, TYPE_CHECKING
 
 from src.proj import MACHINE , Proj , PATH , Base
 from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
-from src.res.model.util import BaseTrainer , ModelPath , PredictorPath
+from src.res.model.runtime import BaseTrainer , ModelPath , PredictorPath
 from src.res.factor.calculator import StockFactorHierarchy , FactorCalculator
 
 if TYPE_CHECKING:
-    from src.res.model.util.model_update_graph import UpdateGraph
+    from src.res.model.runtime.model_update_graph import UpdateGraph
 
 __all__ = ['ModelTrainer']
 
@@ -90,10 +90,10 @@ class ModelTrainer(BaseTrainer):
             return ScriptResult.skipped(f'Production training requires a CUDA server; host: {MACHINE.name}.')
         else:
             Proj.exit_files.ban('detailed_alpha_data' , 'detailed_alpha_plot')
-            from src.res.model.util.lifecycle import ModelLifecycle
+            from src.res.model.runtime.lifecycle import ModelLifecycle
             from src.proj.util.script.fit_lock import FitLock
             from src.automation.scheduling import training_scheduler
-            from src.res.model.util.model_update import ModelUpdate, advance_model_update, scan_model_updates
+            from src.res.model.runtime.model_update import ModelUpdate, advance_model_update, scan_model_updates
             from src.automation.scheduling.model_update_health import (
                 AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update, read_health,
                 verify_scheduled_build,
@@ -292,9 +292,9 @@ class ModelTrainer(BaseTrainer):
         cls.logger.divider()
         Proj.exit_files.ban('detailed_alpha_data' , 'detailed_alpha_plot')
 
-        from src.res.model.util.lifecycle import ModelLifecycle
+        from src.res.model.runtime.lifecycle import ModelLifecycle
         from src.proj.db.io.async_saver import AsyncSaver
-        from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
+        from src.res.model.runtime.trainer.deferred_saves import DeferredModelSaves
 
         cls.logger.info(f'Resume testing options · test_plot={test_plot} · wait_async_save={wait_async_save}')
         failures: set[str] = set()

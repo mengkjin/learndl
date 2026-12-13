@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from src.proj import MACHINE , PATH , Logger , Base
 from src.proj.util.cli import AskFor
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 
 __all__ = [
     'GitCommitSync' , 'GitClearPull' , 

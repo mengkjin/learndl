@@ -13,7 +13,7 @@ from typing import Any
 
 from src.proj import Proj , Base , Dates
 
-from src.res.factor.util import (
+from src.res.factor.core import (
     Portfolio , Benchmark , AlphaModel , RISK_MODEL , 
     PortCreateResult , PortfolioAccount , PortCreator
 )

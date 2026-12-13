@@ -28,8 +28,8 @@ from src.automation.scheduling.config import load_config
 from src.automation.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
 from src.proj.util.script import FitLock, FitLockNN
-from src.res.model.util import training_history
-from src.res.model.util.config.config import ScheduleConfig
+from src.res.model.runtime import training_history
+from src.res.model.runtime.config.config import ScheduleConfig
 
 
 def require_candidate(store):
@@ -62,7 +62,7 @@ class IdleTest(unittest.TestCase):
         self.folder = self.root / 'model'
         self.folder.mkdir()
         self.options = {'enabled': True, 'progress_timeout_seconds': 43200}
-        self.enterContext(patch('src.res.model.util.lifecycle.ModelLifecycle.inspect_registered', side_effect=AssertionError('idle worker checked production')))
+        self.enterContext(patch('src.res.model.runtime.lifecycle.ModelLifecycle.inspect_registered', side_effect=AssertionError('idle worker checked production')))
 
     def test_retired_nn_ab_defers_queued_requests_and_preserves_history(self):
         records = [
@@ -97,7 +97,7 @@ class IdleTest(unittest.TestCase):
     def test_promotion_in_idle_lane_precedes_worklist_and_reports_accepted_identity(self):
         from src.automation.scheduling import model_lifecycle
         from src.proj import Const
-        from src.res.model.util import lifecycle_promotion
+        from src.res.model.runtime import lifecycle_promotion
         from unittest.mock import PropertyMock
 
         name = 'gru@research'
@@ -116,7 +116,7 @@ class IdleTest(unittest.TestCase):
             runtime.finish_idle_event(self.store, request, 'Process finished.')
             runtime.finish_idle_event(self.store, request, 'Duplicate finish.')
             sender = Mock(return_value=True)
-            with patch('src.api.util.backend.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
+            with patch('src.tasks.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
                 self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
             sender.assert_called_once()
             self.assertIn('Model Lifecycle', sender.call_args.args[0])
@@ -134,7 +134,7 @@ class IdleTest(unittest.TestCase):
         self.assertEqual(result['missing_schedules'], ['mincr', 'missing'])
         self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
         sender = Mock(return_value=True)
-        with patch('src.api.util.backend.task.TaskDatabase') as database:
+        with patch('src.tasks.task.TaskDatabase') as database:
             self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
             database.assert_not_called()
         sender.assert_called_once()
@@ -285,7 +285,7 @@ class IdleTest(unittest.TestCase):
         self.store.put(request)
         self.store.event(request, 'started', 'Automatic schedule process started.')
         sender = Mock(return_value=True)
-        with patch('src.api.util.backend.task.TaskDatabase'):
+        with patch('src.tasks.task.TaskDatabase'):
             self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
         self.assertIn('Rerun mark: 1', sender.call_args.args[1])
 
@@ -473,7 +473,7 @@ class IdleTest(unittest.TestCase):
         runtime.inspect_timeouts(self.store)
         self.assertEqual(self.store.get(request['id'])['phase'], 'complete')
         self.assertIn('fit done', Path(request['log_path']).read_text())
-        with patch('src.api.util.backend.task.TaskDatabase'):
+        with patch('src.tasks.task.TaskDatabase'):
             send = Mock(return_value=False)
             self.assertFalse(runtime.deliver_timeout_events(send, self.store))
             send.return_value = True
@@ -544,7 +544,7 @@ class IdleTest(unittest.TestCase):
                 self.assertEqual(runtime.idle_exit_needs_email(self.store, run), expected)
                 runtime.finish_idle_event(self.store, run, 'exit')
                 send = Mock(return_value=True)
-                with patch('src.api.util.backend.task.TaskDatabase'):
+                with patch('src.tasks.task.TaskDatabase'):
                     runtime.deliver_timeout_events(send, self.store)
                     runtime.finish_idle_event(self.store, run, 'exit again')
                     runtime.deliver_timeout_events(send, self.store)
@@ -583,7 +583,7 @@ class IdleTest(unittest.TestCase):
             if phase == 'error':
                 with patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': run['id']}):
                     runtime.record_script_email(success=False)
-        with patch('src.api.util.backend.task.TaskDatabase'):
+        with patch('src.tasks.task.TaskDatabase'):
             send = Mock(return_value=True)
             self.assertTrue(runtime.deliver_timeout_events(send, self.store))
             send.assert_not_called()
@@ -594,7 +594,7 @@ class IdleTest(unittest.TestCase):
         run = dict(id='legacy', owner=idle.OWNER, task='first', phase='running', pid=100,
                    returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.api.util.backend.task.TaskDatabase'):
+        with patch.object(runtime, 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=100)
             send = Mock(side_effect=[True, False, True])  # Start succeeds, result retries.
             self.assertFalse(runtime.deliver_timeout_events(send, self.store))
@@ -623,7 +623,7 @@ class IdleTest(unittest.TestCase):
         self.store.event(run, 'finished', 'legacy result')
         with self.store.connect() as connection:
             connection.execute('UPDATE events SET sent=-1')
-        with patch('src.api.util.backend.task.TaskDatabase'):
+        with patch('src.tasks.task.TaskDatabase'):
             send = Mock(return_value=True)
             for _ in range(2):
                 runtime.inspect_timeouts(self.store, now=100)
@@ -647,7 +647,7 @@ class IdleTest(unittest.TestCase):
             os.utime(output, (44201, 44201))
             runtime.inspect_timeouts(self.store, now=44230)
             self.assertEqual(send.call_args.args[-1], signal.SIGKILL)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.api.util.backend.task.TaskDatabase'):
+        with patch.object(runtime, 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=44231)
         self.assertEqual(self.store.get('run')['phase'], 'killed')
 

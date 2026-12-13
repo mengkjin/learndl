@@ -332,7 +332,7 @@ with guard:
         self.assertEqual(task.status, 'Paused')
 
     def test_fit_checks_after_model_and_date_hooks_and_completes_empty_resume(self):
-        from src.res.model.util.trainer.base_trainer import BaseTrainer
+        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
 
         events = []
         trainer = Mock()
@@ -356,8 +356,8 @@ with guard:
                 raise maintenance.TrainingPaused({'maintenance': {'kind': 'git'}})
 
         with (patch.object(FitLock, 'trainer_guard', return_value=nullcontext()),
-              patch('src.res.model.util.model_properties.track_phase', return_value=nullcontext()),
-              patch('src.res.model.util.lifecycle.ModelLifecycle.record_node', side_effect=lambda _: events.append('recorded')),
+              patch('src.res.model.runtime.model_properties.track_phase', return_value=nullcontext()),
+              patch('src.res.model.runtime.lifecycle.ModelLifecycle.record_node', side_effect=lambda _: events.append('recorded')),
               patch.object(maintenance, 'checkpoint', side_effect=pause_on_last_node)):
             with self.assertRaises(maintenance.TrainingPaused):
                 BaseTrainer.stage_fit(trainer)
@@ -368,7 +368,7 @@ with guard:
         self.assertEqual(events.count('fit closed'), 1)
 
     def test_setup_and_data_can_pause_a_fresh_fit_without_archived_weights(self):
-        from src.res.model.util.resume_validation import validate_resume
+        from src.res.model.runtime.resume_validation import validate_resume
 
         base = self.root.resolve() / 'new-model'
         conf = base / 'configs'
@@ -444,7 +444,7 @@ with guard:
         trainer.record.purge_retrained_model_preds.assert_not_called()
 
     def test_pipeline_checks_stage_boundaries_before_starting_the_next_stage(self):
-        from src.res.model.util.trainer.base_trainer import BaseTrainer
+        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
 
         events = []
         trainer = Mock(base_path=SimpleNamespace(base=self.root), queue_of_stages=['data', 'fit', 'test'],
@@ -456,7 +456,7 @@ with guard:
         with (patch('src.automation.scheduling.training_scheduler.available', return_value=False),
               patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
-              patch('src.res.model.util.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
+              patch('src.res.model.runtime.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
               patch.object(maintenance, 'checkpoint', side_effect=lambda _, after_stage: events.append(f'after {after_stage}'))):
             BaseTrainer.main_process.__wrapped__(trainer)
         self.assertEqual(events, ['setup', 'after setup', 'data', 'after data', 'fit', 'after fit', 'test', 'summary'])
@@ -500,7 +500,7 @@ with guard:
             maintenance={'kind': 'git'},
             model_build='fixed', training_priority='non_production')))
         with (patch.object(maintenance, '_update_ticket_model', return_value=model),
-              patch('src.res.model.util.model_update.automatic_model_eligible', return_value=True),
+              patch('src.res.model.runtime.model_update.automatic_model_eligible', return_value=True),
               patch('src.automation.scheduling.model_update_health.read_health', return_value={})):
             request = next(maintenance.candidates(self.store))
             self.store.put(request | dict(owner='idle_worklist', phase='running', started_at=time.time() - 120))

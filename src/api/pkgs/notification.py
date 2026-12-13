@@ -10,7 +10,7 @@ from src.proj import MACHINE , Logger , CALENDAR , DB , Options
 from src.proj.util.web.emailer import Email
 from src.proj.util.script import TaskRecorder
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
-from src.api.util.wrapper import wrap_update
+from src.workflows.update_records import wrap_update
 
 __all__ = ['NotificationAPI']
 
@@ -158,7 +158,7 @@ class NotificationAPI:
         with TempFile(attachments) as temp_file:
             df1 = DB.load('pred' , 'gru_day_V1' , use_date)
 
-            from src.res.factor.util import AlphaComposite
+            from src.res.factor.core import AlphaComposite
             df2 = AlphaComposite('use_daily' , [
                 'factor@ht_master_combined' ,
                 'factor@df_scores_v0' ,

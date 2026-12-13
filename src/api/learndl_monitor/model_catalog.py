@@ -136,7 +136,7 @@ def versions(rows):
 
 
 def _describe_builds(rows, identifier):
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     registered = ModelLifecycle.production_names()
     groups = defaultdict(list)
     for row in rows:

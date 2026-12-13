@@ -7,7 +7,7 @@ from typing import Any , TYPE_CHECKING
 
 from src.proj import Logger
 from src.data import DATAVENDOR
-from src.res.factor.util import Benchmark , Port , RISK_MODEL
+from src.res.factor.core import Benchmark , Port , RISK_MODEL
 
 from .bound import StockBound , StockPool , IndustryPool , GeneralBound , ValidRange , STOCK_UB , STOCK_LB
 from .constr import LinearConstraint , TurnConstraint , CovConstraint , BoundConstraint , ShortConstraint

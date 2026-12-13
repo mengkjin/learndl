@@ -12,7 +12,7 @@ from src.automation.artifact_exchange.production import batched , saved as publi
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
 from src.data.loader.trade_data import delisted_price_grace
-from src.res.factor.util import Benchmark , Portfolio , AlphaComposite , Universe , Port , PortfolioAccount
+from src.res.factor.core import Benchmark , Portfolio , AlphaComposite , Universe , Port , PortfolioAccount
 from src.res.factor.fmp import PortfolioBuilder
 from src.res.factor.analytic.fmp_top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
 

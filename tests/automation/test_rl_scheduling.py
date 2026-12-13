@@ -313,7 +313,7 @@ class RLSchedulingTest(unittest.TestCase):
             load.assert_not_called()
 
     def test_worker_arguments_are_isolated_through_import_and_call(self):
-        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.tasks.recorder import BackendTaskRecorder
         request = require_rl(self.store) | dict(id='argv-test', owner=idle.OWNER, phase='running')
         self.store.put(request)
         worker_args = ['idle_worklist.py', '_child', request['id']]

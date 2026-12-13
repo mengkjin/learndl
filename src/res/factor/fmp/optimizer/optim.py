@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from src.proj import MACHINE , Logger , Base
-from src.res.factor.util import PortCreator , PortCreateResult , Port
+from src.res.factor.core import PortCreator , PortCreateResult , Port
 
 from .interpreter import OptimizedPortfolioInput
 from .solver import MosekSolver , CvxpySolver

@@ -15,7 +15,7 @@ from .trading import TradingAPI
 from .summary import SummaryAPI
 from .notification import NotificationAPI
 
-from src.api.util.wrapper import wrap_update , print_update_records
+from src.workflows.update_records import wrap_update , print_update_records
 from src.res.factor.fmp.annual_inputs import refresh_daily
 
 __all__ = ['UpdateAPI']

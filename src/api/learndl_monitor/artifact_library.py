@@ -276,7 +276,7 @@ class Library:
                     continue
 
             from src.proj import PATH
-            from src.res.model.util.core.model_path import source_models
+            from src.res.model.runtime.core.model_path import source_models
             from src.api.pkgs.dashboard import model_tensorboard
 
             studies = list(PATH.optuna.glob('*/*.sqlite3'))

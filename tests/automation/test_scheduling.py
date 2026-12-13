@@ -199,7 +199,7 @@ class TimeoutTest(unittest.TestCase):
             inspect_timeouts(self.store, now=140)
             self.assertEqual(send.call_args.args[2], signal.SIGKILL)
         self.assertEqual(self.store.get('run1')['phase'], 'terminating')
-        with patch(target + 'members', return_value=[]), patch('src.api.util.backend.task.TaskDatabase'):
+        with patch(target + 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
             inspect_timeouts(self.store, now=141)
             inspect_timeouts(self.store, now=200)
         self.assertEqual(self.store.get('run1')['phase'], 'killed')
@@ -226,7 +226,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.link('task1', run['id'])
         task = MagicMock(pid=run['pid'])
         with patch('src.automation.scheduling.runtime.members', return_value=[]), \
-             patch('src.api.util.backend.task.TaskDatabase') as database:
+             patch('src.tasks.task.TaskDatabase') as database:
             database.return_value.get_task.return_value = task
             database.return_value.update_task.side_effect = RuntimeError('temporary DB failure')
             inspect_timeouts(self.store, now=150)
@@ -268,7 +268,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(dict(run, id='data_wait', returncode=75))
         send = MagicMock(return_value=True)
         with (patch('src.automation.scheduling.runtime.members', return_value=[]),
-              patch('src.api.util.backend.task.TaskDatabase')):
+              patch('src.tasks.task.TaskDatabase')):
             for _ in range(2):
                 inspect_timeouts(self.store, now=105)
                 deliver_timeout_events(send, self.store)
@@ -291,7 +291,7 @@ class TimeoutTest(unittest.TestCase):
             self.assertIsNone(proc.poll())
             inspect_timeouts(self.store, now=140)
             proc.wait(timeout=5)
-            with patch('src.api.util.backend.task.TaskDatabase'):
+            with patch('src.tasks.task.TaskDatabase'):
                 inspect_timeouts(self.store, now=141)
                 from src.automation.scheduling.runtime import deliver_timeout_events
                 send = MagicMock(side_effect=[False, True])

@@ -35,7 +35,7 @@ class ScheduleWorklist:
         return ret if MACHINE.platform_server else ret[:cls.max_test_schedules]
     @staticmethod
     def _unavailable(worklist, names):
-        from src.res.model.util.config.config import ScheduleConfig
+        from src.res.model.runtime.config.config import ScheduleConfig
 
         missing = []
         for name in names:
@@ -115,7 +115,7 @@ class ScheduleWorklist:
 
         from src.proj.util.script.result import TrainingCudaUnavailable
         from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
-        from src.res.model.util.training_history import collect_training_runs
+        from src.res.model.runtime.training_history import collect_training_runs
         from src.automation.scheduling.training_maintenance import TrainingPaused, continuation, worklist_entry
 
         automatic = bool(self.kwargs.get('automatic'))

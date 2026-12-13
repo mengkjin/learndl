@@ -64,7 +64,7 @@ class ArchivedOutputProvider:
 
     def _source(self, num):
         if num not in self.sources:
-            from src.res.model.util import ModelPath
+            from src.res.model.runtime import ModelPath
             from src.res.model.model_module.application.predictor import ArchivedPredictorModel
             path = ModelPath(self.root)
             reference = f'{path.full_name}@{num}@{self.config.submodel}'

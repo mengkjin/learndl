@@ -3,8 +3,8 @@ from __future__ import annotations
 
 __all__ = ['get_specific_cbs']
 
-from src.res.model.util import ModelConfig, BaseCallBack
-from src.res.model.util.config.phases import uses_global2top
+from src.res.model.runtime import ModelConfig, BaseCallBack
+from src.res.model.runtime.config.phases import uses_global2top
 
 def get_specific_cbs(config : ModelConfig) -> list[type[BaseCallBack]]:
     

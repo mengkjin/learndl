@@ -5,7 +5,7 @@ import subprocess
 from collections import Counter
 from src.proj import PATH
 from src.proj.env.schedules import find_schedule_path, schedule_stem
-from src.res.model.util.training_history import file_revision
+from src.res.model.runtime.training_history import file_revision
 
 __all__ = ['git_time', 'load', 'revision_for', 'reference_for']
 

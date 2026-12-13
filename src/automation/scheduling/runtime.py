@@ -44,7 +44,7 @@ import psutil
 from .config import runtime_dir
 
 if TYPE_CHECKING:
-    from src.api.util.backend.task import TaskItem
+    from src.tasks.task import TaskItem
 
 OPERATOR_STOP_EVENT = 'operator_stopped'
 OPERATOR_TASK_PREFIX = 'task-center-stop:'
@@ -484,7 +484,7 @@ def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
                 _finish_production_event(store, run, detail)
                 store.put(run)
                 if timed_out:
-                    from src.api.util.backend.task import TaskDatabase
+                    from src.tasks.task import TaskDatabase
                     database = TaskDatabase()
                     operator_logs = run.get('operator_crash_pins', {}).copy()
                     for task_id in store.links(run['id']):
@@ -640,7 +640,7 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
                     connection.execute('UPDATE events SET sent=-1 WHERE id=?', (event_id,))
                 continue
         if run.get('checkpoint_timeout') and event['kind'] == 'terminated':
-            from src.api.util.backend.task import TaskDatabase
+            from src.tasks.task import TaskDatabase
             from src.automation.maintenance_work import timeout
             try:
                 database = TaskDatabase()
@@ -664,7 +664,7 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
                 with store.connect() as connection:
                     connection.execute('UPDATE events SET sent=1 WHERE id=?', (event_id,))
                 continue
-        from src.api.util.backend.task import TaskDatabase
+        from src.tasks.task import TaskDatabase
         database = TaskDatabase()
         attachments = []
         for task_id in store.links(run['id']):

@@ -157,7 +157,7 @@ hidden + neighbors --> one graph layer --> residual fusion --> prediction
 
 源头长期有效的财务状态应先沿用底层状态，再重新计算每日估值/截面标准化。不要直接前填旧的截面 z-score 来假装当天重新计算过。
 
-仓库接入边界：[ModuleData.load](../../../src/res/model/util/data/module_data.py) 已有 `DataBlock.blocks_ffill`；[data_module.py](../../../src/res/model/util/data/data_module.py) 又在 loader 内保存 finite mask 后做 autofill。后者的“填充前”只是该阶段之前，并不保证是源数据首次填充之前。未来输入准备必须在更早的数据来源保留元信息，而非从最终 tensor 反推。本轮不修改现有填充逻辑。
+仓库接入边界：[ModuleData.load](../../../src/res/model/runtime/data/module_data.py) 已有 `DataBlock.blocks_ffill`；[data_module.py](../../../src/res/model/runtime/data/data_module.py) 又在 loader 内保存 finite mask 后做 autofill。后者的“填充前”只是该阶段之前，并不保证是源数据首次填充之前。未来输入准备必须在更早的数据来源保留元信息，而非从最终 tensor 反推。本轮不修改现有填充逻辑。
 
 高缺失因子不按统一覆盖率阈值先行删除。保留缺失/覆盖信息单独模型作为诊断，按覆盖率、行业与规模分层，检查收益是否主要来自覆盖偏差。没有任何真实输入的样本必须标记，不把其预测解释为因子证据。
 

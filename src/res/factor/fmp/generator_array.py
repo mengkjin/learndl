@@ -38,9 +38,9 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, Const
-from src.res.factor.util import Portfolio, Port, PortCreateResult, PortfolioAccount
-from src.res.factor.util.agency.portfolio_accountant import AccountConfig
-from src.res.factor.util.classes.analysis_inputs import CURRENT, MarketInputs
+from src.res.factor.core import Portfolio, Port, PortCreateResult, PortfolioAccount
+from src.res.factor.core.agency.portfolio_accountant import AccountConfig
+from src.res.factor.core.classes.analysis_inputs import CURRENT, MarketInputs
 from .builder import PortfolioGroupBuilder
 from .generator.basic import BasicPortfolioCreator
 

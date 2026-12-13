@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from src.proj import Logger
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 from src.proj.util.cli.script_session import as_script_main
 
 

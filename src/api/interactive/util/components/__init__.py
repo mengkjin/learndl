@@ -1,4 +1,2 @@
-from .intro import *
-from .task_queue import *
-from .script import *
-from .param_control_buttons import *
+"""Compatibility exports for :mod:`src.api.interactive.ui.components`."""
+from src.api.interactive.ui.components import *

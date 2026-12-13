@@ -293,7 +293,7 @@ class FactorPredictor(nn.Module):
         return self.factor_net(a.flatten())
     
 if __name__ == '__main__':
-    from src.res.model.util import BatchInput
+    from src.res.model.runtime import BatchInput
 
     batch_input = BatchInput.random(batch_size=40)
     x = batch_input.x

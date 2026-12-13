@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, call, patch
 from src.api.calls.app import ManageTaskSchedules, WatchdogManager
 from src.api.calls.launcher import DirectCallHub, _TOP_LEVEL_LABELS
 from src.api.calls.source_code import GitClearPull
-from src.api.util.direct_call import ProcessReload
+from src.api.calls.base import ProcessReload
 from src.proj.util.cli.ask import AskFlag
 
 

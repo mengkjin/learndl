@@ -15,7 +15,7 @@ class ResearchNotificationsTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.store = runtime.RunStore(Path(temp.name) / 'runs.sqlite')
-        self.enterContext(patch('src.api.util.backend.task.TaskDatabase'))
+        self.enterContext(patch('src.tasks.task.TaskDatabase'))
         self.enterContext(patch('src.automation.scheduling.idle_worklist.settings', return_value={}))
 
     def run_record(self, kind):

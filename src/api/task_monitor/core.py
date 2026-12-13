@@ -15,7 +15,7 @@ from src.proj import PATH
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
 from src.api.task_monitor.training_titles import is_schedule_script
-from src.api.util.backend.task import TaskDatabase
+from src.tasks.task import TaskDatabase
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
 TimeWindow: TypeAlias = Literal['history', 'last_day', 'last_week', 'last_month']

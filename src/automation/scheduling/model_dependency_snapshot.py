@@ -12,7 +12,7 @@ from src.proj import Const, Logger, PATH
 from src.proj.db.io.output_lock import output_lock
 from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import json_digest
-from src.res.model.util.model_update_graph import UpdateGraph, collect_dependencies, dependency_roots, resolve_dependencies
+from src.res.model.runtime.model_update_graph import UpdateGraph, collect_dependencies, dependency_roots, resolve_dependencies
 
 from .config import runtime_dir
 from .model_dependency_changes import change_in_progress, change_path, read_changes

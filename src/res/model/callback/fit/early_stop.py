@@ -6,8 +6,8 @@ import numpy as np
 from typing import Literal , TypeAlias
 
 from src.proj.bases import FittingEventType
-from src.res.model.util.trainer.status import EpochRecord
-from src.res.model.util import BaseCallBack
+from src.res.model.runtime.trainer.status import EpochRecord
+from src.res.model.runtime import BaseCallBack
 
 __all__ = ['EarlyStoppage']
 

@@ -14,9 +14,9 @@ from src.automation.artifact_exchange.model_builds import ALIAS, INDEX, adopt_hi
 from src.automation.scheduling.training_maintenance import validate_checkpoint
 from src.automation.version_patch import load_patch_support
 from src.proj import PATH
-from src.res.model.util.lifecycle import ModelLifecycle, _digest
-from src.res.model.util.model_identity import build_identity
-from src.res.model.util.schedule_output import saved_reference
+from src.res.model.runtime.lifecycle import ModelLifecycle, _digest
+from src.res.model.runtime.model_identity import build_identity
+from src.res.model.runtime.schedule_output import saved_reference
 from src.shared.file_ops import atomic_json
 from src.shared.model_provenance import metadata_path
 
@@ -208,8 +208,8 @@ class ModelLayoutTest(unittest.TestCase):
         self.assertEqual((target / new).read_text(), 'formal')
 
     def test_script_preview_resolves_legacy_migrated_and_new_captures(self):
-        from src.api.interactive.util.components.script import conditional_path
-        from src.api.util.backend.script import ScriptHeader
+        from src.api.interactive.ui.components.script import conditional_path
+        from src.tasks.script import ScriptHeader
 
         header = ScriptHeader.read_from_file(PATH.main / 'scripts/5_test/0_test_model.py')
         template = header.file_previewer['path']

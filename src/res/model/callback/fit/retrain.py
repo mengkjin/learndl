@@ -4,7 +4,7 @@ Callback to retrain if nan loss, exit too early, or get a very low RankIC
 from __future__ import annotations
 
 from src.proj.bases import FittingEventType
-from src.res.model.util import BaseCallBack
+from src.res.model.runtime import BaseCallBack
 
 __all__ = ['BadAttemptRetrain']
 

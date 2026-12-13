@@ -6,15 +6,15 @@ import json
 from pathlib import Path
 
 from src.proj import Logger
-from src.res.model.util.config import ModelConfig
-from src.res.model.util.core import ModelPath
-from src.res.model.util.hidden_source import (
+from src.res.model.runtime.config import ModelConfig
+from src.res.model.runtime.core import ModelPath
+from src.res.model.runtime.hidden_source import (
     adopt_hidden_sources, hold_hidden_sources, inspect_hidden_sources, persist_hidden_sources,
     resolve_hidden_sources, retire_hidden_build,
 )
-from src.res.model.util.lifecycle import ModelLifecycle
-from src.res.model.util.model_identity import build_identity
-from src.res.model.util.schedule_resume import validate_saved_configs
+from src.res.model.runtime.lifecycle import ModelLifecycle
+from src.res.model.runtime.model_identity import build_identity
+from src.res.model.runtime.schedule_resume import validate_saved_configs
 from src.shared.model_provenance import metadata_path, read_properties
 
 __all__ = ['main']
@@ -30,7 +30,7 @@ def _config(model: ModelPath) -> ModelConfig:
 
 def _replace(origin: ModelPath, fingerprint: str, target: ModelPath, declaration: dict) -> None:
     from src.res.model.model_module.application.trainer import ModelTrainer
-    from src.res.model.util.lifecycle import _write
+    from src.res.model.runtime.lifecycle import _write
 
     if (origin.full_module_name, origin.is_short_test) != (target.full_module_name, target.is_short_test):
         raise ValueError('The replacement target must use the same model module and short-test scope')

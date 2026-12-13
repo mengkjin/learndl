@@ -6,7 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from src.proj.bases import FittingEventType
-from src.res.model.util import BaseCallBack , Optimizer
+from src.res.model.runtime import BaseCallBack , Optimizer
 
 __all__ = ['LearnRateReset']
 
@@ -31,7 +31,7 @@ class LearnRateReset(BaseCallBack):
     def halved_param(self , param : dict):
         return {k:((v // 2) if k in self.reset_speedup_param_list else v) for k,v in param.items()}
     def on_train_epoch_end(self):
-        from src.res.model.util.trainer.phase_transition import PhaseCyclicLR
+        from src.res.model.runtime.trainer.phase_transition import PhaseCyclicLR
         if isinstance(self.optimizer.scheduler, PhaseCyclicLR):
             return
         if not self.reset_epoch: 

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from torch import Tensor, nn
 
 if TYPE_CHECKING:
-    from src.res.model.util.core import BatchInput
+    from src.res.model.runtime.core import BatchInput
 
 __all__ = ['BaseNNModel']
 

@@ -14,7 +14,7 @@ import streamlit as st
 import streamlit_autorefresh as st_autorefresh
 
 from src.proj import Proj , Const
-from src.api.interactive.util.navigation import page_setup
+from src.api.interactive.ui.navigation import page_setup
 
 __all__ = ['main']
 

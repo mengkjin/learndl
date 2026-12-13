@@ -1,8 +1,8 @@
 """Home page: tutorial, system info, and pending-features banner."""
 from __future__ import annotations
-from src.api.interactive.util.session_control import SC
-from src.api.interactive.util.components import show_pending_features # show_tutorial  , show_system_info
-from src.api.interactive.util.quick_calls.main import show_quick_calls
+from src.api.interactive.ui.session_control import SC
+from src.api.interactive.ui.components import show_pending_features # show_tutorial  , show_system_info
+from src.api.interactive.ui.quick_calls.main import show_quick_calls
 
 __all__ = ['main']
 

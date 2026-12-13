@@ -1,38 +1,14 @@
-"""
-Metric result for trainer
-"""
-
+"""Compatibility import for :mod:`src.res.model.runtime.metric.metric_result`."""
 from __future__ import annotations
-from dataclasses import dataclass
-from typing import Any
-from src.proj import Base
-from src.res.model.util.core import epoch_key
 
-__all__ = ['EpochMetricResult']
+from importlib import import_module
+import sys
+from typing import TYPE_CHECKING
 
-@dataclass
-class EpochMetricResult:
-    epoch : int
-    phase : int
-    valid_accuracies : dict[str,float]
-    valid_losses : dict[str,float]
-    valid_rankic : float
-    valid_total_accuracy : float
-    valid_total_loss : float
-    train_accuracies : dict[str,float]
-    train_losses : dict[str,float]
-    train_rankic : float
-    train_total_accuracy : float
-    train_total_loss : float
+if TYPE_CHECKING:
+    from src.res.model.runtime.metric.metric_result import *  # noqa: F403
 
-    @property
-    def epoch_key(self):
-        return epoch_key(self.epoch , self.phase)
+_implementation = import_module('src.res.model.runtime.metric.metric_result')
 
-    def metrics(self , dataset : Base.lit.DatasetFit , metric : Base.lit.MetricType) -> dict[Any,float]:
-        if metric == 'accuracy':
-            return self.valid_accuracies if dataset == 'valid' else self.train_accuracies
-        elif metric == 'loss':
-            return self.valid_losses if dataset == 'valid' else self.train_losses
-        else:
-            raise ValueError(f'Invalid metric: {metric}')
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

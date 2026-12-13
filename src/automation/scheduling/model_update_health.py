@@ -18,7 +18,7 @@ from src.shared.file_ops import atomic_json
 from .config import installed_config, runtime_dir
 
 if TYPE_CHECKING:
-    from src.res.model.util.model_update_graph import UpdateGraph
+    from src.res.model.runtime.model_update_graph import UpdateGraph
 
 __all__ = ['FILENAME', 'read_health', 'inspect_health', 'check_admission',
            'pending_updates', 'refresh_dependencies', 'ordered_models', 'failed_upstream', 'verify_scheduled_build', 'AutomaticUpdateWaiting', 'production_update', 'production_checkpoint']
@@ -113,10 +113,10 @@ def _record_weekly(path: Path, attempt: float, *, error: str = '') -> None:
 
 
 def _refresh_drift(path: Path, graph: UpdateGraph) -> None:
-    from src.res.model.util.hidden_source import HiddenSourceError
-    from src.res.model.util.hidden_provenance import configured_sources, historical_changes
-    from src.res.model.util.core import ModelPath
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.hidden_source import HiddenSourceError
+    from src.res.model.runtime.hidden_provenance import configured_sources, historical_changes
+    from src.res.model.runtime.core import ModelPath
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     from src.proj.db.io.output_lock import output_lock
 
     old = read_health(path.parent)
@@ -169,17 +169,17 @@ def _refresh_drift(path: Path, graph: UpdateGraph) -> None:
 
 def pending_updates(*, production: bool = False, non_production: bool = False,
                     only: Iterable[str] | None = None) -> set[str]:
-    from src.res.model.util.model_update import scan_model_updates
+    from src.res.model.runtime.model_update import scan_model_updates
 
     pending = set()
     names = set(only) if only is not None else None
     if names == set():
         return pending
     if production:
-        from src.res.model.util.lifecycle import ModelLifecycle
+        from src.res.model.runtime.lifecycle import ModelLifecycle
 
         pending.update(ModelLifecycle.pending_registered_repairs(only=names))
-        from src.res.model.util.core import ModelPath
+        from src.res.model.runtime.core import ModelPath
 
         registered = (names & {ModelPath(row['name']).full_name for row in ModelLifecycle.registrations()}
                       if names is not None else None)

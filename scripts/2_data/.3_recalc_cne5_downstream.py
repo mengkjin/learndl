@@ -65,7 +65,7 @@ from __future__ import annotations
 
 from src.proj import CALENDAR , Dates , Logger , PATH , Base
 from src.proj.util.script import ScriptTool
-from src.api.util.wrapper import wrap_update
+from src.workflows.update_records import wrap_update
 
 # Factors that read RISK.get_exret (residual returns).
 EXRET_FACTORS : tuple[str , ...] = (
@@ -226,7 +226,7 @@ def main(
             )
 
     if do_cache:
-        from src.data.util.classes.datacache import DataCache
+        from src.data.containers.datacache import DataCache
         Logger.note(f'Purging ModuleData cache under {PATH.relative(PATH.datacache)}')
         DataCache.purge_all(confirm = True)
         Logger.success('DataCache purged')

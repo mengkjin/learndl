@@ -92,7 +92,7 @@ class UseDailyHistoryTest(unittest.TestCase):
         with patch.object(old.StagedTrackingPort, 'build_portfolio', build), \
                 patch.object(old.StagedTrackingPort, 'analyze', analyze), \
                 patch.object(old.production, 'finished_report', return_value=True), \
-                patch('src.res.factor.util.classes.alpha_model.AlphaComposite.get_alpha_models'):
+                patch('src.res.factor.core.classes.alpha_model.AlphaComposite.get_alpha_models'):
             history.apply(self.ctx)
             history.apply(self.ctx)
         self.assertEqual([pd.read_feather(self.port.export_path(date)).secid.item()

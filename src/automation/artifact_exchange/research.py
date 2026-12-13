@@ -449,7 +449,7 @@ def model_run(trainer):
                     if close is not None:
                         close()
                 from src.proj import Save
-                from src.res.model.util.model_identity import build_identity
+                from src.res.model.runtime.model_identity import build_identity
 
                 if saves is None:
                     Save.async_wait_all(caller_name='artifact_exchange')

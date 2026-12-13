@@ -10,7 +10,7 @@ from typing import Any
  
 from src.proj import Const , Base
 from src.data.util.prices.adjusted import rebalance_candidates
-from src.res.factor.util import AlphaModel , Amodel , Port , RISK_MODEL , Rmodel
+from src.res.factor.core import AlphaModel , Amodel , Port , RISK_MODEL , Rmodel
 
 from .solver_input import SolverInput
 from .parser import (

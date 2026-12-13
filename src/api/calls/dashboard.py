@@ -5,7 +5,7 @@ Direct calls related to dashboard management of this project.
 """
 from __future__ import annotations
 
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 
 __all__ = [
     'Tensorboard' , 'OptunaDashboard' , 

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from src.proj import Base
-from src.res.factor.util import StockFactor
+from src.res.factor.core import StockFactor
 from src.res.factor.risk import TuShareCNE5_Calculator
 from src.res.factor.analytic import (
     FactorPerfTest , OptimFMPTest , BaseFactorAnalyticTest , TopFMPTest)

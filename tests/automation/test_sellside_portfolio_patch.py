@@ -83,7 +83,7 @@ class SellsidePortfolioPatchTest(unittest.TestCase):
                 patch.object(patch_module.StagedBacktestPort, 'build_backward', simulate), \
                 patch.object(patch_module.StagedTrackingPort, 'analyze', analyze), \
                 patch.object(patch_module.StagedBacktestPort, 'analyze', analyze), \
-                patch('src.res.factor.util.classes.alpha_model.AlphaComposite.get_alpha_models'):
+                patch('src.res.factor.core.classes.alpha_model.AlphaComposite.get_alpha_models'):
             patch_module.apply(self.ctx)
             patch_module.apply(self.ctx)
 
@@ -106,7 +106,7 @@ class SellsidePortfolioPatchTest(unittest.TestCase):
         path = self.holding(port, 20260107, 99)
         original = path.read_bytes()
         with patch.object(patch_module.StagedTrackingPort, 'build_portfolio', return_value=pd.DataFrame()), \
-                patch('src.res.factor.util.classes.alpha_model.AlphaComposite.get_alpha_models'):
+                patch('src.res.factor.core.classes.alpha_model.AlphaComposite.get_alpha_models'):
             with self.assertRaisesRegex(ValueError, 'produced no holdings'):
                 patch_module.apply(self.ctx)
         self.assertEqual(path.read_bytes(), original)

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from src.api.util.backend.script import ScriptRunner, iter_runnable_scripts
-from src.api.util.direct_call import DirectCall
+from src.tasks.script import ScriptRunner, iter_runnable_scripts
+from src.api.calls.base import DirectCall
 from src.proj import Logger
 
 __all__ = ['RunPipelineScript']

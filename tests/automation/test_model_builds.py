@@ -9,7 +9,7 @@ from unittest.mock import patch
 from src.api.learndl_monitor.artifact_library import Library
 from src.automation.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive
 from src.automation.artifact_exchange.model_builds import archived_builds, load, INDEX, PENDING
-from src.res.model.util.model_identity import build_identity
+from src.res.model.runtime.model_identity import build_identity
 
 MODEL = 'nn@gru@build-test'
 
@@ -40,7 +40,7 @@ class ModelBuildTest(unittest.TestCase):
     def test_model_package_contains_final_lifecycle_acceptance_under_original_run(self):
         from src.automation.artifact_exchange import research
         from src.proj import PATH
-        from src.res.model.util.core import ModelPath
+        from src.res.model.runtime.core import ModelPath
 
         with (patch.object(PATH, 'lc_machine', self.root / 'machine'),
               patch.object(PATH, 'model_nn', self.root / 'models/nn'),
@@ -168,7 +168,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
 
         library = Library('model_preview', self.rec, self.root / 'monitor')
-        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+        with patch('src.res.model.runtime.core.model_path.source_models', return_value=[]):
             files = library.model_listing()['files']
             labels = {row['run']: row['html_log'] for row in files if 'html_log' in row}
             self.assertEqual(labels[first], {'training': True, 'resume': False, 'testing': False,
@@ -187,7 +187,7 @@ class ModelBuildTest(unittest.TestCase):
         from src.proj import PATH
 
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
-        self.enterContext(patch('src.res.model.util.core.model_path.source_models', return_value=[]))
+        self.enterContext(patch('src.res.model.runtime.core.model_path.source_models', return_value=[]))
         original = build_identity(self.base, fresh=True)
         report = self.base / 'results/report.txt'
         report.write_text('initial')
@@ -280,7 +280,7 @@ class ModelBuildTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'model', base))
         self.enterContext(patch.object(PATH, 'model_nn', base / 'nn'))
         self.enterContext(patch.object(PATH, 'model_archive', archive))
-        self.enterContext(patch('src.res.model.util.core.model_path.ModelPath.log_file'))
+        self.enterContext(patch('src.res.model.runtime.core.model_path.ModelPath.log_file'))
         self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
         library = Library('model_preview', self.rec, self.root / 'monitor')
 
@@ -375,7 +375,7 @@ class ModelBuildTest(unittest.TestCase):
             self.assertFalse((target / 'logs/property.jsonl').exists())
         self.assertEqual(len(list(archived_builds(self.rec))), 1)
         library = Library('model_preview', self.rec, self.root / 'monitor')
-        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+        with patch('src.res.model.runtime.core.model_path.source_models', return_value=[]):
             listing = library.model_listing()
             row, = [f for f in listing['files'] if f['relative'] == 'metadata/property.jsonl']
             self.assertIn('read-only', library.manage('delete', [row['id']])[0]['error'])
@@ -385,7 +385,7 @@ class ModelBuildTest(unittest.TestCase):
         from src.proj import PATH
 
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
-        self.enterContext(patch('src.res.model.util.core.model_path.source_models', return_value=[]))
+        self.enterContext(patch('src.res.model.runtime.core.model_path.source_models', return_value=[]))
         self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
         atomic_json(self.rec.state / 'model_builds_ready.json', {})
         (self.base / 'results/report.txt').write_text('legacy')
@@ -417,7 +417,7 @@ class ModelBuildTest(unittest.TestCase):
         from src.res.model.workflow.model_management import inventory, manage, operation_history, undo_latest
         from src.proj import PATH
         self.enterContext(patch.object(PATH, 'lc_machine', self.root / 'machine'))
-        self.enterContext(patch('src.res.model.util.core.model_path.source_models', return_value=[]))
+        self.enterContext(patch('src.res.model.runtime.core.model_path.source_models', return_value=[]))
         self.enterContext(patch('src.api.learndl_monitor.experiments.Instances.discover', return_value=[]))
         build = build_identity(self.base, fresh=True)
         report = self.base / 'results/report.txt'
@@ -485,7 +485,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual((target / 'logs/test.md').read_text().count('## '), 2)
 
         library = Library('model_preview', self.rec, self.root / 'monitor')
-        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+        with patch('src.res.model.runtime.core.model_path.source_models', return_value=[]):
             initial = library.listing('initial')
             self.assertEqual([(row['relative'], row['run']) for row in initial], [('results/initial.txt', 'initial')])
             resumed = {row['relative'] for row in library.listing('resume-test-1')}
@@ -495,7 +495,7 @@ class ModelBuildTest(unittest.TestCase):
         from src.automation.version_patch import load_patch_support
         from src.proj import PATH
 
-        self.enterContext(patch('src.res.model.util.core.model_path.source_models', return_value=[]))
+        self.enterContext(patch('src.res.model.runtime.core.model_path.source_models', return_value=[]))
         library = Library('model_preview', self.rec, self.root / '.local_resources/learndl_monitor')
         source = self.base / 'results/report.txt'
         source.write_text('legacy')
@@ -555,7 +555,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(set(rows), {first['name'], second['name']})
         self.assertIn('legacy', rows[first['name']]['runs'])
         library = Library('model_preview', self.rec, self.root / 'monitor')
-        with patch('src.res.model.util.core.model_path.source_models', return_value=[]):
+        with patch('src.res.model.runtime.core.model_path.source_models', return_value=[]):
             model, = library.model_listing()['models'].values()
             self.assertEqual(len(model['builds']), 2)
             self.assertEqual(library.model_folder(model['id'], first['name']).name, first['name'])
@@ -583,7 +583,7 @@ class ModelBuildTest(unittest.TestCase):
 
     def test_original_results_and_status_log_survive_explicit_reset(self):
         from src.proj import PATH
-        from src.res.model.util.core import ModelPath
+        from src.res.model.runtime.core import ModelPath
 
         short_root = self.root / 'models/st'
         archive = self.root / 'models/archive'

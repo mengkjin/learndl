@@ -12,7 +12,7 @@ import portalocker
 
 from src.proj import PATH
 from src.proj.env.schedules import schedule_stem
-from src.res.model.util.training_history import now, write_json
+from src.res.model.runtime.training_history import now, write_json
 
 __all__ = ['WorklistState', 'AutomaticDeferred']
 
@@ -33,7 +33,7 @@ class WorklistState:
 
     @staticmethod
     def _options(value: Mapping) -> dict[str, Any]:
-        from src.res.model.util.lifecycle import ModelLifecycle
+        from src.res.model.runtime.lifecycle import ModelLifecycle
         options = {key: value[key] for key in ('resume', 'force', 'short_test', 'start', 'end', 'stage') if key in value}
         for key in ('resume', 'force', 'short_test'):
             if key in options and type(options[key]) is not bool:
@@ -178,7 +178,7 @@ class WorklistState:
             raise ValueError(f'Worklist entry is blocked: {self.schedule_name}')
         if not allow_unlisted and self.schedule_name not in self.entries(worklist):
             raise ValueError(f'Schedule [{self.schedule_name}] is not in the training worklist')
-        from src.res.model.util.config.config import ScheduleConfig
+        from src.res.model.runtime.config.config import ScheduleConfig
         from .worklists import reference_for
         configured = reference_for(worklist, self.schedule_name)
         target = self.reference if '/' in self.reference else configured
@@ -229,7 +229,7 @@ class WorklistState:
 
     @staticmethod
     def revisions(schedule_name: str, *, worklist=None):
-        from src.res.model.util.config.config import ScheduleConfig
+        from src.res.model.runtime.config.config import ScheduleConfig
         from .schedule_revision import schedule_revision
         from .worklists import load, reference_for, revision_for
 

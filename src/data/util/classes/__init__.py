@@ -1,2 +1,2 @@
-from .datacache import DataCache
-from .data_block import DataBlock
+"""Compatibility exports for :mod:`src.data.containers`."""
+from src.data.containers import *

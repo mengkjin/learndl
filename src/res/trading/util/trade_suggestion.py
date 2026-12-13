@@ -1,44 +1,14 @@
-"""
-Trade suggestion class and generator
-"""
+"""Compatibility import for :mod:`src.res.trading.trade_suggestion`."""
 from __future__ import annotations
-import numpy as np
-from dataclasses import dataclass
 
-from src.proj import Base
-from src.data import DATAVENDOR
+from importlib import import_module
+import sys
+from typing import TYPE_CHECKING
 
-__all__ = ['TradeSuggestion']
+if TYPE_CHECKING:
+    from src.res.trading.trade_suggestion import *  # noqa: F403
 
-@dataclass
-class TradeSuggestion:
-    secid : int
-    secname : str
-    direction : Base.lit.TradeDirection
-    price : float
-    pct : float
+_implementation = import_module('src.res.trading.trade_suggestion')
 
-    def format(self):
-        return f' >> Suggest {self.direction.title():>4s} {self.secid:06d} [{self.secname:^4s}] at {self.price:04.2f} ({self.pct:+02.2%})'
-
-    @classmethod
-    def generate(cls , secid : Base.intNums , d : int , direction : Base.lit.TradeDirection):
-        secid = np.atleast_1d(secid)
-        secname = DATAVENDOR.INFO.secname(secid).tolist()
-        st_secid = DATAVENDOR.INFO.get_st(d)['secid'].to_numpy()
-        
-        if_st = np.isin(secid , st_secid)
-        if_registered = (secid >= 688000) + ((secid >= 300000) * (secid < 400000)) == 1
-
-        pcts = np.full(len(secid) , 0.1)
-        pcts[if_registered] = 0.2
-        pcts[if_st] = 0.05
-        
-        cp = DATAVENDOR.get_cp(secid , d)
-        if direction == 'buy':
-            price = cp * (1 + pcts).round(2)
-        else:
-            price = cp * (1 - pcts).round(2)
-        
-        suggestions = [cls(secid[i] , secname[i] , direction , price[i] , price[i] / cp[i] - 1) for i in range(len(secid))]
-        return suggestions
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

@@ -316,8 +316,8 @@ def sync_current(config=None):
     config, root = active
     retries = retry(config, category=CATEGORY)
     from src.proj import PATH
-    from src.res.model.util.core import ModelPath
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.core import ModelPath
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     from .research import delivery_log
 
     paths = []

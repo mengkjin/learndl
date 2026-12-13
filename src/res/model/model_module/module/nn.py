@@ -9,7 +9,7 @@ from torch import set_grad_enabled
 from typing import Any
 
 from src.res.algo import AlgoModule
-from src.res.model.util import PredictorModel , BatchInput , Optimizer
+from src.res.model.runtime import PredictorModel , BatchInput , Optimizer
 from src.res.model.model_module.util.swa import choose_swa_method
 
 __all__ = ['NNPredictor']
@@ -121,7 +121,7 @@ class NNPredictor(PredictorModel):
     def load_state_dict(self , state_dict : dict):
         self.persist_net().load_state_dict(state_dict['net'])
         self.optimizer.optimizer.load_state_dict(state_dict['optimizer'])
-        from src.res.model.util.trainer.phase_transition import PhaseCyclicLR
+        from src.res.model.runtime.trainer.phase_transition import PhaseCyclicLR
         saved = state_dict['scheduler']
         if 'floors' in saved:
             self.optimizer.scheduler = PhaseCyclicLR(self.optimizer.optimizer, saved['floors'],

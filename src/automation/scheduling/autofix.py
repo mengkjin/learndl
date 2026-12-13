@@ -337,7 +337,7 @@ def execute(store, root, row):
 
 
 def recorded_task_blocker():
-    from src.api.util.backend.task import TaskDatabase
+    from src.tasks.task import TaskDatabase
     database = TaskDatabase()
     with database.conn_handler as (_, cursor):
         cursor.execute("SELECT task_id FROM task_records WHERE status IN ('starting','running') LIMIT 1")

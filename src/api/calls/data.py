@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from src.proj import Logger , Proj , MACHINE , Base
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 
 __all__ = ['ReconstructPreprocessedData' , 'RecalculateHistNorm' , 'UpdateProjectData']
 

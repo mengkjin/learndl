@@ -496,7 +496,7 @@ def archived_probes(root, config, output, max_stocks=256):
 
 def epoch_curves(root, output):
     """Read saved per-epoch tables, preserving retries and phases."""
-    from src.res.model.util.metric.workbooks import DATASETS, metric_workbooks, read_epoch_totals
+    from src.res.model.runtime.metric.workbooks import DATASETS, metric_workbooks, read_epoch_totals
 
     frames = []
     summaries = []

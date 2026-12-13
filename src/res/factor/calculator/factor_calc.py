@@ -17,7 +17,7 @@ from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.proj.db.io.output_lock import output_lock
 from src.proj.util.functional.parallel import parallel
 from src.data import DATAVENDOR
-from src.res.factor.util import StockFactor
+from src.res.factor.core import StockFactor
 
 __all__ = [
     'FactorCalculator' , 'StockFactorCalculator' , 'MarketFactorCalculator' , 'AffiliateFactorCalculator' ,

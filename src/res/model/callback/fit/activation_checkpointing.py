@@ -4,7 +4,7 @@ from __future__ import annotations
 import torch
 
 from src.res.algo.nn.layer.checkpoint import ActivationCheckpointMixin, is_cuda_oom
-from src.res.model.util import BaseCallBack
+from src.res.model.runtime import BaseCallBack
 
 __all__ = ['ActivationCheckpointing']
 

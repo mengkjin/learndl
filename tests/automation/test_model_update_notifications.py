@@ -121,7 +121,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
 
         from src.automation.scheduling import idle_worklist, training_maintenance
         from src.proj import PATH
-        from src.res.model.util import model_update
+        from src.res.model.runtime import model_update
 
         root = self.store.path.parent.resolve()
         model = 'st@nn@gru@sample'
@@ -157,7 +157,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
     def test_cycle_order_and_daily_warnings_use_one_delivery_id(self):
         from datetime import datetime, timezone
         from src.api.pkgs.notification import NotificationAPI
-        from src.res.model.util.model_update_graph import UpdateGraph
+        from src.res.model.runtime.model_update_graph import UpdateGraph
 
         graph = UpdateGraph({'a': {'b': ['hidden@b']}, 'b': {'c': ['model_pred@c']},
                              'c': {'a': ['hidden@a']}, 'unrelated': {}})

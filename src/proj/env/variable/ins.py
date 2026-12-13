@@ -10,18 +10,18 @@ class _Trainer:
     """Descriptor returning ``BaseTrainer._instance``."""
     def __get__(self , instance, owner):
         from src.res.model.model_module.application.trainer import ModelTrainer
-        from src.res.model.util.trainer import BaseTrainer
+        from src.res.model.runtime.trainer import BaseTrainer
         return ModelTrainer._trainer or BaseTrainer._trainer
 
 class _Account:
     """Descriptor returning ``PortfolioAccount._account``."""
     def __get__(self , instance, owner):
-        from src.res.factor.util import PortfolioAccount
+        from src.res.factor.core import PortfolioAccount
         return PortfolioAccount._account
 class _Factor:
     """Descriptor returning ``StockFactor._factor``."""
     def __get__(self , instance, owner):
-        from src.res.factor.util import StockFactor
+        from src.res.factor.core import StockFactor
         return StockFactor._factor
 
 class InstanceCollection(metaclass=SingletonMeta):

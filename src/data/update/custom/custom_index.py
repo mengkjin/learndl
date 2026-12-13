@@ -78,7 +78,7 @@ class CustomIndex(metaclass=CustomIndexMeta):
     @property
     def current_portfolio(self):
         """The most recently evolved portfolio object, or None if not yet computed."""
-        from src.res.factor.util.classes.port import Port
+        from src.res.factor.core.classes.port import Port
         if hasattr(self , '_current_portfolio'):
             assert isinstance(self._current_portfolio , Port) , f'current_portfolio is not a Port instance: {type(self._current_portfolio)}'
             return self._current_portfolio
@@ -90,7 +90,7 @@ class CustomIndex(metaclass=CustomIndexMeta):
 
     def index_portfolio(self , date : int):
         """get index portfolio"""
-        from src.res.factor.util.classes.port import Port
+        from src.res.factor.core.classes.port import Port
         if self.current_portfolio is not None and self.current_portfolio.date == date:
             return self.current_portfolio
         reb_dates = self.reb_dates

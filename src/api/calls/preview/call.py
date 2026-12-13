@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from src.api.calls.preview.reader import AutomaticReader
 from src.api.calls.preview.safe_eval import SafeObjEval
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 from src.proj import Logger
 from src.proj.util.cli.ask import AskFor
 from src.proj.util.cli.project_path import resolve_project_path

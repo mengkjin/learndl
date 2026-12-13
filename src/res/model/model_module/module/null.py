@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 from typing import Any
 
-from src.res.model.util import PredictorModel , BatchInput
+from src.res.model.runtime import PredictorModel , BatchInput
 
 __all__ = ['NullPredictor']
 

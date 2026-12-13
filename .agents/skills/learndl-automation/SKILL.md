@@ -31,7 +31,7 @@ Scheduling modules under the former monitor namespace have been removed.
 Use `src.automation.scheduling` for all commands and imports. Upgrade installed
 entrypoints in an idle maintenance window; historical installation snapshots
 remain readable for rollback together with their matching source revision. Shared mail, logging and script locks
-remain in `src/proj`; the task database remains in `src/api/util/backend`.
+remain in `src/proj`; the task database lives in `src/tasks/task.py`.
 Training worklists, model schedules and RL configurations are not automation
 configuration files and retain their existing locations.
 

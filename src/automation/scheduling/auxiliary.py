@@ -161,7 +161,7 @@ def worker(name):
     from src.automation.watchdog import (_WatchdogContext, _load_state, _save_state,
                                               _run_cli_recovery, _run_task_monitor_cache, _run_email_outbox)
     from src.api.task_monitor.output import OutputCache
-    from src.api.util.backend.task import TaskDatabase
+    from src.tasks.task import TaskDatabase
     from src.proj.util.web.emailer import Email
     directory = runtime_dir() / 'auxiliary'
     directory.mkdir(parents=True, exist_ok=True)

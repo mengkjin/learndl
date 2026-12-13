@@ -28,7 +28,7 @@ def default_contract():
 
 
 def fingerprints(dates):
-    from src.res.factor.util.classes.prepared_universe import PreparedUniverse
+    from src.res.factor.core.classes.prepared_universe import PreparedUniverse
     paths = {DB.path('information', 'industry')}
     for date in dates:
         for d in (int(date), int(DATAVENDOR.td(date, 1))):

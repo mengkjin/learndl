@@ -9,10 +9,10 @@ from typing import Literal , Any , TypeAlias
 
 from src.proj import Base
 from src.proj.bases import TestType
-from src.res.factor.util import Benchmark , StockFactor
+from src.res.factor.core import Benchmark , StockFactor
 from src.res.factor.fmp import PortfolioGroupBuilder
-from src.res.factor.util.plot.optim_pf import Plotter
-from src.res.factor.util.stats import optim_pf as Stat
+from src.res.factor.core.plot.optim_pf import Plotter
+from src.res.factor.core.stats import optim_pf as Stat
 
 from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
 

@@ -6,8 +6,8 @@ from shlex import join
 from subprocess import CalledProcessError
 from typing import Type
 
-from src.api.util.backend.script import ScriptRunner, iter_runnable_scripts
-from src.api.util.direct_call import DirectCall, ProcessReload
+from src.tasks.script import ScriptRunner, iter_runnable_scripts
+from src.api.calls.base import DirectCall, ProcessReload
 from src.proj import Logger, MACHINE
 
 __all__ = ['DirectCallHub']

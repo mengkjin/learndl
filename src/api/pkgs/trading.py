@@ -7,7 +7,7 @@ from __future__ import annotations
 from src.res.trading import TrackingPortfolioManager , BacktestPortfolioManager
 
 from src.proj import Logger , Const
-from src.api.util.wrapper import wrap_update
+from src.workflows.update_records import wrap_update
 
 __all__ = ['TradingAPI']
 

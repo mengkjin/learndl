@@ -10,7 +10,7 @@ from pathlib import Path
 
 from src.automation.artifact_exchange.production import saved as publish_saved
 from src.proj import PATH , Proj , CALENDAR , Const , Base , Dates
-from src.res.trading.util.trade_suggestion import TradeSuggestion
+from src.res.trading.trade_suggestion import TradeSuggestion
 from src.shared.file_ops import atomic_bytes
 
 from .trading_port import TrackingPort

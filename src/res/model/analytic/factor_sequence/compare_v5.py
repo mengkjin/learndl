@@ -413,7 +413,7 @@ def compare_v5(graph, market, events, output):
 def _fit_detail(root, node):
     report = root / "results/factor_context_v4/fit" / f"{node}.0.json"
     best = json.loads(report.read_text())
-    from src.res.model.util.metric.workbooks import EPOCH_KEYS, metric_workbooks, read_epoch_totals
+    from src.res.model.runtime.metric.workbooks import EPOCH_KEYS, metric_workbooks, read_epoch_totals
 
     path = metric_workbooks(root)[f"model.0.{node}.xlsx"]
     with pd.ExcelFile(path, engine="openpyxl") as book:

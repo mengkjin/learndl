@@ -191,7 +191,7 @@ class ExchangeTest(unittest.TestCase):
                                   training_run=SimpleNamespace(run_id='daily'))
         with patch.object(research, 'sandboxed', return_value=False), \
              patch.object(research.Config, 'load', return_value=self.pub), \
-             patch('src.res.model.util.model_identity.build_identity', return_value={'name':'test'}), \
+             patch('src.res.model.runtime.model_identity.build_identity', return_value={'name':'test'}), \
              patch.object(research, 'publish_safe') as publish:
             for wrote_plot in (False, True):
                 trainer.test_plot_written = wrote_plot
@@ -208,7 +208,7 @@ class ExchangeTest(unittest.TestCase):
     def test_deferred_pdf_joins_same_model_package_only_after_install(self):
         from src.proj.db.io.async_saver import AsyncSaver
         from src.automation.artifact_exchange import research
-        from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
+        from src.res.model.runtime.trainer.deferred_saves import DeferredModelSaves
 
         results = self.source / 'results'
         results.mkdir()
@@ -221,7 +221,7 @@ class ExchangeTest(unittest.TestCase):
 
         with (patch.object(research, 'sandboxed', return_value=False),
               patch.object(research.Config, 'load', return_value=self.pub),
-              patch('src.res.model.util.model_identity.build_identity', return_value={'name': 'test'}),
+              patch('src.res.model.runtime.model_identity.build_identity', return_value={'name': 'test'}),
               patch.object(research, 'publish_safe') as publish):
             saves = DeferredModelSaves()
             trainer = SimpleNamespace(config=SimpleNamespace(base_path=base),

@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from src.proj import MACHINE
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 
 __all__ = ['LaunchLearndlMonitor', 'LaunchApp', 'LaunchTaskMonitor', 'ManageTaskSchedules',
            'WatchdogManager', 'ManageTrainingScheduler', 'KillAndRebootApp']

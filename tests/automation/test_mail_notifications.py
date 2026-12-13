@@ -351,7 +351,7 @@ class MailNotificationTest(unittest.TestCase):
             with patch('src.automation.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
                     patch('src.automation.scheduling.runner.inherited_lock', return_value=True), \
                     patch('src.proj.util.script.script_tool._resolve_script_header_path', return_value=Path('script.py')), \
-                    patch('src.api.util.backend.ScriptHeader.read_from_file',
+                    patch('src.tasks.ScriptHeader.read_from_file',
                           return_value=SimpleNamespace(mail_sync=True, email=False)):
                 wrapped = tool(lambda: 'done')
                 first, _ = wrapped(**runtime)
@@ -368,7 +368,7 @@ class MailNotificationTest(unittest.TestCase):
         self.assertTrue(decorator['mail_sync'])
 
     def test_cli_and_programmatic_notification_settings_share_the_real_recorder(self):
-        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.tasks.recorder import BackendTaskRecorder
 
         tool = ScriptTool('training', email=True)
         with patch('sys.argv', ['train.py', '--email=0', '--mail_sync=true']):

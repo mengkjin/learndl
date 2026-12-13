@@ -20,8 +20,8 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB, Load, Logger, PATH
-from src.res.factor.util.classes.analysis_inputs import CURRENT, Quote
-from src.res.factor.util.classes.universe import Universe, UniverseExclusions
+from src.res.factor.core.classes.analysis_inputs import CURRENT, Quote
+from src.res.factor.core.classes.universe import Universe, UniverseExclusions
 
 SCHEMA = 1
 FIRST_DATE = 20170103
@@ -294,7 +294,7 @@ class AnnualPortfolioInputs:
                 missing.append(date)
             else:
                 frames.append(day)
-        from src.res.factor.util.classes.portfolio import Portfolio
+        from src.res.factor.core.classes.portfolio import Portfolio
 
         cached = Portfolio.from_dataframe(source._combine_caches_with_exclusion(frames), name='univ')
         if missing:

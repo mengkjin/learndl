@@ -16,10 +16,10 @@ from src.proj import Proj , Const
 from src.proj.util.catcher.html import HtmlCatcher
 
 from src.proj.bases import TestType
-from src.res.factor.util import StockFactor 
+from src.res.factor.core import StockFactor
 from src.res.factor.api import FactorTestAPI
-from src.res.model.util import BaseCallBack
-from src.res.model.util.prediction_scores import evaluation_score_names
+from src.res.model.runtime import BaseCallBack
+from src.res.model.runtime.prediction_scores import evaluation_score_names
 
 __all__ = ['DetailedAlphaAnalysis']
 
@@ -152,7 +152,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
             with self.logger.timer(f'FactorPerfTest.get_factor'):
                 factor = self.get_factor_for_factor_test()
             with self.logger.timer(f'FactorPerfTest.load_day_rets'):
-                from src.res.factor.util.classes.analysis_inputs import CURRENT
+                from src.res.factor.core.classes.analysis_inputs import CURRENT
                 if CURRENT.get() is None:
                     factor.day_returns()
             with self.logger.timer(f'FactorPerfTest.within_benchmarks'):
@@ -187,7 +187,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
                 factor.risk_model()
             with self.logger.timer('FactorFMPTest.load_universe'):
                 from src.res.factor.fmp.annual_inputs import AnnualPortfolioInputs
-                from src.res.factor.util.classes.universe import Universe
+                from src.res.factor.core.classes.universe import Universe
 
                 annual = inputs.enter_context(AnnualPortfolioInputs.activate(factor.date))
                 source = Universe(
@@ -298,7 +298,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
         replace_sheets(self.path_result_data, self.test_results)
 
     def analysis_scope(self):
-        from src.res.factor.util.classes.analysis_inputs import return_label_scope
+        from src.res.factor.core.classes.analysis_inputs import return_label_scope
         return return_label_scope()
 
     def on_test_end(self):

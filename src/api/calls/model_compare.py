@@ -5,7 +5,7 @@ from dataclasses import asdict
 import json
 
 from src.shared.model_report import resolve_report
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 from src.proj import Logger, Options, PATH
 from src.proj.util.cli import AskFor
 
@@ -14,7 +14,7 @@ __all__ = ['CompareModels']
 
 def comparison_schema():
     """Reuse the standard CLI defaults/customize flow with comparison defaults."""
-    from src.api.util.backend import ScriptParamInput
+    from src.tasks import ScriptParamInput
     from src.proj.util.script.param_schema import ScriptParamSchema
     from src.res.model.analytic.compare import CompareConfig
 

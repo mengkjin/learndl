@@ -13,7 +13,7 @@ ACTIONS = {'hide', 'show', 'archive', 'restore_archive', 'rename', 'renumber'}
 
 
 def renamed_model(model_name, action, value):
-    from src.res.model.util.core.basic import combine_full_name, parse_model_input
+    from src.res.model.runtime.core.basic import combine_full_name, parse_model_input
 
     fields = parse_model_input(model_name)
     fields.pop('full_name')
@@ -34,7 +34,7 @@ def renamed_model(model_name, action, value):
 
 
 def same_model_type(source, target):
-    from src.res.model.util.core.basic import parse_model_input
+    from src.res.model.runtime.core.basic import parse_model_input
 
     old, new = parse_model_input(source), parse_model_input(target)
     keys = ('module_type', 'module_name', 'st')
@@ -42,7 +42,7 @@ def same_model_type(source, target):
 
 
 def destination(context, row, action, value, reserved):
-    from src.res.model.util.core.model_path import ModelPath
+    from src.res.model.runtime.core.model_path import ModelPath
 
     source = real_tree(row['path'])
     name = row.get('local_name', row['name'])

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from src.proj import PATH
-from src.res.model.util.training_history import file_revision, git
+from src.res.model.runtime.training_history import file_revision, git
 
 __all__ = ['schedule_revision']
 

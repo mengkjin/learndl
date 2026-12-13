@@ -97,8 +97,8 @@ def start_sampler(directory: Path, process: dict) -> dict:
 def reconstruction(processor):
     """Register before computation, keep complete output on disk even after SIGKILL."""
     from src.proj import Logger
-    from src.api.util.backend.recorder import BackendTaskRecorder
-    from src.api.util.backend.task import TaskDatabase, TaskItem
+    from src.tasks.recorder import BackendTaskRecorder
+    from src.tasks.task import TaskDatabase, TaskItem
     from src.proj import PATH
     from src.proj.util.cli.session import git_head
 

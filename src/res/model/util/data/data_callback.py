@@ -1,28 +1,14 @@
-"""
-Data callbacks for the data module
-"""
+"""Compatibility import for :mod:`src.res.model.runtime.data.data_callback`."""
 from __future__ import annotations
 
-from collections import defaultdict
-from typing import Callable
+from importlib import import_module
+import sys
+from typing import TYPE_CHECKING
 
-from src.res.model.util.core import BatchInput
+if TYPE_CHECKING:
+    from src.res.model.runtime.data.data_callback import *  # noqa: F403
 
-__all__ = ['DataCallbacks']
+_implementation = import_module('src.res.model.runtime.data.data_callback')
 
-class DataCallbacks:
-    """callbacks for data module"""
-    def __init__(self):
-        self.callbacks = defaultdict(list)
-    def register_callbacks(self , hook_name : str , *callbacks : Callable):
-        assert hook_name in ['on_before_batch_transfer' , 'on_after_batch_transfer'] , hook_name
-        for callback in callbacks:
-            self.callbacks[hook_name].append(callback)
-    def on_before_batch_transfer(self , batch : BatchInput) -> BatchInput: 
-        for callback in self.callbacks['on_before_batch_transfer']:
-            batch = callback(batch)
-        return batch
-    def on_after_batch_transfer(self , batch : BatchInput) -> BatchInput: 
-        for callback in self.callbacks['on_after_batch_transfer']:
-            batch = callback(batch)
-        return batch
+__all__ = getattr(_implementation, '__all__', [name for name in vars(_implementation) if not name.startswith('_')])
+sys.modules[__name__] = _implementation

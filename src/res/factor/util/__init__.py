@@ -1,3 +1,2 @@
-from .classes import *
-from .agency import *
-from . import stats 
+"""Compatibility exports for :mod:`src.res.factor.core`."""
+from src.res.factor.core import *

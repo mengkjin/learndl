@@ -5,6 +5,16 @@
     - scripts/0_check/.2_update_context.py
     - doc/_index.yaml
 
+- doc: doc/architecture.md
+  sources:
+    - doc/references/architecture_inventory.tsv
+    - src/tasks/
+    - src/workflows/
+    - src/api/interactive/
+    - src/res/model/runtime/
+    - src/res/factor/core/
+    - src/data/containers/
+
 - doc: doc/overview.md
   sources:
     - src/__version__.py
@@ -29,7 +39,7 @@
 - doc: doc/modules/shell_opener.md
   sources:
     - src/proj/util/shell/
-    - src/api/interactive/util/quick_calls/
+    - src/api/interactive/ui/quick_calls/
     - configs/preference/shell.yaml
 
 - doc: doc/modules/data_pipeline.md
@@ -41,7 +51,7 @@
     - src/automation/nightly_maintenance.py
     - src/data/
     - src/api/pkgs/data.py
-    - src/res/model/util/data/module_data.py
+    - src/res/model/runtime/data/module_data.py
     - src/proj/db/
     - scripts/.version_patch/0.7.22/
     - scripts/.version_patch/0.7.24/
@@ -69,7 +79,7 @@
   sources:
     - src/res/algo/nn/
     - src/res/model/model_module/
-    - src/res/model/util/
+    - src/res/model/runtime/
     - src/res/model/callback/
     - src/res/model/analytic/compare/README.md
     - src/api/pkgs/model.py
@@ -84,18 +94,18 @@
     - src/data/preprocess/jepa_ridge.py
     - src/res/algo/nn/model/stock_jepa_full.py
     - src/res/algo/registry.py
-    - src/res/model/util/config/config.py
-    - src/res/model/util/data/jepa.py
-    - src/res/model/util/data/data_module.py
-    - src/res/model/util/data/module_data.py
+    - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/data/jepa.py
+    - src/res/model/runtime/data/data_module.py
+    - src/res/model/runtime/data/module_data.py
     - src/res/algo/nn/phase.py
     - src/res/model/callback/fit/phase_controller.py
     - configs/algo/nn/stock_jepa_full.yaml
     - configs/schedule/current/stock_jepa/
-    - tests/test_jepa_full_features.py
-    - tests/test_jepa_ridge.py
-    - tests/test_jepa_full_data.py
-    - tests/test_stock_jepa_full_model.py
+    - tests/models/test_jepa_full_features.py
+    - tests/models/test_jepa_ridge.py
+    - tests/models/test_jepa_full_data.py
+    - tests/models/test_stock_jepa_full_model.py
 
 - doc: doc/modules/stock_jepa.md
   sources:
@@ -103,15 +113,15 @@
     - src/res/algo/nn/model/base.py
     - src/res/algo/nn/model/stock_jepa.py
     - src/res/algo/registry.py
-    - src/res/model/util/config/config.py
-    - src/res/model/util/data/data_module.py
-    - src/res/model/util/trainer/optimizer.py
+    - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/data/data_module.py
+    - src/res/model/runtime/trainer/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
     - configs/schedule/current/stock_jepa/
-    - tests/test_stock_jepa.py
-    - tests/test_stock_jepa_pilot.py
-    - tests/test_jepa_data.py
-    - tests/test_jepa_prior.py
+    - tests/models/test_stock_jepa.py
+    - tests/models/test_stock_jepa_pilot.py
+    - tests/models/test_jepa_data.py
+    - tests/models/test_jepa_prior.py
 
 - doc: doc/modules/master.md
   sources:
@@ -123,7 +133,7 @@
     - src/data/update/custom/alpha158.py
     - src/shared/numeric/qlib.py
     - tests/automation/test_alpha158_maintenance.py
-    - tests/test_alpha158_updater.py
+    - tests/data/test_alpha158_updater.py
     - src/data/preprocess/processors/trade.py
     - src/data/preprocess/special_dataset.py
     - src/res/algo/nn/model/base.py
@@ -131,16 +141,16 @@
     - src/res/algo/nn/model/master_alpha.py
     - src/res/algo/nn/model/master_features.py
     - src/res/algo/registry.py
-    - src/res/model/util/config/config.py
-    - src/res/model/util/data/
+    - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
-    - tests/test_master_alpha.py
-    - tests/test_master_ohlcv.py
-    - tests/test_master_features.py
-    - tests/test_master_market.py
-    - tests/test_master_model.py
-    - tests/test_master_schedules.py
+    - tests/models/test_master_alpha.py
+    - tests/models/test_master_ohlcv.py
+    - tests/models/test_master_features.py
+    - tests/models/test_master_market.py
+    - tests/models/test_master_model.py
+    - tests/models/test_master_schedules.py
 
 - doc: doc/modules/boost_models.md
   sources:
@@ -173,7 +183,7 @@
     - src/api/interactive/
     - src/api/learndl_monitor/
     - src/api/task_monitor/
-    - src/api/util/backend/
+    - src/tasks/
     - src/api/calls/app.py
     - cli.py
     - runs/launch.sh
@@ -199,11 +209,11 @@
     - src/proj/env/schedules.py
     - src/res/model/workflow/
     - src/shared/model_provenance.py
-    - src/res/model/util/lifecycle.py
-    - src/res/model/util/model_update.py
-    - src/res/model/util/resume_validation.py
-    - src/res/model/util/model_update_graph.py
-    - src/res/model/util/hidden_provenance.py
+    - src/res/model/runtime/lifecycle.py
+    - src/res/model/runtime/model_update.py
+    - src/res/model/runtime/resume_validation.py
+    - src/res/model/runtime/model_update_graph.py
+    - src/res/model/runtime/hidden_provenance.py
     - src/automation/scheduling/model_update_health.py
     - src/automation/scheduling/model_dependency_snapshot.py
     - src/automation/scheduling/model_dependency_changes.py

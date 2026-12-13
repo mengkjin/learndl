@@ -3,7 +3,7 @@
 This manager owns NN/boost training lifecycles; non-fitting linear/factor models
 retain their existing lifecycle implementations.
 
-The policy and public Python interface live in `src/res/model/util/lifecycle.py`.
+The policy and public Python interface live in `src/res/model/runtime/lifecycle.py`.
 The CUDA server uses this module for production continuation and isolated upgrades.
 
 ## Exploration
@@ -21,8 +21,8 @@ and the per-model `budget` mapping. Existing models keep their historical budget
 unless explicitly enabled. Editing a live schedule does not update this target.
 
 ```python
-from src.res.model.util.core import ModelPath
-from src.res.model.util.lifecycle import ModelLifecycle
+from src.res.model.runtime.core import ModelPath
+from src.res.model.runtime.lifecycle import ModelLifecycle
 
 manager = ModelLifecycle(ModelPath('gru@research_model').base)
 manager.configure_budget(max_epoch=15, window=800, step=3)

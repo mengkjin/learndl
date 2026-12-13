@@ -48,7 +48,7 @@ def _move(source: Path, target: Path) -> None:
 
 
 def _configuration_updates(target: Path, name: str) -> list[tuple[Path, bytes]]:
-    from src.res.model.util.core.basic import parse_model_input
+    from src.res.model.runtime.core.basic import parse_model_input
 
     clean_name = parse_model_input(name)['model_clean_name']
     updates = []
@@ -70,8 +70,8 @@ def _configuration_updates(target: Path, name: str) -> list[tuple[Path, bytes]]:
 
 def _check_references(name):
     from src.proj.env.schedules import find_schedule_path
-    from src.res.model.util.core.basic import parse_model_input
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.core.basic import parse_model_input
+    from src.res.model.runtime.lifecycle import ModelLifecycle
 
     if name in ModelLifecycle.production_names():
         raise ValueError(f'Production configuration references {name}')
@@ -81,7 +81,7 @@ def _check_references(name):
 
 
 def _plan(context, request, packed):
-    from src.res.model.util.core.model_path import ModelPath, source_models
+    from src.res.model.runtime.core.model_path import ModelPath, source_models
 
     if request.get('prior_ticket') != (packed['id'] if packed else None):
         raise ValueError('Server build state changed. Review a new ticket.')

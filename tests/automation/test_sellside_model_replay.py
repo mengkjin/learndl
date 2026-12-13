@@ -81,7 +81,7 @@ class SellsideModelReplayTest(unittest.TestCase):
 
     def test_replay_accepts_group_files_written_by_factor_calculators(self):
         from src.res.factor.analytic.factor_perf import Group_Percentile, Group_Return, IC_Monotony, FactorPerfTest
-        from src.res.factor.util import Benchmark, StockFactor
+        from src.res.factor.core import Benchmark, StockFactor
 
         groups = Path('snapshot/detailed_alpha/factor_perf_test/factor_stats/group_perf')
         (self.base / groups).mkdir(parents=True)

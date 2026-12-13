@@ -9,9 +9,9 @@ from typing import Any , Literal , TypeAlias
 
 from src.proj import Const , Base
 from src.proj.bases import TestType
-from src.res.factor.util import Benchmark , StockFactor
-from src.res.factor.util.plot.factor import Plotter
-from src.res.factor.util.stats import factor as Stat
+from src.res.factor.core import Benchmark , StockFactor
+from src.res.factor.core.plot.factor import Plotter
+from src.res.factor.core.stats import factor as Stat
 
 from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
 
@@ -285,7 +285,7 @@ class FactorPerfTest(BaseFactorAnalyticTest):
     @classmethod
     def required_group_stats(cls) -> list[dict[str, Any]]:
         """Derive resume requirements from the same calculators and benchmarks."""
-        from src.res.factor.util.classes.stock_factor import FactorStats
+        from src.res.factor.core.classes.stock_factor import FactorStats
         required = []
         for task_type in cls.TASK_LIST:
             if task_type not in (IC_Monotony, Group_Return, Group_Percentile):

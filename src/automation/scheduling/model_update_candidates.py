@@ -10,7 +10,7 @@ from src.proj import CALENDAR, Const, Logger
 from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import json_digest
 from src.shared.model_update_activity import is_model_update
-from src.res.model.util.model_update import ModelUpdate, model_update_session
+from src.res.model.runtime.model_update import ModelUpdate, model_update_session
 
 from .runtime import RunStore
 

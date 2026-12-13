@@ -6,7 +6,7 @@ import inspect , itertools
 from collections.abc import Callable
 
 from src.proj import Proj , Base
-from src.res.model.util import BaseCallBack , BaseTrainer , ModelConfig
+from src.res.model.runtime import BaseCallBack , BaseTrainer , ModelConfig
 from . import monitor, fit, test, specific
 
 VbLevelCallback = Proj.vb.get('callback')

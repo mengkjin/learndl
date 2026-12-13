@@ -34,7 +34,7 @@ def model_views(state: Path) -> dict:
 
 def inventory(context):
     from src.proj import MACHINE
-    from src.res.model.util.core.model_path import source_models
+    from src.res.model.runtime.core.model_path import source_models
 
     from .tickets import TicketStore
 
@@ -63,9 +63,9 @@ def inventory(context):
         add(context.config.source_host, model.full_name, model.full_name, build, path, bool(stamp),
             False, (path / '.build-preview-only').exists())
     from yaml import safe_load
-    from src.res.model.util.core.basic import parse_model_input
-    from src.res.model.util.core.model_path import ModelPath
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.core.basic import parse_model_input
+    from src.res.model.runtime.core.model_path import ModelPath
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     registered = ModelLifecycle.production_names()
     for row in rows.values():
         model = ModelPath(row['name'])

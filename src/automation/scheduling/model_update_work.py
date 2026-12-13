@@ -21,7 +21,7 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     """Offer due work only under unified admission."""
     if mode != 'unified' or not enabled():
         return None
-    from src.res.model.util.model_update import scan_model_updates
+    from src.res.model.runtime.model_update import scan_model_updates
     from .idle_worklist import settings
     from .recovery import exit_reason, recovery_plan
     from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
@@ -113,8 +113,8 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
 def execute(request: Mapping, store: RunStore) -> int:
     from src.proj import Logger
     from src.proj.util.script.result import TrainingCudaUnavailable
-    from src.res.model.util.hidden_source import HiddenSourceError
-    from src.res.model.util.model_update import advance_model_update
+    from src.res.model.runtime.hidden_source import HiddenSourceError
+    from src.res.model.runtime.model_update import advance_model_update
 
     from . import model_update_notifications as notices, training_maintenance as maintenance
     from .recovery import record, validate_recovery_request
@@ -152,10 +152,10 @@ def execute(request: Mapping, store: RunStore) -> int:
 
 def resume(ticket: dict):
     from src.res.model.model_module.application.trainer import ModelTrainer
-    from src.res.model.util.core import ModelPath
-    from src.res.model.util.hidden_source import HiddenSourceIssue, HiddenSourceError
-    from src.res.model.util.model_update import scan_model_updates
-    from src.res.model.util.lifecycle import ModelLifecycle
+    from src.res.model.runtime.core import ModelPath
+    from src.res.model.runtime.hidden_source import HiddenSourceIssue, HiddenSourceError
+    from src.res.model.runtime.model_update import scan_model_updates
+    from src.res.model.runtime.lifecycle import ModelLifecycle
     from src.res.model.workflow.worklist_state import AutomaticDeferred
     from src.shared.model_manifest import ModelManifest
 

@@ -11,8 +11,8 @@ from typing import Any, cast
 
 from src.proj import Save , Load
 
-from src.res.model.util import BaseCallBack
-from src.res.model.util.prediction_scores import evaluation_score_names
+from src.res.model.runtime import BaseCallBack
+from src.res.model.runtime.prediction_scores import evaluation_score_names
 
 __all__ = ['BasicTestResult', 'basic_group_stats']
 

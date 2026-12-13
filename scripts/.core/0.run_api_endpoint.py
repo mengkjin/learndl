@@ -8,7 +8,7 @@
 
 from typing import Any
 
-from src.api.util.contract import APIEndpoint
+from src.api.contract import APIEndpoint
 from src.proj.util.script import ScriptTool
 
 @ScriptTool("run_api_interaction" , "@qualname" , markdown_catcher = True)

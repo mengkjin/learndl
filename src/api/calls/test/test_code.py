@@ -7,7 +7,7 @@ __all__ = [
     'TestCode',
 ]
 
-from src.api.util.direct_call import DirectCall
+from src.api.calls.base import DirectCall
 from src.proj.util.cli import AskFor
 
 class TestCode(DirectCall):

@@ -5,10 +5,10 @@ from __future__ import annotations
 import pandas as pd
 
 from src.proj import Base
-from src.res.factor.util import StockFactor
+from src.res.factor.core import StockFactor
 from src.res.factor.fmp import PortfolioGroupBuilder
-from src.res.factor.util.plot.top_pf import Plotter
-from src.res.factor.util.stats import top_pf as Stat
+from src.res.factor.core.plot.top_pf import Plotter
+from src.res.factor.core.stats import top_pf as Stat
 
 from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
 
@@ -90,7 +90,7 @@ class T50FMPTest(BaseFactorAnalyticTest):
         alpha_models = factor.alpha_models()
         universe_portfolio = self.kwargs.pop('universe_portfolio', None)
         if universe_portfolio is None:
-            from src.res.factor.util.classes.universe import Universe
+            from src.res.factor.core.classes.universe import Universe
             universe_portfolio = Universe('top-1000').get(factor.date).rename('univ')
         benchmarks = [universe_portfolio]
         self.update_kwargs()

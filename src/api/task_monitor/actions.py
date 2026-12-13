@@ -17,7 +17,7 @@ from typing import Literal
 import psutil
 
 from src.api.task_monitor.core import TaskSnapshot
-from src.api.util.backend.task import TaskDatabase, timestamp
+from src.tasks.task import TaskDatabase, timestamp
 
 ALIVE_STATUSES = frozenset({'running', 'sleeping', 'disk-sleep'})
 

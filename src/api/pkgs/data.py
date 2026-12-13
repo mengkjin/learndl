@@ -8,7 +8,7 @@ from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater ,
 from src.data.crawler import AnnouncementAgent
 from src.res.factor.api import RiskModelUpdater
 
-from src.api.util.wrapper import wrap_update
+from src.workflows.update_records import wrap_update
 
 __all__ = ['DataAPI']
 

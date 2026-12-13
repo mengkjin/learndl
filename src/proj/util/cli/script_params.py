@@ -234,7 +234,7 @@ def run_script_interactive(
     main: Callable[..., Any] | None = None,
 ) -> AskFlag[dict[str, Any]]:
     """Load a pipeline script, prompt for kwargs, execute when valid."""
-    from src.api.util.backend import ScriptRunner
+    from src.tasks import ScriptRunner
     from src.shared.dynamic_import import dynamic_modules
 
     runner = ScriptRunner.from_key(script_key)

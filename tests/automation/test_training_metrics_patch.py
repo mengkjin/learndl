@@ -18,10 +18,10 @@ from src.automation.version_patch import load_patch_support
 from src.proj import PATH, Save
 from src.res.model.analytic.factor_sequence.compare_v5 import _fit_detail
 from src.res.model.analytic.factor_sequence.context_diagnostics import epoch_curves
-from src.res.model.util.metric.stage_metrics import ModelMetrics
-from src.res.model.util.metric.workbooks import EPOCH_KEYS
+from src.res.model.runtime.metric.stage_metrics import ModelMetrics
+from src.res.model.runtime.metric.workbooks import EPOCH_KEYS
 from src.shared.file_ops import atomic_json
-from src.res.model.util.model_properties import write_properties
+from src.res.model.runtime.model_properties import write_properties
 
 migration = load_patch_support('0.7.28', 'training_metrics')
 

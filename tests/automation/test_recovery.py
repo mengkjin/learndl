@@ -23,8 +23,8 @@ from src.automation.scheduling import idle_worklist as idle, recovery, runtime
 from src.automation.scheduling.config import load_config
 from src.automation.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
-from src.res.model.util import training_history
-from src.res.model.util.config.config import ScheduleConfig
+from src.res.model.runtime import training_history
+from src.res.model.runtime.config.config import ScheduleConfig
 
 
 def require_candidate(store):
@@ -268,7 +268,7 @@ class RecoveryTest(unittest.TestCase):
     def test_error_mail_includes_recovery_reason_and_deduplicates(self):
         runtime.finish_idle_event(self.store, self.parent_run, 'abnormal exit')
         sender = Mock(return_value=True)
-        with patch('src.api.util.backend.task.TaskDatabase'):
+        with patch('src.tasks.task.TaskDatabase'):
             runtime.deliver_timeout_events(sender, self.store)
             runtime.deliver_timeout_events(sender, self.store)
         sender.assert_called_once()

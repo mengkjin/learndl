@@ -43,7 +43,7 @@ def resolve_spec(value, *, require_excel=True) -> ModelInput:
         excel = path
     else:
         if not path.is_dir():
-            from src.res.model.util import ModelPath
+            from src.res.model.runtime import ModelPath
             path = ModelPath(spec.model).base
         directory = path.resolve()
         excel = resolve_report(directory / 'results')

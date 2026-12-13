@@ -23,7 +23,7 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from src.api.task_monitor.output import OutputCache
-from src.api.util.backend.task import TaskDatabase, TaskItem
+from src.tasks.task import TaskDatabase, TaskItem
 from src.proj import MACHINE, PATH, Logger
 from src.proj.util.script.script_lock import ScriptLock
 

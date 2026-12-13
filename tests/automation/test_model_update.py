@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 
 from src.automation.scheduling import model_update_work
-from src.res.model.util import model_update
+from src.res.model.runtime import model_update
 
 
 class ModelUpdateTest(TestCase):
@@ -69,7 +69,7 @@ class ModelUpdateTest(TestCase):
 
     def test_fixed_source_error_exits_without_generic_retry(self):
         from src.automation.scheduling import recovery
-        from src.res.model.util.hidden_source import HiddenSourceError, HiddenSourceIssue
+        from src.res.model.runtime.hidden_source import HiddenSourceError, HiddenSourceIssue
 
         issue = HiddenSourceIssue('retired', 'boost@lgbm@old', 'original', 'fit',
                                   'Build retired', 'Create a new build')
@@ -103,7 +103,7 @@ class ModelUpdateTest(TestCase):
     def test_worker_reopens_absolute_path_from_test_ticket(self):
         from src.proj import PATH
         from src.res.model.model_module.application.trainer import ModelTrainer
-        from src.res.model.util.core import ModelPath
+        from src.res.model.runtime.core import ModelPath
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -148,7 +148,7 @@ class ModelUpdateTest(TestCase):
         self.assertEqual(covered, {(0, 20261110): {20261111}})
 
     def test_registered_scan_keeps_preceding_node_and_recovers_missing_reports(self):
-        from src.res.model.util.trainer.resume_evaluation import EvaluationResume
+        from src.res.model.runtime.trainer.resume_evaluation import EvaluationResume
 
         with TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()

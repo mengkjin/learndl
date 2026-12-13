@@ -51,7 +51,7 @@
 
 1. **年度先验。** 对每个训练年份，用早于该年首个交易日且已走完 21 日的历史样本拟合一次。历史起点由所加载的日线和指数覆盖确定，早于 189 日暖机的记录无资格。原点价格为 T 日收盘，5 和 21 日各算累计对数收益、日收益样本标准差、含初始收盘的最深对数回撤（非正）、相对逐日等权市场的累计超额。更换训练年份时，上一年末此前未兑现的样本也会按到账日期补入。[增量岭回归](../../src/data/preprocess/jepa_ridge.py)
 2. **历史标准化。** 累积 64 位统计量。每列用截至该块的历史均值和标准差，未观察列置零。岭回归保留截距，斜率惩罚为 20。为了按块累积后能重新标准化旧样本，历史设计矩阵保留未截断值。在应用时把标准化特征和预测截到 ±8。将八项预测按该块历史目标矩标准化，拼接八项残差尺度相对目标尺度的对数比，得到 16 维先验。后八维在同一块内共享。
-3. **时间隔离。** 项目按节点滚动。默认 1,000 个交易日、每 5 日抽一个截面。按时间划分训练和验证，删除 T+21 触及首个验证日的训练样本。验证期开始前重新拟合一次先验，贯穿验证和该节点的样本外预测。最晚拟合信号日为节点前第 23 个交易日。每个节点重新训练。[组批与切分](../../src/res/model/util/data/jepa.py)
+3. **时间隔离。** 项目按节点滚动。默认 1,000 个交易日、每 5 日抽一个截面。按时间划分训练和验证，删除 T+21 触及首个验证日的训练样本。验证期开始前重新拟合一次先验，贯穿验证和该节点的样本外预测。最晚拟合信号日为节点前第 23 个交易日。每个节点重新训练。[组批与切分](../../src/res/model/runtime/data/jepa.py)
 4. **表示阶段。** 模型把 126×40 的序列按每 7 天一组编码成 18 个时间块。两个半窗分别遮住连续 21 天，六组输入各以 25% 概率整组遮蔽。教师编码后续 21×40，无掩码。在线先验映射拟合教师，历史表示预测教师相对移动平均锚点的标准化位移，分支间截断梯度。用验证集 JEPA 损失最小的权重进入下一阶段。[完整模型](../../src/res/algo/nn/model/stock_jepa_full.py)
 5. **收益阶段。** 关闭掩码和教师更新，冻结表征，只训练 312→256→1 的 MLP。使用项目 MSE，按验证 RankIC 选权重。模型保存验证边界前的均值、标准差、斜率和残差参数，共 408 个数。推理时只提供 189 天原始数据所衍生的历史，自动从权重恢复变换，避免短窗口重拟合。
 6. **评价。** 未来 21 行的长窗指标与历史存在自然重叠，潜空间损失会奖励部分易于持续的状态。检验新增预测信息时，将两个调度按日期和股票对齐，比较逐日 RankIC 差、年度稳定性和覆盖率。用至少覆盖持有期的分块重采样评估差异。组合评估另按相同成交规则、佣金、印花税、滑点、涨跌停和停牌约束处理。
@@ -67,8 +67,8 @@ import numpy as np
 import torch
 
 from src.proj import Logger
-from src.res.model.util.data.jepa import JEPAPanel
-from src.res.model.util.data.module_data import ModuleData
+from src.res.model.runtime.data.jepa import JEPAPanel
+from src.res.model.runtime.data.module_data import ModuleData
 
 data = ModuleData.initialize(
     ['day'], ['std_lag1_20'], 'fit', filter_date='20220101~20241227', use_day_universe=True,
@@ -105,8 +105,8 @@ ModelAPI.schedule_model(
 本地 CPU 使用 6,000 股合成截面完成了两个阶段各两次前向、反向和 AdamW 更新。按底层存储去重，自动求导为反向传播保存的张量在表示阶段约 3,088 MiB，在收益阶段约 32 MiB。该统计不包含所有临时分配、CUDA 工作区和分配器缓存。4090 的实际峰值仍需用下面的 CUDA 测试测量。
 
 ```bash
-.venv/bin/python -m unittest tests.test_jepa_full_features tests.test_jepa_ridge tests.test_jepa_full_data tests.test_stock_jepa_full_model
-.venv/bin/python -m unittest tests.test_stock_jepa_full_model.StockJEPAFullTest.test_full_date_cuda
+.venv/bin/python -m unittest tests.models.test_jepa_full_features tests.models.test_jepa_ridge tests.models.test_jepa_full_data tests.models.test_stock_jepa_full_model
+.venv/bin/python -m unittest tests.models.test_stock_jepa_full_model.StockJEPAFullTest.test_full_date_cuda
 ```
 
 ## 本地数据复核

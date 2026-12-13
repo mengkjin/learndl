@@ -211,7 +211,7 @@ def smoke(dataset, folder, research=False, ablations=False, test_start=None, tes
                   'manifest_sha256':file_digest(Path(dataset)/'manifest.json')}
     from src.proj import PATH
     provenance['training_data_code']={str(path.relative_to(PATH.main)):file_digest(path)
-        for path in (PATH.main/'src/res/model/util/data').glob('*.py')}
+        for path in (PATH.main/'src/res/model/runtime/data').glob('*.py')}
     for model, extra in candidates:
         for seed in ((17,29,43) if research else (17,)):
             suffix='_'.join(extra) if extra else 'full'

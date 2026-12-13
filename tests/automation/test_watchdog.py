@@ -13,7 +13,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 from src.automation.watchdog import JobResult, WatchdogJob, run_watchdog
-from src.api.util.backend.task import TaskDatabase, TaskItem
+from src.tasks.task import TaskDatabase, TaskItem
 from src.proj import PATH
 
 
@@ -273,7 +273,7 @@ class TaskWatchdogTest(unittest.TestCase):
             database = TaskDatabase()
             task = TaskItem(str(PATH.scpt / 'train.py'), cmd='python train.py', create_time=2, status='running', pid=999_999, start_time=2)
             database.new_task(task)
-            with patch('src.api.util.backend.task.process.check_status', return_value='complete'), patch.object(TaskItem, 'get_crash_protector', return_value=[]):
+            with patch('src.tasks.task.process.check_status', return_value='complete'), patch.object(TaskItem, 'get_crash_protector', return_value=[]):
                 changed = database.reconcile_stopped_tasks()
         self.assertEqual(changed[task.id]['status'], 'killed')
 

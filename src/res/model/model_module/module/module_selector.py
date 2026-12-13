@@ -3,7 +3,7 @@ select the appropriate predictor module based on input module name or ModelConfi
 """
 
 from __future__ import annotations
-from src.res.model.util import ModelConfig , is_null_module_type , PredictorModel
+from src.res.model.runtime import ModelConfig , is_null_module_type , PredictorModel
 
 __all__ = ['get_predictor_module']
 

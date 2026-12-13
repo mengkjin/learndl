@@ -46,7 +46,7 @@ def stop(task_id, identity):
         raise ValueError('Managed group has already exited')
     crash_logs = {}
     if task_ids := store.links(run_id):
-        from src.api.util.backend.task import TaskDatabase
+        from src.tasks.task import TaskDatabase
         database = TaskDatabase()
         for linked_id in task_ids:
             if task := database.get_task(linked_id):

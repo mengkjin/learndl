@@ -4,7 +4,7 @@ Solver input class for Factor Model Portfolio
 from __future__ import annotations
 import numpy as np
 
-import src.res.factor.util.agency as AGENCY
+import src.res.factor.core.agency as AGENCY
 
 from copy import deepcopy
 from dataclasses import dataclass

@@ -178,7 +178,7 @@ df = block.to_dataframe()  # → pd.DataFrame MultiIndex [secid, date]
 
 ## 3. Supporting Containers
 
-### `NdData` (`src/data/util/classes/nd.py`)
+### `NdData` (`src/data/containers/nd.py`)
 N-dimensional wrapper pairing a numpy/torch array with per-axis coordinate arrays.
 Used internally as an intermediate representation in `DataBlock.from_pandas`.
 
@@ -187,7 +187,7 @@ Thread-safe date-keyed in-memory DataFrame caches.
 - `DFCollection`: pandas backend; lazy-merges into a `long_frame` on multi-date access.
 - `PLDFCollection`: Polars backend; stores per-date `pl.DataFrame` objects.
 
-### `DataCache` (`src/data/util/classes/datacache.py`)
+### `DataCache` (`src/data/containers/datacache.py`)
 Disk-backed persistent cache for `ModuleData` aligned blocks.
 Saves data as `torch.save` files with a JSON metadata index.
 
@@ -402,7 +402,7 @@ Processors load existing dumps and only compute new date spans, merging with an 
 
 ## 8. Model input loading
 
-`ModuleData` and `ModuleDataConfig` live in `src/res/model/util/data/module_data.py`.
+`ModuleData` and `ModuleDataConfig` live in `src/res/model/runtime/data/module_data.py`.
 This boundary loads blocks for fit or prediction, aligns features and labels,
 and manages input caches. Label references use the configured source and
 feature. An omitted source refers to the default `y` source. See

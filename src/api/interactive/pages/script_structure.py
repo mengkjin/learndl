@@ -1,7 +1,7 @@
 """script structure page"""
 from __future__ import annotations
-from src.api.interactive.util.session_control import SC
-from src.api.interactive.util.components import show_script_structure
+from src.api.interactive.ui.session_control import SC
+from src.api.interactive.ui.components import show_script_structure
 
 __all__ = ['main']
 

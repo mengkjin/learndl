@@ -567,7 +567,7 @@ class ScriptContractTests(unittest.TestCase):
 class TypedParameterTests(unittest.TestCase):
     def test_manifest_email_overrides_script_default(self):
         from types import SimpleNamespace
-        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.tasks.recorder import BackendTaskRecorder
         from src.proj.util.script.autorun import AutoRunTask
         for enabled in (True, False):
             with self.subTest(email=enabled), patch.dict(os.environ, LEARNDL_AUTOFIX_ID='fixture'), \
@@ -581,7 +581,7 @@ class TypedParameterTests(unittest.TestCase):
                 self.assertIs(getter(cast(AutoRunTask, task)), True)
 
     def test_autofix_preserves_literal_looking_strings(self):
-        from src.api.util.backend.recorder import BackendTaskRecorder
+        from src.tasks.recorder import BackendTaskRecorder
         params = {'label': 'True', 'number': '001', 'empty': '', 'email': False}
         with patch.dict(os.environ, LEARNDL_AUTOFIX_ID='fixture'), \
              patch.object(maintenance_gate, 'sandbox_request', return_value={'params': params}):

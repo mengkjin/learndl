@@ -263,7 +263,7 @@ class HelperQueueTests(unittest.TestCase):
              patch.object(priority, 'enabled', return_value=True), \
              patch.object(auxiliary, 'require_installed_config', return_value={'watchdog': {'jobs': {
                  'email_outbox': {'enabled': True, 'interval_seconds': 60}}}}), \
-             patch('src.api.util.backend.task.TaskDatabase'), patch('src.api.task_monitor.output.OutputCache'), \
+             patch('src.tasks.task.TaskDatabase'), patch('src.api.task_monitor.output.OutputCache'), \
              patch('src.proj.util.web.emailer.Email.retry_pending', side_effect=OSError('script outbox unavailable')), \
              patch.object(auxiliary, 'deliver') as deliver:
             self.assertEqual(auxiliary.worker('email_outbox'), 1)

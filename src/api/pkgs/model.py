@@ -4,7 +4,7 @@ API for model operations of this project.
 
 from __future__ import annotations
 
-from src.res.model.util import ModelPath
+from src.res.model.runtime import ModelPath
 from src.res.model.model_module.application import (
   ModelTrainer , ModelTestor , ArchivedPredictorModel , ModelPortfolioBuilder)
 from src.proj import PATH , Logger , Proj
@@ -12,7 +12,7 @@ from src.proj.util.filesys.ttl_cache import DiskTTLCache
 from src.proj.util.script.result import ScriptResult
 from src.data import PreProcessorTask
 
-from src.api.util.wrapper import wrap_update
+from src.workflows.update_records import wrap_update
 
 __all__ = ['ModelAPI']
 class ModelAPI:
@@ -20,7 +20,7 @@ class ModelAPI:
     @classmethod
     def scan_model_updates(cls, models: list[str] | None = None, *, target: int | None = None):
         """Inspect saved model cutoff and update gaps without starting a trainer."""
-        from src.res.model.util.model_update import scan_model_updates
+        from src.res.model.runtime.model_update import scan_model_updates
 
         return scan_model_updates(models, target=target)
 
@@ -28,7 +28,7 @@ class ModelAPI:
     def advance_model_updates(cls, models: list[str], *, target: int | None = None,
                               test_plot: bool = False):
         """Advance selected models; only production updates honor the plotting option."""
-        from src.res.model.util.model_update import advance_model_update, scan_model_updates
+        from src.res.model.runtime.model_update import advance_model_update, scan_model_updates
 
         results = []
         for plan in scan_model_updates(models, target=target):

@@ -10,7 +10,7 @@ from functools import cached_property
 
 from src.proj import Const , Logger , Base
 from src.data.util.prices.adjusted import rebalance_candidates
-from src.res.factor.util import (
+from src.res.factor.core import (
     Port , AlphaModel , AlphaScreener , 
     Amodel , AlphaComposite , PortCreator , PortCreateResult
 )

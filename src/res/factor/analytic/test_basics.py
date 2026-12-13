@@ -18,7 +18,7 @@ from src.proj import PATH , DB , Base , Save
 
 from src.data import DataBlock
 from src.proj.bases import TestType
-from src.res.factor.util import Benchmark , StockFactor
+from src.res.factor.core import Benchmark , StockFactor
 
 __all__ = [
     'BaseFactorAnalyticCalculator' , 'BaseFactorAnalyticTest' , 'TestType' ,
@@ -214,7 +214,7 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         if test_path is None:
             return np.array([] , dtype=int)
         else:
-            from src.res.factor.util.classes.stock_factor import CacheFactorStats
+            from src.res.factor.core.classes.stock_factor import CacheFactorStats
             stats_path = Path(test_path) / _camel_to_snake(cls.__name__) / 'factor_stats'
             return CacheFactorStats.saved_dates(stats_path, subsets=['ic', 'ic_indus', 'group_perf', 'style_corr'],
                                                 required_group_params=cls.required_group_stats())

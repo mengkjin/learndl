@@ -6,10 +6,10 @@ from __future__ import annotations
 import pandas as pd
 
 from src.proj import Base
-from src.res.factor.util import Benchmark , StockFactor
+from src.res.factor.core import Benchmark , StockFactor
 from src.res.factor.fmp import PortfolioGroupBuilder
-from src.res.factor.util.plot.top_pf import Plotter
-from src.res.factor.util.stats import top_pf as Stat
+from src.res.factor.core.plot.top_pf import Plotter
+from src.res.factor.core.stats import top_pf as Stat
 
 from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
 

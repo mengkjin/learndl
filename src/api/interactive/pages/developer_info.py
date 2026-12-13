@@ -1,7 +1,7 @@
 """Developer info page: session state, task queue JSON, and log management."""
 from __future__ import annotations
-from src.api.interactive.util.session_control import SC
-from src.api.interactive.util.components import show_developer_info
+from src.api.interactive.ui.session_control import SC
+from src.api.interactive.ui.components import show_developer_info
 
 __all__ = ['main']
 

@@ -154,7 +154,7 @@ def project_robust_target(
 ) -> np.ndarray:
     """Reference wrapper used to check the translation against learndl."""
     from src.res.factor.fmp.generator.top import TopStocksPortfolioCreator
-    from src.res.factor.util import Amodel, Port
+    from src.res.factor.core import Amodel, Port
 
     date = int(panel.decision_dates[time_index])
     eligible = panel.investable[time_index]

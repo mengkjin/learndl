@@ -10,6 +10,9 @@
 
 项目技能统一维护在 `.agents/skills/`。通过 `src.api.pkgs` 的 DataAPI、FactorAPI、ModelAPI 和 TradingAPI 使用相应业务接口。模型、因子和组合参数由 `configs/` 管理。
 
+目录职责、依赖方向及历史路径兼容约定见 [项目目录与依赖边界](doc/architecture.md)。
+新调用方使用目标模块。旧路径转发模块用于保留已发布调用方的兼容性。
+
 ## Logging
 Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directly.
 

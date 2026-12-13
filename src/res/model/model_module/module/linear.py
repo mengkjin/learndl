@@ -6,7 +6,7 @@ __all__ = [
 ]
 
 import torch
-from src.res.model.util import PredictorModel, BatchInput
+from src.res.model.runtime import PredictorModel, BatchInput
 
 
 class LinearPredictor(PredictorModel):
