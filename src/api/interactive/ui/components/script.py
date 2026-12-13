@@ -210,11 +210,15 @@ def show_queue_item_list(
                                 use_container_width=True , on_click = SC.click_choose_item_selectbox , args = (item_id,)):
                         show_report_main(runner)
 
+                if item.is_running:
+                    cols[2].button(":orange-badge[:material/stop_circle:]",
+                                   key=f"script-queue-item-stop-{item_id}", help="Stop execution",
+                                   on_click=SC.click_queue_stop_item, args=(item,))
                 cols[3].button(":violet-badge[:material/remove:]", 
                             key=f"script-queue-item-delist-{item_id}", help="Delist from Queue", 
                             on_click = SC.click_queue_delist_item , args = (queue[item_id],))
                 cols[4].button(":red-badge[:material/cancel:]", 
-                            key=f"script-queue-item-remove-{item_id}", help="Delete from Database (Irreversible)", 
+                            key=f"script-queue-item-remove-{item_id}", help="Delete from Database (Irreversible)", disabled=item.is_running,
                             on_click = SC.click_queue_remove_item , args = (queue[item_id],))
     else:
         raise ValueError(f"Invalid type: {queue_item_type}")

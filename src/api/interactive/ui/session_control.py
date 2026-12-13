@@ -20,7 +20,7 @@ from typing import Any , ClassVar
 from collections.abc import Callable
 
 from src.proj import PATH , Const , Logger
-from src.tasks import TaskQueue , TaskItem , TaskDatabase , ScriptRunner , PathItem
+from src.tasks import TaskQueue , TaskItem , TaskDatabase , ScriptRunner , PathItem , TaskSubmissionConflict
 from src.api.interactive.widgets import YAMLFileEditorState , action_confirmation , ParamCache
 
 __all__ = ['SC' , 'SessionControl']
@@ -430,8 +430,12 @@ class SessionControl:
     def click_queue_remove_all(self):
         """click task queue refresh confirmation"""
         def on_confirm():
-            self.task_queue.clear()
-            self.queue_last_action = f"Entire Queue Removed Success" , True
+            try:
+                self.task_queue.clear()
+            except ValueError as exc:
+                self.queue_last_action = str(exc), False
+            else:
+                self.queue_last_action = "Task history deleted", True
         def on_abort():
             self.queue_last_action = f"Entire Queue Removal Aborted" , False
         action_confirmation(on_confirm , on_abort , 
@@ -444,21 +448,27 @@ class SessionControl:
         self.queue_last_action = f"Delist Success: {item.id}" , True
 
     @queue_refresh_trigger
-    def click_queue_remove_item(self , item : TaskItem):
-        """click task queue remove item"""
+    def click_queue_stop_item(self, item: TaskItem):
+        """Stop one execution and retain its queue entry and records."""
         def on_confirm():
-            if item.kill():
-                self.queue_last_action = f"Remove Success: {item.id}" , True
-            else:
-                self.queue_last_action = f"Remove Failed: {item.id}" , False
-            self.task_queue.remove(item , force = True)
-        def on_abort():
-            self.queue_last_action = f"Remove Aborted: {item.id}" , False
+            stopped = item.kill()
+            self.queue_last_action = (f"Stopped {item.id}" if stopped
+                                      else f"Exit not confirmed for {item.id}"), stopped
 
-        if item.status != 'error':
-            action_confirmation(on_confirm , on_abort , title = f"Are You Sure about Removing {item.id} (This Action is Irreversible)?")
-        else:
-            on_confirm()
+        action_confirmation(on_confirm, title=f"Stop {item.id}?")
+
+    @queue_refresh_trigger
+    def click_queue_remove_item(self, item: TaskItem):
+        """Delete a historical record without sending a signal."""
+        def on_confirm():
+            try:
+                self.task_queue.remove(item, force=True)
+            except ValueError as exc:
+                self.queue_last_action = str(exc), False
+            else:
+                self.queue_last_action = f"Deleted history for {item.id}", True
+
+        action_confirmation(on_confirm, title=f"Delete history for {item.id}?")
 
     @queue_refresh_trigger
     @st.dialog("Are You Sure about Restoring from Backup?")
@@ -498,7 +508,11 @@ class SessionControl:
     def click_script_runner_run(self , runner : ScriptRunner , params : dict[str, Any] | None):
         """click run button"""
         params = self.add_global_settings(params)
-        item = runner.build_task(self.task_queue , **params)
+        try:
+            item = runner.build_task(self.task_queue, **params)
+        except TaskSubmissionConflict as exc:
+            self.queue_last_action = str(exc), False
+            return
 
         self.queue_last_action = f"Add to Queue: {item.id}" , True
         self.current_task_item = item.id

@@ -242,11 +242,15 @@ def show_queue_item_list(queue_type : QueueType = 'filter') -> None:
                     if meta:
                         st.switch_page(meta['page'])
                     
+                if item.is_running:
+                    cols[2].button(":orange-badge[:material/stop_circle:]",
+                                   key=f"queue-item-stop-{item.id}", help="Stop execution",
+                                   on_click=SC.click_queue_stop_item, args=(item,))
                 cols[3].button(":violet-badge[:material/remove:]", 
                             key=f"queue-item-delist-{item.id}", help="Delist from Queue", 
                             on_click = SC.click_queue_delist_item , args = (item,))
                 cols[4].button(":red-badge[:material/cancel:]", 
-                            key=f"queue-item-remove-{item.id}", help="Delete from Database (Irreversible)", 
+                            key=f"queue-item-remove-{item.id}", help="Delete from Database (Irreversible)", disabled=item.is_running,
                             on_click = SC.click_queue_remove_item , args = (item,))
                 
                 if SC.running_report_queue is None or SC.running_report_queue != item.id:

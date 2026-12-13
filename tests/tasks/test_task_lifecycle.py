@@ -1,0 +1,80 @@
+"""Regressions for task observations, submission, stop, and history."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import psutil
+
+from src.proj import PATH
+from src.proj.util.script.task_journal import save_journal
+from src.tasks.task import TaskDatabase, TaskItem, TaskQueue, TaskSubmissionConflict
+
+
+class TaskLifecycleTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(PATH, "runtime", root / "runtime"))
+        self.enterContext(patch.object(TaskDatabase, "get_db_path", return_value=root / "tasks.db"))
+        self.enterContext(patch("src.automation.scheduling.runtime.timeout_override", return_value={}))
+        self.db = TaskDatabase()
+        self.task = TaskItem(str(PATH.scpt / "fixture.py"), create_time=789.0, status="running",
+                             pid=891234, start_time=790.0).set_task_db(self.db)
+        self.task.dump()
+        self.db.new_queue("fixture", exist_ok=True)
+        self.db.add_queue_task("fixture", self.task.id)
+        self.enterContext(patch.object(TaskItem, "get_crash_protector", return_value=[]))
+
+    def test_same_second_leaves_original_task_and_queue(self):
+        duplicate = TaskItem(self.task.script, create_time=789.99, cmd="duplicate").set_task_db(self.db)
+        self.assertEqual(duplicate.id, self.task.id)
+        with self.assertRaisesRegex(TaskSubmissionConflict, "already exists"):
+            duplicate.dump()
+        saved = self.db.get_queue_tasks("fixture")
+        self.assertEqual([(t.id, t.cmd, t.status) for t in saved], [(self.task.id, "", "running")])
+
+    def test_ui_and_watchdog_share_abnormal_exit(self):
+        with patch.object(TaskDatabase, "_recorded_process_stopped", return_value=True):
+            self.assertEqual(self.task.refresh()["status"], "killed")
+            self.assertFalse(self.db.reconcile_stopped_tasks())
+        self.assertEqual(self.db.check_task_status(self.task.id), "killed")
+
+    def test_persisted_completion_beats_ui_process_observation(self):
+        with patch.object(TaskDatabase, "_recorded_process_stopped", return_value=True):
+            save_journal(self.task.id, "completion", {"status": "complete", "exit_code": 0, "end_time": 800.0})
+            self.assertEqual(self.task.refresh()["status"], "complete")
+            self.assertFalse(self.db.reconcile_stopped_tasks())
+        self.assertEqual(self.db.check_task_status(self.task.id), "complete")
+
+    def test_ui_cannot_overwrite_completion_recorded_during_pid_probe(self):
+        def late_completion(task):
+            self.db.persist_completion(task.id, status="complete", exit_code=0, end_time=800.0)
+            return True
+
+        with patch.object(TaskDatabase, "_recorded_process_stopped", side_effect=late_completion):
+            self.assertEqual(self.task.refresh()["status"], "complete")
+        self.assertEqual(self.db.check_task_status(self.task.id), "complete")
+
+    def test_active_history_rejection_preserves_queue_and_failed_stop_preserves_record(self):
+        with (patch.object(TaskDatabase, "_recorded_process_stopped", return_value=False),
+              patch("src.tasks.task.psutil.Process", side_effect=psutil.AccessDenied(891234))):
+            queue = TaskQueue("fixture", task_db=self.db)
+            self.assertFalse(self.task.kill())
+            with self.assertRaisesRegex(ValueError, "still active"):
+                queue.remove(self.task, force=True)
+            with self.assertRaisesRegex(ValueError, "Active tasks remain"):
+                queue.clear()
+            self.assertIn(self.task, queue)
+        self.assertEqual(self.db.check_task_status(self.task.id), "running")
+        self.assertEqual([task.id for task in self.db.get_queue_tasks("fixture")], [self.task.id])
+
+    def test_queue_delist_retains_history_and_delete_does_not_stop_process(self):
+        self.db.update_task(self.task.id, status="complete", end_time=800.0)
+        queue = TaskQueue("fixture", task_db=self.db)
+        queue.delist(self.task)
+        self.assertEqual(self.db.check_task_status(self.task.id), "complete")
+        self.assertFalse(self.db.get_queue_tasks("fixture"))
+        with patch.object(TaskItem, "kill") as stop:
+            queue.remove(self.task, force=True)
+        stop.assert_not_called()
+        self.assertIsNone(self.db.get_task(self.task.id))

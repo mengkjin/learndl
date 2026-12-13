@@ -35,11 +35,10 @@ from src.proj import PATH , Logger , Base , Const
 from src.proj.util.functional.parallel import is_main_process
 from src.proj.util.script import ScriptCmd
 from src.proj.util.filesys.sqlite import DBConnHandler
-from src.proj.util.web.emailer import Email
 from src.proj.util.shell import process
 
 __all__ = [
-    'TaskDatabase' , 'TaskQueue' , 'TaskItem' , 'runs_page_url'
+    'TaskDatabase' , 'TaskQueue' , 'TaskItem' , 'TaskSubmissionConflict' , 'runs_page_url'
 ]
 
 RunStatus : TypeAlias = Literal['starting', 'running', 'complete', 'error', 'killed', 'paused', 'skipped']
@@ -55,6 +54,10 @@ def runs_page_url(script_key : str):
     """get runs page url"""
     return "pages/_" + re.sub(r'[/\\]', '_', script_key)
     
+class TaskSubmissionConflict(ValueError):
+    """A task already owns this script and second's execution ID."""
+
+
 class TaskDatabase:
     """SQLite-backed persistence layer for task and queue records.
 
@@ -192,8 +195,12 @@ class TaskDatabase:
             
     def clear_database(self) -> None:
         """Clear all records from the database, backing up first to prevent data loss."""
-        self.conn_handler.backup()
         with self.conn_handler as (conn, cursor):
+            cursor.execute('BEGIN IMMEDIATE')
+            cursor.execute("SELECT 1 FROM task_records WHERE status IN ('starting', 'running') LIMIT 1")
+            if cursor.fetchone() is not None:
+                raise ValueError("Active tasks remain. Stop them and wait for exit before clearing history.")
+            self.conn_handler.backup()
             cursor.execute('DELETE FROM task_records')
             cursor.execute('DELETE FROM task_exit_files')
             cursor.execute('DELETE FROM queue_records')
@@ -222,6 +229,7 @@ class TaskDatabase:
                 status, source, pid, start_time, end_time, 
                 exit_code, exit_message, exit_error
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(task_id) DO NOTHING
             """, (
                 task.id,
                 task.script,
@@ -237,6 +245,8 @@ class TaskDatabase:
                 task.exit_error
             ))
 
+            if cursor.rowcount != 1:
+                raise TaskSubmissionConflict(f"Task {task.id} already exists. Submit again after this second.")
             cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task.id,))
             for file_path in task.exit_files or []:
                 cursor.execute("""
@@ -381,22 +391,27 @@ class TaskDatabase:
             task_ids = [row['task_id'] for row in cursor.fetchall()]
         return [task for task_id in task_ids if (task := self.get_task(task_id)) is not None]
 
-    def reconcile_stopped_tasks(self, starting_timeout: float | None = None) -> dict[str, dict[str, Any]]:
+    def reconcile_stopped_tasks(
+        self, starting_timeout: float | None = None, *, task_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Persist final state for stopped or never-started recorded tasks.
 
         This is intentionally safe to call repeatedly. A task still recorded as
         active after its PID exits is finalized as ``killed``; a retained crash
         file is attached when available. This database-level reconciliation is
         deliberately quiet. External notification belongs to the independent
-        task watchdog, while the interactive queue retains its existing path
-        through :meth:`TaskItem.check_killed`.
+        task watchdog. Interactive refresh can reconcile one task by ID.
         """
         if starting_timeout is None:
             configured_timeout = Const.Pref.interactive.get('task_starting_timeout', 20)
             starting_timeout = float(configured_timeout) if isinstance(configured_timeout, (int, float)) else 20.0
-        with self.conn_handler as (conn, cursor):
-            cursor.execute("SELECT task_id FROM task_records WHERE status IN ('starting', 'running')")
-            task_ids = [row['task_id'] for row in cursor.fetchall()]
+        task_ids: list[str]
+        if task_id is None:
+            with self.conn_handler as (conn, cursor):
+                cursor.execute("SELECT task_id FROM task_records WHERE status IN ('starting', 'running')")
+                task_ids = [row['task_id'] for row in cursor.fetchall()]
+        else:
+            task_ids = [task_id]
         changed: dict[str, dict[str, Any]] = {}
         for task_id in task_ids:
             task = self.get_task(task_id)
@@ -636,23 +651,23 @@ class TaskDatabase:
             else:
                 return 'default'
     
-    def del_task(self, task_id: str , check = True , force = False):
-        """Delete task and related output files"""
+    def del_task(self, task_id: str, check: bool = True, force: bool = False) -> None:
+        """Delete a historical record and its queue links in one transaction."""
         with self.conn_handler as (conn, cursor):
-            if check:
-                cursor.execute('SELECT * FROM task_records WHERE task_id = ?', (task_id,))
-                task = cursor.fetchone()
-                if task is not None and task['status'] not in ['error' , 'killed']:
-                    if not force:
-                        raise ValueError(f"Task ID {task_id} is not an error task , cannot be deleted")
-                    else:
-                        Logger.warning(f"Task ID {task_id} is not an error task , but force is True , so it will be deleted")
-            cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task_id,))
-            cursor.execute("DELETE FROM task_records WHERE task_id = ?", (task_id,))
-            if cursor.rowcount == 0:
-                Logger.alert1(f"Task ID {task_id} not found, nothing to delete")
-            else:
-                Logger.success(f"Task ID {task_id} successfully deleted")
+            cursor.execute('BEGIN IMMEDIATE')
+            cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task_id,))
+            task = cursor.fetchone()
+            if task is None:
+                return
+            if task['status'] in ('starting', 'running'):
+                raise ValueError(f"Task {task_id} is still active. Stop it and wait for exit before deleting history.")
+            if check and not force and task['status'] not in ('error', 'killed'):
+                raise ValueError(f"Task {task_id} is not an error task and cannot be deleted by cleanup.")
+            cursor.execute('DELETE FROM task_queues WHERE task_id = ?', (task_id,))
+            cursor.execute('DELETE FROM task_backend_updated WHERE task_id = ?', (task_id,))
+            cursor.execute('DELETE FROM task_exit_files WHERE task_id = ?', (task_id,))
+            cursor.execute('DELETE FROM task_records WHERE task_id = ?', (task_id,))
+        Logger.success(f"Task {task_id} successfully deleted")
 
     def del_queue(self, queue_id: str):
         """Delete queue and related tasks"""
@@ -795,10 +810,8 @@ class TaskQueue:
         force:
             If True, delete even tasks not in an error/killed state.
         """
-        if item.id in self.queue:
-            self.queue.pop(item.id)
-        self.task_db.del_queue_task(self.queue_id, item.id)
-        self.task_db.del_task(item.id , check = True , force = force)
+        self.task_db.del_task(item.id, check=True, force=force)
+        self.queue.pop(item.id, None)
 
     def clear_queue_only(self) -> None:
         """Remove all items from the in-memory queue and its database associations without deleting task records."""
@@ -807,10 +820,9 @@ class TaskQueue:
         self.task_db.clear_queue(self.queue_id)
 
     def clear(self) -> None:
-        """Remove all items from the queue and wipe the entire database (with backup)."""
-        for key in list(self.queue.keys()):
-            self.queue.pop(key)
+        """Clear task history after confirming all executions have ended."""
         self.task_db.clear_database()
+        self.queue.clear()
 
     def count(self, status : RunStatus) -> int:
         """Return the number of tasks with the given *status*."""
@@ -995,6 +1007,7 @@ class TaskItem:
         else:
             assert self.id.endswith(self.task_id) , f'task_id must be the same as id, but got {self.task_id} and {self.id}'
         self._task_db = None
+        self._queue: TaskQueue | None = None
         self.script_cmd = None
         self._updates_to_sync : dict[str, Any] = {}
 
@@ -1035,8 +1048,6 @@ class TaskItem:
     @property
     def queue(self) -> TaskQueue | None:
         """The attached :class:`TaskQueue` or None"""
-        if not self._queue:
-            self._queue = None
         return self._queue
 
     @property
@@ -1143,7 +1154,7 @@ class TaskItem:
                 return cls('', source = source)
         else:
             item = cls(str(script) , source = source)
-        item.set_task_db(task_db)
+        item.set_task_db(queue.task_db if isinstance(queue, TaskQueue) else task_db)
         item.dump()
         if isinstance(queue, TaskQueue):
             queue.add(item)
@@ -1173,70 +1184,27 @@ class TaskItem:
         return item
     
     def refresh(self) -> dict[str, Any]:
-        """refresh task item status , return True if status changed"""
+        """Refresh through the same termination rules used by Watchdog."""
+        if not self.id:
+            return {}
         changed = self.reload()
-
-        if self.pid and self.is_running:
-            status = process.check_status(self.pid)
-            if status not in ['running', 'complete' , 'disk-sleep' , 'sleeping' , 'zombie']:
-                raise ValueError(f"Process {self.pid} is {status}")
-            if status in ['complete' , 'zombie']:
-                if self.check_killed():
-                    changed['status'] = 'killed'
-                else:
-                    self.update({'status': 'complete', 'end_time': timestamp()} , sync = True)
-                    changed['status'] = 'complete'
-                
-            elif status != 'running':
-                ... # do nothing
-                
-        if changed and 'status' in changed:
+        if self.is_running:
+            self.task_db.reconcile_stopped_tasks(task_id=self.id)
+            changed.update(self.reload())
+        if 'status' in changed:
             new_status = changed['status']
-            Logger.only_once(f"Task {self.id} status [{new_status.upper()}]" , object = self , mark = f'status_{new_status}' , printer = 'info')
+            Logger.only_once(f"Task {self.id} status [{new_status.upper()}]", object=self,
+                             mark=f'status_{new_status}', printer='info')
             if new_status == 'error' and 'exit_error' in changed:
-                Logger.stdout(f"exit_error : {changed['exit_error']}" , color = 'lightred' , indent = 1)
-            if 'exit_files' in changed and changed['exit_files']:
-                Logger.stdout(f"exit_files : {changed["exit_files"]}" , indent = 1)
+                Logger.stdout(f"exit_error : {changed['exit_error']}", color='lightred', indent=1)
+            if changed.get('exit_files'):
+                Logger.stdout(f"exit_files : {changed['exit_files']}", indent=1)
         return changed
 
     def check_killed(self) -> bool:
-        """Check for crash-protector files indicating the process was killed.
-
-        If found, updates the task status to ``'killed'``, records exit metadata,
-        sends an email notification, and returns True; otherwise returns False.
-        """
-        crash_protector_paths = self.get_crash_protector()
-        if crash_protector_paths:
-            updates = {
-                'status': 'killed',
-                'end_time': timestamp(),
-                'exit_code': 1,
-                'exit_error': f'CRITICAL: Process {self.pid} is killed , please check the crash_protector files',
-                'exit_files': crash_protector_paths,
-            }
-            self.update(updates , sync = True)
-            from src.automation.scheduling.runtime import timeout_task_ids
-            if self.id in timeout_task_ids():
-                return True
-            title = f'Process Killed Unexpectedly'
-            body = f"""Process {self.id} killed , information includes:
-            - Task ID: {self.id}
-            - Script: {self.script}
-            - CMD: {self.cmd}
-            - PID: {self.pid}
-            - Create Time: {self.time_str('create')}
-            - Start Time: {self.time_str('start')}
-            - End Time: {self.time_str('end')}
-            - Base.Duration: {self.duration_str}
-            - Exit Code: {self.exit_code}
-            - Exit Error: {self.exit_error}
-            - Exit Files: {crash_protector_paths}
-            """
-            Logger.alert3(f'Process Killed Unexpectedly for task {self.id}')
-            Email.send(title , body , attachments = crash_protector_paths)
-            return True
-        else:
-            return False
+        """Reconcile the persisted execution and report an observed abnormal exit."""
+        self.refresh()
+        return self.is_killed
 
     def wait_until_running(self , * , refresh_interval : int = 1 , refresh_all_interval : int = 5 , starting_timeout : int = 20):
         """wait for running"""
@@ -1292,26 +1260,26 @@ class TaskItem:
         return {k: v for k, v in asdict(self).items() if v is not None}
 
     def dump(self) -> None:
-        """Persist (or overwrite) this item in the attached :class:`TaskDatabase`."""
-        self.task_db.new_task(self , overwrite=True)
+        """Insert a new execution, preserving any row with the same ID."""
+        self.task_db.new_task(self)
     
     def reload(self) -> dict[str, Any]:
         """reload task item status from database, return changed items"""
-        if not self.task_db.is_backend_updated(self.id):
-            return {}
-
+        if self.task_db.is_backend_updated(self.id):
+            self.task_db.del_backend_updated_task(self.id)
         new_task = self.task_db.get_task(self.id)
-        assert new_task is not None , f'Task {self.id} not found'
-        changed = {k : v for k, v in new_task.to_dict().items() if v != getattr(self, k) and v is not None}
+        if new_task is None:
+            return {}
+        changed = {key: value for key, value in asdict(new_task).items() if value != getattr(self, key)}
         if changed:
-            self.update(changed)
+            for key, value in changed.items():
+                setattr(self, key, value)
             if 'status' in changed:
                 changed = {'status' : changed['status']} | {k: v for k, v in changed.items() if k != 'status'}
             for k, v in changed.items():
                 if k.endswith('_time'):
                     assert v is None or isinstance(v, float) , f'{k} must be a float, but got {type(v)}'
                     changed[k] = f'{v} ({datetime.fromtimestamp(v).strftime('%Y-%m-%d %H:%M:%S')})' if v else 'None'
-        self.task_db.del_backend_updated_task(self.id)
         return changed
 
     def sync(self) -> None:
@@ -1338,17 +1306,29 @@ class TaskItem:
             self.sync()
 
     def kill(self) -> bool:
-        """Send a kill signal to the process if it is running.
-
-        Returns True on success or if the process is not running, False on failure.
-        """
-        if self.pid and self.is_running:
-            if process.kill(self.pid):
-                self.check_killed()
-                return True
-            else:
-                return False
-        return True
+        """Request a stop and return whether the recorded execution has exited."""
+        self.refresh()
+        if not self.is_running:
+            return True
+        if self.pid is None or self.pid <= 0 or self.pid == os.getpid() or self.start_time is None:
+            return False
+        try:
+            proc = psutil.Process(self.pid)
+            if proc.create_time() - self.start_time > 60:
+                self.refresh()
+                return not self.is_running
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except psutil.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        except psutil.NoSuchProcess:
+            pass
+        except (psutil.Error, OSError):
+            return False
+        self.refresh()
+        return not self.is_running
 
     @classmethod
     def status_icon(cls , status : RunStatus , tag : bool = False) -> str:
