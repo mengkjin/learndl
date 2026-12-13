@@ -52,6 +52,7 @@ class StateSource:
     path: Path
     kind: Literal['sqlite', 'document']
     required: bool = True
+    scrub_columns: tuple[tuple[str, str], ...] = ()
 
 
 def _key(value: str) -> str:
@@ -81,7 +82,8 @@ def _read(path: Path, budget: int) -> bytes:
     return raw
 
 
-def _snapshot(source: Path, output: Path, budget: int, deadline: float) -> bytes:
+def _snapshot(source: Path, output: Path, budget: int, deadline: float,
+              scrub_columns: tuple[tuple[str, str], ...]) -> bytes:
     """Read a live SQLite database via its own consistent online backup API."""
     with (closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=.3)) as origin,
           closing(sqlite3.connect(output)) as copy):
@@ -95,6 +97,17 @@ def _snapshot(source: Path, output: Path, budget: int, deadline: float) -> bytes
                 raise TimeoutError('SQLite state backup exceeded its budget')
 
         origin.backup(copy, name='main', pages=128, progress=progress, sleep=.025)
+        if scrub_columns:
+            copy.execute('PRAGMA secure_delete=ON')
+            for table, column in scrub_columns:
+                if not all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', item) for item in (table, column)):
+                    raise ValueError('Invalid private-column registration')
+                known_columns = {row[1] for row in copy.execute(f'PRAGMA table_info("{table}")')}
+                if column not in known_columns:
+                    raise ValueError('The registered task snapshot schema changed')
+                copy.execute(f'UPDATE "{table}" SET "{column}"=?', ('',))
+            copy.commit()
+            copy.execute('VACUUM')
         if copy.execute('PRAGMA quick_check').fetchone() != ('ok',):
             raise sqlite3.DatabaseError('SQLite snapshot failed integrity check')
     content = _read(output, budget)
@@ -139,7 +152,7 @@ def capture_state(
                 # Check the WAL as well as the main file to detect intervening writers.
                 wal = path.with_name(path.name + '-wal')
                 wal_signatures[wal] = _wal(wal)
-                raw = _snapshot(path, Path(folder) / 'sqlite.db', budget, deadline)
+                raw = _snapshot(path, Path(folder) / 'sqlite.db', budget, deadline, source.scrub_columns)
                 if wal_signatures[wal] != _wal(wal):
                     raise ValueError('SQLite state changed during snapshot')
             elif source.kind == 'document':
@@ -149,6 +162,8 @@ def capture_state(
             budget -= len(raw)
             archive.writestr(key, raw)
             files[key] = {'kind': source.kind, 'sha256': sha256(raw).hexdigest(), 'size': len(raw)}
+            if source.scrub_columns:
+                files[key]['scrubbed_columns'] = [f'{table}.{column}' for table, column in source.scrub_columns]
         for key, source in by_key.items():
             try:
                 after = _fingerprint(source.path.absolute())

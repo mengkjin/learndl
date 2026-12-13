@@ -155,7 +155,7 @@ class StateBundleTest(unittest.TestCase):
             private_path.chmod(0o600)
             backup = root / 'backup'
             point = BasePoint(11, '5' * 32, '6' * 64)
-            with (patch('src.proj.PATH', SimpleNamespace(main=root, runtime=runtime)),
+            with (patch('src.proj.PATH', SimpleNamespace(main=root, runtime=runtime, app_db=root / 'app', lc_machine=root / 'machine')),
                   patch('src.automation.backup_state_export.Config.load', return_value=config),
                   patch('src.automation.backup_state_export.state_dir', return_value=backup),
                   patch('src.automation.backup_state_export.subprocess.run',
@@ -168,3 +168,95 @@ class StateBundleTest(unittest.TestCase):
             with ZipFile(BytesIO(payload)) as archive:
                 self.assertEqual(set(archive.namelist()), {'remote/receipts.sqlite', 'manifest.json'})
             self.assertEqual(inspect_state(payload)['host'], 'lab')
+
+    def test_task_db_snapshot_clears_sensitive_columns_and_leaves_live_db_unchanged(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            path = root / 'task.db'
+            with closing(sqlite3.connect(path)) as db:
+                db.execute('CREATE TABLE task_records (id TEXT, cmd TEXT, exit_message TEXT, exit_error TEXT)')
+                db.execute('INSERT INTO task_records VALUES (?, ?, ?, ?)',
+                           ('task-id', 'SECRET_CMD', 'SECRET_EXIT', 'SECRET_ERROR'))
+                db.commit()
+            source = StateSource('tasks/records.db', path, 'sqlite', scrub_columns=(
+                ('task_records', 'cmd'), ('task_records', 'exit_message'), ('task_records', 'exit_error')))
+            result = capture_state([source], host='test', git_revision='3' * 40,
+                                  base=BasePoint(1, '4' * 32, '5' * 64), staging=root)
+            with ZipFile(BytesIO(result)) as archive:
+                raw = archive.read('tasks/records.db')
+            for sensitive in (b'SECRET_CMD', b'SECRET_EXIT', b'SECRET_ERROR'):
+                self.assertNotIn(sensitive, raw)
+            self.assertIn(b'task-id', raw)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute('select cmd from task_records').fetchone(), ('SECRET_CMD',))
+
+    def test_source_map_includes_only_the_active_rollback_journal_and_known_tickets(self):
+        import json
+
+        from src.automation.artifact_exchange.core import Config
+        from src.automation.backup_state_export import ledger_sources
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            control = root / 'control'
+            selected = '1' * 32
+            planned = control / 'rollback-journal' / selected / '0'
+            planned.mkdir(parents=True)
+            (planned / '0.before').write_bytes(b'original-file-content')
+            (planned / 'receipt.json').write_text('{}')
+            (control / 'data-rollback.json').write_text(json.dumps({
+                'version':1, 'id':selected, 'requested_at':100.0, 'window':{
+                    'trusted':20261201, 'source_start':20261202, 'derived_start':20261101, 'cutoff':20261211,
+                },
+            }))
+            other = control / 'rollback-journal' / ('2' * 32) / '0'
+            other.mkdir(parents=True)
+            unrelated = other / '0.before'
+            unrelated.write_bytes(b'unrelated')
+            config = Config(state=root / 'private', shared_root=root / 'share', results=root / 'results')
+            base = config.state / 'model_tickets' / 'completed'
+            base.mkdir(parents=True)
+            (base / 'model_ticket.json').write_text('{}')
+            (config.state / 'model_ticket_peer.json').write_text('isolated-credential')
+            paths = {item.key: item.path for item in ledger_sources(root / 'runtime', config, control=control)}
+            self.assertEqual(paths['rollback/0/0.before'], planned / '0.before')
+            self.assertNotIn(unrelated, paths.values())
+            self.assertEqual(paths['models/completed/model_ticket.json'], base / 'model_ticket.json')
+            self.assertNotIn(config.state / 'model_ticket_peer.json', paths.values())
+
+    def test_state_tick_retries_same_sealed_candidate_and_paces_capture(self):
+        from unittest.mock import patch
+
+        from src.automation.baidu_backup.remote import RemoteError
+        from src.automation.baidu_backup.state_tick import state_tick
+        from tests.automation.test_baidu_backup import Cloud
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {'state': str(root)}
+            cloud = Cloud()
+            point = BasePoint(5, '1' * 32, '2' * 64)
+            identity = 'f' * 64
+            for key in ('state-recovery.pub', 'state-signing.pub', 'state-signing.key'):
+                (root / key).touch()
+            with (patch('src.automation.baidu_backup.state_tick._capture', return_value=identity) as capture,
+                  patch('src.automation.baidu_backup.state_tick.publish_retained_state',
+                        side_effect=[RemoteError('simulated interruption'), {'sha256': identity}]) as publish,
+                  patch('src.automation.baidu_backup.state_tick.time', return_value=1000.0) as clock):
+                state_tick(config, cloud, point)
+                capture.assert_not_called()
+                (root / 'state-enabled').touch()
+                state_tick(config, cloud, point)
+                self.assertTrue((root / 'runtime-state-pending.json').is_file())
+                clock.return_value = 1200.0
+                state_tick(config, cloud, point)
+                self.assertEqual(publish.call_count, 1)
+                clock.return_value = 2000.0
+                state_tick(config, cloud, point)
+                self.assertEqual(publish.call_count, 2)
+                self.assertEqual([call.args[-1] for call in publish.call_args_list], [identity, identity])
+                capture.assert_called_once_with(config, root, point)
+                self.assertFalse((root / 'runtime-state-pending.json').exists())
+                clock.return_value = 2400.0
+                state_tick(config, cloud, point)
+                self.assertEqual(capture.call_count, 1)

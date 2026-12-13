@@ -34,7 +34,7 @@ def backup_targets() -> dict[Path, str]:
         archive.writestr(ZipInfo('src/automation/scheduling/pause_state.py'),
                          Path(__file__).with_name('pause_state.py').read_bytes(), compress_type=ZIP_DEFLATED)
         archive.writestr(ZipInfo('__main__.py'), b'from baidu_backup.cli import main\nraise SystemExit(main())\n')
-    config = {'state': str(directory), 'data': str(PATH.data), 'models': str(PATH.model),
+    config = {'state': str(directory), 'checkout': str(ROOT), 'data': str(PATH.data), 'models': str(PATH.model),
               'runtime': str(PATH.runtime), 'reserve_bytes': 5 * 1024**3,
               'bridge': str(directory / 'baidu-sdk'), 'pause_control': str(control_state())}
     return {directory / 'worker.pyz': buffer.getvalue().hex(),

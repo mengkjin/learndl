@@ -512,6 +512,8 @@ class Worker:
             self.set('pending', None)
             self.db.execute('DELETE FROM packages')
             if final:
+                self.set('runtime_base_point', {'sequence': batch['seq'], 'batch_id': batch['id'],
+                                                'manifest_sha256': ref['sha256']})
                 current = self.get('kind')
                 self.set('phase', 'catchup' if current == 'baseline' else 'idle')
                 if current in ('weekly', 'catchup'):

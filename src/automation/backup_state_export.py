@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -12,20 +14,68 @@ from src.automation.baidu_backup.state_crypto import seal_state, sealing_keys
 from src.automation.console import logger
 from src.automation.remote_operations.service import receipt_database
 from src.automation.scheduling.backup_service import state_dir
+from src.automation.scheduling.rollback_control import request as rollback_request
 from src.automation.version_patch import ledger_path
 from src.shared.file_ops import atomic_bytes, real_tree
 
 __all__ = ['ledger_sources', 'main']
 
 
-def ledger_sources(runtime: Path, config: Config) -> tuple[StateSource, ...]:
+def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None,
+                   control: Path | None = None, machine: Path | None = None) -> tuple[StateSource, ...]:
     """Resolve source paths through their owners and exclude unscoped content."""
-    return (
+    sources = [
         StateSource('version/ledger.sqlite', ledger_path(runtime), 'sqlite', required=False),
+        StateSource('scheduler/runs.sqlite', runtime / 'scheduling' / 'runs.sqlite', 'sqlite', required=False),
         StateSource('maintenance/work.sqlite', runtime / 'scheduling' / 'data-maintenance' / 'work.sqlite',
                     'sqlite', required=False),
         StateSource('remote/receipts.sqlite', receipt_database(config), 'sqlite', required=False),
-    )
+    ]
+    checkout = config.production_root
+    if checkout is not None:
+        sources.append(StateSource('installation/process_contracts.json',
+                                   checkout / 'configs' / 'automation' / 'process_contracts.json',
+                                   'document', required=False))
+    sources.append(StateSource('installation/installed.json', runtime / 'scheduling' / 'installed.json',
+                               'document', required=False))
+    if control is not None:
+        sources.extend((
+            StateSource('autofix/ledger.sqlite', control / 'ledger.sqlite', 'sqlite', required=False),
+            StateSource('autofix/identity.json', control / 'identity.json', 'document', required=False),
+        ))
+    if task_db is not None:
+        sources.append(StateSource('tasks/records.db', task_db, 'sqlite', required=False,
+                       scrub_columns=(('task_records', 'cmd'), ('task_records', 'exit_message'),
+                                      ('task_records', 'exit_error'))))
+    for kind in ('completion', 'outputs'):
+        directory = runtime / 'task_journal' / kind
+        for path in sorted(directory.glob('*.json')):
+            if re.fullmatch('[0-9a-f]{64}', path.stem):
+                sources.append(StateSource(f'tasks/{kind}/{path.name}', path, 'document'))
+    for directory, prefix in (
+        (runtime / 'scheduling' / 'maintenance-resumes', 'training/resumes'),
+        (config.state / 'model_tickets' / 'completed', 'models/completed'),
+        (config.state / 'model_tickets' / 'inbox', 'models/inbox'),
+        (config.state / 'model_tickets' / 'builds', 'models/builds'),
+    ):
+        for path in sorted(directory.glob('*.json')):
+            if re.fullmatch('[A-Za-z0-9_.-]{1,96}', path.stem):
+                sources.append(StateSource(f'{prefix}/{path.name}', path, 'document'))
+    if machine is not None:
+        for path in sorted((machine / 'schedule_worklist' / 'requests').glob('*.json')):
+            if re.fullmatch('[A-Za-z0-9_.-]{1,96}', path.stem):
+                sources.append(StateSource(f'training/worklist/{path.name}', path, 'document'))
+    if control is not None and (active := rollback_request(control)) is not None:
+        sources.append(StateSource('rollback/data-rollback.json', control / 'data-rollback.json', 'document'))
+        journal = control / 'rollback-journal' / active.id
+        sources.append(StateSource('rollback/plan.json', journal / 'plan.json', 'document', required=False))
+        for stage in sorted(journal.iterdir()) if journal.is_dir() else ():
+            if not stage.name.isdecimal() or stage.is_symlink() or not stage.is_dir():
+                continue
+            for path in sorted(stage.iterdir()):
+                if path.name == 'receipt.json' or re.fullmatch(r'[0-9]+\.before', path.name):
+                    sources.append(StateSource(f'rollback/{stage.name}/{path.name}', path, 'document'))
+    return tuple(sources)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,9 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--base-sha256', required=True)
     parser.add_argument('--recovery-public', required=True, type=Path)
     parser.add_argument('--signing-private', required=True, type=Path)
+    parser.add_argument('--emit-id', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     if sandboxed():
         parser.error('Runtime state capture is disabled in Autofix')
+    from src.automation.scheduling.autofix_store import state_dir as control_dir
     from src.proj import PATH
 
     try:
@@ -50,19 +102,26 @@ def main(argv: list[str] | None = None) -> int:
         recipient, signer = sealing_keys(options.recovery_public, options.signing_private)
         staging = real_tree(state_dir() / 'sealed-runtime-state')
         staging.mkdir(mode=0o700, parents=True, exist_ok=True)
-        archive = capture_state(ledger_sources(PATH.runtime, config), host=config.source_host,
-                                git_revision=revision, base=point, staging=staging)
+        runtime = PATH.runtime
+        control = control_dir(PATH.main)
+        task_db = PATH.app_db / 'interactive_tasks.db'
+        machine = PATH.lc_machine
+        sources = ledger_sources(runtime, config, task_db=task_db, control=control, machine=machine)
+        archive = capture_state(sources, host=config.source_host, git_revision=revision, base=point, staging=staging)
+        if sources != ledger_sources(runtime, config, task_db=task_db, control=control, machine=machine):
+            raise ValueError('The registered runtime-state inventory changed during capture')
         manifest = inspect_state(archive)
         sealed = seal_state(archive, recipient, signer, binding=point.binding())
-        from hashlib import sha256
-
         name = sha256(sealed).hexdigest() + '.state'
         output = staging / name
         atomic_bytes(output, sealed)
-        logger.info('Sealed runtime evidence at %s (%s available, %s missing)',
-                    output, len(manifest['files']), len(manifest['coverage']))
+        if options.emit_id:
+            sys.stdout.write(name.removesuffix('.state') + '\n')
+        else:
+            logger.info('Sealed runtime evidence at %s (%s available, %s missing)',
+                        output, len(manifest['files']), len(manifest['coverage']))
         return 0
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         logger.error('Runtime state capture failed: %s', type(exc).__name__)
         return 1
 

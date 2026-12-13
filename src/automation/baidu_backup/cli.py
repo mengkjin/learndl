@@ -60,7 +60,17 @@ def _run(config: dict, cloud: Baidu) -> int:
                 status['credential_expires_soon'] = (datetime.fromisoformat(expires) -
                                                      datetime.now(timezone.utc)).total_seconds() < 86400
             atomic_json(status_path, worker.status() | {'remote': status, 'checked_at': time.time()} | error)
-        return 0
+            base_point = worker.get('runtime_base_point')
+    if not config.get('only') and (state / 'state-enabled').is_file():
+        from .state_bundle import BasePoint
+        from .state_tick import state_tick
+
+        try:
+            point = BasePoint(**base_point) if base_point else None
+        except (TypeError, ValueError):
+            point = None
+        state_tick(config, cloud, point)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
