@@ -224,7 +224,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         store.put(run_record)
         read_fd, write_fd = os.pipe()
         lock_fd = lock.acquired_locks[0].fileno()
-        env = os.environ.copy()
+        env = _script_environment(PATH.main)
         env.update(LEARNDL_MANAGED_RUN=run_id, LEARNDL_LOCK_FD=str(lock_fd),
                    LEARNDL_LOCK_GROUP=task['lock_group'], LEARNDL_GATE_FD=str(read_fd), **nightly_env)
         arguments = ['--source=bash', '--email=1', *task['args']] if script_args is None else script_args
@@ -290,6 +290,13 @@ def inherited_lock(lock_group: str) -> bool:
         return False
 
 
+def _script_environment(root: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    inherited = env.get('PYTHONPATH')
+    env['PYTHONPATH'] = os.pathsep.join((str(root), inherited)) if inherited else str(root)
+    return env
+
+
 def legacy(task_id: str, arguments: list[str]) -> int:
     """Compatibility shell wrappers enter durable admission after installation."""
     from .maintenance_gate import MaintenanceBusy, permit, pass_fds
@@ -301,7 +308,9 @@ def legacy(task_id: str, arguments: list[str]) -> int:
         try:
             with permit(blocking=False), version_patch.business_lease(runtime_dir()) as code_fd:
                 return subprocess.call([sys.executable, str(resolve_entrypoint(task_id, PATH.main)),
-                                        '--source=bash', '--email=1', *arguments], pass_fds=(code_fd, *pass_fds()))
+                                        '--source=bash', '--email=1', *arguments],
+                                       cwd=PATH.main, env=_script_environment(PATH.main),
+                                       pass_fds=(code_fd, *pass_fds()))
         except (MaintenanceBusy, version_patch.CodeBusy) as exc:
             logger.info('Calendar task %s waiting: %s', task_id, exc)
             return 75

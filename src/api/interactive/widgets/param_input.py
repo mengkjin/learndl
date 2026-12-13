@@ -12,10 +12,12 @@ from collections.abc import Callable
 import streamlit as st
 import ast
 import re
+import shlex
 
 from dataclasses import dataclass
-from src.proj import Logger , Base , Options  # noqa
+from src.proj import Base , Options  # noqa
 from src.tasks import ScriptRunner , ScriptParamInput , TaskItem
+from src.proj.util.shell.util.argparse import unknown_args
 from src.proj.util.script.param_codec import (
     option_to_value as codec_option_to_value,
     remove_extra_prefix,
@@ -278,34 +280,41 @@ class ParamInputsForm:
             raise ValueError(f"Invalid param inputs type: {type}")
         return self
 
-    def cmd_to_param_values(self , cmd : str = '') -> dict[str, Any]:
-        """Parse a command string and extract ``{param_name: value}`` pairs for this script."""
-        param_values = {}
-        if not cmd or str(self.runner_key) not in cmd: 
-            return param_values
-        main_str = [s for s in cmd.split(";") if self.runner_key in s][0]
-        param_str = ''.join(main_str.split(self.runner_key)[1:]).strip()
-        
-        for pstr in param_str.split('--'):
-            if not pstr: 
-                continue
-            try:
-                param_name , param_value = pstr.replace('=' , ' ').split(' ' , 1)
-            except Exception as e:
-                Logger.stdout(cmd)
-                Logger.stdout(pstr)
-                Logger.error(f"Error parsing param: {pstr} - {e}")
-                raise
+    def cmd_to_param_values(self, cmd: str = '') -> dict[str, Any]:
+        """Restore script parameters from a stored command."""
+        if ' -m src.shared.python_script ' in cmd:
+            windows_key = self.runner_key.replace('/', '\\')
+            if windows_key != self.runner_key and windows_key in cmd:
+                tokens = re.findall(r'"(?:\\.|[^"\\])*"|[^\s"]+', cmd)
+                tokens = [re.sub(r'\\+(?="|\Z)', lambda m: '\\' * (len(m[0]) // 2), token[1:-1])
+                          if token.startswith('"') else token for token in tokens]
+            else:
+                tokens = shlex.split(cmd)
+            for index, token in enumerate(tokens):
+                path = token.replace('\\', '/')
+                if path == self.runner_key or path.endswith('/' + self.runner_key):
+                    values = unknown_args(tokens[index + 1:])
+                    break
+            else:
+                return {}
+        else:
+            values = self._legacy_cmd_params(cmd)
 
-            value = param_value.strip()
-            if value == 'True': 
-                value = True
-            elif value == 'False': 
-                value = False
-            elif value == 'None': 
-                value = None
-            param_values[param_name] = value
-        return param_values
+        return {name: {'True': True, 'False': False, 'None': None}.get(value, value)
+                for name, value in values.items()}
+
+    def _legacy_cmd_params(self, cmd: str) -> dict[str, str]:
+        if not cmd or self.runner_key not in cmd:
+            return {}
+        main_str = next(part for part in cmd.split(';') if self.runner_key in part)
+        param_str = main_str.partition(self.runner_key)[2].strip()
+        values: dict[str, str] = {}
+        for option in param_str.split('--'):
+            if not option:
+                continue
+            name, value = option.replace('=', ' ').split(' ', 1)
+            values[name] = value.strip()
+        return values
 
     def init_customized_container(self , cmd : str = '' , num_cols : int = 4) -> ParamInputsForm:
         """Render widgets in a responsive multi-column grid layout. Returns self."""

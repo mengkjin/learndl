@@ -12,13 +12,15 @@ from collections.abc import Sequence
 
 from src.proj.core import strPath
 
-__all__ = ["format_python_command" , "to_shell_string" , "guess_command_title"]
+__all__ = ["format_python_argv", "format_python_command", "to_shell_string", "guess_command_title"]
 
 def _win_cmd_quote(s: str) -> str:
-    """Quote a token for 'cmd.exe' (double quotes; internal '\"\"')."""
-    if not s:
-        return '""'
-    return '"' + s.replace('"', '""') + '"'
+    """Quote one Windows argument for Python's argv parser."""
+    quoted = subprocess.list2cmdline([s])
+    if quoted.startswith('"'):
+        return quoted
+    trailing_slashes = len(s) - len(s.rstrip('\\'))
+    return '"' + quoted + '\\' * trailing_slashes + '"'
 
 
 # If these appear in a token, it must be quoted for ``start cmd /c "…"`` / nested cmd lines.
@@ -47,6 +49,33 @@ def to_shell_string(cmd_list : Sequence[Any] | str) -> str:
     else:
         return ' '.join(shlex.quote(str(x)) for x in cmd_list)
 
+def format_python_argv(
+    script: strPath,
+    args: Sequence[str] | None = None,
+    kwargs: dict[str, Any] | None = None,
+    *,
+    py_path: str | None = None,
+    module: str | None = None,
+) -> list[str]:
+    """Build a Python argv for direct execution or shell display."""
+    exe = py_path or sys.executable
+    parts = ['uv', 'run', '--frozen'] if exe.startswith('uv run') else [exe]
+    if module:
+        parts.extend(('-m', module))
+    parts.append(str(Path(script).resolve()))
+    if args:
+        parts.extend(args)
+    if kwargs:
+        for key, value in kwargs.items():
+            token = str(value)
+            if token.strip():
+                if token.startswith('--'):
+                    parts.append(f'--{key}={token}')
+                else:
+                    parts.extend((f'--{key}', token))
+    return parts
+
+
 def format_python_command(
     script: strPath,
     args: Sequence[str] | None = None,
@@ -55,28 +84,11 @@ def format_python_command(
     py_path: str | None = None,
     module: str | None = None,
 ) -> str:
-    """Return a single shell line: ``python script.py arg1 …``.
-
-    On Windows, tokens are only quoted when they contain spaces or cmd metacharacters
-    (``&|^<>()`` etc.); bare paths keep ``start cmd /c "…"`` escaping reliable.
-    """
-    exe = py_path or sys.executable
+    """Return a shell command with the arguments quoted for the target platform."""
+    argv = format_python_argv(script, args, kwargs, py_path=py_path, module=module)
     quote = _win_cmd_token if sys.platform == 'win32' else shlex.quote
-    parts = ['uv', 'run', '--frozen'] if exe.startswith('uv run') else [quote(exe)]
-    if module:
-        parts.extend(('-m', quote(module)))
-    parts.append(quote(str(Path(script).resolve())))
-    if args:
-        parts.extend(quote(arg) for arg in args)
-    if kwargs:
-        for key, value in kwargs.items():
-            token = str(value)
-            if token.strip():
-                if token.startswith('--'):
-                    parts.append(quote(f'--{key}={token}'))
-                else:
-                    parts.extend((f'--{key}', quote(token)))
-    return ' '.join(parts)
+    return ' '.join(quote(arg) for arg in argv)
+
 
 def guess_command_title(command: str) -> str | None:
     """

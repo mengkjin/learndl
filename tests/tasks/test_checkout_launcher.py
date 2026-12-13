@@ -1,6 +1,7 @@
 """Protect production routes and the common CLI and Streamlit pipeline catalog."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import os
 import runpy
@@ -121,6 +122,63 @@ class CheckoutLauncherTest(unittest.TestCase):
                 navigation.top_navigation()
             groups = navigate.call_args.kwargs['pages']
             self.assertTrue(any(target is report for group in groups.values() for target in group))
+
+    def test_streamlit_restores_saved_parameters_from_both_shell_formats(self):
+        from src.api.interactive.widgets import ParamInputsForm
+
+        key = '1_autorun/3_rollback_update.py'
+        form = ParamInputsForm(key, [])
+        arguments = {'source_bundle': "/source checkout/rollback; source's input=1.feather",
+                     'mode': '--safe "settings"', 'dry_run': True}
+        command = shlex.join(['python', '-m', 'src.shared.python_script',
+                              f'/selected checkout/scripts/{key}', '--source_bundle', str(arguments['source_bundle']),
+                              f"--mode={arguments['mode']}", '--dry_run', 'True'])
+        self.assertEqual(form.cmd_to_param_values(command), arguments)
+
+        source_bundle = 'C:\\backup data\\'
+        windows_argv = [r'C:\Python environment\python.exe', '-m', 'src.shared.python_script',
+                        r'C:\selected checkout\scripts\1_autorun\3_rollback_update.py',
+                        '--source_bundle', source_bundle, '--mode=--safe "settings"', '--dry_run', 'True']
+        windows = subprocess.list2cmdline(windows_argv)
+        self.assertEqual(form.cmd_to_param_values(windows), {
+            'source_bundle': source_bundle, 'mode': '--safe "settings"', 'dry_run': True,
+        })
+        legacy = f'uv run --frozen {ROOT}/scripts/{key} --dry_run True --cutoff 20240101'
+        self.assertEqual(form.cmd_to_param_values(legacy), {'dry_run': True, 'cutoff': '20240101'})
+
+    @unittest.skipUnless(os.name == 'posix', 'requires descriptor passing')
+    def test_legacy_scheduled_child_imports_the_selected_checkout(self):
+        from src.automation.scheduling import runner
+        from src.proj import PATH
+
+        with TemporaryDirectory() as directory:
+            checkout = Path(directory).resolve() / 'selected checkout'
+            scripts = checkout / 'scripts'
+            scripts.mkdir(parents=True)
+            (checkout / 'phase4_checkout_probe.py').write_text('VALUE = "selected"\n')
+            source = scripts / 'daily fixture.py'
+            source.write_text('from phase4_checkout_probe import VALUE\nassert VALUE == "selected"\n')
+            with patch.object(PATH, 'main', checkout), patch.object(runner, 'installed_config', return_value=None), \
+                 patch.object(runner, 'resolve_entrypoint', return_value=source), \
+                 patch.object(runner.version_patch, 'business_lease', return_value=nullcontext(2)), \
+                 patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()), \
+                 patch('src.automation.scheduling.maintenance_gate.pass_fds', return_value=()):
+                self.assertEqual(runner.legacy('daily_update', []), 0)
+
+    def test_windows_pipeline_has_a_direct_argv_for_detached_launches(self):
+        from src.proj.util.script import ScriptCmd
+        from src.proj.util.shell import Shell
+
+        source_bundle = 'C:\\backup data\\'
+        command = ScriptCmd(ROOT / 'scripts' / '1_autorun' / '3_rollback_update.py',
+                            {'source_bundle': source_bundle, 'task_id': 'fixture-1'}, mode='os')
+        with patch('src.proj.util.shell.util.commands.sys.platform', 'win32'), patch.object(Shell, 'run') as run:
+            line = str(command)
+            expected = subprocess.list2cmdline([source_bundle])
+            self.assertIn(f'--source_bundle {expected} --task_id fixture-1', line)
+            command.run()
+        self.assertEqual(run.call_args.args[0][-4:], ['--source_bundle', source_bundle, '--task_id', 'fixture-1'])
+        self.assertEqual(run.call_args.kwargs['cwd'], ROOT)
 
     @unittest.skipUnless(os.name == 'posix', 'requires POSIX shell argument rules')
     def test_pipeline_subprocess_preserves_paths_and_task_parameters(self):

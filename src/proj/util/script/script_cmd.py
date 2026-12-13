@@ -45,5 +45,9 @@ class ScriptCmd:
             Shell.open(str(self), cwd=PATH.main, title=Path(self.script).name,
                        as_workspace=as_workspace, from_workspace=from_workspace)
         else:
-            Shell.run(str(self), cwd=PATH.main)
+            from src.proj.util.shell.util.commands import format_python_argv
+
+            argv = format_python_argv(self.script, kwargs=self.params, py_path=self.py_path,
+                                      module="src.shared.python_script")
+            Shell.run(argv, cwd=PATH.main)
         return self
