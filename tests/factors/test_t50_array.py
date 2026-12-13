@@ -74,6 +74,8 @@ class Market:
                 DATAVENDOR, "td_within", side_effect=lambda a, b: np.arange(a, b + 1)
             )
         )
+        # add_indus checks readiness before calling the synthetic industry provider.
+        stack.enter_context(patch.object(DATAVENDOR.INFO, "ensure_initiation"))
         stack.enter_context(
             patch.object(DATAVENDOR.INFO, "get_indus", side_effect=self.industry)
         )
@@ -463,7 +465,7 @@ class T50ArraysTest(TestCase):
         cb = SimpleNamespace(
             fmp_tasks=[TestType.T50, TestType.TOP],
             logger=logger,
-            get_factor_for_fmp_test=Mock(return_value=Mock()),
+            get_factor_for_fmp_test=Mock(return_value=Mock(date=market.dates)),
             snap_folder=None,
             config=SimpleNamespace(is_resuming=False, model_name="example"),
             trainer=SimpleNamespace(config=SimpleNamespace(beg_date=1, end_date=2)),
@@ -477,11 +479,17 @@ class T50ArraysTest(TestCase):
         )
         with (
             patch("src.res.model.callback.test.detail.FactorTestAPI.run_test") as run,
-            patch("src.res.factor.core.classes.universe.Universe"),
+            TemporaryDirectory() as tmp,
+            patch("src.res.factor.fmp.annual_inputs._root", return_value=Path(tmp)),
+            patch("src.res.factor.core.classes.universe.Universe.get",
+                  return_value=market.group().benchmarks[0]) as get_universe,
         ):
             run.return_value.get_rslts.return_value = {}
             run.return_value.get_figs.return_value = {}
             DetailedAlphaAnalysis.fmp_test(cast(Any, cb))
+            get_universe.assert_called_once_with(market.dates.tolist(), write_cache=False)
+            self.assertIn("universe_portfolio", run.call_args_list[0].kwargs)
+            self.assertNotIn("universe_portfolio", run.call_args_list[1].kwargs)
             self.assertEqual(run.call_args_list[0].kwargs["t50_backend"], "array")
             self.assertNotIn("t50_backend", run.call_args_list[1].kwargs)
 
