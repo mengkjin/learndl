@@ -161,13 +161,12 @@ class Library:
         return issues
 
     def management_context(self):
-        from src.proj import PATH
-        from src.res.model.workflow.model_management import ModelManagementContext
+        from src.res.model.workflow.model_management.inventory import management_context
 
         instances = self.instances
-        return ModelManagementContext(self.config, self.state, PATH.model, PATH.model_archive,
-                                      instances.state / 'operations.lock' if instances else None,
-                                      instances.discover if instances else None)
+        return management_context(self.config, state=self.state,
+                                  instance_state=instances.state if instances else None,
+                                  running_instances=instances.discover if instances else None)
 
     def rows(self):
         catalog = {}

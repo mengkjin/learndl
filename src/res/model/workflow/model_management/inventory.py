@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ from src.automation.artifact_exchange.model_builds import archived_builds, load
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import metadata_path, model_id, read_properties
 
-__all__ = ['ModelManagementContext', 'inventory', 'model_views']
+__all__ = ['ModelManagementContext', 'management_context', 'inventory', 'model_views']
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,26 @@ class ModelManagementContext:
     model_archive: Path
     instance_lock: Path | None = None
     running_instances: Callable[[], Iterable[Mapping]] | None = None
+
+
+def management_context(
+    config: Config, *, state: Path | None = None, instance_state: Path | None = None,
+    running_instances: Callable[[], Iterable[Mapping]] | None = None,
+) -> ModelManagementContext:
+    """Build the local model inventory and dashboard guard for a service or view."""
+    from src.proj import PATH
+
+    if state is None:
+        root = PATH.local / 'learndl_monitor'
+        state = real_tree(root / 'model_preview')
+        state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        instance_state = root / 'experiments'
+        instance_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if running_instances is None and instance_state is not None:
+        from .instances import discover_instances
+        running_instances = partial(discover_instances, instance_state, PATH.main)
+    lock = None if instance_state is None else instance_state / 'operations.lock'
+    return ModelManagementContext(config, state, PATH.model, PATH.model_archive, lock, running_instances)
 
 
 def model_views(state: Path) -> dict:

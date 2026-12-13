@@ -9,6 +9,7 @@ import sys
 from src.automation.artifact_exchange.core import Config
 from src.automation.console import logger
 
+from .inventory import management_context
 from .tickets import LIMIT, TicketPeer, TicketStore, service_tick
 
 __all__ = ['main']
@@ -29,13 +30,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         try:
             if config.role == 'publisher':
-                from src.api.learndl_monitor.artifact_library import Library
                 from src.automation.scheduling.config import runtime_dir
                 from src.automation.version_patch import CodeBusy, business_lease
 
                 try:
                     with business_lease(runtime_dir()):
-                        service_tick(config, Library('model_preview', config=config).management_context())
+                        service_tick(config, management_context(config))
                 except CodeBusy:
                     return 0
             else:
