@@ -302,6 +302,32 @@ class LegacyScheduleTest(unittest.TestCase):
         self.assertEqual(saved['status'], 'failed')
         self.assertIsNone(saved['model_path'])
 
+    def test_generated_schedule_records_declaration_campaign_and_dataset(self):
+        self.source.write_text('factor_sequence_source: repaired_fixture\nmodel.module: gru\n')
+        dataset = self.root / 'frozen'
+        generated = {
+            'model.module': 'gru', 'input.type': 'data', 'input.factor_sequence.dataset': str(dataset),
+        }
+        with patch('src.res.model.experiment.factor_sequence.worklist.resolve_schedule', return_value=generated):
+            cfg = ModelConfig(schedule_name='gru_day_new_rtn', short_test=False, vb_level='never')
+        record = cfg.effective_configuration()
+        self.assertEqual(record['schedule_inputs']['declaration'], str(self.source))
+        self.assertEqual(record['schedule_inputs']['dataset_manifest'], str(dataset / 'manifest.json'))
+        entry = record['model']['input.factor_sequence.dataset']
+        self.assertEqual(entry['file'], str(PATH.lc_share / 'factor_sequence/repaired_fixture.json'))
+        self.assertEqual(entry['layer'], 'generated_factor_sequence_schedule')
+
+    def test_lifecycle_budget_records_effective_value_and_original_source(self):
+        source = PATH.sched / 'phase5_budget.yaml'
+        source.write_text(self.source.read_text() + 'train.max_epoch: 60\nmodel.window: 2000\n')
+        cfg = ModelConfig(schedule_name='phase5_budget', stage=1, resume=0, selection=0,
+                          short_test=False, vb_level='never').start_model()
+        record = cfg.effective_configuration()['model']
+        for key, capped in [('train.max_epoch', 20), ('model.window', 1200)]:
+            self.assertEqual(record[key],
+                             {'value': capped, 'file': str(source), 'layer': 'current_schedule',
+                              'adjusted_by': 'lifecycle_budget'})
+
     def test_legacy_history_records_winning_layers_without_rewriting_configs(self):
         from src.res.algo import AlgoModule
         from src.res.model.runtime.storage.deposition import Deposition
@@ -317,7 +343,8 @@ class LegacyScheduleTest(unittest.TestCase):
         saved_algo['hidden_dim'] = [7]
         algo_file.write_text(yaml.safe_dump(saved_algo))
         saved_schedule = model_path.conf_file('schedule')
-        saved_schedule.write_text(saved_schedule.read_text() + 'model.window: 19\n')
+        saved_schedule.write_text(saved_schedule.read_text() + 'model.window: 19\ntrain.max_epoch: 17\n'
+                                  + 'algo.gru.hidden_dim: [9]\n')
         self.source.write_text(self.source.read_text() + 'train.max_epoch: 99\n'
                                + 'callbacks.ActivationCheckpointing: {enabled: true}\n')
         expected_files = {file.name: file.read_bytes() for file in model_path.conf().glob('*.yaml')}

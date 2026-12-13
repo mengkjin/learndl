@@ -384,6 +384,11 @@ class TaskDatabase:
                 Logger.info(f"Task {task_id} status [{new_status.upper()}]")
         return True
 
+    def record_start(self, task_id: str, *, pid: int, start_time: float) -> None:
+        """Require a persisted execution before entering a script recorder."""
+        if not self._update_task(task_id, True, status='running', pid=pid, start_time=start_time):
+            raise KeyError(f'No persisted task for recorder: {task_id}')
+
     def record_operator_stop(
         self, task_id: str, observed: TaskItem, *, end_time: float, exit_code: int, exit_error: str, exit_files: list[str],
     ) -> bool:
@@ -1184,6 +1189,7 @@ class TaskItem:
             self.set_queue(queue)
             queue._remember(self)
         else:
+            self.set_task_db()
             queue_id = self.task_db.active_queue() if queue else None
             self.task_db.new_task(self, queue_id=queue_id)
         return self

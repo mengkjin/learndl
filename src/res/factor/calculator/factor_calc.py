@@ -402,8 +402,10 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         
         from src.shared.numeric.factor_groups import GROUPING_VERSION
         new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
-        if require_complete:
-            validate_factor_dates(new_df, dates, f'{self.factor_name} {stats_type} stats')
+        if new_df.empty and not require_complete:
+            return
+        validate_factor_dates(new_df, dates, f'{self.factor_name} {stats_type} stats',
+                              allow_missing=not require_complete)
         new_df['grouping_version'] = GROUPING_VERSION
         with output_lock(DB.path(f'factor_stats_{stats_type}', self.db_key)):
             old_df = DB.load(f'factor_stats_{stats_type}', self.db_key, vb_level='never')
@@ -971,15 +973,16 @@ class MarketFactorCalculator(FactorCalculator):
 
     def calc_and_deploy(self, date: int, strict_validation=True, overwrite=False) -> bool:
         """Validate the new rows and serialize replacement of the shared history."""
-        with output_lock(self.target_path()):
-            if not self.target_path().exists():
+        path = DB.path(self.db_src, self.db_key)
+        with output_lock(path):
+            if not path.exists():
                 return self._publish_history(date, self.vb_level)
             old_df = DB.load(self.db_src, self.db_key, vb_level='never')
             if not overwrite and not old_df.empty and old_df['date'].eq(date).any():
                 return False
             df = self(date)
-            validate_factor_dates(df, (date,), self.factor_name, exact=False)
-            validate_factor_dates(df, df['date'], self.factor_name)
+            validate_factor_dates(df, (date,), self.db_key, exact=False)
+            validate_factor_dates(df, df['date'], self.db_key)
             df = self.validate_value(df, date, strict=strict_validation)
             combined = pd.concat([old_df, df], ignore_index=True).drop_duplicates(
                 'date', keep='last' if overwrite else 'first',
@@ -1302,14 +1305,24 @@ class WeightedPoolingCalculator(PoolingCalculator):
         new_weight = self.calc_pooling_weight(dates=target_dates, overwrite=overwrite)
         if 'date' not in new_weight.columns:
             new_weight = new_weight.reset_index(drop=False)
-        required = set(getattr(self, 'sub_factors', ())) | (set(old_weights.columns) - {'date'})
-        validate_pooling_weights(new_weight, map(int, target_dates), required,
-                                 f'replacement weights for {self.factor_name}')
-        if overwrite and not old_weights.empty:
-            old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
-        weights = pd.concat([old_weights, new_weight]).drop_duplicates(subset=['date'], keep='last').sort_values('date')
-        if not DB.save(weights, 'pooling_weight', self.db_key, indent=self.indent, vb_level=self.vb_level):
-            raise OSError(f'Could not publish pooling weights for {self.factor_name}')
+        with output_lock(DB.path('pooling_weight', self.db_key)):
+            old_weights = self.load_pooling_weight()
+            required = set(getattr(self, 'sub_factors', ())) or (set(old_weights.columns) - {'date'})
+            validate_pooling_weights(new_weight, map(int, target_dates), required,
+                                     f'replacement weights for {self.factor_name}')
+            if not old_weights.empty:
+                if overwrite:
+                    extra_columns = sorted(set(old_weights.columns) - set(new_weight.columns))
+                    if extra_columns:
+                        metadata = old_weights[['date', *extra_columns]].drop_duplicates('date', keep='last')
+                        new_weight = new_weight.merge(metadata, on='date', how='left')
+                    old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
+                else:
+                    new_weight = new_weight.loc[~new_weight['date'].isin(old_weights['date'])]
+            if not new_weight.empty:
+                weights = pd.concat([old_weights, new_weight]).drop_duplicates('date', keep='last').sort_values('date')
+                if not DB.save(weights, 'pooling_weight', self.db_key, indent=self.indent, vb_level=self.vb_level):
+                    raise OSError(f'Could not publish pooling weights for {self.factor_name}')
         try:
             del self.loaded_weight
         except AttributeError:

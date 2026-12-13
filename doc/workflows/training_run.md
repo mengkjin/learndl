@@ -41,10 +41,10 @@ The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_bas
 | --- | --- |
 | Fresh scheduled run | Required and optional defaults, current schedule, runtime overrides |
 | Fresh ad hoc run | Current model YAML, runtime overrides |
-| Selected saved NN or boost build | Saved model and saved algorithm YAML when present, saved schedule overlay, runtime overrides |
+| Selected saved NN or boost build | Saved model and algorithm values, saved schedule fallback, runtime overrides |
 | Linear run | Model defaults and the defining current linear schedule, with runtime overrides |
 
-For archived builds, the saved phase plan and its epoch budget stay paired, including builds with no saved phases. On a named NN resume, an explicit `callbacks.ActivationCheckpointing` setting from today's schedule refreshes that callback. An explicit runtime value wins. A model-path-only resume uses its saved callback settings. Selection of a different optimizer scheduler replaces its constructor settings together, so parameters from the old scheduler cannot leak into the new one. Required keys, phase budgets and model-specific constraints are validated before model preparation and saved weights are checked before a resumed fit.
+For archived builds, materialized model values and saved algorithm parameters take precedence over overlapping settings in the archived schedule. The archived schedule fills unset model values and missing algorithm parameters. The saved phase plan and its epoch budget stay paired, including builds with no saved phases. On a named NN resume, an explicit `callbacks.ActivationCheckpointing` setting from today's schedule refreshes that callback. An explicit runtime value wins. A model-path-only resume uses its saved callback settings. Selection of a different optimizer scheduler replaces its constructor settings together, so parameters from the old scheduler cannot leak into the new one. Required keys, phase budgets and model-specific constraints are validated before model preparation and saved weights are checked before a resumed fit.
 
 The existing training history `run.json` records `effective_configuration` with each effective model and algorithm value, its layer, and the input file when available. It also records values derived from loaded inputs and adjustments from validation or runtime phase budgeting. Expanded algorithm values are listed per submodel. The diagnostic is stored alongside the run history. Saved training YAML and model or evaluation identities continue to use their existing formats.
 

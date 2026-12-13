@@ -74,7 +74,8 @@ class UmrInputsTest(unittest.TestCase):
                     return done
 
                 calculators = [
-                    Mock(level=1, factor_name=name, update_day_factor=Mock(side_effect=partial(update, name)))
+                    Mock(level=1, factor_name=name, update_day_factor=Mock(side_effect=partial(update, name)),
+                         verify_publication=Mock(return_value=False))
                     for name in ('umr_raw_1m', 'umr_new_1m', 'other')
                 ]
                 jobs: list[BaseUpdateJob] = [UpdateJobDate(calc, date) for date in dates for calc in calculators]

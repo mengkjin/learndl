@@ -13,7 +13,7 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 
 The updater selects the calculators and freezes each job's dates before dispatch. Worker payloads carry the planned dates. Reports must account for every job exactly once, with matching identity and counts, before the parent accepts the result. The empty-plan cache is used for unrestricted discovery. Explicit ranges and factor selections are resolved against the current inventory.
 
-Stock and pooling publications require one row per security for the requested cross-section and use the calculator's value checks. Market updates validate the planned date and merge validated rows into history under the output lock. Statistics jobs require coverage of the planned mature dates. An ordinary skipped write counts as complete when the existing output can be verified. The bounded rollback uses the same cross-section and date validators with its stricter inventory and receipt checks.
+Stock and pooling publications require one row per security for the requested cross-section and use the calculator's value checks. Market updates validate the planned date and merge validated rows into history under the output lock. Statistics jobs publish valid available rows when forward returns are missing and report uncovered mature dates as incomplete. An ordinary skipped factor write counts as complete when the existing output can be verified. A bounded rollback uses the same validators and requires full date coverage before publishing each statistics replacement.
 
 ## Point-in-time inputs and undefined ratios
 

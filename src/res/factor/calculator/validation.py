@@ -19,7 +19,7 @@ def validate_cross_section(frame: pd.DataFrame, factor: str, date: int) -> None:
 
 
 def validate_factor_dates(
-    frame: pd.DataFrame, dates: Iterable[int], label: str, *, exact: bool = True,
+    frame: pd.DataFrame, dates: Iterable[int], label: str, *, exact: bool = True, allow_missing: bool = False,
 ) -> None:
     """Require each planned date once and optionally reject dates outside the plan."""
     expected = set(dates)
@@ -27,9 +27,9 @@ def validate_factor_dates(
         raise ValueError(f'{label} has no date column')
     actual = frame['date'] if exact else frame.loc[frame['date'].isin(expected), 'date']
     missing = expected.difference(actual)
-    if missing:
+    if missing and not allow_missing:
         raise ValueError(f'{label} missing dates: {sorted(missing)}')
-    if len(actual) != len(expected) or actual.isna().any() or not actual.is_unique:
+    if actual.isna().any() or not actual.is_unique or not expected.issuperset(actual):
         raise ValueError(f'{label} has duplicate or out-of-scope dates')
 
 

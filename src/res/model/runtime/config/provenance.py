@@ -1,7 +1,7 @@
 """Record which configuration layer supplied each effective parameter."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -35,16 +35,18 @@ class ConfigTrace:
     def overlay(
         self, params: Base.FlattenDict, values: Base.FlattenDict | dict[str, Any],
         origin: ConfigOrigin, *, relevant_only: bool = True, replace: str | None = None,
+        preserve: Collection[str] = (),
     ) -> None:
         if replace is not None:
             for key in tuple(params.keys()):
                 if key == replace or key.startswith(replace + '.'):
                     del params.flattened[key]
                     self.origins.pop(key, None)
-        keys = params.flatten_dict(values, keep_nested=params.keep_nested)
-        allowed = (key for key in keys if not relevant_only or key in params.flattened)
-        self.origins.update(dict.fromkeys(allowed, origin))
-        params.update(values, relevant_only=relevant_only)
+        flattened = params.flatten_dict(values, keep_nested=params.keep_nested)
+        accepted = {key: value for key, value in flattened.items()
+                    if key not in preserve and (not relevant_only or key in params.flattened)}
+        self.origins.update(dict.fromkeys(accepted, origin))
+        params.flattened.update(accepted)
 
     def normalize(self, before: Base.FlattenDict, after: Base.FlattenDict, reason: str) -> None:
         for key, value in after.items():

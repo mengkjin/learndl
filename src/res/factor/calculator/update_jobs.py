@@ -506,10 +506,18 @@ class UpdateJobStats(BaseUpdateJob):
         self.calc.set_vb(self.vb_level, self.indent)
         if self.stats_type not in ('daily', 'weekly'):
             raise ValueError(f'Invalid stats type: {self.stats_type}')
-        self.calc.update_periodic_stats(self.stats_type, self.dates(), overwrite=self.overwrite,
-                                        require_complete=True)
-        published = self.calc.stats_stored_dates()[self.stats_type]
-        self.done = not set(map(int, self.year_dates)).difference(published)
+        self.done = False
+        try:
+            self.calc.update_periodic_stats(self.stats_type, self.dates(), overwrite=self.overwrite)
+            published = self.calc.stats_stored_dates()[self.stats_type]
+        except (*CATCH_ERRORS, KeyError, OSError) as exc:
+            Logger.error(f'{self.factor_name} {self.stats_type} stats failed: {exc}')
+            return
+        missing = set(map(int, self.year_dates)).difference(published)
+        if missing:
+            Logger.warning(f'{self.factor_name} {self.stats_type} stats missing {len(missing)} dates: '
+                           f'{sorted(missing)[:5]}')
+        self.done = not missing
 
     def preview(self) -> None:
         Logger.stdout(f'{self.level} : {self.factor_name} - {self.stats_type} at year {self.year}' , indent = self.indent , vb_level = self.vb_level)

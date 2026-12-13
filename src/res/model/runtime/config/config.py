@@ -11,7 +11,7 @@ import os, random, torch
 import numpy as np
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -70,9 +70,9 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
             if source is not None:
                 validate_model_source(base_path, source)
         self.source_path = self.find_path(self.base_path, self.schedule_name)
-        saved = bool(self.base_path and self.base_path.module_type != 'linear')
-        self.origin = ConfigOrigin.from_file('saved_schedule' if saved else 'current_schedule', self.source_path)
-        self.Param = self.get_config_dict(self.base_path, self.schedule_name, path=self.source_path)
+        self.Param, self.origin, self.dataset_manifest = self._resolve_params(
+            self.base_path, self.schedule_name, self.source_path,
+        )
 
     def __getitem__(self, key: str) -> Any:
         return self.Param[key]
@@ -83,23 +83,35 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
     def get(self, key: str, default: Any = None) -> Any:
         return self.Param.get(key, default)
 
-    def get_config_dict(self, base_path: ModelPath | None = None, schedule_name: str | None = None,
-                        *, path: Path | None = None) -> Base.FlattenDict:
-        config = get_config_dict(path if path is not None else self.find_path(base_path, schedule_name))
-        if config.get('factor_sequence_source'):
+    def get_config_dict(self, base_path: ModelPath | None = None, schedule_name: str | None = None) -> Base.FlattenDict:
+        path = self.find_path(base_path, schedule_name)
+        return self._resolve_params(base_path, schedule_name, path)[0]
+
+    def _resolve_params(self, base_path: ModelPath | None, schedule_name: str | None,
+                        path: Path | None) -> tuple[Base.FlattenDict, ConfigOrigin, Path | None]:
+        saved = bool(base_path and base_path.module_type != 'linear')
+        origin = ConfigOrigin.from_file('saved_schedule' if saved else 'current_schedule', path)
+        manifest = None
+        config = get_config_dict(path)
+        if source := config.get('factor_sequence_source'):
             from src.res.model.experiment.factor_sequence.worklist import resolve_schedule
             config = get_config_dict(resolve_schedule(
-                config['factor_sequence_source'], config['model.module'],
-                schedule_stem(schedule_name) if schedule_name else None,
-                mode=config.get('factor_sequence_mode')))
+                source, config['model.module'], schedule_stem(schedule_name) if schedule_name else None,
+                mode=config.get('factor_sequence_mode'),
+            ))
+            campaign = (PATH.lc_share / 'factor_sequence' / f'{source}.json' if source.startswith('repaired_')
+                        else PATH.rslt_custom / 'factor_sequence' / source / 'walk_forward.json')
+            origin = ConfigOrigin.from_file('generated_factor_sequence_schedule', campaign)
+            if dataset := config.get('input.factor_sequence.dataset'):
+                manifest = Path(dataset) / 'manifest.json'
         if not base_path and config:
-            self.logger.alert1(f'Using schedule name "{schedule_name}" to load config' , vb = 1)
+            self.logger.alert1(f'Using schedule name "{schedule_name}" to load config', vb=1)
         if schedule_name and config:
             model_name = schedule_stem(schedule_name)
             if 'model.name' in config and config['model.name'] != model_name:
-                self.logger.alert2(f'model.name {config['model.name']} is not the same as schedule_name {schedule_name}' , vb = 1)
-            config.update({'model.name': model_name} , relevant_only = False)
-        return config
+                self.logger.alert2(f'model.name {config["model.name"]} is not the same as schedule_name {schedule_name}', vb=1)
+            config.update({'model.name': model_name}, relevant_only=False)
+        return config, origin, manifest
 
     @classmethod
     def find_path(cls , base_path: ModelPath | None = None, name: str | None = None) -> Path | None:
@@ -181,6 +193,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         linear = self.base_path and self.base_path.module_type == 'linear'
         saved = None if linear or self.start_with_none else self.resumed_config_param()
         self.using_saved_model_params = saved is not None
+        self.saved_model_keys = {key for key, value in saved.items() if value is not None} if saved else set()
         if saved is not None:
             path = self.base_path.conf_file('model')
             self.trace = ConfigTrace(saved, ConfigOrigin.from_file('saved_model', path))
@@ -247,7 +260,9 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         selected = next(((key, module) for key, module in model_module_candidate.items() if module), None)
         if selected is not None:
             key, module = selected
-            self.trace.overlay(self.Param, {'model.module': module}, identity_sources[key])
+            saved_module = self.Param.get('model.module') if 'model.module' in self.saved_model_keys else None
+            if saved_module is None or canonical_module(saved_module) != canonical_module(module):
+                self.trace.overlay(self.Param, {'model.module': module}, identity_sources[key])
 
         runtime = ConfigOrigin('runtime_override')
         short_test_origin = runtime
@@ -279,14 +294,20 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         scheduler_key = 'train.trainer.scheduler'
         schedule_scheduler = self.schedule_config.get(scheduler_key, {})
         previous_scheduler = self.Param.get(scheduler_key, {})
-        self.trace.overlay(self.Param, self.schedule_config.Param, schedule_origin)
-        if schedule_scheduler.get('name') and schedule_scheduler['name'] != previous_scheduler.get('name'):
+        preserve = self.saved_model_keys
+        scheduler_changes = (schedule_scheduler.get('name') and
+                             schedule_scheduler['name'] != previous_scheduler.get('name'))
+        if scheduler_changes and f'{scheduler_key}.name' in preserve:
+            preserve = preserve | {key for key in self.schedule_config.Param.keys()
+                                   if key == scheduler_key or key.startswith(scheduler_key + '.')}
+        self.trace.overlay(self.Param, dict(self.schedule_config.Param), schedule_origin, preserve=preserve)
+        if scheduler_changes and f'{scheduler_key}.name' not in preserve:
             self.trace.overlay(self.Param, {scheduler_key: schedule_scheduler}, schedule_origin,
                                relevant_only=False, replace=scheduler_key)
 
         # An explicitly selected current NN schedule may refresh just the recovery callback.
         activation_key = 'callbacks.ActivationCheckpointing'
-        if activation_key in self.schedule_config.Param:
+        if activation_key in self.schedule_config.Param and activation_key not in preserve:
             self.trace.overlay(self.Param, {activation_key: self.schedule_config[activation_key]},
                                schedule_origin, relevant_only=False)
         if self.base_path and self.schedule_name and self.module_type == 'nn':
@@ -322,7 +343,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         for key in ('train.swa.epochs', 'train.swa.lr_ratio'):
             if key in explicit:
                 self.trace.overlay(self.Param, {key: explicit[key]}, runtime, relevant_only=False)
-            elif key in self.schedule_config.Param:
+            elif key in self.schedule_config.Param and key not in preserve:
                 self.trace.overlay(self.Param, {key: self.schedule_config[key]}, schedule_origin, relevant_only=False)
         if replace_scheduler:
             self.trace.overlay(self.Param, {scheduler_key: requested_scheduler}, runtime,
@@ -568,7 +589,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             indent=self.indent, vb_level=self.vb_level,
         ).expand()
         # reversely update specific params in model_param to self.Param
-        self.trace.overlay(self.Param, algo_config.Param, ConfigOrigin('algorithm_config'))
+        self.trace.overlay(self.Param, dict(algo_config.Param), ConfigOrigin('algorithm_config'))
         for key in self.Param.keys() & algo_config.Param.keys():
             self.trace.origins[key] = algo_config.trace.origin(key)
         return algo_config
@@ -1023,13 +1044,15 @@ class AlgoConfig(Base.BoundLogger , Base.CacheProps):
         path = None
         layer = 'algorithm_defaults'
         if not self.base_path.is_null_model and self.module_type != 'linear':
-            saved = self.base_path.conf_file(f'algo.{self.model_module}')
-            if self.base_path and not self.start_with_none and saved.exists():
+            saved = (self.base_path.conf_file(f'algo.{self.model_module}')
+                     if self.base_path and not self.start_with_none else None)
+            if saved is not None and saved.exists():
                 path, layer = saved, 'saved_algorithm'
             else:
                 path, layer = self.source_conf_file(), 'current_algorithm'
         self.Param = get_config_dict(path)
         self.trace = ConfigTrace(self.Param, ConfigOrigin.from_file(layer, path))
+        self.saved_algorithm_keys = set(self.Param.keys()) if layer == 'saved_algorithm' else set()
         return self
 
     def source_conf_file(self) -> Path:
@@ -1043,7 +1066,7 @@ class AlgoConfig(Base.BoundLogger , Base.CacheProps):
         # Schedule keys such as beta_into_pred are absent from the algo yaml.
         # relevant_only would drop them, so the true/false sweep never expands n_model.
         self.trace.overlay(self.Param, self.schedule_config.get(f'algo.{self.model_module}', {}),
-                           self.schedule_config.origin, relevant_only=False)
+                           self.schedule_config.origin, relevant_only=False, preserve=self.saved_algorithm_keys)
         self.trace.overlay(self.Param, self.override, ConfigOrigin('runtime_override'))
         return self
 
@@ -1354,7 +1377,9 @@ class ModelConfig(BaseModelConfig):
             if hidden is not None:
                 build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
                 persist_hidden_sources(self.base_path, hidden)
+            before_lifecycle = self.Param.copy()
             ModelLifecycle.prepare(self)
+            self.model_config.trace.normalize(before_lifecycle, self.Param, 'lifecycle_budget')
             if self.training_phases:
                 # Quick exploration can lower max_epoch after saving the full training target.
                 before_budget = self.Param.copy()
@@ -1387,6 +1412,13 @@ class ModelConfig(BaseModelConfig):
             'algorithm': [self.algo_config.trace.describe(params, runtime_only='runtime_inputs')
                           for params in self.algo_config.params],
         }
+        if self.schedule_config.origin.layer == 'generated_factor_sequence_schedule':
+            schedule = self.schedule_config
+            groups['schedule_inputs'] = {
+                'declaration': str(schedule.source_path),
+                'resolver': asdict(schedule.origin),
+                'dataset_manifest': str(schedule.dataset_manifest) if schedule.dataset_manifest else None,
+            }
         if self.boost_head_config is not None:
             groups['boost_head'] = [self.boost_head_config.trace.describe(params, runtime_only='runtime_inputs')
                                     for params in self.boost_head_config.params]

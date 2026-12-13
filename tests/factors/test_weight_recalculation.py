@@ -1,4 +1,5 @@
 """Recalculation preserves weight coverage and bypasses incremental cache hints."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import cast
 import unittest
@@ -13,6 +14,9 @@ from src.workflows import update_records
 
 
 class WeightRecalculationTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(factor_calc, 'output_lock', return_value=nullcontext()))
+
     def test_skip_never_calls_update_and_records_end_time(self):
         work = Mock()
         records: list[update_records._UpdateWrapperRecord] = []
@@ -81,3 +85,20 @@ class WeightRecalculationTest(unittest.TestCase):
                         cast(factor_calc.WeightedPoolingCalculator, state), 20261209, True, start=20261209,
                     )
                 save.assert_not_called()
+
+    def test_incremental_weights_keep_legacy_columns_without_requiring_them_on_new_dates(self):
+        old = pd.DataFrame({'date': [20261208], 'old_weight': [0.5], 'weight': [1.]})
+        state = SimpleNamespace(
+            update_calendar=SimpleNamespace(slice=Mock(return_value=Dates([20261208, 20261209]))),
+            load_pooling_weight=Mock(return_value=old),
+            calc_pooling_weight=Mock(return_value=pd.DataFrame({'date': [20261209], 'weight': [1.]})),
+            db_key='fixture', factor_name='fixture', sub_factors=['weight'], indent=0, vb_level=0,
+        )
+        with patch.object(factor_calc.DB, 'save') as save:
+            factor_calc.WeightedPoolingCalculator.update_all_pooling_weight(
+                cast(factor_calc.WeightedPoolingCalculator, state), 20261209,
+            )
+        frame = save.call_args.args[0].set_index('date')
+        self.assertEqual(frame.index.tolist(), [20261208, 20261209])
+        self.assertEqual(frame.loc[20261208, 'old_weight'], 0.5)
+        self.assertTrue(pd.isna(frame.loc[20261209, 'old_weight']))

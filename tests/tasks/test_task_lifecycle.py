@@ -9,6 +9,7 @@ import psutil
 
 from src.proj import PATH
 from src.proj.util.script.task_journal import save_journal
+from src.tasks.script import ScriptRunner
 from src.tasks.task import TaskDatabase, TaskItem, TaskQueue, TaskSubmissionConflict
 
 
@@ -136,3 +137,21 @@ class TaskLifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(TaskSubmissionConflict, 'active'):
             self.db.new_task(self.task, overwrite=True)
         self.assertEqual(self.db.check_task_status(self.task.id), 'running')
+
+    def test_recorder_rejects_missing_task_before_running_the_script(self):
+        from src.tasks.recorder import BackendTaskRecorder
+
+        recorder = BackendTaskRecorder(task_id='missing.py@123', parse_cli=False)
+        recorder.task_db = self.db
+        with self.assertRaisesRegex(KeyError, 'No persisted task'):
+            recorder.__enter__()
+        self.assertIsNone(self.db.get_task('missing.py@123'))
+
+    def test_pipeline_can_submit_without_a_queue(self):
+        runner = ScriptRunner.from_key('1_autorun/3_rollback_update.py')
+        task = runner.build_task(rollback_date=20240102, mode='os')
+        saved = self.db.get_task(task.id)
+        assert saved is not None
+        self.assertIn('--rollback_date 20240102', saved.cmd)
+        self.assertEqual(saved.status, 'starting')
+        self.assertEqual([item.id for item in self.db.get_queue_tasks('fixture')], [self.task.id])
