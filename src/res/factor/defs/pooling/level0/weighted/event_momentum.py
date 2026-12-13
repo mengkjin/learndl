@@ -144,12 +144,13 @@ class SignedFactor:
             facdf = DATAVENDOR.get_miscel_ret(facdf)
 
             scores = []
-            for (event, event_date, start, end), rows in facdf.groupby(['event', 'event_date', 'start', 'end']):
+            event_fields = ['event', 'event_date', 'start', 'end']
+            for _, rows in facdf.groupby(event_fields):
                 grouped = self.factor._eval_group_perf(
                     rows, self.factor.factor_names, excess=excess, direction=self.direction,
                 )
-                scores.append(grouped.assign(factor_name=self.signed_name, event=event, event_date=event_date,
-                                             start=start, end=end))
+                event = rows[event_fields].iloc[:1]
+                scores.append(grouped.assign(factor_name=self.signed_name).merge(event, how='cross'))
             self.grp_perf = pd.concat(scores, ignore_index=True) if scores else pd.DataFrame()
         return self
 
