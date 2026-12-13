@@ -67,15 +67,53 @@ class DownloadTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fin.fetch_period('cashflow', 20250630, Mock(side_effect=pages))
 
+    def test_main_business_split_and_future_overflow(self):
+        records = pd.DataFrame({'ts_code': '000001.SZ', 'end_date': '20241231',
+                                'bz_code': np.resize(list('PDIS'), 100003), 'bz_item': np.arange(100003)})
+        def api(period, offset, limit, **filters):
+            df = records if not filters else records.loc[records.bz_code.eq(filters['type'])]
+            page = df.iloc[offset:offset + limit].assign(end_date=period)
+            # A nullable amount in a typed partition can promote its dtype.
+            profit = page.bz_item.where(page.bz_code != 'S')
+            if filters:
+                profit = None if filters['type'] == 'S' else page.bz_item.astype(int)
+            return page.assign(bz_sales=page.bz_item.astype(float if filters else int), bz_profit=profit)
+        frame = fin.fetch_period('mainbz', 20241231, api, limit=10000)
+        self.assertEqual(sorted(frame.bz_item), list(range(len(records))))
+        with self.assertRaisesRegex(ValueError, 'OFFSET LIMIT.*mainbz.*20261231.*offset='):
+            fin.fetch_period('mainbz', 20261231, api, limit=10000)
+        records.loc[0, 'bz_code'] = 'X'
+        with self.assertRaisesRegex(ValueError, 'unaccounted'):
+            fin.fetch_period('mainbz', 20241231, api, limit=10000)
+
+    def test_daily_replacement_invalidates_a_cached_prefix_despite_equal_overlap(self):
+        rows = _rows(5)
+        calls = []
+
+        def api(period, offset, limit):
+            calls.append(offset)
+            return rows.iloc[offset:offset + limit]
+
+        with TemporaryDirectory() as tmp, patch.object(fin.TushareIterateFetcher, 'base_path', Path(tmp) / 'cache'):
+            path = Path(tmp) / 'destination'
+            guard = Mock(side_effect=[None, InterruptedError()])
+            with self.assertRaises(InterruptedError):
+                fin.fetch_period('cashflow', 20250630, api, limit=3, checkpoint=guard)
+            path.touch()
+            rows.loc[0, 'n_cashflow_act'] = 99.
+            result = fin.fetch_period('cashflow', 20250630, api, limit=3, checkpoint=Mock(), expected=path.stat())
+            self.assertEqual(calls[:2], [0, 0])
+            self.assertEqual(result.n_cashflow_act.iloc[0], 99.)
+
     def test_daily_fetcher_does_not_publish_after_network_failure(self):
         with (patch.object(CashFlow, 'api', Mock()), patch.object(CashFlow, 'check_server_down', return_value=False),
-              patch.object(CashFlow, 'locked_fetch', side_effect=[_rows(), TimeoutError()]),
+              patch.object(CashFlow, 'locked_fetch', side_effect=[_rows(), TimeoutError(), TimeoutError(), TimeoutError()]),
               patch.object(DB, 'save') as save):
             with self.assertRaises(TimeoutError):
                 CashFlow().update_dates([20250630])
             save.assert_not_called()
 
-    def test_history_is_archived_without_overwriting_a_newer_daily_update(self):
+    def test_latest_snapshot_without_overwriting_a_newer_daily_update(self):
         rows = _rows(20).assign(secid=range(1, 21))
         with TemporaryDirectory() as temp:
             path = Path(temp) / 'period.feather'
@@ -86,7 +124,7 @@ class DownloadTest(unittest.TestCase):
             table.path_exact.return_value = path
             with (patch.object(DB, 'DBPath', return_value=table), patch.object(DB, 'load', return_value=pd.DataFrame()),
                   patch.object(DB, 'save', side_effect=lambda df, *a, **kw: Save.df(df, path)) as save):
-                for short in (rows.iloc[:0], rows.iloc[:15], rows.assign(n_cashflow_act=np.nan)):
+                for short in (rows.iloc[:0], rows.assign(f_ann_date=None)):
                     with self.assertRaises(ValueError):
                         fin.publish_period('cashflow', 20250630, short)
                 save.assert_not_called()
@@ -97,12 +135,11 @@ class DownloadTest(unittest.TestCase):
                 self.assertFalse(fin.publish_period('cashflow', 20250630, rows, expected=initial))
                 self.assertEqual(save.call_count, 1)
                 stored = Load.df(path)
-                self.assertEqual(len(stored), 21)
-                self.assertEqual(set(stored.f_ann_date), {'20250826', '20251201'})
-                backup, = (path.parent / '.filing_history').rglob('*.feather')
-                self.assertEqual(backup.read_bytes(), prior)
+                self.assertEqual(len(stored), 20)
+                self.assertEqual(stored.f_ann_date.iloc[0], '20251201')
+                self.assertFalse((path.parent / '.filing_history').exists())
 
-    def test_replaced_unlisted_ids_retained_but_lost_listed_ids_block_publication(self):
+    def test_vendor_removals_warn_without_merging_prior_snapshots(self):
         baseline = _rows(100).assign(secid=range(1, 101))
         pool = pd.DataFrame(dict(secid=range(1, 81), list_dt=20100101, delist_dt=99991231))
         with TemporaryDirectory() as temp:
@@ -115,22 +152,28 @@ class DownloadTest(unittest.TestCase):
                   patch.object(DB, 'save', side_effect=lambda df, *a, **kw: Save.df(df, path)) as save):
                 replacement = baseline.assign(secid=[*range(1, 81), *range(101, 121)])
                 self.assertTrue(fin.publish_period('cashflow', 20250630, replacement))
-                self.assertEqual(set(save.call_args.args[0].secid), set(range(1, 121)))
+                self.assertEqual(set(save.call_args.args[0].secid), set(replacement.secid))
                 self.assertTrue(fin.publish_period('cashflow', 20250630, replacement.copy()))
-                self.assertEqual(len(Load.df(path)), 120)
-                with self.assertRaises(ValueError):
-                    fin.publish_period('cashflow', 20250630, baseline.assign(secid=range(15, 115)))
-                save.assert_called_once()
+                self.assertEqual(len(Load.df(path)), 100)
+                with patch.object(fin.Logger, 'warning') as warn:
+                    self.assertTrue(fin.publish_period('cashflow', 20250630, baseline.assign(secid=range(15, 115))))
+                warn.assert_called_once()
+                self.assertEqual(save.call_count, 2)
 
     def test_late_provider_refresh_ignores_archived_and_superseded_rows(self):
         rows = _rows(100).assign(secid=range(1, 101), fcfe=1., ann_date='20261030')
+        issuers = pd.DataFrame(dict(secid=range(1, 101), list_dt=20010101, delist_dt=99991231))
         feed = pd.concat([rows, rows.assign(ann_date='20261031', fcfe=np.nan),
                           rows.assign(ann_date='20261101', _retained_disclosure=True)])
         with (patch.object(FinaFetcher, 'target_dates', return_value=Dates([20270630])),
               patch.object(FinaIndicator, 'stored_dates', return_value=Dates([20260930])),
-              patch.object(DB, 'load', side_effect=[feed, rows])):
+              patch.object(DB, 'load', side_effect=[feed, issuers, rows, issuers])):
             self.assertEqual(list(FinaIndicator().target_dates()), [20260930, 20270630])
             self.assertEqual(list(FinaIndicator().target_dates()), [20270630])
+        with patch.object(DB, 'load', return_value=issuers):
+            self.assertFalse(fin.fcfe_ready(rows.iloc[:1]))
+            self.assertFalse(fin.fcfe_ready(rows.iloc[21:]))
+            self.assertTrue(fin.fcfe_ready(rows.iloc[20:]))
 
     def test_flag_and_field_coverage_are_independent(self):
         rows = _rows(200).assign(secid=range(200))

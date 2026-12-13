@@ -562,7 +562,8 @@ class DataModule(Base.BoundLogger):
         max_nan = self.config.input_verify_x_max_nan_ratio
         if max_nan > 0 and model_module == 'stock_jepa':
             from src.data.preprocess.jepa import fill_history_gaps
-            fill_history_gaps(x_full['day'][:, :, 0])
+            raw = self.datas.x['day'].values[:, self.d0:self.d1, 0]
+            fill_history_gaps(x_full['day'][:, :, 0], absent=raw.isnan().all(-1))
         elif max_nan > 0:
             autofill_kw = self.config.input_verify_x_autofill
             for key in self.input_keys_data:

@@ -129,6 +129,8 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
     if not ties.empty:
         ties = ties.loc[ties.groupby(_PIT_KEYS, sort=False)[val].transform('nunique', dropna=False).gt(1)]
     if table == 'indicator' and not ties.empty:
+        if val == 'fcfe' and 'ts_code' in ties:
+            ties = ties.assign(_vendor_code=ties.ts_code)
         ties = indicator_candidates(ties.reset_index(drop=True))
         if source := statement_for(val):
             access = _STATEMENTS[source]

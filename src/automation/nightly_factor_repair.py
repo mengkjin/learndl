@@ -206,14 +206,16 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
         Logger.info(f'Nightly formula repair wrote {written} factor dates through {max(by_date)}', vb_level=0)
 
 
-def _stats(repair: Repair, factors, manifest: dict[str, list[int]]) -> None:
+def _stats(repair: Repair, factors, manifest: dict[str, list[int]], *,
+           pending: dict[str, dict[str, list[int]]] | None = None) -> None:
     done = 0
     for factor in factors:
         name = factor.factor_name
         target_plan = repair.read('stats-plan', name)
         if target_plan is None:
             repair.guard()
-            target_plan = {period: list(map(int, dates.intersect(manifest[name])))
+            extra = (pending or {}).get(name, {})
+            target_plan = {period: sorted(set(map(int, dates.intersect(manifest[name]))) | set(extra.get(period, [])))
                            for period, dates in factor.stats_stored_dates().items()}
             repair.mark('stats-plan', name, target_plan)
         for period, target in target_plan.items():
@@ -251,6 +253,7 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
         if not tracked and legacy.read('run', 'complete'):
             return 'complete', f'{_REVISION} previously published, skipping'
         groups = [[FactorCalculator.get(name) for name in group] for group in _factor_groups()]
+        transfer = tracked and guard.stage_reports.job.stages['statistics']['revision'] == 'retired'
         factors = [factor for group in groups for factor in group]
         target = bounds(guard, None, None)
         scope_key = 'factors' if target == (None, None) else f'factors/{target[0]}-{target[1]}'
@@ -271,8 +274,11 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
             execute()
             repair.mark('stage_complete', receipt)
 
-        catalog = ledger('datablocks')
-        recorded_blocks = catalog.read('run', 'blocks')
+        # The replay consumes the original run plan, even on a host that first
+        # creates it after the old datablock stage has been retired.
+        catalog = legacy if transfer else ledger('datablocks')
+        block_key = scope_key.replace('factors', 'blocks', 1) if transfer else 'blocks'
+        recorded_blocks = catalog.read('run', block_key)
         if recorded_blocks is None:
             keys = sorted({factor.category1 for factor in factors if manifest[factor.factor_name]})
             blocks = []
@@ -281,7 +287,7 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
                     with DataBlock.preprocess_lock(key, frame):
                         if DataBlock.path_preprocess(key, frame).exists():
                             blocks.append([frame, key])
-            catalog.mark('run', 'blocks', {'targets': blocks})
+            catalog.mark('run', block_key, {'targets': blocks})
         else:
             blocks = recorded_blocks['targets']
         if not tracked or recorded_blocks is None:
@@ -295,10 +301,15 @@ def factor_formula_repair(guard, _slot: float, reserve_gib: int) -> tuple[str, s
         try:
             identities = ('base_formulas', 'first_dependents', 'second_dependents')
             for index, (name, group) in enumerate(zip(identities, groups, strict=True)):
+                if transfer:
+                    # Fresh hosts also compute the financial universe exactly once.
+                    group = [factor for factor in group if factor.factor_name in (*_INTRADAY, 'dtop_stability')]
                 repair = ledger(name)
                 receipt = f'values-{index}' if repair.revision == _REVISION else name
                 report_stage(guard, name, name, _REVISION, lambda: repair.read('stage_complete', receipt),
                              lambda: finish_phase(repair, receipt, lambda: _values(repair, group, manifest)))
+            if transfer:
+                return 'complete', 'Formula inputs verified; statistics and blocks consolidated in financial_replay'
             repair = ledger('statistics')
             report_stage(guard, 'statistics', 'statistics', _REVISION,
                          lambda: repair.read('stage_complete', 'statistics'),

@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from hashlib import sha256
 import os
-from pathlib import Path
 
 import pandas as pd
 
@@ -13,6 +11,7 @@ from src.proj.db import Load
 from src.proj.db.io.output_lock import output_lock
 
 from .core import TS
+from .fetcher import TushareIterateFetcher
 
 __all__ = ['APIS', 'fetch_period', 'publish_period', 'coverage_issues', 'fcfe_ready']
 
@@ -33,54 +32,73 @@ _RETAINED = '_retained_disclosure'
 
 
 def fetch_period(table: str, period: int, request: Callable[..., pd.DataFrame], *,
-                 checkpoint: Callable[[], None] | None = None, limit: int = 2000) -> pd.DataFrame:
+                 checkpoint: Callable[[], None] | None = None, limit: int | None = None,
+                 expected: os.stat_result | None = None) -> pd.DataFrame:
     """Overlap by one row to verify offsets, including after a short/capped page."""
+    if limit is None:
+        limit = 10000 if table == 'mainbz' else 2000
     if period % 10000 not in (331, 630, 930, 1231) or limit < 2:
         raise ValueError(f'Invalid report period or page size: {period}, {limit}')
     params = {'end_date' if table in _BY_END else 'period': str(period)}
-    pages: list[pd.DataFrame] = []
-    seen: set[bytes] = set()
-    count = 0
-    for _ in range(1000):
-        if checkpoint:
-            checkpoint()
-        offset = max(0, count - 1)
-        page = request(**params, offset=offset, limit=limit)
-        label = f'{table}/{period} offset={offset}'
-        if not isinstance(page, pd.DataFrame) or not page.columns.is_unique or 'ts_code' not in page:
-            raise ValueError(f'{label}: invalid page schema')
-        if not len(page):
-            if pages:
-                raise ValueError(f'{label}: missing page boundary')
-            return page
-        if page.ts_code.isna().any() or 'end_date' not in page or not pd.to_numeric(page.end_date).eq(period).all():
-            raise ValueError(f'{label}: wrong report period or missing ticker')
-        if pages:
-            if not page.columns.equals(pages[0].columns):
-                raise ValueError(f'{label}: inconsistent page columns')
-            try:
-                pd.testing.assert_frame_equal(pages[-1].tail(1).reset_index(drop=True),
-                                              page.head(1).reset_index(drop=True),
-                                              check_dtype=False, check_exact=True)
-            except AssertionError as exc:
-                raise ValueError(f'{label}: unstable or ignored offset') from exc
-            if len(page) == 1:
-                # Verify EOF separately: an interface might have reduced its page limit.
-                if checkpoint:
-                    checkpoint()
-                end = request(**params, offset=count, limit=1)
-                if not isinstance(end, pd.DataFrame) or not end.columns.equals(page.columns) or len(end):
-                    raise ValueError(f'{label}: unconfirmed end of data')
-                break
-        fingerprint = sha256(pd.util.hash_pandas_object(page, index=False).to_numpy().tobytes()).digest()
-        if fingerprint in seen:
-            raise ValueError(f'{label}: repeated page')
-        seen.add(fingerprint)
-        pages.append(page.iloc[1:] if pages else page)
-        count += len(pages[-1])
+    destination = ('absent' if expected is None else
+                   f'{expected.st_dev}:{expected.st_ino}:{expected.st_mtime_ns}:{expected.st_size}')
+
+    def validate(page: pd.DataFrame):
+        if ('ts_code' not in page or 'end_date' not in page or page.ts_code.isna().any()
+                or not pd.to_numeric(page.end_date, errors='coerce').fillna(-1).eq(period).all()):
+            raise ValueError(f'{table}/{period}: wrong report period or missing ticker')
+
+    def pager(**filters):
+        return TushareIterateFetcher(
+            f'financial_{table}', request, limit, request_name=APIS[table], already_locked=True,
+            breakpoint=checkpoint is not None, checkpoint=checkpoint, validate_page=validate,
+            max_offset=100000, resume_identity=destination, **params, **filters)
+
+    query = pager()
+    # Only the audited historical main-business range has a known partition
+    # strategy. Future overflows, including individual slices, must surface.
+    if table == 'mainbz' and 20021231 <= period <= 20241231 and period % 10000 == 1231:
+        tail = query.probe(100000)
+        if not tail.empty:
+            parts = []
+            for kind in ('P', 'D', 'I', 'S'):
+                part = pager(type=kind).fetch()
+                if ('bz_code' not in part or not part.bz_code.eq(kind).fillna(False).all()
+                        or not part.columns.equals(tail.columns)):
+                    raise ValueError(f'mainbz/{period}: invalid type={kind} partition')
+                if not part.empty:
+                    parts.append(part)
+            if not parts:
+                raise ValueError(f'mainbz/{period}: missing type partitions')
+            frame = pd.concat(parts, ignore_index=True)
+            # Check the accessible unfiltered prefix, including its last legal
+            # page. Compare multiplicities, since item descriptions can repeat.
+            # The API infers integer vs float separately in each response.
+            numeric = set(frame.select_dtypes(include='number').columns)
+            numeric.update({'bz_sales', 'bz_profit', 'bz_cost'}.intersection(frame.columns))
+
+            def counts(data):
+                normalized = data.assign(**{key: pd.to_numeric(data[key]).astype('float64') for key in numeric})
+                return pd.util.hash_pandas_object(normalized, index=False).value_counts()
+
+            available = counts(frame)
+            offset = 0
+            while offset <= 100000:
+                sample = tail if offset == 100000 else query.probe(offset)
+                size = min(len(sample), 100000 - offset) if offset < 100000 else len(sample)
+                if not size:
+                    raise ValueError(f'mainbz/{period}: missing prefix at offset={offset}')
+                observed = counts(sample.iloc[:size])
+                available = available.subtract(observed, fill_value=0)
+                if available.lt(0).any():
+                    raise ValueError(f'mainbz/{period}: unaccounted records at offset={offset}, check type partitions')
+                offset += size
+        else:
+            frame = query.fetch()
     else:
-        raise ValueError(f'{table}/{period}: too many pages')
-    frame = pd.concat(pages, ignore_index=True)
+        frame = query.fetch()
+    if frame.empty:
+        return frame
     required = set(_CORE.get(table, ()))
     if table in _CORE:
         required.update(('ann_date', 'update_flag'))
@@ -109,8 +127,8 @@ def coverage_issues(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> 
     return issues
 
 
-def fcfe_ready(frame: pd.DataFrame) -> bool:
-    """Exclude archived and superseded versions from the recovery threshold."""
+def fcfe_ready(frame: pd.DataFrame, period: int = 20260930) -> bool:
+    """Count valid latest observations against all issuers listed at period end."""
     if frame.empty or not {'fcfe', 'secid', 'ann_date', 'update_flag'}.issubset(frame):
         return False
     if _RETAINED in frame:
@@ -120,49 +138,24 @@ def fcfe_ready(frame: pd.DataFrame) -> bool:
     flags = pd.to_numeric(latest.update_flag, errors='coerce').fillna(-1)
     latest = latest.loc[flags.eq(flags.groupby(latest.secid).transform('max'))]
     valid = latest.groupby('secid').fcfe.nunique(dropna=False).eq(1) & latest.groupby('secid').fcfe.count().gt(0)
-    return bool(len(valid) and valid.mean() >= .8)
+    description = DB.load('information', 'description')
+    if description.empty:
+        return False
+    pool = description.loc[description.list_dt.le(period) & description.delist_dt.gt(period), 'secid'].unique()
+    return bool(len(pool) and valid.reindex(pool, fill_value=False).mean() >= .8)
 
 
-def _archive(path: Path) -> None:
-    # Keep immutable originals outside the DB date glob, including same-day vendor edits.
-    digest = sha256(path.read_bytes()).hexdigest()
-    target = path.parent / '.filing_history' / path.stem / f'{digest}{path.suffix}'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        os.link(path, target)
-
-
-def _preserve_versions(table: str, old: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
-    """Keep disclosures no longer returned, without mixing superseded same-key snapshots."""
-    if old.empty or table not in _CORE:
-        return new
-    keys = ['secid', 'ann_date', 'update_flag']
-    if table != 'indicator':
-        keys.extend(['f_ann_date', 'report_type', 'comp_type'])
-    keys = [key for key in keys if key in old and key in new]
-
-    def identities(data):
-        return pd.MultiIndex.from_frame(data[keys].astype('string'))
-
-    retained = old.loc[~identities(old).isin(identities(new))].copy()
-    if retained.empty:
-        return new
-    for field in ('ts_code', 'end_date', 'ann_date', 'f_ann_date', 'report_type', 'comp_type', 'end_type', 'update_flag'):
-        if field in retained and field in new:
-            retained[field] = retained[field].astype('string')
-            new[field] = new[field].astype('string')
-    # Publish provenance atomically with the rows. A subsequent retry must
-    # compare the vendor page count only with the preceding vendor snapshot.
-    retained[_RETAINED] = True
-    return pd.concat([new.assign(**{_RETAINED: False}), retained], ignore_index=True)
-
-
-def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os.stat_result | None = None) -> bool:
-    """Audit a complete snapshot and retain the original file before replacing it."""
+def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os.stat_result | None = None,
+                   expect_absent: bool = False) -> bool:
+    """Publish only a verified current snapshot. Provider revisions are informational."""
     path = DB.DBPath('financial', table).path_exact(period)
     label = f'financial/{table}/{period}'
     with output_lock(path):
+        if expect_absent and path.exists():
+            return False
         if expected is not None:
+            if not path.exists():
+                return False
             actual = path.stat()
             if (actual.st_ino, actual.st_mtime_ns) != (expected.st_ino, expected.st_mtime_ns):
                 return False
@@ -173,46 +166,30 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             return False
         if table in _CORE:
             announced = 'ann_date' if table == 'indicator' else 'f_ann_date'
-            for field in (announced, 'update_flag', _CORE[table][0]):
-                if not frame[field].notna().any():
-                    raise ValueError(f'{label}: no usable {field}')
-        baseline = old.loc[~old[_RETAINED].astype('boolean').fillna(False)] if _RETAINED in old else old
-        issues = coverage_issues(table, frame, baseline)
-        pool = set()
+            if not frame[announced].notna().any():
+                raise ValueError(f'{label}: no usable {announced}')
+        issues = coverage_issues(table, frame, old)
         if table in _CORE and period <= CALENDAR.today(-120):
             desc = DB.load('information', 'description')
             if not desc.empty:
                 pool = set(desc.loc[desc.list_dt.le(period) & desc.delist_dt.gt(period), 'secid'])
                 missing = pool.difference(frame.secid)
-                if len(missing) > max(10, len(pool) * .05):
-                    raise ValueError(f'{label}: missing {len(missing)}/{len(pool)} listed companies')
                 if missing:
-                    issues.append(f'missing {len(missing)}/{len(pool)} listed: {sorted(missing)[:10]}')
-        if not baseline.empty:
-            lost = set(baseline.secid) - set(frame.secid)
-            # Legacy snapshots include retired non-listed identifiers. Keep their
-            # rows but assess issuer loss against the period's listed universe.
-            previous = set(baseline.secid)
-            if pool:
-                previous.intersection_update(pool)
-            if len(frame) < .9 * len(baseline) or len(lost & previous) > .05 * len(previous):
-                raise ValueError(f'{label}: coverage regression {len(baseline)} -> {len(frame)}, '
-                                 f'{len(lost)} lost securities, retaining original')
-            if lost:
-                issues.append(f'{len(lost)} missing prior securities')
-            if table in _CORE:
-                for field in _CORE[table]:
-                    if field in baseline and baseline[field].count() and not frame[field].count():
-                        raise ValueError(f'{label}: {field} disappeared, retaining original')
+                    delisted = set(desc.loc[desc.delist_dt.le(CALENDAR.today()), 'secid'])
+                    active = missing - delisted
+                    detail = (f'missing {len(missing)}/{len(pool)} listed, {len(missing & delisted)} since delisted, '
+                              f'{len(active)} still active: {sorted(active)[:10]}')
+                    if len(active) > max(5, len(pool) * .005):
+                        issues.append(detail)
+                    else:
+                        Logger.info(f'{label} coverage: {detail}')
+        if not old.empty and len(frame) < .9 * len(old):
+            issues.append(f'vendor rows decreased {len(old)} -> {len(frame)}')
         if issues:
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
-        result = _preserve_versions(table, old, frame)
-        if old.equals(result):
+        if old.equals(frame):
             return True
-        if path.exists():
-            _archive(path)
-        if not DB.save(result, 'financial', table, date=period):
+        if not DB.save(frame, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
-        Logger.stdout(f'{label}: {len(frame)} rows, {frame.secid.nunique()} securities, '
-                      f'{len(result)-len(frame)} historical versions retained', vb_level=0)
+        Logger.stdout(f'{label}: {len(frame)} rows, {frame.secid.nunique()} securities', vb_level=0)
         return True

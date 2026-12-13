@@ -6,13 +6,16 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
 
+from src.automation import nightly_factor_repair as formula
 from src.automation.maintenance_jobs import financial_filings as source, financial_replay as job
 from src.automation.maintenance_work import _continuous, _remaining
+from src.proj import Dates
 
 __all__ = []
 
@@ -32,7 +35,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], ['financial_filings'])
         existing[jobs[0].key] = ('complete', '', 0)
         ready = _remaining(jobs, existing)
-        self.assertEqual({j.identity for j in jobs if ready.get(j.key) == 0}, new - {'financial_filings'})
+        self.assertEqual({j.identity for j in jobs if ready.get(j.key) == 0}, {'financial_replay'})
         inventory = [name for names in job._groups(False).values() for name in names]
         self.assertEqual(len(inventory), len(set(inventory)))
         self.assertEqual(len(job._groups(True)['values']), 6)
@@ -45,9 +48,30 @@ class ReplayTest(unittest.TestCase):
         self.assertNotIn('inday_regain_conf_persist', inventory)
         self.assertNotIn('dtop_stability', inventory)
 
+    def test_fresh_formula_handoff_includes_intraday_blocks_without_a_legacy_plan(self):
+        reports = Mock(spec=formula.StageReports, scope=None)
+        reports.job = next(j for j in _continuous() if j.identity == 'factor_formula_repair')
+        reports.namespace.side_effect = lambda key, legacy: f'maint_{key}'
+        reports.receipt_revisions.return_value = []
+        reports.confirmed = set()
+        self.guard.stage_reports = reports
+        name = formula._INTRADAY[0]
+        factor = Mock(factor_name=name, category1='hf_momentum')
+        factor.stored_dates.return_value = [20250422]
+        factor.stats_stored_dates.return_value = {}
+        root = SimpleNamespace(local=self.path.parent)
+        with (patch.object(formula, 'PATH', root), patch.object(job, 'PATH', root),
+              patch.object(formula, '_factor_groups', return_value=((name,), (), ())),
+              patch.object(formula.FactorCalculator, 'get', return_value=factor),
+              patch.object(formula.DataBlock, 'preprocess_lock', return_value=nullcontext()),
+              patch.object(formula.DataBlock, 'path_preprocess', return_value=self.path)):
+            self.assertEqual(formula.factor_formula_repair(self.guard, 0, 0)[0], 'complete')
+            _, blocks = job._formula_pending(self.guard, False)
+        self.assertEqual(blocks, {'fit/hf_momentum': [20250422], 'predict/hf_momentum': [20250422]})
+
     def test_period_receipts_survive_interruption_and_skip_completed_stages(self):
         plan = {'recent': [('cashflow', 20250630), ('balance', 20250630)],
-                'history': [('indicator', 20221231)], 'auxiliary': [('mainbz', 20251231)]}
+                'history': [('indicator', 20221231)], 'coverage': [('income', 20220630)]}
         table = Mock()
         table.path_exact.return_value = self.path
         data = pd.DataFrame(dict(secid=[1]))
@@ -59,14 +83,250 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual(source._execute(self.db, self.guard, 0)[0], 'complete')
             self.assertEqual(source._execute(self.db, self.guard, 0)[0], 'complete')
             self.assertEqual([c.args[0] for c in publish.call_args_list],
-                             ['cashflow', 'balance', 'balance', 'indicator', 'mainbz'])
+                             ['cashflow', 'balance', 'balance', 'indicator', 'income'])
             self.assertEqual(inventory.call_count, 3)
+
+    def test_contiguous_periods_even_with_absent_intermediate_files(self):
+        with patch.object(source.CALENDAR, 'today', return_value=20261213):
+            plans = source._targets()
+        self.assertEqual(len(plans['recent']), 44)
+        self.assertEqual(len(plans['coverage']), 136)
+        self.assertEqual(set(plans['coverage']), set(plans['recent'] + plans['history']))
+        self.assertIn(('cashflow', 20190331), plans['history'])
+        self.assertIn(('balance', 20130331), plans['history'])
+        self.assertEqual(len(plans['mainbz']), 24)
+        self.assertEqual(len(plans['dividend']), 48)
+        self.assertIn(('dividend', 20260930), plans['dividend'])
+        self.assertNotIn(('indicator', 20261231), plans['coverage'])
+        tasks = {j.identity: j for j in _continuous()}
+        self.assertNotIn('financial_mainbz', tasks['financial_replay'].after)
+        self.assertNotIn('financial_dividend', tasks['financial_replay'].after)
+
+    def test_adopt_frozen_legacy_coverage_and_strip_archived_rows(self):
+        table = Mock()
+        table.path_exact.return_value = self.path
+        for phase, key in [('recent', 'balance'), ('history', 'income')]:
+            ledger = source.Repair(self.db, self.guard, 0, revision=phase, scoped=True)
+            ledger.mark('plan', phase, {'items': [(key, 20240630)]})
+            ledger.mark('periods', f'{key}/20240630', {'rows': 1})
+            ledger.mark('complete', phase)
+        plan = {'coverage': [('balance', 20240630), ('cashflow', 20240630), ('income', 20240630)]}
+        archived = pd.DataFrame(dict(secid=[1, 2], _retained_disclosure=[False, True]))
+        with (patch.object(source, 'namespace', side_effect=lambda g, name, rev: name),
+              patch.object(source, '_targets', return_value=plan),
+              patch.object(source.DB, 'DBPath', return_value=table), patch.object(source, 'TS', Mock()),
+              patch.object(source.Load, 'df', side_effect=[archived, pd.DataFrame({'secid': [1]})]),
+              patch.object(source, 'fetch_period', return_value=pd.DataFrame({'secid': [1]})) as fetch,
+              patch.object(source, 'publish_period', return_value=True) as publish):
+            for _ in range(2):
+                self.assertEqual(source._execute(self.db, self.guard, 0)[0], 'complete')
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], ['cashflow'])
+            self.assertEqual([c.args[0] for c in publish.call_args_list], ['balance', 'cashflow'])
+            self.assertEqual(publish.call_args_list[0].args[2].to_dict('list'), {'secid': [1]})
+
+    def test_formula_handoff_preserves_finished_stat_batches_and_splits_late_fcfe(self):
+        root = self.path.parent
+        path = root / 'machine' / 'stock_factor_formulas_v1' / 'progress-v2.sqlite'
+        path.parent.mkdir(parents=True)
+        days = [20250901, 20250902, 20261008]
+        name = 'fcfetop_qtr'
+        with closing(sqlite3.connect(path)) as db:
+            ledger = job.Repair(db, self.guard, 0)
+            ledger.mark('run', 'factors', {name: days})
+            ledger.mark('run', 'blocks', {'targets': [['fit', 'value'], ['predict', 'value']]})
+            ledger.mark('stage_complete', 'fit/value')
+            ledger.mark('stats-plan', name, {'daily': days})
+            ledger.mark('stats', name + '/daily/20250901-20250901')
+        factor = Mock(category1='value')
+        factor.stats_stored_dates.return_value = {'daily': days, 'weekly': days}
+        with (patch.object(job, 'PATH', Mock(local=root)), patch.object(job, 'MACHINE', SimpleNamespace(name='machine')),
+              patch.object(job.FactorCalculator, 'get', return_value=factor)):
+            current, blocks = job._formula_pending(self.guard, False)
+            self.assertEqual(current[name], {'daily': days[1:2], 'weekly': days[:2]})
+            self.assertEqual(blocks, {'predict/value': days[:2]})
+            late, blocks = job._formula_pending(self.guard, True)
+            self.assertEqual(late[name], {'daily': days[2:], 'weekly': days[2:]})
+            self.assertEqual(blocks, {'predict/value': days[2:]})
+
+    def test_merge_changed_and_pending_statistics_once_per_frequency(self):
+        factor = Mock(factor_name='sample', db_key='sample')
+        dates = [20250901, 20250902, 20250903]
+        factor.stats_stored_dates.return_value = {'daily': Dates(dates), 'weekly': Dates(dates[1:])}
+        pending = {'sample': {'daily': dates[:2], 'weekly': dates[2:]}}
+        ledger = job.Repair(self.db, self.guard, 0)
+        with patch.object(job.DB, 'path', return_value=self.path):
+            for _ in range(2):
+                job._stats(ledger, [factor], {'sample': [dates[1]]}, pending=pending)
+        self.assertEqual([c.args[:2] for c in factor.update_periodic_stats.call_args_list],
+                         [('daily', dates[:2]), ('weekly', dates[1:])])
+
+    def test_formula_extension_uses_its_own_frozen_factor_and_block_plans(self):
+        path = self.path.parent / 'machine' / 'stock_factor_formulas_v1' / 'progress-v2.sqlite'
+        path.parent.mkdir(parents=True)
+        name = formula._INTRADAY[0]
+        with closing(sqlite3.connect(path)) as db:
+            old = job.Repair(db, self.guard, 0)
+            old.mark('run', 'complete')
+            old.mark('run', 'factors', {name: [20250829]})
+            old.mark('run', 'factors/20250901-20250902', {name: [20250901]})
+            old.mark('run', 'blocks/20250901-20250902', {'targets': [['fit', 'hf_momentum']]})
+        factor = Mock(category1='hf_momentum')
+        factor.stats_stored_dates.return_value = {'daily': [20250829, 20250901]}
+        with (patch.object(job, 'PATH', SimpleNamespace(local=self.path.parent)),
+              patch.object(job, 'MACHINE', SimpleNamespace(name='machine')),
+              patch.object(job, 'bounds', return_value=(20250901, 20250902)),
+              patch.object(job.FactorCalculator, 'get', return_value=factor)):
+            self.assertEqual(job._formula_pending(self.guard, False),
+                             ({name: {'daily': [20250901]}}, {'fit/hf_momentum': [20250901]}))
+
+    def test_old_auxiliary_item_receipt_moves_without_redownload(self):
+        prior = job.Repair(self.db, self.guard, 0, revision='maint_legacy', scoped=True)
+        prior.mark('plan', 'auxiliary', {'items': [('mainbz', 20251231)]})
+        prior.mark('periods', 'mainbz/20251231', {'rows': 3})
+        table = Mock()
+        table.path_exact.return_value = self.path
+        plan = {'mainbz': [('mainbz', 20251231), ('mainbz', 20241231)]}
+        rows = pd.DataFrame({'secid': [1, 2, 3]})
+        with (patch.object(source, '_targets', return_value=plan),
+              patch.object(source.DB, 'DBPath', return_value=table), patch.object(source, 'TS', Mock()),
+              patch.object(source.Load, 'df', return_value=rows),
+              patch.object(source, 'fetch_period', return_value=rows) as fetch,
+              patch.object(source, 'publish_period', return_value=True)):
+            self.assertEqual(source._execute(self.db, self.guard, 0, ('mainbz',))[0], 'complete')
+            self.assertEqual([c.args[:2] for c in fetch.call_args_list], [('mainbz', 20241231)])
+
+    def test_recursive_residual_style_uses_published_prior_regression_and_resumes(self):
+        days = [20250829, 20250901, 20250902, 20250903]
+        model = Mock(START_DATE=20050101)
+        frame = pd.DataFrame(dict(secid=[1], leverage=0., earnings_yield=0., growth=0., residual_volatility=0.))
+        model.calc_leverage.side_effect = lambda day: pd.Series([float(day == days[0])], index=[1])
+        model.calc_growth.return_value = model.calc_earnings_yield.return_value = pd.Series([0.], index=[1])
+        model.calc_model.return_value = frame, frame
+        model.calc_residual_volatility.side_effect = [InterruptedError(), pd.Series([1.], index=[1])]
+        targets = {('exp',): days[:3], ('coef', 'res'): days, ('cov', 'spec'): []}
+        with (patch.object(job, '_model_dates', side_effect=lambda keys, first: targets[keys]),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job, '_publish'), patch.object(job.DB, 'load', return_value=frame)):
+            def ledger(name):
+                return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+            def run(name, action):
+                action(ledger(name))
+            with self.assertRaises(InterruptedError):
+                job._risk_stages(self.guard, run, ledger)
+            self.assertTrue(ledger('exposure').read('chronology', str(days[1])))
+            self.assertEqual(job._risk_stages(self.guard, run, ledger), {days[0], days[2]})
+            self.assertEqual([c.args[0] for c in model.calc_model.call_args_list], days[1::2])
+            self.assertEqual(ledger('exposure').read('scope', 'regression'), days[1::2])
 
     def test_wait_for_provider_before_freezing_fcfe(self):
         upstream = pd.DataFrame(dict(secid=range(100), fcfe=np.nan))
         with (patch.object(job.DB, 'load', return_value=upstream), patch.object(job, '_freeze') as freeze):
             self.assertEqual(job._execute(self.db, self.guard, 0, job._FCFE)[0], 'waiting on data')
             freeze.assert_not_called()
+
+    def test_retired_exposure_without_regression_repairs_next_session_and_style(self):
+        path = self.path.parent / 'machine' / 'financial_pit_920985_v1' / 'progress.sqlite'
+        path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(path)) as old:
+            job.Repair(old, self.guard, 0, revision='previous', scoped=True).mark('exposure', '20250829')
+        model = Mock(START_DATE=20050101)
+        frame = pd.DataFrame(dict(secid=[1], leverage=0., earnings_yield=0., growth=0.))
+        model.calc_leverage.return_value = model.calc_growth.return_value = pd.Series([0.], index=[1])
+        model.calc_earnings_yield.return_value = pd.Series([0.], index=[1])
+        model.calc_model.return_value = frame, frame
+        stored = {'exp': [20250829], 'coef': [20250901], 'res': [20250901], 'cov': [20250902], 'spec': []}
+
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        def run(name, execute):
+            execute(ledger(name))
+
+        with (patch.object(job, 'PATH', SimpleNamespace(local=self.path.parent)),
+              patch.object(job, 'MACHINE', SimpleNamespace(name='machine')),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job.DB, 'dates', side_effect=lambda src, key: stored[key.split('_')[-1]]),
+              patch.object(job.DB, 'load', return_value=frame), patch.object(job, '_publish') as publish):
+            self.assertEqual(job._risk_stages(self.guard, run, ledger), {20250829})
+            model.calc_model.assert_called_once_with(20250901)
+            model.calc_common_risk.assert_called_once_with(20250902)
+            self.assertNotIn('tushare_cne5_exp', [c.args[3] for c in publish.call_args_list])
+            self.assertEqual(ledger('exposure').read('scope', 'regression'), [20250901])
+
+    def test_interrupted_legacy_replace_and_intent_are_not_completed_regressions(self):
+        path = self.path.parent / 'machine' / 'financial_pit_920985_v1' / 'progress.sqlite'
+        path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(path)) as db:
+            old = job.Repair(db, self.guard, 0)
+            old.mark('scope', 'manifest', {'exposures': [20250829, 20250901, 20250902]})
+            old.mark('exposure', '20250829')
+            old.mark('regression', '20250901')
+        ledger = job.Repair(self.db, self.guard, 0, revision='prior', scoped=True)
+        ledger.mark('regression_writes', '20250901')
+        with (patch.object(job, 'PATH', SimpleNamespace(local=self.path.parent)),
+              patch.object(job, 'MACHINE', SimpleNamespace(name='machine'))):
+            self.assertEqual(job._prior_risk(ledger), ([20250829, 20250901], []))
+            ledger.mark('regression_done', '20250901')
+            self.assertEqual(job._prior_risk(ledger), ([20250829, 20250901], [20250901]))
+
+    def test_contracted_range_reuses_exposure_outputs_without_writing_outside_it(self):
+        previous = job.Repair(self.db, self.guard, 0, revision='wide', scoped=True)
+        previous.mark('scope', 'style', [20250829, 20250901, 20250903])
+        previous.mark('scope', 'regression', [20250829, 20250902])
+        previous.mark('complete', 'exposure')
+        model = Mock(START_DATE=20050101)
+
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True, prior_revisions=['wide'])
+
+        def run(name, execute):
+            if name != 'exposure':
+                execute(ledger(name))
+
+        with (patch.object(job, 'bounds', return_value=(20250901, 20250902)),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job.DB, 'dates', return_value=[20250829, 20250901, 20250902, 20250903]),
+              patch.object(job, '_publish') as publish):
+            self.assertEqual(job._risk_stages(self.guard, run, ledger), {20250901})
+            self.assertEqual({c.args[4] for c in publish.call_args_list}, {20250901, 20250902})
+            self.assertEqual(ledger('exposure').read('scope', 'regression'), [20250829, 20250902])
+            model.calc_leverage.assert_not_called()
+
+    def test_extension_bounds_factors_regressions_risk_and_labels(self):
+        first, last = 20250901, 20250902
+        outside = [20250829, 20250903]
+        factor = Mock()
+        factor.stored_dates.return_value = [first, last]
+        model = Mock(START_DATE=20050101)
+        values = pd.Series([0.], index=[1])
+        frame = pd.DataFrame(dict(secid=[1], leverage=0., earnings_yield=0., growth=0., residual_volatility=0.))
+        model.calc_leverage.return_value = model.calc_growth.return_value = values
+        model.calc_earnings_yield.return_value = model.calc_residual_volatility.return_value = values
+        model.calc_model.return_value = frame, frame
+
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        def run(name, execute):
+            execute(ledger(name))
+
+        ledger('prior').mark('exposure_writes', '20250829')
+        with (patch.object(job, 'bounds', return_value=(first, last)),
+              patch.object(job, '_groups', return_value={'values': ['sample']}),
+              patch.object(job, '_formula_pending', return_value=({}, {})),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job.DB, 'dates', return_value=[*outside, first, last]),
+              patch.object(job.DB, 'load', return_value=frame), patch.object(job, '_publish') as publish,
+              patch.object(job, '_label_dates', return_value=outside)):
+            job._freeze(self.guard, False)
+            factor.stored_dates.assert_called_once_with(start=first, end=last)
+            self.assertEqual(job._risk_stages(self.guard, run, ledger), set())
+            model.calc_model.assert_called_once_with(first)
+            self.assertEqual([c.args[0] for c in model.calc_leverage.call_args_list], [first, last])
+            self.assertEqual([c.args[0] for c in model.calc_common_risk.call_args_list], [first, last])
+            self.assertTrue(job._labels(ledger('labels'), self.guard, [first]))
+            self.assertEqual({c.args[4] for c in publish.call_args_list}, {first, last})
 
     def test_restart_only_writes_changed_dates_and_keeps_downstream_intent(self):
         name = 'ratio_cash'

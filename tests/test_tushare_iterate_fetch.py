@@ -21,10 +21,9 @@ def _pages(n_pages: int , limit: int):
     """Return a callable that yields ``n_pages`` frames, then an empty frame."""
     def api(**kwargs) -> pd.DataFrame:
         offset = int(kwargs['offset'])
-        page = offset // limit
-        if page >= n_pages:
-            return pd.DataFrame(columns=["page", "value"])
-        return pd.DataFrame({'page': [offset] , 'value': [page]})
+        size = int(kwargs['limit'])
+        n = n_pages * limit
+        return pd.DataFrame({'page': range(n), 'value': range(n)}).iloc[offset:offset+size]
     return api
 
 
@@ -53,7 +52,7 @@ class IterateFetchResumeTest(unittest.TestCase):
         # Reproduce the old handler, which stored next_offset one page too far.
         metadata_path = first.metadata_path
         metadata = json.loads(metadata_path.read_text())
-        self.assertEqual(metadata['next_offset'] , cap * limit)
+        self.assertEqual(metadata['next_offset'] , cap * (limit - 1))
         metadata['next_offset'] = (cap + 1) * limit
         metadata_path.write_text(json.dumps(metadata))
 
@@ -68,18 +67,18 @@ class IterateFetchResumeTest(unittest.TestCase):
         else:
             self.fail('paginated fetch did not finish')
         result = pd.concat(frames , ignore_index = True)
-        self.assertEqual(result['page'].tolist() , [i * limit for i in range(n_pages)])
+        self.assertEqual(result['page'].tolist() , list(range(n_pages * limit)))
         self.assertFalse(fetcher.breakpoint_path.exists())
 
     def test_no_columns_preserves_partial_pages_and_failed_offset(self):
         def api(**kwargs):
             if kwargs['offset'] == 0:
-                return pd.DataFrame({'page': [0]})
+                return pd.DataFrame({'page': range(10)})
             return pd.DataFrame()
         fetcher = self._fetcher(api)
-        with self.assertRaisesRegex(ValueError, 'no columns.*offset=10'):
+        with self.assertRaisesRegex(ValueError, 'no columns.*offset=9'):
             fetcher.fetch()
-        self.assertEqual(json.loads(fetcher.metadata_path.read_text())['next_offset'], 10)
+        self.assertEqual(json.loads(fetcher.metadata_path.read_text())['next_offset'], 9)
         self.assertTrue(list(fetcher.breakpoint_path.glob('bkpt.*.feather')))
 
     def test_valid_empty_page_keeps_schema(self):
@@ -92,11 +91,9 @@ class IterateFetchResumeTest(unittest.TestCase):
 
         def api(**kwargs) -> pd.DataFrame:
             offset = int(kwargs['offset'])
-            if offset == 20 and not api.allow_20:
+            if offset == 18 and not api.allow_20:
                 raise RuntimeError('最多访问')
-            if offset >= 30:
-                return pd.DataFrame(columns=["page", "value"])
-            return pd.DataFrame({'page': [offset]})
+            return pd.DataFrame({'page': range(30)}).iloc[offset:offset+int(kwargs['limit'])]
         api.allow_20 = False
 
         fetcher = self._fetcher(api , limit = limit , max_fetch_times = 10)
@@ -105,7 +102,27 @@ class IterateFetchResumeTest(unittest.TestCase):
 
         api.allow_20 = True
         result = self._fetcher(api , limit = limit , max_fetch_times = 10).fetch()
-        self.assertEqual(result['page'].tolist() , [0 , 10 , 20])
+        self.assertEqual(result['page'].tolist() , list(range(30)))
+
+    def test_silent_cap_and_legacy_cache(self):
+        data = pd.DataFrame({'page': range(19), 'null': None})
+        def api(offset, limit, **kwargs):
+            return data.iloc[offset:offset+min(limit, 4)]
+        f = self._fetcher(api)
+        f.init_path()
+        f.write_metadata({'next_offset': 10, 'breakpoints': [0]})
+        with self.assertRaises(IterateFetchPageLimit):
+            f.fetch()
+        self.assertEqual(json.loads(f.metadata_path.read_text())['next_offset'], 9)
+        result = self._fetcher(api, max_fetch_times=10).fetch()
+        self.assertEqual(result.page.tolist(), list(range(19)))
+        self.assertIn('null', result)
+
+    def test_offset_limit_is_not_an_ordinary_page_cap(self):
+        def api(**kwargs):
+            raise RuntimeError('offset不能大于100000')
+        with self.assertRaisesRegex(ValueError, 'OFFSET LIMIT.*IterateFetchTest.*period.*offset=0.*partitions'):
+            self._fetcher(api).fetch()
 
     def test_cap_without_breakpoint_still_raises(self):
         fetcher = self._fetcher(_pages(5 , 10) , breakpoint = False)

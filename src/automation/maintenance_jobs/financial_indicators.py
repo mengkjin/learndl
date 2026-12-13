@@ -120,7 +120,11 @@ def _repair(ledger, factor, day, targets):
         if not same.all():
             original.loc[mask, name] = updated
             # A restart after the atomic replace must still refresh statistics and blocks.
-            ledger.mark('writes', item)
+            ledger.mark('writes', item, {
+                'missing': int((previous.notna() & updated.isna()).sum()),
+                'filled': int((previous.isna() & updated.notna()).sum()),
+                'revised': int((~same & previous.notna() & updated.notna()).sum()),
+            })
             ledger.publish(factor.validate_value(original, day, strict=True),
                            factor.db_src, factor.db_key, day, guard=False)
         ledger.mark('values', item, bool(ledger.read('writes', item)))

@@ -209,63 +209,64 @@ repair scope. Declare prerequisites in the order the handler can verify them;
 the runner stops a stage if its prerequisites have not reached completion.
 
 The minute downstream and formula repairs reuse their existing ledgers and
-backup files. The formula repair processes base values, dependent values,
-statistics and DataBlocks under `stock_factor_formulas_v1/progress-v2.sqlite`.
+backup files. The formula repair keeps the v2 value receipts in
+`stock_factor_formulas_v1/progress-v2.sqlite`. It finishes the nonfinancial
+inputs and transfers outstanding statistics and blocks to the unified replay.
+Use `financial_replay` as the completion prerequisite for these derived outputs.
 The separate fund holding job audits all expected historical dates for the
 12 holding factors, rewrites changed values, fills recoverable gaps, updates
 eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
-The `financial_filings` job uses the daily financial pager. It checks recent
-core statements first (2024 Q1 through 2026 Q3), then the earlier periods
-identified in the audit, then main-business and dividend partitions.
-Each phase freezes its stored periods. A priority update that replaced a
-file during acquisition causes a retry. Checkpoints precede requests and
-publication. See [download checks](../../doc/modules/data_pipeline.md#tushare-downloadtushare).
+The first job, `financial_filings`, verifies the four core tables. It reuses
+the original recent and history stages. The coverage stage accepts their
+published receipts, strips any legacy appended disclosures and fills every
+intervening quarter through the last closed period at plan creation. Start
+periods are 2012 Q4 for balance, 2018 Q4 for cash flow, 2019 Q4 for income
+and 2021 Q4 for indicators. Missing partitions enter the worklist too.
+A competing daily publication causes a retry and invalidates any cached
+pages from before that publication. Checkpoints precede each request and
+publication. Daily downloads own subsequent reporting periods.
 
-The independent `financial_replay` job waits for source recovery and the
-earlier targeted repairs. It freezes existing dates for financial factors
-and announcement signals and compares them in dependency order. A durable
-write intent tracks each changed partition through statistics and existing
-fit and predict DataBlocks. Changes to leverage, growth or earnings yield
-also schedule the next stored regression and affected 504-session risk
-windows from the first stored CNE5 date (2005 onward). After regression,
-the replay clears cached risk inputs before computing residual volatility,
-announcement returns and the affected 5, 10 and 20-session residual labels.
-It preserves raw returns and refreshes the corresponding `y` and `y_lag0`
-blocks. Each new task uses its own machine-local revision directory and
-`progress.sqlite`. Existing task and stage revisions stay unchanged.
+`financial_mainbz` (annual from 2002) and `financial_dividend` (quarterly
+from 2014 Q4) independently adopt the former auxiliary receipts. A failed
+query is visible in the maintenance error notification and does not block
+core replay. For an OFFSET LIMIT error, inspect the endpoint, filters,
+offset and limit. Add a verified partition strategy before retrying.
+See [download checks](../../doc/modules/data_pipeline.md#tushare-downloadtushare).
+
+`financial_replay` absorbs the previously pending `financial_pit_920985`
+and `financial_indicators_2025` work. The former tasks no longer dispatch.
+The replay waits for core filings, formula inputs and the completed
+600816 and 302132 corrections. It compares existing financial factors,
+announcement signals and composites in dependency order. It merges changed
+dates with unfinished formula statistics by factor and frequency, skipping
+completed batches unless values changed. Existing fit/predict blocks are
+rebuilt once per frame and category for the union of pending and changed
+dates. Previously completed source and formula receipts stay intact.
+
+The exposure stage advances in trading-day order. Recompute leverage, growth
+and earnings yield and, when prior residuals changed, residual volatility
+using the preceding 252 sessions. Publish each changed exposure and the
+next stored session's regression and residuals before closing the date.
+The replay imports the previous 920985 exposure and regression receipts,
+including exposures still awaiting a regression. Additional replay ranges
+limit output dates while retaining historical inputs for calculations.
+Durable write intents survive an interruption between publications. Rebuild
+affected 504-session covariance and specific-risk windows, residual factors,
+announcement returns, 5/10/20-session residual labels and corresponding
+`style`, `y` and `y_lag0` blocks. Price returns remain intact.
 
 The six FCFE valuation factors from October 2026 onward have a separate
-`financial_fcfe_2026q3` replay, pending 80% issuer coverage in the local
-Q3 indicator table. Daily updates keep polling this period beyond the
+`financial_fcfe_2026q3` replay. The latest Q3 indicator filing must have
+an unambiguous FCFE for at least 80% of issuers listed at quarter end.
+Missing issuers count against coverage. Daily updates keep polling this period beyond the
 usual three quarters while latest vendor coverage is below threshold. For October 2026
 through April 2027, a full-universe FCFE result can be sparse if at least
 98% of the universe has visible Q3 filings without FCFE and the corresponding
 values are missing. The validator logs the outage and rejects infinities.
 Other factors retain normal validation.
-
-The `financial_pit_920985` job replays stored outputs affected by the
-2025-06-30 indicator conflict. It starts on the original disclosure date and
-freezes its scope before the next complete indicator disclosure, with a latest
-audit date of 2026-12-07. It repairs the three quality factors and their stored
-statistics, CNE5 leverage exposure, next-session factor returns and residuals,
-and covariance and specific risk whose 504-session windows use those returns.
-It refreshes existing `quality` and `style` DataBlocks for fitting and
-prediction. Factor evaluation reads these exposures through the live data interface. Receipts live in `financial_pit_920985_v1/progress.sqlite` under the
-machine-local maintenance root.
-
-The `financial_indicators_2025` job follows `factor_formula_repair`. It freezes
-the affected Beijing securities and existing factor partitions from the first
-disputed announcement for each input through 2026-12-11. It reads the
-2024 annual indicators and the 2025 first-quarter and half-year filings. It
-reconciles each field at the observation date. Industry ranks and normalized
-valuation composites can also change peer values. Only changed partitions trigger statistics updates and
-rebuilds of existing dates in the `quality`, `earning`, `growth` and `value`
-fit and predict DataBlocks. Write intents and completion receipts in the
-machine-local `financial_indicators_2025_v1/progress.sqlite` preserve pending
-downstream work across interruptions. Vendor partitions remain unchanged.
 
 The independent `financial_pit_600816` job uses the reviewed 2019-12-31 balance
 sheet announced on 2020-04-30. It intersects the frozen 600816 valuation replay
@@ -290,8 +291,7 @@ with the audited input,
 then refreshes existing statistics and the affected dates of the `value`
 DataBlocks. Stage and item receipts are in
 `financial_pit_302132_v1/progress.sqlite` under the machine-local maintenance root.
-An unfinished formula rebuild discards its private `value` shards after the
-financial replay ledger changes, so a later publication cannot restore stale slices.
+The consolidated replay stages new shards independently of legacy formula staging.
 
 The independent `citic_industry_repair` stages fetch CITIC level-one index
 histories in bounded requests, then fill absent keys or null closes in both

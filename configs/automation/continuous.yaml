@@ -6,7 +6,17 @@ tasks:
     stages:
       recent: {revision: v1}
       history: {revision: v1, after: [recent]}
-      auxiliary: {revision: v1, after: [history]}
+      coverage: {revision: v1, after: [history]}
+  - id: financial_mainbz
+    revision: financial_mainbz_v1
+    handler: src.automation.maintenance_jobs.financial_filings:main_business
+    stages:
+      mainbz: {revision: v1}
+  - id: financial_dividend
+    revision: financial_dividend_v1
+    handler: src.automation.maintenance_jobs.financial_filings:dividends
+    stages:
+      dividend: {revision: v1}
   - id: model_archive_reconcile
     revision: model_archive_reconcile_v1
     handler: src.automation.artifact_exchange.model_reconcile:run
@@ -63,7 +73,30 @@ tasks:
       base_formulas: {revision: v1}
       first_dependents: {revision: v1, after: [base_formulas]}
       second_dependents: {revision: v1, after: [first_dependents]}
-      statistics: {revision: v1, after: [second_dependents]}
+      # Remaining statistics and blocks now have a single owner, financial_replay.
+      statistics: {revision: retired}
+      datablocks: {revision: retired}
+  - id: financial_replay
+    revision: financial_replay_v1
+    handler: src.automation.maintenance_jobs.financial_replay:run
+    after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
+    stages:
+      values: {revision: v1}
+      components: {revision: v1, after: [values]}
+      composite: {revision: v1, after: [components]}
+      exposure: {revision: v1}
+      risk: {revision: v1, after: [exposure]}
+      labels: {revision: v1, after: [exposure]}
+      residuals: {revision: v1, after: [exposure]}
+      statistics: {revision: v1, after: [composite, residuals]}
+      datablocks: {revision: v1, after: [statistics, risk, labels]}
+  - id: financial_fcfe_2026q3
+    revision: financial_fcfe_2026q3_v1
+    handler: src.automation.maintenance_jobs.financial_replay:recover_fcfe
+    after: [financial_replay]
+    stages:
+      values: {revision: v1}
+      statistics: {revision: v1, after: [values]}
       datablocks: {revision: v1, after: [statistics]}
   - id: fund_holding_repair
     revision: holding_disclosures_v1
@@ -72,59 +105,8 @@ tasks:
       values: {revision: v1}
       stats: {revision: v1, after: [values]}
       blocks: {revision: v1, after: [stats]}
-  - id: financial_pit_920985
-    revision: financial_pit_920985_v1
-    handler: src.automation.maintenance_jobs.financial_pit:run
-    stages:
-      values: {revision: v1}
-      statistics: {revision: v1, after: [values]}
-      exposure: {revision: v1}
-      regression: {revision: v1, after: [exposure]}
-      risk: {revision: v1, after: [regression]}
-      blocks/fit/quality: {revision: v1, after: [values]}
-      blocks/predict/quality: {revision: v1, after: [values]}
-      blocks/fit/style: {revision: v1, after: [exposure]}
-      blocks/predict/style: {revision: v1, after: [exposure]}
   - id: alpha158_backfill
     revision: alpha158_daily_v1
     handler: src.automation.maintenance_jobs.alpha158:run
     stages:
       values: {revision: v1}
-  - id: financial_indicators_2025
-    revision: financial_indicators_2025_v1
-    handler: src.automation.maintenance_jobs.financial_indicators:run
-    after: [factor_formula_repair]
-    stages:
-      values: {revision: v1}
-      statistics: {revision: v1, after: [values]}
-      blocks/fit/quality: {revision: v1, after: [values]}
-      blocks/predict/quality: {revision: v1, after: [values]}
-      blocks/fit/value: {revision: v1, after: [values]}
-      blocks/predict/value: {revision: v1, after: [values]}
-      blocks/fit/earning: {revision: v1, after: [values]}
-      blocks/predict/earning: {revision: v1, after: [values]}
-      blocks/fit/growth: {revision: v1, after: [values]}
-      blocks/predict/growth: {revision: v1, after: [values]}
-  - id: financial_replay
-    revision: financial_replay_v1
-    handler: src.automation.maintenance_jobs.financial_replay:run
-    after: [financial_filings, financial_indicators_2025, financial_pit_600816, financial_pit_302132, financial_pit_920985]
-    stages:
-      values: {revision: v1}
-      components: {revision: v1, after: [values]}
-      composite: {revision: v1, after: [components]}
-      exposure: {revision: v1}
-      regression: {revision: v1, after: [exposure]}
-      risk: {revision: v1, after: [regression]}
-      labels: {revision: v1, after: [regression]}
-      residuals: {revision: v1, after: [regression]}
-      statistics: {revision: v1, after: [composite, residuals]}
-      datablocks: {revision: v1, after: [statistics, risk, labels]}
-  - id: financial_fcfe_2026q3
-    revision: financial_fcfe_2026q3_v1
-    handler: src.automation.maintenance_jobs.financial_replay:recover_fcfe
-    after: [financial_filings, financial_indicators_2025]
-    stages:
-      values: {revision: v1}
-      statistics: {revision: v1, after: [values]}
-      datablocks: {revision: v1, after: [statistics]}

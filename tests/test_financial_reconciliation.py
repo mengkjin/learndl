@@ -37,6 +37,17 @@ class FinancialReconciliationTest(unittest.TestCase):
             preferred = self.rows.assign(update_flag=['99', '1'])
             self.assertEqual(fin._select_pit_rows(preferred, 'fcfe', 20250829, 'indicator').iloc[0, 0], 100.)
 
+    def test_current_alias_fallback_needs_unique_report_and_agreed_net_financing(self):
+        # Both aliases carry revised FCFF and FCFE but the same net borrowing.
+        rows = self.rows.assign(fcff=[70., 101.], fcfe=[90., 121.])
+        with patch.object(fin.CF, 'get', return_value=self.cashflow):
+            for source in (rows, rows.iloc[::-1]):
+                self.assertEqual(fin._select_pit_rows(source, 'fcfe', 20250829, 'indicator').iloc[0, 0], 121.)
+            for ambiguous in (rows.assign(fcff=[73., 101.]), rows.assign(ts_code='920985.BJ')):
+                self.assertTrue(fin._select_pit_rows(ambiguous, 'fcfe', 20250829, 'indicator').fcfe.isna().all())
+            exact = rows.assign(fcff=[100., 101.], fcfe=[120., 121.])
+            self.assertEqual(fin._select_pit_rows(exact, 'fcfe', 20250829, 'indicator').iloc[0, 0], 120.)
+
     def test_legacy_numeric_exchange_codes_and_zero_inventory(self):
         for secid, symbol in [(1, '000001.SZ'), (600001, '600001.SH')]:
             for before, after in [(secid, symbol), (symbol, secid)]:

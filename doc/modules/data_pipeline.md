@@ -419,9 +419,24 @@ from src.data.download import TushareDataDownloader
 TushareDataDownloader.update()           # incremental update of all registered fetchers
 TushareDataDownloader.rollback(date)     # rollback to a specific date
 ```
-The nine period-based financial downloads share [a verified pager](../../src/data/download/tushare/basic/financial.py). Every continuation overlaps the previous page by one row and advances by the actual result length. A final offset probe confirms termination. A missing boundary, changed schema, wrong reporting period or repeated page aborts the partition. Core tables check key fields, listed-company coverage for mature reports, and changes against stored data. Field availability warnings can coexist with a complete page sequence.
+All existing Tushare offset downloads, including the nine financial endpoints,
+use [TushareIterateFetcher](../../src/data/download/tushare/basic/fetcher.py).
+Pages overlap by one row and advance by the actual result length. A separate
+probe verifies the end. Repeated pages, unstable boundaries, malformed
+schemas and wrong report periods fail the query. Resume caches include
+the paging strategy and raw pages. Incompatible caches restart just that
+query. Per-call page budgets count newly accepted pages.
 
-Changed partitions retain a content-addressed copy under `.filing_history` next to the live file. Core tables also keep earlier disclosure identities omitted by the vendor. Rows marked `_retained_disclosure` participate in historical queries and are excluded from the next vendor coverage baseline. The source job compares file identity inside the writer lock before publication. See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
+[Financial downloads](../../src/data/download/tushare/basic/financial.py)
+use the latest complete vendor snapshot. No extra historical rows or
+`.filing_history` links are created. Coverage changes are diagnostic.
+Malformed or unexpectedly empty responses never displace a stored partition.
+The writer checks for a concurrent daily publication before replacement.
+For the audited 2002–2024 main-business annuals exceeding offset 100000,
+fetch P/D/I/S separately and verify the accessible unfiltered rows including
+multiplicities. An unknown overflow or overflowing slice raises
+`TushareOffsetError` with its filters and cursor. Never treat the ceiling as EOF.
+See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
 
 Fetcher tasks live in `download/tushare/task/t*.py` and are discovered dynamically via `TushareFetcher.load_tasks()`.
 
