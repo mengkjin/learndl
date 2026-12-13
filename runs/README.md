@@ -4,6 +4,10 @@
 
 服务器项目升级可运行 `bash runs/install_schedules.sh upgrade`。有新提交时先清理拉取，再立即检查 Watchdog 差异。没有差异直接完成；有差异则显示精简 diff 并重新进行 sudo 认证，无需输入 y，登记后退出。补丁和安装由后台处理。SSH 用法见[服务器升级说明](../configs/automation/README.md#一条命令升级服务器)。
 
+## 项目检查
+
+在项目根目录使用 `.venv/bin/python -m runs.check_project`。入口运行 unittest、浏览器脚本的 Node 语法检查、Ruff、Pyright 和 Python 模块声明检查。各项检查均会运行，任一项失败即返回非零。可用 `--tests tests.factors.test_factor_groups` 只筛选 Python 测试范围。
+
 ## 手动训练六个因子时序模型
 
 六个 `factorseq_*_verify` 已直接登记到 `configs/schedule/worklist.yaml`，由普通闲时训练启动，无需准备脚本。对应 schedule 在训练启动时读取服务器 `results/custom/factor_sequence/20261031_factor_sequence_verify_01` 的已审计数据和冻结历史切分，每个候选一个模型根目录，固定种子 17、每期 3 epoch。缺少源数据、审计或切分时明确失败。日期沿用该运行，不自动延长至今天。已有其他 worklist 项保留。

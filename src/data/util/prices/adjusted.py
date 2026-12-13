@@ -376,21 +376,16 @@ def replace_day_chain(quotes: Mapping[int, pd.DataFrame]) -> None:
     if any(int(CALENDAR.td(current, -1)) != previous
            for previous, current in zip(dates, dates[1:])):
         raise ValueError('Replacement quote sessions must be contiguous')
-    from src.data.loader import TRADE
-
-    try:
-        with price_lock():
-            if not DB.path('trade', 'adjprice', anchor).is_file():
-                raise ValueError('Adjusted-price anchor disappeared before publication')
-            latest = DBPath('trade', 'adjprice').max_date(cache=False)
-            if latest > dates[-1]:
-                raise ValueError(f'Adjusted prices are already published through {latest}; replacement would leave a stale suffix')
-            verified: set[int] = set()
-            actions: list = []
-            for date in dates:
-                atomic_frame(quotes[date], DB.path('trade', 'day', date))
-                DBPath('trade', 'day').clear_date_cache()
-                _ensure_adjprice(date, force=True, reason='rollback', verified=verified, actions=actions)
-            log_summary('rollback', actions)
-    finally:
-        TRADE.clear_all()
+    with price_lock():
+        if not DB.path('trade', 'adjprice', anchor).is_file():
+            raise ValueError('Adjusted-price anchor disappeared before publication')
+        latest = DBPath('trade', 'adjprice').max_date(cache=False)
+        if latest > dates[-1]:
+            raise ValueError(f'Adjusted prices are already published through {latest}; replacement would leave a stale suffix')
+        verified: set[int] = set()
+        actions: list = []
+        for date in dates:
+            atomic_frame(quotes[date], DB.path('trade', 'day', date))
+            DBPath('trade', 'day').clear_date_cache()
+            _ensure_adjprice(date, force=True, reason='rollback', verified=verified, actions=actions)
+        log_summary('rollback', actions)

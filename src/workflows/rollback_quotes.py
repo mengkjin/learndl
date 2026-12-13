@@ -7,6 +7,7 @@ from hashlib import sha256
 import pandas as pd
 
 from src.automation.scheduling.rollback_control import RollbackWindow
+from src.data import DATAVENDOR
 from src.data.util.prices import adjusted
 from src.proj import CALENDAR, DB
 from src.proj.db.interface.db_path import DBPath
@@ -48,7 +49,10 @@ def quote_stage(window: RollbackWindow, quotes: Mapping[int, pd.DataFrame]) -> R
 
     def write() -> None:
         check_cutoff()
-        adjusted.replace_day_chain(frames)
+        try:
+            adjusted.replace_day_chain(frames)
+        finally:
+            DATAVENDOR.TRADE.clear_all()
 
     def verify() -> None:
         check_cutoff()

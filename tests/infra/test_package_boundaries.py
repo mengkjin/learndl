@@ -10,6 +10,20 @@ from unittest.mock import patch, Mock
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def imported_modules(path: Path, node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    if not node.level:
+        return [node.module] if node.module else []
+    package = path.relative_to(ROOT).parent.parts
+    prefix = package[:len(package) - node.level + 1]
+    if node.module:
+        return ['.'.join((*prefix, node.module))]
+    return ['.'.join((*prefix, alias.name)) for alias in node.names]
+
+
 class PackageBoundaryTest(unittest.TestCase):
     def test_data_and_delivery_dependency_directions(self):
         rules = [
@@ -22,10 +36,15 @@ class PackageBoundaryTest(unittest.TestCase):
         for directory, forbidden in rules:
             for path in (ROOT / directory).rglob('*.py'):
                 for node in ast.walk(ast.parse(path.read_text())):
-                    names = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names] if isinstance(node, ast.Import) else []
-                    for name in names:
-                        if name:
-                            self.assertFalse(name.startswith(forbidden), f'{path}: {name}')
+                    for name in imported_modules(path, node):
+                        self.assertFalse(any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden),
+                                         f'{path}: {name}')
+
+    def test_relative_imports_resolve_within_the_repository(self):
+        source = ROOT / 'src/data/preprocess/fixture.py'
+        code = 'from ...automation import maintenance_stages\nfrom ... import api\nfrom . import core'
+        modules = [name for node in ast.parse(code).body for name in imported_modules(source, node)]
+        self.assertEqual(modules, ['src.automation', 'src.api', 'src.data.preprocess.core'])
 
     def test_shared_bootstrap_is_lightweight(self):
         subprocess.run([sys.executable, '-c', """

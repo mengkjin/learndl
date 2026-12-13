@@ -272,3 +272,9 @@
     - src/data/update/custom/min_chars/
     - scripts/2_data/.4_backfill_min_chars.py
     - scripts/2_data/.5_recalc_min_chars_tag.py
+
+- doc: runs/README.md
+  sources:
+    - runs/check_project.py
+    - tests/infra/test_package_boundaries.py
+    - tests/factors/test_factor_groups.py
