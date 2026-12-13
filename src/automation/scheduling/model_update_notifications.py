@@ -67,6 +67,9 @@ def collect(store: RunStore, run: dict) -> Iterator[None]:
 
 
 def mark_phase(phase: str) -> None:
+    from .gpu_accounting import record_training_phase
+
+    record_training_phase(phase)
     if state := _current.get():
         from .recovery import record
         store, _, run_id = state

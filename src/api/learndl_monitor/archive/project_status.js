@@ -1,5 +1,5 @@
 /* Read-only code and patch status for the local checkout and synced hosts. */
-function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, showTasks, showDetails}) {
+function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, compute, computeHeading, computeContent, showTasks, showDetails}) {
   let data, localServer, error, pending, sampled = -Infinity, lang = language;
   const expanded = new Set();
   let selectedHost, remoteInspectHost;
@@ -11,6 +11,167 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     if (text != null) node.textContent = text;
     return node;
   };
+  let computeData, computeKey, computeRequest = 0, computeLoaded = 0, computeError = '', days = 1, uuid, interval;
+  const age = seconds => Number.isFinite(seconds) ? (seconds / 3600).toFixed(2) + ' h' : '—';
+  const number = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+  const shanghai = value => new Date(value * 1000).toLocaleString(lang === 'en' ? 'en-GB' : 'zh-CN',
+    {timeZone:'Asia/Shanghai', hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
+  const labels = {
+    single:['单任务','One run'], shared:['多任务共享','Shared'], idle:['无计算进程','No compute process'],
+    unknown:['归属未知','Unknown owner'], missing:['采样缺失','Missing observation'],
+    driver_missing:['驱动探针未安装','Driver probe unavailable'],
+    driver_timeout:['驱动探针超时','Driver probe timed out'], permission_denied:['设备读取权限不足','Device query permission denied'], driver_error:['驱动探针异常','Driver probe error'],
+    device_missing:['设备未报告','Device not reported'], metrics_unavailable:['设备指标不可用','Metrics unavailable'],
+    processes_unavailable:['进程查询不可用','Process query unavailable'],
+    unverified_process:['进程身份未核实','Unverified process'], no_observation:['无连续观测','No continuous observation'],
+    restart:['跨主机重启','Host restarted'], clock_change:['时钟变化','Clock changed'],
+    load:['数据载入','Data loading'], fit:['训练','Training'], evaluate:['评估','Evaluation'], save:['保存','Saving'],
+  };
+  const nameOf = key => labels[key] ? tr(...labels[key]) : key;
+  function useChart(trace) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 450 80');
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '80');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', tr('最近 15 分钟利用率','Utilization during the last 15 minutes'));
+    const latest = computeData.sampled_at;
+    let path = '', previous;
+    for (const sample of trace) {
+      if (!Number.isFinite(sample.utilization)) { previous = undefined; continue; }
+      const x = Math.max(0, Math.min(450, (sample.at - latest + 900) / 2));
+      const y = 78 - sample.utilization * .76;
+      path += (previous != null && sample.at - previous <= 60 ? ' L ' : ' M ') + x + ' ' + y;
+      previous = sample.at;
+    }
+    const line = document.createElementNS(svg.namespaceURI, 'path');
+    line.setAttribute('d', path);
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', 'currentColor');
+    line.setAttribute('stroke-width', '2');
+    svg.append(line);
+    return svg;
+  }
+  function renderCompute() {
+    if (!compute) return;
+    computeHeading.textContent = tr('GPU 算力','GPU Compute');
+    if (!compute.open) return;
+    const panel = element('div');
+    const period = element('label', tr('时段 ','Period '));
+    const ranges = element('select');
+    for (const [count, zh, en] of [[1,'24 小时','24 hours'],[7,'7 天','7 days'],[30,'30 天','30 days']]) {
+      const option = element('option', tr(zh,en));
+      option.value = count;
+      option.selected = count === days;
+      ranges.append(option);
+    }
+    ranges.onchange = () => { days = Number(ranges.value); interval = undefined; loadCompute(true); };
+    period.append(ranges);
+    panel.append(period);
+    if (computeError || !computeData || !Object.keys(computeData.devices || {}).length) {
+      const status = element('p', computeError || (computeData?.error ? nameOf(computeData.error) : '') || (computeData
+        ? tr('等待该服务器的 GPU 账本同步。','Waiting for GPU history from this server.')
+        : tr('正在读取 GPU 账本…','Loading GPU history…')));
+      status.setAttribute('role','status');
+      panel.append(status);
+      computeContent.replaceChildren(panel);
+      return;
+    }
+    const device = element('label', tr('设备 ','Device '));
+    const devices = element('select');
+    uuid = computeData.device;
+    for (const [key, index] of Object.entries(computeData.devices)) {
+      const option = element('option', 'GPU ' + index + ' · ' + key.slice(-8));
+      option.value = key;
+      option.selected = key === uuid;
+      devices.append(option);
+    }
+    devices.onchange = () => { uuid = devices.value; interval = undefined; loadCompute(true); };
+    device.append(devices);
+    panel.append(device);
+    const rows = computeData.rows.filter(row => row.uuid === uuid && row.end - row.start < 86400);
+    const span = computeData.end - computeData.start;
+    const counts = {single:0,shared:0,idle:0,unknown:0,missing:0};
+    let used = 0, low = 0, investigate = 0, peak = null;
+    for (const row of rows) {
+      for (const key of Object.keys(counts)) counts[key] += row.seconds[key];
+      used += row.utilization_seconds;
+      low += row.low_seconds;
+      investigate += row.investigate_seconds;
+      if (row.peak_mib != null) peak = Math.max(peak ?? 0, row.peak_mib);
+    }
+    const covered = counts.single + counts.shared + counts.idle + counts.unknown;
+    counts.missing = Math.max(0, span - covered);
+    const fields = element('dl');
+    const field = (key, value) => fields.append(element('dt', key), element('dd', value));
+    field(tr('采样覆盖','Coverage'), number(span ? covered / span * 100 : 0) + '%');
+    field(tr('加权利用率','Weighted utilization'), covered ? number(used / covered) + '%' : '—');
+    field(tr('显存峰值','Peak VRAM'), peak == null ? '—' : number(peak, 0) + ' MiB');
+    for (const [key, seconds] of Object.entries(counts)) field(nameOf(key), age(seconds));
+    field(tr('持续低利用率','Sustained low utilization'), age(low));
+    field(tr('待排查','Needs investigation'), age(investigate));
+    const fresh = Number.isFinite(computeData.sampled_at);
+    if (fresh) field(tr('最近采样（上海）','Latest sample (Shanghai)'), shanghai(computeData.sampled_at));
+    if (computeData.error) field(tr('最近采样状态','Latest observation status'), nameOf(computeData.error));
+    panel.append(fields);
+    const trace = computeData.trace.filter(point => point.uuid === uuid);
+    if (trace.length) {
+      panel.append(element('h3', tr('最近 15 分钟利用率','Utilization during the last 15 minutes')), useChart(trace));
+    }
+    if (rows.length) {
+      const details = element('label', tr('查看小时（上海） ','Inspect hour (Shanghai) '));
+      const select = element('select');
+      const reversed = [...rows].reverse();
+      if (!rows.some(row => row.start === interval)) interval = reversed[0].start;
+      for (const row of reversed) {
+        const option = element('option', shanghai(row.start) + ' · ' + shanghai(row.end));
+        option.value = row.start;
+        option.selected = row.start === interval;
+        select.append(option);
+      }
+      select.onchange = () => { interval = Number(select.value); renderCompute(); };
+      details.append(select);
+      panel.append(details);
+      const row = rows.find(item => item.start === interval);
+      const breakdown = element('dl');
+      for (const [key, value] of Object.entries({...row.seconds, ...row.reasons, ...row.stage_seconds})) {
+        if (value) breakdown.append(element('dt', nameOf(key)), element('dd', age(value)));
+      }
+      for (const [key, value] of Object.entries(row.run_seconds)) {
+        breakdown.append(element('dt', tr('运行 ','Run ') + key), element('dd', age(value)));
+      }
+      panel.append(breakdown);
+    }
+    computeContent.replaceChildren(panel);
+  }
+  async function loadCompute(force = false) {
+    if (!compute?.open || !selectedHost || compute.closest('[hidden]')) return;
+    const key = selectedHost + ':' + days + ':' + (uuid ?? '');
+    if (!force && key === computeKey && performance.now() - computeLoaded < 30000) return;
+    if (key !== computeKey) computeData = undefined;
+    computeLoaded = performance.now();
+    computeKey = key;
+    const request = ++computeRequest;
+    computeError = '';
+    if (!computeData) renderCompute();
+    try {
+      const query = new URLSearchParams({host:selectedHost,days});
+      if (uuid) query.set('device', uuid);
+      const value = await api('gpu-history?' + query);
+      if (request === computeRequest) {
+        computeData = value;
+        computeKey = selectedHost + ':' + days + ':' + (value.device ?? '');
+      }
+    } catch (_) {
+      if (request === computeRequest) computeError = tr('GPU 账本暂不可用。','GPU history is unavailable.');
+    } finally {
+      if (request === computeRequest) renderCompute();
+    }
+  }
+  if (compute) {
+    compute.addEventListener('toggle', () => { if (compute.open) loadCompute(true); });
+    renderCompute();
+  }
   const date = value => {
     const time = new Date(value * 1000);
     return Number.isFinite(value) && Number.isFinite(time.valueOf())
@@ -142,7 +303,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       option.selected = server.host === selectedHost;
       select.append(option);
     }
-    select.onchange = () => { selectedHost = select.value; renderOverview(); };
+    select.onchange = () => { selectedHost = select.value; renderOverview(); loadCompute(true); };
     label.append(select);
     const area = element('section');
     const fields = element('dl');
@@ -241,6 +402,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       [tr('版本与补丁','Versions and patches'), () => showDetails('archive-versions')],
       [tr('任务中心','Task Center'), () => showTasks(row.host)],
       [tr('计算机状态','Computer status'), () => showDetails('archive-computer-status')],
+      [tr('GPU 算力','GPU Compute'), () => showDetails('archive-compute')],
     ]) {
       const button = element('button', title);
       button.type = 'button';
@@ -288,7 +450,8 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     } finally {
       pending = false;
       render();
+      loadCompute();
     }
   }
-  return {load, display(value) { lang = value; render(); }};
+  return {load, display(value) { lang = value; render(); renderCompute(); }};
 }

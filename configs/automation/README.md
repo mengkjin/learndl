@@ -1261,6 +1261,20 @@ Mac 离线或分片未齐时，服务器继续保留日志。已有的一台 Mac
 
 同一发布轮次在任务日志与心跳提交后，最多每 30 秒生成一份可选的 `runtime/<主机键>/host-status.json`。Project Console 使用已有 Syncthing 目录读取该快照。主机摘要独立标记 Git、安装、准入、显卡和备份状态的观测时间。采样失败保留缺项，旧发布器仍按原版本与补丁协议显示。百度网盘数据与模型归档批次和灾后恢复验收分别显示。
 
+### GPU 时间账本
+
+每轮服务器摘要复用资源采样，一次有界的 NVIDIA 进程查询核对任务组和运行身份。账本在 `PATH.runtime/gpu_time/ledger.sqlite`，原始明细默认保留 90 天，封存的小时和日汇总长期保留。按上海时间切日，设备按 UUID 区分。上一条有效采样最多覆盖 60 秒，缺数据、重启或时钟变化都计入缺测。共享 GPU 的整卡时间只计算一次。CPU 或 GPU 指标不可用时仍发布所能取得的主机摘要。
+
+Project Console 的项目管理按主机与设备查看最近 24 小时、7 天、30 天和 15 分钟曲线。既有 Syncthing 目录只同步滚动曲线和分日汇总，不同步 SQLite。覆盖率和利用率分别计算。低于 10% 持续至少 5 分钟才计低利用率。闲时调度已确认可运行、仍在等待且与设备匹配的单子才可贡献待排查时长。该指标不会触发资源准入、抢占或告警。
+
+暂停写入可在服务器的 `PATH.runtime/gpu_time/` 下创建 `disabled` 文件，移走后继续采样。历史仍可读取。使用离线样本或已验证的 `evidence/gpu/summaries.json` 恢复时，明确填写来源主机和隔离运行目录。相同版本重复导入不会增加时间。状态包只包括已封存小时和日汇总，采样明细排除在外。
+
+```bash
+.venv/bin/python -m src.automation.launcher gpu-history export --host <来源主机> --runtime <运行目录> --file <新建的汇总文件>
+.venv/bin/python -m src.automation.launcher gpu-history restore --host <来源主机> --runtime <隔离运行目录> --file <汇总文件>
+```
+
+
 ## Installation checks and authorized business retiming
 
 The independent Git maintenance service checks installation drift on each tick,

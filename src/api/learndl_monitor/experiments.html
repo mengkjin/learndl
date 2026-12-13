@@ -85,11 +85,12 @@ body {max-width:1640px;margin:16px auto}
 .archive-management-section-body {padding:0 14px 14px}
 #archive-host-overview-heading {font-size:17px;margin:14px}
 #archive-host-overview label {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#archive-host-overview select {max-width:100%}
-#archive-host-overview dl {display:grid;grid-template-columns:minmax(6rem,max-content) minmax(0,1fr);gap:5px 14px}
-#archive-host-overview dt {color:#a6b8cc}
-#archive-host-overview dd {margin:0;overflow-wrap:anywhere}
+#archive-host-overview select,#archive-compute select {max-width:100%}
+#archive-host-overview dl,#archive-compute dl {display:grid;grid-template-columns:minmax(6rem,max-content) minmax(0,1fr);gap:5px 14px}
+#archive-host-overview dt,#archive-compute dt {color:#a6b8cc;overflow-wrap:anywhere}
+#archive-host-overview dd,#archive-compute dd {margin:0;overflow-wrap:anywhere}
 #archive-host-overview section > div {display:flex;flex-wrap:wrap;gap:8px}
+#archive-compute label {display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 12px 4px 0}
 #instance-groups .instance-group:last-child {margin-bottom:0}
 .archive-resource-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;margin:12px 0}
 .archive-resource-summary div {padding:6px 9px;border:1px solid #344355;border-radius:7px;min-width:0}
@@ -215,6 +216,10 @@ body {max-width:1640px;margin:16px auto}
       <div id="archive-resource-data"></div>
       <p id="archive-resource-status" role="status" hidden></p>
     </div>
+  </details>
+  <details class="archive-management-section" id="archive-compute">
+    <summary><h2 id="archive-compute-heading"></h2></summary>
+    <div class="archive-management-section-body" id="archive-compute-content"></div>
   </details>
   <p id="error" role="alert"></p>
   <details class="archive-management-section" open>

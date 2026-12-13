@@ -23,6 +23,7 @@ _ENTRIES = {
     'remote-operations': ('-m', 'src.automation.remote_operations'),
     'backup-state': ('-m', 'src.automation.backup_state_export'),
     'backup-prediction-check': ('-m', 'src.automation.backup_prediction_check'),
+    'gpu-history': ('-m', 'src.automation.gpu_history'),
 }
 
 

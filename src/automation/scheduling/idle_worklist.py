@@ -298,7 +298,12 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         if request is None:
             return {'idle_worklist': 'no eligible schedules', **diagnostics}
         _queue(request, store, options)
-        return {'queued': request['task'], 'version': request['version'], **diagnostics}
+        waiting_gpu = {}
+        if request is model_request and not yielding:
+            waiting_gpu = {'gpu_waiting': {'queued_id': request['id'], 'version': request['version'],
+                           'cuda_visible': os.environ.get('CUDA_VISIBLE_DEVICES', '0').split(',')[0].strip(),
+                           'checked_at': time.time()}}
+        return {'queued': request['task'], 'version': request['version'], **diagnostics, **waiting_gpu}
 
 
 def _promotion_resources_ready(options, store, idle_runs):

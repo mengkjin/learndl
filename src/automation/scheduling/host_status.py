@@ -255,6 +255,7 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
             'queue': _queue(business, runtime), 'services': business.get('services'),
             'rollback': _rollback(root), 'backup': _backup(runtime),
         }
+        resource = None
         try:
             resource = sample_resources(root)
             raw['resources'] = {
@@ -271,6 +272,16 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         summary = decode_status(raw, host=config.source_host, now=time.time())
         if summary is not None:
             RUNTIME_STATE.publish_json(folder / FILENAME, dict(summary))
+        if resource is not None:
+            from .gpu_accounting import collect_gpu_time
+
+            evidence = None
+            if not business.get('paused_until') and _mapping(raw['rollback']).get('state') == 'clear':
+                watchdog = _read(runtime / 'task_watchdog' / 'state.json')
+                job = _mapping(_mapping(watchdog.get('jobs')).get('idle_worklist'))
+                if not job.get('last_error'):
+                    evidence = _mapping(job.get('stats')).get('gpu_waiting')
+            collect_gpu_time(resource, runtime, folder / 'gpu-time', config.source_host, evidence=evidence)
     except (OSError, ValueError, psutil.Error) as exc:
         logger.warning('Could not publish host status: %s', type(exc).__name__)
 

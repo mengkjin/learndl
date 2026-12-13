@@ -190,6 +190,8 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       if (!page.catalog) {
         const options = {api, language:language(), overview:find('archive-host-overview'),
           overviewHeading:find('archive-host-overview-heading'),
+          compute:find('archive-compute'), computeHeading:find('archive-compute-heading'),
+          computeContent:find('archive-compute-content'),
           showTasks:computer => show('tasks', {query:'?' + new URLSearchParams({computer}), open:true}),
           showDetails:target => {
             const section = find(target);

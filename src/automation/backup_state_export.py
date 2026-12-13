@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sqlite3
 from hashlib import sha256
 from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+from time import time
 
 from src.automation.artifact_exchange.core import Config, sandboxed
 from src.automation.baidu_backup.state_bundle import BasePoint, StateSource, capture_state, inspect_state
@@ -107,7 +111,28 @@ def main(argv: list[str] | None = None) -> int:
         task_db = PATH.app_db / 'interactive_tasks.db'
         machine = PATH.lc_machine
         sources = ledger_sources(runtime, config, task_db=task_db, control=control, machine=machine)
-        archive = capture_state(sources, host=config.source_host, git_revision=revision, base=point, staging=staging)
+        with TemporaryDirectory(prefix='gpu-time-', dir=staging) as temporary:
+            from src.automation.scheduling.gpu_accounting import export_gpu_history
+            from src.shared.resource.gpu_ledger import DAY
+
+            # Retain a bounded sealed subset in each state package. The private ledger
+            # and its Syncthing summaries remain the long-term archive.
+            now = int(time())
+            package = export_gpu_history(runtime, config.source_host, now - 90 * DAY, now)
+            sealed_sources = sources
+            if package['rows']:
+                exported = Path(temporary) / 'summaries.json'
+                content = json.dumps(package, separators=(',', ':')).encode()
+                if len(content) > 4 * 1024 * 1024:
+                    package['rows'] = [row for row in package['rows']
+                                       if row['end'] - row['start'] == DAY or row['start'] >= now - 7 * DAY]
+                    content = json.dumps(package, separators=(',', ':')).encode()
+                if len(content) > 4 * 1024 * 1024:
+                    raise ValueError('Sealed GPU summary budget exceeded')
+                atomic_bytes(exported, content)
+                sealed_sources += (StateSource('gpu/summaries.json', exported, 'document'),)
+            archive = capture_state(sealed_sources, host=config.source_host, git_revision=revision,
+                                    base=point, staging=staging)
         if sources != ledger_sources(runtime, config, task_db=task_db, control=control, machine=machine):
             raise ValueError('The registered runtime-state inventory changed during capture')
         manifest = inspect_state(archive)
@@ -121,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
             logger.info('Sealed runtime evidence at %s (%s available, %s missing)',
                         output, len(manifest['files']), len(manifest['coverage']))
         return 0
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         logger.error('Runtime state capture failed: %s', type(exc).__name__)
         return 1
 

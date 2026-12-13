@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -563,6 +563,25 @@ def main():
 
                     paired = RemoteAPI.paired_host()
                 self.reply({'hosts': hosts, 'local_server': local_server, 'remote_inspect_host': paired})
+            elif path == '/api/gpu-history':
+                from src.automation.artifact_exchange.core import Config
+                from src.automation.scheduling.gpu_accounting import gpu_history
+                from src.automation.scheduling.host_status import host_directory
+
+                query = parse_qs(url.query)
+                host = query.get('host', [''])[0]
+                window = query.get('days', ['1'])[0]
+                device = query.get('device', [''])[0]
+                if (not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,96}', host) or window not in ('1', '7', '30')
+                        or device and not re.fullmatch(r'GPU-[a-fA-F0-9-]{1,60}', device)):
+                    return self.reply({'error': 'Invalid GPU history selection'}, 400)
+                try:
+                    shared = Config.load().shared_root
+                except (OSError, ValueError, TypeError, KeyError):
+                    return self.reply({'host': host, 'devices': {}, 'rows': [], 'trace': []})
+                folder = host_directory(shared, host) / 'gpu-time'
+                self.reply(gpu_history(folder, host, int(window), now=int(time.time()),
+                                       guest=is_guest(self.headers), device=device))
             elif self.path == '/api/watchdog-status':
                 from src.api.learndl_monitor.archive.watchdog_status import watchdog_status
                 from src.automation.scheduling.config import runtime_dir

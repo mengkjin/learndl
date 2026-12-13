@@ -189,6 +189,9 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         run_record = {'id': run_id, 'task': task_id, 'phase': 'starting', 'started_at': time.time(),
                       'timeout_seconds': task['timeout_seconds'], 'uid': os.getuid(), 'lock_group': task['lock_group'],
                       'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data')}
+        from .runtime import boot_id
+
+        run_record['boot_id'] = boot_id()
         run_record['registered_at'] = run_record['started_at']
         nightly_env = {}
         if maintenance_head is not None:
