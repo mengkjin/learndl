@@ -172,6 +172,9 @@ class ScheduleWorklist:
                     Logger.note(f'Skip [{schedule_name}]: another worklist process is running it')
                     continue
                 try:
+                    if state.pending_remote_request() and not automatic_source:
+                        Logger.note(f'Skip [{schedule_name}]: managed remote training is owned by the idle scheduler')
+                        continue
                     resume_ticket = ticket if ticket and ticket['worklist']['name'] == schedule_name else None
                     if message := WorklistState.wait_reason(worklist, schedule_name, entry,
                                                            continuing=resume_ticket is not None):
@@ -180,7 +183,15 @@ class ScheduleWorklist:
                         Logger.note(message)
                         continue
                     previous = state.read()
-                    revisions = state.revisions(schedule_name, worklist=worklist)
+                    try:
+                        revisions = state.revisions(schedule_name, worklist=worklist)
+                    except ValueError as exc:
+                        if not state.pending_remote_request():
+                            raise
+                        if automatic:
+                            raise AutomaticDeferred(str(exc)) from exc
+                        Logger.note(f'Skip [{schedule_name}]: {exc}')
+                        continue
                     if resume_ticket and (resume_ticket['worklist']['revisions'] != revisions or
                                           (previous or {}).get('maintenance_resume_id') != resume_ticket['id']):
                         # The ordinary scheduler handles the new version.

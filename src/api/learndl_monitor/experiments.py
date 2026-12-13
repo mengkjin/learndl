@@ -650,7 +650,8 @@ def main():
             control_write = self.path.startswith('/api/control/') and control_path in (
                 'preferences', 'restart-services', 'restart', 'action')
             if (not self.local() or not (task_write or control_write or self.path in (
-                    '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', '/api/remote-inspect', *model_actions))
+                    '/api/action', '/api/storage/scan', '/api/storage/email', '/api/watchdog-pause', '/api/remote-inspect',
+                    '/api/remote-research', *model_actions))
                     or self.headers.get('Authorization') != 'Bearer ' + token):
                 self.reply({'error': 'Forbidden'}, 403)
                 return
@@ -675,6 +676,27 @@ def main():
                     if set(data) == {'host', 'request_id'} and isinstance(identity := data['request_id'], str):
                         return self.reply({'receipt': RemoteAPI.status(identity, expected_host=host)})
                     raise ValueError('Invalid remote inspection request')
+                if self.path == '/api/remote-research':
+                    if guest:
+                        return self.reply({'error': ADMIN_REQUIRED}, 403)
+                    from src.api.pkgs import RemoteAPI
+                    from src.automation.remote_operations.protocol import OPERATIONS
+
+                    host = data.get('host')
+                    if not isinstance(host, str) or not host:
+                        raise ValueError('A paired server is required')
+                    if set(data) == {'host', 'operation', 'parameters'}:
+                        operation, parameters = data['operation'], data['parameters']
+                        if (not isinstance(operation, str) or operation not in OPERATIONS
+                                or operation == 'host.inspect' or not isinstance(parameters, dict)):
+                            raise ValueError('Unknown remote research action')
+                        return self.reply(RemoteAPI.submit(operation, parameters=parameters, expected_host=host))
+                    identity = data.get('request_id')
+                    if isinstance(identity, str) and set(data) == {'host', 'request_id'}:
+                        return self.reply({'receipt': RemoteAPI.status(identity, expected_host=host)})
+                    if isinstance(identity, str) and set(data) == {'host', 'request_id', 'resend'} and data['resend'] is True:
+                        return self.reply(RemoteAPI.resend(identity, expected_host=host))
+                    raise ValueError('Invalid remote research request')
                 if self.path == '/api/watchdog-pause':
                     from src.api.learndl_monitor.archive.watchdog_pause import change_pause
                     from src.proj import MACHINE

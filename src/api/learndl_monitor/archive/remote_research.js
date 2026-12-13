@@ -1,0 +1,112 @@
+/* Explicit remote research actions using the existing paired transport. */
+function mountRemoteResearch(section, {api, language}) {
+  let host, plans = [], after, busy = false, last, training, error, result, pendingTraining;
+  const title = section.querySelector('h2');
+  const content = section.lastElementChild;
+  const t = (zh, en) => language === 'en' ? en : zh;
+  const node = (tag, text) => {
+    const item = document.createElement(tag);
+    if (text != null) item.textContent = text;
+    return item;
+  };
+  const button = (text, action) => {
+    const item = node('button', text);
+    item.type = 'button';
+    item.disabled = busy;
+    item.onclick = action;
+    return item;
+  };
+  function showReceipt(receipt) {
+    if (!receipt) return;
+    const value = receipt.result;
+    result = value;
+    if (value.code === 'training_catalog') {
+      for (const plan of value.plans) if (!plans.some(row => row.plan === plan.plan)) plans.push(plan);
+      after = value.next;
+    }
+    if (pendingTraining === receipt.id && receipt.state === 'rejected') {
+      pendingTraining = null;
+      remember();
+    }
+    if (value.code === 'training_registered') {
+      training = receipt.id;
+      pendingTraining = null;
+      remember();
+    }
+  }
+  function remember() {
+    if (!host) return;
+    try { localStorage.setItem('learndl-research:' + host, JSON.stringify({last, training, pendingTraining})); }
+    catch (_) { /* The receiver keeps a durable outbox independent of this display. */ }
+  }
+  async function action(payload) {
+    if (!host || busy) return;
+    const target = host;
+    busy = true;
+    error = '';
+    render();
+    try {
+      const reply = await api('remote-research', {host:target, ...payload});
+      if (host !== target) return;
+      if (reply.request_id) {
+        last = reply.request_id;
+        if (payload.operation === 'training.submit') pendingTraining = reply.request_id;
+        remember();
+      }
+      if (!reply.receipt) result = {code:reply.status || 'pending', request_id:last};
+      showReceipt(reply.receipt);
+    } catch (failure) {
+      if (host === target) error = failure.message;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  const send = (operation, parameters = {}) => action({operation, parameters});
+  function render() {
+    title.textContent = t('远程科研','Remote research');
+    if (section.hidden || !section.open) return;
+    const form = node('div');
+    form.append(button(t('读取获准计划','Fetch approved plans'), () => {
+      plans = []; after = null; send('training.catalog');
+    }));
+    if (after) form.append(button(t('下一页','Next page'), () => send('training.catalog', {after})));
+    if (plans.length) {
+      const select = node('select');
+      select.setAttribute('aria-label', t('训练计划','Training plan'));
+      for (const plan of plans) select.append(node('option', plan.plan));
+      form.append(select, button(t('登记一次训练','Register one training run'), () => {
+        if (pendingTraining) return action({request_id:pendingTraining});
+        const chosen = plans.find(plan => plan.plan === select.value);
+        if (chosen) send('training.submit', chosen);
+      }));
+    }
+    if (last) {
+      form.append(button(t('查原回执','Check original receipt'), () => action({request_id:last})));
+      if (!result || ['uncertain','pending'].includes(result.code)) {
+        form.append(button(t('补投同一请求','Retry original request'), () => action({request_id:last,resend:true})));
+      }
+    }
+    if (training) form.append(button(t('查询训练进度','Check training progress'),
+      () => send('training.status', {request_id:training})));
+    const output = node('p', error || (result ? [result.phase ?? result.code, result.reference,
+      result.reason, result.request_id ?? last].filter(Boolean).join(' · ') : ''));
+    output.setAttribute('role', 'status');
+    content.replaceChildren(form, output);
+  }
+  section.addEventListener('toggle', render);
+  return {target(value) {
+    if (value === host) return;
+    host = value;
+    section.hidden = !host;
+    plans = []; after = null; result = null; error = '';
+    last = null; training = null; pendingTraining = null;
+    if (host) {
+      try {
+        const saved = JSON.parse(localStorage.getItem('learndl-research:' + host));
+        last = saved?.last; training = saved?.training; pendingTraining = saved?.pendingTraining;
+      } catch (_) { /* A fresh page can still submit requests. */ }
+    }
+    render();
+  }, display(value) { language = value; render(); }};
+}

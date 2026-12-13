@@ -21,6 +21,7 @@ PAGE_ASSETS = {
     '/monitor-compare-view.css': ('compare_view.css', 'text/css'),
     '/monitor-storage-view.js': ('storage_view.js', 'text/javascript'),
     '/monitor-archive-instances.js': ('archive/instances.js', 'text/javascript'),
+    '/monitor-archive-remote-research.js': ('archive/remote_research.js', 'text/javascript'),
     '/monitor-archive-project-status.js': ('archive/project_status.js', 'text/javascript'),
     '/monitor-archive-watchdog-pause.js': ('archive/watchdog_pause.js', 'text/javascript'),
     '/monitor-archive-watchdog-status.js': ('archive/watchdog_status.js', 'text/javascript'),

@@ -69,6 +69,10 @@ def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None
         for path in sorted((machine / 'schedule_worklist' / 'requests').glob('*.json')):
             if re.fullmatch('[A-Za-z0-9_.-]{1,96}', path.stem):
                 sources.append(StateSource(f'training/worklist/{path.name}', path, 'document'))
+        for path in sorted((machine / 'schedule_worklist' / 'remote_intents').glob('*.json')):
+            if re.fullmatch('[0-9a-f]{32}', path.stem):
+                sources.append(StateSource(f'training/remote-intents/{path.name}', path, 'document'))
+
     if control is not None and (active := rollback_request(control)) is not None:
         sources.append(StateSource('rollback/data-rollback.json', control / 'data-rollback.json', 'document'))
         journal = control / 'rollback-journal' / active.id

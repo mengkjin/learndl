@@ -1441,3 +1441,9 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 
 从契约 2 回退到契约 1 前，先停用新 job 并让所有 `non_production_model_update` 队列和对应恢复
 票据完成或通过现有管理入口明确取消。核对状态里没有这类在途工作后再排空并回退。保留运行账本。
+
+### 一次性远程研究训练
+
+将已部署计划登记在 `configs/automation/remote_training.yaml`。键使用 `current/gru/gru_day_new` 这类含来源的完整引用。每项声明 `roles`、`data_revision`，并选择 `worklist: true` 或显式的 `prerequisites`。独立计划没有依赖时填写 `prerequisites: {}`。随重算或输入修订更新数据修订号。生产训练、临时参数覆盖和强制重置继续使用原入口。
+
+在 Project Console 的服务器概览选择已配对的主机，打开 **远程科研**，读取获准计划后登记一次训练。也可通过 `remote-operations submit training.catalog` 取指纹，再调用 `remote-operations submit training.submit --parameters '{"plan":"<来源和计划>","fingerprint":"<目录中的指纹>"}'`。断线后用原请求 ID 查询或补投。登记回执表示进入闲时调度，训练进度由 `training.status` 提供。该入口使用服务器普通研究队列及既有回滚、锁和依赖检查。

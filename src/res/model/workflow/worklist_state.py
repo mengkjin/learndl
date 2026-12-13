@@ -121,10 +121,16 @@ class WorklistState:
         return entries
 
     @classmethod
-    def options(cls, worklist: Mapping, name: str) -> dict[str, Any]:
+    def options(cls, worklist: Mapping, name: str, *, include_request: bool = True) -> dict[str, Any]:
         """Standalone requests inherit global options without requiring a list entry."""
         if name and '_sources' in worklist:
             name = schedule_stem(name)
+        if name and include_request:
+            marker = cls(name).pending_remote_request()
+            if marker:
+                from src.automation.remote_operations.training import training_options
+
+                return training_options(marker)
         return cls.entries(worklist).get(name, {'resume': False, 'force': False} | cls._options(worklist))
 
     @classmethod
@@ -163,7 +169,17 @@ class WorklistState:
     def request_path(self) -> Path:
         return self.root / 'requests' / self.path.name
 
-    def request_training(self, request_id: str, *, allow_unlisted: bool = False):
+    def pending_remote_request(self) -> dict:
+        if not self.request_path.is_file():
+            return {}
+        marker = json.loads(self.request_path.read_text())
+        if 'remote' not in marker:
+            return {}
+        state = self.read() or {}
+        completed = state.get('revisions', {}).get('training_request', {})
+        return {} if state.get('status') == 'success' and completed.get('id') == marker['id'] else marker
+
+    def request_training(self, request_id: str, *, allow_unlisted: bool = False, remote: dict | None = None):
         """Request this schedule after maintenance; the idle worker owns GPU execution.
 
         A stable ID is idempotent and changes only this schedule's revision.
@@ -173,7 +189,9 @@ class WorklistState:
         if not isinstance(request_id, str) or not request_id:
             raise ValueError('A nonempty training request ID is required')
         from src.res.model.workflow.worklists import load
-        worklist, _, _ = load()
+        worklist, _, errors = load(automatic=True) if remote is not None else load()
+        if remote is not None and errors:
+            raise ValueError('Cannot verify automatic worklist')
         if self.schedule_name in worklist['_blocked']:
             raise ValueError(f'Worklist entry is blocked: {self.schedule_name}')
         if not allow_unlisted and self.schedule_name not in self.entries(worklist):
@@ -187,24 +205,52 @@ class WorklistState:
             raise FileNotFoundError(f'Schedule config missing: {target}')
         if self.schedule_name in self.entries(worklist) and ScheduleConfig.find_path(name=configured) != path:
             raise ValueError(f'Schedule request {target} conflicts with worklist {configured}')
-        request = {'id': request_id}
-        if allow_unlisted:
+        request: dict[str, Any] = {'id': request_id}
+        if allow_unlisted or remote is not None:
             from src.proj.env.schedules import schedule_roots, schedule_source
             request['schedule_name'] = (
                 schedule_source(path).split('/', 1)[1]
                 if any(path.is_relative_to(root) for root in schedule_roots()) else target
             )
+        if remote is not None:
+            request['remote'] = remote
         with self.lock():
             previous = json.loads(self.request_path.read_text()) if self.request_path.is_file() else {}
+            if remote is not None:
+                self._record_remote_intent(request, previous, worklist)
+            elif self.pending_remote_request() and previous.get('id') != request_id:
+                raise ValueError('A remote training request already owns this worklist entry')
             if previous.get('id') == request_id:
                 previous_reference = previous.get('schedule_name', configured)
                 if ScheduleConfig.find_path(name=previous_reference) != path:
                     raise ValueError(f'Training request {request_id} is already bound to {previous_reference}')
+                if remote is not None and previous != request:
+                    raise ValueError('Remote training identity has different content')
                 if not allow_unlisted or 'schedule_name' in previous:
                     return previous
             if previous != request:
                 write_json(self.request_path, request)
         return request
+
+    def _record_remote_intent(self, request: dict, previous: dict, worklist: dict) -> None:
+        from src.automation.remote_operations.protocol import identifier
+        from src.automation.remote_operations.training import validate_marker
+
+        identity = identifier(request['id'])
+        intent = self.root / 'remote_intents' / (identity + '.json')
+        validate_marker(request, worklist)
+        if intent.is_file():
+            existing = json.loads(intent.read_text())
+            if (existing['request'] != request or
+                    previous.get('id') not in (identity, existing.get('replaces'))):
+                raise ValueError('Remote training intent has already been superseded')
+            return
+        if previous and previous.get('id') != identity:
+            state = self.read() or {}
+            if (state.get('status') != 'success'
+                    or state.get('revisions', {}).get('training_request', {}).get('id') != previous.get('id')):
+                raise ValueError('A pending worklist request already owns this schedule')
+        write_json(intent, {'request': request, 'replaces': previous.get('id')})
 
     @classmethod
     def requested_schedules(cls) -> list[str]:
@@ -248,7 +294,15 @@ class WorklistState:
             revisions['reset_generation'] = {'generation': json.loads(reset_path.read_text())['generation']}
         request_path = WorklistState(schedule_name).request_path
         if request_path.exists():
-            revisions['training_request'] = json.loads(request_path.read_text())
+            marker = json.loads(request_path.read_text())
+            if 'remote' in marker and WorklistState(name).pending_remote_request():
+                from src.automation.remote_operations.training import validate_marker
+
+                try:
+                    validate_marker(marker, worklist)
+                except (OSError, ValueError, KeyError, AssertionError) as exc:
+                    raise ValueError('Registered remote training is no longer eligible') from exc
+            revisions['training_request'] = marker
         return revisions
 
     @staticmethod

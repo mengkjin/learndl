@@ -41,6 +41,9 @@ class Operation:
 
 OPERATIONS: Mapping[str, Operation] = {
     'host.inspect': Operation(300, frozenset({'codex', 'administrator'})),
+    'training.catalog': Operation(300, frozenset({'codex', 'administrator'})),
+    'training.submit': Operation(86400, frozenset({'codex', 'administrator'})),
+    'training.status': Operation(300, frozenset({'codex', 'administrator'})),
 }
 
 
@@ -211,14 +214,38 @@ def request_digest(request: Request) -> str:
     return sha256(canonical(request)).hexdigest()
 
 
-def new_request(peer: Pairing, operation: str, *, now: float | None = None) -> Request:
+def _reference(value: object) -> str:
+    if (not isinstance(value, str) or len(value) > 180 or
+            not re.fullmatch(r'(?:current|shared|linear)/(?:[A-Za-z0-9_][A-Za-z0-9_.@-]*/)*[A-Za-z0-9_][A-Za-z0-9_.@-]*', value)
+            or value.endswith('.yaml')):
+        raise ProtocolError('Invalid deployed schedule reference')
+    return value
+
+
+def _parameters(operation: str, value: object) -> dict[str, object]:
+    fields = _object(value)
+    if operation == 'training.catalog' and set(fields) <= {'after'}:
+        return {'after': _reference(fields['after'])} if fields else {}
+    if operation == 'training.submit' and set(fields) == {'plan', 'fingerprint'}:
+        fingerprint = fields['fingerprint']
+        if isinstance(fingerprint, str) and _HEX.fullmatch(fingerprint):
+            return {'plan': _reference(fields['plan']), 'fingerprint': fingerprint}
+    if operation == 'training.status' and set(fields) == {'request_id'}:
+        return {'request_id': identifier(fields['request_id'])}
+    if operation == 'host.inspect' and not fields:
+        return {}
+    raise ProtocolError('Operation parameters rejected')
+
+
+def new_request(peer: Pairing, operation: str, *, parameters: dict[str, object] | None = None,
+                now: float | None = None) -> Request:
     rule = OPERATIONS.get(operation)
     if rule is None or peer.role not in rule.roles:
         raise ProtocolError('Operation unavailable for this actor')
     created = _time(time() if now is None else now)
     return {'id': uuid4().hex, 'actor': peer.actor, 'server': peer.server,
             'generation': peer.generation, 'operation': operation, 'created_at': created,
-            'expires_at': created + rule.ttl_seconds, 'parameters': {}}
+            'expires_at': created + rule.ttl_seconds, 'parameters': _parameters(operation, parameters or {})}
 
 
 def verify_request(peer: Pairing, envelope: Mapping[str, object]) -> Request:
@@ -228,14 +255,15 @@ def verify_request(peer: Pairing, envelope: Mapping[str, object]) -> Request:
     if rule is None or peer.role not in rule.roles or not isinstance(operation, str):
         raise ProtocolError('Operation unavailable for this actor')
     if (payload.get('actor') != peer.actor or payload.get('server') != peer.server
-            or payload.get('generation') != peer.generation or payload.get('parameters') != {}):
+            or payload.get('generation') != peer.generation):
         raise ProtocolError('Operation parameters or target rejected')
     created_at = _time(payload.get('created_at'))
     expires_at = _time(payload.get('expires_at'))
     if not 0 < expires_at - created_at <= rule.ttl_seconds:
         raise ProtocolError('Request lifetime exceeds the operation limit')
     request: Request = {'id': identifier(payload.get('id')), 'actor': peer.actor, 'server': peer.server,
-                        'generation': peer.generation, 'operation': operation, 'parameters': {},
+                        'generation': peer.generation, 'operation': operation,
+                        'parameters': _parameters(operation, payload.get('parameters')),
                         'created_at': created_at, 'expires_at': expires_at}
     # Canonical comparison accepts the supported numeric timestamp representation only.
     if canonical(request) != canonical(payload):

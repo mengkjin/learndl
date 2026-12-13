@@ -1,4 +1,4 @@
-"""Persist read-only operations and use the same receipt over SSH and Syncthing."""
+"""Persist authenticated operations and use the same receipt over SSH and Syncthing."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -87,9 +87,7 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
             return peer.sign('receipt', received)
         if not within_receipt_window(request, current):
             raise ProtocolError('Request expired or clock unsupported')
-        if request['operation'] != 'host.inspect':
-            raise ProtocolError('Operation has no enabled handler')
-        state, result = _inspect(config, current)
+        state, result = _dispatch(config, peer, request, current, connection)
         receipt = {'id': request['id'], 'request_digest': digest, 'sequence': 1,
                    'state': state, 'recorded_at': current, 'result': result}
         signed = peer.sign('receipt', receipt)
@@ -98,6 +96,17 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
         connection.execute('INSERT INTO remote_receipt VALUES (?, ?, ?, ?)',
                            (request['actor'], request['id'], digest, canonical(receipt).decode('ascii')))
     return signed
+
+
+def _dispatch(config: Config, peer: Pairing, request: Request, now: float, database: sqlite3.Connection
+              ) -> tuple[Literal['succeeded', 'unavailable', 'rejected'], dict[str, object]]:
+    if request['operation'] == 'host.inspect':
+        return _inspect(config, now)
+    if request['operation'].startswith('training.'):
+        from .training import handle
+
+        return handle(config, peer, request, now, database)
+    raise ProtocolError('Operation has no enabled handler')
 
 
 def mailbox_tick(config: Config) -> int:
@@ -187,8 +196,9 @@ class OperationsClient:
         return {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
                 'status': status, 'receipt': receipt}
 
-    def submit(self, operation: str, *, prefer_ssh: bool = True) -> Delivery:
-        request = new_request(self.peer, operation)
+    def submit(self, operation: str, *, parameters: dict[str, object] | None = None,
+               prefer_ssh: bool = True) -> Delivery:
+        request = new_request(self.peer, operation, parameters=parameters)
         envelope = self.peer.sign('request', request)
         atomic_json(self._local('outbox', request['id']), envelope)
         return self.deliver(request['id'], prefer_ssh=prefer_ssh)

@@ -27,6 +27,9 @@ def managed_operations() -> tuple[ManagedOperation, ...]:
     """Describe supported entry points and their authorization."""
     return (
         {'operation': 'host.inspect', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
+        {'operation': 'training.catalog', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
+        {'operation': 'training.submit', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
+        {'operation': 'training.status', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
         {'operation': 'model.archive', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},
         {'operation': 'model.restore_archive', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},
         {'operation': 'model.rename', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},

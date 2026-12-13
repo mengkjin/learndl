@@ -36,12 +36,21 @@ class RemoteAPI:
             return None
 
     @classmethod
-    def submit(cls, operation: str, *, prefer_ssh: bool = True, expected_host: str | None = None) -> Delivery:
+    def submit(cls, operation: str, *, parameters: dict[str, object] | None = None,
+               prefer_ssh: bool = True, expected_host: str | None = None) -> Delivery:
         """Submit one registered request for the currently paired server."""
         client = OperationsClient(Config.load())
         if expected_host is not None and expected_host != client.peer.server:
             raise ProtocolError('Remote target does not match the pairing')
-        return client.submit(operation, prefer_ssh=prefer_ssh)
+        return client.submit(operation, parameters=parameters, prefer_ssh=prefer_ssh)
+
+    @classmethod
+    def resend(cls, request_id: str, *, expected_host: str, prefer_ssh: bool = False) -> Delivery:
+        """Retry the original envelope only, retaining explicit server denials."""
+        client = OperationsClient(Config.load())
+        if expected_host != client.peer.server:
+            raise ProtocolError('Remote target does not match the pairing')
+        return client.deliver(request_id, prefer_ssh=prefer_ssh)
 
     @classmethod
     def status(cls, request_id: str, *, expected_host: str | None = None) -> Receipt | None:

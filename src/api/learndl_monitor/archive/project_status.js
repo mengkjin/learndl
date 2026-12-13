@@ -1,5 +1,5 @@
 /* Read-only code and patch status for the local checkout and synced hosts. */
-function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, compute, computeHeading, computeContent, showTasks, showDetails}) {
+function mountArchiveProjectStatus(root, {api, language, overview, overviewHeading, compute, computeHeading, computeContent, remoteResearch, showTasks, showDetails}) {
   let data, localServer, error, pending, sampled = -Infinity, lang = language;
   const expanded = new Set();
   let selectedHost, remoteInspectHost;
@@ -288,6 +288,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     overviewHeading.textContent = tr('服务器概览','Server overview');
     const servers = data?.filter(row => !row.local || localServer) ?? [];
     if (!servers.length) {
+      remoteResearch?.target(null);
       overview.replaceChildren(element('p', data
         ? tr('等待同步服务器快照。','Waiting for a synced server snapshot.')
         : tr('正在读取概览…','Loading overview…')));
@@ -295,6 +296,8 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     }
     const row = servers.find(server => server.host === selectedHost) || servers[0];
     selectedHost = row.host;
+    const paired = !row.local && remoteInspectHost === row.host;
+    remoteResearch?.target(paired ? row.host : null);
     const label = element('label', tr('服务器','Server'));
     const select = element('select');
     for (const server of servers) {
@@ -408,6 +411,12 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       button.type = 'button';
       button.onclick = action;
       actions.append(button);
+    }
+    if (paired && remoteResearch) {
+      const research = element('button', tr('远程科研','Remote research'));
+      research.type = 'button';
+      research.onclick = () => showDetails('archive-remote-research');
+      actions.append(research);
     }
     area.append(label, fields, actions);
     overview.replaceChildren(area);

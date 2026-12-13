@@ -1,0 +1,3 @@
+# Authorize exact deployed schedules by source-qualified path.
+# Each plan declares roles, a data_revision and either worklist: true or prerequisites.
+plans: {}

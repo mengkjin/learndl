@@ -1,0 +1,104 @@
+"""Signed training registration and final worklist eligibility regression tests."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from src.automation.artifact_exchange.core import Config
+from src.automation.remote_operations.protocol import Pairing, new_request
+from src.automation.remote_operations.service import accept, receipt_database
+from src.automation.remote_operations.training import _plan, validate_marker
+from src.proj import PATH
+from src.res.model.workflow.worklist_state import WorklistState
+from src.shared.file_ops import atomic_json
+
+__all__ = ['RemoteTrainingTest']
+
+_PLAN = 'current/gru/gru_day_new'
+_REFERENCE = 'gru/gru_day_new'
+
+
+def _payload(response: dict[str, object]) -> dict:
+    payload = response['payload']
+    assert isinstance(payload, dict)
+    return payload
+
+
+class RemoteTrainingTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        machine = root / 'machine'
+        self.config = Config(enabled=True, role='publisher', source_host='srv', shared_root=root / 'sync',
+                             state=root / 'state')
+        self.private = self.config.state / 'remote_operations_peer.json'
+        self.binding = {'client': 'mac', 'server': 'srv', 'actor': 'codex', 'generation': '1' * 32,
+                        'role': 'codex', 'key': os.urandom(32).hex()}
+        self._pair()
+        self.plans = {_PLAN: {'roles': ['codex'], 'data_revision': 'test-1', 'prerequisites': {}}}
+        self.worklist: dict = {'fit': [], '_blocked': set(), '_sources': {}, '_fallback': None}
+        for item in (patch.object(PATH, 'lc_machine', machine),
+                     patch.object(Config, 'load', return_value=self.config),
+                     patch('src.automation.remote_operations.training._policy', return_value=self.plans),
+                     patch('src.res.model.workflow.worklists.load', return_value=(self.worklist, [], []))):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def _pair(self):
+        atomic_json(self.private, self.binding)
+        self.private.chmod(0o600)
+        self.peer = Pairing.load(self.config)
+
+    def submit(self):
+        _, fingerprint, _, _ = _plan(_PLAN, 'codex', self.worklist, self.plans)
+        request = new_request(self.peer, 'training.submit', parameters={'plan': _PLAN, 'fingerprint': fingerprint})
+        signed = self.peer.sign('request', request)
+        return request, signed, accept(self.config, signed)
+
+    def test_same_request_after_receipt_loss_and_newer_request(self):
+        first, signed, response = self.submit()
+        self.assertEqual(_payload(response)['result']['code'], 'training_registered')
+        state = WorklistState(_REFERENCE)
+        self.assertEqual(state.pending_remote_request()['id'], first['id'])
+        self.assertEqual(accept(self.config, signed), response)
+        attempted, _, duplicate = self.submit()
+        self.assertNotEqual(attempted['id'], first['id'])
+        self.assertEqual(_payload(duplicate)['state'], 'rejected')
+        state.save(status='success', revisions=state.revisions(_REFERENCE, worklist=self.worklist))
+        second, _, newer = self.submit()
+        self.assertEqual(_payload(newer)['state'], 'succeeded')
+        # Simulate receipt storage loss after the business marker committed.
+        receipt_database(self.config).unlink()
+        self.assertEqual(_payload(accept(self.config, signed))['state'], 'rejected')
+        self.assertEqual(state.pending_remote_request()['id'], second['id'])
+
+    def test_config_and_pairing_are_rechecked_after_acceptance(self):
+        request, signed, _ = self.submit()
+        state = WorklistState(_REFERENCE)
+        marker = state.pending_remote_request()
+        validate_marker(marker, self.worklist)
+        self.plans[_PLAN]['data_revision'] = 'test-2'
+        with self.assertRaisesRegex(ValueError, 'configuration changed'):
+            validate_marker(marker, self.worklist)
+        self.plans[_PLAN]['data_revision'] = 'test-1'
+        self.binding['generation'] = '2' * 32
+        self._pair()
+        with self.assertRaises(ValueError):
+            accept(self.config, signed)
+        self.assertEqual(json.loads(state.request_path.read_text())['id'], request['id'])
+        with self.assertRaisesRegex(ValueError, 'pairing'):
+            validate_marker(marker, self.worklist)
+
+    def test_explicit_dependency_and_denied_extra_parameters(self):
+        self.plans[_PLAN]['prerequisites'] = {'after_maintenance': 'backfill_alpha158'}
+        _, _, response = self.submit()
+        self.assertEqual(_payload(response)['state'], 'succeeded')
+        self.assertEqual(WorklistState.options(self.worklist, 'gru_day_new')['after_maintenance'], 'backfill_alpha158')
+        with self.assertRaises(ValueError):
+            new_request(self.peer, 'training.submit',
+                        parameters={'plan': _PLAN, 'fingerprint': 'a' * 64, 'force': True})

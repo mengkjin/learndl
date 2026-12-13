@@ -188,10 +188,11 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
     if (key === managementKey) {
       if (!page.catalog) {
+        const remoteResearch = mountRemoteResearch(find('archive-remote-research'), {api, language:language()});
         const options = {api, language:language(), overview:find('archive-host-overview'),
           overviewHeading:find('archive-host-overview-heading'),
           compute:find('archive-compute'), computeHeading:find('archive-compute-heading'),
-          computeContent:find('archive-compute-content'),
+          computeContent:find('archive-compute-content'), remoteResearch,
           showTasks:computer => show('tasks', {query:'?' + new URLSearchParams({computer}), open:true}),
           showDetails:target => {
             const section = find(target);
@@ -202,7 +203,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         const watchdogStatus = mountArchiveWatchdogStatus(find('archive-watchdog-status'), options);
         page.catalog = {
           load:force => Promise.all([versionStatus.load(force), watchdog.open && watchdogStatus.load(force)]),
-          display:lang => { versionStatus.display(lang); watchdogStatus.display(lang); },
+          display:lang => { versionStatus.display(lang); watchdogStatus.display(lang); remoteResearch.display(lang); },
         };
       }
       loadManagement();
