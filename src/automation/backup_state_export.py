@@ -71,9 +71,6 @@ def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None
         for path in sorted((machine / 'schedule_worklist' / 'requests').glob('*.json')):
             if re.fullmatch('[A-Za-z0-9_.-]{1,96}', path.stem):
                 sources.append(StateSource(f'training/worklist/{path.name}', path, 'document'))
-        for path in sorted((machine / 'schedule_worklist' / 'remote_intents').glob('*.json')):
-            if re.fullmatch('[0-9a-f]{32}', path.stem):
-                sources.append(StateSource(f'training/remote-intents/{path.name}', path, 'document'))
 
     if control is not None and (active := rollback_request(control)) is not None:
         sources.append(StateSource('rollback/data-rollback.json', control / 'data-rollback.json', 'document'))
@@ -86,6 +83,43 @@ def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None
                 if path.name == 'receipt.json' or re.fullmatch(r'[0-9]+\.before', path.name):
                     sources.append(StateSource(f'rollback/{stage.name}/{path.name}', path, 'document'))
     return tuple(sources)
+
+
+def _training_history(machine: Path, target: Path) -> StateSource | None:
+    """Freeze remote replay evidence as one bounded member instead of growing the source count."""
+    root = real_tree(machine / 'schedule_worklist')
+    folders = ('remote_intents', 'remote_outcomes')
+    records: dict[str, dict] = {name: {} for name in folders}
+    seen = {}
+    budget = 8 * 1024 * 1024
+    for name in folders:
+        directory = real_tree(root / name)
+        for path in sorted(directory.glob('*.json')):
+            if not re.fullmatch('[0-9a-f]{32}', path.stem):
+                continue
+            path = real_tree(path)
+            before = path.stat()
+            with path.open('rb') as stream:
+                raw = stream.read(min(budget, 65536) + 1)
+            if len(raw) > min(budget, 65536):
+                raise ValueError('Remote training recovery history exceeds its budget')
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise ValueError('Invalid remote training history record')
+            budget -= len(raw)
+            records[name][path.stem] = value
+            seen[path] = (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+    current = {path for name in folders for path in (root / name).glob('*.json') if re.fullmatch('[0-9a-f]{32}', path.stem)}
+    if current != set(seen):
+        raise ValueError('Remote training recovery inventory changed during capture')
+    for path, evidence in seen.items():
+        info = path.stat()
+        if (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) != evidence:
+            raise ValueError('Remote training recovery history changed during capture')
+    if not seen:
+        return None
+    atomic_bytes(target, json.dumps({'schema': 1, **records}, separators=(',', ':')).encode())
+    return StateSource('training/remote-request-history.json', target, 'document')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         task_db = PATH.app_db / 'interactive_tasks.db'
         machine = PATH.lc_machine
         sources = ledger_sources(runtime, config, task_db=task_db, control=control, machine=machine)
-        with TemporaryDirectory(prefix='gpu-time-', dir=staging) as temporary:
+        with TemporaryDirectory(prefix='state-extras-', dir=staging) as temporary:
             from src.automation.scheduling.gpu_accounting import export_gpu_history
             from src.shared.resource.gpu_ledger import DAY
 
@@ -126,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
             now = int(time())
             package = export_gpu_history(runtime, config.source_host, now - 90 * DAY, now)
             sealed_sources = sources
+            if history := _training_history(machine, Path(temporary) / 'training-history.json'):
+                sealed_sources += (history,)
             if package['rows']:
                 exported = Path(temporary) / 'summaries.json'
                 content = json.dumps(package, separators=(',', ':')).encode()

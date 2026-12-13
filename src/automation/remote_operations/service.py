@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from subprocess import TimeoutExpired, run
 from time import time
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from src.automation.artifact_exchange.core import Config
 from src.automation.artifact_exchange.share import RUNTIME_STATE
@@ -32,6 +32,8 @@ class Delivery(TypedDict):
     channel: Literal['ssh', 'ticket']
     status: Literal['pending', 'uncertain', 'denied', 'received']
     receipt: Receipt | None
+    local_report: NotRequired[dict | None]
+    training_deliveries: NotRequired[list[dict[str, object]]]
 
 
 def _root(config: Config) -> Path:
@@ -105,6 +107,12 @@ def _dispatch(config: Config, peer: Pairing, request: Request, now: float, datab
               ) -> tuple[Literal['succeeded', 'unavailable', 'rejected'], dict[str, object]]:
     if request['operation'] == 'host.inspect':
         return _inspect(config, now)
+    if request['operation'] in ('research.pause', 'research.resume', 'training.submit', 'stop.preview'):
+        from src.automation.scheduling.research_pause import installed_compatible
+
+        if not installed_compatible():
+            return 'unavailable', {'code': 'scheduler_contract_not_installed'}
+
     if request['operation'].startswith('training.'):
         from .training import handle
 
@@ -130,6 +138,10 @@ def _dispatch(config: Config, peer: Pairing, request: Request, now: float, datab
         from .stop import handle
 
         return handle(config, peer, request, now, database)
+    if request['operation'] in ('analysis.ic', 'diagnostic.collect', 'report.status'):
+        from .reports import handle
+
+        return handle(peer, request, now, database)
     raise ProtocolError('Operation has no enabled handler')
 
 
@@ -217,8 +229,34 @@ class OperationsClient:
     def _delivery(self, request_id: str, channel: Literal['ssh', 'ticket'],
                   status: Literal['pending', 'uncertain', 'denied', 'received'],
                   receipt: Receipt | None = None) -> Delivery:
-        return {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
-                'status': status, 'receipt': receipt}
+        delivery: Delivery = {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
+                              'status': status, 'receipt': receipt}
+        if receipt and receipt['result'].get('code') == 'report_status':
+            delivery['local_report'] = self.report_from_receipt(receipt)
+        if receipt and receipt['result'].get('code') == 'training_status':
+            delivery['training_deliveries'] = self.training_deliveries(receipt)
+        return delivery
+
+    def local_analysis(self, parameters: dict[str, object]) -> dict[str, object] | None:
+        """Try exact already-received inputs before allocating server compute."""
+        from .report_content import local_ic_summary
+
+        checked = new_request(self.peer, 'analysis.ic', parameters=parameters)['parameters']
+        return local_ic_summary(self.config, self.peer.server, checked)
+
+    def report_from_receipt(self, receipt: Receipt | None) -> dict | None:
+        if receipt is None or receipt['result'].get('code') != 'report_status':
+            return None
+        from .reports import received_report
+
+        return received_report(self.config, self.peer.server, receipt['result'])
+
+    def training_deliveries(self, receipt: Receipt | None) -> list[dict[str, object]]:
+        if receipt is None or receipt['result'].get('code') != 'training_status':
+            return []
+        from .reports import training_deliveries
+
+        return training_deliveries(self.config, self.peer.server, receipt['result'])
 
     def submit(self, operation: str, *, parameters: dict[str, object] | None = None,
                prefer_ssh: bool = True) -> Delivery:

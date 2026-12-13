@@ -38,7 +38,9 @@ class RemoteStopTest(unittest.TestCase):
         self.store = runtime.RunStore(self.root / 'runs.sqlite')
         for item in (patch.object(operator_stop, 'runtime_dir', return_value=self.root),
                      patch.object(runtime, 'boot_id', return_value='boot'),
-                     patch.object(remote_stop, 'boot_id', return_value='boot')):
+                     patch.object(remote_stop, 'boot_id', return_value='boot'),
+                     patch.object(remote_stop, 'installed_compatible', return_value=True),
+                     patch('src.automation.scheduling.research_pause.installed_compatible', return_value=True)):
             item.start()
             self.addCleanup(item.stop)
         self.process = subprocess.Popen(['sleep', '45'], start_new_session=True)

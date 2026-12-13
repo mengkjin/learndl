@@ -1,7 +1,7 @@
 /* Explicit remote research actions using the existing paired transport. */
 function mountRemoteResearch(section, {api, language}) {
   let host, plans = [], after, busy = false, last, training, error, result, pendingTraining;
-  let pause, preview;
+  let pause, preview, reportRequest, localReport, modelDeliveries = [];
   const title = section.querySelector('h2');
   const content = section.lastElementChild;
   const t = (zh, en) => language === 'en' ? en : zh;
@@ -23,6 +23,10 @@ function mountRemoteResearch(section, {api, language}) {
     result = value;
     if (value.code === 'research_pause') pause = value;
     if (value.code === 'stop_preview') preview = value.preview_id;
+    if (value.code === 'report_registered') {
+      reportRequest = value.request_id;
+      remember();
+    }
     if (value.code === 'training_catalog') {
       for (const plan of value.plans) if (!plans.some(row => row.plan === plan.plan)) plans.push(plan);
       after = value.next;
@@ -39,7 +43,7 @@ function mountRemoteResearch(section, {api, language}) {
   }
   function remember() {
     if (!host) return;
-    try { localStorage.setItem('learndl-research:' + host, JSON.stringify({last, training, pendingTraining})); }
+    try { localStorage.setItem('learndl-research:' + host, JSON.stringify({last, training, pendingTraining, reportRequest})); }
     catch (_) { /* The receiver keeps a durable outbox independent of this display. */ }
   }
   async function action(payload) {
@@ -53,10 +57,17 @@ function mountRemoteResearch(section, {api, language}) {
       if (host !== target) return;
       if (reply.request_id) {
         last = reply.request_id;
-        if (payload.operation === 'training.submit') pendingTraining = reply.request_id;
+        if (payload.operation === 'training.submit') pendingTraining = reply.status === 'denied' ? null : reply.request_id;
+        if (reply.status === 'denied' && reply.request_id === pendingTraining) pendingTraining = null;
         remember();
       }
       if (!reply.receipt) result = {code:reply.status || 'pending', request_id:last};
+      if (reply.request_id && ['analysis.ic','diagnostic.collect'].includes(payload.operation)) {
+        reportRequest = reply.request_id;
+        remember();
+      }
+      localReport = reply.local_report;
+      modelDeliveries = reply.training_deliveries || [];
       showReceipt(reply.receipt);
     } catch (failure) {
       if (host === target) error = failure.message;
@@ -117,15 +128,58 @@ function mountRemoteResearch(section, {api, language}) {
     const run = node('input');
     run.setAttribute('aria-label', t('受管研究 Run ID','Managed research Run ID'));
     run.placeholder = 'Run ID';
-    stopper.append(run, button(t('预览远程终止','Preview remote stop'), () => {
+    const forRun = operation => {
       const identity = run.value.trim();
-      if (/^[0-9a-f]{32}$/.test(identity)) send('stop.preview', {run_id:identity});
-    }));
+      if (/^[0-9a-f]{32}$/.test(identity)) send(operation, {run_id:identity});
+    };
+    stopper.append(run, button(t('预览远程终止','Preview remote stop'), () => forRun('stop.preview')),
+      button(t('申请诊断','Request diagnosis'), () => forRun('diagnostic.collect')));
     if (preview) {
       stopper.append(node('p', t('终止需服务器管理员交互确认。预览 ID ', 'A server administrator must confirm. Preview ID ') + preview),
         button(t('查询终止状态','Check stop status'), () => send('stop.status', {preview_id:preview})));
     }
     form.append(stopper);
+    const analysis = node('div');
+    const builds = ['A','B'].map(side => {
+      const line = node('div');
+      const fields = [['model','模型','Model'],['build','构建','Build'],['fingerprint','指纹','Fingerprint']].map(([key,zh,en]) => {
+        const input = node('input');
+        input.placeholder = side + ' ' + t(zh,en);
+        input.setAttribute('aria-label', input.placeholder);
+        line.append(input);
+        return [key,input];
+      });
+      analysis.append(line);
+      return () => Object.fromEntries(fields.map(([key,input]) => [key,input.value.trim()]));
+    });
+    const dates = [['start','开始交易日','Start date'],['end','结束交易日','End date']].map(([key,zh,en]) => {
+      const input = node('input');
+      input.inputMode = 'numeric';
+      input.placeholder = t(zh,en) + ' YYYYMMDD';
+      input.setAttribute('aria-label', t(zh,en));
+      analysis.append(input);
+      return [key,input];
+    });
+    analysis.append(button(t('比较共同交易日 IC','Compare IC on common dates'), () => {
+      const [left,right] = builds.map(build => build());
+      const entered = dates.filter(([,input]) => input.value.trim());
+      if (entered.some(([,input]) => !/^[0-9]{8}$/.test(input.value.trim()))) {
+        error = t('日期请使用 YYYYMMDD。','Use YYYYMMDD for dates.');
+        render();
+        return;
+      }
+      if (left.model && right.model) send('analysis.ic', {left,right,
+        ...Object.fromEntries(entered.map(([key,input]) => [key,Number(input.value)]))});
+    }));
+    if (reportRequest) analysis.append(button(t('查询报告与接收状态','Check report and receipt'),
+      () => send('report.status', {request_id:reportRequest})));
+    form.append(analysis);
+    if (localReport) form.append(node('pre', JSON.stringify(localReport, null, 2)));
+    else if (result?.phase === 'published') {
+      form.append(node('p', t('服务器已发布，等待本机接收。','Published by the server. Awaiting local receipt.')));
+    }
+    for (const item of modelDeliveries) form.append(node('p', item.build + ' · ' +
+      (item.mac_received ? t('本机已接收','Received locally') : t('已发布，等待本机接收','Published; awaiting local receipt'))));
     const output = node('p', error || (result ? [result.phase ?? result.code, result.reference,
       result.reason, result.request_id ?? last].filter(Boolean).join(' · ') : ''));
     output.setAttribute('role', 'status');
@@ -136,12 +190,12 @@ function mountRemoteResearch(section, {api, language}) {
     if (value === host) return;
     host = value;
     section.hidden = !host;
-    plans = []; after = null; result = null; error = ''; pause = null; preview = null;
-    last = null; training = null; pendingTraining = null;
+    plans = []; after = null; result = null; error = ''; pause = null; preview = null; localReport = null; modelDeliveries = [];
+    last = null; training = null; pendingTraining = null; reportRequest = null;
     if (host) {
       try {
         const saved = JSON.parse(localStorage.getItem('learndl-research:' + host));
-        last = saved?.last; training = saved?.training; pendingTraining = saved?.pendingTraining;
+        last = saved?.last; training = saved?.training; pendingTraining = saved?.pendingTraining; reportRequest = saved?.reportRequest;
       } catch (_) { /* A fresh page can still submit requests. */ }
     }
     render();

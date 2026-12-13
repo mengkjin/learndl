@@ -690,10 +690,12 @@ def main():
                         if (not isinstance(operation, str) or operation not in OPERATIONS
                                 or operation == 'host.inspect' or not isinstance(parameters, dict)):
                             raise ValueError('Unknown remote research action')
+                        if operation == 'analysis.ic' and (local := RemoteAPI.local_analysis(parameters, expected_host=host)):
+                            return self.reply({'status': 'local', 'local_report': local})
                         return self.reply(RemoteAPI.submit(operation, parameters=parameters, expected_host=host))
                     identity = data.get('request_id')
                     if isinstance(identity, str) and set(data) == {'host', 'request_id'}:
-                        return self.reply({'receipt': RemoteAPI.status(identity, expected_host=host)})
+                        return self.reply(RemoteAPI.result(identity, expected_host=host))
                     if isinstance(identity, str) and set(data) == {'host', 'request_id', 'resend'} and data['resend'] is True:
                         return self.reply(RemoteAPI.resend(identity, expected_host=host))
                     raise ValueError('Invalid remote research request')

@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     submit = modes.add_parser('submit')
     submit.add_argument('operation', choices=OPERATIONS)
     submit.add_argument('--ticket', action='store_true')
+    submit.add_argument('--remote-only', action='store_true')
     submit.add_argument('--parameters', type=lambda value: load_json(value.encode()), default={})
     status = modes.add_parser('status')
     status.add_argument('request_id')
@@ -70,11 +71,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             client = OperationsClient(config)
             if args.mode == 'submit':
-                reply = client.submit(args.operation, parameters=args.parameters, prefer_ssh=not args.ticket)
+                if (args.operation == 'analysis.ic' and not args.remote_only
+                        and (local := client.local_analysis(args.parameters))):
+                    reply = {'status': 'local', 'local_report': local}
+                else:
+                    reply = client.submit(args.operation, parameters=args.parameters, prefer_ssh=not args.ticket)
             elif args.mode == 'resend':
                 reply = client.deliver(args.request_id, prefer_ssh=not args.ticket)
             else:
-                reply = client.status(args.request_id)
+                receipt = client.status(args.request_id)
+                reply = ({'receipt': receipt, 'local_report': client.report_from_receipt(receipt)}
+                         if receipt and receipt['result'].get('code') == 'report_status' else receipt)
         sys.stdout.buffer.write(canonical(reply) + b'\n')
         return 0
     except ProtocolError:

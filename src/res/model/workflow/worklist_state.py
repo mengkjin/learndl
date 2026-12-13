@@ -247,8 +247,15 @@ class WorklistState:
             return
         if previous and previous.get('id') != identity:
             state = self.read() or {}
-            if (state.get('status') != 'success'
-                    or state.get('revisions', {}).get('training_request', {}).get('id') != previous.get('id')):
+            same_run = state.get('revisions', {}).get('training_request', {}).get('id') == previous.get('id')
+            completed = same_run and state.get('status') == 'success'
+            retired = False
+            if not completed and 'remote' in previous and not (same_run and state.get('status') in ('running', 'paused')):
+                try:
+                    validate_marker(previous, worklist)
+                except (FileNotFoundError, ValueError):
+                    retired = True
+            if not completed and not retired:
                 raise ValueError('A pending worklist request already owns this schedule')
         write_json(intent, {'request': request, 'replaces': previous.get('id')})
 
@@ -327,5 +334,13 @@ class WorklistState:
         return 'completed', resume
 
     def save(self, **data):
-        write_json(self.path, {'schema_version': 1, 'schedule_name': self.schedule_name,
-                               'updated_at': now(), **data})
+        record = {'schema_version': 1, 'schedule_name': self.schedule_name, 'updated_at': now(), **data}
+        write_json(self.path, record)
+        marker = data.get('revisions', {}).get('training_request', {})
+        if 'remote' in marker:
+            from src.automation.remote_operations.protocol import identifier
+
+            identity = identifier(marker['id'])
+            file = self.root / 'remote_outcomes' / f'{identity}.json'
+            write_json(file, {key: record[key] for key in ('status', 'model_path', 'training_run_ids', 'updated_at')
+                              if key in record})

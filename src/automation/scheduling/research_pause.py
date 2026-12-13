@@ -18,7 +18,7 @@ from .config import runtime_dir
 from .runtime import RunStore, boot_id
 
 __all__ = ['ResearchPause', 'apply', 'active', 'blocks_run', 'blocks_kind', 'is_research_run',
-           'checkpoint_request', 'mark_saving', 'commit_checkpoint', 'status', 'state_path']
+           'checkpoint_request', 'mark_saving', 'commit_checkpoint', 'status', 'state_path', 'installed_compatible']
 
 _RESEARCH_KINDS = frozenset({'idle', 'rl', 'non_production'})
 _STAGES = frozenset({'waiting_checkpoint', 'saving', 'committed', 'unsupported', 'save_failed'})
@@ -42,6 +42,16 @@ class ResearchPause(TypedDict):
     last_issued: float
     closed: bool
     targets: dict[str, _Target]
+
+
+def installed_compatible() -> bool:
+    """Accept new work only after installing workers that honor both contracts."""
+    from .config import installed_config
+
+    config = installed_config() or {}
+    versions = config.get('process_contracts')
+    return (isinstance(versions, dict) and type(versions.get('queue')) is int and versions['queue'] >= 3
+            and type(versions.get('resume_ticket')) is int and versions['resume_ticket'] >= 4)
 
 
 def state_path() -> Path:

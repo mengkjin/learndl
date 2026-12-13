@@ -44,6 +44,7 @@ class RemoteTrainingTest(unittest.TestCase):
         self.worklist: dict = {'fit': [], '_blocked': set(), '_sources': {}, '_fallback': None}
         for item in (patch.object(PATH, 'lc_machine', machine),
                      patch.object(Config, 'load', return_value=self.config),
+                     patch('src.automation.scheduling.research_pause.installed_compatible', return_value=True),
                      patch('src.automation.remote_operations.training._policy', return_value=self.plans),
                      patch('src.res.model.workflow.worklists.load', return_value=(self.worklist, [], []))):
             item.start()
@@ -93,6 +94,36 @@ class RemoteTrainingTest(unittest.TestCase):
         self.assertEqual(json.loads(state.request_path.read_text())['id'], request['id'])
         with self.assertRaisesRegex(ValueError, 'pairing'):
             validate_marker(marker, self.worklist)
+
+    def test_uninstalled_worker_preserves_read_only_compatibility(self):
+        with patch('src.automation.scheduling.research_pause.installed_compatible', return_value=False):
+            _, _, receipt = self.submit()
+        self.assertEqual(_payload(receipt)['result']['code'], 'scheduler_contract_not_installed')
+        self.assertFalse(WorklistState(_REFERENCE).request_path.exists())
+
+    def test_frozen_old_training_outcome_remains_queryable_after_new_marker(self):
+        first, _, _ = self.submit()
+        state = WorklistState(_REFERENCE)
+        run_id = 'c' * 32
+        state.save(status='success', revisions=state.revisions(_REFERENCE, worklist=self.worklist),
+                   training_run_ids=[run_id])
+        second, _, _ = self.submit()
+        state.save(status='running', revisions=state.revisions(_REFERENCE, worklist=self.worklist))
+        self.assertNotEqual(first['id'], second['id'])
+        query = new_request(self.peer, 'training.status', parameters={'request_id': first['id']})
+        value = _payload(accept(self.config, self.peer.sign('request', query)))['result']
+        self.assertEqual(value['phase'], 'success')
+        self.assertEqual(value['training_runs'], [run_id])
+        from src.automation.backup_state_export import _training_history
+
+        frozen = self.config.state / 'history.json'
+        snapshot = _training_history(PATH.lc_machine, frozen)
+        assert snapshot is not None
+        self.assertEqual(snapshot.key, 'training/remote-request-history.json')
+        history = json.loads(frozen.read_text())
+        self.assertIn(first['id'], history['remote_intents'])
+        self.assertEqual(history['remote_outcomes'][first['id']]['status'], 'success')
+
 
     def test_explicit_dependency_and_denied_extra_parameters(self):
         self.plans[_PLAN]['prerequisites'] = {'after_maintenance': 'backfill_alpha158'}

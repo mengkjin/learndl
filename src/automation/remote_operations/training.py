@@ -143,7 +143,37 @@ def validate_marker(marker: dict, worklist: dict) -> None:
         raise ValueError('Training request configuration changed')
 
 
-def _status(peer: Pairing, request: Request, database: sqlite3.Connection) -> _Result:
+def _deliveries(config: Config, model_path: object, runs: list[str]) -> list[dict[str, object]]:
+    """Locate the exact original model-training publication ledgers."""
+    from src.proj import PATH
+    from src.res.model.runtime.core.model_path import ModelPath
+    from src.shared.model_provenance import metadata_path, read_properties
+
+    if not isinstance(model_path, str) or not runs:
+        return []
+    try:
+        base = real_tree(Path(model_path))
+        if not base.is_relative_to(real_tree(PATH.model)):
+            return []
+        build = read_properties(metadata_path(base, 'property.jsonl'))['build']
+        model = ModelPath(base).full_name
+        results = []
+        for run in runs:
+            key = sha256(json.dumps([2, config.source_host, 'model_training', run,
+                                     'model_training', model, build['fingerprint']],
+                                    sort_keys=True).encode()).hexdigest()
+            file = real_tree(config.state / 'outbox' / key / 'delivery.json')
+            if not file.is_file():
+                continue
+            record = json.loads(file.read_text())
+            if record['manifest']['run_id'] == run and record.get('status') == 'published':
+                results.append({'artifact_id': record['id'], 'run_id': run, 'build': build['name']})
+        return results
+    except (OSError, ValueError, KeyError, TypeError, AssertionError):
+        return []
+
+
+def _status(config: Config, peer: Pairing, request: Request, database: sqlite3.Connection) -> _Result:
     from src.res.model.workflow.worklist_state import WorklistState
 
     target = request['parameters']['request_id']
@@ -158,9 +188,14 @@ def _status(peer: Pairing, request: Request, database: sqlite3.Connection) -> _R
     phase = 'waiting'
     reason = None
     runs = []
-    if mark.get('id') == target:
-        phase = prior.get('status', 'waiting')
-        runs = [run for run in prior.get('training_run_ids', []) if isinstance(run, str)][:16]
+    outcome = prior if mark.get('id') == target else {}
+    if not outcome:
+        history = real_tree(state.root / 'remote_outcomes' / (str(target) + '.json'))
+        if history.is_file():
+            outcome = json.loads(history.read_text())
+    if outcome:
+        phase = outcome.get('status', 'waiting')
+        runs = [run for run in outcome.get('training_run_ids', []) if isinstance(run, str)][:16]
     elif not state.request_path.is_file():
         phase = 'needs_review'
     else:
@@ -178,14 +213,15 @@ def _status(peer: Pairing, request: Request, database: sqlite3.Connection) -> _R
             except (OSError, ValueError):
                 phase = 'configuration_changed'
     return 'succeeded', {'code': 'training_status', 'request_id': target, 'phase': phase,
-                         'reason': None if reason is None else reason[:160], 'training_runs': runs}
+                         'reason': None if reason is None else reason[:160], 'training_runs': runs,
+                         'published_artifacts': _deliveries(config, outcome.get('model_path'), runs)}
 
 
 def handle(config: Config, peer: Pairing, request: Request, now: float, database: sqlite3.Connection) -> _Result:
     from src.res.model.workflow.worklist_state import WorklistState
 
     if request['operation'] == 'training.status':
-        return _status(peer, request, database)
+        return _status(config, peer, request, database)
     try:
         policy = _policy()
         if request['operation'] == 'training.catalog' and not policy:

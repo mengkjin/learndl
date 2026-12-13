@@ -22,7 +22,7 @@ import portalocker
 
 from .config import require_installed_config, runtime_dir
 
-NAMES = ('email_outbox', 'cli_recovery', 'task_monitor_cache', 'remote_monitor')
+NAMES = ('email_outbox', 'cli_recovery', 'task_monitor_cache', 'remote_monitor', 'remote_reports')
 
 
 def queue():
@@ -152,6 +152,10 @@ def deliver(context, sender):
 
 
 def worker(name):
+    if name == 'remote_reports':
+        from src.automation.remote_operations.reports import worker as reports_worker
+
+        return reports_worker()
     if name == 'remote_monitor':
         from src.api.task_monitor.remote import publish_once
         return publish_once()

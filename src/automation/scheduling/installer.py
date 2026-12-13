@@ -153,6 +153,14 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
             and python.is_file() and canonical.samefile(python)):
         python = canonical
     config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True, rollback_admission=1)
+    declaration = root / 'configs' / 'automation' / 'process_contracts.json'
+    if declaration.is_file():
+        contracts = json.loads(declaration.read_text())
+        if (not isinstance(contracts, dict)
+                or any(type(version) is not int or version < 1 for version in contracts.values())):
+            raise ValueError('Invalid process contract declaration')
+        config['process_contracts'] = contracts
+
     for name in {task['entrypoint'] for task in config['tasks'].values() if task['enabled']}:
         resolve_entrypoint(name, root)
     # Maintenance continuations may resume either standard training entrypoint.
@@ -200,6 +208,8 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
         name = 'learndl-aux-' + job.replace('_', '-')
         limit = max(60, config['watchdog']['jobs'].get(job, {}).get('max_seconds', 20) + 30) if job == 'task_monitor_cache' else 120
         units[name + '.service'] = protected_service(root, python, job).replace('TimeoutStartSec=infinity', f'TimeoutStartSec={limit}s')
+        if job == 'remote_reports':
+            units[name + '.service'] += 'Nice=10\nMemoryMax=1G\nEnvironment=OMP_NUM_THREADS=1\n'
         interval = config['watchdog']['jobs'][job]['interval_seconds'] if job == 'remote_monitor' else 60
         units[name + '.timer'] = ('[Unit]\nDescription=Learndl auxiliary worker\n[Timer]\n'
             f'OnBootSec=90s\nOnUnitInactiveSec={interval}s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
@@ -334,7 +344,7 @@ def validate_unit(name: str, contents: str) -> None:
             kind, arguments = 'calendar', [name.removeprefix(PREFIX).removesuffix('.service')]
         if name.startswith('learndl-aux-'):
             kind = name.removeprefix('learndl-aux-').removesuffix('.service').replace('-', '_')
-            if kind not in {'email_outbox', 'cli_recovery', 'task_monitor_cache', 'remote_monitor', 'continuous_maintenance'}:
+            if kind not in {'email_outbox', 'cli_recovery', 'task_monitor_cache', 'remote_monitor', 'remote_reports', 'continuous_maintenance'}:
                 raise ValueError('Unexpected auxiliary worker')
             expected = None
         if name.startswith('learndl-lane-'):
@@ -369,6 +379,8 @@ def validate_unit(name: str, contents: str) -> None:
                 if key == 'PYTHONPATH' and value == str(PATH.main):
                     continue
                 if key == 'LEARNDL_WATCHDOG_UNITS' and re.fullmatch(r'[A-Za-z0-9_.@:, -]*', value):
+                    continue
+                if name == 'learndl-aux-remote-reports.service' and key == 'OMP_NUM_THREADS' and value == '1':
                     continue
                 raise ValueError('Unsupported service environment')
     elif fields.get('Unit', [name.removesuffix('.timer') + '.service']) != [name.removesuffix('.timer') + '.service']:
@@ -420,7 +432,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     if actual_desktop is not None and actual_desktop not in (previous.get('desktop_autostart'), desired_desktop, interrupted_desktop):
         raise RuntimeError(f'Desktop autostart was externally changed: {desktop}')
     for name in previous['units']:
-        if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|continuous-maintenance))\.(timer|service)', name):
+        if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|remote-reports|continuous-maintenance))\.(timer|service)', name):
             raise ValueError('Invalid manifest unit name')
     # Do not convert a still-running legacy script whose whole-shell lifetime
     # is not covered by the new runner lock (daily has post-main schedulers).
@@ -443,7 +455,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
     if recovering:
         # Include partially installed files when deriving the recovery diff.
         for name in transaction['plan']['units']:
-            if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|continuous-maintenance))\.(timer|service)', name):
+            if not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|remote-reports|continuous-maintenance))\.(timer|service)', name):
                 raise ValueError('Invalid transaction unit name')
             path = UNIT_DIR / name
             if path.exists():
@@ -506,7 +518,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         raise MaintenanceBusy('Installed worker files changed after planning; preview again')
     # Explicit allow-list: never manipulate an unrelated unit through a manifest.
     names = set(previous['units']) | set(plan['units'])
-    if any(not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|continuous-maintenance))\.(timer|service)', name) for name in names):
+    if any(not re.fullmatch(r'(learndl-(?:schedule|lane)-[a-z][a-z0-9_]*|learndl-git-update|learndl-watchdog|learndl-idle-worklist|learndl-autofix|learndl-deferred|learndl-baidu-backup|learndl-aux-(?:email-outbox|cli-recovery|task-monitor-cache|remote-monitor|remote-reports|continuous-maintenance))\.(timer|service)', name) for name in names):
         raise ValueError('Invalid managed unit name')
     with tempfile.TemporaryDirectory(prefix='learndl-install-') as temp:
         stage = Path(temp)

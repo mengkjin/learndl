@@ -106,7 +106,7 @@ class _Entrypoints(Mapping[str, str]):
 
 ENTRYPOINTS = _Entrypoints()
 DAYS = ('sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')
-JOB_NAMES = {'cuda_health', 'remote_monitor', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance', 'non_production_model_update'}
+JOB_NAMES = {'cuda_health', 'remote_monitor', 'remote_reports', 'email_outbox', 'task_lifecycle', 'task_timeouts', 'systemd_unit_probe', 'task_monitor_cache', 'idle_worklist', 'rl_experiment', 'git_auto_update', 'cli_recovery', 'autofix', 'baidu_backup', 'continuous_maintenance', 'non_production_model_update'}
 IDENTIFIER = re.compile(r'^[a-z][a-z0-9_]*$')
 
 

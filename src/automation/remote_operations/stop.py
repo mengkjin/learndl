@@ -19,7 +19,7 @@ import portalocker
 from src.automation.artifact_exchange.core import Config, sandboxed
 from src.automation.console import logger
 from src.automation.scheduling.operator_stop import prepare, stop, store_for
-from src.automation.scheduling.research_pause import is_research_run
+from src.automation.scheduling.research_pause import installed_compatible, is_research_run
 from src.automation.scheduling.runtime import boot_id
 from src.shared.file_ops import atomic_json, real_tree
 
@@ -154,7 +154,7 @@ def _reauthenticate() -> None:
 
 def confirm_interactive(config: Config, preview_id: str) -> dict[str, object]:
     """Recheck the frozen target on the server after independent administrator authentication."""
-    if (not config.enabled or config.role != 'publisher' or sandboxed()
+    if (not config.enabled or config.role != 'publisher' or sandboxed() or not installed_compatible()
             or not sys.stdin.isatty() or not sys.stdout.isatty()
             or os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()):
         raise ProtocolError('Stop confirmation requires a foreground server terminal')

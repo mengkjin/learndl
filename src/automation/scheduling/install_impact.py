@@ -65,6 +65,8 @@ def classify(plan, directory, *, changes=None):
                 return [line for line in text.splitlines() if not line.startswith('TimeoutStartSec=')]
             if stable(before) != stable(after):
                 return exclusive('Service execution environment changed: ' + name)
+    if old.get('process_contracts') != new.get('process_contracts'):
+        return exclusive('Worker contracts changed; drain old processes and preserve scheduler state')
     ignored = {'autofix_initialized', 'tasks', 'schedules', 'watchdog'}
     if {k: v for k, v in old.items() if k not in ignored} != {k: v for k, v in new.items() if k not in ignored}:
         return exclusive('Host, backend, timezone or scheduler protocol changed')

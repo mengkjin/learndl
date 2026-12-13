@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from hashlib import sha256
 from hmac import compare_digest, digest as authenticate
 import json
@@ -49,6 +50,9 @@ OPERATIONS: Mapping[str, Operation] = {
     'research.resume': Operation(300, frozenset({'codex', 'administrator'})),
     'stop.preview': Operation(120, frozenset({'codex', 'administrator'}), backup_channel=False),
     'stop.status': Operation(300, frozenset({'codex', 'administrator'})),
+    'analysis.ic': Operation(900, frozenset({'codex', 'administrator'})),
+    'diagnostic.collect': Operation(900, frozenset({'codex', 'administrator'})),
+    'report.status': Operation(300, frozenset({'codex', 'administrator'})),
 }
 
 
@@ -227,6 +231,27 @@ def _reference(value: object) -> str:
     return value
 
 
+def _build(value: object) -> dict[str, object]:
+    fields = _object(value)
+    model, build = fields.get('model'), fields.get('build')
+    if (set(fields) != {'model', 'build', 'fingerprint'} or not isinstance(model, str)
+            or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.@-]{0,95}', model)
+            or not isinstance(build, str) or not re.fullmatch(r'build[0-9]{8}\.[0-9]{6}\.[0-9]+', build)):
+        raise ProtocolError('Invalid model build reference')
+    identifier(fields['fingerprint'])
+    return fields
+
+
+def _date_bound(value: object) -> int:
+    if type(value) is not int or not 19000101 <= value <= 99991231:
+        raise ProtocolError('Invalid date bound')
+    try:
+        date(value // 10000, value // 100 % 100, value % 100)
+    except ValueError as exc:
+        raise ProtocolError('Invalid date bound') from exc
+    return value
+
+
 def _parameters(operation: str, value: object) -> dict[str, object]:
     fields = _object(value)
     if operation == 'training.catalog' and set(fields) <= {'after'}:
@@ -245,7 +270,17 @@ def _parameters(operation: str, value: object) -> dict[str, object]:
             return fields
     if operation == 'research.resume' and set(fields) == {'generation'}:
         return {'generation': identifier(fields['generation'])}
-    if operation == 'stop.preview' and set(fields) == {'run_id'}:
+    if operation == 'analysis.ic' and {'left', 'right'} <= set(fields) <= {'left', 'right', 'start', 'end'}:
+        left, right = _build(fields['left']), _build(fields['right'])
+        if left['fingerprint'] == right['fingerprint']:
+            raise ProtocolError('Choose two distinct builds')
+        bounds = {key: _date_bound(fields[key]) for key in ('start', 'end') if key in fields}
+        if bounds.get('start', 0) > bounds.get('end', 99991231):
+            raise ProtocolError('Invalid IC comparison dates')
+        return {'left': left, 'right': right, **bounds}
+    if operation == 'report.status' and set(fields) == {'request_id'}:
+        return {'request_id': identifier(fields['request_id'])}
+    if operation in ('stop.preview', 'diagnostic.collect') and set(fields) == {'run_id'}:
         return {'run_id': identifier(fields['run_id'])}
     if operation == 'stop.status' and set(fields) == {'preview_id'}:
         return {'preview_id': identifier(fields['preview_id'])}
