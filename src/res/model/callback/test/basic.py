@@ -3,7 +3,7 @@ Callback to perform basic test of RankIC
 """
 from __future__ import annotations
 from copy import copy
-from src.shared.model_report import BASIC_REPORT, report_name, save_report
+from src.shared.model_report import BASIC_REPORT, report_name
 
 import pandas as pd
 import numpy as np
@@ -13,6 +13,7 @@ from src.proj import Save , Load
 
 from src.res.model.runtime import BaseCallBack
 from src.res.model.runtime.prediction_scores import evaluation_score_names
+from src.res.model.runtime.report_saving import save_report
 
 __all__ = ['BasicTestResult', 'basic_group_stats']
 

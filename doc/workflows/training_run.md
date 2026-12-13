@@ -132,7 +132,8 @@ decisions are keyed by fingerprint in
 [retired_builds.json](../../configs/model/retired_builds.json). Retirement
 blocks fitting, testing, and automatic updates for the identified build.
 
-Model evaluation saves `results/basic_test.tar` and
+The model runtime schedules asynchronous report writes and the shared Feather
+bundle codec handles serialization. Model evaluation saves `results/basic_test.tar` and
 `results/detailed_alpha_data.tar`. Each bundle contains one Feather file per
 report sheet. The model preview offers a read-only worksheet selector, and
 model comparison reads only the needed sheets. The version patch converts

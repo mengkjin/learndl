@@ -9,7 +9,7 @@ from matplotlib.figure import Figure
 
 from contextlib import ExitStack
 from pathlib import Path
-from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets, save_report
+from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
 
 from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const
@@ -20,6 +20,7 @@ from src.res.factor.core import StockFactor
 from src.res.factor.api import FactorTestAPI
 from src.res.model.runtime import BaseCallBack
 from src.res.model.runtime.prediction_scores import evaluation_score_names
+from src.res.model.runtime.report_saving import save_report
 
 __all__ = ['DetailedAlphaAnalysis']
 

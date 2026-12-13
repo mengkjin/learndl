@@ -55,7 +55,8 @@ class ResumePDFOptionsTest(TestCase):
 
     def test_next_model_progresses_with_pending_numeric_writes_and_plotting_off(self):
         from src.proj import Save
-        from src.shared.model_report import BASIC_REPORT, ReportReader, save_report
+        from src.shared.model_report import BASIC_REPORT, ReportReader
+        from src.res.model.runtime.report_saving import save_report
         import pandas as pd
 
         with TemporaryDirectory() as tmp:
