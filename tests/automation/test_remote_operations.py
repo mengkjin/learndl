@@ -124,6 +124,28 @@ class RemoteOperationsTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             administrator.status(one['request_id'])
 
+    def test_launcher_cli_uses_one_receipt_from_accept_and_sync(self):
+        import subprocess
+        import sys
+
+        def invoke(config: Config, *args: str, body: bytes | None = None):
+            path = config.state / 'exchange_config.json'
+            atomic_json(path, {'enabled': True, 'role': config.role,
+                               'source_host': config.source_host, 'state': str(config.state),
+                               'shared_root': str(config.shared_root), 'results': str(config.state / 'results')})
+            return subprocess.run([sys.executable, '-m', 'src.automation.launcher', 'remote-operations', *args],
+                                  input=body, capture_output=True, check=True, timeout=30,
+                                  env={**os.environ, 'LEARNDL_ARTIFACT_CONFIG': str(path)})
+
+        delivery = json.loads(invoke(self.mac, 'submit', 'host.inspect', '--ticket').stdout)
+        self.assertEqual(delivery['status'], 'pending')
+        request_file, = self.share.glob('remote_operations/*/requests/*.json')
+        accepted = json.loads(invoke(self.linux, 'accept', body=request_file.read_bytes()).stdout)
+        invoke(self.linux, 'tick')
+        receipt = json.loads(invoke(self.mac, 'status', delivery['request_id']).stdout)
+        self.assertEqual(accepted['payload'], receipt)
+        self.assertEqual(receipt['state'], 'succeeded')
+
     def test_invalid_expired_and_retired_envelopes_cannot_initialize_state(self):
         client = OperationsClient(self.mac)
         client.submit('host.inspect', prefer_ssh=False)
