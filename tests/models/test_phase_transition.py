@@ -25,6 +25,26 @@ class SummaryLifecycleTest(TestCase):
         return trainer, SummaryWriter(trainer)
 
     @patch('src.res.model.callback.monitor.summary.TsboardWriter')
+    def test_hidden_rankic_omits_undefined_values_and_records_coverage(self, factory):
+        trainer, callback = self.make_writer()
+        trainer.status.dataset = 'valid'
+        writer = factory.return_value
+        for values in ([], [torch.nan, torch.inf, -torch.inf]):
+            callback.add_hidden_rankic(torch.tensor(values))
+            writer.add_scalar.assert_called_with('02.HiddenFeatures/RankicFiniteCount/Valid', 0, 40)
+            writer.add_histogram.assert_not_called()
+
+        callback.hidden_rankics.extend([torch.tensor([.5, torch.nan, -.25, torch.inf]),
+                                       torch.tensor([0., .5, -.75, .125])])
+        callback.add_hidden_summaries()
+        writer.add_scalar.assert_called_with('02.HiddenFeatures/RankicFiniteCount/Valid', 2, 40)
+        writer.add_histogram.assert_called_once()
+        tag, histogram, step = writer.add_histogram.call_args.args
+        self.assertEqual((tag, step), ('02.HiddenFeatures/Rankic/Valid', 40))
+        torch.testing.assert_close(histogram, torch.tensor([.25, -.5]))
+        self.assertFalse(callback.hidden_rankics)
+
+    @patch('src.res.model.callback.monitor.summary.TsboardWriter')
     def test_retry_tail_stays_old_then_identity_switches(self, factory):
         trainer, callback = self.make_writer()
         old = cast(Mock, callback.writer)

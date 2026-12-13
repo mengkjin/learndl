@@ -182,7 +182,12 @@ class SummaryWriter(BaseCallBack):
         
     def add_hidden_rankic(self , hidden_rankics : torch.Tensor):
         prefix = self.TSBOARD_PREFIXIS['hidden']
-        self.writer.add_histogram(f'{prefix}/Rankic/{self.status.dataset.title()}' , hidden_rankics , self.step_epoch)
+        # Constant features can have undefined RankIC. TensorBoard rejects an empty histogram.
+        finite = hidden_rankics[torch.isfinite(hidden_rankics)]
+        dataset = self.status.dataset.title()
+        self.writer.add_scalar(f'{prefix}/RankicFiniteCount/{dataset}', finite.numel(), self.step_epoch)
+        if finite.numel():
+            self.writer.add_histogram(f'{prefix}/Rankic/{dataset}', finite, self.step_epoch)
 
     def add_hidden_correlation(self , hidden_correlation : torch.Tensor):
         prefix = self.TSBOARD_PREFIXIS['hidden']
