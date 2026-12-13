@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True, type=Path)
-    parser.add_argument('command', choices=('tick', 'status', 'authorize', 'preflight', 'preview', 'list', 'restore', 'state-point', 'state-list', 'state-publish'))
+    parser.add_argument('command', choices=('tick', 'status', 'authorize', 'preflight', 'preview', 'list', 'restore', 'state-point', 'state-list', 'state-publish', 'state-recover'))
     parser.add_argument('--at', type=int)
     parser.add_argument('--path')
     parser.add_argument('--to', type=Path)
@@ -89,6 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--base-sha256')
     parser.add_argument('--recovery-public', type=Path)
     parser.add_argument('--signing-public', type=Path)
+    parser.add_argument('--recovery-private', type=Path)
+    parser.add_argument('--state-sha256')
+    parser.add_argument('--source-host')
+    parser.add_argument('--restore-base', action='store_true')
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_text())
     state = Path(config['state'])
@@ -157,6 +161,18 @@ def main(argv: list[str] | None = None) -> int:
         from .state_publish import state_receipts
 
         _emit({'state_receipts': state_receipts(cloud, args.at)}, sys.stdout)
+        return 0
+    if args.command == 'state-recover':
+        from .state_crypto import recovery_keys
+        from .state_recover import recover_state
+
+        if not all((args.at, args.state_sha256, args.source_host, args.to,
+                    args.recovery_private, args.signing_public)):
+            parser.error('state-recover requires the exact point, checksum, host, recovery keys and empty destination')
+        reserved = [state] + [Path(config[key]) for key in ('checkout', 'data', 'models', 'runtime') if config.get(key)]
+        recipient, signer = recovery_keys(args.recovery_private, args.signing_public)
+        _emit(recover_state(cloud, args.at, args.state_sha256, recipient, signer, args.to,
+                            source_host=args.source_host, reserved=reserved, restore_base=args.restore_base), sys.stdout)
         return 0
     if args.command == 'state-publish':
         if (not args.sample and not (state / 'state-enabled').is_file()) or not all((

@@ -260,3 +260,67 @@ class StateBundleTest(unittest.TestCase):
                 clock.return_value = 2400.0
                 state_tick(config, cloud, point)
                 self.assertEqual(capture.call_count, 1)
+
+    def test_recovery_rebuilds_offline_evidence_and_keeps_the_hold(self):
+        import json
+        from hashlib import sha256
+
+        from src.automation.baidu_backup.state_publish import publish_state
+        from src.automation.baidu_backup.state_recover import recover_state
+        from tests.automation.test_baidu_backup import Cloud
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            class RecoveryCloud(Cloud):
+                def rpc(self, name, **values):
+                    if name == 'quota':
+                        return {'total': 64 * 1024 * 1024, 'used': 0}
+                    return super().rpc(name, **values)
+
+            cloud = RecoveryCloud()
+            batch = {'id': 'a' * 32, 'seq': 1}
+            document = root / 'cloud-base.json'
+            document.write_text(json.dumps({'format': 1, 'batch': batch, 'complete_scan': True, 'files': {},
+                                            'deleted': [], 'gaps': {}}))
+            point = BasePoint(1, batch['id'], sha256(document.read_bytes()).hexdigest())
+            ref = cloud.upload(document, cloud.root + '/manifests/base.json')
+            base = root / 'cloud-commit.json'
+            base.write_text(json.dumps({'format': 1, 'batch': batch, 'manifest': {
+                'fs_id': ref['fs_id'], 'bytes': ref['size'], 'sha256': point.manifest_sha256}}))
+            cloud.upload(base, cloud.root + f"/commits/{point.sequence:016d}-{point.batch_id}.json")
+            cloud.objects[cloud.root + '/runtime-state-v1'] = (
+                {'path': cloud.root + '/runtime-state-v1', 'isdir': 1, 'size': 0, 'fs_id': 0}, b'')
+            marker = root / 'data-rollback.json'
+            marker.write_text('{"id":"frozen-active-rollback"}')
+            dbfile = root / 'remote.sqlite'
+            with closing(sqlite3.connect(dbfile)) as source:
+                source.execute('CREATE TABLE remote_receipt (receipt TEXT)')
+                source.execute('INSERT INTO remote_receipt VALUES (?)', ('{"state":"succeeded"}',))
+                source.commit()
+            payload = capture_state([StateSource('rollback/data-rollback.json', marker, 'document'),
+                                     StateSource('remote/receipts.sqlite', dbfile, 'sqlite')],
+                                    host='source-linux', git_revision='f' * 40, base=point, staging=root)
+            recipient, signer = X25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+            blob = seal_state(payload, recipient.public_key(), signer, binding=point.binding())
+            commit = publish_state(cloud, point, blob, recipient.public_key(), signer.public_key(), staging=root)
+            reserved = root / 'production'
+            reserved.mkdir()
+            destination = root / 'clean-recovery'
+            with self.assertRaisesRegex(ValueError, 'overlaps'):
+                recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
+                              reserved / 'attempt', source_host='source-linux', reserved=[reserved])
+            with self.assertRaisesRegex(ValueError, 'host and backup point'):
+                recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
+                              destination, source_host='different-linux', reserved=[reserved])
+            self.assertFalse(destination.exists())
+            report = recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
+                                   destination, source_host='source-linux', reserved=[reserved], restore_base=True)
+            self.assertTrue(report['rollback_evidence_present'])
+            self.assertEqual(report['remote_operations'], {'succeeded': 1})
+            self.assertEqual(report['base_files_recovered'], 0)
+            self.assertEqual(report['disposition'], 'review_required')
+            self.assertTrue((destination / 'recovery-hold.json').exists())
+            self.assertFalse((reserved / 'attempt').exists())
+            with self.assertRaisesRegex(ValueError, 'new or empty'):
+                recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
+                              destination, source_host='source-linux', reserved=[reserved])

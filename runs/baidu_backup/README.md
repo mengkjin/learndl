@@ -71,6 +71,18 @@ backup state-list --sample --at 42
 
 先用独立样本配置和合成账本演练。状态包先传密文，读回核验后才发布提交记录。重试同一个密文文件会继续核验同一对象。原有数据和模型清单使用各自的目录，照常用 `backup list` 和 `backup restore` 查找及恢复。正式目标的手动状态发布另有 `state-enabled` 开关。完成样本验收后，可在备份 worker 的私有状态目录按约定保存 `state-recovery.pub`、`state-signing.pub` 与 `state-signing.key`，最后启用 `state-enabled`。既有 worker 会在每个新的完整数据与模型盘点后生成配套状态包，并在同一恢复点上最多每日补存一次。状态采集与传输使用独立锁，失败时先保留已封装文件和队列，随后使用同一密文继续核验。安装预览会显示 worker 归档和配置差异。
 
+## 隔离恢复状态包
+
+先用 `backup state-list --sample --at 42` 选定候选包。核对来源主机、数据与模型恢复点和密文摘要后，在离线核对环境准备恢复私钥和独立核验后的签名公钥。
+
+```bash
+backup state-recover --sample --at 42 --state-sha256 <状态包SHA256> \
+  --source-host <原source_host> --recovery-private <恢复私钥文件> \
+  --signing-public <签名公钥文件> --to <新建或空的隔离目录>
+```
+
+使用 `--restore-base` 可同时从已绑定的同一恢复点下载数据和模型到候选目录。恢复前验证源主机、密文签名和数据模型清单。逐项校验后输出 `evidence/`、`state-manifest.json`、`recovery-report.json` 和 `recovery-hold.json`。报告区分已还原的文件、待核对的回滚事务、训练票据以及远程回执。该流程保持候选目录处于待核验状态，拒绝与现有生产检出、运行目录、数据或模型目录重叠。
+
 ## 恢复
 
 `backup list`、`backup list --at 42 --path models/nn/模型目录` 可查询最近或指定序号的云端恢复点。使用 `backup restore --to /空目录` 恢复整库，可附 `--at` 和 `--path`。恢复在临时目录核验 ZIP、成员和完整文件 SHA-256 后交付到目标目录，恢复工具直接从百度云端重建索引。清单 `gaps` 显示延迟、读不到及旧版本无法捕获的路径。
