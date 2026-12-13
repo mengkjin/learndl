@@ -44,6 +44,9 @@ OPERATIONS: Mapping[str, Operation] = {
     'training.catalog': Operation(300, frozenset({'codex', 'administrator'})),
     'training.submit': Operation(86400, frozenset({'codex', 'administrator'})),
     'training.status': Operation(300, frozenset({'codex', 'administrator'})),
+    'research.status': Operation(300, frozenset({'codex', 'administrator'})),
+    'research.pause': Operation(300, frozenset({'codex', 'administrator'})),
+    'research.resume': Operation(300, frozenset({'codex', 'administrator'})),
 }
 
 
@@ -232,7 +235,15 @@ def _parameters(operation: str, value: object) -> dict[str, object]:
             return {'plan': _reference(fields['plan']), 'fingerprint': fingerprint}
     if operation == 'training.status' and set(fields) == {'request_id'}:
         return {'request_id': identifier(fields['request_id'])}
-    if operation == 'host.inspect' and not fields:
+    if operation == 'research.pause' and set(fields) <= {'mode', 'minutes', 'generation'}:
+        mode, minutes = fields.get('mode'), fields.get('minutes', 60)
+        if mode in ('new', 'yield') and type(minutes) is int and 1 <= minutes <= 240:
+            if 'generation' in fields:
+                identifier(fields['generation'])
+            return fields
+    if operation == 'research.resume' and set(fields) == {'generation'}:
+        return {'generation': identifier(fields['generation'])}
+    if operation in ('host.inspect', 'research.status') and not fields:
         return {}
     raise ProtocolError('Operation parameters rejected')
 

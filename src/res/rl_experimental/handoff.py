@@ -27,3 +27,16 @@ def check_priority(save: Callable[[], None] | None = None) -> None:
         if save is not None:
             save()
         raise RLPause(reason)
+    from src.automation.scheduling import research_pause
+
+    if save is None or not (reason := research_pause.checkpoint_request()):
+        return
+    if not research_pause.mark_saving(reason):
+        return
+    try:
+        save()
+    except Exception:
+        research_pause.mark_saving(reason, 'save_failed')
+        return
+    if research_pause.commit_checkpoint(reason, lambda: None):
+        raise RLPause(reason)

@@ -1447,3 +1447,11 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 将已部署计划登记在 `configs/automation/remote_training.yaml`。键使用 `current/gru/gru_day_new` 这类含来源的完整引用。每项声明 `roles`、`data_revision`，并选择 `worklist: true` 或显式的 `prerequisites`。独立计划没有依赖时填写 `prerequisites: {}`。随重算或输入修订更新数据修订号。生产训练、临时参数覆盖和强制重置继续使用原入口。
 
 在 Project Console 的服务器概览选择已配对的主机，打开 **远程科研**，读取获准计划后登记一次训练。也可通过 `remote-operations submit training.catalog` 取指纹，再调用 `remote-operations submit training.submit --parameters '{"plan":"<来源和计划>","fingerprint":"<目录中的指纹>"}'`。断线后用原请求 ID 查询或补投。登记回执表示进入闲时调度，训练进度由 `training.status` 提供。该入口使用服务器普通研究队列及既有回滚、锁和依赖检查。
+
+### 研究暂停与安全让出
+
+Project Console 的 **远程科研** 区分暂停新任务和安全让出。两者默认 60 分钟，最长 240 分钟，以签发时刻计算截止。提前恢复指向当前暂停代次。研究暂停只限制自动研究，包括恢复和重试。手动、生产和维护继续使用原来的准入规则。
+
+安全让出在受管 NN、Boost 和支持检查点的 RL 路径使用现有持久化断点。等保存完成并核对后，由监督器释放进程组及其租约。无可核验断点的因子序列继续运行。Console 显示待检查点、保存、已释放、保存失败或需要复核。暂停到期后原调度按优先级恢复，数据回滚和独立停止决定仍生效。
+
+启用前确认 Linux 调度进程均已切换到 queue 契约 3 和 resume_ticket 契约 4。低版本进程无法理解独立研究暂停。使用现有安装和版本状态入口排空、安装和核对，避免混跑。回退先关闭远程新操作，核对当前暂停与在途检查点，解除或等暂停到期后再降级。保留原队列和续跑票据，禁止删除回滚保护记录。

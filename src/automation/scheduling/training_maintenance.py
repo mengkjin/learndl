@@ -194,12 +194,24 @@ def checkpoint(trainer, *, testing: bool = False,
     config = trainer.config
     if config.module_type not in ('nn', 'boost') or config.is_null_model:
         return
+    from . import research_pause
+
     priority_request = training_scheduler.pause_request()
     request = ({'kind': 'model_dependency_cycle', 'id': 'model_dependency_cycle'} if cycle
-               else maintenance_request(group) or priority_request)
+               else maintenance_request(group) or priority_request or research_pause.checkpoint_request())
     if request is None:
         return
-    Save.async_wait_all(raise_first_error=True, caller_name='maintenance checkpoint')
+    research = request['kind'] == 'research_pause'
+    if research and not research_pause.mark_saving(request):
+        return
+    try:
+        Save.async_wait_all(raise_first_error=True, caller_name='maintenance checkpoint')
+    except Exception:
+        if not research:
+            raise
+        research_pause.mark_saving(request, 'save_failed')
+        trainer.logger.warning('Research checkpoint save failed; keeping the running task')
+        return
     manager = ModelLifecycle(config.base_path.base)
     prior = _resume.get() or {}
     early = after_stage in ('setup', 'data')
@@ -222,11 +234,15 @@ def checkpoint(trainer, *, testing: bool = False,
                 for submodel in config.submodels:
                     weights = manager.weights(fitted_number, fitted_date, submodel)
                     if not required.issubset(weights):
+                        if research:
+                            research_pause.mark_saving(request, 'save_failed')
+                            trainer.logger.warning('Research checkpoint weights incomplete; keeping the running task')
+                            return
                         raise ValueError(f'Incomplete maintenance checkpoint: {fitted_date}/{fitted_number}/{submodel}')
                     files.update({f'archive/{fitted_number}/{fitted_date}/{submodel}/{name}': digest
                                   for name, digest in weights.items()})
     run = trainer.training_run
-    if not testing and after_stage is None:
+    if not research and not testing and after_stage is None:
         trainer.record.purge_retrained_model_preds()
     task = CURRENT_TASK.get()
     ticket = {
@@ -276,7 +292,18 @@ def checkpoint(trainer, *, testing: bool = False,
             for folder in (trainer.record.folder_preds, trainer.record.folder_avg_preds):
                 for path in folder.glob('*.feather'):
                     files[path.relative_to(manager.base).as_posix()] = _checksum(path)
-    _save_ticket(ticket, ready=False)
+    if research:
+        try:
+            if not research_pause.commit_checkpoint(request, lambda: _save_ticket(ticket, ready=False)):
+                return
+        except (OSError, ValueError):
+            research_pause.mark_saving(request, 'save_failed')
+            trainer.logger.warning('Research resume ticket could not be recorded; keeping the running task')
+            return
+        if not testing and after_stage is None:
+            trainer.record.purge_retrained_model_preds()
+    else:
+        _save_ticket(ticket, ready=False)
     point = after_stage if after_stage is not None else f'{node[0]}/{node[1]}' if node is not None else 'setup'
     trainer.logger.note(f'Paused after {point} for {request["kind"]}. Resume ID: {run.run_id}')
     raise TrainingPaused(ticket)
@@ -357,7 +384,8 @@ def candidates(store):
         ticket = json.loads(path.read_text())
         if ticket.get('blocked_by_data_rollback'):
             continue
-        if not ticket['ready'] and not (ticket.get('training_priority') and ticket.get('managed_parent')):
+        if not ticket['ready'] and (ticket.get('maintenance', {}).get('kind') == 'research_pause'
+                                    or not (ticket.get('training_priority') and ticket.get('managed_parent'))):
             continue
         if not _parent_released(store, ticket):
             continue
@@ -411,6 +439,12 @@ def candidates(store):
             else:
                 continue
         worklist = ticket['worklist']
+        from .research_pause import blocks_kind
+
+        research_kind = ticket.get('training_priority', 'idle' if worklist and worklist.get(
+            'automatic_source', bool(ticket.get('managed_parent'))) else 'manual')
+        if blocks_kind(research_kind):
+            continue
         parent = store.get(ticket['managed_parent']) if ticket['managed_parent'] else {}
         promotion = ticket.get('promotion_request')
         automatic = worklist and worklist.get('automatic_source', bool(ticket.get('managed_parent')))

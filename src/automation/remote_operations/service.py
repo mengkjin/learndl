@@ -106,6 +106,23 @@ def _dispatch(config: Config, peer: Pairing, request: Request, now: float, datab
         from .training import handle
 
         return handle(config, peer, request, now, database)
+    if request['operation'].startswith('research.'):
+        from src.automation.scheduling import research_pause
+
+        try:
+            if request['operation'] == 'research.status':
+                return 'succeeded', research_pause.status(now=now)
+            params = request['parameters']
+            seconds = params.get('minutes', 60)
+            generation = params.get('generation')
+            assert type(seconds) is int
+            mode = 'resume' if request['operation'] == 'research.resume' else str(params['mode'])
+            value = research_pause.apply(request_id=request['id'], actor=peer.actor, issued=request['created_at'],
+                                         now=now, mode=mode, minutes=seconds,
+                                         generation=generation if isinstance(generation, str) else None)
+            return 'succeeded', value
+        except ValueError:
+            return 'rejected', {'code': 'research_pause_generation_or_state_changed'}
     raise ProtocolError('Operation has no enabled handler')
 
 

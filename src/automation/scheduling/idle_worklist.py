@@ -160,6 +160,10 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
     from src.res.model.workflow.worklist_state import WorklistState
     from src.res.model.workflow.worklists import reference_for
     from .recovery import recovery_plan, record
+    from .research_pause import blocks_kind
+
+    if blocks_kind('idle'):
+        return None
     options = settings() if options is None else options
     attempts = store.owned(OWNER)
     # Explicit post-maintenance requests take precedence over ordinary worklist order.
@@ -238,6 +242,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
               blocked_resumes: frozenset[str] = frozenset(), admit_update_resumes: bool = True) -> dict:
     from . import model_lifecycle
     from . import rl_experiment as rl
+    from . import research_pause
     from . import training_maintenance as maintenance
     from . import training_scheduler as scheduler
     with queue_lock():
@@ -245,13 +250,14 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         if switching:
             return {'idle_worklist': 'waiting for training scheduler mode transition'}
         _defer_retired_requests(store)
-        observed_rl = rl.observe(store, throttle=True)
-        resumed_rl = rl.paused_candidate(store) if mode == 'unified' and rl.settings().get('enabled') else None
+        research_paused = research_pause.active() is not None
+        observed_rl = None if research_paused else rl.observe(store, throttle=True)
+        resumed_rl = rl.paused_candidate(store) if not research_paused and mode == 'unified' and rl.settings().get('enabled') else None
         rl_request = resumed_rl or observed_rl
         # Superseded queues are deferrals, not attempted training. Running jobs
         # keep their exact snapshot even if the configuration changes.
         state = rl.status(store)
-        for run in store.owned(OWNER):
+        for run in ([] if research_paused else store.owned(OWNER)):
             if run.get('task_kind') == rl.TASK and run['phase'] == 'queued' and not run.get('rl_paused_parent'):
                 if state.get('version') != run['version'] or state.get('status') not in {'queued', 'pending'}:
                     run['phase'] = 'deferred'
@@ -264,7 +270,8 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             ready = not blocker and _promotion_resources_ready(options, store, scheduler.active_idle_runs())
             upgrade = model_lifecycle.candidate(store, options, observe=mode == 'observe') if ready else None
             scheduler.discover_promotion(upgrade, ready)
-        active = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE]
+        active = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE
+                  and (run['phase'] != 'queued' or not research_pause.blocks_run(run))]
         yielding = (mode == 'unified' and active and all(
             scheduler.automatic_kind(run) in ('rl', 'non_production') and run['phase'] != 'queued' for run in active))
         if active and not yielding:
@@ -283,7 +290,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         model_request = _candidate(store, worklist, schedules, options=options) if schedules else None
         request = model_request or rl_request
         from .factor_sequence import observe as observe_factor_sequence
-        request = (observe_factor_sequence(store) if options.get('enabled') else None) or request
+        request = (observe_factor_sequence(store) if options.get('enabled') and not research_paused else None) or request
         if resume and (not request or scheduler.PRIORITY[scheduler.automatic_kind(resume)]
                        <= scheduler.PRIORITY[scheduler.automatic_kind(request)]):
             request = resume
@@ -293,10 +300,10 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             for run in active
         ):
             request = None
-        if request is None and not yielding and mode == 'unified':
+        if request is None and not yielding and mode == 'unified' and not research_paused:
             request = non_production
         if request is None:
-            return {'idle_worklist': 'no eligible schedules', **diagnostics}
+            return {'idle_worklist': 'research paused' if research_paused else 'no eligible schedules', **diagnostics}
         _queue(request, store, options)
         waiting_gpu = {}
         if request is model_request and not yielding:
@@ -373,6 +380,7 @@ def _launch(request: dict, store: RunStore, code_fd: int) -> int:
     log = runtime_dir() / 'idle_worklist' / f'{request["id"]}.log'
     log.parent.mkdir(parents=True, exist_ok=True)
     request.update(phase='starting', started_at=time.time(), uid=os.getuid(), log_path=str(log),
+                   research_pause_contract=1,
                    script_email_enabled=request.get('script_email_enabled', not request.get('no_email', False)),
                    invocation_id=os.environ.get('INVOCATION_ID'),
                    runner_pid=os.getpid(), runner_created=psutil.Process().create_time(), boot_id=boot_id())
@@ -459,8 +467,10 @@ def worker() -> int:
                 options = settings()
                 if maintenance.available() and maintenance.maintenance_request('research'):
                     return 0
+                from .research_pause import blocks_run
+
                 queued = [run for run in store.owned(OWNER) if run['phase'] == 'queued'
-                          and run.get('resume_ticket_id') not in blocked_resumes]
+                          and run.get('resume_ticket_id') not in blocked_resumes and not blocks_run(run)]
                 if (maintenance.available() and (mode == 'unified'
                         or not any(run.get('task_kind') == maintenance.TASK for run in queued))
                         and (resume := _continuation(store, mode, omit=blocked_resumes))):
@@ -482,7 +492,7 @@ def worker() -> int:
                     if preferred is not request:
                         _queue(preferred, store, options)
                         request = preferred
-                if request is None:
+                if request is None or blocks_run(request):
                     return 0
                 others = [run for run in store.owned(OWNER) if run['phase'] in ACTIVE - {'queued'} and run['id'] != request['id']]
                 # Candidate must ignore its own queued row, while preserving failed attempts.

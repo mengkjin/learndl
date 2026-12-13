@@ -171,7 +171,10 @@ def _status(peer: Pairing, request: Request, database: sqlite3.Connection) -> _R
             try:
                 worklist = _worklist()
                 validate_marker(registered, worklist)
-                reason = WorklistState.wait_reason(worklist, state.schedule_name, training_options(registered))
+                from src.automation.scheduling.research_pause import blocks_kind
+
+                reason = ('research admission is paused' if blocks_kind('idle') else
+                          WorklistState.wait_reason(worklist, state.schedule_name, training_options(registered)))
             except (OSError, ValueError):
                 phase = 'configuration_changed'
     return 'succeeded', {'code': 'training_status', 'request_id': target, 'phase': phase,

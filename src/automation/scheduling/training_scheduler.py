@@ -120,7 +120,10 @@ def _conflict(left, right):
 
 
 def _blocker(state, row):
-    others = list(state['requests'].values())
+    from .research_pause import blocks_kind
+
+    others = [item for item in state['requests'].values()
+              if item['phase'] == 'active' or not blocks_kind(request_kind(item))]
     if state.get('promotion') and request_kind(row) in ('idle', 'rl', 'non_production'):
         others.append(state['promotion'])
     conflicts = [other for other in others if other['id'] != row['id'] and _conflict(row, other)
@@ -178,6 +181,11 @@ def automatic_kind(run):
 def admit(kind, label, *, resource='all', request_id=None, requested_at=None, managed_run=None,
           checkpointable=False, wait=True, on_wait=None):
     """Register before acquiring any model or fit lock. Yield the admitted request."""
+    from .research_pause import blocks_kind
+
+    if current() is None and blocks_kind(kind):
+        yield None
+        return
     if current() is not None or not available():
         yield current() or {}
         return
@@ -204,7 +212,9 @@ def admit(kind, label, *, resource='all', request_id=None, requested_at=None, ma
                 if mode == 'observe':
                     _observe(state, row, 'admission', blocker)
                 reason = None
-                if state['target'] != mode:
+                if blocks_kind(kind):
+                    reason = 'research admission is paused'
+                elif state['target'] != mode:
                     reason = f'waiting for transition to {state["target"]}'
                 elif mode == 'unified' and blocker:
                     reason = f'{blocker["kind"]} {blocker["label"]} ({blocker["id"]})'
@@ -250,12 +260,14 @@ def managed_context(run_id):
 
 
 def pause_request():
+    from .research_pause import blocks_kind, blocks_run
+
     row = current()
     if not row or row['mode'] == 'legacy':
         return None
     with _transaction() as state:
         waiting = [other for other in state['requests'].values()
-                   if other['phase'] == 'waiting' or row['mode'] == 'observe']
+                   if (other['phase'] == 'waiting' or row['mode'] == 'observe') and not blocks_kind(request_kind(other))]
         if state.get('promotion'):
             waiting.append(state['promotion'])
         if request_kind(row) in ('rl', 'non_production'):
@@ -263,7 +275,7 @@ def pause_request():
 
             waiting.extend({'id': run['id'], 'kind': automatic_kind(run), 'resource': 'all',
                             'requested_at': run.get('training_requested_at', run['queued_at'])}
-                           for run in RunStore().owned('idle_worklist') if run['phase'] == 'queued')
+                           for run in RunStore().owned('idle_worklist') if run['phase'] == 'queued' and not blocks_run(run))
         higher = [other for other in waiting if PRIORITY[request_kind(other)] < PRIORITY[request_kind(row)]
                   and _conflict(row, other)]
         blocker = min(higher, key=_order, default=None)

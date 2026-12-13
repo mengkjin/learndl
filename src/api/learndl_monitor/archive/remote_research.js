@@ -1,6 +1,7 @@
 /* Explicit remote research actions using the existing paired transport. */
 function mountRemoteResearch(section, {api, language}) {
   let host, plans = [], after, busy = false, last, training, error, result, pendingTraining;
+  let pause;
   const title = section.querySelector('h2');
   const content = section.lastElementChild;
   const t = (zh, en) => language === 'en' ? en : zh;
@@ -20,6 +21,7 @@ function mountRemoteResearch(section, {api, language}) {
     if (!receipt) return;
     const value = receipt.result;
     result = value;
+    if (value.code === 'research_pause') pause = value;
     if (value.code === 'training_catalog') {
       for (const plan of value.plans) if (!plans.some(row => row.plan === plan.plan)) plans.push(plan);
       after = value.next;
@@ -89,6 +91,27 @@ function mountRemoteResearch(section, {api, language}) {
     }
     if (training) form.append(button(t('查询训练进度','Check training progress'),
       () => send('training.status', {request_id:training})));
+    const controls = node('div');
+    const minutes = node('input');
+    minutes.type = 'number'; minutes.min = '1'; minutes.max = '240'; minutes.value = '60';
+    minutes.setAttribute('aria-label', t('暂停分钟数','Pause duration in minutes'));
+    const startPause = mode => {
+      const count = Number(minutes.value);
+      if (!Number.isInteger(count) || count < 1 || count > 240) return;
+      const generation = pause?.active ? {generation:pause.generation} : {};
+      send('research.pause', {mode, minutes:count, ...generation});
+    };
+    controls.append(button(t('查询研究暂停','Check research pause'), () => send('research.status')),
+      minutes, button(t('暂停新任务','Pause new work'), () => startPause('new')),
+      button(t('安全让出算力','Yield at a checkpoint'), () => startPause('yield')));
+    if (pause?.active) {
+      controls.append(button(t('提前恢复','Resume research'), () => send('research.resume', {generation:pause.generation})),
+        node('p', t('暂停截止 ','Paused until ') + new Date(pause.expires_at * 1000).toLocaleString()));
+      const targets = node('ul');
+      for (const item of pause.targets) targets.append(node('li', item.run_id + ' · ' + item.stage));
+      controls.append(targets);
+    }
+    form.append(controls);
     const output = node('p', error || (result ? [result.phase ?? result.code, result.reference,
       result.reason, result.request_id ?? last].filter(Boolean).join(' · ') : ''));
     output.setAttribute('role', 'status');
@@ -99,7 +122,7 @@ function mountRemoteResearch(section, {api, language}) {
     if (value === host) return;
     host = value;
     section.hidden = !host;
-    plans = []; after = null; result = null; error = '';
+    plans = []; after = null; result = null; error = ''; pause = null;
     last = null; training = null; pendingTraining = null;
     if (host) {
       try {

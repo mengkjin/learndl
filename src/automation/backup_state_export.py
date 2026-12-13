@@ -31,6 +31,8 @@ def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None
     sources = [
         StateSource('version/ledger.sqlite', ledger_path(runtime), 'sqlite', required=False),
         StateSource('scheduler/runs.sqlite', runtime / 'scheduling' / 'runs.sqlite', 'sqlite', required=False),
+        StateSource('scheduler/research_pause.json', runtime / 'scheduling' / 'research_pause.json',
+                    'document', required=False),
         StateSource('maintenance/work.sqlite', runtime / 'scheduling' / 'data-maintenance' / 'work.sqlite',
                     'sqlite', required=False),
         StateSource('remote/receipts.sqlite', receipt_database(config), 'sqlite', required=False),
