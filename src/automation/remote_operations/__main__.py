@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     tickets = modes.add_parser('model-tickets')
     tickets.add_argument('--id')
     modes.add_parser('project-upgrade')
+    confirm = modes.add_parser('stop-confirm')
+    confirm.add_argument('preview_id')
     submit = modes.add_parser('submit')
     submit.add_argument('operation', choices=OPERATIONS)
     submit.add_argument('--ticket', action='store_true')
@@ -58,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
         config = Config.load()
         if args.mode == 'accept':
             reply = accept(config, load_json(sys.stdin.buffer.read(LIMIT + 1)))
+        elif args.mode == 'stop-confirm':
+            from .stop import confirm_interactive
+
+            reply = confirm_interactive(config, args.preview_id)
         elif args.mode == 'tick':
             mailbox_tick(config)
             return 0

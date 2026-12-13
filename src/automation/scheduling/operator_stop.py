@@ -47,7 +47,8 @@ def prepare(task_id, pid, created):
     return {key:run.get(key) for key in IDENTITY}
 
 
-def stop(task_id, identity):
+def stop(task_id, identity, *, origin: str = "Learndl Monitor", confirmation: str | None = None,
+         process_group: int | None = None):
     _,kind,run_id=task_id.split(':',2)
     store=store_for(kind)
     run=store.get(run_id)
@@ -68,9 +69,13 @@ def stop(task_id, identity):
         current=json.loads(db.execute('SELECT data FROM runs WHERE id=?',(run_id,)).fetchone()[0])
         if current['phase'] not in {'running','starting','terminating'} or {key:current.get(key) for key in IDENTITY}!=identity:
             raise ValueError('Managed task changed since confirmation')
+        if process_group is not None and os.getpgid(current['pid']) != process_group:
+            raise ValueError('Managed process group changed since confirmation')
         if current.get('operator_stop'):
             return 'Stop already requested for the managed process group.'
-        intent=dict(operator_stop='Learndl Monitor',suppress_auto_recovery=True,term_at=time.time())
+        intent = dict(operator_stop=origin, suppress_auto_recovery=True, term_at=time.time())
+        if confirmation is not None:
+            intent['operator_confirmation'] = confirmation
         # The existing durable stop overlay survives stale writes by the live runner.
         run_intent = {**intent, 'operator_crash_pins': crash_logs}
         db.execute('INSERT OR IGNORE INTO installation_stops VALUES (?,?)',(run_id,json.dumps(run_intent)))

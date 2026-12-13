@@ -47,6 +47,8 @@ OPERATIONS: Mapping[str, Operation] = {
     'research.status': Operation(300, frozenset({'codex', 'administrator'})),
     'research.pause': Operation(300, frozenset({'codex', 'administrator'})),
     'research.resume': Operation(300, frozenset({'codex', 'administrator'})),
+    'stop.preview': Operation(120, frozenset({'codex', 'administrator'}), backup_channel=False),
+    'stop.status': Operation(300, frozenset({'codex', 'administrator'})),
 }
 
 
@@ -243,6 +245,10 @@ def _parameters(operation: str, value: object) -> dict[str, object]:
             return fields
     if operation == 'research.resume' and set(fields) == {'generation'}:
         return {'generation': identifier(fields['generation'])}
+    if operation == 'stop.preview' and set(fields) == {'run_id'}:
+        return {'run_id': identifier(fields['run_id'])}
+    if operation == 'stop.status' and set(fields) == {'preview_id'}:
+        return {'preview_id': identifier(fields['preview_id'])}
     if operation in ('host.inspect', 'research.status') and not fields:
         return {}
     raise ProtocolError('Operation parameters rejected')

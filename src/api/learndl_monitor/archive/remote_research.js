@@ -1,7 +1,7 @@
 /* Explicit remote research actions using the existing paired transport. */
 function mountRemoteResearch(section, {api, language}) {
   let host, plans = [], after, busy = false, last, training, error, result, pendingTraining;
-  let pause;
+  let pause, preview;
   const title = section.querySelector('h2');
   const content = section.lastElementChild;
   const t = (zh, en) => language === 'en' ? en : zh;
@@ -22,6 +22,7 @@ function mountRemoteResearch(section, {api, language}) {
     const value = receipt.result;
     result = value;
     if (value.code === 'research_pause') pause = value;
+    if (value.code === 'stop_preview') preview = value.preview_id;
     if (value.code === 'training_catalog') {
       for (const plan of value.plans) if (!plans.some(row => row.plan === plan.plan)) plans.push(plan);
       after = value.next;
@@ -112,6 +113,19 @@ function mountRemoteResearch(section, {api, language}) {
       controls.append(targets);
     }
     form.append(controls);
+    const stopper = node('div');
+    const run = node('input');
+    run.setAttribute('aria-label', t('受管研究 Run ID','Managed research Run ID'));
+    run.placeholder = 'Run ID';
+    stopper.append(run, button(t('预览远程终止','Preview remote stop'), () => {
+      const identity = run.value.trim();
+      if (/^[0-9a-f]{32}$/.test(identity)) send('stop.preview', {run_id:identity});
+    }));
+    if (preview) {
+      stopper.append(node('p', t('终止需服务器管理员交互确认。预览 ID ', 'A server administrator must confirm. Preview ID ') + preview),
+        button(t('查询终止状态','Check stop status'), () => send('stop.status', {preview_id:preview})));
+    }
+    form.append(stopper);
     const output = node('p', error || (result ? [result.phase ?? result.code, result.reference,
       result.reason, result.request_id ?? last].filter(Boolean).join(' · ') : ''));
     output.setAttribute('role', 'status');
@@ -122,7 +136,7 @@ function mountRemoteResearch(section, {api, language}) {
     if (value === host) return;
     host = value;
     section.hidden = !host;
-    plans = []; after = null; result = null; error = ''; pause = null;
+    plans = []; after = null; result = null; error = ''; pause = null; preview = null;
     last = null; training = null; pendingTraining = null;
     if (host) {
       try {

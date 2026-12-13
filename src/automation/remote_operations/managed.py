@@ -19,8 +19,8 @@ UPGRADE_CLIENT = 'Mathews-Mac'
 
 class ManagedOperation(TypedDict):
     operation: str
-    channel: Literal['ssh-or-ticket', 'model-ticket', 'interactive-ssh']
-    authorization: Literal['paired', 'confirm-model-ticket', 'interactive-admin']
+    channel: Literal['ssh-or-ticket', 'model-ticket', 'interactive-ssh', 'ssh-only']
+    authorization: Literal['paired', 'confirm-model-ticket', 'interactive-admin', 'server-confirmation']
 
 
 def managed_operations() -> tuple[ManagedOperation, ...]:
@@ -33,6 +33,8 @@ def managed_operations() -> tuple[ManagedOperation, ...]:
         {'operation': 'research.status', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
         {'operation': 'research.pause', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
         {'operation': 'research.resume', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
+        {'operation': 'stop.preview', 'channel': 'ssh-only', 'authorization': 'server-confirmation'},
+        {'operation': 'stop.status', 'channel': 'ssh-or-ticket', 'authorization': 'paired'},
         {'operation': 'model.archive', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},
         {'operation': 'model.restore_archive', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},
         {'operation': 'model.rename', 'channel': 'model-ticket', 'authorization': 'confirm-model-ticket'},

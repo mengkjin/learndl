@@ -55,12 +55,15 @@ def _inspect(config: Config, now: float) -> tuple[Literal['succeeded', 'unavaila
     return 'succeeded', dict(snapshot)
 
 
-def accept(config: Config, envelope: Mapping[str, object], *, now: float | None = None) -> dict[str, object]:
+def accept(config: Config, envelope: Mapping[str, object], *, now: float | None = None,
+           route: Literal['ssh', 'ticket'] = 'ssh') -> dict[str, object]:
     """Authenticate and deduplicate before taking any operation-specific action."""
     if config.role != 'publisher':
         raise ProtocolError('Remote requests require the publisher role')
     peer = Pairing.load(config, actor=request_actor(envelope))
     request = verify_request(peer, envelope)
+    if route == 'ticket' and not OPERATIONS[request['operation']].backup_channel:
+        raise ProtocolError('Operation requires the online channel')
     current = time() if now is None else now
     digest = request_digest(request)
     database = receipt_database(config)
@@ -123,6 +126,10 @@ def _dispatch(config: Config, peer: Pairing, request: Request, now: float, datab
             return 'succeeded', value
         except ValueError:
             return 'rejected', {'code': 'research_pause_generation_or_state_changed'}
+    if request['operation'].startswith('stop.'):
+        from .stop import handle
+
+        return handle(config, peer, request, now, database)
     raise ProtocolError('Operation has no enabled handler')
 
 
@@ -165,7 +172,7 @@ def _mailbox_peer(config: Config, peer: Pairing) -> int:
             if request['id'] != request_id:
                 raise ProtocolError('Request filename does not match authenticated identity')
             try:
-                receipt = accept(config, envelope)
+                receipt = accept(config, envelope, route='ticket')
                 peer.verify('receipt', receipt)
             except ProtocolError:
                 receipt = peer.sign('receipt', Receipt(id=request_id, request_digest=request_digest(request),
