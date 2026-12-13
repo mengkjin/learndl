@@ -17,7 +17,7 @@ from src.automation.scheduling.host_status import FILENAME, host_directory, read
 from src.shared.file_ops import atomic_json, real_tree
 
 from .protocol import (OPERATIONS, Pairing, ProtocolError, Receipt, Request, canonical, channel_key,
-                       identifier, load_json, new_request, read_message, request_digest,
+                       identifier, load_json, new_request, publisher_pairings, read_message, request_actor, request_digest,
                        verify_receipt, verify_request, within_receipt_window)
 
 __all__ = ['Delivery', 'OperationsClient', 'accept', 'mailbox_tick', 'receipt_database']
@@ -59,7 +59,7 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
     """Authenticate and deduplicate before taking any operation-specific action."""
     if config.role != 'publisher':
         raise ProtocolError('Remote requests require the publisher role')
-    peer = Pairing.load(config)
+    peer = Pairing.load(config, actor=request_actor(envelope))
     request = verify_request(peer, envelope)
     current = time() if now is None else now
     digest = request_digest(request)
@@ -105,11 +105,23 @@ def mailbox_tick(config: Config) -> int:
     if not config.enabled or config.role != 'publisher':
         return 0
     try:
-        peer = Pairing.load(config)
+        peers = publisher_pairings(config)
+        if not peers:
+            return 0
         RUNTIME_STATE.require_share(config.shared_root)
-        shares = _mailbox(config, peer)
     except (OSError, ValueError):
         return 0
+    handled = 0
+    for peer in peers:
+        try:
+            handled += _mailbox_peer(config, peer)
+        except (OSError, ValueError):
+            logger.warning('Remote operations mailbox unavailable')
+    return handled
+
+
+def _mailbox_peer(config: Config, peer: Pairing) -> int:
+    shares = _mailbox(config, peer)
     incoming = shares / 'requests'
     receipts = shares / 'receipts'
     handled = 0

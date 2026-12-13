@@ -13,7 +13,7 @@ from typing import TypedDict
 from src.automation.artifact_exchange.core import Config
 from src.automation.artifact_exchange.share import RUNTIME_STATE
 from src.automation.console import logger
-from src.automation.remote_operations.protocol import Pairing
+from src.automation.remote_operations.protocol import publisher_pairings
 from src.shared.file_ops import atomic_json, real_tree
 from src.shared.resource.host import sample_resources
 
@@ -236,11 +236,10 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         event = status.get('event')
         capabilities = ['host_summary']
         try:
-            Pairing.load(config)
+            if publisher_pairings(config):
+                capabilities.append('remote_inspect')
         except (OSError, ValueError):
             pass
-        else:
-            capabilities.append('remote_inspect')
         raw: dict[str, object] = {
             'capabilities': capabilities,
             'schema': 1, 'source_host': config.source_host, 'sampled_at': now, 'generation': psutil.boot_time(),

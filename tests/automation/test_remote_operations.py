@@ -106,6 +106,24 @@ class RemoteOperationsTest(unittest.TestCase):
         self.assertFalse(list(self.share.glob('remote_operations/*/requests/*')))
         self.assertFalse(receipt_database(self.linux).exists())
 
+    def test_distinct_administrator_and_codex_pairings_share_one_server(self):
+        other = Config(enabled=True, role='receiver', source_host='admin-mac',
+                       shared_root=self.share, state=self.mac.state.parent / 'admin-mac')
+        admin = dict(self.pair, client='admin-mac', actor='admin', role='administrator',
+                     generation='3' * 32, key=os.urandom(32).hex())
+        for path in (other.state / 'remote_operations_peer.json',
+                     self.linux.state / 'remote_operations_peers' / 'admin.json'):
+            atomic_json(path, admin)
+            path.chmod(0o600)
+        client, administrator = OperationsClient(self.mac), OperationsClient(other)
+        one = client.submit('host.inspect', prefer_ssh=False)
+        two = administrator.submit('host.inspect', prefer_ssh=False)
+        self.assertEqual(mailbox_tick(self.linux), 2)
+        self.assertIsNotNone(client.status(one['request_id']))
+        self.assertIsNotNone(administrator.status(two['request_id']))
+        with self.assertRaises(FileNotFoundError):
+            administrator.status(one['request_id'])
+
     def test_invalid_expired_and_retired_envelopes_cannot_initialize_state(self):
         client = OperationsClient(self.mac)
         client.submit('host.inspect', prefer_ssh=False)

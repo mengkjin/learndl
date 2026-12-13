@@ -18,7 +18,7 @@ from src.shared.file_ops import real_tree
 
 __all__ = ['LIMIT', 'ProtocolError', 'Operation', 'OPERATIONS', 'Pairing', 'Request', 'Receipt',
            'canonical', 'load_json', 'read_message', 'request_digest', 'new_request', 'verify_request',
-           'verify_receipt', 'channel_key', 'identifier', 'within_receipt_window']
+           'verify_receipt', 'channel_key', 'identifier', 'request_actor', 'publisher_pairings', 'within_receipt_window']
 
 LIMIT = 8192
 _MAX_EPOCH = 10**12
@@ -125,10 +125,15 @@ class Pairing:
     ssh_alias: str | None = None
 
     @classmethod
-    def load(cls, config: Config) -> Pairing:
+    def load(cls, config: Config, *, actor: str | None = None) -> Pairing:
         if not config.enabled or sandboxed():
             raise ProtocolError('Remote operations disabled')
         path = real_tree(config.state / 'remote_operations_peer.json')
+        if config.role == 'publisher' and actor is not None:
+            actor = _name(actor)
+            specific = real_tree(config.state / 'remote_operations_peers' / (actor + '.json'))
+            if specific.exists():
+                path = specific
         if S_IMODE(path.stat().st_mode) & 0o077:
             raise ProtocolError('Remote operations pairing must be private')
         obj = read_message(path)
@@ -142,7 +147,10 @@ class Pairing:
         if client == server or config.source_host != (client if config.role == 'receiver' else server):
             raise ProtocolError('Pairing does not match this machine')
         ssh = obj.get('ssh_alias')
-        return cls(client, server, _name(obj.get('actor')), identifier(obj.get('generation')),
+        paired_actor = _name(obj.get('actor'))
+        if actor is not None and actor != paired_actor:
+            raise ProtocolError('Pairing actor does not match the request')
+        return cls(client, server, paired_actor, identifier(obj.get('generation')),
                    role, bytes.fromhex(key), _name(ssh) if ssh is not None else None)
 
     def _body(self, kind: str, payload: object) -> dict[str, object]:
@@ -167,6 +175,32 @@ class Pairing:
         if canonical(expected) != canonical(dict(envelope)):
             raise ProtocolError('Remote operation envelope does not match pairing')
         return payload
+
+
+def request_actor(envelope: Mapping[str, object]) -> str:
+    """Read the untrusted actor for key lookup; authorization still requires verification."""
+    return _name(_object(envelope.get('payload')).get('actor'))
+
+
+def publisher_pairings(config: Config) -> tuple[Pairing, ...]:
+    """Read installed pairings, keeping a single active key per actor."""
+    if not config.enabled or config.role != 'publisher' or sandboxed():
+        return ()
+    peers: dict[str, Pairing] = {}
+    try:
+        legacy = Pairing.load(config)
+    except (OSError, ValueError):
+        pass
+    else:
+        peers[legacy.actor] = legacy
+    directory = real_tree(config.state / 'remote_operations_peers')
+    for path in sorted(directory.glob('*.json'))[:16]:
+        try:
+            peers[path.stem] = Pairing.load(config, actor=path.stem)
+        except (OSError, ValueError):
+            # A newer actor entry is authoritative even if it cannot be opened.
+            peers.pop(path.stem, None)
+    return tuple(peers.values())
 
 
 def channel_key(peer: Pairing) -> str:

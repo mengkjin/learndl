@@ -1184,7 +1184,7 @@ its migration manifest together in the same commit.
 
 `python -m src.automation.launcher remote-operations list` 列出当前检出支持的操作。首个操作 `host.inspect` 返回服务器已发布的摘要、数据时间和签名回执。它使用独立配对，允许 administrator 与 codex 身份，服务器仍独立校验授权和目标。
 
-配对记录由管理员在两端 Artifact Exchange 私有状态目录保存，文件名为 `remote_operations_peer.json`，权限为 0600。填写 `client`、`server`、`actor`、`role`、`generation` 和 `key`。主机名使用现有固定 `source_host`。授权代次使用新的 32 位小写十六进制 ID，密钥使用独立生成的 32 字节随机值并用小写十六进制储存。凭据通过受保护的渠道传递和保存。更新配对时同时切换密钥与代次，再以旧工单做拒绝验证。
+配对记录由管理员在两端 Artifact Exchange 私有状态目录保存，文件名为 `remote_operations_peer.json`，权限为 0600。填写 `client`、`server`、`actor`、`role`、`generation` 和 `key`。主机名使用现有固定 `source_host`。授权代次使用新的 32 位小写十六进制 ID，密钥使用独立生成的 32 字节随机值并用小写十六进制储存。凭据通过受保护的渠道传递和保存。 服务器可按身份使用私有 `remote_operations_peers/<actor>.json` 保存配对记录。每个文件使用独立密钥和代次，文件名与文件内的 actor 一致。更新配对时同时切换密钥与代次，再以旧工单做拒绝验证。
 
 如果 Mac 配对记录设置 `ssh_alias`，该别名应使用已验证的主机密钥和专用受限 SSH 入口，将 `learndl-remote-operations` 固定映射到正确检出的 `python -m src.automation.launcher remote-operations accept`。式样与本机实现随主机已有的 SSH 管理方式核对。同步备用通道由现有已启用的远程监视轮次处理。
 
