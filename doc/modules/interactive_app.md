@@ -16,6 +16,12 @@ Task queue actions distinguish stopping an execution, delisting it, and deleting
 
 The backend under `src/tasks/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
 
+### 任务状态与操作契约
+
+- 提交时先生成启动命令，然后在一个 SQLite 事务里保存执行记录和队列关联。事务提交后才更新页面缓存。同一脚本在同一秒提交两次时，原执行及其队列位置仍可读取。
+- 数据库使用 `starting`、`running`、`complete`、`error`、`killed`、`paused` 和 `skipped`。前两种状态属于活跃执行，监控查询将它们纳入运行中筛选。脚本记录器登记 PID 和启动时间。页面刷新和 Watchdog 调用同一套收敛逻辑，优先重放已持久化的完成记录，再凭进程身份判断异常退出。
+- 停止操作核验 PID 和进程创建时间。受调度器监管的执行使用进程组停止。移出队列只删除关联。删除历史会在事务中复核执行已结束，再移除记录、队列关联和输出引用。任务 ID、状态值与 SQLite 表沿用现有格式。
+
 ## Learndl Monitor
 
 ```bash

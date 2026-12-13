@@ -37,11 +37,12 @@ from src.proj.util.script import ScriptCmd
 from src.proj.util.filesys.sqlite import DBConnHandler
 from src.proj.util.shell import process
 
+from .contracts import ACTIVE_STATUSES, FAILURE_STATUSES, FINISHED_STATUSES, RunStatus
+
 __all__ = [
     'TaskDatabase' , 'TaskQueue' , 'TaskItem' , 'TaskSubmissionConflict' , 'runs_page_url'
 ]
 
-RunStatus : TypeAlias = Literal['starting', 'running', 'complete', 'error', 'killed', 'paused', 'skipped']
 RunSource : TypeAlias = Literal['script' , 'shell' , 'os'] | str
 TimeType : TypeAlias = Literal['create', 'start', 'end']
 InfoType : TypeAlias = Literal['all' , 'enter' , 'exit']
@@ -198,7 +199,7 @@ class TaskDatabase:
         self.reconcile_stopped_tasks()
         with self.conn_handler as (conn, cursor):
             cursor.execute('BEGIN IMMEDIATE')
-            cursor.execute("SELECT 1 FROM task_records WHERE status IN ('starting', 'running') LIMIT 1")
+            cursor.execute("SELECT 1 FROM task_records WHERE status IN (?, ?) LIMIT 1", ACTIVE_STATUSES)
             if cursor.fetchone() is not None:
                 raise ValueError("Active tasks remain. Stop them and wait for exit before clearing history.")
             self.conn_handler.backup()
@@ -210,18 +211,17 @@ class TaskDatabase:
             cursor.execute('DELETE FROM sqlite_sequence')
         self.initialize_database()
     
-    def new_task(self, task: TaskItem , overwrite: bool = False) -> None:
-        """Insert a new task record (and its exit-file rows) into the database.
-
-        Parameters
-        ----------
-        task:
-            The :class:`TaskItem` to persist.
-        overwrite:
-            If True, delete any existing record with the same ``task_id`` first.
-        """
+    def new_task(self, task: TaskItem, overwrite: bool = False, *, queue_id: str | None = None) -> None:
+        """Insert the execution, exit-file rows and optional queue link together."""
+        if task.status not in ACTIVE_STATUSES + FINISHED_STATUSES:
+            raise ValueError(f'Invalid task status: {task.status!r}')
         with self.conn_handler as (conn, cursor):
             if overwrite:
+                cursor.execute('BEGIN IMMEDIATE')
+                cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task.id,))
+                existing = cursor.fetchone()
+                if existing is not None and existing['status'] in ACTIVE_STATUSES:
+                    raise TaskSubmissionConflict(f"Task {task.id} is active and cannot be replaced.")
                 cursor.execute('DELETE FROM task_records WHERE task_id = ?', (task.id,))
                 
             cursor.execute("""
@@ -254,6 +254,8 @@ class TaskDatabase:
                 INSERT INTO task_exit_files (task_id, file_path)
                 VALUES (?, ?)
                 """, (task.id, file_path))
+            if queue_id is not None:
+                cursor.execute('INSERT INTO task_queues (queue_id, task_id) VALUES (?, ?)', (queue_id, task.id))
 
     def new_queue(self, queue_id: str , exist_ok: bool = False) -> None:
         """Register a new queue in queue_records.
@@ -322,12 +324,18 @@ class TaskDatabase:
 
     def _update_task_once(self, task_id: str, backend_updated: bool = False, *,
                           observed: TaskItem | None = None, **kwargs) -> bool:
-        if not kwargs or task_id == '':
+        if not kwargs or not task_id or (observed is not None and observed.status not in ACTIVE_STATUSES):
             return False
         if 'status' in kwargs:
             from src.automation.scheduling.runtime import timeout_override
             kwargs.update(timeout_override(task_id))
+            if kwargs['status'] not in ACTIVE_STATUSES + FINISHED_STATUSES:
+                raise ValueError(f"Invalid task status: {kwargs['status']!r}")
         with self.conn_handler as (conn, cursor):
+            cursor.execute('BEGIN IMMEDIATE')
+            cursor.execute('SELECT 1 FROM task_records WHERE task_id = ?', (task_id,))
+            if cursor.fetchone() is None:
+                return False
             exit_files = kwargs.pop('exit_files' , None)
             query = ' '.join([
                 "UPDATE task_records SET",
@@ -338,8 +346,8 @@ class TaskDatabase:
             if observed is not None:
                 # The PID probe happened outside the transaction. Apply its result
                 # only to the same active process, including the pre-PID launch case.
-                query += " AND status IN ('starting', 'running') AND status = ? AND pid IS ? AND start_time IS ?"
-                params.extend((observed.status, observed.pid, observed.start_time))
+                query += " AND status = ? AND pid IS ? AND start_time IS ? AND create_time = ?"
+                params.extend((observed.status, observed.pid, observed.start_time, observed.create_time))
             if kwargs:
                 cursor.execute(query, params)
                 if observed is not None and cursor.rowcount == 0:
@@ -387,7 +395,10 @@ class TaskDatabase:
         """Check task status"""
         with self.conn_handler as (conn, cursor):
             cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task_id,))
-            return cursor.fetchone()['status']
+            row = cursor.fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            return row['status']
 
     def get_killed_tasks_since(self, since: float) -> list[TaskItem]:
         """Return killed tasks finalized on or after ``since``."""
@@ -416,7 +427,7 @@ class TaskDatabase:
         task_ids: list[str]
         if task_id is None:
             with self.conn_handler as (conn, cursor):
-                cursor.execute("SELECT task_id FROM task_records WHERE status IN ('starting', 'running')")
+                cursor.execute("SELECT task_id FROM task_records WHERE status IN (?, ?)", ACTIVE_STATUSES)
                 task_ids = [row['task_id'] for row in cursor.fetchall()]
         else:
             task_ids = [task_id]
@@ -630,11 +641,13 @@ class TaskDatabase:
 
         return list(tasks.values())
     
-    def add_queue_task(self, queue_id: str , task_id: str) -> None:
-        """Associate a task with a queue in task_queues."""
+    def add_queue_task(self, queue_id: str, task_id: str, *, move_to_end: bool = False) -> None:
+        """Associate a task with a queue, optionally repositioning the link atomically."""
         with self.conn_handler as (conn, cursor):
+            if move_to_end:
+                cursor.execute('DELETE FROM task_queues WHERE queue_id = ? AND task_id = ?', (queue_id, task_id))
             cursor.execute('INSERT INTO task_queues (queue_id, task_id) VALUES (?, ?)', (queue_id, task_id))
-    
+
     def del_queue_task(self, queue_id: str , task_id: str) -> None:
         """Remove a task association from a queue."""
         with self.conn_handler as (conn, cursor):
@@ -667,9 +680,9 @@ class TaskDatabase:
             task = cursor.fetchone()
             if task is None:
                 return
-            if task['status'] in ('starting', 'running'):
+            if task['status'] in ACTIVE_STATUSES:
                 raise ValueError(f"Task {task_id} is still active. Stop it and wait for exit before deleting history.")
-            if check and not force and task['status'] not in ('error', 'killed'):
+            if check and not force and task['status'] not in FAILURE_STATUSES:
                 raise ValueError(f"Task {task_id} is not an error task and cannot be deleted by cleanup.")
             cursor.execute('DELETE FROM task_queues WHERE task_id = ?', (task_id,))
             cursor.execute('DELETE FROM task_backend_updated WHERE task_id = ?', (task_id,))
@@ -788,27 +801,25 @@ class TaskQueue:
         Also persists the association in the database.
         """
         assert item.id not in self.queue , f'TaskItem {item.id} already exists'
-        self.queue[item.id] = item
+        self.task_db.add_queue_task(self.queue_id, item.id, move_to_end=True)
+        self._remember(item)
 
-        self.task_db.del_queue_task(self.queue_id, item.id)
-        self.task_db.add_queue_task(self.queue_id, item.id)
+    def _remember(self, item: TaskItem) -> None:
+        self.queue[item.id] = item
         if self.max_queue_size and len(self.queue) > self.max_queue_size:
             self.queue.pop(list(self.queue.keys())[0])
 
     def create_item(self , script : Base.strPath | None = None , source : str | None = None) -> TaskItem:
         """Create a new :class:`TaskItem`, persist it, and add it to this queue."""
-        item = TaskItem.create(script , self.task_db , source = source)
-        self.add(item)
-        return item
+        return TaskItem.create(script, source=source, queue=self)
 
     def delist(self, item : TaskItem) -> None:
         """Remove *item* from the in-memory queue and its database queue association.
 
         The underlying task record is NOT deleted.
         """
-        if item.id in self.queue:
-            self.queue.pop(item.id)
         self.task_db.del_queue_task(self.queue_id, item.id)
+        self.queue.pop(item.id, None)
 
     def remove(self, item : TaskItem , force : bool = False) -> None:
         """Remove *item* from the queue and permanently delete its task record.
@@ -823,9 +834,8 @@ class TaskQueue:
 
     def clear_queue_only(self) -> None:
         """Remove all items from the in-memory queue and its database associations without deleting task records."""
-        for key in list(self.queue.keys()):
-            self.queue.pop(key)
         self.task_db.clear_queue(self.queue_id)
+        self.queue.clear()
 
     def clear(self) -> None:
         """Clear task history after confirming all executions have ended."""
@@ -1007,7 +1017,6 @@ class TaskItem:
         """Validate fields, normalise ``source``, and initialise transient attributes."""
         assert isinstance(self.script, str) , f'script must be a string, but got {type(self.script)}'
         if self.script:
-            assert ' ' not in self.script , f'script must not contain space, but got {self.script}'
             assert '@' not in self.script , f'script must not contain @, but got {self.script}'
         self.source = self.source.lower() if self.source else 'py'
         if self.task_id is None:
@@ -1041,10 +1050,12 @@ class TaskItem:
             self._queue = queue
         return self
     
-    def set_script_cmd(self , script : Path , params : dict | None = None , mode: Base.lit.RunScriptMode = 'shell' , **kwargs) -> TaskItem:
+    def set_script_cmd(self, script: Path, params: dict | None = None, mode: Base.lit.RunScriptMode = 'shell', *, persist: bool = True, **kwargs) -> TaskItem:
         """Build and attach the :class:`ScriptCmd`, persisting the resulting ``cmd`` string. Returns self."""
         self.script_cmd = ScriptCmd(script, params, mode, **kwargs)
-        self.update({'cmd': str(self.script_cmd)} , sync = True)
+        self.cmd = str(self.script_cmd)
+        if persist:
+            self.update({'cmd': self.cmd}, sync=True)
         return self
 
     @property
@@ -1163,13 +1174,19 @@ class TaskItem:
         else:
             item = cls(str(script) , source = source)
         item.set_task_db(queue.task_db if isinstance(queue, TaskQueue) else task_db)
-        item.dump()
+        return item.register(queue)
+
+    def register(self, queue: TaskQueue | bool | None = None) -> TaskItem:
+        """Persist this execution and its queue link before updating the UI cache."""
         if isinstance(queue, TaskQueue):
-            queue.add(item)
-            item.set_queue(queue)
-        elif queue:
-            item.task_db.add_queue_task(item.task_db.active_queue() , item.id)
-        return item
+            self.set_task_db(queue.task_db)
+            self.task_db.new_task(self, queue_id=queue.queue_id)
+            self.set_queue(queue)
+            queue._remember(self)
+        else:
+            queue_id = self.task_db.active_queue() if queue else None
+            self.task_db.new_task(self, queue_id=queue_id)
+        return self
     
     @classmethod
     def preview_cmd(cls , script : Base.strPath | None = None ,
@@ -1416,7 +1433,7 @@ class TaskItem:
     @property
     def is_running(self) -> bool:
         """True when status is ``'running'`` or ``'starting'``."""
-        return self.status in ['running', 'starting']
+        return self.status in ACTIVE_STATUSES
 
     @property
     def is_starting(self) -> bool:
@@ -1566,7 +1583,7 @@ class TaskItem:
         return df
     
     def run_script(self , as_workspace: str | None = None , from_workspace: str | None = None) -> TaskItem:
-        """Launch the script subprocess, capture the PID, and update status to ``'running'``.
+        """Launch the script. Its recorder owns the PID and the transition to running.
 
         Parameters
         ----------

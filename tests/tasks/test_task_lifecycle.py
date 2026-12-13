@@ -1,5 +1,6 @@
 """Regressions for task observations, submission, stop, and history."""
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -100,3 +101,38 @@ class TaskLifecycleTest(unittest.TestCase):
             queue.remove(self.task, force=True)
         stop.assert_not_called()
         self.assertIsNone(self.db.get_task(self.task.id))
+
+    def test_submission_rolls_back_record_when_queue_link_fails(self):
+        item = TaskItem(str(PATH.scpt / 'script with spaces.py'), create_time=801.0, cmd='ready')
+        with patch.object(TaskDatabase, '_recorded_process_stopped', return_value=False):
+            queue = TaskQueue('fixture', task_db=self.db)
+        with self.db.conn_handler as (_, cursor):
+            cursor.execute("""CREATE TRIGGER reject_link BEFORE INSERT ON task_queues
+                              BEGIN SELECT RAISE(ABORT, 'test queue failure'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'test queue failure'):
+            item.register(queue)
+        self.assertIsNone(self.db.get_task(item.id))
+        self.assertNotIn(item.id, queue.queue)
+        with self.db.conn_handler as (_, cursor):
+            cursor.execute('DROP TRIGGER reject_link')
+        item.register(queue)
+        saved = self.db.get_task(item.id)
+        assert saved is not None
+        self.assertEqual(saved.cmd, 'ready')
+        self.assertIs(item.queue, queue)
+        self.assertIn(item.id, queue.queue)
+
+    def test_late_metadata_for_deleted_history_cannot_create_orphan_rows(self):
+        absent = 'absent.py@999'
+        self.db.update_task(absent, backend_updated=True, exit_files=['lost.log'])
+        self.assertNotIn(absent, self.db.get_backend_updated_tasks())
+        with self.db.conn_handler as (_, cursor):
+            cursor.execute('SELECT 1 FROM task_exit_files WHERE task_id = ?', (absent,))
+            self.assertIsNone(cursor.fetchone())
+        with self.assertRaises(KeyError):
+            self.db.check_task_status(absent)
+
+    def test_admin_overwrite_rejects_active_execution(self):
+        with self.assertRaisesRegex(TaskSubmissionConflict, 'active'):
+            self.db.new_task(self.task, overwrite=True)
+        self.assertEqual(self.db.check_task_status(self.task.id), 'running')

@@ -15,14 +15,15 @@ from src.proj import PATH
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
 from src.api.task_monitor.training_titles import is_schedule_script
+from src.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
 from src.tasks.task import TaskDatabase
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
 TimeWindow: TypeAlias = Literal['history', 'last_day', 'last_week', 'last_month']
 PageCursor: TypeAlias = tuple[float, str]
 
-ACTIVE_STATUSES = frozenset(('starting', 'running'))
-FINISHED_STATUSES = frozenset(('complete', 'error', 'killed', 'skipped', 'paused'))
+ACTIVE_STATUSES = frozenset(RUN_ACTIVE)
+FINISHED_STATUSES = frozenset(RUN_FINISHED)
 BACKGROUND_SOURCES = frozenset(('bash', 'cron', 'nohup', 'systemd', 'autofix', 'watchdog'))
 # Older autorun versions reported a completed-day skip as their sole error conclusion.
 LEGACY_DAILY_SKIP = ('task daily_update_' + '[0-9]' * 8
@@ -230,7 +231,7 @@ class TaskMonitorRepository:
         for status in ('running', 'complete', 'error', 'killed', 'skipped', 'paused'):
             if status not in statuses:
                 continue
-            result.extend(('starting', 'running') if status == 'running' else (status,))
+            result.extend(RUN_ACTIVE if status == 'running' else (status,))
         return tuple(result)
 
     @staticmethod

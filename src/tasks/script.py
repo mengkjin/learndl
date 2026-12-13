@@ -442,10 +442,10 @@ class ScriptRunner:
         TaskItem
             The newly created (not yet started) task item.
         """
-        item = TaskItem.create(self.script , source = 'app' , queue=queue)
-        params = kwargs | {'task_id': item.id , 'source': item.source}
-        item.set_script_cmd(self.script, params, mode)
-        return item
+        item = TaskItem(str(self.script), source='app')
+        params = kwargs | {'task_id': item.id, 'source': item.source}
+        item.set_script_cmd(self.script, params, mode, persist=False)
+        return item.register(queue)
 
     def preview_cmd(self , mode: Base.lit.RunScriptMode = 'shell' , **kwargs) -> str:
         """Return the command string that *would* be used to run the script, without executing it.
