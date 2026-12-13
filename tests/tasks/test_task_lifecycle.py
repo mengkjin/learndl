@@ -15,6 +15,19 @@ from src.tasks.script import ScriptRunner
 from src.tasks.task import TaskDatabase, TaskItem, TaskQueue, TaskSubmissionConflict
 
 
+class TaskDatabaseStartupTest(unittest.TestCase):
+    def test_fresh_machine_creates_database_directory_only_on_open(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "machine" / "app_db"
+        self.enterContext(patch.object(PATH, "app_db", directory))
+        path = TaskDatabase.get_db_path()
+        self.assertEqual(path, directory / "interactive_tasks.db")
+        self.assertFalse(directory.exists())
+        TaskDatabase().new_queue("first", exist_ok=False)
+        self.assertTrue(path.is_file())
+        self.assertEqual(TaskDatabase().get_queue_tasks("first"), [])
+
+
 class TaskLifecycleTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -89,6 +89,7 @@ class TaskDatabase:
         if db_name is not None:
             self.db_path = self.db_path.with_name(f'{db_name}.db')
         self.db_name = self.db_path.stem
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn_handler = DBConnHandler(self.db_path)
         self.initialize_database()
 
