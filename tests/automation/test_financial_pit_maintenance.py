@@ -44,7 +44,7 @@ class FinancialPITMaintenanceTest(unittest.TestCase):
               patch.object(job.INDI, 'acc', return_value=observations),
               patch.object(job, '_last_exposure_date', return_value=first) as freeze,
               patch.object(job.FactorCalculator, 'get', return_value=factor),
-              patch.object(job.TuShareCNE5_Calculator, '__new__', return_value=model),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
               patch.object(job.DataBlock, 'path_preprocess') as path,
               patch.object(job.DB, 'dates', side_effect=dates),
               patch.object(job.DB, 'load', return_value=frame),
