@@ -9,8 +9,9 @@ if TYPE_CHECKING:
     from .factor import FactorAPI
     from .model import ModelAPI
     from .trading import TradingAPI
+    from .remote import RemoteAPI
 
-__all__ = ['DataAPI', 'FactorAPI', 'ModelAPI', 'TradingAPI']
+__all__ = ['DataAPI', 'FactorAPI', 'ModelAPI', 'TradingAPI', 'RemoteAPI']
 
 
 def __getattr__(name: str):

@@ -1,0 +1,110 @@
+"""Remote operation consent boundaries, durable receipts and transport retries."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
+from time import time
+import unittest
+from unittest.mock import patch
+
+from src.automation.artifact_exchange.core import Config
+from src.automation.remote_operations.protocol import Pairing, ProtocolError, read_message
+from src.automation.remote_operations.service import OperationsClient, accept, mailbox_tick, receipt_database
+from src.automation.scheduling.host_status import FILENAME, host_directory
+from src.shared.file_ops import atomic_json
+
+
+class RemoteOperationsTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.share = root / 'share'
+        (self.share / '.stfolder').mkdir(parents=True)
+        self.mac = Config(enabled=True, role='receiver', source_host='mac', shared_root=self.share, state=root / 'mac')
+        self.linux = Config(enabled=True, role='publisher', source_host='linux', shared_root=self.share, state=root / 'linux')
+        self.pair = {'client': 'mac', 'server': 'linux', 'actor': 'codex', 'generation': '1' * 32,
+                     'role': 'codex', 'key': os.urandom(32).hex(), 'ssh_alias': 'linux-managed'}
+        for config in (self.mac, self.linux):
+            self.write_pairing(config)
+        now = time()
+        atomic_json(host_directory(self.share, 'linux') / FILENAME,
+                    {'schema': 1, 'source_host': 'linux', 'sampled_at': now, 'generation': now - 200,
+                     'git': {'checkout': 'a' * 40}})
+
+    def write_pairing(self, config: Config) -> None:
+        path = config.state / 'remote_operations_peer.json'
+        atomic_json(path, self.pair)
+        path.chmod(0o600)
+
+    def test_disconnect_after_ssh_registration_then_same_ticket(self):
+        client = OperationsClient(self.mac)
+        request_record: list[dict[str, object]] = []
+        def interrupted(*args, **kwargs):
+            request_record.append(accept(self.linux, json.loads(kwargs['input'])))
+            raise TimeoutExpired(args[0], 8)
+
+        with patch('src.automation.remote_operations.service.run', side_effect=interrupted):
+            begun = client.submit('host.inspect')
+        self.assertEqual(begun['status'], 'uncertain')
+        self.assertEqual(begun['channel'], 'ssh')
+        self.assertEqual(len(request_record), 1)
+        queued = client.deliver(begun['request_id'], prefer_ssh=False)
+        self.assertEqual(queued['status'], 'pending')
+        self.assertEqual(mailbox_tick(self.linux), 1)
+        receipt = OperationsClient(self.mac).status(begun['request_id'])
+        assert receipt is not None
+        self.assertEqual(receipt, request_record[0]['payload'])
+        self.assertEqual(receipt['state'], 'succeeded')
+
+    def test_dual_registration_deduplicates_concurrent_transports(self):
+        client = OperationsClient(self.mac)
+        sent = client.submit('host.inspect', prefer_ssh=False)
+        request_path, = self.share.glob('remote_operations/*/requests/*.json')
+        envelope = read_message(request_path)
+        with ThreadPoolExecutor(2) as pool:
+            one = pool.submit(accept, self.linux, envelope)
+            two = pool.submit(accept, self.linux, envelope)
+            self.assertEqual(one.result(), two.result())
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(receipt_database(self.linux))) as connection:
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM remote_receipt').fetchone(), (1,))
+        self.assertIsNone(client.status(sent['request_id']))
+        peer = Pairing.load(self.mac)
+        altered = dict(envelope['payload']) if isinstance(envelope['payload'], dict) else {}
+        altered['created_at'] -= 1
+        altered['expires_at'] -= 1
+        with self.assertRaisesRegex(ProtocolError, 'already has different content'):
+            accept(self.linux, peer.sign('request', altered))
+
+    def test_denied_ssh_has_no_automatic_ticket_fallback(self):
+        from subprocess import CompletedProcess
+        client = OperationsClient(self.mac)
+        with patch('src.automation.remote_operations.service.run',
+                   return_value=CompletedProcess(['ssh'], 2, b'', b'')):
+            result = client.submit('host.inspect')
+        self.assertEqual(result['status'], 'denied')
+        self.assertEqual(client.deliver(result['request_id'], prefer_ssh=False)['status'], 'denied')
+        self.assertFalse(list(self.share.glob('remote_operations/*/requests/*')))
+        self.assertFalse(receipt_database(self.linux).exists())
+
+    def test_invalid_expired_and_retired_envelopes_cannot_initialize_state(self):
+        client = OperationsClient(self.mac)
+        client.submit('host.inspect', prefer_ssh=False)
+        path, = self.share.glob('remote_operations/*/requests/*.json')
+        envelope = read_message(path)
+        for wrong in (dict(envelope, tag='0' * 64), dict(envelope, kind='receipt')):
+            with self.assertRaises(ProtocolError):
+                accept(self.linux, wrong)
+        with self.assertRaisesRegex(ProtocolError, 'expired'):
+            accept(self.linux, envelope, now=time() + 301)
+        self.pair['generation'] = '2' * 32
+        self.write_pairing(self.linux)
+        with self.assertRaises(ProtocolError):
+            accept(self.linux, envelope)
+        self.assertFalse(receipt_database(self.linux).exists())

@@ -1,0 +1,229 @@
+"""Persist read-only operations and use the same receipt over SSH and Syncthing."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+from subprocess import TimeoutExpired, run
+from time import time
+from typing import Literal, TypedDict
+
+from src.automation.artifact_exchange.core import Config
+from src.automation.artifact_exchange.share import RUNTIME_STATE
+from src.automation.console import logger
+from src.automation.scheduling.host_status import FILENAME, host_directory, read_host_status
+from src.shared.file_ops import atomic_json, real_tree
+
+from .protocol import (OPERATIONS, Pairing, ProtocolError, Receipt, Request, canonical, channel_key,
+                       identifier, load_json, new_request, read_message, request_digest,
+                       verify_receipt, verify_request, within_receipt_window)
+
+__all__ = ['Delivery', 'OperationsClient', 'accept', 'mailbox_tick', 'receipt_database']
+
+_WIRE = 'remote_operations'
+_TRANSPORT_TIMEOUT = 8
+
+
+class Delivery(TypedDict):
+    request_id: str
+    host: str
+    channel: Literal['ssh', 'ticket']
+    status: Literal['pending', 'uncertain', 'denied', 'received']
+    receipt: Receipt | None
+
+
+def _root(config: Config) -> Path:
+    return real_tree(config.state / _WIRE)
+
+
+def _mailbox(config: Config, peer: Pairing) -> Path:
+    return real_tree(config.shared_root / _WIRE / channel_key(peer))
+
+
+def receipt_database(config: Config) -> Path:
+    """Expose the private database location for the backup owner."""
+    return real_tree(_root(config) / 'receipts.sqlite')
+
+
+def _inspect(config: Config, now: float) -> tuple[Literal['succeeded', 'unavailable'], dict[str, object]]:
+    path = host_directory(config.shared_root, config.source_host) / FILENAME
+    snapshot = read_host_status(path, host=config.source_host, now=now)
+    if snapshot is None or now - snapshot['sampled_at'] > 180:
+        return 'unavailable', {'code': 'host_snapshot_unavailable'}
+    return 'succeeded', dict(snapshot)
+
+
+def accept(config: Config, envelope: Mapping[str, object], *, now: float | None = None) -> dict[str, object]:
+    """Authenticate and deduplicate before taking any operation-specific action."""
+    if config.role != 'publisher':
+        raise ProtocolError('Remote requests require the publisher role')
+    peer = Pairing.load(config)
+    request = verify_request(peer, envelope)
+    current = time() if now is None else now
+    digest = request_digest(request)
+    database = receipt_database(config)
+    if not database.is_file() and not within_receipt_window(request, current):
+        raise ProtocolError('Request expired or clock unsupported')
+    database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(database, timeout=2)) as connection, connection:
+        connection.execute('''CREATE TABLE IF NOT EXISTS remote_receipt (
+            actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT NOT NULL,
+            PRIMARY KEY (actor, request_id)
+        )''')
+        connection.execute('BEGIN IMMEDIATE')
+        existing = connection.execute(
+            'SELECT digest,receipt FROM remote_receipt WHERE actor=? AND request_id=?',
+            (request['actor'], request['id']),
+        ).fetchone()
+        receipt: Receipt
+        if existing is not None:
+            if existing[0] != digest:
+                raise ProtocolError('Request identity already has different content')
+            if request['generation'] != peer.generation:
+                raise ProtocolError('Stored receipt belongs to a retired pairing')
+            received = json.loads(existing[1])
+            return peer.sign('receipt', received)
+        if not within_receipt_window(request, current):
+            raise ProtocolError('Request expired or clock unsupported')
+        if request['operation'] != 'host.inspect':
+            raise ProtocolError('Operation has no enabled handler')
+        state, result = _inspect(config, current)
+        receipt = {'id': request['id'], 'request_digest': digest, 'sequence': 1,
+                   'state': state, 'recorded_at': current, 'result': result}
+        signed = peer.sign('receipt', receipt)
+        # Check the wire size before persisting an out-of-band result.
+        load_json(canonical(signed))
+        connection.execute('INSERT INTO remote_receipt VALUES (?, ?, ?, ?)',
+                           (request['actor'], request['id'], digest, canonical(receipt).decode('ascii')))
+    return signed
+
+
+def mailbox_tick(config: Config) -> int:
+    """Process a bounded batch from the paired replica without starting a service."""
+    if not config.enabled or config.role != 'publisher':
+        return 0
+    try:
+        peer = Pairing.load(config)
+        RUNTIME_STATE.require_share(config.shared_root)
+        shares = _mailbox(config, peer)
+    except (OSError, ValueError):
+        return 0
+    incoming = shares / 'requests'
+    receipts = shares / 'receipts'
+    handled = 0
+    for file in sorted(incoming.glob('*.json')):
+        if handled >= 16:
+            break
+        try:
+            request_id = identifier(file.stem)
+            receipt_path = receipts / file.name
+            if receipt_path.is_file():
+                continue
+            handled += 1
+            envelope = read_message(file)
+            request = verify_request(peer, envelope)
+            if request['id'] != request_id:
+                raise ProtocolError('Request filename does not match authenticated identity')
+            try:
+                receipt = accept(config, envelope)
+                peer.verify('receipt', receipt)
+            except ProtocolError:
+                receipt = peer.sign('receipt', Receipt(id=request_id, request_digest=request_digest(request),
+                    sequence=1, state='rejected', recorded_at=time(), result={'code': 'request_rejected'}))
+            RUNTIME_STATE.publish_bytes(receipt_path, canonical(receipt))
+        except (OSError, ValueError, sqlite3.Error):
+            logger.warning('Remote operations inbox entry could not be processed')
+    return handled
+
+
+class OperationsClient:
+    """Persist sent envelopes and import matched signed receipts on demand."""
+    def __init__(self, config: Config) -> None:
+        if config.role != 'receiver':
+            raise ProtocolError('Remote operation client requires the receiver role')
+        self.config = config
+        self.peer = Pairing.load(config)
+
+    def _local(self, group: str, request_id: str) -> Path:
+        return real_tree(_root(self.config) / channel_key(self.peer) / group / (identifier(request_id) + '.json'))
+
+    def _saved(self, request_id: str) -> tuple[Request, dict[str, object]]:
+        original = read_message(self._local('outbox', request_id))
+        request = verify_request(self.peer, original)
+        if request['id'] != request_id:
+            raise ProtocolError('Outbox identity mismatch')
+        return request, original
+
+    def _receipt(self, request: Request, envelope: dict[str, object]) -> Receipt:
+        receipt = verify_receipt(self.peer, envelope, request)
+        path = self._local('receipts', request['id'])
+        try:
+            prior = verify_receipt(self.peer, read_message(path), request)
+        except FileNotFoundError:
+            pass
+        else:
+            if prior['sequence'] >= receipt['sequence']:
+                return prior
+        atomic_json(path, envelope)
+        return receipt
+
+    def _delivery(self, request_id: str, channel: Literal['ssh', 'ticket'],
+                  status: Literal['pending', 'uncertain', 'denied', 'received'],
+                  receipt: Receipt | None = None) -> Delivery:
+        return {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
+                'status': status, 'receipt': receipt}
+
+    def submit(self, operation: str, *, prefer_ssh: bool = True) -> Delivery:
+        request = new_request(self.peer, operation)
+        envelope = self.peer.sign('request', request)
+        atomic_json(self._local('outbox', request['id']), envelope)
+        return self.deliver(request['id'], prefer_ssh=prefer_ssh)
+
+    def status(self, request_id: str) -> Receipt | None:
+        request, _ = self._saved(request_id)
+        try:
+            return verify_receipt(self.peer, read_message(self._local('receipts', request_id)), request)
+        except FileNotFoundError:
+            pass
+        remote = _mailbox(self.config, self.peer) / 'receipts' / (request_id + '.json')
+        try:
+            return self._receipt(request, read_message(remote))
+        except FileNotFoundError:
+            return None
+
+    def deliver(self, request_id: str, *, prefer_ssh: bool = True) -> Delivery:
+        request, envelope = self._saved(request_id)
+        channel: Literal['ssh', 'ticket'] = 'ssh' if prefer_ssh and self.peer.ssh_alias else 'ticket'
+        denial = self._local('denied', request_id)
+        if denial.is_file():
+            return self._delivery(request_id, channel, 'denied')
+        if prior := self.status(request_id):
+            return self._delivery(request_id, channel, 'received', prior)
+        if channel == 'ssh' and (alias := self.peer.ssh_alias):
+            try:
+                result = run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                              '-o', 'ConnectTimeout=4', alias, 'learndl-remote-operations'],
+                             input=canonical(envelope), capture_output=True, timeout=_TRANSPORT_TIMEOUT, check=False)
+            except FileNotFoundError:
+                channel = 'ticket'
+            except (TimeoutExpired, OSError):
+                return self._delivery(request_id, channel, 'uncertain')
+            else:
+                if result.returncode == 2:
+                    atomic_json(denial, {'request_digest': request_digest(request), 'recorded_at': time()})
+                    return self._delivery(request_id, channel, 'denied')
+                if result.returncode != 0:
+                    return self._delivery(request_id, channel, 'uncertain')
+                try:
+                    receipt = self._receipt(request, load_json(result.stdout))
+                except (OSError, ProtocolError):
+                    return self._delivery(request_id, channel, 'uncertain')
+                return self._delivery(request_id, channel, 'received', receipt)
+        if not OPERATIONS[request['operation']].backup_channel:
+            return self._delivery(request_id, 'ticket', 'denied')
+        RUNTIME_STATE.require_share(self.config.shared_root)
+        target = _mailbox(self.config, self.peer) / 'requests' / (request_id + '.json')
+        RUNTIME_STATE.publish_bytes(target, canonical(envelope))
+        return self._delivery(request_id, 'ticket', 'pending')

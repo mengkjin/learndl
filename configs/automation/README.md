@@ -1180,6 +1180,22 @@ A subsequent edit to a schedule still creates a new version. Keep the move and
 its migration manifest together in the same commit.
 
 
+### 只读远程状态核查
+
+`python -m src.automation.launcher remote-operations list` 列出当前检出支持的操作。首个操作 `host.inspect` 返回服务器已发布的摘要、数据时间和签名回执。它使用独立配对，允许 administrator 与 codex 身份，服务器仍独立校验授权和目标。
+
+配对记录由管理员在两端 Artifact Exchange 私有状态目录保存，文件名为 `remote_operations_peer.json`，权限为 0600。填写 `client`、`server`、`actor`、`role`、`generation` 和 `key`。主机名使用现有固定 `source_host`。授权代次使用新的 32 位小写十六进制 ID，密钥使用独立生成的 32 字节随机值并用小写十六进制储存。凭据通过受保护的渠道传递和保存。更新配对时同时切换密钥与代次，再以旧工单做拒绝验证。
+
+如果 Mac 配对记录设置 `ssh_alias`，该别名应使用已验证的主机密钥和专用受限 SSH 入口，将 `learndl-remote-operations` 固定映射到正确检出的 `python -m src.automation.launcher remote-operations accept`。式样与本机实现随主机已有的 SSH 管理方式核对。同步备用通道由现有已启用的远程监视轮次处理。
+
+```sh
+.venv/bin/python -m src.automation.launcher remote-operations submit host.inspect
+.venv/bin/python -m src.automation.launcher remote-operations status <请求ID>
+.venv/bin/python -m src.automation.launcher remote-operations resend <请求ID> --ticket
+```
+
+当发送后失联，先查原请求。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
+
 ### Task Center 的远程任务同步
 
 服务器使用现有 artifact exchange publisher 配置及固定 `source_host`。

@@ -20,6 +20,7 @@ _ENTRIES = {
     'rcquant': ('-m', 'src.automation.scheduling.runner', 'legacy', 'rcquant_sec_backfill'),
     'install-schedules': ('-m', 'src.automation.scheduling.installer'),
     'register-machine': ('-m', 'src.automation.machine_registration'),
+    'remote-operations': ('-m', 'src.automation.remote_operations'),
 }
 
 

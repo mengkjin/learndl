@@ -1,0 +1,231 @@
+"""Authenticated envelopes for the fixed remote operations registry."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from hashlib import sha256
+from hmac import compare_digest, digest as authenticate
+import json
+from pathlib import Path
+import re
+from stat import S_IMODE, S_ISREG
+from time import time
+from typing import Literal, TypedDict, cast
+from uuid import uuid4
+
+from src.automation.artifact_exchange.core import Config, sandboxed
+from src.shared.file_ops import real_tree
+
+__all__ = ['LIMIT', 'ProtocolError', 'Operation', 'OPERATIONS', 'Pairing', 'Request', 'Receipt',
+           'canonical', 'load_json', 'read_message', 'request_digest', 'new_request', 'verify_request',
+           'verify_receipt', 'channel_key', 'identifier', 'within_receipt_window']
+
+LIMIT = 8192
+_MAX_EPOCH = 10**12
+_SKEW = 10
+_ID = re.compile(r'[0-9a-f]{32}')
+_IDENTITY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,95}')
+_HEX = re.compile(r'[0-9a-f]{64}')
+
+
+class ProtocolError(ValueError):
+    """A request failed an explicit authentication or operation check."""
+
+
+@dataclass(frozen=True)
+class Operation:
+    ttl_seconds: int
+    roles: frozenset[str]
+    backup_channel: bool = True
+
+
+OPERATIONS: Mapping[str, Operation] = {
+    'host.inspect': Operation(300, frozenset({'codex', 'administrator'})),
+}
+
+
+class Request(TypedDict):
+    id: str
+    actor: str
+    server: str
+    generation: str
+    operation: str
+    created_at: float
+    expires_at: float
+    parameters: dict[str, object]
+
+
+class Receipt(TypedDict):
+    id: str
+    request_digest: str
+    sequence: int
+    state: Literal['succeeded', 'unavailable', 'rejected']
+    recorded_at: float
+    result: dict[str, object]
+
+
+def canonical(value: object) -> bytes:
+    try:
+        return json.dumps(value, allow_nan=False, ensure_ascii=True, separators=(',', ':'), sort_keys=True).encode('ascii')
+    except (TypeError, ValueError, RecursionError):
+        raise ProtocolError('Invalid message encoding') from None
+
+
+def _object(data: object) -> dict[str, object]:
+    if isinstance(data, dict) and all(isinstance(key, str) for key in data):
+        return data
+    raise ProtocolError('Expected a JSON object')
+
+
+def load_json(raw: bytes) -> dict[str, object]:
+    if len(raw) > LIMIT:
+        raise ProtocolError('Message exceeds size limit')
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise ProtocolError('Invalid message encoding') from None
+    return _object(parsed)
+
+
+def read_message(path: Path) -> dict[str, object]:
+    path = real_tree(path)
+    if not S_ISREG(path.stat(follow_symlinks=False).st_mode):
+        raise ProtocolError('Invalid message file')
+    with path.open('rb') as stream:
+        return load_json(stream.read(LIMIT + 1))
+
+
+def identifier(value: object) -> str:
+    if not isinstance(value, str) or _ID.fullmatch(value) is None:
+        raise ProtocolError('Invalid request identity')
+    return value
+
+
+def _name(value: object) -> str:
+    if not isinstance(value, str) or _IDENTITY.fullmatch(value) is None:
+        raise ProtocolError('Invalid paired identity')
+    return value
+
+
+def _time(value: object) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < _MAX_EPOCH:
+        raise ProtocolError('Invalid protocol timestamp')
+    return float(value)
+
+
+@dataclass(frozen=True)
+class Pairing:
+    """Credentials for one actor and one server, separate from model tickets."""
+    client: str
+    server: str
+    actor: str
+    generation: str
+    role: str
+    key: bytes = field(repr=False)
+    ssh_alias: str | None = None
+
+    @classmethod
+    def load(cls, config: Config) -> Pairing:
+        if not config.enabled or sandboxed():
+            raise ProtocolError('Remote operations disabled')
+        path = real_tree(config.state / 'remote_operations_peer.json')
+        if S_IMODE(path.stat().st_mode) & 0o077:
+            raise ProtocolError('Remote operations pairing must be private')
+        obj = read_message(path)
+        key = obj.get('key')
+        role = obj.get('role')
+        if not isinstance(key, str) or _HEX.fullmatch(key) is None or role not in ('codex', 'administrator'):
+            raise ProtocolError('Invalid remote operations pairing')
+        assert isinstance(role, str)
+        client = _name(obj.get('client'))
+        server = _name(obj.get('server'))
+        if client == server or config.source_host != (client if config.role == 'receiver' else server):
+            raise ProtocolError('Pairing does not match this machine')
+        ssh = obj.get('ssh_alias')
+        return cls(client, server, _name(obj.get('actor')), identifier(obj.get('generation')),
+                   role, bytes.fromhex(key), _name(ssh) if ssh is not None else None)
+
+    def _body(self, kind: str, payload: object) -> dict[str, object]:
+        return {'protocol': 'learndl.remote_operations', 'version': 1, 'kind': kind,
+                'client': self.client, 'server': self.server, 'generation': self.generation, 'payload': payload}
+
+    def sign(self, kind: str, payload: object) -> dict[str, object]:
+        body = self._body(kind, payload)
+        tag = authenticate(self.key, canonical(body), 'sha256').hex()
+        return body | {'tag': tag}
+
+    def verify(self, kind: str, envelope: Mapping[str, object]) -> dict[str, object]:
+        if len(canonical(dict(envelope))) > LIMIT:
+            raise ProtocolError('Message exceeds size limit')
+        payload = _object(envelope.get('payload'))
+        expected = self.sign(kind, payload)
+        tag = envelope.get('tag')
+        expected_tag = expected['tag']
+        if (not isinstance(tag, str) or not isinstance(expected_tag, str) or _HEX.fullmatch(tag) is None
+                or not compare_digest(expected_tag, tag)):
+            raise ProtocolError('Remote operation signature rejected')
+        if canonical(expected) != canonical(dict(envelope)):
+            raise ProtocolError('Remote operation envelope does not match pairing')
+        return payload
+
+
+def channel_key(peer: Pairing) -> str:
+    return sha256(canonical([peer.client, peer.server, peer.actor, peer.generation])).hexdigest()
+
+
+def request_digest(request: Request) -> str:
+    return sha256(canonical(request)).hexdigest()
+
+
+def new_request(peer: Pairing, operation: str, *, now: float | None = None) -> Request:
+    rule = OPERATIONS.get(operation)
+    if rule is None or peer.role not in rule.roles:
+        raise ProtocolError('Operation unavailable for this actor')
+    created = _time(time() if now is None else now)
+    return {'id': uuid4().hex, 'actor': peer.actor, 'server': peer.server,
+            'generation': peer.generation, 'operation': operation, 'created_at': created,
+            'expires_at': created + rule.ttl_seconds, 'parameters': {}}
+
+
+def verify_request(peer: Pairing, envelope: Mapping[str, object]) -> Request:
+    payload = peer.verify('request', envelope)
+    operation = payload.get('operation')
+    rule = OPERATIONS.get(operation) if isinstance(operation, str) else None
+    if rule is None or peer.role not in rule.roles or not isinstance(operation, str):
+        raise ProtocolError('Operation unavailable for this actor')
+    if (payload.get('actor') != peer.actor or payload.get('server') != peer.server
+            or payload.get('generation') != peer.generation or payload.get('parameters') != {}):
+        raise ProtocolError('Operation parameters or target rejected')
+    created_at = _time(payload.get('created_at'))
+    expires_at = _time(payload.get('expires_at'))
+    if not 0 < expires_at - created_at <= rule.ttl_seconds:
+        raise ProtocolError('Request lifetime exceeds the operation limit')
+    request: Request = {'id': identifier(payload.get('id')), 'actor': peer.actor, 'server': peer.server,
+                        'generation': peer.generation, 'operation': operation, 'parameters': {},
+                        'created_at': created_at, 'expires_at': expires_at}
+    # Canonical comparison accepts the supported numeric timestamp representation only.
+    if canonical(request) != canonical(payload):
+        raise ProtocolError('Request has invalid fields')
+    return request
+
+
+def verify_receipt(peer: Pairing, envelope: Mapping[str, object], request: Request) -> Receipt:
+    payload = peer.verify('receipt', envelope)
+    state, sequence = payload.get('state'), payload.get('sequence')
+    digest = request_digest(request)
+    if (payload.get('id') != request['id'] or payload.get('request_digest') != digest
+            or type(sequence) is not int or sequence < 1):
+        raise ProtocolError('Receipt does not match the original request')
+    if state not in ('succeeded', 'unavailable', 'rejected'):
+        raise ProtocolError('Invalid receipt state')
+    assert isinstance(state, str)
+    result = _object(payload.get('result'))
+    if set(payload) != {'id', 'request_digest', 'sequence', 'state', 'recorded_at', 'result'}:
+        raise ProtocolError('Invalid receipt fields')
+    return {'id': request['id'], 'request_digest': digest, 'sequence': sequence,
+            'state': cast(Literal['succeeded', 'unavailable', 'rejected'], state),
+            'recorded_at': _time(payload.get('recorded_at')), 'result': result}
+
+
+def within_receipt_window(request: Request, now: float) -> bool:
+    return request['created_at'] <= now + _SKEW and now <= request['expires_at']

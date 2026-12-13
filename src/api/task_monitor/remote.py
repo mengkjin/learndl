@@ -142,6 +142,9 @@ def publish_once() -> int:
             from src.automation.scheduling.host_status import publish_host_status
 
             publish_host_status(config, ROOT, repository.runtime_dir, private, business=business or {})
+            from src.automation.remote_operations.service import mailbox_tick
+
+            mailbox_tick(config)
     except portalocker.LockException:
         return 0
     return 0

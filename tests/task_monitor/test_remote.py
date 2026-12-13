@@ -382,13 +382,14 @@ class RemotePublicationTest(unittest.TestCase):
 
     def test_worker_drains_restart_backlog_without_waiting_for_next_timer(self):
         from types import SimpleNamespace
+        from src.automation.artifact_exchange.core import Config
         from src.api.task_monitor.remote import publish_once, ROUND_BYTES
         self.log.write_bytes(b'first')
         self.tick()
         with self.log.open('ab') as output:
             output.write(b'z' * (ROUND_BYTES + 1024))
-        config = SimpleNamespace(state=self.root / 'private', shared_root=self.root / 'shared', source_host='server',
-                                 task_log_cleanup='receiver_archive')
+        config = Config(state=self.root / 'private', shared_root=self.root / 'shared', source_host='server',
+                        enabled=True, role='publisher')
         repository = SimpleNamespace(runtime_dir=self.root / 'runtime')
         with patch('src.api.task_monitor.remote.settings', return_value=(config, True)), \
              patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository), \
