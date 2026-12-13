@@ -324,3 +324,25 @@ class StateBundleTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'new or empty'):
                 recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
                               destination, source_host='source-linux', reserved=[reserved])
+    def test_prediction_recovery_reconciliation_checks_keys_before_numbers(self):
+        from src.automation.backup_prediction_check import compare_predictions, main
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            reference, candidate = root / 'ref.csv', root / 'candidate.csv'
+            reference.write_text('date,secid,value\n20261211,00,0.2\n20261211,01,\n20261211,02,0.3\n')
+            candidate.write_text('date,secid,value\n20261211,02,0.3\n20261211,00,0.20001\n20261211,01,\n')
+            options = {'date': 20261211, 'column': 'value', 'absolute': .0001, 'relative': 0.}
+            report = compare_predictions(reference, candidate, **options)
+            self.assertIs(report['passed'], True)
+            self.assertEqual(report['compared_values'], 2)
+            args = ['--reference', str(reference), '--recovered', str(candidate), '--date', '20261211',
+                    '--absolute', '0.0001', '--relative', '0', '--report', str(root / 'report.json')]
+            self.assertEqual(main(args), 0)
+            self.assertTrue((root / 'report.json').is_file())
+            candidate.write_text('date,secid,value\n20261211,00,0.2\n20261211,01,0.4\n20261211,03,0.3\n')
+            report = compare_predictions(reference, candidate, **options)
+            self.assertIs(report['passed'], False)
+            self.assertEqual(report['different_missing_positions'], 1)
+            self.assertEqual(report['missing_keys'], 1)
+            self.assertEqual(report['extra_keys'], 1)

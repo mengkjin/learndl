@@ -187,3 +187,32 @@ class RemoteOperationsTest(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             accept(self.linux, envelope)
         self.assertFalse(receipt_database(self.linux).exists())
+
+
+    def test_rotated_pairing_blocks_undelivered_request_after_receipt_restore(self):
+        from shutil import copyfile
+
+        original = OperationsClient(self.mac)
+        recorded = original.submit('host.inspect', prefer_ssh=False)
+        self.assertEqual(mailbox_tick(self.linux), 1)
+        self.assertIsNotNone(original.status(recorded['request_id']))
+        delayed = original.submit('host.inspect', prefer_ssh=False)
+        waiting, = self.share.glob('remote_operations/*/requests/' + delayed['request_id'] + '.json')
+        old_envelope = read_message(waiting)
+
+        replacement = Config(enabled=True, role='publisher', source_host='linux', shared_root=self.share,
+                             state=self.linux.state.parent / 'restored-linux')
+        database = receipt_database(replacement)
+        database.parent.mkdir(parents=True)
+        copyfile(receipt_database(self.linux), database)
+        self.pair['generation'] = 'a' * 32
+        self.pair['key'] = os.urandom(32).hex()
+        self.write_pairing(replacement)
+        with self.assertRaises(ProtocolError):
+            accept(replacement, old_envelope)
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(database)) as ledger:
+            self.assertEqual(ledger.execute('SELECT request_id FROM remote_receipt').fetchall(),
+                             [(recorded['request_id'],)])

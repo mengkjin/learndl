@@ -83,6 +83,18 @@ backup state-recover --sample --at 42 --state-sha256 <状态包SHA256> \
 
 使用 `--restore-base` 可同时从已绑定的同一恢复点下载数据和模型到候选目录。恢复前验证源主机、密文签名和数据模型清单。逐项校验后输出 `evidence/`、`state-manifest.json`、`recovery-report.json` 和 `recovery-hold.json`。报告区分已还原的文件、待核对的回滚事务、训练票据以及远程回执。该流程保持候选目录处于待核验状态，拒绝与现有生产检出、运行目录、数据或模型目录重叠。
 
+### 预测复算核对
+
+使用已验收模型和已归档的一个交易日预测作基准。在隔离候选中用相同输入、模型权重和预测列复算，并保存两份 CSV 或 Parquet。表包含 `date`、`secid` 与预测值。复算前登记绝对和相对容差。
+
+```bash
+.venv/bin/python -m src.automation.launcher backup-prediction-check \
+  --reference <基准预测> --recovered <隔离复算结果> --date <YYYYMMDD> \
+  --column value --absolute <绝对容差> --relative <相对容差> --report <新报告.json>
+```
+
+核对先比较证券列表、行数和缺失位置，再统计差异与误差超限数量。报告仅提供核对证据，调度保护继续由人工复核处理。
+
 ## 恢复
 
 `backup list`、`backup list --at 42 --path models/nn/模型目录` 可查询最近或指定序号的云端恢复点。使用 `backup restore --to /空目录` 恢复整库，可附 `--at` 和 `--path`。恢复在临时目录核验 ZIP、成员和完整文件 SHA-256 后交付到目标目录，恢复工具直接从百度云端重建索引。清单 `gaps` 显示延迟、读不到及旧版本无法捕获的路径。

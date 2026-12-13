@@ -22,6 +22,7 @@ _ENTRIES = {
     'register-machine': ('-m', 'src.automation.machine_registration'),
     'remote-operations': ('-m', 'src.automation.remote_operations'),
     'backup-state': ('-m', 'src.automation.backup_state_export'),
+    'backup-prediction-check': ('-m', 'src.automation.backup_prediction_check'),
 }
 
 
