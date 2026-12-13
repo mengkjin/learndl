@@ -49,7 +49,9 @@ if __name__ == '__main__':
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Bubblewrap gives children a private /tmp. Keep the opt-in fixture visible to them.
+        real_sandbox = sys.platform == 'linux' and os.getenv('LEARNDL_AUTOFIX_SANDBOX_TESTS') == '1'
+        self.tmp = tempfile.TemporaryDirectory(dir=Path.cwd() if real_sandbox else None)
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
         self.root = self.base / 'project'
@@ -320,15 +322,23 @@ class IsolationTests(Fixture):
     def test_actual_linux_sandbox(self):
         if sys.platform != 'linux' or os.environ.get('LEARNDL_AUTOFIX_SANDBOX_TESTS') != '1':
             self.skipTest('Linux acceptance: LEARNDL_AUTOFIX_SANDBOX_TESTS=1 and bwrap required')
+        (self.root / 'data').mkdir()
         outside = self.base / 'outside'
         outside.write_text('original')
         request = self.control / 'request.json'
         request.write_text('{}')
         code = '''import pathlib,subprocess,sys
 root,outside,ledger=map(pathlib.Path,sys.argv[1:])
-(root/'inside').write_text('allowed')
+assert outside.read_text() == 'original' and ledger.is_file()
+(root/'data'/'inside').write_text('allowed')
+try:
+    (root/'inside').write_text('BAD')
+except OSError:
+    pass
+else:
+    raise AssertionError('project root is writable')
 for path in (outside,ledger):
-    for op in (lambda:path.write_text('BAD'), lambda:path.unlink(), lambda:path.rename(root/'stolen')):
+    for op in (lambda:path.write_text('BAD'), lambda:path.unlink(), lambda:path.rename(root/'data'/'stolen')):
         try: op()
         except OSError: pass
         else: raise AssertionError('sandbox escaped')
@@ -338,6 +348,7 @@ assert p.returncode != 0
         args = autofix_sandbox.command(self.root, request, [sys.executable, '-c', code, str(self.root), str(outside), str(self.store.path)])
         result = subprocess.run(args, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'data' / 'inside').read_text(), 'allowed')
         self.assertEqual(outside.read_text(), 'original')
         self.store.check()
 
