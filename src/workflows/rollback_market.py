@@ -13,6 +13,7 @@ from src.automation.scheduling.rollback_control import RollbackWindow
 from src.proj import CALENDAR, DB
 from src.res.factor.calculator import MarketFactorUpdater
 from src.res.factor.calculator.factor_calc import MarketFactorCalculator
+from src.res.factor.calculator.validation import validate_factor_dates
 
 from .rollback_transaction import RollbackStage
 
@@ -27,11 +28,8 @@ class _History:
     def calculate(self) -> pd.DataFrame:
         end = self.dates[-1]
         frame = self.calculator.calc_history(end)
-        if 'date' not in frame:
-            raise ValueError(f'Market factor {self.calculator.factor_name} has no dates')
+        validate_factor_dates(frame, self.dates, self.calculator.factor_name, exact=False)
         rows = frame.loc[frame['date'].isin(self.dates)].sort_values('date').reset_index(drop=True)
-        if tuple(rows['date']) != self.dates:
-            raise ValueError(f'Incomplete replacement history for {self.calculator.factor_name}')
         return self.calculator.validate_value(rows, end, strict=True)
 
 

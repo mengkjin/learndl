@@ -2,6 +2,8 @@
 Base factor calculator class for the project
 """
 from __future__ import annotations
+
+from .validation import validate_cross_section, validate_factor_dates, validate_pooling_weights
 import numpy as np
 import pandas as pd
 import re
@@ -401,29 +403,55 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         from src.shared.numeric.factor_groups import GROUPING_VERSION
         new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
         if require_complete:
-            actual = new_df['date']
-            missing = set(dates).difference(actual)
-            if missing:
-                raise ValueError(f'{self.factor_name} {stats_type} stats missing dates: {sorted(missing)}')
-            if len(actual) != len(dates):
-                raise ValueError(f'{self.factor_name} {stats_type} stats have duplicate or out-of-scope dates')
+            validate_factor_dates(new_df, dates, f'{self.factor_name} {stats_type} stats')
         new_df['grouping_version'] = GROUPING_VERSION
         with output_lock(DB.path(f'factor_stats_{stats_type}', self.db_key)):
             old_df = DB.load(f'factor_stats_{stats_type}', self.db_key, vb_level='never')
             df = pd.concat([old_df , new_df]).drop_duplicates(subset = ['date'] , keep = 'last').\
                 sort_values('date').reset_index(drop = True)
             if save is None:
-                DB.save(df , f'factor_stats_{stats_type}' , self.db_key , indent = self.indent + 1 , vb_level = self.vb_level)
+                if not DB.save(df, f'factor_stats_{stats_type}', self.db_key,
+                               indent=self.indent + 1, vb_level=self.vb_level):
+                    raise OSError(f'Could not publish {stats_type} stats for {self.factor_name}')
             else:
                 save(df, f'factor_stats_{stats_type}', self.db_key)
         if log_success:
             self.logger.stdout(f'Updated {stats_type} stats of {self.factor_name} at {Dates(dates)}' , idt = 1)
 
-    def update_all_factors(self , start : int | None = None , end : int | None = None , overwrite = False) -> None:
-        """update all factor data until date"""
-        dates = self.target_dates(start = start , end = end , overwrite = overwrite)
+    def update_all_factors(self, start: int | None = None, end: int | None = None, overwrite=False) -> None:
+        """Discover and publish factor values through the normal calculator entry point."""
+        self.update_planned_factors(self.target_dates(start, end, overwrite), start=start, end=end, overwrite=overwrite)
+
+    def update_planned_factors(
+        self, dates: Dates, *, start: int | None = None, end: int | None = None, overwrite: bool = False,
+    ) -> bool:
+        """Execute the frozen dates and report whether each output was published or verified."""
+        if dates:
+            self._prepare_planned_factors(start, end, overwrite)
+        complete = True
         for date in dates:
-            self.update_day_factor(date , overwrite = overwrite , show_warning = False)
+            if not self.update_day_factor(date, overwrite=overwrite):
+                complete &= not overwrite and self.verify_publication(date)
+        return complete
+
+    def _prepare_planned_factors(self, start: int | None, end: int | None, overwrite: bool) -> None:
+        """Prepare optional group-level inputs before executing the dated outputs."""
+
+    def verify_publication(self, date: int) -> bool:
+        """Check an existing result before counting a skipped write as complete."""
+        frame = self.load_factor(date)
+        label = f'{self.factor_name} at {date}'
+        try:
+            if self.is_market:
+                validate_factor_dates(frame, (date,), label, exact=False)
+                frame = frame.loc[frame['date'].eq(date)]
+            else:
+                validate_cross_section(frame, self.factor_name, date)
+            self.validate_value(frame, date, strict=True)
+        except (TypeError, ValueError, KeyError) as exc:
+            self.logger.error(f'{label}: {exc}')
+            return False
+        return True
 
     def update_all_stats(self , start : int | None = None , end : int | None = None , overwrite = False) -> None:
         """update all factor stats until date"""
@@ -703,6 +731,7 @@ class StockFactorCalculator(FactorCalculator):
             return False
 
         df = self(date)
+        validate_cross_section(df, self.factor_name, date)
         df = self.validate_value(df , date , strict = strict_validation)
         
         self._df = df
@@ -930,24 +959,33 @@ class MarketFactorCalculator(FactorCalculator):
         """recalculate factor data of a given date"""
         calc_date = CALENDAR.updated() if date is None else int(date)
         instance = cls(indent = indent , vb_level = vb_level)
-        df = instance.calc_history(calc_date)
-        df = instance.validate_value(df , calc_date , strict = True)
-        return DB.save(df , cls.db_src , cls.db_key , vb_level = vb_level)
+        with output_lock(instance.target_path()):
+            return instance._publish_history(calc_date, vb_level)
 
-    def calc_and_deploy(self , date : int , strict_validation = True , overwrite = False) -> bool:
-        """store factor data after calculate"""
-        if not DB.path(self.db_src , self.db_key).exists():
-            return self.recalculate(date)
-        
-        old_df = DB.load(self.db_src , self.db_key , vb_level = 'never')
-        if not overwrite and not old_df.empty and any(old_df['date'] == date):
-            return False
-        df = self(date)
-        df = self.validate_value(df , date , strict = strict_validation)
-        df = pd.concat([old_df , df]).drop_duplicates(subset = ['date'] , keep = 'last' if overwrite else 'first').\
-            sort_values('date').reset_index(drop = True)
+    def _publish_history(self, date: int, vb_level: Base.lit.VerbosityLevel) -> bool:
+        df = self.calc_history(date)
+        validate_factor_dates(df, (date,), self.factor_name, exact=False)
+        validate_factor_dates(df, df['date'], self.factor_name)
+        df = self.validate_value(df, date, strict=True)
+        return DB.save(df, self.db_src, self.db_key, vb_level=vb_level)
 
-        return DB.save(df , self.db_src , self.db_key , indent = self.indent + 1 , vb_level = 'max')
+    def calc_and_deploy(self, date: int, strict_validation=True, overwrite=False) -> bool:
+        """Validate the new rows and serialize replacement of the shared history."""
+        with output_lock(self.target_path()):
+            if not self.target_path().exists():
+                return self._publish_history(date, self.vb_level)
+            old_df = DB.load(self.db_src, self.db_key, vb_level='never')
+            if not overwrite and not old_df.empty and old_df['date'].eq(date).any():
+                return False
+            df = self(date)
+            validate_factor_dates(df, (date,), self.factor_name, exact=False)
+            validate_factor_dates(df, df['date'], self.factor_name)
+            df = self.validate_value(df, date, strict=strict_validation)
+            combined = pd.concat([old_df, df], ignore_index=True).drop_duplicates(
+                'date', keep='last' if overwrite else 'first',
+            )
+            combined = combined.sort_values('date').reset_index(drop=True)
+            return DB.save(combined, self.db_src, self.db_key, indent=self.indent + 1, vb_level='max')
 
     def validate_value(self , df : pd.DataFrame , date : int , strict = False) -> pd.DataFrame:
         """
@@ -1045,12 +1083,16 @@ class PoolingCalculator(FactorCalculator):
             return False
 
         df = self(date)
+        validate_cross_section(df, self.factor_name, date)
         df = self.validate_value(df , date , strict = strict_validation)
         
         self._df = df
         self._date = date
 
-        return DB.save(df , self.db_src , self.db_key , date , indent = self.indent + 1 , vb_level = 'max')
+        with output_lock(self.target_path(date)):
+            if not overwrite and self.target_path(date).exists():
+                return False
+            return DB.save(df, self.db_src, self.db_key, date, indent=self.indent + 1, vb_level='max')
 
     def validate_value(self , df : pd.DataFrame , date : int , strict = False) -> pd.DataFrame:
         """
@@ -1241,14 +1283,8 @@ class WeightedPoolingCalculator(PoolingCalculator):
             raise ValueError(f'pooling weight is empty for {date}')
         return weight
     
-    def update_all_factors(self , start : int | None = None , end : int | None = None , overwrite = False) -> None:
-        """update all factor data until date"""
-        dates = self.target_dates(start=start, end=end, overwrite=overwrite)
-        if not len(dates):
-            return
+    def _prepare_planned_factors(self, start: int | None, end: int | None, overwrite: bool) -> None:
         self.update_all_pooling_weight(date=end, overwrite=overwrite, start=start if overwrite else None)
-        for date in dates:
-            self.update_day_factor(date , overwrite = overwrite , show_warning = False)
 
     def update_all_pooling_weight(
         self, date: int | None = None, overwrite: bool = False, *, start: int | None = None,
@@ -1266,16 +1302,11 @@ class WeightedPoolingCalculator(PoolingCalculator):
         new_weight = self.calc_pooling_weight(dates=target_dates, overwrite=overwrite)
         if 'date' not in new_weight.columns:
             new_weight = new_weight.reset_index(drop=False)
-        if overwrite:
-            required = set(getattr(self, 'sub_factors', ())) | (set(old_weights.columns) - {'date'})
-            if ('date' not in new_weight or not new_weight['date'].is_unique
-                    or not np.array_equal(np.sort(new_weight['date'].to_numpy()), np.sort(target_dates))
-                    or not required.issubset(new_weight.columns)):
-                raise ValueError(f'Incomplete replacement weights for {self.factor_name}')
-            if not np.isfinite(new_weight.loc[:, sorted(required)].to_numpy(dtype=float)).all():
-                raise ValueError(f'Nonfinite replacement weights for {self.factor_name}')
-            if not old_weights.empty:
-                old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
+        required = set(getattr(self, 'sub_factors', ())) | (set(old_weights.columns) - {'date'})
+        validate_pooling_weights(new_weight, map(int, target_dates), required,
+                                 f'replacement weights for {self.factor_name}')
+        if overwrite and not old_weights.empty:
+            old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
         weights = pd.concat([old_weights, new_weight]).drop_duplicates(subset=['date'], keep='last').sort_values('date')
         if not DB.save(weights, 'pooling_weight', self.db_key, indent=self.indent, vb_level=self.vb_level):
             raise OSError(f'Could not publish pooling weights for {self.factor_name}')

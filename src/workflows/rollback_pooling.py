@@ -5,12 +5,11 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from src.automation.scheduling.rollback_control import RollbackWindow
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB
 from src.res.factor.calculator import PoolingFactorUpdater
+from src.res.factor.calculator.validation import validate_cross_section, validate_pooling_weights
 from src.res.factor.calculator.factor_calc import (
     AffiliateFactorCalculator, FactorCalculator, PoolingCalculator, StockFactorCalculator,
     WeightedPoolingCalculator, existing_factor_inputs,
@@ -49,15 +48,12 @@ class _Pooling:
         calc = self.calculator
         if isinstance(calc, WeightedPoolingCalculator):
             weights = calc.load_pooling_weight()
-            scoped = weights.loc[weights['date'].isin(self.dates)].sort_values('date')
-            names = list(calc.sub_factors)
-            if (tuple(scoped['date']) != self.dates or not set(names).issubset(scoped.columns)
-                    or not np.isfinite(scoped.loc[:, names].to_numpy(dtype=float)).all()):
-                raise ValueError(f'Incomplete rollback weight series for {calc.factor_name}')
+            scoped = weights.loc[weights['date'].isin(self.dates)]
+            validate_pooling_weights(scoped, self.dates, calc.sub_factors,
+                                     f'rollback weight series for {calc.factor_name}')
         for date in self.dates:
             panel = calc.load_factor(date)
-            if panel.empty or 'secid' not in panel or not panel['secid'].is_unique:
-                raise ValueError(f'Incomplete rollback pooling factor {calc.factor_name} at {date}')
+            validate_cross_section(panel, calc.factor_name, date)
             calc.validate_value(panel, date, strict=True)
 
 

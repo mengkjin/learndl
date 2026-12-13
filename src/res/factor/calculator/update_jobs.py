@@ -120,7 +120,8 @@ def _job_from_spec(spec: dict[str, Any]) -> BaseUpdateJob:
     if job_type == 'date':
         return UpdateJobDate(calc , spec['date'] , spec['overwrite'])
     if job_type == 'all':
-        return UpdateJobAll(calc , spec.get('start') , spec.get('end') , spec['overwrite'])
+        return UpdateJobAll(calc, spec.get('start'), spec.get('end'), spec['overwrite'],
+                            dates=Dates(spec['dates']) if 'dates' in spec else None)
     if job_type == 'stats':
         return UpdateJobStats(
             calc , spec['stats_type'] , spec['year'] ,
@@ -264,12 +265,16 @@ class BaseUpdateJobList(Base.BoundLogger):
         if not report:
             return
         by_key = {
-            (e['job_type'] , e['factor_name'] , e.get('date') , e.get('year') , e.get('stats_type')): e['done']
+            (e['job_type'], e['factor_name'], e['date'], e['year'], e['stats_type']): e['done']
             for e in report['results']
         }
+        expected = {job.report_key() for job in self.jobs}
+        if (report['name'] != self.name or len(expected) != len(self.jobs)
+                or report['total'] != len(report['results']) or len(by_key) != report['total']
+                or report['ok'] != sum(by_key.values()) or by_key.keys() != expected):
+            raise ValueError(f'Worker report does not match the factor plan for {self.name}')
         for job in self.jobs:
-            if job.report_key() in by_key:
-                job.done = bool(by_key[job.report_key()])
+            job.done = by_key[job.report_key()]
 
     def build_report(self, timings: list[TimingSample], elapsed_seconds: float) -> JobChunkReport:
         results: list[JobResultEntry] = []
@@ -414,9 +419,11 @@ class UpdateJobDate(BaseUpdateJob):
         }
 
     def go(self , **kwargs) -> None:
-        self.calc.set_vb(self.vb_level , self.indent)
         self.regenerate()
-        self.done = self.calc.update_day_factor(self.date , overwrite=self.overwrite , catch_errors=CATCH_ERRORS)
+        self.calc.set_vb(self.vb_level, self.indent)
+        self.done = self.calc.update_day_factor(self.date, overwrite=self.overwrite, catch_errors=CATCH_ERRORS)
+        if not self.done and not self.overwrite:
+            self.done = self.calc.verify_publication(self.date)
 
     def preview(self) -> None:
         Logger.stdout(f'{self.level} : {self.factor_name} at {self.date}' , indent = self.indent , vb_level = self.vb_level)
@@ -424,9 +431,9 @@ class UpdateJobDate(BaseUpdateJob):
 
 class UpdateJobAll(BaseUpdateJob):
     def __init__(self , calc : FactorCalculator , start : int | None = None , end : int | None = None ,
-                 overwrite : bool = False , * , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 2):
+                 overwrite : bool = False , * , dates: Dates | None = None, indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 2):
         super().__init__(calc , overwrite , indent = indent , vb_level = vb_level)
-        self.target_dates = calc.target_dates(start , end , overwrite=overwrite)
+        self.target_dates = calc.target_dates(start, end, overwrite=overwrite) if dates is None else Dates(dates)
         self.start = start
         self.end = end
 
@@ -449,14 +456,15 @@ class UpdateJobAll(BaseUpdateJob):
             'level': self.level ,
             'overwrite': self.overwrite ,
             'start': self.start ,
-            'end': self.end ,
+            'end': self.end,
+            'dates': list(self.target_dates),
         }
 
     def go(self , **kwargs) -> None:
-        self.calc.set_vb(self.vb_level , self.indent)
         self.regenerate()
-        self.calc.update_all_factors(start=self.start , end=self.end , overwrite=self.overwrite)
-        self.done = True
+        self.calc.set_vb(self.vb_level, self.indent)
+        self.done = self.calc.update_planned_factors(self.target_dates, start=self.start, end=self.end,
+                                                     overwrite=self.overwrite)
 
     def preview(self) -> None:
         Logger.stdout(f'Updating {self.level} : {self.factor_name} from {self.start} to {self.end}' , indent = self.indent , vb_level = self.vb_level)
@@ -494,15 +502,14 @@ class UpdateJobStats(BaseUpdateJob):
         }
 
     def go(self , **kwargs) -> None:
-        self.calc.set_vb(self.vb_level , self.indent)
         self.regenerate()
-        if self.stats_type == 'daily':
-            self.calc.update_daily_stats(self.dates() , overwrite=self.overwrite)
-        elif self.stats_type == 'weekly':
-            self.calc.update_weekly_stats(self.dates() , overwrite=self.overwrite)
-        else:
+        self.calc.set_vb(self.vb_level, self.indent)
+        if self.stats_type not in ('daily', 'weekly'):
             raise ValueError(f'Invalid stats type: {self.stats_type}')
-        self.done = True
+        self.calc.update_periodic_stats(self.stats_type, self.dates(), overwrite=self.overwrite,
+                                        require_complete=True)
+        published = self.calc.stats_stored_dates()[self.stats_type]
+        self.done = not set(map(int, self.year_dates)).difference(published)
 
     def preview(self) -> None:
         Logger.stdout(f'{self.level} : {self.factor_name} - {self.stats_type} at year {self.year}' , indent = self.indent , vb_level = self.vb_level)

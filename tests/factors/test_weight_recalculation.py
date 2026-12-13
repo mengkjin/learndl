@@ -41,7 +41,7 @@ class WeightRecalculationTest(unittest.TestCase):
                 {"date": [20261208, 20261209, 20261210], "weight": [8, 0, 10]})),
             loaded_weight=object(),
             calc_pooling_weight=Mock(return_value=pd.DataFrame({"date": target, "weight": [9]})),
-            db_key="fixture", indent=0, vb_level=0,
+            db_key="fixture", factor_name="fixture", indent=0, vb_level=0,
         )
         with patch.object(factor_calc.DB, "save") as save:
             factor_calc.WeightedPoolingCalculator.update_all_pooling_weight(cast(factor_calc.WeightedPoolingCalculator, state), 20261209, True, start=20261209)

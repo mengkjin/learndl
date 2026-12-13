@@ -105,8 +105,11 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
         collect FactorCalculator jobs for all factors between start and end date
         """
         self.jobs.clear()
-        record_entry = DiskTTLCache.get('daily_update', f'{self.name}_empty_jobs')
-        if not overwrite and record_entry.valid_value:
+        if start is not None and end is not None and start > end:
+            raise ValueError(f'Factor update start {start} exceeds end {end}')
+        full_discovery = all and not selected_factors and not kwargs and start is None and end is None
+        record_entry = DiskTTLCache.get('daily_update', f'{self.name}_empty_jobs') if full_discovery else None
+        if not overwrite and record_entry and record_entry.valid_value:
             self.logger.skipping(f'There is no {self.name} Jobs to Proceed ({record_entry.time_str}) ...' , idt = 1 , vb = 1)
             return
         
@@ -119,7 +122,7 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
             elif self.update_type in ['market' , 'pooling']:
                 target_dates = calc.target_dates(start , end , overwrite = overwrite)
                 if len(target_dates) > 0:
-                    self.jobs.append(UpdateJobAll(calc , start , end , overwrite , indent = self.indent + 2 , vb_level = self.vb_level + 2))
+                    self.jobs.append(UpdateJobAll(calc, start, end, overwrite, dates=target_dates, indent = self.indent + 2 , vb_level = self.vb_level + 2))
             elif self.update_type in ['stock']:
                 target_dates = calc.target_dates(start , end , overwrite = overwrite)
                 for date in target_dates:
@@ -137,14 +140,14 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
             self.logger.success(f'Collecting {len(self.jobs)} Jobs for {self.name}' , idt = 1 , vb = 1)
         else:
             self.logger.skipping(f'There is no {self.name} Jobs to Proceed...' , idt = 1 , vb = 1)
-            if not overwrite:
-                record_entry.put(True , ttl_hours = 8)
+            if not overwrite and record_entry is not None:
+                record_entry.put(True, ttl_hours=8)
         
     def preview_jobs(self , start : int | None = None , end : int | None = None , 
                      all = True , selected_factors : Base.alias.NamesType = None ,
                      overwrite = False , **kwargs) -> None:
         """preview update jobs for all factors between start and end date"""
-        self.collect_jobs(start , end , all , selected_factors , overwrite = overwrite , vb_level = 'never')
+        self.collect_jobs(start , end , all , selected_factors , overwrite = overwrite, **kwargs)
         [job.preview() for job in self.jobs]
 
     def after_process_jobs(self , **kwargs) -> Base.UpdateFlag:
@@ -235,7 +238,9 @@ class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
                 remaining = time_left()
                 if deadline is not None and remaining <= 0:
                     break
-                results[name] = chunk.process(deadline=deadline)
+                report = chunk.process(deadline=deadline)
+                chunk.apply_report(report)
+                results[name] = report
 
         if self.update_type == 'stock' and results:
             FamilyTimings().record([sample for report in results.values() for sample in report['timings']])

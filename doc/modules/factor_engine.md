@@ -9,6 +9,12 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 - `calculator/updater.py` owns batch updates. `FactorAPI` exposes distinct market, stock, affiliate, pooling and statistics updates. The [daily update](../workflows/daily_update.md) documents their dependency order.
 - FF3 computes daily market, value and size portfolio returns in one Polars aggregation before the per-stock NumPy regressions. The value and size spreads retain the date union of their two legs before the regression intersects the three series.
 
+### Batch and rollback validation
+
+The updater selects the calculators and freezes each job's dates before dispatch. Worker payloads carry the planned dates. Reports must account for every job exactly once, with matching identity and counts, before the parent accepts the result. The empty-plan cache is used for unrestricted discovery. Explicit ranges and factor selections are resolved against the current inventory.
+
+Stock and pooling publications require one row per security for the requested cross-section and use the calculator's value checks. Market updates validate the planned date and merge validated rows into history under the output lock. Statistics jobs require coverage of the planned mature dates. An ordinary skipped write counts as complete when the existing output can be verified. The bounded rollback uses the same cross-section and date validators with its stricter inventory and receipt checks.
+
 ## Point-in-time inputs and undefined ratios
 
 - The market event `high_level_switch` starts each CITIC industry's 244-session warmup at its publication date. It reads `index_basic.list_date` and fills gaps in older catalogs from a versioned snapshot. Trading dates are aligned as integers before computing coverage. See the [historical repair workflow](../../configs/automation/README.md#continuous-data-maintenance).
@@ -31,7 +37,7 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 ## Analysis and portfolio inputs
 
 - `src/api/pkgs/factor.py` exposes `fast_analyze`, `full_analyze` and factor or FMP performance tests. Use `scripts/3_factor/.2_analyze.py` for script-based analysis and inspect the header for arguments.
-- `util/classes/stock_factor.py` contains the `StockFactor` research wrapper. Follow the normalization settings of the caller before comparing results.
+- `core/classes/stock_factor.py` contains the `StockFactor` research wrapper. Follow the normalization settings of the caller before comparing results.
 - `analytic/` provides performance checks and `fmp/` builds factor-model portfolios. Optimizer settings live under `configs/algo/opt_portfolio/`. Portfolio definitions live in `configs/strategy/trading_port.yaml`.
 
 For a new signal, use the [strategy development workflow](../workflows/strategy_dev.md) and preserve point-in-time data availability during evaluation.

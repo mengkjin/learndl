@@ -12,6 +12,7 @@ from src.proj import Base, CALENDAR, DB, Dates
 from src.res.factor.calculator import FactorStatsUpdater
 from src.res.factor.calculator.factor_calc import FactorCalculator, existing_factor_inputs
 from src.shared.numeric.factor_groups import GROUPING_VERSION
+from src.res.factor.calculator.validation import validate_factor_dates
 
 from .rollback_transaction import RollbackStage
 
@@ -64,9 +65,9 @@ def factor_stats_stage(window: RollbackWindow, planned_dates: Mapping[str, Dates
     def verify() -> None:
         for job in jobs:
             frame = DB.load(job.table, job.calc.db_key, vb_level='never', missing_ok=False)
+            validate_factor_dates(frame, job.dates, f'{job.calc.factor_name}/{job.period}', exact=False)
             rows = frame.loc[frame['date'].isin(job.dates.dates)]
-            if (len(rows) != len(job.dates) or not rows['date'].is_unique
-                    or not rows['grouping_version'].eq(GROUPING_VERSION).all()):
+            if not rows['grouping_version'].eq(GROUPING_VERSION).all():
                 raise ValueError(f'Incomplete rollback statistics for {job.calc.factor_name}/{job.period}')
 
     paths = tuple(DB.path(job.table, job.calc.db_key) for job in jobs)

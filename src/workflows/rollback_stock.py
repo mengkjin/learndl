@@ -8,6 +8,7 @@ from src.data import DATAVENDOR
 from src.proj import Base
 from src.res.factor.calculator import StockFactorUpdater
 from src.res.factor.calculator.update_jobs import UpdateJobDate
+from src.res.factor.calculator.validation import validate_cross_section
 
 from .rollback_transaction import RollbackStage
 
@@ -47,8 +48,7 @@ def stock_factor_stage(window: RollbackWindow) -> RollbackStage | None:
     def verify() -> None:
         for job in jobs:
             frame = job.calc.load_factor(job.date)
-            if frame.empty or 'secid' not in frame or not frame['secid'].is_unique:
-                raise ValueError(f'Incomplete stock factor rollback output for {job}')
+            validate_cross_section(frame, job.factor_name, job.date)
             job.calc.validate_value(frame, job.date, strict=True)
 
     return RollbackStage('stock-factors', outputs, write, verify)
