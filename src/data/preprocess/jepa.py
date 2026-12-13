@@ -5,11 +5,32 @@ import numpy as np
 import torch
 from torch import Tensor
 
-__all__ = ['HISTORY_DAYS', 'FUTURE_DAYS', 'PRIOR_DIM', 'rolling_prior']
+from src.shared.numeric.basic import forward_fillna
+
+__all__ = ['HISTORY_DAYS', 'FUTURE_DAYS', 'PRIOR_DIM', 'fill_history_gaps', 'rolling_prior']
 
 HISTORY_DAYS = 121
 FUTURE_DAYS = 21
 PRIOR_DIM = 16
+
+
+def fill_history_gaps(day: Tensor) -> None:
+    """Fill absent bars on the encoder's private copy using the last close and zero turnover.
+
+    A repeated high/low would invent intraday movement. Keep partial, malformed
+    and market-wide gaps invalid. The loader checks the original window endpoints
+    and missing fraction independently of this transform.
+    """
+    if day.ndim != 3 or day.shape[-1] != 6:
+        raise ValueError('Expected a JEPA history panel [stocks, dates, 6]')
+    missing = day.isnan().all(-1)
+    missing &= ~missing.all(0)
+    prices, turnover = day[..., :5], day[..., 5]
+    prices.masked_fill_(prices <= 0, torch.nan)
+    turnover.masked_fill_(turnover < 0, torch.nan)
+    close = forward_fillna(day[..., 1], axis=1)
+    prices.copy_(torch.where(missing[..., None], close[..., None], prices))
+    turnover.masked_fill_(missing, 0.)
 
 
 def _features(day: np.ndarray, close: np.ndarray, origin: int) -> np.ndarray:

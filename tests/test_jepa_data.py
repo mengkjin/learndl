@@ -23,7 +23,7 @@ __all__ = []
 class JepaDataTest(TestCase):
     def module(
         self, stage: Literal['fit', 'predict', 'test', 'retrospective'] = 'fit', *, purge: int = 21,
-        model: str = 'stock_jepa', variants: tuple[str, ...] = (),
+        model: str = 'stock_jepa', variants: tuple[str, ...] = (), max_nan: float = 0.05,
     ) -> DataModule:
         d0 = 4
         n = 68
@@ -38,7 +38,7 @@ class JepaDataTest(TestCase):
             y[3, d0 + 120] = torch.nan
             # The first validation slot is empty. The purge boundary must not move.
             y[:, d0 + 142] = torch.nan
-            # A missing close can be filled in later inputs, never in the target.
+            # A missing future close must remain missing in the teacher target.
             day[5, d0 + 125, 0, 1] = torch.nan
         else:
             y[:] = torch.nan
@@ -49,7 +49,7 @@ class JepaDataTest(TestCase):
         data.label_coverage = y.squeeze(2).isfinite()
         config = SimpleNamespace(
             module_type='nn', model_module=model, input_data_types=['day'], input_keys_all={'data': ['day']},
-            input_final_types=[], input_data_prenorm={}, input_verify_x_max_nan_ratio=0.1,
+            input_final_types=[], input_data_prenorm={}, input_verify_x_max_nan_ratio=max_nan,
             input_verify_x_autofill={}, seq_steps={'day': 1}, seq_lens={'day': 121}, labels=labels,
             label_normalization='standardize_first', sample_method='sequential', shuffle_option='static',
             train_ratio=0.5, batch_size=10000, mem_storage=True, gc_collect_each_model=False,
@@ -85,6 +85,69 @@ class JepaDataTest(TestCase):
         self.assertEqual(len(module.val_dataloader()), 2)
         for valid in module.val_dataloader():
             self.assertEqual(set(valid.kwargs), {'jepa_prior'})
+
+    def test_internal_gaps_only_affect_encoder_input(self):
+        module = self.module()
+        day = module.datas.x['day'].values[:, module.d0:, 0]
+        day[0, 100:106] = torch.nan  # Six days fit the 5% allowance.
+        day[1, 40:47] = torch.nan
+        day[2, 120] = torch.nan
+        day[4, 0] = torch.nan
+        day[6, 120, 5] = 0
+        day[7, 110, 0] = torch.nan  # Partial bars cannot be treated as absent sessions.
+        day[8, 60, 1] = 0
+        day[9, 61, 5] = -1
+        day[0, 125] = torch.nan
+        original = day.clone()
+        module.setup_loader_static()
+        batch = module.train_dataloader()[0]
+        rows = batch.i[:, 0]
+        self.assertEqual(set(range(68)) - set(rows.tolist()), {1, 2, 3, 4, 6, 7, 8, 9})
+        assert isinstance(batch.x, torch.Tensor)
+        self.assertTrue(batch.x.isfinite().all())
+        torch.testing.assert_close(batch.x[0, 100:106, :5], original[0, 99, 1].expand(6, 5))
+        self.assertTrue(batch.x[0, 100:106, 5].eq(0).all())
+        torch.testing.assert_close(batch.x[0, 106], original[0, 106])
+        torch.testing.assert_close(day, original, equal_nan=True)
+        torch.testing.assert_close(batch['jepa_prior'], rolling_prior(original[:, :121])[rows])
+        self.assertTrue(batch['jepa_future'][0, 4].isnan().all())
+
+    def test_prediction_endpoints_use_raw_bars_even_with_longer_replay(self):
+        module = self.module('retrospective')
+        day = module.datas.x['day'].values
+        module.d0 = 0
+        module.step_idx = torch.tensor([124])
+        day[0, 4] = torch.nan
+        day[1, 124] = torch.nan
+        day[2, 68] = torch.nan
+        module.setup_loader_static()
+        long = module.retrospective_dataloader()[0]
+        module.d0 = 4
+        module.step_idx = torch.tensor([120])
+        module.setup_loader_static()
+        short = module.retrospective_dataloader()[0]
+        self.assertEqual(short.i[:, 0].tolist(), list(range(2, 68)))
+        torch.testing.assert_close(long.i[:, 0], short.i[:, 0])
+        torch.testing.assert_close(long.x, short.x)
+        torch.testing.assert_close(long['jepa_prior'], short['jepa_prior'])
+
+    def test_strict_saved_config_and_market_wide_holes(self):
+        strict = self.module('predict', max_nan=0.)
+        strict.datas.x['day'].values[0, 50] = torch.nan
+        strict.setup_loader_static()
+        self.assertEqual(len(strict.loader_dict['predict'][0]), 67)
+        missing = self.module('predict')
+        missing.datas.x['day'].values[:, 50] = torch.nan
+        missing.setup_loader_static()
+        self.assertEqual(len(missing.loader_dict['predict']), 0)
+
+    def test_small_batch_log_counts_stocks(self):
+        module = self.module('predict')
+        module.datas.x['day'].values[2:, -1] = torch.nan
+        with patch.object(module.logger, 'error') as log:
+            module.setup_loader_static()
+        log.assert_called_once_with(f'batch_input of date {module.y_date[-1]} is too small: 2 stocks')
+        self.assertEqual(len(module.loader_dict['predict']), 0)
 
     def test_unlabeled_last_day_needs_no_future_bars(self):
         for stage in ('predict', 'test', 'retrospective'):

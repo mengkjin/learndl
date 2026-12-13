@@ -16,7 +16,7 @@ Use `resume: true` with `resume_build` in a worklist to select an exact saved mo
 
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
-For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The loader computes the ridge prior once per batch and supplies future paths only to training batches. The guide includes the paired controls and a full-date CUDA check.
+For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The 121-session encoder allows up to six missing interior bars. The ridge prior and future teacher paths use the original observations. Start fresh builds for the five schedules if the saved configurations required zero missing bars. The guide includes the [historical coverage check](../modules/stock_jepa.md#历史样本覆盖复核), paired controls and a full-date CUDA check.
 
 For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
 

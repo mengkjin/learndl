@@ -558,8 +558,12 @@ class DataModule(Base.BoundLogger):
         x_finite = {k: torch.isfinite(v) for k , v in x_full.items()}
         self._memory_mark('loader_static_finite_mask_end')
 
+        model_module = getattr(self.config, 'model_module', None)
         max_nan = self.config.input_verify_x_max_nan_ratio
-        if max_nan > 0:
+        if max_nan > 0 and model_module == 'stock_jepa':
+            from src.data.preprocess.jepa import fill_history_gaps
+            fill_history_gaps(x_full['day'][:, :, 0])
+        elif max_nan > 0:
             autofill_kw = self.config.input_verify_x_autofill
             for key in self.input_keys_data:
                 if key == 'indus' and self.datas.observed_risk is not None:
@@ -575,7 +579,6 @@ class DataModule(Base.BoundLogger):
 
         # Peers are selected using information available at the close. An
         # unobserved forward return is neither a zero nor a reason to drop a peer.
-        model_module = getattr(self.config, 'model_module', None)
         master = model_module == 'master'
         # JEPA also keeps unobserved labels missing, without querying the risk
         # universe at a future date during prediction.
@@ -600,7 +603,7 @@ class DataModule(Base.BoundLogger):
         eff_mask = self.data_operator.effective_samples(
             x_input , y_to_check , self.step_idx , x_finite = x_finite ,
         )
-        if master:
+        if master or model_module == 'stock_jepa':
             assert eff_mask is not None
             # A longer replay must never supply a pre-window fill for a peer
             # that would be absent from a single-date forecast.
@@ -608,7 +611,9 @@ class DataModule(Base.BoundLogger):
             first = self.step_idx - self.seq_lens[key] + 1
             eff_mask &= x_finite[key][:, first].flatten(2).all(-1)
             eff_mask &= x_finite[key][:, self.step_idx].flatten(2).all(-1)
-            if self.is_fitting:
+            if model_module == 'stock_jepa':
+                eff_mask &= x_input['day'][:, self.step_idx, 0, 5] > 0
+            elif self.is_fitting:
                 observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
                 # Apply the loader's existing >50-stock minimum at date level.
                 eff_mask &= observed.sum(dim=0) > 50
@@ -843,12 +848,12 @@ class DataModule(Base.BoundLogger):
             shuf_opt = self.config.shuffle_option if set_key == 'train' else 'static'
             batch_keys : list[str] = []
             for bnum , b_i in enumerate(set_samples):
-                if 'factorseq' in x and b_i.numel() <= 100:
+                if 'factorseq' in x and len(b_i) <= 50:
                     raise ValueError(f'Factor sequence {set_key} batch {bnum} has at most 50 valid stocks')
-                if b_i.numel() == 0:
+                if len(b_i) == 0:
                     continue
-                if b_i.numel() <= 100:
-                    self.logger.error(f'batch_input of date {self.y_date[int(b_i[:,1][0].item())]} is too small: {b_i.numel()}')
+                if len(b_i) <= 50:
+                    self.logger.error(f'batch_input of date {self.y_date[int(b_i[0, 1])]} is too small: {len(b_i)} stocks')
                     continue
 
                 assert torch.isin(b_i[:,1] , index1).all() , f'all b_i[:,1] must be in index1'
@@ -862,7 +867,7 @@ class DataModule(Base.BoundLogger):
                 batch_input = BatchInput(b_x , b_y , b_w , b_i , b_v , self.y_date , self.y_secid)
                 boundary = first_valid if set_key == 'train' else None
                 if need_prior or boundary is not None:
-                    self._attach_jepa_inputs(batch_input, x['day'], need_prior, boundary)
+                    self._attach_jepa_inputs(batch_input, need_prior, boundary)
                 if self.config.module_type == 'nn':
                     batch_input = batch_input.check_x_integrity_for_nn(auto_fix = False)
 
@@ -885,7 +890,7 @@ class DataModule(Base.BoundLogger):
             )
 
     def _attach_jepa_inputs(
-        self, batch: BatchInput, day: torch.Tensor, need_prior: bool, first_valid: int | None,
+        self, batch: BatchInput, need_prior: bool, first_valid: int | None,
     ) -> None:
         """Build the market prior before label filtering and expose raw forward bars only for training."""
         from src.data.preprocess.jepa import FUTURE_DAYS, HISTORY_DAYS, rolling_prior
@@ -894,17 +899,17 @@ class DataModule(Base.BoundLogger):
         t = int(batch.i[0, 1])
         if t < HISTORY_DAYS - 1 or not batch.i[:, 1].eq(t).all():
             raise ValueError('stock_jepa needs one signal date with complete history')
+        # Neither ridge calibration nor the teacher may see synthetic encoder bars.
+        raw = self.datas.x['day'].values
+        start = self.d0 + t + 1
         if need_prior:
-            history = day[:, t + 1 - HISTORY_DAYS:t + 1, 0]
+            history = raw[:, start - HISTORY_DAYS:start, 0]
             batch.kwargs['jepa_prior'] = rolling_prior(history)[rows]
         if first_valid is None:
             return
         if not self.is_fitting or t + FUTURE_DAYS >= first_valid or first_valid >= self.day_len:
             raise ValueError('stock_jepa future window crosses the validation boundary')
-        # Loader autofill may impute missing prices. Preserve the original gaps in
-        # the target so the model can exclude those stocks from the auxiliary loss.
-        start = self.d0 + t + 1
-        future = self.datas.x['day'].values[rows, start:start + FUTURE_DAYS, 0]
+        future = raw[rows, start:start + FUTURE_DAYS, 0]
         batch.kwargs['jepa_future'] = future.to(dtype=torch.float32)
 
     def batch_data_x(

@@ -45,7 +45,7 @@ class StockJEPATest(unittest.TestCase):
                 self.assertEqual(cfg.seq_lens, {'day': 121})
                 self.assertEqual(cfg.seq_steps, {'day': 1})
                 self.assertFalse(any(cfg.input_data_prenorm['day'].values()))
-                self.assertEqual(cfg.input_verify_x_max_nan_ratio, 0.)
+                self.assertEqual(cfg.input_verify_x_max_nan_ratio, 0.05)
                 self.assertEqual(cfg.criterion_loss, {'mse': {}})
                 self.assertEqual(cfg.trainer_optimizer['name'], 'AdamW')
                 self.assertEqual(cfg.trainer_learn_rate['base'], 0.001)
