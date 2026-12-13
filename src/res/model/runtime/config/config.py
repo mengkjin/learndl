@@ -345,9 +345,9 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
                 self.trace.overlay(self.Param, {key: explicit[key]}, runtime, relevant_only=False)
             elif key in self.schedule_config.Param and key not in preserve:
                 self.trace.overlay(self.Param, {key: self.schedule_config[key]}, schedule_origin, relevant_only=False)
-        if replace_scheduler:
+        if requested_scheduler:
             self.trace.overlay(self.Param, {scheduler_key: requested_scheduler}, runtime,
-                               relevant_only=False, replace=scheduler_key)
+                               relevant_only=False, replace=scheduler_key if replace_scheduler else None)
         return self
 
     def check_validity(self):

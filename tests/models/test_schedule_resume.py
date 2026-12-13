@@ -317,6 +317,19 @@ class LegacyScheduleTest(unittest.TestCase):
         self.assertEqual(entry['file'], str(PATH.lc_share / 'factor_sequence/repaired_fixture.json'))
         self.assertEqual(entry['layer'], 'generated_factor_sequence_schedule')
 
+    def test_same_scheduler_accepts_new_explicit_constructor_parameters(self):
+        scheduler = 'train.trainer.scheduler'
+        archived = ModelPath(self.original).conf_file('schedule')
+        archived.write_text(archived.read_text() + f'{scheduler}: {{name: step, param: {{step_size: 10}}}}\n')
+        cfg = ModelConfig(self.original, short_test=False, vb_level='never',
+                          override={scheduler: {'name': 'cycle', 'param': {'step_size_down': 7}}})
+        self.assertEqual(cfg.trainer_scheduler['name'], 'cycle')
+        self.assertEqual(cfg.trainer_scheduler['param']['step_size_up'], 4)
+        self.assertEqual(cfg.trainer_scheduler['param']['step_size_down'], 7)
+        self.assertNotIn('step_size', cfg.trainer_scheduler['param'])
+        self.assertEqual(cfg.effective_configuration()['model'][scheduler + '.param.step_size_down']['layer'],
+                         'runtime_override')
+
     def test_lifecycle_budget_records_effective_value_and_original_source(self):
         source = PATH.sched / 'phase5_budget.yaml'
         source.write_text(self.source.read_text() + 'train.max_epoch: 60\nmodel.window: 2000\n')

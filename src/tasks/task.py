@@ -1199,11 +1199,10 @@ class TaskItem:
                     source : RunSource | None = None ,
                     mode: Base.lit.RunScriptMode = 'shell' ,
                     **kwargs) -> str:
-        """Return the command string that would run *script* without actually executing it."""
-        item = cls(str(script) , source = source)
-        params = kwargs | {'task_id': item.id , 'source': item.source}
-        cmd = ScriptCmd(item.script, params, mode)
-        return str(cmd)
+        """Build a copyable command whose recorder can register a new execution."""
+        item = cls(str(script), source=source)
+        kwargs.pop('task_id', None)
+        return str(ScriptCmd(item.script, kwargs | {'source': item.source}, mode))
     
     @classmethod
     def load(cls , task_id: str , task_db : TaskDatabase | None = None) -> TaskItem:

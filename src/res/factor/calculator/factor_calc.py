@@ -389,8 +389,8 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     def update_periodic_stats(
         self , stats_type : Base.lit.FactorStatsPeriod , dates : Base.alias.DateType , 
         overwrite = False, *, save=None, log_success=True, require_complete=False
-    ) -> None:
-        """update factor daily or weekly stats"""
+    ) -> Dates:
+        """Publish daily or weekly stats and return the dates actually written."""
         if dates is None:
             dates = self.stats_target_dates()[stats_type]
         else:
@@ -398,12 +398,12 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
             if not overwrite:
                 dates = dates.intersect(self.stats_target_dates()[stats_type])
         if dates.empty:
-            return
-        
+            return Dates()
+
         from src.shared.numeric.factor_groups import GROUPING_VERSION
         new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
         if new_df.empty and not require_complete:
-            return
+            return Dates()
         validate_factor_dates(new_df, dates, f'{self.factor_name} {stats_type} stats',
                               allow_missing=not require_complete)
         new_df['grouping_version'] = GROUPING_VERSION
@@ -417,8 +417,10 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
                     raise OSError(f'Could not publish {stats_type} stats for {self.factor_name}')
             else:
                 save(df, f'factor_stats_{stats_type}', self.db_key)
+        written = Dates(new_df['date'])
         if log_success:
-            self.logger.stdout(f'Updated {stats_type} stats of {self.factor_name} at {Dates(dates)}' , idt = 1)
+            self.logger.stdout(f'Updated {stats_type} stats of {self.factor_name} at {written}', idt=1)
+        return written
 
     def update_all_factors(self, start: int | None = None, end: int | None = None, overwrite=False) -> None:
         """Discover and publish factor values through the normal calculator entry point."""

@@ -1,6 +1,8 @@
 """Regressions for task observations, submission, stop, and history."""
 from pathlib import Path
+import shlex
 import sqlite3
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -146,6 +148,20 @@ class TaskLifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, 'No persisted task'):
             recorder.__enter__()
         self.assertIsNone(self.db.get_task('missing.py@123'))
+
+    def test_preview_command_registers_a_new_execution_when_copied(self):
+        from src.tasks.recorder import BackendTaskRecorder
+
+        runner = ScriptRunner.from_key('1_autorun/3_rollback_update.py')
+        argv = shlex.split(runner.preview_cmd(rollback_date=20240102, mode='os'))
+        self.assertNotIn('--task_id', argv)
+        script = str(runner.script)
+        with (patch.object(sys.modules['__main__'], '__file__', script),
+              patch.object(sys, 'argv', argv[argv.index(script):]),
+              BackendTaskRecorder() as recorder):
+            self.assertEqual(recorder.params['rollback_date'], 20240102)
+            self.assertEqual(self.db.check_task_status(recorder.task_id), 'running')
+        self.assertEqual(self.db.check_task_status(recorder.task_id), 'complete')
 
     def test_pipeline_can_submit_without_a_queue(self):
         runner = ScriptRunner.from_key('1_autorun/3_rollback_update.py')

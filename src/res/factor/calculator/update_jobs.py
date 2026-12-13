@@ -508,8 +508,8 @@ class UpdateJobStats(BaseUpdateJob):
             raise ValueError(f'Invalid stats type: {self.stats_type}')
         self.done = False
         try:
-            self.calc.update_periodic_stats(self.stats_type, self.dates(), overwrite=self.overwrite)
-            published = self.calc.stats_stored_dates()[self.stats_type]
+            written = self.calc.update_periodic_stats(self.stats_type, self.dates(), overwrite=self.overwrite)
+            published = written if self.overwrite else self.calc.stats_stored_dates()[self.stats_type]
         except (*CATCH_ERRORS, KeyError, OSError) as exc:
             Logger.error(f'{self.factor_name} {self.stats_type} stats failed: {exc}')
             return

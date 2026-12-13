@@ -51,6 +51,19 @@ class FactorJobContractTest(TestCase):
         job.go()
         self.assertFalse(job.done)
 
+    def test_stats_overwrite_counts_fresh_rows_instead_of_preexisting_coverage(self):
+        calc = Mock(factor_name='fixture', level='level0')
+        dates = np.array([20240102, 20240103])
+        calc.stats_stored_dates.return_value = {'daily': Dates(dates)}
+        calc.update_periodic_stats.return_value = Dates([20240102])
+        job = UpdateJobStats(cast(FactorCalculator, calc), 'daily', 2024, dates, overwrite=True)
+        job.go()
+        self.assertFalse(job.done)
+        calc.stats_stored_dates.assert_not_called()
+        calc.update_periodic_stats.return_value = Dates(dates)
+        job.go()
+        self.assertTrue(job.done)
+
     def test_stats_publication_allows_ordinary_partial_output_and_checks_rollback(self):
         calc = Mock(factor_name='fixture', db_key='fixture', indent=0, vb_level='never')
         calc.Factor.return_value.daily_stats.side_effect = lambda: pd.DataFrame({
@@ -60,10 +73,13 @@ class FactorJobContractTest(TestCase):
         db = SimpleNamespace(path=Mock(), load=Mock(return_value=pd.DataFrame()), save=Mock(return_value=True))
         with (patch('src.res.factor.calculator.factor_calc.DB', new=db),
               patch('src.res.factor.calculator.factor_calc.output_lock', return_value=nullcontext())):
-            FactorCalculator.update_periodic_stats(cast(FactorCalculator, calc), 'daily', dates, overwrite=True)
-            written = db.save.call_args.args[0]
-            self.assertEqual(list(written['date']), [20240102])
-            self.assertIn('grouping_version', written)
+            written = FactorCalculator.update_periodic_stats(
+                cast(FactorCalculator, calc), 'daily', dates, overwrite=True,
+            )
+            self.assertEqual(list(written), [20240102])
+            saved = db.save.call_args.args[0]
+            self.assertEqual(list(saved['date']), [20240102])
+            self.assertIn('grouping_version', saved)
             db.save.reset_mock()
             with self.assertRaisesRegex(ValueError, '20240103'):
                 FactorCalculator.update_periodic_stats(
