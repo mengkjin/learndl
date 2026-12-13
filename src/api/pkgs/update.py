@@ -7,7 +7,7 @@ import pandas as pd
 from src.proj import Logger , MACHINE , CALENDAR , Proj
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 
-from .data import DataAPI , PreProcessorTask
+from .data import DataAPI
 from .factor import FactorAPI
 from .model import ModelAPI
 
@@ -15,6 +15,7 @@ from .trading import TradingAPI
 from .summary import SummaryAPI
 from .notification import NotificationAPI
 
+from src.workflows.rollback import rollback_update
 from src.workflows.update_records import wrap_update , print_update_records
 from src.res.factor.fmp.annual_inputs import refresh_daily
 
@@ -86,22 +87,7 @@ class UpdateAPI:
           execution_time: long
           memory_usage: high
         """
-        if not MACHINE.updatable:
-            Logger.conclude(f'{MACHINE.name} is not updatable, skip rollback update' , level = 'error')
-            return
-        CALENDAR.check_rollback_date(rollback_date)
-        DataAPI.rollback(rollback_date)
-        refresh_daily()
-        FactorAPI.rollback_market_factors(rollback_date)
-        FactorAPI.rollback_stock_factors(rollback_date , timeout = 10)
-        FactorAPI.rollback_affiliate_factors(rollback_date)
-        FactorAPI.rollback_pooling_factors(rollback_date , timeout = 10)
-        FactorAPI.rollback_factor_stats(rollback_date)
-        FactorAPI.export_factor_table()
-        wrap_update(PreProcessorTask.rollback , 'rollback preprocessed data for predict' , rollback_date = rollback_date , frame = 'predict' , confirm = False)
-        wrap_update(PreProcessorTask.rollback , 'rollback preprocessed data for fit' , rollback_date = rollback_date , frame = 'fit' , confirm = False)
-        
-        print_update_records()
+        rollback_update(rollback_date, data_rollback=DataAPI.rollback, factors=FactorAPI)
 
     @classmethod
     def weekly(cls):
