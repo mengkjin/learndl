@@ -63,6 +63,27 @@ class RollbackControlTest(unittest.TestCase):
         self.assertEqual(self.store.scheduled(), [('daily_update:10', 'daily_update')])
         self.assertEqual(task_pause.replay_slots(self.store), {'daily_update:10'})
 
+    def test_replay_commit_before_interruption_does_not_duplicate_queued_work(self):
+        self.store.enqueue('daily_update', 10)
+        preserve = task_pause.preserve_calendar_slots
+
+        def interrupt_after_replay(directory, cutoff):
+            preserve(directory, cutoff)
+            raise OSError('interrupted after calendar replay')
+
+        identity = None
+        with (patch.object(task_pause, 'preserve_calendar_slots', side_effect=interrupt_after_replay),
+              self.assertRaisesRegex(OSError, 'interrupted after calendar replay')):
+            with rollback_control.rollback_admission(self.window) as pending:
+                identity = pending.id
+        self.assertTrue(rollback_control.active(self.control))
+        self.assertEqual(task_pause.replay_slots(self.store), {'daily_update:10'})
+        with rollback_control.rollback_admission(self.window) as resumed:
+            self.assertEqual(resumed.id, identity)
+        self.assertFalse(rollback_control.active(self.control))
+        self.assertEqual(self.store.scheduled(), [('daily_update:10', 'daily_update')])
+        self.assertEqual(task_pause.replay_slots(self.store), {'daily_update:10'})
+
     def test_existing_operator_pause_survives_verified_rollback(self):
         task_pause.control('pause-tasks', self.control, scope='business')
         with rollback_control.rollback_admission(self.window, directory=self.control):

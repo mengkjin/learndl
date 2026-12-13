@@ -475,6 +475,217 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
                 retained = after.loc[after.date.isin(old.date), list(old.columns)].reset_index(drop=True)
                 pd.testing.assert_frame_equal(retained, old)
 
+    def test_corrected_quotes_reach_cne5_and_labels_without_migrating_trusted_history(self):
+        import numpy as np
+        import pandas as pd
+
+        from src.data import DATAVENDOR
+        from src.data.update.custom.labels import ClassicLabelsUpdater
+        from src.data.util import INFO
+        from src.data.util.prices import adjusted
+        from src.data.util.prices.listing import update_listing_prices
+        from src.proj import CALENDAR, Const, DB, PATH
+        from src.proj.db.interface.db_path import DBPath
+        from src.res.factor.risk import TuShareCNE5_Calculator
+        from src.workflows.rollback_risk import risk_model_stage
+        from src.workflows.rollback_labels import label_stage
+        from src.workflows.rollback_listing import listing_price_stage
+        from src.workflows.rollback_quotes import quote_stage
+
+        ids = pd.Index(np.arange(1, 151), name='secid')
+        names = Const.Factor.RISK.common
+        rng = np.random.default_rng(9)
+        weights = pd.DataFrame(rng.normal(size=(len(ids), len(names))), index=ids, columns=names)
+        weights['market'] = 1.0
+        estimates = weights[['market']].assign(estuniv=1, weight=1.0)
+        self.enterContext(patch.object(TuShareCNE5_Calculator, 'RISK_WINDOW', 128))
+        self.enterContext(patch.object(TuShareCNE5_Calculator, 'get_estuniv', return_value=estimates))
+        self.enterContext(patch.object(TuShareCNE5_Calculator, 'get_industry', return_value=weights[Const.Factor.RISK.indus]))
+        self.enterContext(patch.object(TuShareCNE5_Calculator, 'get_style', side_effect=lambda date, name: weights[name]))
+        self.addCleanup(DBPath.instance_cache.clear)
+        self.addCleanup(DATAVENDOR.TRADE.clear_all)
+        dates = [self.window.source_start, self.window.cutoff]
+        self.window = rollback_control.RollbackWindow(
+            self.window.trusted, dates[0], dates[-1], int(CALENDAR.td(dates[0], -21)),
+        )
+        self.enterContext(patch.object(CALENDAR, 'update_to', return_value=dates[-1]))
+        self.enterContext(patch.object(INFO, 'mask_list_dt', side_effect=lambda frame: frame))
+        self.addCleanup(DATAVENDOR.RISK.clear_all)
+        keys = ('tushare_cne5_exp', 'tushare_cne5_coef', 'tushare_cne5_res', 'tushare_cne5_cov', 'tushare_cne5_spec')
+        history = [int(date) for date in CALENDAR.trailing(self.window.trusted, 128)]
+        self.assertIn(self.window.trusted, history)
+        historic_factors = rng.normal(scale=0.01, size=(len(history), len(names)))
+        historic_residuals = rng.normal(scale=0.01, size=(len(history), len(ids)))
+        close_changes = [rng.normal(scale=0.02, size=len(ids)) for _ in dates]
+        def quotes(change, price):
+            return pd.DataFrame({'secid': ids, 'pctchange': change, 'volume': 100.0, 'adjfactor': 1.0,
+                                 'preclose': price, **dict.fromkeys(adjusted.PRICE_COLS, price)})
+
+        old = quotes(close_changes[0], 14.0)
+        corrected = quotes(close_changes[0] * 10 + np.linspace(-1, 1, len(ids)), 18.0)
+        last = quotes(close_changes[1], 16.0)
+        expected: dict[tuple[str, int], pd.DataFrame] = {}
+        labels_expected: dict[tuple[str, int], pd.DataFrame] = {}
+
+        for root in (self.root.parent / 'clean-risk-reference', self.root):
+            with patch.object(PATH, 'db', root):
+                DBPath.instance_cache.clear()
+                DATAVENDOR.TRADE.clear_all()
+                DATAVENDOR.RISK.clear_all()
+                description = pd.DataFrame({'secid': ids, 'list_dt': history[0], 'delist_dt': 0})
+                DB.save(description, 'information', 'description', vb_level='never')
+                for position, date in enumerate(history[-25:]):
+                    anchor_quote = quotes(0.0, 10.0 + position / 10)
+                    DB.save(anchor_quote, 'trade', 'day', date, vb_level='never')
+                    DB.save(anchor_quote[['secid', *adjusted.PRICE_COLS]], 'trade', 'adjprice', date, vb_level='never')
+                DB.save(weights.assign(estuniv=1, weight=1.0).reset_index(), 'models', keys[0],
+                        self.window.trusted, vb_level='never')
+                for index, date in enumerate(history):
+                    coefficients = pd.DataFrame({'coef': historic_factors[index], 'tvalue': 1.0})
+                    if date != self.window.trusted:
+                        coefficients['factor_name'] = names
+                    DB.save(coefficients, 'models', keys[1], date, vb_level='never')
+                    residuals = pd.DataFrame({'secid': ids, 'resid': historic_residuals[index]})
+                    DB.save(residuals, 'models', keys[2], date, vb_level='never')
+                for date in dates:
+                    DB.save(pd.DataFrame({'secid': ids, 'close': 20.0}), 'trade', 'day_val', date, vb_level='never')
+                DB.save(last, 'trade', 'day', dates[-1], vb_level='never')
+                DB.save(old if root == self.root else corrected, 'trade', 'day', dates[0], vb_level='never')
+                for date in dates:
+                    DB.save(adjusted.calc_adjprice(date), 'trade', 'adjprice', date, vb_level='never')
+                update_listing_prices()
+
+                if root != self.root:
+                    calc = TuShareCNE5_Calculator()
+                    for job in ('exposure', 'risk'):
+                        for date in dates:
+                            calc.update_date(date, job)
+                    expected.update({(key, date): DB.load('models', key, date, vb_level='never')
+                                     for date in dates for key in keys})
+                    for days, lag1, price, key in ClassicLabelsUpdater.label_jobs():
+                        for maturity in dates:
+                            date = int(CALENDAR.td(maturity, -(days + lag1)))
+                            ClassicLabelsUpdater.update_one(date, days, lag1, key, price_type=price)
+                            labels_expected[key, date] = DB.load('labels', key, date, vb_level='never')
+                    continue
+
+                legacy = DB.path('models', keys[1], self.window.trusted)
+                before = legacy.read_bytes()
+                previous = TuShareCNE5_Calculator(strict_history=True)
+                previous.calculate_outputs(dates[0], 'exposure')
+                prior_specific = previous.calc_specific_risk(dates[0])
+                risk = risk_model_stage(self.window, ())
+                with self.assertRaisesRegex(ValueError, 'requires earlier verified outputs'):
+                    self.execute((risk,))
+
+                def verify() -> None:
+                    for (key, date), frame in expected.items():
+                        pd.testing.assert_frame_equal(DB.load('models', key, date, vb_level='never'), frame)
+                    for (key, date), frame in labels_expected.items():
+                        pd.testing.assert_frame_equal(DB.load('labels', key, date, vb_level='never'), frame)
+                    self.assertEqual(legacy.read_bytes(), before)
+                    fixed = DB.load('models', keys[-1], dates[0], vb_level='never')
+                    self.assertFalse(np.allclose(fixed['spec_risk'], prior_specific['spec_risk'], atol=1e-12, rtol=0))
+
+                values = tuple(DB.path('trade', 'day_val', date) for date in dates)
+                valuations = RollbackStage('fixture-valuations', values, Mock(), Mock())
+                plan = (quote_stage(self.window, dict(zip(dates, (corrected, last), strict=True))),
+                        valuations, listing_price_stage(self.window), risk, label_stage(self.window))
+                self.execute(plan, verify=verify)
+
+    def test_pooling_rebuilds_real_event_weights_and_their_factor_cross_sections(self):
+        import numpy as np
+        import pandas as pd
+
+        from src.data import DATAVENDOR
+        from src.proj import CALENDAR, DB, Dates, PATH
+        from src.proj.db.interface.db_path import DBPath
+        from src.res.factor.calculator import PoolingFactorUpdater
+        from src.res.factor.defs.pooling.level0.weighted.event_momentum import event_factor_momentum
+        from src.workflows.rollback_pooling import pooling_factor_stage
+
+        days = [self.window.trusted, self.window.source_start, self.window.cutoff]
+        next_day = int(CALENDAR.td(days[-1], 1))
+        ids = np.arange(1, 151)
+        calc = event_factor_momentum()
+        self.enterContext(patch.object(event_factor_momentum, 'update_calendar', Dates(days)))
+        self.enterContext(patch.object(calc, 'sub_factors', ['lncap', 'lncap_liq']))
+        self.enterContext(patch.object(PoolingFactorUpdater, 'calculators', return_value=[calc]))
+        self.enterContext(patch.object(DATAVENDOR, 'secid', return_value=ids))
+        self.enterContext(patch.object(CALENDAR, 'update_to', return_value=next_day))
+        self.addCleanup(DBPath.instance_cache.clear)
+        self.addCleanup(DATAVENDOR.TRADE.clear_all)
+
+        expected: dict[int, pd.DataFrame] = {}
+        expected_weights: pd.DataFrame = pd.DataFrame()
+        for root in (self.root.parent / 'clean-pooling-reference', self.root):
+            with patch.object(PATH, 'db', root), patch.object(PATH, 'export', root / 'export'):
+                DBPath.instance_cache.clear()
+                DATAVENDOR.clear_all()
+                DB.save(pd.DataFrame({'date': days, 'high_level_switch': 0}),
+                        'market_factor', 'high_level_switch', vb_level='never')
+                rebound = pd.DataFrame({'date': [*days, next_day], 'selloff_rebound': [0, 0, 0, int(root == self.root)],
+                                        'rebound_start': [*days, days[1]]})
+                DB.save(rebound, 'market_factor', 'selloff_rebound', vb_level='never')
+                DB.save(pd.DataFrame({'secid': ids, 'close': 10.0 + (len(ids) - ids) / 10}),
+                        'trade', 'adjprice', next_day, vb_level='never')
+                DB.save(pd.DataFrame({'date': days, 'platform_breakout': [0, 1, 0]}),
+                        'market_factor', 'platform_breakout', vb_level='never')
+                for date in days:
+                    DB.save(pd.DataFrame({'secid': ids, 'lncap': ids.astype(float)}),
+                            'stock_factor', 'lncap', date, vb_level='never')
+                    DB.save(pd.DataFrame({'secid': ids, 'lncap_liq': -ids.astype(float)}),
+                            'stock_factor', 'lncap_liq', date, vb_level='never')
+                    close = 10.0 + ids / 100 if date == days[1] else np.full(len(ids), 10.0)
+                    DB.save(pd.DataFrame({'secid': ids, 'close': close}),
+                            'trade', 'adjprice', date, vb_level='never')
+                DB.save(pd.DataFrame({'secid': [1], 'close': [1.0]}),
+                        'trade', 'day', days[-1], vb_level='never')
+                if root != self.root:
+                    calc.update_all_factors(start=days[1], end=days[-1], overwrite=True)
+                    expected_weights = calc.load_pooling_weight()
+                    expected = {date: calc.load_factor(date) for date in days[1:]}
+                    continue
+
+                prior = pd.DataFrame({'date': [*days, next_day], 'lncap': 0.25, 'lncap_liq': 0.75})
+                DB.save(prior, 'pooling_weight', calc.db_key, vb_level='never')
+                immutable = [DB.path('stock_factor', name, days[0]) for name in calc.sub_factors]
+                upstream = [DB.path('market_factor', name)
+                            for name in ('high_level_switch', 'selloff_rebound', 'platform_breakout')]
+                upstream += [DB.path('stock_factor', name, date) for name in calc.sub_factors for date in days[1:]]
+                upstream += [DB.path('trade', 'adjprice', date) for date in days[1:]]
+                immutable.append(DB.path('trade', 'adjprice', days[0]))
+                missing_price = [path for path in upstream if path != DB.path('trade', 'adjprice', days[1])]
+                with self.assertRaisesRegex(ValueError, 'need verified upstream outputs'):
+                    pooling_factor_stage(self.window, verified_inputs=missing_price, immutable_inputs=immutable)
+                stage = pooling_factor_stage(self.window, verified_inputs=upstream, immutable_inputs=immutable)
+                self.assertIsNotNone(stage)
+                assert stage is not None
+                frozen_history = {path: path.read_bytes() for path in immutable}
+                self.execute((RollbackStage('fixture-upstream-factors', tuple(upstream), Mock(), Mock()), stage))
+                published = calc.load_pooling_weight()
+                affected = published.date.isin(days[1:])
+                self.assertFalse(published.loc[affected, 'lncap'].eq(0.25).all())
+                pd.testing.assert_frame_equal(published.loc[affected].reset_index(drop=True), expected_weights)
+                pd.testing.assert_frame_equal(published.loc[~affected].reset_index(drop=True),
+                                              prior.loc[~affected].reset_index(drop=True))
+                for date, frame in expected.items():
+                    pd.testing.assert_frame_equal(calc.load_factor(date), frame)
+                self.assertEqual({path: path.read_bytes() for path in immutable}, frozen_history)
+
+    def test_bounded_calculation_reads_without_backfilling_missing_factor_inputs(self):
+        import pandas as pd
+
+        from src.res.factor.calculator.factor_calc import existing_factor_inputs
+        from src.res.factor.defs.stock.level0.behavior.liquidity_cap import lncap
+
+        calc = lncap()
+        with (patch.object(calc, 'load_factor', return_value=pd.DataFrame()),
+              patch.object(calc, 'calc_and_deploy') as deploy, existing_factor_inputs()):
+            with self.assertRaisesRegex(ValueError, 'Existing factor input lncap'):
+                calc.stock_factor([self.window.trusted])
+            deploy.assert_not_called()
+
     def test_paths_and_stage_order_are_frozen(self):
         one, two = self.root / 'one', self.root / 'two'
         def write_one() -> None:

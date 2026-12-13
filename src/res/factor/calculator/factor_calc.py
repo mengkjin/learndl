@@ -7,6 +7,8 @@ import pandas as pd
 import re
 
 from importlib import import_module
+from contextlib import contextmanager
+from contextvars import ContextVar
 from abc import abstractmethod
 from functools import cached_property
 from pathlib import Path
@@ -24,7 +26,8 @@ __all__ = [
     'QualityFactor' , 'GrowthFactor' , 'ValueFactor' , 'EarningFactor' , 'SurpriseFactor' , 'CoverageFactor' , 'ForecastFactor' , 'AdjustmentFactor' ,
     'HfMomentumFactor' , 'HfVolatilityFactor' , 'HfCorrelationFactor' , 'HfLiquidityFactor' ,
     'MomentumFactor' , 'VolatilityFactor' , 'CorrelationFactor' , 'LiquidityFactor' , 'HoldingFactor' , 'TradingFactor' ,
-    'StyleFactor' , 'SellsideFactor' , 'MarketEventFactor' , 'WeightedPoolingCalculator' , 'NonlinearPoolingCalculator'
+    'StyleFactor' , 'SellsideFactor' , 'MarketEventFactor' , 'WeightedPoolingCalculator' , 'NonlinearPoolingCalculator',
+    'existing_factor_inputs',
 ]
 
 FactorPropertyType : TypeAlias = Literal['is_pooling' , 'is_market']
@@ -33,6 +36,19 @@ FactorCalendarType : TypeAlias = Literal['update' , 'calendar']
 FactorStoredDatesType : TypeAlias = Literal['min' , 'max']
 AlternativeDBs : TypeAlias = Sequence[dict[Literal['src' , 'key' , 'col'] , str]]
 
+
+
+_require_existing_inputs = ContextVar('require_existing_factor_inputs', default=False)
+
+
+@contextmanager
+def existing_factor_inputs():
+    """Refuse fallback writes to factor dependencies during bounded recalculation."""
+    token = _require_existing_inputs.set(True)
+    try:
+        yield
+    finally:
+        _require_existing_inputs.reset(token)
 
 
 class _FactorProperty:
@@ -338,6 +354,8 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         if (df.empty or 
             (self.meta_type == 'market' and 'date' not in df.columns) or 
             (self.meta_type == 'stock' and 'secid' not in df.columns)): 
+            if _require_existing_inputs.get():
+                raise ValueError(f'Existing factor input {self.factor_name} is unavailable at {date}')
             self.calc_and_deploy(date , overwrite = True)
             assert self._df is not None and not self._df.empty , f'factor {self.factor_name} is not calculated at {date}'
             df = self._df
@@ -430,6 +448,9 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         dates = Dates(dates)
         if dates.empty: 
             return StockFactor(factor_names = [self.factor_name])
+        if _require_existing_inputs.get():
+            multi_thread = False
+            ignore_error = False
         func_calls = {date:(self.eval_factor_series , (date,)) for date in dates}
         dfs = parallel(func_calls , method = multi_thread , ignore_error = ignore_error)
         factor = StockFactor(dfs)
@@ -510,6 +531,8 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
 
         name = cls.factor_name
         if 'level_0' in df:
+            if _require_existing_inputs.get():
+                raise ValueError(f'Unexpected legacy factor index for {name} during rollback')
             from .snapshot_repair import repair_level_zero
             for date in df['date'].unique():
                 repair_level_zero(cls.target_path(int(date)), name)

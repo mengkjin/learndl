@@ -13,7 +13,7 @@ from src.res.factor.core import StockFactor
 from src.res.factor.calculator import WeightedPoolingCalculator , StockFactorHierarchy
 from src.data.loader.data_vendor import DATAVENDOR
 
-__all__ = ['event_factor_momentum_test' , 'event_factor_momentum']
+__all__ = ['EventSignal' , 'event_factor_momentum_test' , 'event_factor_momentum']
 
 EventName : TypeAlias = Literal['selloff_rebound' , 'platform_breakout' , 'high_level_switch']
 EventMomentumType : TypeAlias = Literal['top' , 'topbot']
@@ -28,7 +28,7 @@ class EventSignal:
     def __init__(self):
         self.loaded = False
 
-    def eval(self):
+    def eval(self, cutoff: int | None = None):
         event_dfs : list[pd.DataFrame] = []
         for event in self.events:
             if event == 'selloff_rebound':
@@ -45,7 +45,9 @@ class EventSignal:
                 df['event'] = event
             df = df.loc[:,['event' , 'event_date' , 'start' , 'end' , 'date']]
             event_dfs.append(df)
-        self.df = pd.concat([d for d in event_dfs if not d.empty]).reset_index(drop = True)
+        self.df = pd.concat(event_dfs, ignore_index=True)
+        if cutoff is not None:
+            self.df = self.df.loc[self.df['event_date'].le(cutoff) & self.df['end'].le(cutoff)]
         self.loaded = True
         return self
 
@@ -141,10 +143,14 @@ class SignedFactor:
             facdf = facdf.merge(event_signal.df, on = 'date' , how = 'left')
             facdf = DATAVENDOR.get_miscel_ret(facdf)
 
-            grp_perf = self.factor._eval_group_perf(facdf , self.factor.factor_names , excess = excess , direction = self.direction)
-            grp_perf['factor_name'] = self.signed_name
-
-            self.grp_perf = grp_perf.merge(event_signal.df , on = 'date' , how = 'left')
+            scores = []
+            for (event, event_date, start, end), rows in facdf.groupby(['event', 'event_date', 'start', 'end']):
+                grouped = self.factor._eval_group_perf(
+                    rows, self.factor.factor_names, excess=excess, direction=self.direction,
+                )
+                scores.append(grouped.assign(factor_name=self.signed_name, event=event, event_date=event_date,
+                                             start=start, end=end))
+            self.grp_perf = pd.concat(scores, ignore_index=True) if scores else pd.DataFrame()
         return self
 
     def frame(self , date_weights : pd.Series | pd.DataFrame | None = None) -> pd.DataFrame:
@@ -286,8 +292,10 @@ class MarketEventMomentumFactorWeight:
         return EventSignal().eval()
         
     def eval_event_perf(self , start : int , end : int) -> MarketEventMomentumFactorWeight:
-        relative_dates = self.event_signal.relative_dates(start , end)
-        dfs = [sfactor.eval_grp_perf(relative_dates , self.event_signal , excess = True).grp_perf for sfactor in self.factors.values()]
+        event_signal = EventSignal().eval(cutoff=end)
+        relative_dates = event_signal.relative_dates(start, end)
+        dfs = [sfactor.eval_grp_perf(relative_dates, event_signal, excess=True).grp_perf
+               for sfactor in self.factors.values()]
         self.event_perf = pd.concat(dfs).reset_index(drop = True)
         return self
 

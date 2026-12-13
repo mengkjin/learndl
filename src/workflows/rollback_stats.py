@@ -10,7 +10,7 @@ from src.automation.scheduling.rollback_control import RollbackWindow
 from src.data import DATAVENDOR
 from src.proj import Base, CALENDAR, DB, Dates
 from src.res.factor.calculator import FactorStatsUpdater
-from src.res.factor.calculator.factor_calc import FactorCalculator
+from src.res.factor.calculator.factor_calc import FactorCalculator, existing_factor_inputs
 from src.shared.numeric.factor_groups import GROUPING_VERSION
 
 from .rollback_transaction import RollbackStage
@@ -56,9 +56,10 @@ def factor_stats_stage(window: RollbackWindow, planned_dates: Mapping[str, Dates
 
     def write() -> None:
         DATAVENDOR.clear_all()
-        for job in jobs:
-            job.calc.update_periodic_stats(job.period, job.dates, overwrite=True, save=_save,
-                                           log_success=False, require_complete=True)
+        with existing_factor_inputs():
+            for job in jobs:
+                job.calc.update_periodic_stats(job.period, job.dates, overwrite=True, save=_save,
+                                               log_success=False, require_complete=True)
 
     def verify() -> None:
         for job in jobs:

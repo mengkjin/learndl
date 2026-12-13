@@ -94,8 +94,13 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
     """calculator for CNE5 risk model"""
     ACCEPTABLE_UPDATE_TYPES = (Base.UpdateType.UPDATE, Base.UpdateType.ROLLBACK, Base.UpdateType.RECALC)
     START_DATE = 20050101
-    def __init__(self , * , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs) -> None:
+    RISK_WINDOW = 504
+
+    def __init__(
+        self, *, indent: int = 0, vb_level: Base.lit.VerbosityLevel = 1, strict_history: bool = False, **kwargs,
+    ) -> None:
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
+        self.strict_history = strict_history
 
         self.estuniv = DateDfs(50)
         self.ind_grp = DateDfs(50)
@@ -130,6 +135,8 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         df = self.exposure.get(date)
         if (df is None or df.empty) and read: 
             df = DB.load('models' , 'tushare_cne5_exp' , date)
+            if df.empty and self.strict_history:
+                raise ValueError(f'Missing historical CNE5 exposure at {date}')
             if 'secid' in df.columns: 
                 df = df.set_index('secid')
         if df is None or df.empty: 
@@ -168,12 +175,15 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         coef = self.coef.get(date)
         if (coef is None or coef.empty) and read: 
             coef = DB.load('models' , 'tushare_cne5_coef' , date)
+            if coef.empty and self.strict_history:
+                raise ValueError(f'Missing historical CNE5 coefficients at {date}')
             if coef is not None and not coef.empty:
                 if 'factor_name' in coef.index.names:
                     coef = coef.reset_index(['factor_name'] , drop = False)
                 if 'factor_name' not in coef.columns:
                     coef[f'factor_name'] = Const.Factor.RISK.common
-                    DB.save(coef , 'models' , 'tushare_cne5_coef' , date)
+                    if not self.strict_history:
+                        DB.save(coef , 'models' , 'tushare_cne5_coef' , date)
                 self.coef.add(coef , date)
         if coef is None or coef.empty: 
             coef , resid = self.calc_model(date)
@@ -184,6 +194,10 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         resid = self.resid.get(date)
         if (resid is None or resid.empty) and read: 
             resid = DB.load('models' , 'tushare_cne5_res' , date)
+            if resid.empty and self.strict_history:
+                raise ValueError(f'Missing historical CNE5 residuals at {date}')
+            if 'secid' in resid.columns:
+                resid = resid.set_index('secid')
             self.resid.add(resid , date)
         if resid is None or resid.empty: 
             coef , resid = self.calc_model(date)
@@ -468,7 +482,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
     def calc_common_risk(self , date : int) -> pd.DataFrame:
         """calculate common risk of a given date"""
         assert date >= self.START_DATE , (date , self.START_DATE)
-        dates = CALENDAR.trailing(date , 504 , 'td')
+        dates = CALENDAR.trailing(date , self.RISK_WINDOW , 'td')
         dates = dates[dates >= self.START_DATE]
         if dates.size < (504 // 4): 
             factors = self.get_coef(date,True)['factor_name'].to_numpy()
@@ -489,7 +503,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
     def calc_specific_risk(self , date : int) -> pd.DataFrame:
         """calculate specific risk of a given date"""
         assert date >= self.START_DATE , (date , self.START_DATE)
-        dates = CALENDAR.trailing(date , 504 , 'td')
+        dates = CALENDAR.trailing(date , self.RISK_WINDOW , 'td')
         dates = dates[dates >= self.START_DATE]
         if dates.size < (504 // 4): 
             secids = self.get_resid(date,True).index.to_numpy()
@@ -527,22 +541,27 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
             all_updated = updated if all_updated is None else all_updated.intersect(updated)
         return all_updated
         
-    def update_date(self , date : int , job : ModelJobType) -> Base.UpdateFlag:
-        """update a given date of a given job of 'exposure' or 'risk'"""
-        assert DATAVENDOR.CALENDAR.is_trade_date(date) , f'{date} is not a trade_date'
+    def calculate_outputs(self, date: int, job: ModelJobType) -> dict[str, pd.DataFrame]:
+        """Calculate the tables for one CNE5 job before publication."""
         if job == 'exposure':
-            DB.save(self.get_exposure(date) , 'models' , 'tushare_cne5_exp'  , date , indent = 2 , vb_level = 3)
-            DB.save(self.get_coef(date)     , 'models' , 'tushare_cne5_coef' , date , indent = 2 , vb_level = 3)
-            DB.save(self.get_resid(date)    , 'models' , 'tushare_cne5_res'  , date , indent = 2 , vb_level = 3)
-            DB.path('models' , 'tushare_cne5_cov' , date).unlink(missing_ok=True)
-            DB.path('models' , 'tushare_cne5_spec' , date).unlink(missing_ok=True)
-        elif job == 'risk':
-            DB.save(self.calc_common_risk(date)   , 'models' , 'tushare_cne5_cov'  , date , indent = 2 , vb_level = 3)
-            DB.save(self.calc_specific_risk(date) , 'models' , 'tushare_cne5_spec' , date , indent = 2 , vb_level = 3)
-        else:
-            raise KeyError(job)
-        
-        self.logger.success(f'Update tushare_cne5.{job} at {date}' , idt = 1 , vb = 1)
+            return {'tushare_cne5_exp': self.get_exposure(date),
+                    'tushare_cne5_coef': self.get_coef(date),
+                    'tushare_cne5_res': self.get_resid(date)}
+        if job == 'risk':
+            return {'tushare_cne5_cov': self.calc_common_risk(date),
+                    'tushare_cne5_spec': self.calc_specific_risk(date)}
+        raise KeyError(job)
+
+    def update_date(self, date: int, job: ModelJobType) -> Base.UpdateFlag:
+        """Publish the outputs of one CNE5 job."""
+        assert DATAVENDOR.CALENDAR.is_trade_date(date), f'{date} is not a trade_date'
+        for key, frame in self.calculate_outputs(date, job).items():
+            DB.save(frame, 'models', key, date, indent=2, vb_level=3)
+        if job == 'exposure':
+            DB.path('models', 'tushare_cne5_cov', date).unlink(missing_ok=True)
+            DB.path('models', 'tushare_cne5_spec', date).unlink(missing_ok=True)
+
+        self.logger.success(f'Update tushare_cne5.{job} at {date}', idt=1, vb=1)
         return Base.UpdateFlag.SUCCESS
 
     @classmethod

@@ -210,8 +210,10 @@
     - src/workflows/rollback_quotes.py
     - src/workflows/rollback_labels.py
     - src/workflows/rollback_listing.py
+    - src/workflows/rollback_risk.py
     - src/workflows/rollback_market.py
     - src/workflows/rollback_stock.py
+    - src/workflows/rollback_pooling.py
     - src/workflows/rollback_stats.py
     - src/workflows/rollback_transaction.py
     - src/api/pkgs/data.py
