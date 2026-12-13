@@ -1180,6 +1180,12 @@ A subsequent edit to a schedule still creates a new version. Keep the move and
 its migration manifest together in the same commit.
 
 
+### 统一远程操作入口
+
+`python -m src.automation.launcher remote-operations catalog` 列出操作、通道和授权方式。Model Management 使用原有配对与逐单确认提交模型工单。`remote-operations model-tickets --id <工单ID>` 查询同一私有发件箱和回执。已确认的模型操作按原有双路径投递。
+
+在登记的管理员 Mac 上，`python -m src.automation.launcher remote-operations project-upgrade` 与 CLI Hub 的远程升级共用 SSH 命令和主机配置。该命令要求交互终端，返回原 SSH 退出码。查看升级结果时区分安装差异已检查、已登记安装以及后台实际完成。
+
 ### 只读远程状态核查
 
 `python -m src.automation.launcher remote-operations list` 列出当前检出支持的操作。首个操作 `host.inspect` 返回服务器已发布的摘要、数据时间和签名回执。它使用独立配对，允许 administrator 与 codex 身份，服务器仍独立校验授权和目标。

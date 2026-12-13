@@ -146,12 +146,11 @@ def main(kind, *, state=STATE):
                     records = list(inventory(catalog.management_context()).values())
                     ticket_data = {}
                     if management:
-                        from src.res.model.workflow.model_management.tickets import TicketStore
+                        from src.api.pkgs import RemoteAPI
 
-                        tickets = TicketStore(catalog.config)
                         from .model_update_warnings import model_warnings
 
-                        ticket_data = {'tickets': tickets.list(), 'ticket_host': tickets.paired_server(),
+                        ticket_data = {**RemoteAPI.model_ticket_overview(catalog.config),
                                        'warnings': [warning.payload() for warning in model_warnings()]}
                     return self.reply({'records': records, **ticket_data,
                                        'pending': (catalog.state / MOVE_JOURNAL).is_file()})
@@ -207,9 +206,9 @@ def main(kind, *, state=STATE):
                     return self.reply({'error': 'Unknown model comparison operation'}, 400)
                 if management and action in ('create_model_ticket', 'confirm_model_ticket'):
                     from src.res.model.workflow.model_management import inventory
-                    from src.res.model.workflow.model_management.tickets import TicketStore
+                    from src.automation.remote_operations.managed import model_tickets
 
-                    tickets = TicketStore(catalog.config)
+                    tickets = model_tickets(catalog.config)
                     if action == 'confirm_model_ticket':
                         return self.reply(tickets.confirm(data['id']))
                     row = inventory(catalog.management_context())[data['id']]

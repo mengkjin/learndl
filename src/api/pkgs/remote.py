@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from src.automation.artifact_exchange.core import Config
-from src.automation.remote_operations.protocol import OPERATIONS, Pairing, ProtocolError, Receipt
+from src.automation.remote_operations.managed import ManagedOperation, managed_operations, model_tickets
+from src.automation.remote_operations.protocol import Pairing, ProtocolError, Receipt
 from src.automation.remote_operations.service import Delivery, OperationsClient
 
 __all__ = ['RemoteAPI']
@@ -12,7 +13,18 @@ class RemoteAPI:
     @classmethod
     def operations(cls) -> tuple[str, ...]:
         """List operation names supported by this checkout."""
-        return tuple(OPERATIONS)
+        return tuple(row['operation'] for row in managed_operations())
+
+    @classmethod
+    def catalog(cls) -> tuple[ManagedOperation, ...]:
+        """Describe transport and authorization for each operation."""
+        return managed_operations()
+
+    @classmethod
+    def model_ticket_overview(cls, config: Config | None = None) -> dict[str, object]:
+        """Read the existing model outbox while keeping approval in Model Management."""
+        store = model_tickets(config)
+        return {'tickets': store.list(), 'ticket_host': store.paired_server()}
 
     @classmethod
     def paired_host(cls) -> str | None:

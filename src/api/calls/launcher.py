@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from shlex import join
 from subprocess import CalledProcessError
 from typing import Type
 
 from src.tasks.script import ScriptRunner, iter_runnable_scripts
 from src.api.calls.base import DirectCall, ProcessReload
+from src.automation.remote_operations.managed import UPGRADE_CLIENT, UPGRADE_HOST, project_upgrade_command
 from src.proj import Logger, MACHINE
 
 __all__ = ['DirectCallHub']
@@ -21,8 +21,6 @@ _TOP_LEVEL_LABELS = (
     'Research Operations',
 )
 _REMOTE_UPGRADE = 'Project Upgrade (Remote)'
-_REMOTE_UPGRADE_CLIENT = 'Mathews-Mac'
-_UPGRADE_HOST = 'mengkjin-server'
 
 
 class DirectCallHub(DirectCall):
@@ -63,7 +61,7 @@ class DirectCallHub(DirectCall):
 
     @classmethod
     def _top_level_labels(cls) -> tuple[str, ...]:
-        if MACHINE.name == _REMOTE_UPGRADE_CLIENT:
+        if MACHINE.name == UPGRADE_CLIENT:
             return (_TOP_LEVEL_LABELS[0], _REMOTE_UPGRADE, *_TOP_LEVEL_LABELS[1:])
         return _TOP_LEVEL_LABELS
 
@@ -226,10 +224,9 @@ class DirectCallHub(DirectCall):
             from src.proj import PATH
             from src.proj.util.shell import Shell
 
-            remote_root = MACHINE.machine_main_path(_UPGRADE_HOST)
-            installer = PATH.runs.relative_to(PATH.main) / 'install_schedules.sh'
-            command = join(['cd', str(remote_root)]) + ' && ' + join(['bash', str(installer), 'upgrade'])
-            Shell.open(['ssh', '-t', _UPGRADE_HOST, command], cwd=PATH.main,
+            command = project_upgrade_command(UPGRADE_HOST, MACHINE.machine_main_path(UPGRADE_HOST),
+                                              PATH.runs.relative_to(PATH.main) / 'install_schedules.sh')
+            Shell.open(command, cwd=PATH.main,
                        new_on='pane', title=_REMOTE_UPGRADE, done_action='pause_on_error')
             return
 

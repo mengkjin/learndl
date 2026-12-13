@@ -146,6 +146,32 @@ class RemoteOperationsTest(unittest.TestCase):
         self.assertEqual(accepted['payload'], receipt)
         self.assertEqual(receipt['state'], 'succeeded')
 
+    def test_unified_catalog_preserves_model_approval_and_interactive_upgrade(self):
+        from src.api.pkgs import RemoteAPI
+        from src.automation.remote_operations import __main__ as entry
+        from src.automation.remote_operations.managed import project_upgrade_command
+
+        catalog = {item['operation']: item for item in RemoteAPI.catalog()}
+        self.assertEqual(catalog['model.rename']['authorization'], 'confirm-model-ticket')
+        self.assertEqual(catalog['project.upgrade']['channel'], 'interactive-ssh')
+        self.assertEqual(RemoteAPI.model_ticket_overview(self.mac)['tickets'], [])
+        with self.assertRaises(ProtocolError):
+            OperationsClient(self.mac).submit('project.upgrade')
+        command = project_upgrade_command('configured-server', Path('/checkout with spaces'),
+                                          Path('runs/install_schedules.sh'))
+        self.assertEqual(command[-1], "cd '/checkout with spaces' && bash runs/install_schedules.sh upgrade")
+        with (patch.object(entry.sys.stdin, 'isatty', return_value=False),
+              patch.object(entry, 'run') as launch):
+            self.assertEqual(entry.main(['project-upgrade']), 2)
+            launch.assert_not_called()
+        with (patch.object(entry.sys.stdin, 'isatty', return_value=True),
+              patch.object(entry.sys.stdout, 'isatty', return_value=True),
+              patch.object(entry, 'interactive_upgrade_command', return_value=command),
+              patch.object(entry, 'run') as launch):
+            launch.return_value.returncode = 7
+            self.assertEqual(entry.main(['project-upgrade']), 7)
+            launch.assert_called_once_with(command, check=False)
+
     def test_invalid_expired_and_retired_envelopes_cannot_initialize_state(self):
         client = OperationsClient(self.mac)
         client.submit('host.inspect', prefer_ssh=False)
