@@ -1,0 +1,50 @@
+table,secid,end_date,ann_date,field,value,update_flag,source
+income,873772,20250630,20260304,rd_exp,3663737.25,99,Tushare income_vip 873772.BJ f_ann_date=20250826 | https://static.cninfo.com.cn/finalpage/2026-08-18/1225480262.PDF#page=79
+income,874326,20250630,20260304,rd_exp,20099023.20,99,Tushare income_vip 874326.BJ f_ann_date=20250826 | https://static.cninfo.com.cn/finalpage/2026-08-26/1225515213.PDF#page=45
+income,874492,20250630,20260207,rd_exp,20169098.02,99,Tushare income_vip 874492.BJ f_ann_date=20250829 | https://www.bse.cn/disclosure/2026/2026-03-13/1773402734_376285.pdf#page=179
+income,874519,20250630,20260124,rd_exp,28224904.37,99,Tushare income_vip 874519.BJ f_ann_date=20250826 | https://pdf.dfcfw.com/pdf/H2_AN202512191803809715_1.pdf#page=103
+income,874538,20250630,20260124,rd_exp,27756112.62,99,Tushare income_vip 874538.BJ f_ann_date=20250828 | https://static.cninfo.com.cn/finalpage/2026-08-07/1225464063.PDF#page=36
+income,920107,20250630,20260729,rd_exp,22700092.46,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20251231,20260804,rd_exp,41819348.36,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12156992&stockid=920107
+income,920107,20260630,20260729,rd_exp,20420425.62,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,603093,20251231,20260328,rd_exp,20958514.99,99,https://static.cninfo.com.cn/finalpage/2026-03-28/1225046774.PDF#page=98
+income,603093,20260331,20260421,rd_exp,4320758.66,99,https://static.cninfo.com.cn/finalpage/2026-04-21/1225130234.PDF#page=8
+balance,627,20231231,20240430,inventories,4131948886.75,99,https://static.cninfo.com.cn/finalpage/2024-04-30/1219914780.PDF#page=76
+balance,600927,20250630,20250828,inventories,984325818.76,99,https://static.cninfo.com.cn/finalpage/2025-08-28/1224599749.PDF#page=42
+balance,600927,20250930,20251029,inventories,1500430000.24,99,https://static.cninfo.com.cn/finalpage/2025-10-29/1224754809.PDF#page=6
+balance,600927,20250930,20251206,inventories,withdrawn,99,https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3
+balance,603093,20250630,20250819,inventories,208598600.14,99,https://static.cninfo.com.cn/finalpage/2025-08-19/1224505712.PDF#page=103
+balance,603093,20250930,20251024,inventories,131682.15,99,https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6
+indicator,920030,20241231,20250426,invest_capital,1041468116.43,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11872424&stockid=920030
+indicator,920030,20241231,20251225,invest_capital,1042352569.56,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11872424&stockid=920030
+indicator,920030,20250630,20250823,roic,1.7568,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11872424&stockid=920030
+indicator,920030,20250630,20251225,roic,1.1247,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11872424&stockid=920030
+indicator,920985,20250630,20250829,cash_ratio,0.4863,99,https://static.cninfo.com.cn/finalpage/2026-02-27/1224989005.PDF#page=6
+indicator,920985,20250630,20260228,cash_ratio,unresolved,99,https://static.cninfo.com.cn/finalpage/2026-02-27/1224989005.PDF#page=6
+income,874627,20260331,20260424,rd_exp,9369915.72,99,Tushare income_vip 874627.BJ f_ann_date=20260424 report_type=1 update_flag=1
+income,920107,20250630,20260729,biz_tax_surchg,2225127.84,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,biz_tax_surchg,2684917.11,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,sell_exp,36336355.42,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,sell_exp,31877931.86,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,admin_exp,14374670.26,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,admin_exp,16305073.94,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,fin_exp,3783552.85,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,fin_exp,8596628.46,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,n_income_attr_p,61113468.48,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,n_income_attr_p,62615955.29,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,revenue,412697163.73,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,revenue,435352454.57,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,oper_cost,260355854.57,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,oper_cost,281860829.41,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,total_cogs,349071345.27,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,total_cogs,371230534.99,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,operate_profit,71546034.42,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,operate_profit,70759569.70,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,total_profit,70582503.32,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,total_profit,70426624.63,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,n_income,61113486.16,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,n_income,62181878.20,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20250630,20260729,income_tax,9469017.16,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+income,920107,20260630,20260729,income_tax,8244746.43,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+indicator,920107,20250630,20260729,gross_margin,152341309.16,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107
+indicator,920107,20260630,20260729,gross_margin,153491625.16,99,https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107

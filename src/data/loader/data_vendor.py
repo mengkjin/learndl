@@ -81,6 +81,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
         FDataAccess.supplements = FinancialSupplements(
             PATH.resource / 'default_data' / 'supplement' / 'financial',
             {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (self.BS, self.IS, self.CF, self.INDI)},
+            issuers=PATH.resource / 'default_data' / 'mapping' / 'financial' / 'issuer_history.csv',
         )
         # Protects ``day_secids`` and lazy ``_block_*`` attrs (parallel factor updates).
         self._lock = threading.Lock()

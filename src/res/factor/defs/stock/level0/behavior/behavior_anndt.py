@@ -24,40 +24,35 @@ class anndt_phigh(MomentumFactor):
         start , end = date_min_max(ann_dt['date'])
         
         quotes = DATAVENDOR.TRADE.get_quotes(start , end , ['close' , 'high'] , pivot = False)
-        ann_dt_perf = ann_dt.merge(quotes , on = ['secid','date'])
+        ann_dt_perf = ann_dt.reset_index().merge(quotes.reset_index(), on=['secid', 'date'])
         ann_dt_perf['phigh'] = ann_dt_perf['close'] / ann_dt_perf['high'] - 1
-        return ann_dt_perf['phigh']
+        return ann_dt_perf.set_index('secid')['phigh']
     
+def _after_announcement(date: int, sessions: int) -> pd.Series:
+    """Require the complete forward window by the factor observation date."""
+    announced = DATAVENDOR.IS.get_ann_dt(date, 1, within_days=365).reset_index()
+    last = CALENDAR.offset(announced.td_backward, sessions, 'td')
+    visible = announced.loc[last <= date]
+    if visible.empty:
+        return pd.Series(dtype=float, index=pd.Index([], name='secid'))
+    rows = pd.concat([visible[['secid']].assign(date=CALENDAR.offset(visible.td_backward, i, 'td'))
+                      for i in range(1, sessions + 1)])
+    quotes = DATAVENDOR.RISK.get_exret(int(rows.date.min()), int(rows.date.max()), pivot=False)
+    matched = rows.merge(quotes.reset_index(), on=['secid', 'date'], validate='many_to_one')
+    return matched.groupby('secid').resid.sum(min_count=sessions)
+
+
 class mom_aog(MomentumFactor):
     init_date = 20110101
     description = '公告日次日超额收益'
-    
+
     def calc_factor(self, date: int):
-        ann_dt = DATAVENDOR.IS.get_ann_dt(date , 1 , within_days=365)
-        ann_dt['date'] = CALENDAR.offset(ann_dt['td_backward'] , 1 , 'td')
-        start , end = date_min_max(ann_dt['date'])
-        
-        quotes = DATAVENDOR.RISK.get_exret(start , end , pivot = False)
-        ann_dt_perf = ann_dt.merge(quotes , on = ['secid','date'])
-        return ann_dt_perf['resid']
+        return _after_announcement(date, 1)
 
 
 class mom_aaa(MomentumFactor):
     init_date = 20110101
     description = '公告日后3日超额收益'
-    
+
     def calc_factor(self, date: int):
-        ann_dt = DATAVENDOR.IS.get_ann_dt(date , 1 , within_days=365)
-        ann_dt['d0'] = CALENDAR.offset(ann_dt['td_backward'] , 1 , 'td')
-        ann_dt['d1'] = CALENDAR.offset(ann_dt['td_backward'] , 2 , 'td')
-        ann_dt['d2'] = CALENDAR.offset(ann_dt['td_backward'] , 3 , 'td')
-
-        start , end = ann_dt['d0'].min() , ann_dt['d2'].max()
-
-        quotes = DATAVENDOR.RISK.get_exret(start , end , pivot = False)
-        ann_dt = ann_dt.reset_index().melt(
-            id_vars=['secid'], value_vars=['d0', 'd1', 'd2'], var_name='date_type', value_name='new_date').\
-            rename(columns={'new_date':'date'})
-
-        ann_dt_perf = ann_dt.merge(quotes , on = ['secid','date'])
-        return ann_dt_perf.groupby('secid')['resid'].sum()
+        return _after_announcement(date, 3)

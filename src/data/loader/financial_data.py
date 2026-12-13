@@ -100,8 +100,15 @@ def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.Dat
     annual = INDI.get(year_end, 'indicator')
     if not {'secid', 'ann_date', 'update_flag', 'invest_capital'}.issubset(annual):
         return group
+    if INDI.supplements is not None:
+        annual = INDI.supplements.alias(annual.assign(end_date=year_end), date)
     annual = annual.loc[annual.secid.isin(group.secid)].reset_index(drop=True)
     annual = annual.assign(end_date=year_end, ann_date=pd.to_numeric(annual.ann_date, errors='coerce'))
+    if INDI.supplements is not None:
+        extra = INDI.supplements.field_rows('indicator', 'invest_capital', (year_end,))
+        if not extra.empty:
+            annual = annual.assign(_flag=pd.to_numeric(annual.update_flag, errors='coerce').fillna(-1))
+            annual = pd.concat([annual, extra], ignore_index=True)
     visible = _select_pit_rows(annual, 'invest_capital', date, 'indicator')
     return group.assign(opening_capital=group.secid.map(visible.invest_capital.droplevel('end_date')))
 
@@ -109,13 +116,16 @@ def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.Dat
 def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.DataFrame:
     """Select the value available at the cutoff and record unresolved field conflicts."""
     rows = rows.loc[rows.ann_date.le(date) & rows.secid.ge(0)]
+    if FDataAccess.supplements is not None:
+        rows = FDataAccess.supplements.alias(rows, date)
     if '_flag' not in rows:
         rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1))
     latest = rows.loc[rows.ann_date.eq(rows.groupby(_PIT_KEYS, sort=False).ann_date.transform('max'))]
     latest = latest.loc[latest['_flag'].eq(latest.groupby(_PIT_KEYS, sort=False)['_flag'].transform('max'))]
     ties = latest.loc[latest.duplicated(_PIT_KEYS, keep=False)]
     selected = latest.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)[[val]].sort_index()
-    blocked = set()
+    withdrawn = latest.loc[latest._flag.eq(99) & latest[val].isna(), _PIT_KEYS]
+    blocked = set(withdrawn.itertuples(index=False, name=None))
     if not ties.empty:
         ties = ties.loc[ties.groupby(_PIT_KEYS, sort=False)[val].transform('nunique', dropna=False).gt(1)]
     if table == 'indicator' and not ties.empty:
@@ -125,6 +135,10 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
             for period, group in ties.groupby('end_date', sort=False):
                 end = int(group.end_date.iloc[0])
                 filing = access.get(end, source)
+                if access.supplements is not None and not filing.empty:
+                    if 'end_date' not in filing:
+                        filing = filing.assign(end_date=end)
+                    filing = access.supplements.alias(filing, date)
                 if val == 'roic':
                     group = _with_opening_capital(group, date, end)
                 values = corroborated_values(group, val, date, filing)
@@ -153,10 +167,17 @@ def _pit_block_mask(df: pd.DataFrame, source: pd.DataFrame) -> pd.Series:
     return pd.Series(df.index.isin(blocked) if blocked else False, index=df.index)
 
 
+class _BlockedKeys(frozenset):
+    """Pandas copies attrs on every slice. These immutable tuple keys are safe to share."""
+
+    def __deepcopy__(self, memo):
+        return self
+
+
 def _apply_pit_mask(df: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
     if mask.any():
         df = df.mask(mask)
-        df.attrs[_PIT_BLOCKED] = frozenset(df.index[mask].tolist())
+        df.attrs[_PIT_BLOCKED] = _BlockedKeys(df.index[mask].tolist())
     else:
         df.attrs.pop(_PIT_BLOCKED, None)
     return df
@@ -184,10 +205,13 @@ def _calc_diff(df : pd.DataFrame , shift : int = 1 , method : DiffMethod | None 
 
 def financial_change(history: pd.DataFrame, shift: int, method: DiffMethod | None = 'pct') -> pd.DataFrame:
     """Align reporting periods before lagging, preserving unresolved source observations."""
+    if history.empty:
+        return history.copy()
+    periods = history.index.get_level_values('end_date')
     quarter_index = pd.MultiIndex.from_product([
         history.index.get_level_values('secid').unique(),
-        history.index.get_level_values('end_date').unique().sort_values(),
-    ])
+        CALENDAR.qe_within(int(periods.min()), int(periods.max())),
+    ], names=_PIT_KEYS)
     aligned = history.reindex(quarter_index)
     blocked = _pit_block_mask(aligned, history)
     result = _calc_diff(aligned, shift, method)
@@ -256,8 +280,8 @@ class FDataAccess(DateDataAccess):
         ann_dt = self.gets(CALENDAR.qe_trailing(date , latest_n + 5 , 0) , self.SINGLE_TYPE , ['secid' , self.ANN_DATA_COL]).\
             rename(columns = {self.ANN_DATA_COL : 'ann_date'}).dropna(subset = ['ann_date']).reset_index(drop = False).\
             astype({'end_date':int , 'ann_date':int}).sort_values(['end_date' , 'ann_date']).drop_duplicates(['secid' , 'end_date'])
-        #income_ann_dt = [self.get(qtr_end , 'income' , ['secid' , 'ann_date']) for qtr_end in self.qtr_ends(date , latest_n + 5 , 0)]
-        #ann_dt : pd.DataFrame = pd.concat(income_ann_dt)
+        if self.supplements is not None:
+            ann_dt = self.supplements.alias(ann_dt, date).drop_duplicates(_PIT_KEYS)
         ann_dt['td_backward'] = CALENDAR.tds(ann_dt['ann_date'] , backward = True)
         ann_dt['td_forward']  = CALENDAR.tds(ann_dt['ann_date'] , backward = False)
         ann_dt = ann_dt.loc[ann_dt['td_forward'] <= date , :]
@@ -389,8 +413,8 @@ class FDataAccess(DateDataAccess):
         Load historical cumulative (YTD) values for ``val`` from ``data_type``.
 
         Selects the latest visible disclosure per ``(secid, end_date)`` and
-        resolves same-day versions, then interpolates missing
-        quarter-end slots and their values.
+        resolves same-day versions, then aligns quarter-end slots.
+        Missing flows and explicitly withdrawn observations remain unavailable.
         Returns a MultiIndex ``(secid, end_date)`` DataFrame with the ``lastn`` tails.
         """
         assert data_type in ['income' , 'cashflow' , 'balance' , 'indicator'] , \
@@ -406,6 +430,13 @@ class FDataAccess(DateDataAccess):
             return self._fin_hist_data_transform(pd.DataFrame({val: pd.Series(dtype=float)}, index=index),
                                                  val, lastn=lastn, pivot=pivot, ffill=ffill)
         df_acc = _select_pit_rows(raw, val, date, data_type)
+        # Missing cumulative observations cannot stand in for a zero flow. Keep
+        # these slots visible so latest(), changes and ranks cannot skip them.
+        if qtr_method == 'diff' or val == 'inventories':
+            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
+            df_acc = self.index_interpolate(df_acc, year_only=year_only)
+            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
+            return self._fin_hist_data_transform(df_acc, val, None, lastn, pivot, ffill)
         df_acc = self.index_interpolate(df_acc , year_only = year_only)
         if df_acc.attrs.get(_PIT_BLOCKED):
             blocked = _pit_block_mask(df_acc, df_acc)
@@ -434,39 +465,51 @@ class FDataAccess(DateDataAccess):
             return self._get_data_acc_hist(data_type , val , date , lastn , pivot , ffill)
 
         df_acc = self._get_data_acc_hist(data_type , val , date , lastn + 4 , pivot = False , qtr_method = qtr_method)
-        secid = df_acc.index.get_level_values('secid').unique()
-        ystarts = np.unique(df_acc.index.get_level_values('end_date').unique().sort_values() // 10000 * 10000).tolist()
-        df_ystarts = pd.DataFrame({val:0} , index = pd.MultiIndex.from_product([secid , ystarts] , names=['secid' , 'end_date']))
-        df_qtr = pd.concat([df_acc , df_ystarts]).sort_index().groupby('secid').ffill().fillna(0).groupby('secid').diff()
-        if df_acc.attrs.get(_PIT_BLOCKED):
-            blocked = _pit_block_mask(df_acc, df_acc)
-            years = df_acc.index.get_level_values('end_date') // 10000
-            groups = [df_acc.index.get_level_values('secid'), years]
-            # The difference uses today's cumulative and its forward-filled predecessor.
-            # A missing quarter inherits the last input's conflict until a new filing arrives.
-            cumulative = blocked.astype('boolean').where(blocked | df_acc[val].notna())
-            cumulative = cumulative.groupby(groups).ffill().fillna(False)
-            blocked = cumulative | cumulative.groupby(groups).shift(fill_value=False)
-            df_qtr = _apply_pit_mask(df_qtr, blocked.reindex(df_qtr.index, fill_value=False))
-        return self._fin_hist_data_transform(df_qtr , val , df_acc , lastn , pivot , ffill)
+        end = df_acc.index.get_level_values('end_date')
+        previous = df_acc.groupby('secid').shift()
+        previous.loc[end % 10000 == 331] = 0.
+        df_qtr = df_acc - previous
+        df_qtr = _apply_pit_mask(df_qtr, df_qtr[val].isna())
+        return self._fin_hist_data_transform(df_qtr, val, df_acc, lastn, pivot, ffill)
 
     def _get_data_ttm_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False , qtr_method : QtrMethod | None = None):
         """
         Compute trailing-twelve-months values.
 
-        For ``qtr_method='diff'``: rolling 4-quarter sum.
+        For cumulative flows: YTD plus prior annual less prior YTD, or the annual itself.
         For ``qtr_method='exact'``: rolling 5-quarter mean.
         Handles a pandas groupby-rolling multi-index duplication bug by
         resetting the extra level when present.
         """
         qtr_method = self._get_qtr_method(qtr_method)
+        if qtr_method == 'diff' and (data_type in ('income', 'cashflow')
+                                     or val in ('fcfe', 'gross_margin', 'profit_dedt', 'ocfps')):
+            # EBITDA is reported on a semiannual cadence in the income endpoint.
+            semiannual = data_type == 'income' and val == 'ebitda'
+            acc = self._get_data_acc_hist(data_type, val, date, (2 if semiannual else 1) * lastn + 4, qtr_method='diff')
+            if semiannual:
+                acc = acc.loc[(acc.index.get_level_values('end_date') % 10000).isin([630, 1231])]
+            if acc.empty:
+                return self._fin_hist_data_transform(acc, val, lastn=lastn, pivot=pivot, ffill=ffill)
+            periods = acc.index.get_level_values('end_date')
+            stocks = acc.index.get_level_values('secid')
+            prior_year = periods // 10000 - 1
+            annual = pd.MultiIndex.from_arrays([stocks, prior_year * 10000 + 1231])
+            comparable = pd.MultiIndex.from_arrays([stocks, periods - 10000])
+            ttm = acc.copy()
+            interim = periods % 10000 != 1231
+            ttm.loc[interim, val] = (acc.loc[interim, val].to_numpy()
+                                      + acc[val].reindex(annual[interim]).to_numpy()
+                                      - acc[val].reindex(comparable[interim]).to_numpy())
+            ttm = _apply_pit_mask(ttm, ttm[val].isna())
+            return self._fin_hist_data_transform(ttm, val, acc, lastn, pivot, ffill)
         df_qtr = self._get_data_qtr_hist(data_type , val , date , lastn + 8 , pivot = False , ffill = False , qtr_method = qtr_method)
         quarters = df_qtr.index.get_level_values('end_date').unique().sort_values()
         if quarters.empty:
             return self._fin_hist_data_transform(df_qtr, val, lastn=lastn, pivot=pivot, ffill=ffill)
         full_index = pd.MultiIndex.from_product([df_qtr.index.get_level_values('secid').unique(), quarters])
-        df_ttm = df_qtr.reindex(full_index).fillna(0)
+        df_ttm = df_qtr.reindex(full_index)
         size = 4 if qtr_method == 'diff' else 5
         window = df_ttm.rolling(_QuarterWindow(len(quarters), size), min_periods=size)
         df_ttm = window.sum() if qtr_method == 'diff' else window.mean()
@@ -714,6 +757,13 @@ def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str,
     raw = access.gets(list(quarters), table, rename_date_key='end_date')
     if raw.empty:
         return raw
+    source = 'rd_exp' if table == 'income' and field == 'core_rd_exp' else field
+    if source != field:
+        # Before separate presentation, administrative expenses included R&D.
+        # This adjustment applies only to the incremental cost in core profit.
+        included = ((raw.index < 20180930) & raw.comp_type.astype(str).eq('1')
+                    & raw.admin_exp.notna() & raw.total_cogs.notna() & raw.rd_exp.isna())
+        raw = raw.assign(core_rd_exp=raw.rd_exp.mask(included, 0.))
     fields = ['secid', access.ANN_DATA_COL, 'update_flag', field]
     fields.extend(key for key in ('ts_code', 'comp_type') if key in raw)
     if table == 'indicator':
@@ -721,7 +771,13 @@ def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str,
         fields.extend(key for key in evidence.get(field, ()) if key in raw)
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
-    return rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
+    rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
+    if access.supplements is not None:
+        extra = access.supplements.field_rows(table, source, quarters)
+        if not extra.empty:
+            extra = extra.rename(columns={source: field})
+            rows = pd.concat([rows, extra], ignore_index=True)
+    return rows
 
 
 def _latest_observation(expression: str, method: QtrMethod, day: int) -> pd.Series:
@@ -733,7 +789,10 @@ def _disclosure_dates(access: FDataAccess, quarters: tuple[int, ...]) -> np.ndar
     if rows.empty:
         return np.asarray(quarters, dtype=int)
     announced = pd.to_numeric(rows.loc[rows.secid.ge(0), access.ANN_DATA_COL], errors='coerce').dropna()
-    return np.union1d(quarters, announced.to_numpy(dtype=int))
+    events = np.union1d(quarters, announced.to_numpy(dtype=int))
+    if access.supplements is not None:
+        events = np.union1d(events, np.asarray(access.supplements.events(access.SINGLE_TYPE, quarters), dtype=int))
+    return events
 
 
 _observation_cache: ContextVar[tuple[

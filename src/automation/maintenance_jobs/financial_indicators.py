@@ -107,7 +107,9 @@ def _repair(ledger, factor, day, targets):
             raise FileNotFoundError(path)
         original = factor.load_factor(day)
         # Only ranks and standardized composites can transmit a change to peers.
-        cross_section = name.endswith('_rank_delta') or name in _AUGMENT
+        cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
+        if targets is None and not original.secid.isin(current.index).all():
+            raise ValueError(f'{item} incomplete financial replay universe')
         mask = original.secid.isin(current.index if cross_section else targets)
         selected = original.loc[mask, 'secid']
         if not selected.isin(current.index).all():

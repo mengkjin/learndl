@@ -9,6 +9,8 @@ registered custom updaters, then announcements. Within DailyQuote, validated
 `trade/day` is published before the shared adjusted-price service runs. This
 intentional completion hook does not import or invoke CustomUpdater classes.
 
+Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
+
 The later AdjPriceUpdater checks source/output receipts and normally skips.
 Only the first trading date on/after the fixed `START_DATE=19970101` can omit a
 previous price panel. Missing predecessor prices trigger backward discovery and

@@ -1,90 +1,72 @@
-"""Tushare fetchers for financial statements: income, balance sheet, cash flow, indicators."""
-# do not use relative import in this file because it will be running in top-level directory
+"""Complete Tushare financial report periods shared by daily and manual downloads."""
 from __future__ import annotations
-from src.data.download.tushare.basic import FinaFetcher , TS
+
+from src.data.download.tushare.basic import FinaFetcher
+from src.data.download.tushare.basic.financial import APIS, fcfe_ready, fetch_period, publish_period
+from src.proj import DB, Dates
 
 __all__ = [
-    'FinaIndicator' , 'IncomeStatement' , 'BalanceSheet' , 'CashFlow' , 
-    'Dividend' , 'Forecast' , 'Express' , 'MainBusiness' , 'DisclosureDate']
+    'FinaIndicator', 'IncomeStatement', 'BalanceSheet', 'CashFlow',
+    'Dividend', 'Forecast', 'Express', 'MainBusiness', 'DisclosureDate',
+]
 
-class FinaIndicator(FinaFetcher):
-    """financial indicators"""
-    DB_KEY = 'indicator'  
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.fina_indicator_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class IncomeStatement(FinaFetcher):
-    """income statement"""
+
+class _PeriodFetcher(FinaFetcher):
+    def get_data(self, date=None, date2=None):
+        if date is None:
+            raise ValueError('A report period is required')
+        api = getattr(self.api, APIS[self.DB_KEY])
+        return fetch_period(self.DB_KEY, int(date), lambda **kw: self.locked_fetch(api, **kw))
+
+    def update_dates(self, dates, **kwargs):
+        if self.check_server_down():
+            return Dates()
+        return Dates([day for day in Dates(dates) if publish_period(self.DB_KEY, int(day), self.get_data(day))])
+
+
+class FinaIndicator(_PeriodFetcher):
+    DB_KEY = 'indicator'
+
+    def target_dates(self) -> Dates:
+        dates = super().target_dates()
+        # Keep polling a delayed field after the normal rolling window moves on.
+        if not dates.empty and dates.min > 20260930 and 20260930 in self.stored_dates():
+            if not fcfe_ready(DB.load('financial', self.DB_KEY, 20260930, check_na_cols=False)):
+                return dates.union([20260930])
+        return dates
+
+
+class IncomeStatement(_PeriodFetcher):
     DB_KEY = 'income'
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.income_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class BalanceSheet(FinaFetcher):
-    """balance sheet"""
+
+
+class BalanceSheet(_PeriodFetcher):
     DB_KEY = 'balance'
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.balancesheet_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class CashFlow(FinaFetcher):
-    """cash flow"""
+
+
+class CashFlow(_PeriodFetcher):
     DB_KEY = 'cashflow'
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.cashflow_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
 
-class Dividend(FinaFetcher):
-    """dividend infomation"""
+
+class Dividend(_PeriodFetcher):
     DB_KEY = 'dividend'
-    def get_data(self , date : int):
-        df = self.locked_fetch(self.api.dividend , end_date = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
 
-class Forecast(FinaFetcher):
-    """forecast financial statement"""
+
+class Forecast(_PeriodFetcher):
     DB_KEY = 'forecast'
     CONSIDER_FUTURE = True
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.forecast_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class Express(FinaFetcher):
-    """express financial statement"""
+
+
+class Express(_PeriodFetcher):
     DB_KEY = 'express'
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.express_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class MainBusiness(FinaFetcher):
-    """main business infomation"""
+    CONSIDER_FUTURE = True
+
+
+class MainBusiness(_PeriodFetcher):
     DB_KEY = 'mainbz'
     DATA_FREQ = 'y'
-    def get_data(self , date : int):
-        df = self.locked_fetch(self.api.fina_mainbz_vip , period = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df
-    
-class DisclosureDate(FinaFetcher):
-    """financial statement disclosure date"""
+
+
+class DisclosureDate(_PeriodFetcher):
     DB_KEY = 'disclosure'
     CONSIDER_FUTURE = True
-    def get_data(self , date : int):
-        assert date % 10000 in [331,630,930,1231] , date
-        df = self.locked_fetch(self.api.disclosure_date , end_date = str(date))
-        df = TS.code_to_secid(df , 'ts_code' , drop_old=False)
-        return df

@@ -217,6 +217,35 @@ eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
+The `financial_filings` job uses the daily financial pager. It checks recent
+core statements first (2024 Q1 through 2026 Q3), then the earlier periods
+identified in the audit, then main-business and dividend partitions.
+Each phase freezes its stored periods. A priority update that replaced a
+file during acquisition causes a retry. Checkpoints precede requests and
+publication. See [download checks](../../doc/modules/data_pipeline.md#tushare-downloadtushare).
+
+The independent `financial_replay` job waits for source recovery and the
+earlier targeted repairs. It freezes existing dates for financial factors
+and announcement signals and compares them in dependency order. A durable
+write intent tracks each changed partition through statistics and existing
+fit and predict DataBlocks. Changes to leverage, growth or earnings yield
+also schedule the next stored regression and affected 504-session risk
+windows from the first stored CNE5 date (2005 onward). After regression,
+the replay clears cached risk inputs before computing residual volatility,
+announcement returns and the affected 5, 10 and 20-session residual labels.
+It preserves raw returns and refreshes the corresponding `y` and `y_lag0`
+blocks. Each new task uses its own machine-local revision directory and
+`progress.sqlite`. Existing task and stage revisions stay unchanged.
+
+The six FCFE valuation factors from October 2026 onward have a separate
+`financial_fcfe_2026q3` replay, pending 80% issuer coverage in the local
+Q3 indicator table. Daily updates keep polling this period beyond the
+usual three quarters while latest vendor coverage is below threshold. For October 2026
+through April 2027, a full-universe FCFE result can be sparse if at least
+98% of the universe has visible Q3 filings without FCFE and the corresponding
+values are missing. The validator logs the outage and rejects infinities.
+Other factors retain normal validation.
+
 The `financial_pit_920985` job replays stored outputs affected by the
 2025-06-30 indicator conflict. It starts on the original disclosure date and
 freezes its scope before the next complete indicator disclosure, with a latest

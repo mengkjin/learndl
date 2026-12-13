@@ -184,6 +184,10 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         resid = self.resid.get(date)
         if (resid is None or resid.empty) and read: 
             resid = DB.load('models' , 'tushare_cne5_res' , date)
+            # calc_model caches a secid index. Disk reads must have that same
+            # layout before any mixed-window concatenation or warm-up output.
+            if 'secid' in resid.columns:
+                resid = resid.set_index('secid')
             self.resid.add(resid , date)
         if resid is None or resid.empty: 
             coef , resid = self.calc_model(date)
