@@ -26,7 +26,9 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
     from .recovery import exit_reason, recovery_plan
     from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
     from .model_update_candidates import CandidateChecks
+    from .training_maintenance import held_rollback_builds
 
+    held_builds = held_rollback_builds()
     runs = store.owned('idle_worklist')
     attempts = [row for row in runs if row.get('task_kind') == TASK and row.get('started_at')]
     previous = {(row['task'], row['version']): row for row in attempts}
@@ -54,7 +56,7 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
         plans, checked = scan_model_updates([selected], automatic=True), []
     while True:
         pending = {plan['model'] for plan in plans if plan.get('input_issues') or not plan['target']
-                   or (plan['reason'] == 'due' and plan['gap_sessions'] > 5)}
+                   or plan['build'] in held_builds or (plan['reason'] == 'due' and plan['gap_sessions'] > 5)}
         related = set().union(*(graph.upstream(name) for name in pending))
         if related:
             pending.update(pending_updates(production=True, non_production=selected is not None, only=related))
@@ -71,6 +73,9 @@ def candidate(store: RunStore, mode: str, *, selected: str | None = None) -> dic
         retry_waiting = False
         for plan in plans:
             name = plan['model']
+            if plan['build'] in held_builds:
+                retry_waiting = True
+                continue
             if (selected is not None and name != selected) or plan['reason'] != 'due' or plan['gap_sessions'] <= 5:
                 continue
             if graph.waiting_for(name, pending):
@@ -123,6 +128,8 @@ def execute(request: Mapping, store: RunStore) -> int:
     try:
         if request.get('parent_run_id'):
             validate_recovery_request(store, dict(request), request['task'], request['version'])
+        if request['model_plan'].get('build') in maintenance.held_rollback_builds():
+            raise AutomaticUpdateWaiting('Training build is held after a data rollback')
         check_admission(request['model_plan']['model'])
         with notices.collect(store, dict(request)), maintenance.model_update_entry():
             result = advance_model_update(request['model_plan'], automatic=True)

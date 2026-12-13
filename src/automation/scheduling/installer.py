@@ -152,7 +152,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
     if (re.fullmatch(r'python3(?:\.\d+)?', python.name) and canonical.is_file()
             and python.is_file() and canonical.samefile(python)):
         python = canonical
-    config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True)
+    config = dict(config, scheduler_version=3, version_patch=True, training_maintenance=True, rollback_admission=1)
     for name in {task['entrypoint'] for task in config['tasks'].values() if task['enabled']}:
         resolve_entrypoint(name, root)
     # Maintenance continuations may resume either standard training entrypoint.

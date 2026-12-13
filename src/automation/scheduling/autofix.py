@@ -336,11 +336,14 @@ def execute(store, root, row):
                               handoff=handoff, log_path=str(log), error=f'{type(exc).__name__}: {exc}')
 
 
-def recorded_task_blocker():
+def recorded_task_blocker(*, exclude_pid: int | None = None):
     from src.tasks.task import TaskDatabase
     database = TaskDatabase()
     with database.conn_handler as (_, cursor):
-        cursor.execute("SELECT task_id FROM task_records WHERE status IN ('starting','running') LIMIT 1")
+        cursor.execute(
+            "SELECT task_id FROM task_records WHERE status IN ('starting','running') "
+            "AND (? IS NULL OR pid IS NOT ?) LIMIT 1", (exclude_pid, exclude_pid),
+        )
         row = cursor.fetchone()
         return f'Recorded script {row[0]} is still active or awaiting reconciliation' if row else None
 

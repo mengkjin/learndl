@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -99,6 +100,32 @@ class ModelUpdateTest(TestCase):
             candidate = model_update_work.candidate(RunStore(Path(temporary) / 'runs.sqlite'), 'unified')
         assert candidate is not None
         self.assertEqual(candidate['task'], 'ready')
+
+    def test_rollback_hold_applies_to_rediscovered_builds_and_queued_requests(self):
+        from src.automation.scheduling import recovery, training_maintenance
+        from src.automation.scheduling.runtime import RunStore
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'maintenance-resumes'
+            folder.mkdir()
+            (folder / 'held-ticket.json').write_text(json.dumps({
+                'entry': 'model_update', 'model_build': 'existing-build', 'blocked_by_data_rollback': 'rollback',
+            }))
+            due = {'model': 'nn@gru@fixture', 'build': 'existing-build', 'reason': 'due', 'gap_sessions': 8,
+                   'target': 20261211, 'missing_nodes': [], 'missing_tests': [20261211], 'pending_metrics': []}
+            with (patch.object(training_maintenance, 'runtime_dir', return_value=root),
+                  patch.object(model_update_work, 'enabled', return_value=True),
+                  patch.object(model_update, 'scan_model_updates', return_value=[due]),
+                  patch.object(model_update, 'advance_model_update') as advance,
+                  patch.object(recovery, 'record') as event):
+                store = RunStore(root / 'runs.sqlite')
+                self.assertIsNone(model_update_work.candidate(store, 'unified', selected=due['model']))
+                self.assertEqual(model_update_work.execute({'id': 'queued', 'model_plan': due}, store), 75)
+                advance.assert_not_called()
+                self.assertEqual(event.call_args.kwargs['script_outcome'], 'deferred')
+                due['build'] = 'rebuilt'
+                self.assertIsNotNone(model_update_work.candidate(store, 'unified', selected=due['model']))
 
     def test_worker_reopens_absolute_path_from_test_ticket(self):
         from src.proj import PATH

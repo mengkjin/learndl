@@ -1,7 +1,7 @@
 """Timed business and system pause controls with calendar queue replay."""
 from __future__ import annotations
 
-__all__ = ['DEFAULT_MINUTES', 'MAX_MINUTES', 'PAUSE_REASON', 'paused', 'pause_scope', 'replay_slots', 'retire_cuda_pause', 'control']
+__all__ = ['DEFAULT_MINUTES', 'MAX_MINUTES', 'PAUSE_REASON', 'paused', 'pause_scope', 'preserve_calendar_slots', 'replay_slots', 'retire_cuda_pause', 'control']
 
 from datetime import datetime
 import math
@@ -29,7 +29,7 @@ def _write(directory: Path, states: dict[PauseScope, Pause]) -> None:
     (directory / LEGACY_MARKER).unlink(missing_ok=True)
 
 
-def _replay(directory: Path, cutoff: float) -> None:
+def preserve_calendar_slots(directory: Path, cutoff: float) -> None:
     """Keep pre-cutoff queued dates under the admission lock."""
     with Store(directory).connect() as db:
         db.execute("""
@@ -47,7 +47,7 @@ def retire_cuda_pause(directory: Path | None = None, *, admission_locked: bool =
         lock = nullcontext() if admission_locked else portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=10)
         with lock:
             if marker.exists():
-                _replay(directory, time())
+                preserve_calendar_slots(directory, time())
                 marker.unlink()
 
 
@@ -55,7 +55,7 @@ def _current(directory: Path, now: float) -> dict[PauseScope, Pause]:
     states = read_pauses(directory)
     expired: list[PauseScope] = [scope for scope, state in states.items() if state['expires_at'] <= now]
     if 'business' in expired:
-        _replay(directory, states['business']['expires_at'])
+        preserve_calendar_slots(directory, states['business']['expires_at'])
     if expired:
         for scope in expired:
             del states[scope]
@@ -65,6 +65,10 @@ def _current(directory: Path, now: float) -> dict[PauseScope, Pause]:
 
 def paused(directory: Path | None = None, *, scope: PauseScope = 'business', admission_locked: bool = False) -> bool:
     directory = directory or state_dir()
+    from .rollback_control import active
+
+    if scope == 'business' and active(directory):
+        return True
     retire_cuda_pause(directory, admission_locked=admission_locked)
     if admission_locked:
         return scope in _current(directory, time())
@@ -113,11 +117,11 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
         except ValueError:
             if action != 'resume-tasks' or scope != 'all':
                 raise ValueError('Invalid Watchdog pause state. Use resume-tasks --scope all to reopen admission.') from None
-            _replay(directory, now)
+            preserve_calendar_slots(directory, now)
             states = {}
         if action == 'resume-tasks':
             if 'business' in scopes and 'business' in states:
-                _replay(directory, now)
+                preserve_calendar_slots(directory, now)
             _write(directory, {name: state for name, state in states.items() if name not in scopes})
             for name in scopes:
                 states.pop(name, None)
@@ -138,4 +142,7 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
         except portalocker.exceptions.AlreadyLocked:
             occupancy = 'busy (an admitted task or maintenance operation is still active)'
         status = ' | '.join(f'{_LABELS[name]}: {_description(states.get(name), now)}' for name in scopes)
+        from .rollback_control import active, ROLLBACK_REASON
+        if 'business' in scopes and active(directory):
+            status += f' | {ROLLBACK_REASON}'
         return f'{status}. Shared execution gate: {occupancy}. Queued calendar requests: {len(store.scheduled())}.'

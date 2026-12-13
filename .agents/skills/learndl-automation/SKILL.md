@@ -110,6 +110,11 @@ version with `version_patch init --baseline` before allowing business work.
 Use ledger state and explicit baselines for migration decisions. File times do
 not establish the data version.
 
+Data rollback uses `rollback_control` at the outer admission boundary. Keep its durable
+request and stage receipts independent of timed operator pauses. Release affected lanes
+only after the bounded outputs are verified, possibly stale training checkpoints are held,
+and calendar requests are preserved. See [rollback recovery](../../../configs/automation/README.md#回滚暂停与恢复).
+
 Use `version_patch.advance_empty_ledger` for a committed version change on an initialized host with no pending patches, unfinished attempt or interface recovery. Desktop and Watchdog polling can record it during training. Keep real patches under the existing exclusive leases.
 
 Version patches are part of server code upgrades, including manual pulls. Use

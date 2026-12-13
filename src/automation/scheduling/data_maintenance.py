@@ -212,6 +212,10 @@ def _system_request():
             (installation.get('phase') == 'waiting' and installation.get('expires_at', 0) > time.time())):
         return 'watchdog installation'
     store = Store(state_dir())
+    from .rollback_control import active, ROLLBACK_REASON
+
+    if active(store.directory):
+        return ROLLBACK_REASON
     if paused(store.directory):
         return 'scheduled tasks paused'
     git = priority.read(store)

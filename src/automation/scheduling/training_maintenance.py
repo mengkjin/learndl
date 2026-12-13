@@ -10,12 +10,15 @@ import os
 from pathlib import Path
 import sys
 import time
-from typing import Literal
+from typing import Literal, TYPE_CHECKING
 import uuid
 
 from src.shared.file_ops import atomic_json
 from src.shared.model_provenance import metadata_path
 from .config import installed_config, resolve_entrypoint, runtime_dir
+
+if TYPE_CHECKING:
+    from .rollback_control import RollbackRequest
 
 __all__ = [
     'TASK', 'ENTRIES', 'TrainingPaused', 'available', 'publish_request', 'maintenance_request',
@@ -23,6 +26,7 @@ __all__ = [
     'enqueue', 'candidate', 'cancel', 'record_pause', 'configure_resume', 'validate_checkpoint', 'model_update_entry',
     'allows_empty_fit_resume',
     'validate_active_checkpoint', 'previous_training_run', 'validate_remaining_nodes', 'execute',
+    'quarantine_rollback_checkpoints', 'held_rollback_builds',
 ]
 
 TASK = 'maintenance_resume'
@@ -64,6 +68,10 @@ def maintenance_request(group):
     from .runtime import boot_id
     from .task_pause import paused
 
+    from .rollback_control import request as rollback_request, ROLLBACK_GROUPS
+
+    if group in ROLLBACK_GROUPS and (rollback := rollback_request()) is not None:
+        return {'kind': 'data_rollback', 'id': rollback.id}
     row = install_request.current()
     impact = row.get('admission_plan', {}).get('impact', {})
     groups = row.get('groups')
@@ -283,6 +291,38 @@ def _save_ticket(ticket, *, ready):
     atomic_json(runtime_dir() / 'maintenance-resumes' / f'{ticket["id"]}.json', dict(ticket, ready=ready))
 
 
+def quarantine_rollback_checkpoints(rollback: RollbackRequest) -> None:
+    """Retain checkpoints that may have consumed invalidated inputs for operator inspection."""
+    from src.automation.console import logger
+
+    folder = runtime_dir() / 'maintenance-resumes'
+    for path in sorted(folder.glob('*.json')):
+        ticket = json.loads(path.read_text())
+        if ticket.get('blocked_by_data_rollback'):
+            continue
+        end = ticket.get('end')
+        if type(end) is int and 19000101 <= end < rollback.window.derived_start:
+            continue
+        # A fresh run paused before fitting has neither trained weights nor
+        # evaluation output. It will read rebuilt inputs when it resumes.
+        if (ticket.get('allow_empty_fit') and ticket.get('after_stage') in ('setup', 'data')
+                and ticket.get('stage') in (0, 1) and not ticket['weights'] and not ticket['completed']):
+            continue
+        atomic_json(path, dict(ticket, blocked_by_data_rollback=rollback.id))
+        logger.warning('Training checkpoint %s held for rollback %s; saved data may overlap the correction',
+                       path.stem, rollback.id)
+
+
+def held_rollback_builds() -> set[str]:
+    """Block rediscovery of a build whose checkpoint cannot be reused."""
+    builds: set[str] = set()
+    for path in (runtime_dir() / 'maintenance-resumes').glob('*.json'):
+        ticket = json.loads(path.read_text())
+        if ticket.get('blocked_by_data_rollback') and ticket.get('entry') == 'model_update':
+            builds.add(ticket['model_build'])
+    return builds
+
+
 def _parent_released(store, ticket):
     if parent_id := ticket.get('managed_parent'):
         from .recovery import RECOVERABLE_EXITS, exit_reason
@@ -315,6 +355,8 @@ def candidates(store):
     attempts = None
     for path in sorted(folder.glob('*.json'), key=lambda path: (path.stat().st_mtime_ns, path.name)):
         ticket = json.loads(path.read_text())
+        if ticket.get('blocked_by_data_rollback'):
+            continue
         if not ticket['ready'] and not (ticket.get('training_priority') and ticket.get('managed_parent')):
             continue
         if not _parent_released(store, ticket):
@@ -485,6 +527,10 @@ def execute(request):
 
     ticket_id = request.get('resume_ticket_id', request['id'])
     ticket = json.loads((runtime_dir() / 'maintenance-resumes' / f'{ticket_id}.json').read_text())
+    if (rollback_id := ticket.get('blocked_by_data_rollback')):
+        from src.res.model.workflow.worklist_state import AutomaticDeferred
+
+        raise AutomaticDeferred(f'Training checkpoint {ticket_id} overlaps data rollback {rollback_id}')
     if ticket['entry'] == 'model_update':
         from .model_update_work import resume
 

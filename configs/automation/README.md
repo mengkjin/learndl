@@ -497,6 +497,16 @@ Service checks should list persistent services only, not scheduled oneshot units
 The unified installer is the sole source of service definitions; it generates
 the active units from the installed configuration.
 
+## 回滚暂停与恢复
+
+数据回滚执行器在 Watchdog 安装快照使用 `rollback_admission: 1` 时才可登记请求。上线时先拉取包含新准入协议的代码，再按[服务器升级说明](#一条命令升级服务器)运行 `bash runs/install_schedules.sh upgrade`。安装差异按独占维护流程处理。已运行的旧业务进程退出后，才可使用新协议。当前公共回滚脚本与 API 仍在执行前检查全链路重算能力。
+
+回滚执行器把请求日期、影响范围和请求 ID 持久化在共用准入目录的 `data-rollback.json`。日更、独立数据任务、交互式业务任务、训练及 Autofix 等待放行。支持检查点的训练和持续维护可以交还执行租约。系统维护仍受自身的准入规则约束。异常退出后，任务继续等待，普通 `resume-tasks` 只解除操作员设定的暂停。用 `task-pause-status` 可以查看是否有待恢复回滚。
+
+恢复使用相同请求和冻结的输入。执行器先核对 `rollback-journal/<请求 ID>/` 中已通过的阶段，再还原并继续中断的一步。完成校验后，执行器保留原时段的待运行记录，并检查 `PATH.runtime/scheduling/maintenance-resumes` 下的训练票据。可能使用受影响数据的断点保留并标记 `blocked_by_data_rollback`，需要从验证过的数据重新训练或重新评估。输入结束日在影响范围之前的票据，以及进入训练前留下的全新空断点，可以按原顺序继续。
+
+需要切换到旧版时，先在当前协议下完成未结束的回滚，再处理已标记的训练续跑请求。旧版调度器无法识别这些限制。保留请求、阶段备份和训练票据作为恢复依据。请求文件损坏时保持业务暂停，根据备份恢复其内容和原请求 ID。
+
 ## Idle worklist training
 
 `maintenance.yaml` enables `idle_worklist` on CUDA Linux servers. Re-run installer

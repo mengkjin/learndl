@@ -13,6 +13,7 @@ __all__ = [
     'pending',
     'permit',
     'script_permit',
+    'require_outer_admission',
 ]
 
 import contextvars
@@ -131,6 +132,12 @@ def child_env():
     return {} if fd is None else {'LEARNDL_MAINTENANCE_FD': str(fd), 'LEARNDL_MAINTENANCE_OWNER': str(os.getpid())}
 
 
+def require_outer_admission(directory: Path) -> None:
+    '''Reject an operation that cannot safely upgrade inherited business leases.'''
+    if _depth.get() or inherited_fd(directory) is not None or sandbox_request() is not None:
+        raise MaintenanceBusy('Rollback cannot run inside an admitted business task')
+
+
 def pending(directory, *, include_autofix=True):
     return (include_autofix and (directory / 'pending').exists()) or bool(Store(directory).scheduled())
 
@@ -138,6 +145,10 @@ def pending(directory, *, include_autofix=True):
 @contextmanager
 def permit(*, exclusive=False, blocking=True, directory=None, priority=False, installation_id=None,
            task_class=None, exclusive_groups=None, code=False, automatic=False):
+    from .rollback_control import blocks, ROLLBACK_REASON, ROLLBACK_TASK, ROLLBACK_GROUPS
+
+    if task_class == ROLLBACK_TASK and (exclusive_groups != ROLLBACK_GROUPS or _depth.get()):
+        raise MaintenanceBusy('Rollback requires its own outer admission and all affected lane leases')
     code_guard = _script_code_lease if code else nullcontext
     if _depth.get():
         if exclusive and _kind.get() != 'exclusive':
@@ -151,6 +162,8 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
         yield
         return
     if directory is None and not state_dir().exists() and not configured():
+        if blocks(task_class or 'manual'):
+            raise MaintenanceBusy(ROLLBACK_REASON)
         with code_guard():
             yield
         return
@@ -188,6 +201,8 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                     raise MaintenanceBusy(reason)
                 with portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=0):
                     from .task_pause import PAUSE_REASON, pause_scope, paused
+                    if blocks(task_class, directory):
+                        raise MaintenanceBusy(ROLLBACK_REASON)
                     if automatic and paused(directory, scope=pause_scope(task_class), admission_locked=True):
                         raise MaintenanceBusy(PAUSE_REASON)
                     from .install_request import reconcile

@@ -86,7 +86,7 @@ def preview(plan: dict, *, concise: bool = False) -> None:
         logger.info(f'Currently busy: {exc}')
 
 
-def check_business_tasks(plan: dict) -> None:
+def check_business_tasks(plan: dict, *, exclude_pid: int | None = None) -> None:
     from .autofix import recorded_task_blocker
     from .git_update import training_blocker
     impact = plan.get('impact', {})
@@ -103,7 +103,11 @@ def check_business_tasks(plan: dict) -> None:
             if old and new and new.get('enabled') and any(old.get(field) != new.get(field) for field in
                     ('lock_group', 'channel', 'entrypoint', 'args', 'window', 'overlap')):
                 raise MaintenanceBusy(f'Queued request {key} must finish before changing its execution policy')
-    reason = (training_blocker() or recorded_task_blocker()) if groups is None else None
+    reason = None
+    if groups is None:
+        reason = training_blocker()
+        if not reason:
+            reason = recorded_task_blocker() if exclude_pid is None else recorded_task_blocker(exclude_pid=exclude_pid)
     if reason:
         raise MaintenanceBusy(reason)
     from src.proj import PATH
