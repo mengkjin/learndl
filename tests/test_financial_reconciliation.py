@@ -103,18 +103,20 @@ class FinancialReconciliationTest(unittest.TestCase):
         rows = self.rows.assign(roic=[8., 10.], invest_capital=120., ebit=10.)
         annual = self.rows.assign(ann_date='20250830', end_date=20241231, invest_capital=80.)
         income = self.filing.assign(total_profit=50., income_tax=10.)
-        with (patch.object(fin.INDI, 'get', return_value=annual) as load,
-              patch.object(fin.INDI, 'gets', return_value=rows.set_index('end_date')),
+        with (patch.object(fin.INDI, 'gets') as load,
               patch.object(fin.IS, 'get', return_value=income) as statement):
+            load.side_effect = lambda dates, *args, **kwargs: (
+                annual.set_index('end_date') if dates == [20241231] else rows.set_index('end_date')
+            )
             def select(day):
                 return fin.INDI.acc('roic', day, lastn=1).loc[(920985, 20250630), 'roic']
 
             self.assertTrue(pd.isna(select(20250829)))
-            load.assert_called_once_with(20241231, 'indicator')
+            load.assert_any_call([20241231], 'indicator', rename_date_key='end_date')
             self.assertEqual(select(20250830), 8.)
             statement.return_value = income.assign(income_tax=-5.)
             self.assertEqual(select(20250830), 10.)
-            load.return_value = annual.assign(invest_capital=[80., 81.])
+            annual = annual.assign(invest_capital=[80., 81.])
             self.assertTrue(pd.isna(select(20250830)))
 
     def test_income_fields_require_unique_matching_candidate(self):

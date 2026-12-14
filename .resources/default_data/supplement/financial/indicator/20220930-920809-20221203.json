@@ -1,0 +1,31 @@
+{
+  "scope": {
+    "secid": 920809,
+    "end_date": 20220930,
+    "ann_date": 20221203
+  },
+  "published_at": "2022-12-02",
+  "fields": {
+    "assets_to_eqt": {
+      "value": 2.4445,
+      "source": "IPO filing 614959.53 / (614959.53 - 363395.01) in CNY 10000 | https://www.bse.cn/disclosure/2022/2022-12-02/1669987447_113470.pdf#page=9 | The 2023 Q3 filing compares the balance sheet to 2022 year-end | https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9603085&stockid=920809",
+      "vendor_ann_dates": [
+        20231028
+      ]
+    },
+    "debt_to_assets": {
+      "value": 59.0925,
+      "source": "IPO filing 100 * 363395.01 / 614959.53 in CNY 10000 | https://www.bse.cn/disclosure/2022/2022-12-02/1669987447_113470.pdf#page=9 | The 2023 Q3 filing compares the balance sheet to 2022 year-end | https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9603085&stockid=920809",
+      "vendor_ann_dates": [
+        20231028
+      ]
+    },
+    "debt_to_eqt": {
+      "value": 1.4445,
+      "source": "IPO filing 363395.01 / (614959.53 - 363395.01) in CNY 10000 | https://www.bse.cn/disclosure/2022/2022-12-02/1669987447_113470.pdf#page=9 | The 2023 Q3 filing compares the balance sheet to 2022 year-end | https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9603085&stockid=920809",
+      "vendor_ann_dates": [
+        20231028
+      ]
+    }
+  }
+}

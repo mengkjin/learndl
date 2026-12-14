@@ -30,7 +30,7 @@ from src.proj import CALENDAR , DB, Logger
 from src.data.util import INFO
 
 from .access import DateDataAccess
-from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for
+from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for, uses_period_end_shares
 from .financial_supplements import FinancialSupplements
 
 __all__ = [
@@ -97,18 +97,12 @@ def _resolve_pit_tie(candidates: pd.DataFrame, visible: pd.DataFrame) -> pd.Data
 def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.DataFrame:
     """Use the previous annual filing as visible at the cutoff, without interpolation."""
     year_end = (period // 10000 - 1) * 10000 + 1231
-    annual = INDI.get(year_end, 'indicator')
-    if not {'secid', 'ann_date', 'update_flag', 'invest_capital'}.issubset(annual):
+    annual = _prepare_filings(INDI, (year_end,), 'indicator', 'invest_capital', missing_field_ok=True)
+    if annual.empty:
         return group
     if INDI.supplements is not None:
-        annual = INDI.supplements.alias(annual.assign(end_date=year_end), date)
-    annual = annual.loc[annual.secid.isin(group.secid)].reset_index(drop=True)
-    annual = annual.assign(end_date=year_end, ann_date=pd.to_numeric(annual.ann_date, errors='coerce'))
-    if INDI.supplements is not None:
-        extra = INDI.supplements.field_rows('indicator', 'invest_capital', (year_end,))
-        if not extra.empty:
-            annual = annual.assign(_flag=pd.to_numeric(annual.update_flag, errors='coerce').fillna(-1))
-            annual = pd.concat([annual, extra], ignore_index=True)
+        annual = INDI.supplements.alias(annual, date)
+    annual = annual.loc[annual.secid.isin(group.secid)]
     visible = _select_pit_rows(annual, 'invest_capital', date, 'indicator')
     return group.assign(opening_capital=group.secid.map(visible.invest_capital.droplevel('end_date')))
 
@@ -143,7 +137,15 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
                     filing = access.supplements.alias(filing, date)
                 if val == 'roic':
                     group = _with_opening_capital(group, date, end)
-                values = corroborated_values(group, val, date, filing)
+                balance = None
+                if uses_period_end_shares(val):
+                    balance_access = _STATEMENTS['balance']
+                    balance = balance_access.get(end, 'balance')
+                    if balance_access.supplements is not None and not balance.empty:
+                        if 'end_date' not in balance:
+                            balance = balance.assign(end_date=end)
+                        balance = balance_access.supplements.alias(balance, date)
+                values = corroborated_values(group, val, date, filing, balance=balance)
                 if not values.empty:
                     keys = pd.MultiIndex.from_product([values.index, [period]])
                     selected.loc[keys, val] = values.to_numpy()
@@ -755,11 +757,16 @@ FINA = FinancialDataAccess()
 _STATEMENTS = {'balance': BS, 'cashflow': CF, 'income': IS}
 
 
-def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str, field: str) -> pd.DataFrame:
-    raw = access.gets(list(quarters), table, rename_date_key='end_date')
-    if raw.empty:
-        return raw
+def _prepare_filings(
+    access: FDataAccess, quarters: tuple[int, ...], table: str, field: str, *, missing_field_ok: bool = False,
+) -> pd.DataFrame:
     source = 'rd_exp' if table == 'income' and field == 'core_rd_exp' else field
+    supplements = access.supplements
+    extra = supplements.field_rows(table, source, quarters) if supplements is not None else pd.DataFrame()
+    extra = extra.rename(columns={source: field})
+    raw = access.gets(list(quarters), table, rename_date_key='end_date')
+    if raw.empty or (missing_field_ok and field not in raw):
+        return extra
     if source != field:
         # Before separate presentation, administrative expenses included R&D.
         # This adjustment applies only to the incremental cost in core profit.
@@ -774,11 +781,10 @@ def _prepare_filings(access: FDataAccess, quarters: tuple[int, ...], table: str,
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
     rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
-    if access.supplements is not None:
-        extra = access.supplements.field_rows(table, source, quarters)
-        if not extra.empty:
-            extra = extra.rename(columns={source: field})
-            rows = pd.concat([rows, extra], ignore_index=True)
+    if supplements is not None:
+        rows = supplements.exclude_vendor_fields(table, source, rows)
+    if not extra.empty:
+        rows = pd.concat([rows, extra], ignore_index=True)
     return rows
 
 
@@ -788,10 +794,10 @@ def _latest_observation(expression: str, method: QtrMethod, day: int) -> pd.Seri
 
 def _disclosure_dates(access: FDataAccess, quarters: tuple[int, ...]) -> np.ndarray:
     rows = access.gets(list(quarters), access.SINGLE_TYPE, ['secid', access.ANN_DATA_COL])
-    if rows.empty:
-        return np.asarray(quarters, dtype=int)
-    announced = pd.to_numeric(rows.loc[rows.secid.ge(0), access.ANN_DATA_COL], errors='coerce').dropna()
-    events = np.union1d(quarters, announced.to_numpy(dtype=int))
+    events = np.asarray(quarters, dtype=int)
+    if not rows.empty:
+        announced = pd.to_numeric(rows.loc[rows.secid.ge(0), access.ANN_DATA_COL], errors='coerce').dropna()
+        events = np.union1d(events, announced.to_numpy(dtype=int))
     if access.supplements is not None:
         events = np.union1d(events, np.asarray(access.supplements.events(access.SINGLE_TYPE, quarters), dtype=int))
     return events
@@ -998,6 +1004,8 @@ class FinData:
         events = disclosure(access, tuple(map(int, quarters)))
         if source == 'indi' and (statement := statement_for(field)):
             events = np.union1d(events, disclosure(_STATEMENTS[statement], tuple(map(int, quarters))))
+            if uses_period_end_shares(field):
+                events = np.union1d(events, disclosure(BS, tuple(map(int, quarters))))
         if len(events) == 0:
             return pd.DataFrame(index=dates)
         previous = events.searchsorted(dates, side='right') - 1

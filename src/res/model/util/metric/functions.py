@@ -166,7 +166,8 @@ class RankICFunction:
     def __init__(
         self
     ) -> None:
-        self.rankic_calculator = AccuracyComponent(Accuracy.get('spearman') , lamb = 1.0 , which_label=0)
+        self._spearman = Accuracy.get('spearman')
+        self.rankic_calculator = AccuracyComponent(self._spearman , lamb = 1.0 , which_label=0)
  
     def __repr__(self):
         return f'{self.__class__.__name__}()'
@@ -189,10 +190,41 @@ class RankICFunction:
         
     def hidden_rankic(self , data : BatchData , which_label : int = 0 , require_grad : bool = False) -> torch.Tensor:
         assert not require_grad , 'hidden accuracies do not support require_grad'
-        hidden = data.output.hidden
-        label = data.input.y[...,which_label:which_label+1]
         with _Grads(require_grad):
-            # Built-in Spearman shares the >=5000 scatter path; custom calculators stay intact.
-            accu = self.rankic_calculator(pred = hidden , label = label , dim = 0)
-            assert isinstance(accu , Tensor) , f'hidden rankic value should be a Tensor, but got {accu}'
-            return accu
+            hidden = data.output.hidden
+            if hidden.ndim == 1:
+                hidden = hidden[:, None]
+            labels = data.input.y
+            if labels.ndim == 1:
+                labels = labels[:, None]
+            label = labels[:, [which_label]]
+            finite = hidden.isfinite()
+            observed = label[:, 0].isfinite() & finite.any(dim=1)
+            hidden, label, finite = hidden[observed], label[observed], finite[observed]
+            missing = hidden.new_full((hidden.shape[1],), float('nan'), dtype=torch.float32)
+            if hidden.shape[0] < 2 or not hidden.shape[1]:
+                return missing
+
+            def calculate(values: Tensor, target: Tensor) -> Tensor:
+                accu = self.rankic_calculator(pred=values, label=target, dim=0)
+                assert isinstance(accu, Tensor), f'hidden rankic value should be a Tensor, but got {accu}'
+                return accu
+
+            if self.rankic_calculator.calculator is not self._spearman:
+                # Custom calculators own their output shape and can use multiple
+                # features jointly. Give them a single, fully observed matrix.
+                observed = finite.all(dim=1)
+                features, target = hidden[observed], label[observed]
+                return calculate(features, target) if len(features) >= 2 else missing
+            complete = finite.all(dim=0)
+            if complete.all():
+                return calculate(hidden, label)
+
+            # Keep the vectorized path for intact features. A damaged column uses
+            # only its own valid pairs, without changing the other feature ranks.
+            if complete.any():
+                missing[complete] = calculate(hidden[:, complete], label).to(missing.dtype)
+            for col in (~complete & (finite.sum(dim=0) >= 2)).nonzero(as_tuple=True)[0].tolist():
+                valid = finite[:, col]
+                missing[col:col + 1] = calculate(hidden[valid, col:col + 1], label[valid])
+            return missing

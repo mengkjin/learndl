@@ -1,0 +1,13 @@
+{
+  "scope": {
+    "secid": 874627,
+    "end_date": 20260331,
+    "ann_date": 20260424
+  },
+  "source": "Tushare income_vip 874627.BJ f_ann_date=20260424 report_type=1 update_flag=1",
+  "fields": {
+    "rd_exp": {
+      "value": 9369915.72
+    }
+  }
+}

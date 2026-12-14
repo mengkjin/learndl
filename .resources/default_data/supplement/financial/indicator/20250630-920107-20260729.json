@@ -1,0 +1,13 @@
+{
+  "scope": {
+    "secid": 920107,
+    "end_date": 20250630,
+    "ann_date": 20260729
+  },
+  "source": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107",
+  "fields": {
+    "gross_margin": {
+      "value": 152341309.16
+    }
+  }
+}

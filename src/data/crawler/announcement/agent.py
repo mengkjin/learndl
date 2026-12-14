@@ -196,7 +196,6 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
             grouped_tasks[task.exchange].append(task)
         target_urls = sorted({task.url for task in tasks})
         proxy_pool = cls.get_async_proxy_pool(target_urls, go_with_cached_proxies=go_with_cached_proxies)
-        all_ok = True
 
         async def run_one_exchange(exchange: str, ex_tasks: list[FetcherTask]):
             executor = AsyncProxyRaceExecutor(
@@ -223,12 +222,14 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 CrawlerLogger.alert(f"{exchange} async crawl has {len(ex_result['errors'])} failed tasks")
             return ex_result["ok"]
 
-        exchange_results = await asyncio.gather(*[
-            run_one_exchange(exchange, ex_tasks)
-            for exchange, ex_tasks in grouped_tasks.items()
-        ])
-        all_ok = all(exchange_results)
-        return Base.UpdateFlag.SUCCESS if all_ok else Base.UpdateFlag.FAILED
+        exchange_results = await asyncio.gather(
+            *(run_one_exchange(exchange, ex_tasks) for exchange, ex_tasks in grouped_tasks.items()),
+            return_exceptions=True,
+        )
+        for result in exchange_results:
+            if isinstance(result, BaseException):
+                raise result
+        return Base.UpdateFlag.SUCCESS if all(exchange_results) else Base.UpdateFlag.FAILED
 
     @classmethod
     def run_with_proxy_async(
@@ -262,5 +263,3 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 **kwargs,
             )
         )
-
-    

@@ -253,7 +253,7 @@ class FreeProxyListCCFinder(BaseProxiesFinder):
         """Fetch proxy candidates from free proxy list."""
         candidates = []
         for url in cls.LIST_URLS:
-            r = requests.get(url)
+            r = requests.get(url, timeout=10.0)
             r.raise_for_status()
             candidates += cls._parse_proxy_table(r.text , level_type)
         return ProxySet(candidates)
@@ -293,7 +293,7 @@ class FreeProxyWorldFinder(BaseProxiesFinder):
         candidates = []
         for protocol in ['https' , 'socks5']:
             url = cls.FORMAT_URL.format(protocol = protocol , anonymity_level = 4 if level_type == "anonymous" else '')
-            r = requests.get(url)
+            r = requests.get(url, timeout=10.0)
             r.raise_for_status()
             candidates += cls._parse_proxy_table(r.text , protocol)
         return ProxySet(candidates)

@@ -1,0 +1,13 @@
+{
+  "scope": {
+    "secid": 920030,
+    "end_date": 20241231,
+    "ann_date": 20250426
+  },
+  "source": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11872424&stockid=920030",
+  "fields": {
+    "invest_capital": {
+      "value": 1041468116.43
+    }
+  }
+}

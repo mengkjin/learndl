@@ -1,0 +1,17 @@
+{
+  "scope": {
+    "secid": 920152,
+    "end_date": 20250630,
+    "ann_date": 20260429
+  },
+  "source": "2026-054 restated consolidated cash flow -4229294.01 / 111341700 confirmed in the 2026 interim comparative | https://www.bse.cn/disclosure/2026/2026-04-28/27dc9730478142e6b670392c20e7ef05.pdf | https://static.cninfo.com.cn/finalpage/2026-08-20/1225487052.PDF#page=67",
+  "published_at": "2026-04-28",
+  "fields": {
+    "ocfps": {
+      "value": -0.038,
+      "vendor_ann_dates": [
+        20260428
+      ]
+    }
+  }
+}

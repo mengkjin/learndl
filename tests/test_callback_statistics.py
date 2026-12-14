@@ -132,6 +132,48 @@ class CallbackStatisticsTest(TestCase):
         cb.batch_data = NS(output=NS(other={}))
         SummaryWriter.append_batch_hidden_summary(cast(SummaryWriter, cb))
 
+    def test_hidden_rankic_uses_finite_pairs_and_writes_mixed_epoch(self):
+        from tempfile import TemporaryDirectory
+
+        from torch.utils.tensorboard import SummaryWriter as TensorBoardWriter
+
+        from src.res.model.callback.monitor.summary import SummaryWriter
+
+        y = torch.tensor([[1.], [float('nan')], [2.], [3.]])
+        hidden = torch.tensor([[10., float('inf'), float('nan')],
+                               [22., 9., 8.],
+                               [20., 6., float('nan')],
+                               [30., 1., float('nan')]])
+        calc = RankICFunction()
+        data = cast(BatchData, NS(input=NS(y=y), output=NS(hidden=hidden)))
+        rankics = calc.hidden_rankic(data)
+        torch.testing.assert_close(rankics[:2], torch.tensor([1., -1.]), atol=1e-5, rtol=0)
+        self.assertTrue(rankics[2].isnan().item())
+        y[:] = float('nan')
+        empty = calc.hidden_rankic(data)
+        self.assertTrue(empty.isnan().all().item())
+
+        with TemporaryDirectory() as directory, TensorBoardWriter(directory) as writer:
+            cb = NS(
+                HIDDEN_FEATURE_MODE=True, hidden_rankics=[rankics, empty], hidden_correlations=[],
+                TSBOARD_PREFIXIS=SummaryWriter.TSBOARD_PREFIXIS, status=NS(dataset='valid', attempt_key='0'),
+                writer=writer, step_epoch=5, model_num=0, model_date=20211209, logger=Mock(),
+            )
+            cb.add_hidden_rankic = lambda values: SummaryWriter.add_hidden_rankic(cast(SummaryWriter, cb), values)
+            with patch.object(writer, 'add_histogram', wraps=writer.add_histogram) as histogram:
+                SummaryWriter.add_hidden_summaries(cast(SummaryWriter, cb))
+                torch.testing.assert_close(histogram.call_args.args[1], rankics[:2])
+                cb.hidden_rankics = [empty]
+                SummaryWriter.add_hidden_summaries(cast(SummaryWriter, cb))
+                self.assertEqual(histogram.call_count, 1)
+                cb.logger.warning.assert_called_once()
+                self.assertEqual(cb.hidden_rankics, [])
+                # Custom calculators may return a scalar for multiple features.
+                cb.hidden_rankics = [empty, torch.tensor(0.25)]
+                SummaryWriter.add_hidden_summaries(cast(SummaryWriter, cb))
+                self.assertEqual(histogram.call_count, 2)
+                torch.testing.assert_close(histogram.call_args.args[1], torch.tensor([0.25]))
+
     def test_basic_actual_callback_resume_and_nan_rows(self):
         import src.res.model.callback.test.basic as module
 
@@ -162,7 +204,7 @@ class CallbackStatisticsTest(TestCase):
             ],
             stat_cols=list(BasicTestResult._stat_cols),
             test_full_dates=np.array([1, 2]),
-            record=NS(get_preds=lambda dates: data[data.date.isin(dates)].copy()),
+            record=NS(retrained_models=(), get_preds=lambda dates: data[data.date.isin(dates)].copy()),
             _attach_eval_labels=lambda x: x,
             vb_level=0,
             indent=0,

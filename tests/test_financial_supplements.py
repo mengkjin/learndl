@@ -4,9 +4,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
+import numpy as np
 
 from src.data.loader import DATAVENDOR, financial_data
 from src.data.loader.financial_data import FDataAccess
@@ -19,6 +20,158 @@ _ROOT = PATH.resource / 'default_data' / 'supplement' / 'financial'
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_opening_capital_uses_reviewed_vendor_date_exclusions(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            PATH.dump_json({
+                'scope': {'secid': 920030, 'end_date': 20241231, 'ann_date': 20250426},
+                'source': 'reviewed historical balance sheet',
+                'fields': {'invest_capital': {'value': 80.0, 'vendor_ann_dates': [20250427]}},
+            }, root / 'indicator' / '20241231-920030-20250426.json')
+            supplements = FinancialSupplements(root, {'indicator': 'ann_date'})
+            annual = pd.DataFrame([{
+                'secid': 920030, 'ann_date': 20250427, 'end_date': 20241231, 'update_flag': 1, 'invest_capital': 120.,
+            }]).set_index('end_date')
+            with (patch.object(FDataAccess, 'supplements', supplements),
+                  patch.object(DATAVENDOR.INDI, 'gets', return_value=annual)):
+                group = pd.DataFrame({'secid': [920030]})
+                opening = financial_data._with_opening_capital(group, 20250823, 20250630)
+                self.assertEqual(opening.at[0, 'opening_capital'], 80.)
+
+    def test_per_share_panel_refreshes_when_balance_sheet_evidence_changes(self):
+        dates = pd.Index([20250425, 20250426])
+
+        def disclosure(access, quarters):
+            return np.array([20250426 if access is DATAVENDOR.BS else 20250425])
+
+        def latest(expression, method, day):
+            return pd.Series({920030: 13.2293 if day == 20250425 else np.nan})
+
+        with (patch.object(financial_data, '_disclosure_dates', side_effect=disclosure),
+              patch.object(financial_data, '_latest_observation', side_effect=latest)):
+            panel = financial_data.FinData.latest_panel('indi@revenue_ps@acc', dates)
+        self.assertEqual(panel.at[20250425, 920030], 13.2293)
+        self.assertTrue(pd.isna(panel.at[20250426, 920030]))
+
+    def test_reviewed_disclosure_dates_control_pit_without_changing_vendor_rows(self):
+        indicator = DATAVENDOR.INDI
+        self.addCleanup(indicator.clear_all)
+        indicator.clear_all()
+        filings = {
+            20241231: pd.DataFrame([
+                dict(secid=920152, ts_code='831152.BJ', ann_date=20250428, update_flag=1, ocfps=0.3381),
+                dict(secid=920152, ts_code='831152.BJ', ann_date=20250429, update_flag=1, ocfps=0.1949),
+                dict(secid=920152, ts_code='920152.BJ', ann_date=20250429, update_flag=1, ocfps=0.3381),
+                dict(secid=920152, ts_code='920152.BJ', ann_date=20260428, update_flag=1, ocfps=0.3381),
+                dict(secid=1, ts_code='000001.SZ', ann_date=20250428, update_flag=1, ocfps=0.25),
+            ]),
+            20250630: pd.DataFrame([
+                dict(secid=920152, ts_code='831152.BJ', ann_date=20250829, update_flag=1, ocfps=-0.0503),
+                dict(secid=920152, ts_code='920152.BJ', ann_date=20250829, update_flag=1, ocfps=-0.0380),
+            ]),
+            20220930: pd.DataFrame([
+                dict(secid=920809, ts_code='830809.BJ', ann_date=20231028, update_flag=1,
+                     assets_to_eqt=2.5704, debt_to_assets=60.10, debt_to_eqt=1.5189, bps=4.),
+                dict(secid=920809, ts_code='920809.BJ', ann_date=20231028, update_flag=1,
+                     assets_to_eqt=2.501, debt_to_assets=59., debt_to_eqt=1.501, bps=4.),
+                dict(secid=920809, ts_code='920809.BJ', ann_date=20240101, update_flag=1,
+                     assets_to_eqt=2.6, debt_to_assets=60., debt_to_eqt=1.6, bps=5.),
+            ]),
+        }
+        snapshots = {period: frame.copy() for period, frame in filings.items()}
+        with patch.object(DB, 'load', side_effect=lambda _, table, period, **__: (
+            filings.get(period, pd.DataFrame()) if table == 'indicator' else pd.DataFrame()
+        )):
+            annual, interim = (920152, 20241231), (920152, 20250630)
+            before = indicator.acc('ocfps', 20250428, lastn=8)
+            self.assertNotIn(annual, before.index)
+            self.assertEqual(before.at[(1, 20241231), 'ocfps'], 0.25)
+            self.assertEqual(indicator.acc('ocfps', 20250429, lastn=8).at[annual, 'ocfps'], 0.1949)
+            self.assertNotIn(interim, indicator.acc('ocfps', 20250828, lastn=8).dropna().index)
+            before_correction = indicator.acc('ocfps', 20260428, lastn=8)
+            self.assertEqual(before_correction.at[annual, 'ocfps'], 0.1949)
+            self.assertEqual(before_correction.at[interim, 'ocfps'], -0.0503)
+            corrected = indicator.acc('ocfps', 20260429, lastn=8)
+            self.assertEqual(corrected.at[annual, 'ocfps'], 0.3381)
+            self.assertEqual(corrected.at[interim, 'ocfps'], -0.0380)
+            self.assertIn(20260429, financial_data._disclosure_dates(indicator, (20250630,)))
+
+            anda = 920809, 20220930
+            for field, verified, later in (
+                ('assets_to_eqt', 2.4445, 2.6), ('debt_to_assets', 59.0925, 60.), ('debt_to_eqt', 1.4445, 1.6),
+            ):
+                self.assertNotIn(anda, indicator.acc(field, 20221202, lastn=8).index)
+                self.assertEqual(indicator.acc(field, 20221203, lastn=8).at[anda, field], verified)
+                self.assertEqual(indicator.acc(field, 20231028, lastn=8).at[anda, field], verified)
+                self.assertEqual(indicator.acc(field, 20240101, lastn=8).at[anda, field], later)
+            self.assertEqual(indicator.acc('bps', 20231028, lastn=8).at[anda, 'bps'], 4.)
+
+            for period, frame in snapshots.items():
+                pd.testing.assert_frame_equal(filings[period], frame)
+
+            indicator.clear_all()
+            filings.clear()
+            self.assertEqual(indicator.acc('ocfps', 20260429, lastn=8).at[annual, 'ocfps'], 0.3381)
+            self.assertIn(20260429, financial_data._disclosure_dates(indicator, (20250630,)))
+
+    def test_pit_date_cannot_precede_local_publication_date(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'indicator' / '20241231-920152-20260428.json'
+            scope = {'secid': 920152, 'end_date': 20241231, 'ann_date': 20260428}
+            correction = {'value': 0.3381, 'vendor_ann_dates': [20260428, 20260430]}
+            record = {'scope': scope, 'source': 'reviewed filing', 'fields': {'ocfps': correction}}
+            for published_at, expected in (
+                ('2026-04-28T18:00:00', 'require a UTC offset'),
+                ('2026-04-28T18:00:00-04:00', 'date precedes publication'),
+            ):
+                PATH.dump_json({**record, 'published_at': published_at}, path, overwrite=True)
+                with self.assertRaisesRegex(ValueError, expected):
+                    FinancialSupplements(root, {'indicator': 'ann_date'})
+            scope['ann_date'] = 20260429
+            correction['published_at'] = '2026-04-28T18:00:00+08:00'
+            PATH.dump_json(record, path, overwrite=True)
+            loaded = FinancialSupplements(root, {'indicator': 'ann_date'})
+            self.assertEqual(loaded.field_rows('indicator', 'ocfps', (20241231,)).iloc[0].ocfps, 0.3381)
+
+    def test_legacy_csv_and_json_field_records_match_and_duplicates_fail(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            legacy = root / 'legacy'
+            modern = root / 'modern'
+            legacy.mkdir()
+            csv_text = (
+                'table,secid,end_date,ann_date,field,value,update_flag,source,published_at,vendor_ann_dates\n'
+                'indicator,920152,20241231,20260429,ocfps,0.3381,99,reviewed filing,2026-04-28,20260428\n'
+                'indicator,920152,20241231,20260501,ocfps,withdrawn,99,withdrawal\n'
+            )
+            (legacy / 'fields.csv').write_text(csv_text)
+            for day, field in (
+                (20260429, dict(value=0.3381, source='reviewed filing', published_at='2026-04-28',
+                                vendor_ann_dates=[20260428])),
+                (20260501, dict(value='withdrawn', source='withdrawal')),
+            ):
+                PATH.dump_json({
+                    'scope': {'secid': 920152, 'end_date': 20241231, 'ann_date': day},
+                    'fields': {'ocfps': field},
+                }, modern / 'indicator' / f'20241231-920152-{day}.json')
+            csv_loader = FinancialSupplements(legacy, {'indicator': 'ann_date'})
+            json_loader = FinancialSupplements(modern, {'indicator': 'ann_date'})
+            dates = (20241231,)
+            table, field = 'indicator', 'ocfps'
+            pd.testing.assert_frame_equal(csv_loader.field_rows(table, field, dates),
+                                          json_loader.field_rows(table, field, dates))
+            self.assertEqual(csv_loader.events(table, dates), json_loader.events(table, dates))
+            vendor = pd.DataFrame([
+                dict(secid=920152, end_date=20241231, ann_date=20260428, _flag=1, ocfps=0.3381),
+                dict(secid=1, end_date=20241231, ann_date=20260428, _flag=1, ocfps=0.4),
+            ])
+            pd.testing.assert_frame_equal(csv_loader.exclude_vendor_fields(table, field, vendor),
+                                          json_loader.exclude_vendor_fields(table, field, vendor))
+            (modern / 'fields.csv').write_text(csv_text)
+            with self.assertRaisesRegex(ValueError, 'Duplicate field supplement'):
+                FinancialSupplements(modern, {'indicator': 'ann_date'})
+
     def test_startup_balance_supplement_is_visible_from_its_announcement(self):
         period = 20191231
         row = PATH.read_json(_ROOT / 'balance' / '20191231-600816-20200430.json')['row']
@@ -90,6 +243,42 @@ class FinancialSupplementsTest(unittest.TestCase):
                 self.assertIs(DATAVENDOR.CF.data_loader(20241231, 'cashflow'), original)
                 self.assertIs(DATAVENDOR.IS.data_loader(period, 'income'), original)
             self.assertEqual(supplements.append('cashflow', period, pd.DataFrame()).to_dict('records'), [row])
+
+    def test_per_share_conflicts_require_visible_consolidated_statements(self):
+        period, announced, secid = 20241231, 20250426, 920030
+        indicator = dict(secid=secid, ts_code='838030.BJ', end_date=period, ann_date=announced, update_flag=1)
+        filing = dict(indicator, f_ann_date=announced, report_type=1, update_flag=0)
+        values = {'revenue_ps': 13.2293, 'diluted2_eps': 0.031, 'ocfps': -0.25}
+        sources = {
+            'balance': pd.DataFrame([dict(filing, total_share=10000)]),
+            'income': pd.DataFrame([dict(filing, revenue=132293., n_income_attr_p=310.)]),
+            'cashflow': pd.DataFrame([dict(filing, n_cashflow_act=-2500.)]),
+        }
+        rows = pd.DataFrame([dict(indicator, **values), dict(
+            indicator, ts_code='920030.BJ', **{field: value / 2 for field, value in values.items()},
+        )])
+        access = {key: Mock(supplements=None) for key in sources}
+        for key, frame in sources.items():
+            access[key].get.return_value = frame
+        with (patch.dict(financial_data._STATEMENTS, access),
+              patch.object(financial_data, '_warn_pit_conflict') as warn):
+            for field, value in values.items():
+                before = financial_data._select_pit_rows(rows, field, announced - 1, 'indicator')
+                self.assertTrue(before.empty)
+                for candidates in (rows, rows.iloc[::-1]):
+                    resolved = financial_data._select_pit_rows(candidates, field, announced, 'indicator')
+                    self.assertEqual(resolved.at[(secid, period), field], value)
+            warn.assert_not_called()
+            balance = sources['balance']
+            for invalid in (
+                balance.assign(f_ann_date=announced + 1),
+                balance.assign(report_type=2),
+                balance.assign(end_date=20231231),
+                pd.concat([balance, balance.assign(total_share=20000)], ignore_index=True),
+            ):
+                access['balance'].get.return_value = invalid
+                result = financial_data._select_pit_rows(rows, 'revenue_ps', announced, 'indicator')
+                self.assertTrue(pd.isna(result.at[(secid, period), 'revenue_ps']))
 
     def test_invalid_and_duplicate_scopes_are_rejected_during_loading(self):
         record = {'scope': {'end_date': 20240930, 'secid': 123, 'ann_date': 20241028},

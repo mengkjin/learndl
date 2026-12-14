@@ -1,10 +1,12 @@
 """Read reviewed financial filing rows shipped with the project."""
 from __future__ import annotations
 
-from datetime import date
-import math
 import csv
+import math
+from datetime import date, datetime
 from pathlib import Path
+from typing import TypedDict
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from pandas.api.types import infer_dtype
@@ -17,6 +19,12 @@ _UPDATE_FLAG = 99
 _SCOPE_FIELDS = {'end_date', 'secid', 'ann_date'}
 
 
+class _FilingScope(TypedDict):
+    secid: int
+    end_date: int
+    ann_date: int
+
+
 def _valid_date(value: int) -> bool:
     try:
         date(value // 10000, value // 100 % 100, value % 100)
@@ -25,12 +33,37 @@ def _valid_date(value: int) -> bool:
     return True
 
 
+def _filing_scope(raw: object) -> _FilingScope:
+    if not isinstance(raw, dict) or raw.keys() != _SCOPE_FIELDS:
+        raise ValueError('expected scope with end_date, secid and ann_date')
+    period, secid, announced = raw['end_date'], raw['secid'], raw['ann_date']
+    if (type(period) is not int or type(secid) is not int or type(announced) is not int
+            or secid < 0 or not _valid_date(period) or not _valid_date(announced) or announced < period):
+        raise ValueError('invalid filing scope')
+    return {'secid': secid, 'end_date': period, 'ann_date': announced}
+
+
+def _validate_publication(published_at: object, day: int) -> None:
+    if published_at is None:
+        return
+    if not isinstance(published_at, str):
+        raise ValueError('published_at must be an ISO date or timestamp')
+    publication = datetime.fromisoformat(published_at)
+    if published_at != publication.date().isoformat():
+        if publication.utcoffset() is None:
+            raise ValueError('Publication timestamps require a UTC offset')
+        publication = publication.astimezone(ZoneInfo('Asia/Shanghai'))
+    if date.fromisoformat(str(day)) < publication.date():
+        raise ValueError('PIT date precedes publication')
+
+
 class FinancialSupplements:
-    """Index complete filing rows by table and reporting period at startup."""
+    """Index reviewed filings and field corrections at startup."""
 
     def __init__(self, root: Path, announcement_fields: dict[str, str], *, issuers: Path | None = None):
         self._aliases: list[tuple[int, int, int]] = []
         self._fields: dict[tuple[str, str], pd.DataFrame] = {}
+        self._vendor_exclusions: dict[tuple[str, str], set[tuple[int, int, int]]] = {}
         if issuers is not None:
             with issuers.open(encoding='utf-8') as file:
                 for record in csv.DictReader(file):
@@ -40,29 +73,8 @@ class FinancialSupplements:
                     self._aliases.append((int(record['old_code']), int(record['new_code']), listed))
             if len({code for pair in self._aliases for code in pair[:2]}) != 2 * len(self._aliases):
                 raise ValueError('Ambiguous issuer history')
-        fields = root / 'fields.csv'
-        if fields.is_file():
-            groups: dict[tuple[str, str], list[dict[str, int | float]]] = {}
-            with fields.open(encoding='utf-8') as file:
-                for record in csv.DictReader(file):
-                    table, field = record['table'], record['field']
-                    period, secid, day = (int(record[key]) for key in ('end_date', 'secid', 'ann_date'))
-                    if (table not in announcement_fields or not record['source'] or int(record['update_flag']) != _UPDATE_FLAG
-                            or secid < 0 or not _valid_date(period) or not _valid_date(day) or day < period
-                            or not field.isidentifier() or field in _SCOPE_FIELDS | {'_flag', 'update_flag'}):
-                        raise ValueError(f'Invalid field supplement {record}')
-                    raw = record['value']
-                    value = float('nan') if raw in ('withdrawn', 'unresolved') else float(raw)
-                    if not math.isfinite(value) and raw not in ('withdrawn', 'unresolved'):
-                        raise ValueError(f'Invalid value {record}')
-                    groups.setdefault((table, field), []).append(
-                        {'secid': secid, 'end_date': period, 'ann_date': day, '_flag': _UPDATE_FLAG, field: value})
-            for key, records in groups.items():
-                frame = pd.DataFrame(records)
-                if frame.duplicated(['secid', 'end_date', 'ann_date']).any():
-                    raise ValueError('Duplicate field supplement')
-                self._fields[key] = frame
         self._rows: dict[tuple[str, int], list[dict[str, str | int | float | bool | None]]] = {}
+        groups: dict[tuple[str, str], list[dict[str, int | float]]] = {}
         seen: set[tuple[str, int, int, int]] = set()
         for path in sorted(root.glob('*/*.json')):
             table = path.parent.name
@@ -71,29 +83,98 @@ class FinancialSupplements:
                 raise ValueError(f'{path}: unsupported financial supplement table {table}')
             try:
                 record = PATH.read_json(path)
-                scope, row = record['scope'], record['row']
-                if not isinstance(scope, dict) or scope.keys() != _SCOPE_FIELDS or not isinstance(row, dict):
-                    raise ValueError('expected scope with end_date, secid and ann_date, plus a filing row')
-                period, secid, announced = (scope[field] for field in ('end_date', 'secid', 'ann_date'))
-                if (any(type(value) is not int for value in (period, secid, announced))
-                        or secid < 0 or not _valid_date(period) or not _valid_date(announced) or announced < period):
-                    raise ValueError('invalid filing scope')
-                if type(row.get('secid')) is not int or row['secid'] != secid:
-                    raise ValueError('secid does not match the filing scope as an integer')
-                for field, expected in (('end_date', period), (announcement_field, announced)):
-                    if str(row[field]) != str(expected):
-                        raise ValueError(f'{field} does not match the filing scope')
-                if type(row.get('update_flag')) is not int or row['update_flag'] != _UPDATE_FLAG:
-                    raise ValueError(f'expected update_flag {_UPDATE_FLAG}')
-                if any(not isinstance(value, (str, int, float, bool, type(None))) for value in row.values()):
-                    raise ValueError('filing values must be scalars or null')
+                scope = _filing_scope(record['scope'])
+                period, secid, announced = scope['end_date'], scope['secid'], scope['ann_date']
+                _validate_publication(record.get('published_at'), announced)
                 identity = table, period, secid, announced
                 if identity in seen:
                     raise ValueError(f'duplicate filing scope {identity}')
                 seen.add(identity)
-                self._rows.setdefault((table, period), []).append(row)
+                if ('row' in record) == ('fields' in record):
+                    raise ValueError('expected exactly one filing payload, row or fields')
+                if 'fields' in record:
+                    fields = record['fields']
+                    if not isinstance(fields, dict) or not fields:
+                        raise ValueError('expected a nonempty fields object')
+                    for field, entry in fields.items():
+                        self._add_field(groups, table, scope, field, entry, source=record.get('source'))
+                    continue
+                self._add_row(table, announcement_field, scope, record['row'])
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError(f'{path}: {error}') from error
+
+        legacy = root / 'fields.csv'
+        if legacy.is_file():
+            self._load_legacy_fields(legacy, announcement_fields, groups)
+        for key, records in groups.items():
+            frame = pd.DataFrame(records)
+            if frame.duplicated(['secid', 'end_date', 'ann_date']).any():
+                raise ValueError(f'Duplicate field supplement {key}')
+            self._fields[key] = frame
+
+    def _add_row(self, table: str, announcement_field: str, scope: _FilingScope, row: object) -> None:
+        if not isinstance(row, dict):
+            raise ValueError('expected a filing row object')
+        if type(row.get('secid')) is not int or row['secid'] != scope['secid']:
+            raise ValueError('secid does not match the filing scope as an integer')
+        for field, expected in (('end_date', scope['end_date']), (announcement_field, scope['ann_date'])):
+            if str(row[field]) != str(expected):
+                raise ValueError(f'{field} does not match the filing scope')
+        if type(row.get('update_flag')) is not int or row['update_flag'] != _UPDATE_FLAG:
+            raise ValueError(f'expected update_flag {_UPDATE_FLAG}')
+        if any(not isinstance(value, (str, int, float, bool, type(None))) for value in row.values()):
+            raise ValueError('filing values must be scalars or null')
+        self._rows.setdefault((table, scope['end_date']), []).append(row)
+
+    def _add_field(
+        self, groups: dict[tuple[str, str], list[dict[str, int | float]]],
+        table: str, scope: _FilingScope, field: str, entry: object, *, source: object = None,
+    ) -> None:
+        if not field.isidentifier() or field in _SCOPE_FIELDS | {'_flag', 'update_flag'}:
+            raise ValueError(f'invalid field name {field}')
+        if not isinstance(entry, dict) or entry.keys() - {'value', 'source', 'published_at', 'vendor_ann_dates'}:
+            raise ValueError(f'invalid field supplement {field}')
+        evidence = entry.get('source', source)
+        if not isinstance(evidence, (str, dict)) or not evidence:
+            raise ValueError(f'expected source for field {field}')
+        _validate_publication(entry.get('published_at'), scope['ann_date'])
+        raw = entry['value']
+        if raw in ('withdrawn', 'unresolved'):
+            value = float('nan')
+        elif type(raw) in (float, int) and math.isfinite(raw):
+            value = float(raw)
+        else:
+            raise ValueError(f'invalid value for field {field}')
+        vendor_dates = entry.get('vendor_ann_dates', [])
+        if not isinstance(vendor_dates, list):
+            raise ValueError('vendor_ann_dates must be an array of dates')
+        for reported in vendor_dates:
+            if type(reported) is not int or not _valid_date(reported) or reported < scope['end_date']:
+                raise ValueError(f'invalid vendor announcement date {reported}')
+            self._vendor_exclusions.setdefault((table, field), set()).add((scope['secid'], scope['end_date'], reported))
+        groups.setdefault((table, field), []).append({
+            'secid': scope['secid'], 'end_date': scope['end_date'], 'ann_date': scope['ann_date'],
+            '_flag': _UPDATE_FLAG, field: value,
+        })
+
+    def _load_legacy_fields(
+        self, path: Path, announcement_fields: dict[str, str],
+        groups: dict[tuple[str, str], list[dict[str, int | float]]],
+    ) -> None:
+        """Read pre-JSON field corrections from older installations."""
+        with path.open(encoding='utf-8') as file:
+            for record in csv.DictReader(file):
+                table, field, raw = record['table'], record['field'], record['value']
+                if table not in announcement_fields or int(record['update_flag']) != _UPDATE_FLAG:
+                    raise ValueError(f'{path}: invalid field supplement {record}')
+                scope = _filing_scope({key: int(record[key]) for key in _SCOPE_FIELDS})
+                vendor_dates = record.get('vendor_ann_dates')
+                self._add_field(groups, table, scope, field, {
+                    'value': raw if raw in ('withdrawn', 'unresolved') else float(raw),
+                    'source': record['source'],
+                    'published_at': record.get('published_at') or None,
+                    'vendor_ann_dates': list(map(int, vendor_dates.split('|'))) if vendor_dates else [],
+                })
 
     def append(self, table: str, period: int, frame: pd.DataFrame) -> pd.DataFrame:
         """Append reviewed rows to a read result, preserving the original filings."""
@@ -116,6 +197,14 @@ class FinancialSupplements:
         if rows is None:
             return pd.DataFrame()
         return rows.loc[rows.end_date.isin(quarters)]
+
+    def exclude_vendor_fields(self, table: str, field: str, rows: pd.DataFrame) -> pd.DataFrame:
+        """Exclude only reviewed vendor dates for this field, before adding corrections."""
+        excluded = self._vendor_exclusions.get((table, field))
+        if not excluded:
+            return rows
+        keys = pd.MultiIndex.from_frame(rows[['secid', 'end_date', 'ann_date']])
+        return rows.loc[rows['_flag'].eq(_UPDATE_FLAG) | ~keys.isin(list(excluded))]
 
     def alias(self, rows: pd.DataFrame, asof: int) -> pd.DataFrame:
         """Resolve an issuer only within a financial observation, never in the trading universe."""

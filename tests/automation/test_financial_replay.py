@@ -29,7 +29,7 @@ class ReplayTest(unittest.TestCase):
 
     def test_independent_job_identity_and_registered_factors(self):
         jobs = _continuous()
-        new = {'financial_filings', 'financial_replay', 'financial_fcfe_2026q3'}
+        new = {'financial_filings', 'financial_replay', 'financial_fcfe_2026q3', 'financial_reviewed_disclosures_20261214'}
         existing = {j.key: ('complete', '', 0) for j in jobs if j.identity not in new}
         ready = _remaining(jobs, existing)
         self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], ['financial_filings'])
@@ -47,6 +47,25 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual(job.FactorCalculator.get(name).factor_name, name)
         self.assertNotIn('inday_regain_conf_persist', inventory)
         self.assertNotIn('dtop_stability', inventory)
+
+    def test_reviewed_disclosure_replay_has_an_independent_scope_and_relevant_factors(self):
+        task = next(j for j in _continuous() if j.identity == 'financial_reviewed_disclosures_20261214')
+        first, last = 20220315, 20261214
+        self.assertEqual(task.ranges, [[first, last]])
+        self.assertEqual(task.after, ('financial_replay',))
+        self.assertEqual(task.revision, job._REVIEWED_DISCLOSURES)
+        factor = Mock()
+        factor.stored_dates.return_value = [20250429, 20260429]
+        with (patch.object(job, 'bounds', return_value=(first, last)),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, '_formula_pending') as pending):
+            manifest = job._freeze(self.guard, False, reviewed_disclosures=True)
+        pending.assert_not_called()
+        self.assertEqual(manifest['groups'], {'values': ['liab_equ', 'liab_ta', 'ta_equ'], 'residuals': job._RESIDUALS})
+        self.assertTrue(all(days == [20250429, 20260429] for days in manifest['values'].values()))
+        with patch.object(job, '_run', return_value=('complete', 'verified')) as run:
+            self.assertEqual(job.replay_reviewed_disclosures(self.guard, 0)[0], 'complete')
+        run.assert_called_once_with(self.guard, job._REVIEWED_DISCLOSURES)
 
     def test_fresh_formula_handoff_includes_intraday_blocks_without_a_legacy_plan(self):
         reports = Mock(spec=formula.StageReports, scope=None)

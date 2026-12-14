@@ -24,10 +24,11 @@ from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
 from .financial_indicators import _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['run', 'recover_fcfe']
+__all__ = ['run', 'recover_fcfe', 'replay_reviewed_disclosures']
 
 _REVISION = 'financial_replay_v1'
 _FCFE = 'financial_fcfe_2026q3_v1'
+_REVIEWED_DISCLOSURES = 'financial_reviewed_disclosures_20261214_v1'
 _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
 _ANNOUNCEMENTS = (
     'anndt_phigh', 'outperform_title', 'outperform_titlepct',
@@ -92,10 +93,11 @@ def _formula_pending(guard, recovery):
     return stats, {key: sorted(days) for key, days in blocks.items()}
 
 
-def _freeze(guard, recovery):
+def _freeze(guard, recovery, *, reviewed_disclosures=False):
     # Strict cumulative inputs can change any historical window, even before
     # the first capped period. Compare existing values rather than rewriting ranges.
-    groups = _groups(recovery)
+    groups = ({'values': ['liab_equ', 'liab_ta', 'ta_equ'], 'residuals': _RESIDUALS}
+              if reviewed_disclosures else _groups(recovery))
     values = {}
     first, last = bounds(guard, None, None)
     for name in chain.from_iterable(groups.values()):
@@ -105,7 +107,7 @@ def _freeze(guard, recovery):
         end = min(last or 99991231, 20260930) if not recovery and name.startswith('fcfetop_') else last
         values[name] = ([] if start and end and start > end else
                         list(map(int, factor.stored_dates(start=start, end=end))))
-    stats, blocks = _formula_pending(guard, recovery)
+    stats, blocks = ({}, {}) if reviewed_disclosures else _formula_pending(guard, recovery)
     return {'groups': groups, 'values': values, 'pending_stats': stats, 'pending_blocks': blocks}
 
 
@@ -141,7 +143,7 @@ def _compare(ledger, guard, names, values, factors):
     return True
 
 
-def _prior_risk(ledger) -> tuple[list[int], list[int]]:
+def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
     """Recover the predecessor's publications and earlier replay scopes."""
     def dates(db, name):
         rows = db.execute('SELECT item FROM checkpoints WHERE stage=? OR stage LIKE ?', (name, f'%/{name}'))
@@ -150,7 +152,7 @@ def _prior_risk(ledger) -> tuple[list[int], list[int]]:
     exposures = dates(ledger.db, 'exposure_writes')
     regressions = dates(ledger.db, 'regression_done')
     path = PATH.local / MACHINE.name / 'financial_pit_920985_v1' / 'progress.sqlite'
-    if path.is_file():
+    if inherit_legacy and path.is_file():
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             published = dates(db, 'exposure')
             exposures.update(published)
@@ -174,7 +176,7 @@ def _prior_risk(ledger) -> tuple[list[int], list[int]]:
     return sorted(exposures), sorted(regressions)
 
 
-def _risk_stages(guard, run_stage, ledger_for):
+def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
     """Replay exposures and next-session regressions in causal date order."""
     model = TuShareCNE5_Calculator()
     start, last = bounds(guard, model.START_DATE, None)
@@ -189,7 +191,7 @@ def _risk_stages(guard, run_stage, ledger_for):
     def replay(ledger):
         scope = ledger.read('scope', 'chronology')
         if scope is None:
-            prior, inherited = _prior_risk(ledger)
+            prior, inherited = _prior_risk(ledger, inherit_legacy=inherit_legacy)
             scope = {'exposures': inventory(('exp',), first),
                      'regressions': inventory(('coef', 'res'), first),
                      'prior': prior, 'inherited': inherited}
@@ -343,6 +345,7 @@ def _labels(ledger, guard, regressions):
 
 def _execute(db, guard, reserve, revision):
     recovery = revision == _FCFE
+    reviewed_disclosures = revision == _REVIEWED_DISCLOSURES
 
     def ledger_for(name):
         version = namespace(guard, name, revision)
@@ -367,12 +370,12 @@ def _execute(db, guard, reserve, revision):
             current = DB.load('financial', 'indicator', 20260930, check_na_cols=False)
             if not fcfe_ready(current):
                 return 'waiting on data', '2026Q3 FCFE provider coverage below 80%'
-        manifest = _freeze(guard, recovery)
+        manifest = (_freeze(guard, False, reviewed_disclosures=True) if reviewed_disclosures else _freeze(guard, recovery))
         plan.mark('scope', 'manifest', manifest)
     factors = {name: FactorCalculator.get(name) for name in manifest['values']}
     by_category: dict[str, set[int]] = {}
     if not recovery:
-        by_category['style'] = _risk_stages(guard, run_stage, ledger_for)
+        by_category['style'] = _risk_stages(guard, run_stage, ledger_for, inherit_legacy=not reviewed_disclosures)
         DATAVENDOR.RISK.clear_all()
         regressions = ledger_for('exposure').read('scope', 'regression')
         if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
@@ -446,3 +449,8 @@ def run(guard, _slot: float) -> tuple[str, str]:
 def recover_fcfe(guard, _slot: float) -> tuple[str, str]:
     """Independently revisit the affected FCFE history after the supplier fills 2026Q3."""
     return _run(guard, _FCFE)
+
+
+def replay_reviewed_disclosures(guard, _slot: float) -> tuple[str, str]:
+    """Refresh CNE5 and dependent outputs after the December 14 disclosure review."""
+    return _run(guard, _REVIEWED_DISCLOSURES)

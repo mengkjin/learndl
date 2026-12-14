@@ -1,0 +1,17 @@
+{
+  "scope": {
+    "secid": 920152,
+    "end_date": 20241231,
+    "ann_date": 20250429
+  },
+  "source": "2025-052 original consolidated cash flow 21163204.76 / 108591700 | https://static.cninfo.com.cn/finalpage/2025-04-28/1223383226.PDF#page=112",
+  "published_at": "2025-04-28",
+  "fields": {
+    "ocfps": {
+      "value": 0.1949,
+      "vendor_ann_dates": [
+        20250428
+      ]
+    }
+  }
+}
