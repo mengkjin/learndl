@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import math
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -57,6 +58,23 @@ def _validate_publication(published_at: object, day: int) -> None:
         raise ValueError('PIT date precedes publication')
 
 
+def _read_filings(path: Path) -> Iterator[tuple[_FilingScope, dict[str, object]]]:
+    document = PATH.read_json(path)
+    if not isinstance(document, dict):
+        raise ValueError('expected a financial supplement object')
+    bundled = 'filings' in document
+    filings = document['filings'] if bundled else [document]
+    if bundled and (document.keys() != {'filings'} or not isinstance(filings, list) or not filings):
+        raise ValueError('expected only a nonempty filings array')
+    for record in filings:
+        if not isinstance(record, dict):
+            raise ValueError('expected a filing object')
+        scope = _filing_scope(record['scope'])
+        if bundled and path.stem != str(scope['secid']):
+            raise ValueError(f'filing secid {scope["secid"]} does not match its filename')
+        yield scope, record
+
+
 class FinancialSupplements:
     """Index reviewed filings and field corrections at startup."""
 
@@ -82,24 +100,23 @@ class FinancialSupplements:
             if announcement_field is None:
                 raise ValueError(f'{path}: unsupported financial supplement table {table}')
             try:
-                record = PATH.read_json(path)
-                scope = _filing_scope(record['scope'])
-                period, secid, announced = scope['end_date'], scope['secid'], scope['ann_date']
-                _validate_publication(record.get('published_at'), announced)
-                identity = table, period, secid, announced
-                if identity in seen:
-                    raise ValueError(f'duplicate filing scope {identity}')
-                seen.add(identity)
-                if ('row' in record) == ('fields' in record):
-                    raise ValueError('expected exactly one filing payload, row or fields')
-                if 'fields' in record:
-                    fields = record['fields']
-                    if not isinstance(fields, dict) or not fields:
-                        raise ValueError('expected a nonempty fields object')
-                    for field, entry in fields.items():
-                        self._add_field(groups, table, scope, field, entry, source=record.get('source'))
-                    continue
-                self._add_row(table, announcement_field, scope, record['row'])
+                for scope, record in _read_filings(path):
+                    period, secid, announced = scope['end_date'], scope['secid'], scope['ann_date']
+                    _validate_publication(record.get('published_at'), announced)
+                    identity = table, period, secid, announced
+                    if identity in seen:
+                        raise ValueError(f'duplicate filing scope {identity}')
+                    seen.add(identity)
+                    if ('row' in record) == ('fields' in record):
+                        raise ValueError('expected exactly one filing payload, row or fields')
+                    if 'fields' in record:
+                        fields = record['fields']
+                        if not isinstance(fields, dict) or not fields:
+                            raise ValueError('expected a nonempty fields object')
+                        for field, entry in fields.items():
+                            self._add_field(groups, table, scope, field, entry, source=record.get('source'))
+                        continue
+                    self._add_row(table, announcement_field, scope, record['row'])
             except (KeyError, TypeError, ValueError) as error:
                 raise ValueError(f'{path}: {error}') from error
 

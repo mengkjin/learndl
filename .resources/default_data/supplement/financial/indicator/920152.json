@@ -1,0 +1,72 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20241231,
+        "ann_date": 20250429
+      },
+      "source": "2025-052 original consolidated cash flow 21163204.76 / 108591700 | https://static.cninfo.com.cn/finalpage/2025-04-28/1223383226.PDF#page=112",
+      "published_at": "2025-04-28",
+      "fields": {
+        "ocfps": {
+          "value": 0.1949,
+          "vendor_ann_dates": [
+            20250428
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20241231,
+        "ann_date": 20260429
+      },
+      "source": "2026-054 restated consolidated cash flow 36710571.36 / 108591700 | https://www.bse.cn/disclosure/2026/2026-04-28/27dc9730478142e6b670392c20e7ef05.pdf",
+      "published_at": "2026-04-28",
+      "fields": {
+        "ocfps": {
+          "value": 0.3381,
+          "vendor_ann_dates": [
+            20260428
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20250630,
+        "ann_date": 20250829
+      },
+      "source": "2025-144 original consolidated cash flow -5602988.55 / 111341700 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11410156&stockid=920152",
+      "published_at": "2025-08-28",
+      "fields": {
+        "ocfps": {
+          "value": -0.0503,
+          "vendor_ann_dates": [
+            20250828
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20250630,
+        "ann_date": 20260429
+      },
+      "source": "2026-054 restated consolidated cash flow -4229294.01 / 111341700 confirmed in the 2026 interim comparative | https://www.bse.cn/disclosure/2026/2026-04-28/27dc9730478142e6b670392c20e7ef05.pdf | https://static.cninfo.com.cn/finalpage/2026-08-20/1225487052.PDF#page=67",
+      "published_at": "2026-04-28",
+      "fields": {
+        "ocfps": {
+          "value": -0.038,
+          "vendor_ann_dates": [
+            20260428
+          ]
+        }
+      }
+    }
+  ]
+}

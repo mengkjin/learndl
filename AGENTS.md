@@ -34,6 +34,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Factors: follow patterns under `src.res.factor` — choose the appropriate `FactorCalculator` subclass and implement `calc_factor(self, date: int)`. The metaclass registers concrete calculators.
 - Respect existing cleaning choices: forward-fill → winsorize → industry neutralize → z-score.
 - Point-in-time discipline for fundamental data: use `BS.qtr()` / `BS.ttm()`, never period-end raw values.
+- 财务冲突按证券、报告期、字段和实际披露版本取证。人工修正写入对应的 `<table>/<secid>.json`，并验证修正前后的 PIT 查询。取证、入库要求和历史验收见[财务数据冲突处理](doc/workflows/financial_pit_review.md)。
 
 ## Historical data maintenance
 

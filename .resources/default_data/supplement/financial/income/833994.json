@@ -1,0 +1,56 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 833994,
+        "end_date": 20200930,
+        "ann_date": 20201030
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6699239&stockid=833994",
+        "evidence": "2020 Q3 consolidated income statement, January through September column"
+      },
+      "row": {
+        "secid": 833994,
+        "ts_code": "833994.BJ",
+        "end_date": "20200930",
+        "ann_date": "20201030",
+        "f_ann_date": "20201030",
+        "report_type": "1",
+        "comp_type": "1",
+        "end_type": "3",
+        "update_flag": 99,
+        "total_revenue": 1732534334.45,
+        "revenue": 1732534334.45,
+        "total_cogs": 1602087049.06,
+        "oper_cost": 1369223301.2,
+        "biz_tax_surchg": 7150550.45,
+        "sell_exp": 38498985.31,
+        "admin_exp": 88437989.35,
+        "rd_exp": 78462807.73,
+        "fin_exp": 20313415.02,
+        "fin_exp_int_exp": 15789632.71,
+        "fin_exp_int_inc": 1320755.74,
+        "oth_income": 7558527.53,
+        "credit_impa_loss": -672273.15,
+        "assets_impair_loss": -718490.06,
+        "asset_disp_income": -4468011.35,
+        "operate_profit": 132147038.36,
+        "non_oper_income": 676468.16,
+        "non_oper_exp": 2020261.17,
+        "total_profit": 130803245.35,
+        "income_tax": 13659204.29,
+        "n_income": 117144041.06,
+        "continued_net_profit": 117144041.06,
+        "minority_gain": 14556989.65,
+        "n_income_attr_p": 102587051.41,
+        "oth_compr_income": -1078479.59,
+        "t_compr_income": 116065561.47,
+        "compr_inc_attr_p": 101760020.81,
+        "compr_inc_attr_m_s": 14305540.66,
+        "basic_eps": 1.67,
+        "diluted_eps": 1.67
+      }
+    }
+  ]
+}

@@ -58,6 +58,16 @@
     - configs/algo/opt_portfolio/
     - scripts/3_factor/
 
+- doc: doc/workflows/financial_pit_review.md
+  sources:
+    - .resources/default_data/mapping/financial/issuer_history.csv
+    - .resources/default_data/supplement/financial/
+    - src/data/loader/financial_data.py
+    - src/data/loader/financial_reconciliation.py
+    - src/data/loader/financial_supplements.py
+    - configs/automation/continuous.yaml
+    - tests/test_financial_supplements.py
+
 - doc: src/res/factor/fmp/annual_inputs.md
   sources:
     - src/res/factor/fmp/annual_inputs.py

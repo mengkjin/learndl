@@ -19,6 +19,12 @@ __all__ = ['FinancialSupplementsTest']
 _ROOT = PATH.resource / 'default_data' / 'supplement' / 'financial'
 
 
+def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict[str, str | int | float | bool | None]:
+    filings = PATH.read_json(_ROOT / table / f'{secid}.json')['filings']
+    scope = {'secid': secid, 'end_date': period, 'ann_date': announced}
+    return next(record['row'] for record in filings if record['scope'] == scope)
+
+
 class FinancialSupplementsTest(unittest.TestCase):
     def test_opening_capital_uses_reviewed_vendor_date_exclusions(self):
         with TemporaryDirectory() as temp:
@@ -134,7 +140,7 @@ class FinancialSupplementsTest(unittest.TestCase):
             loaded = FinancialSupplements(root, {'indicator': 'ann_date'})
             self.assertEqual(loaded.field_rows('indicator', 'ocfps', (20241231,)).iloc[0].ocfps, 0.3381)
 
-    def test_legacy_csv_and_json_field_records_match_and_duplicates_fail(self):
+    def test_bundled_and_legacy_field_records_match_and_duplicates_fail(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             legacy = root / 'legacy'
@@ -146,35 +152,61 @@ class FinancialSupplementsTest(unittest.TestCase):
                 'indicator,920152,20241231,20260501,ocfps,withdrawn,99,withdrawal\n'
             )
             (legacy / 'fields.csv').write_text(csv_text)
+            filings = []
             for day, field in (
                 (20260429, dict(value=0.3381, source='reviewed filing', published_at='2026-04-28',
                                 vendor_ann_dates=[20260428])),
                 (20260501, dict(value='withdrawn', source='withdrawal')),
             ):
-                PATH.dump_json({
+                filing = {
                     'scope': {'secid': 920152, 'end_date': 20241231, 'ann_date': day},
                     'fields': {'ocfps': field},
-                }, modern / 'indicator' / f'20241231-920152-{day}.json')
-            csv_loader = FinancialSupplements(legacy, {'indicator': 'ann_date'})
-            json_loader = FinancialSupplements(modern, {'indicator': 'ann_date'})
+                }
+                filings.append(filing)
+                PATH.dump_json(filing, modern / 'indicator' / f'20241231-920152-{day}.json')
+            bundled = root / 'bundled'
+            PATH.dump_json({'filings': filings}, bundled / 'indicator' / '920152.json')
+            announcement_fields = {'indicator': 'ann_date'}
+            bundled_loader = FinancialSupplements(bundled, announcement_fields)
             dates = (20241231,)
             table, field = 'indicator', 'ocfps'
-            pd.testing.assert_frame_equal(csv_loader.field_rows(table, field, dates),
-                                          json_loader.field_rows(table, field, dates))
-            self.assertEqual(csv_loader.events(table, dates), json_loader.events(table, dates))
             vendor = pd.DataFrame([
                 dict(secid=920152, end_date=20241231, ann_date=20260428, _flag=1, ocfps=0.3381),
                 dict(secid=1, end_date=20241231, ann_date=20260428, _flag=1, ocfps=0.4),
             ])
-            pd.testing.assert_frame_equal(csv_loader.exclude_vendor_fields(table, field, vendor),
-                                          json_loader.exclude_vendor_fields(table, field, vendor))
-            (modern / 'fields.csv').write_text(csv_text)
+            for previous in (legacy, modern):
+                with self.subTest(previous=previous.name):
+                    previous_loader = FinancialSupplements(previous, announcement_fields)
+                    pd.testing.assert_frame_equal(previous_loader.field_rows(table, field, dates),
+                                                  bundled_loader.field_rows(table, field, dates))
+                    self.assertEqual(previous_loader.events(table, dates), bundled_loader.events(table, dates))
+                    pd.testing.assert_frame_equal(previous_loader.exclude_vendor_fields(table, field, vendor),
+                                                  bundled_loader.exclude_vendor_fields(table, field, vendor))
+            (bundled / 'fields.csv').write_text(csv_text)
             with self.assertRaisesRegex(ValueError, 'Duplicate field supplement'):
-                FinancialSupplements(modern, {'indicator': 'ann_date'})
+                FinancialSupplements(bundled, announcement_fields)
+            PATH.dump_json({'filings': filings}, modern / 'indicator' / '920152.json')
+            with self.assertRaisesRegex(ValueError, 'duplicate filing scope'):
+                FinancialSupplements(modern, announcement_fields)
+
+    def test_bundle_requires_nonempty_filings_for_its_filename_secid(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'indicator' / '920152.json'
+            PATH.dump_json({'filings': []}, path)
+            with self.assertRaisesRegex(ValueError, 'nonempty filings array'):
+                FinancialSupplements(root, {'indicator': 'ann_date'})
+            PATH.dump_json({'filings': [{
+                'scope': {'secid': 920809, 'end_date': 20220930, 'ann_date': 20221203},
+                'source': 'reviewed filing',
+                'fields': {'debt_to_eqt': {'value': 1.4445}},
+            }]}, path, overwrite=True)
+            with self.assertRaisesRegex(ValueError, 'filing secid 920809 does not match its filename'):
+                FinancialSupplements(root, {'indicator': 'ann_date'})
 
     def test_startup_balance_supplement_is_visible_from_its_announcement(self):
         period = 20191231
-        row = PATH.read_json(_ROOT / 'balance' / '20191231-600816-20200430.json')['row']
+        row = _supplement_row('balance', 600816, period, 20200430)
         original = pd.DataFrame([
             dict(row, update_flag='1'),
             dict(row, update_flag='1', comp_type='2', money_cap=None),
@@ -200,7 +232,7 @@ class FinancialSupplementsTest(unittest.TestCase):
 
     def test_indicator_supplement_preserves_original_code_and_disclosure_date(self):
         period, announced, secid = 20240630, 20240829, 302132
-        row = PATH.read_json(_ROOT / 'indicator' / '20240630-302132-20240829.json')['row']
+        row = _supplement_row('indicator', secid, period, announced)
         self.assertEqual(row['ts_code'], '300114.SZ')
         original = pd.DataFrame([
             dict(row, update_flag='1'),

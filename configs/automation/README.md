@@ -258,6 +258,10 @@ affected 504-session covariance and specific-risk windows, residual factors,
 announcement returns, 5/10/20-session residual labels and corresponding
 `style`, `y` and `y_lag0` blocks. Price returns remain intact.
 
+For new reviewed financial corrections, verify the data and determine
+which persisted outputs need repair using the
+[financial PIT review workflow](../../doc/workflows/financial_pit_review.md).
+
 `financial_reviewed_disclosures_20261214` applies the December 14 PIT
 corrections to existing CNE5 history after `financial_replay`. Its frozen
 range is 2022-03-15 through 2026-12-14 and includes the label lookback before

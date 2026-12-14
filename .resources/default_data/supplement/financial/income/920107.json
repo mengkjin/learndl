@@ -1,0 +1,115 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920107,
+        "end_date": 20250630,
+        "ann_date": 20260729
+      },
+      "source": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107",
+      "fields": {
+        "admin_exp": {
+          "value": 14374670.26
+        },
+        "biz_tax_surchg": {
+          "value": 2225127.84
+        },
+        "fin_exp": {
+          "value": 3783552.85
+        },
+        "income_tax": {
+          "value": 9469017.16
+        },
+        "n_income": {
+          "value": 61113486.16
+        },
+        "n_income_attr_p": {
+          "value": 61113468.48
+        },
+        "oper_cost": {
+          "value": 260355854.57
+        },
+        "operate_profit": {
+          "value": 71546034.42
+        },
+        "rd_exp": {
+          "value": 22700092.46
+        },
+        "revenue": {
+          "value": 412697163.73
+        },
+        "sell_exp": {
+          "value": 36336355.42
+        },
+        "total_cogs": {
+          "value": 349071345.27
+        },
+        "total_profit": {
+          "value": 70582503.32
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920107,
+        "end_date": 20251231,
+        "ann_date": 20260804
+      },
+      "source": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12156992&stockid=920107",
+      "fields": {
+        "rd_exp": {
+          "value": 41819348.36
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920107,
+        "end_date": 20260630,
+        "ann_date": 20260729
+      },
+      "source": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12463648&stockid=920107",
+      "fields": {
+        "admin_exp": {
+          "value": 16305073.94
+        },
+        "biz_tax_surchg": {
+          "value": 2684917.11
+        },
+        "fin_exp": {
+          "value": 8596628.46
+        },
+        "income_tax": {
+          "value": 8244746.43
+        },
+        "n_income": {
+          "value": 62181878.2
+        },
+        "n_income_attr_p": {
+          "value": 62615955.29
+        },
+        "oper_cost": {
+          "value": 281860829.41
+        },
+        "operate_profit": {
+          "value": 70759569.7
+        },
+        "rd_exp": {
+          "value": 20420425.62
+        },
+        "revenue": {
+          "value": 435352454.57
+        },
+        "sell_exp": {
+          "value": 31877931.86
+        },
+        "total_cogs": {
+          "value": 371230534.99
+        },
+        "total_profit": {
+          "value": 70426624.63
+        }
+      }
+    }
+  ]
+}
