@@ -14,7 +14,7 @@ FUTURE_DAYS = 21
 PRIOR_DIM = 16
 
 
-def fill_history_gaps(day: Tensor) -> None:
+def fill_history_gaps(day: Tensor, *, absent: Tensor | None = None) -> None:
     """Fill absent bars on the encoder's private copy using the last close and zero turnover.
 
     A repeated high/low would invent intraday movement. Keep partial, malformed
@@ -24,7 +24,9 @@ def fill_history_gaps(day: Tensor) -> None:
     if day.ndim != 3 or day.shape[-1] != 6:
         raise ValueError('Expected a JEPA history panel [stocks, dates, 6]')
     missing = day.isnan().all(-1)
-    missing &= ~missing.all(0)
+    missing = missing & ~missing.all(0)
+    if absent is not None:
+        missing &= absent
     prices, turnover = day[..., :5], day[..., 5]
     prices.masked_fill_(prices <= 0, torch.nan)
     turnover.masked_fill_(turnover < 0, torch.nan)

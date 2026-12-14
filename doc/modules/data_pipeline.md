@@ -241,6 +241,8 @@ Early cash-flow filings are sparse in the local archive. A single-period read of
 
 `DATAVENDOR` loads reviewed filing supplements at startup from `.resources/default_data/supplement/financial/<table>/*.json`. Balance sheets, income statements, cash-flow statements, and financial indicators use the same format. Each file supplies the complete `row` with `update_flag` set to `99`, a `scope` with `secid`, `end_date`, and the point-in-time `ann_date`, and can record source provenance. For the three statements, the scope's announcement date matches the row's `f_ann_date`. Indicators use `ann_date`.
 
+Reviewed field-level corrections live in [fields.csv](../../.resources/default_data/supplement/financial/fields.csv). They enter only the requested field's selection, with the same disclosure cutoff and flag priority. A withdrawal or unresolved review suppresses the value from that day until a subsequent filing. [Issuer history](../../.resources/default_data/mapping/financial/issuer_history.csv) bridges reports for periods before the successor listing. Financial queries use the old ID until listing and the successor ID from listing. The trading universe and quotes keep their own identities.
+
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
 Financial accessors append supplemental rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.
@@ -417,6 +419,25 @@ from src.data.download import TushareDataDownloader
 TushareDataDownloader.update()           # incremental update of all registered fetchers
 TushareDataDownloader.rollback(date)     # rollback to a specific date
 ```
+All existing Tushare offset downloads, including the nine financial endpoints,
+use [TushareIterateFetcher](../../src/data/download/tushare/basic/fetcher.py).
+Pages overlap by one row and advance by the actual result length. A separate
+probe verifies the end. Repeated pages, unstable boundaries, malformed
+schemas and wrong report periods fail the query. Resume caches include
+the paging strategy and raw pages. Incompatible caches restart just that
+query. Per-call page budgets count newly accepted pages.
+
+[Financial downloads](../../src/data/download/tushare/basic/financial.py)
+use the latest complete vendor snapshot. No extra historical rows or
+`.filing_history` links are created. Coverage changes are diagnostic.
+Malformed or unexpectedly empty responses never displace a stored partition.
+The writer checks for a concurrent daily publication before replacement.
+For the audited 2002–2024 main-business annuals exceeding offset 100000,
+fetch P/D/I/S separately and verify the accessible unfiltered rows including
+multiplicities. An unknown overflow or overflowing slice raises
+`TushareOffsetError` with its filters and cursor. Never treat the ceiling as EOF.
+See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
+
 Fetcher tasks live in `download/tushare/task/t*.py` and are discovered dynamically via `TushareFetcher.load_tasks()`.
 
 ### Sell-side SQL (`download/sellside/from_sql.py`)

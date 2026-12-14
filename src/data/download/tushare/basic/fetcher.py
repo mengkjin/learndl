@@ -23,6 +23,7 @@ Concrete fetcher base classes
 from __future__ import annotations
 import shutil
 import time
+from hashlib import sha256
 import numpy as np
 import pandas as pd
 from requests.exceptions import Timeout as RequestTimeout
@@ -38,13 +39,21 @@ from src.proj.util.functional.handler import retry_call
 from .core import TS
 
 __all__ = [
-    'IterateFetchPageLimit' ,
+    'IterateFetchPageLimit', 'TushareIterateFetcher', 'TushareOffsetError',
     'TushareFetcher' , 'InfoFetcher' , 'TimeSeriesFetcher' , 
     'TradeDataFetcher' , 'DayFetcher' , 'WeekFetcher' , 'MonthFetcher' , 
     'FinaFetcher' , 'RollingFetcher']
 
 T = TypeVar('T')
 TushareDbTarget : TypeAlias = Literal['info' , 'time_series' , 'date' , 'fina' , 'rolling' , 'fundport' , '']
+
+class _InvalidResponse(ValueError):
+    """No data received. A retry can reuse the validated prefix."""
+
+
+class TushareOffsetError(ValueError):
+    """The endpoint needs a smaller, explicitly partitioned query."""
+
 
 class IterateFetchPageLimit(Exception):
     """Paginated fetch stored ``max_fetch_times`` frames and the next page is still non-empty."""
@@ -96,7 +105,10 @@ class TushareIterateFetcher(Base.BoundLogger):
 
     def __init__(
         self , fetcher_name : str , tushare_api : Callable[..., T] , limit : int = 2000 , * ,
-        max_fetch_times : int = -1 , breakpoint : bool = True , 
+        max_fetch_times : int = -1 , breakpoint : bool = True ,
+        checkpoint: Callable[[], None] | None = None, validate_page: Callable[[pd.DataFrame], None] | None = None,
+        max_offset: int | None = None, request_name: str | None = None, already_locked: bool = False,
+        verify_continuity: bool = True, resume_identity: str | None = None,
         indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs
     ):
         """
@@ -119,6 +131,14 @@ class TushareIterateFetcher(Base.BoundLogger):
         self.fetcher_name = fetcher_name
         self.tushare_api = tushare_api
 
+        if limit < (2 if verify_continuity else 1):
+            raise ValueError('Page size too small to advance')
+        self.checkpoint = checkpoint
+        self.validate_page = validate_page
+        self.max_offset = max_offset
+        self.already_locked = already_locked
+        self.resume_identity = resume_identity
+        self.overlap = int(verify_continuity)
         self.limit = limit
         self.max_fetch_times = max_fetch_times
         self.kwargs = kwargs
@@ -126,7 +146,7 @@ class TushareIterateFetcher(Base.BoundLogger):
         self.breakpoint = breakpoint
         self.cache_root = self.base_path
 
-        self.api_name = TS.get_func_name(self.tushare_api)
+        self.api_name = request_name or TS.get_func_name(self.tushare_api)
         kwargs_str = '_'.join([f'{k}={v}' for k, v in sorted(self.kwargs.items() , key = lambda x: x[0])])
         self.breakpoint_path = self.base_path.joinpath(self.fetcher_name , self.api_name , kwargs_str)
 
@@ -231,6 +251,8 @@ class TushareIterateFetcher(Base.BoundLogger):
         if not self.breakpoint:
             return
         self.init_path()
+        if not self.metadata_path.exists():
+            self.init_metadata()
         keep_names = {f'bkpt.{offset}.feather' for offset in datas}
         for path in self.breakpoint_path.glob('bkpt.*.feather'):
             if path.name not in keep_names:
@@ -240,6 +262,8 @@ class TushareIterateFetcher(Base.BoundLogger):
         metadata = {
             'save_time' : CALENDAR.now().timestamp(),
             'next_offset' : next_offset,
+            'paging': [2, self.limit, self.overlap],
+            'resume_identity': self.resume_identity,
             'breakpoints' : list(datas.keys()),
         }
         self.append_metadata(metadata)
@@ -255,68 +279,128 @@ class TushareIterateFetcher(Base.BoundLogger):
         if not metadata:
             self.init_metadata()
             return 0 , {}
-        if 'next_offset' in metadata and 'breakpoints' in metadata:
+        if 'next_offset' not in metadata:
+            return 0, {}
+        try:
+            if metadata.get('paging') != [2, self.limit, self.overlap]:
+                raise ValueError('legacy or incompatible paging strategy')
+            if metadata.get('resume_identity') != self.resume_identity:
+                raise ValueError('destination changed since the cached download began')
+            dfs: dict[int, pd.DataFrame] = {}
+            next_offset = 0
+            for key in metadata['breakpoints']:
+                offset = int(key)
+                if offset != next_offset or offset in dfs:
+                    raise ValueError('non-contiguous cached pages')
+                page = Load.df(self.breakpoint_path / f'bkpt.{offset}.feather', key_column=None)
+                if page.empty or (dfs and len(page) <= self.overlap):
+                    raise ValueError('empty cached page')
+                self._check(page, dfs, offset)
+                dfs[offset] = page
+                next_offset = offset + len(page) - self.overlap
+            return next_offset, dfs
+        except Exception as exc:
+            self.logger.warning(f'{self} restarting incomplete query: {exc}')
+            self.remove_path()
+            return 0, {}
+
+    def _check(self, page: pd.DataFrame, pages: dict[int, pd.DataFrame], offset: int):
+        if not len(page.columns) or not page.columns.is_unique:
+            raise _InvalidResponse(f'{self}: no columns or duplicate columns at offset={offset}')
+        if self.validate_page:
+            self.validate_page(page)
+        if not pages:
+            return
+        previous = pages[next(reversed(pages))]
+        if not page.columns.equals(previous.columns):
+            raise ValueError(f'{self}: inconsistent page columns at offset={offset}')
+        if self.overlap:
             try:
-                dfs = {}
-                for bkpt in metadata['breakpoints']:
-                    p = self.breakpoint_path.joinpath(f'bkpt.{bkpt}.feather')
-                    dfs[int(bkpt)] = Load.df(p)
-                next_offset = int(metadata['next_offset'])
-                if dfs:
-                    last = max(dfs)
-                    expected = last + self.limit
-                    if next_offset != expected:
-                        # A previous cap handler stored offset + limit and skipped one page.
-                        self.logger.warning(
-                            f'{self} resume offset {next_offset} does not follow last page {last} , use {expected}')
-                        next_offset = expected
-                self.logger.success(f'Loaded {self} from {self.breakpoint_path} , next_offset={next_offset}')
-                return next_offset , dfs
-            except Exception as e:
-                self.logger.error(f'Error loading breakpoint: {e}')
-                self._remove_tree(self.breakpoint_path)
-                self.init_path()
-                self.init_metadata()
-                return 0 , {}
-        return 0 , {}
+                pd.testing.assert_frame_equal(previous.tail(1).reset_index(drop=True),
+                                              page.head(1).reset_index(drop=True),
+                                              check_dtype=False, check_exact=True)
+            except AssertionError as exc:
+                raise ValueError(f'{self}: unstable or ignored offset={offset}') from exc
+
+    def _request(self, offset: int, size: int) -> pd.DataFrame:
+        if self.checkpoint:
+            self.checkpoint()
+        label = (f'Tushare OFFSET LIMIT: {self.fetcher_name}/{self.api_name} {self.kwargs} '
+                 f'offset={offset}, limit={size}. Adjust query partitions (请调整查询分片)')
+        if self.max_offset is not None and offset > self.max_offset:
+            raise TushareOffsetError(f'{label} (max offset={self.max_offset})')
+        call = self.tushare_api if self.already_locked else TS.locked(self.tushare_api)
+
+        def request():
+            try:
+                return call(**self.kwargs, offset=offset, limit=size)
+            except Exception as exc:
+                if 'offset' in str(exc).lower():
+                    return TushareOffsetError(f'{label}: {exc}')
+                raise
+
+        result = retry_call(request)
+        if isinstance(result, TushareOffsetError):
+            raise result
+        if not isinstance(result, pd.DataFrame):
+            raise TypeError(f'{self}: expected DataFrame at offset={offset}')
+        return result
+
+    def probe(self, offset: int) -> pd.DataFrame:
+        """Read a validation sample without advancing the resume cursor."""
+        page = self._request(offset, self.limit)
+        self._check(page, {}, offset)
+        return page
+
+    @staticmethod
+    def _digest(page: pd.DataFrame):
+        return sha256(pd.util.hash_pandas_object(page, index=False).to_numpy().tobytes()).digest()
 
     def fetch(self) -> pd.DataFrame:
-        """iterate fetch from tushare"""
-        if self.breakpoint:
-            offset , dfs = self.load_breakpoint()
-        else:
-            self.sweep_expired(self.cache_root)
-            offset , dfs = 0 , {}
+        """Keep raw pages for boundary validation and remove only verified overlaps."""
+        offset, pages = self.load_breakpoint()
+        seen = {self._digest(frame) for frame in pages.values()}
         fetched = 0
-        while True:
-            # Count pages stored in this call. Restored breakpoint frames must not
-            # consume the cap, otherwise a resume raises before the next page.
-            if self.max_fetch_times > 0 and fetched >= self.max_fetch_times:
-                self.save_breakpoint(dfs , offset)
-                raise IterateFetchPageLimit(f'{self} got more than {self.max_fetch_times} dfs')
-            try:
-                ret = retry_call(TS.locked(self.tushare_api) , () , self.kwargs | {'offset' : offset , 'limit' : self.limit})
-                if isinstance(ret, pd.DataFrame) and len(ret.columns) == 0:
-                    raise ValueError(f'{self.fetcher_name}: Tushare returned no columns at offset={offset}; download failed')
-            except Exception:
-                self.save_breakpoint(dfs , offset)
-                raise
-            if not isinstance(ret , pd.DataFrame):
-                raise TypeError(f'{self} must return a pd.DataFrame, but got {ret}')
-            if ret.empty:
-                break
-            ret = ret.dropna(axis=1, how='all')
-            if not ret.empty:
-                dfs[offset] = ret
+        try:
+            while True:
+                if self.max_fetch_times > 0 and fetched >= self.max_fetch_times:
+                    raise IterateFetchPageLimit(f'{self} hit {self.max_fetch_times} pages')
+                if len(pages) >= 20000:
+                    raise ValueError(f'{self}: excessive page count, check query partitions')
+                page = self._request(offset, self.limit)
+                self._check(page, pages, offset)
+                if page.empty:
+                    break
+                if pages and self.overlap and len(page) == 1:
+                    end = self._request(offset + 1, 1)
+                    if len(end) or not end.columns.equals(page.columns):
+                        raise ValueError(f'{self}: unconfirmed end of data at offset={offset + 1}')
+                    break
+                fingerprint = self._digest(page)
+                if fingerprint in seen:
+                    raise ValueError(f'{self}: repeated page at offset={offset}')
+                seen.add(fingerprint)
+                pages[offset] = page
+                offset += len(page) - self.overlap
                 fetched += 1
-            offset += self.limit
-        if dfs:
-            all_df = pd.concat([df for df in dfs.values() if not df.empty])
-            all_df = all_df.reset_index([idx for idx in all_df.index.names if idx is not None] , drop = False).reset_index(drop = True)
+        except _InvalidResponse:
+            if pages:
+                self.save_breakpoint(pages, offset)
+            raise
+        except (ValueError, TypeError):
+            # An invalid boundary cannot be fixed by replaying the same stale prefix.
             self.remove_path()
-            return all_df
+            raise
+        except Exception:
+            if pages:
+                self.save_breakpoint(pages, offset)
+            raise
         self.remove_path()
-        return ret.iloc[:0].copy()
+        if not pages:
+            return page
+        return pd.concat([frame.iloc[self.overlap if i else 0:] for i, frame in enumerate(pages.values())],
+                         ignore_index=True)
+
 
 class TushareFetcher(Base.BoundLogger , metaclass=TushareFetcherMeta):
     """base class of TushareFetcher"""
@@ -533,7 +617,7 @@ class TushareFetcher(Base.BoundLogger , metaclass=TushareFetcherMeta):
             try:
                 new_dates = self.update_dates(dates)
                 updated_dates = np.concatenate([updated_dates , new_dates])
-            except (RequestTimeout, TimeoutError):
+            except (RequestTimeout, TimeoutError, TushareOffsetError):
                 # Preserve the exception type for the dedicated failure handler.
                 raise
             except Exception as e:

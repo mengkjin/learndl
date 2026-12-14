@@ -16,14 +16,12 @@ from src.automation.maintenance_work import _continuous
 
 class FinancialIndicatorsTest(unittest.TestCase):
     def test_factor_inventory_and_stage_contract(self):
-        declaration, = [item for item in _continuous() if item.identity == 'financial_indicators_2025']
-        self.assertEqual(declaration.revision, job._REVISION)
-        self.assertEqual(declaration.after, ('factor_formula_repair',))
-        factors = [name for group in job._INPUTS.values() for name in group]
-        self.assertEqual(len(factors), len(set(factors)))
-        categories = {job.FactorCalculator.get(name).category1 for name in factors}
-        blocks = {f'blocks/{frame}/{key}' for frame in job._FRAMES for key in categories}
-        self.assertEqual(set(declaration.stages or {}), {'values', 'statistics'} | blocks)
+        from src.automation.maintenance_jobs import financial_replay
+        tasks = {item.identity for item in _continuous()}
+        self.assertFalse(tasks & {'financial_indicators_2025', 'financial_pit_920985'})
+        inventory = set().union(*financial_replay._groups(False).values())
+        self.assertTrue({'liab_equ', 'liab_ta', 'ta_equ'} <= inventory)
+        self.assertTrue(set().union(*job._INPUTS.values()) <= inventory)
 
     def test_frozen_scope_uses_only_disputes_at_the_highest_flag(self):
         raw = pd.DataFrame(dict(secid=[920985, 920985, 920030, 920030, 1, 1], ann_date=20250425,

@@ -97,12 +97,14 @@ class JepaDataTest(TestCase):
         day[7, 110, 0] = torch.nan  # Partial bars cannot be treated as absent sessions.
         day[8, 60, 1] = 0
         day[9, 61, 5] = -1
+        day[10, 62] = torch.nan
+        day[10, 62, 0] = torch.inf
         day[0, 125] = torch.nan
         original = day.clone()
         module.setup_loader_static()
         batch = module.train_dataloader()[0]
         rows = batch.i[:, 0]
-        self.assertEqual(set(range(68)) - set(rows.tolist()), {1, 2, 3, 4, 6, 7, 8, 9})
+        self.assertEqual(set(range(68)) - set(rows.tolist()), {1, 2, 3, 4, 6, 7, 8, 9, 10})
         assert isinstance(batch.x, torch.Tensor)
         self.assertTrue(batch.x.isfinite().all())
         torch.testing.assert_close(batch.x[0, 100:106, :5], original[0, 99, 1].expand(6, 5))

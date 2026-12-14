@@ -138,5 +138,23 @@ def corroborated_values(candidates: pd.DataFrame, field: str, date: int, stateme
             return pd.Series(dtype=float)
         match &= np.isclose(joined.fcff.to_numpy(dtype=float, na_value=np.nan), joined.free_cashflow,
                             rtol=0, atol=0.00005)
+    if field == 'fcfe' and '_vendor_code' in joined:
+        # A vendor may revise both cash-flow metrics on the current Beijing
+        # ticker while still returning the former ticker. Exact statement
+        # corroboration always wins. Otherwise require both aliases to agree
+        # independently with the same reported net borrowing.
+        primary = joined.secid.astype(str) + '.BJ'
+        codes = joined._vendor_code.astype('string')
+        delta = (joined.fcfe - joined.fcff).to_numpy(dtype=float, na_value=np.nan)
+        borrowing = (joined._reference - joined.free_cashflow).to_numpy(dtype=float, na_value=np.nan)
+        aligned = np.isfinite(delta) & np.isclose(delta, borrowing, atol=.00011, rtol=0)
+        evidence_rows = joined.assign(_aligned=aligned, _exact=match)
+        groups = evidence_rows.groupby(_KEYS)
+        fallback = (joined.secid.between(920000, 929999) & codes.eq(primary)
+                    & groups['_vendor_code'].transform('size').eq(2)
+                    & groups['_vendor_code'].transform('nunique').eq(2)
+                    & groups.fcff.transform('nunique').eq(2)
+                    & groups['_aligned'].transform('all') & ~groups['_exact'].transform('any'))
+        match |= fallback.to_numpy(dtype=bool, na_value=False)
     matched = joined.loc[pd.Series(match, index=joined.index), [*_KEYS, field]].drop_duplicates()
     return matched.loc[~matched.duplicated(subset=_KEYS, keep=False)].set_index('secid')[field]

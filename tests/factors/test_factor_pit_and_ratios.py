@@ -120,7 +120,9 @@ class DisclosureTest(unittest.TestCase):
         pairs = [(1, period) for period in periods[-2:]] + [(2, period) for period in periods]
         history = pd.DataFrame({'revenue': [40., 50., 10., 20., 30., 40., 50.]},
                                index=pd.MultiIndex.from_tuples(pairs, names=['secid', 'end_date']))
-        with patch.object(fin.IS, '_get_data_qtr_hist', return_value=history):
+        cumulative = history.groupby(['secid', history.index.get_level_values('end_date') // 10000]).cumsum()
+        with (patch.object(fin.IS, '_get_data_acc_hist', return_value=cumulative),
+              patch.object(fin.IS, '_get_data_qtr_hist', return_value=history)):
             ttm = fin.IS.ttm('revenue', 20240501, 5)
             yoy = fin.IS.yoy('revenue', 20240501, 5, yoy_method='qtr')
         self.assertEqual(ttm.loc[(2, 20240331), 'revenue'], 140.)

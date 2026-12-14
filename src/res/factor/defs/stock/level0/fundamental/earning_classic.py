@@ -3,6 +3,7 @@ Classic earning factors for stock level0
 """
 
 from __future__ import annotations
+import pandas as pd
 import polars as pl
 
 from src.data import DATAVENDOR
@@ -45,13 +46,16 @@ class npro_core_ratio(EarningFactor):
     description = '核心净利润占比'
     
     def calc_factor(self, date: int):
-        npro = DATAVENDOR.get_fin_latest('npro@ttm' , date)
-        gp = DATAVENDOR.get_fin_latest('gp@ttm' , date)
-        subtracts = [DATAVENDOR.get_fin_latest(expr , date).reindex(gp.index).fillna(0) 
-                    for expr in ['is@biz_tax_surchg@ttm' , 'is@sell_exp@ttm' , 'is@admin_exp@ttm' , 'is@fin_exp@ttm' , 'is@rd_exp@ttm']]
-        core = gp - sum(subtracts)
-        return core / npro.where(npro.ne(0))
-    
+        expenses = ['biz_tax_surchg', 'sell_exp', 'admin_exp', 'fin_exp', 'core_rd_exp']
+        fields = ['npro', 'gp', *(f'is@{item}' for item in expenses)]
+        # Align by both issuer and period. A missing expense is not evidence of zero.
+        snapshots = [DATAVENDOR.get_fin_hist(f'{field}@ttm', date, 1).iloc[:, 0].rename(field)
+                     for field in fields]
+        frame = pd.concat(snapshots, axis=1).sort_index().groupby('secid').tail(1)
+        core = frame.gp - frame.iloc[:, 2:].sum(axis=1, min_count=len(expenses))
+        return (core / frame.npro.where(frame.npro.ne(0))).droplevel('end_date')
+
+
 class gp_margin_qtr(EarningFactor):
     init_date = 20110101
     description = '单季度毛利润除以营业收入(毛利率)'
