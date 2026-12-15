@@ -26,6 +26,40 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_2024_futures_inventory_uses_original_then_restatement(self):
+        balance = DATAVENDOR.BS
+        period = 20241231
+        filings = ((600927, 20250424, 945616394.44), (603093, 20250311, 204125849.26))
+        raw = pd.DataFrame([
+            dict(secid=secid, end_date=period, f_ann_date=announced, update_flag=0,
+                 comp_type=kind, inventories=value, total_assets=1000.)
+            for secid, announced, amount in filings
+            for kind, value in ((2, np.nan), (7, amount))
+        ]).set_index('end_date')
+        before = raw.copy()
+        cases = {
+            600927: [(20250423, None), (20250424, 945616394.44), (20251206, 945616394.44), (20251207, None)],
+            603093: [(20250310, None), (20250311, 204125849.26), (20251023, 204125849.26), (20251024, 23739608.58)],
+        }
+        supplements = FinancialSupplements(_ROOT, {'balance': 'f_ann_date', 'income': 'f_ann_date',
+                                                   'cashflow': 'f_ann_date', 'indicator': 'ann_date'})
+        with (patch.object(FDataAccess, 'supplements', supplements),
+              patch.object(balance, 'gets', return_value=raw)):
+            for secid, observations in cases.items():
+                for day, expected in observations:
+                    with self.subTest(secid=secid, day=day):
+                        key = (secid, period)
+                        actual = balance.acc('inventories', day, lastn=8)['inventories'].get(key)
+                        if expected is None:
+                            self.assertTrue(pd.isna(actual))
+                        else:
+                            self.assertEqual(actual, expected)
+                assets = balance.acc('total_assets', observations[-1][0], lastn=8)['total_assets']
+                self.assertEqual(assets.at[(secid, period)], 1000.)
+            withdrawn = balance.qtr('inventories', 20251207, lastn=8)['inventories']
+            self.assertTrue(pd.isna(withdrawn.at[(600927, period)]))
+        pd.testing.assert_frame_equal(raw, before)
+
     def test_opening_capital_uses_reviewed_vendor_date_exclusions(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
