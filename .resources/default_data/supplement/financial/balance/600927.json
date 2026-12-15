@@ -3,6 +3,42 @@
     {
       "scope": {
         "secid": 600927,
+        "end_date": 20241231,
+        "ann_date": 20250424
+      },
+      "published_at": "2025-04-23",
+      "fields": {
+        "inventories": {
+          "value": 945616394.44,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-04-24/1223244823.PDF#page=89",
+            "section": "2024 年年报合并资产负债表，2024 年 12 月 31 日存货，人民币元",
+            "availability": "4 月 23 日收盘后已公开年报。https://www.cs.com.cn/zzqh2020/202504/t20250423_6487511.html"
+          }
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 600927,
+        "end_date": 20241231,
+        "ann_date": 20251207
+      },
+      "published_at": "2025-12-06",
+      "fields": {
+        "inventories": {
+          "value": "withdrawn",
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "会计政策变更公告 2025-075，2024 年 12 月 31 日存货 945,616,394.44 元全额重分类至其他资产，调整后存货列示为横线",
+            "availability": "公告日期为 12 月 6 日，按仅知日期规则从下一日历日生效。"
+          }
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 600927,
         "end_date": 20250630,
         "ann_date": 20250828
       },

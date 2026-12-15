@@ -8,6 +8,28 @@ const legacyWarningSolutions = new Map([
   ['installation', {id:'installation', label:['查看安装差异', 'View installation changes'], operation:'installation_preview'}],
 ]);
 
+function warningChanged(previous, next) {
+  if (previous === next) return false;
+  if (previous === undefined || next === undefined) return true;
+  const classify = fingerprint => {
+    if (typeof fingerprint?.content === 'string' && Array.isArray(fingerprint.failures)) return fingerprint;
+    const [level, title, source, fields, solutions] = JSON.parse(fingerprint);
+    const stable = fields?.filter(field => field.transient == null);
+    return {
+      content: JSON.stringify([level, title, source, stable, solutions]),
+      failures: (fields ?? []).filter(field => field.transient === false).map(field => JSON.stringify(field)),
+    };
+  };
+  try {
+    const before = classify(previous);
+    const after = classify(next);
+    return before.content !== after.content ||
+      after.failures.some(failure => !before.failures.includes(failure));
+  } catch {
+    return true;
+  }
+}
+
 class MonitorWarningBar {
   constructor(root, state = MonitorWarningBar.initialState()) {
     this.root = root;
@@ -116,11 +138,11 @@ class MonitorWarningBar {
     this.lang = lang;
     this.ready = entries !== null;
     entries ??= [];
-    // Polling updates the details without reopening a dismissed warning.
+    // Cached pages can still read this exact string format from session storage.
     const fingerprints = new Map((knownEntries ?? []).map(item => [
-      item.id, JSON.stringify([item.level, item.title, item.source, item.fields?.filter(field => !field.transient), item.solutions]),
+      item.id, JSON.stringify([item.level, item.title, item.source, item.fields, item.solutions]),
     ]));
-    const added = entries.find(item => this.state.fingerprints.get(item.id) !== fingerprints.get(item.id));
+    const added = entries.find(item => warningChanged(this.state.fingerprints.get(item.id), fingerprints.get(item.id)));
     if (added && this.state.closed) {
       this.state.closed = false;
       this.state.current = added.id;

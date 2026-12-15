@@ -12,13 +12,27 @@ from .access import ROLE_HEADER
 from .service_code import changed_code
 from .services import ROOT, STATE, open_loopback
 
-__all__ = ['registered_request', 'service_code_changes', 'probe_service_code']
+__all__ = ['registered_request', 'service_code_changes', 'probe_service_code', 'LegacyRegistrationMissing']
+
+_LEGACY_ENTRYPOINTS = {
+    'tasks': 'src/api/task_monitor/launch.py',
+    'mail_archive': 'src/api/learndl_monitor/library_server.py',
+}
+
+
+class LegacyRegistrationMissing(FileNotFoundError):
+    """A worker that can run without registering a control endpoint."""
 
 
 def registered_request(service: str, path: str, body: bytes | None = None, *, guest: bool = False,
                        timeout: float = 10, state=STATE):
     filename = f'{service}.json' if service in ('console', 'storage') else f'{service}.control.json'
-    record = json.loads((state / filename).read_text())
+    try:
+        record = json.loads((state / filename).read_text())
+    except FileNotFoundError as exc:
+        if service in _LEGACY_ENTRYPOINTS:
+            raise LegacyRegistrationMissing(str(exc)) from exc
+        raise
     process = psutil.Process(record['pid'])
     if process.create_time() != record['created'] or process.status() == psutil.STATUS_ZOMBIE:
         raise ValueError('Service registration expired')
@@ -61,12 +75,8 @@ def service_code_changes(service: str, *, started: float | None = None, state=ST
     except (OSError, ValueError, KeyError, TypeError, psutil.Error):
         # The standalone task and mail processes predate control registration.
         # Their imported entry modules provide the first restart after rollout.
-        legacy = {
-            'tasks': ROOT / 'src/api/task_monitor/launch.py',
-            'mail_archive': ROOT / 'src/api/learndl_monitor/library_server.py',
-        }
         if verified_only:
             return []
-        if started is None or service not in legacy:
+        if started is None or service not in _LEGACY_ENTRYPOINTS:
             raise
-        return changed_code([legacy[service]], started)
+        return changed_code([ROOT / _LEGACY_ENTRYPOINTS[service]], started)

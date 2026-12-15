@@ -139,13 +139,39 @@ test('restart progress updates details without reopening a dismissed code warnin
    {state:MonitorWarningBar.initialState(),render(){}})`,context);
  const update=(value,transient=true)=>bar.update([{id:'reload-services',
    fields:[{value:'worker.py'},{value,transient}]}],'en');
- update('dirty');
+ bar.state.fingerprints.set('reload-services',JSON.stringify([null,null,null,[{value:'worker.py'}],null]));
  bar.state.closed=true;
+ update('dirty');
+ assert.equal(bar.state.closed,true);
+ const cached=JSON.parse(JSON.stringify([...bar.state.fingerprints]));
+ assert.equal(new Map(cached).get('reload-services'),
+   JSON.stringify([null,null,null,[{value:'worker.py'},{value:'dirty',transient:true}],null]));
  update('settling');
  assert.equal(bar.state.closed,true);
  assert.equal(bar.entries[0].fields[1].value,'settling');
  update('failed',false);
  assert.equal(bar.state.closed,false);
+ bar.state.closed=true;
+ update('dirty');
+ assert.equal(bar.state.closed,true);
+ update('failed',false);
+ assert.equal(bar.state.closed,false);
+});
+
+test('restoring a dismissed warning accepts previously saved object fingerprints', () => {
+ const context=vm.createContext({document:{getElementById:()=>null}});
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
+   {state:MonitorWarningBar.initialState(),render(){}})`,context);
+ const field={value:'Waiting for verification'};
+ const saved=JSON.parse(JSON.stringify({
+   closed:true,
+   fingerprints:[['git',{content:JSON.stringify([null,null,null,[field],null]),failures:[]}]],
+ }));
+ bar.state={...bar.state,...saved,fingerprints:new Map(saved.fingerprints)};
+ bar.update([{id:'git',fields:[field]}],'en');
+ assert.equal(bar.state.closed,true);
+ assert.equal(typeof bar.state.fingerprints.get('git'),'string');
 });
 
 test('maintenance requests explain old console HTML responses and preserve JSON errors', async()=>{

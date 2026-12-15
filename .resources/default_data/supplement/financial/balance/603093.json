@@ -3,6 +3,43 @@
     {
       "scope": {
         "secid": 603093,
+        "end_date": 20241231,
+        "ann_date": 20250311
+      },
+      "published_at": "2025-03-10",
+      "fields": {
+        "inventories": {
+          "value": 204125849.26,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-03-11/1222760325.PDF#page=93",
+            "section": "2024 年年报合并资产负债表，2024 年 12 月 31 日存货，人民币元",
+            "availability": "3 月 10 日收盘后已公开年报。https://beta.zhitongcaijing.com/content/detail/1260065.html"
+          }
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 603093,
+        "end_date": 20241231,
+        "ann_date": 20251024
+      },
+      "published_at": "2025-10-23",
+      "fields": {
+        "inventories": {
+          "value": 23739608.58,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
+            "section": "2025 年三季报合并资产负债表，2024 年 12 月 31 日比较数，人民币元",
+            "policy_change": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
+            "availability": "10 月 23 日收盘后已公开三季报。https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
+          }
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 603093,
         "end_date": 20250630,
         "ann_date": 20250819
       },
