@@ -182,12 +182,19 @@ class SummaryWriter(BaseCallBack):
         
     def add_hidden_rankic(self , hidden_rankics : torch.Tensor):
         prefix = self.TSBOARD_PREFIXIS['hidden']
-        # Constant features can have undefined RankIC. TensorBoard rejects an empty histogram.
-        finite = hidden_rankics[torch.isfinite(hidden_rankics)]
         dataset = self.status.dataset.title()
+        finite = hidden_rankics[hidden_rankics.isfinite()]
+        total = hidden_rankics.numel()
+        self.writer.add_scalar(f'{prefix}/RankicCoverage/{dataset}', finite.numel() / max(total, 1), self.step_epoch)
         self.writer.add_scalar(f'{prefix}/RankicFiniteCount/{dataset}', finite.numel(), self.step_epoch)
         if finite.numel():
             self.writer.add_histogram(f'{prefix}/Rankic/{dataset}', finite, self.step_epoch)
+        else:
+            self.logger.warning(
+                f'Hidden RankIC has no valid values for {dataset}, '
+                f'model_date={self.model_date}, model_num={self.model_num}, '
+                f'attempt={self.status.attempt_key}, epoch={self.step_epoch}'
+            )
 
     def add_hidden_correlation(self , hidden_correlation : torch.Tensor):
         prefix = self.TSBOARD_PREFIXIS['hidden']
@@ -250,17 +257,29 @@ class SummaryWriter(BaseCallBack):
     def append_batch_hidden_summary(self):
         if self.HIDDEN_FEATURE_MODE and 'hidden' in self.batch_data.output.other:
             self.hidden_rankics.append(self.metrics.rankic_function.hidden_rankic(self.batch_data).detach())
-            self.hidden_correlations.append(torch.corrcoef(self.batch_data.output.hidden.detach().T))
+            hidden = self.batch_data.output.hidden.detach()
+            if hidden.ndim == 1:
+                hidden = hidden[:, None]
+            if hidden.shape[0] >= 2 and hidden.shape[1]:
+                self.hidden_correlations.append(torch.atleast_2d(torch.corrcoef(hidden.T)))
 
     def add_hidden_summaries(self):
         if self.HIDDEN_FEATURE_MODE:
             if self.hidden_rankics:
-                hidden_rankics = torch.stack(self.hidden_rankics , -1).mean(dim=-1)
+                rankics = self.hidden_rankics.copy()
                 self.hidden_rankics.clear()
+                if any(value.shape != rankics[0].shape for value in rankics[1:]):
+                    # A custom calculator can reduce several features to one value.
+                    # Empty batches may carry NaNs in the original feature shape.
+                    valid = [value for value in rankics if value.isfinite().any()]
+                    rankics = valid or rankics[:1]
+                values = torch.stack(rankics, -1)
+                hidden_rankics = values.masked_fill(~values.isfinite(), torch.nan).nanmean(dim=-1)
                 self.add_hidden_rankic(hidden_rankics)
 
             if self.hidden_correlations:
-                hidden_correlations = torch.stack(self.hidden_correlations , -1).mean(dim=-1)
+                values = torch.stack(self.hidden_correlations, -1)
+                hidden_correlations = values.masked_fill(~values.isfinite(), torch.nan).nanmean(dim=-1)
                 self.hidden_correlations.clear()
                 self.add_hidden_correlation(hidden_correlations)
 

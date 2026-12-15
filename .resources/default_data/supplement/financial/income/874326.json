@@ -1,0 +1,17 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 874326,
+        "end_date": 20250630,
+        "ann_date": 20260304
+      },
+      "source": "Tushare income_vip 874326.BJ f_ann_date=20250826 | https://static.cninfo.com.cn/finalpage/2026-08-26/1225515213.PDF#page=45",
+      "fields": {
+        "rd_exp": {
+          "value": 20099023.2
+        }
+      }
+    }
+  ]
+}

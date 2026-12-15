@@ -30,8 +30,13 @@ The [GRU increment worklist](../../configs/schedule/worklists/archive/astgnn_day
 
 The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) fits and tests A, B and C in order with sparse mode and step 2. Each builds its own weights from scratch and selects its own `best` checkpoint. B and C each run three phases within a single attempt. C evaluates its two rankings from that checkpoint. See the [three objectives and score definitions](../modules/nn_models.md#daily-astgnn-industry-and-size-return-decomposition).
 
-4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`. The hidden-feature RankIC histogram includes only finite epoch averages. Check `02.HiddenFeatures/RankicFiniteCount` for coverage. A zero count skips that histogram and training continues with the same loss and selection metrics.
+4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`. The hidden-feature RankIC histogram includes only finite epoch averages. Check `02.HiddenFeatures/RankicFiniteCount` for the number of finite features and `02.HiddenFeatures/RankicCoverage` for their fraction. A zero count skips that histogram and training continues with the same loss and selection metrics.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
+
+The built-in hidden-feature RankIC uses finite label and feature pairs for each feature.
+TensorBoard averages valid batches and reports the share of features with a
+valid epoch statistic. An epoch with no valid values logs a warning and leaves
+its hidden-feature histogram absent.
 
 [Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning shares the unified training channel with model jobs. See [the RL experiment guide](../../src/res/rl_experimental/README.md) for the TOP50 study, configuration, and recovery.
 

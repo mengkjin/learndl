@@ -9,6 +9,12 @@ registered custom updaters, then announcements. Within DailyQuote, validated
 `trade/day` is published before the shared adjusted-price service runs. This
 intentional completion hook does not import or invoke CustomUpdater classes.
 
+Announcement requests run independently by exchange. If an exchange exhausts
+its proxies, the daily run rediscovers proxies once for that exchange and
+retains the successful partitions. Remaining gaps fail the daily run before
+downstream publication. Subsequent scheduled runs use the usual announcement
+file and freshness checks.
+
 Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
 
 The later AdjPriceUpdater checks source/output receipts and normally skips.

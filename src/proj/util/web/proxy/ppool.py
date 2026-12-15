@@ -410,13 +410,15 @@ class AsyncProxyPool(BoundLogger):
     def num_proxies(self) -> dict[str, int]:
         return {url: len(self.proxies[url]) for url in self.target_urls}
 
-    async def acquire_async(self, url: str) -> ProxyStats | None:
+    async def acquire_async(self, url: str, *, wait: bool = True) -> ProxyStats | None:
         async with self.condition:
             while True:
                 if not self.proxies[url].check_validity():
                     return None
                 if proxy := self.proxies[url].pick_one():
                     return proxy
+                if not wait:
+                    return None
                 self.logger.footnote(f"URL [{url}] is waiting for a proxy" , vb_level = Proj.vb.get('proxy'))
                 await self.condition.wait()
 
@@ -445,6 +447,7 @@ class AsyncAdaptiveProxyPool(AsyncProxyPool):
             refresh_max_attempts=refresh_max_attempts,
             refresh_threshold=refresh_threshold,
             indent=indent, vb_level=vb_level, **kwargs)
+        self.refresh_lock = asyncio.Lock()
 
     async def adaptive_refresh_async(self):
         await asyncio.gather(*[
@@ -452,4 +455,12 @@ class AsyncAdaptiveProxyPool(AsyncProxyPool):
             for proxy_set in self.proxies.values()
         ])
 
-    
+    async def refresh_exhausted_url(self, url: str) -> None:
+        """Rediscover proxies for one exhausted URL and wake waiting callers."""
+        async with self.refresh_lock:
+            proxy_set = self.proxies[url]
+            if not proxy_set.valid_count:
+                # As with initial warmup, query provider discovery serially across URLs.
+                await asyncio.to_thread(proxy_set.refresh_proxies, detail_level='simple')
+                async with self.condition:
+                    self.condition.notify_all()

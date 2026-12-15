@@ -261,6 +261,19 @@ affected 504-session covariance and specific-risk windows, residual factors,
 announcement returns, 5/10/20-session residual labels and corresponding
 `style`, `y` and `y_lag0` blocks. Price returns remain intact.
 
+For new reviewed financial corrections, verify the data and determine
+which persisted outputs need repair using the
+[financial PIT review workflow](../../doc/workflows/financial_pit_review.md).
+
+`financial_reviewed_disclosures_20261214` applies the December 14 PIT
+corrections to existing CNE5 history after `financial_replay`. Its frozen
+range is 2022-03-15 through 2026-12-14 and includes the label lookback before
+the earliest reviewed disclosure. It compares CNE5 and the three directly
+affected leverage factors, then follows changed regressions through risk
+windows, residual factors, residual labels, statistics and existing DataBlocks.
+It uses its own receipts under `financial_reviewed_disclosures_20261214_v1`.
+The base financial replay and its receipts retain their existing identities.
+
 The six FCFE valuation factors from October 2026 onward have a separate
 `financial_fcfe_2026q3` replay. The latest Q3 indicator filing must have
 an unambiguous FCFE for at least 80% of issuers listed at quarter end.

@@ -29,19 +29,23 @@ class SummaryLifecycleTest(TestCase):
         trainer, callback = self.make_writer()
         trainer.status.dataset = 'valid'
         writer = factory.return_value
-        for values in ([], [torch.nan, torch.inf, -torch.inf]):
-            callback.add_hidden_rankic(torch.tensor(values))
-            writer.add_scalar.assert_called_with('02.HiddenFeatures/RankicFiniteCount/Valid', 0, 40)
-            writer.add_histogram.assert_not_called()
+        with patch.object(callback.logger, 'warning') as warn:
+            for values in ([], [torch.nan, torch.inf, -torch.inf]):
+                callback.add_hidden_rankic(torch.tensor(values))
+                writer.add_scalar.assert_any_call('02.HiddenFeatures/RankicFiniteCount/Valid', 0, 40)
+                writer.add_scalar.assert_any_call('02.HiddenFeatures/RankicCoverage/Valid', 0, 40)
+                writer.add_histogram.assert_not_called()
+            self.assertEqual(warn.call_count, 2)
 
         callback.hidden_rankics.extend([torch.tensor([.5, torch.nan, -.25, torch.inf]),
                                        torch.tensor([0., .5, -.75, .125])])
         callback.add_hidden_summaries()
-        writer.add_scalar.assert_called_with('02.HiddenFeatures/RankicFiniteCount/Valid', 2, 40)
+        writer.add_scalar.assert_any_call('02.HiddenFeatures/RankicFiniteCount/Valid', 4, 40)
+        writer.add_scalar.assert_any_call('02.HiddenFeatures/RankicCoverage/Valid', 1, 40)
         writer.add_histogram.assert_called_once()
         tag, histogram, step = writer.add_histogram.call_args.args
         self.assertEqual((tag, step), ('02.HiddenFeatures/Rankic/Valid', 40))
-        torch.testing.assert_close(histogram, torch.tensor([.25, -.5]))
+        torch.testing.assert_close(histogram, torch.tensor([.25, .5, -.5, .125]))
         self.assertFalse(callback.hidden_rankics)
 
     @patch('src.res.model.callback.monitor.summary.TsboardWriter')

@@ -3,7 +3,7 @@ API for data operations of this project.
 """
 
 from __future__ import annotations
-from src.proj import Logger , CALENDAR
+from src.proj import Base , Logger , CALENDAR
 from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater , PreProcessorTask
 from src.data.crawler import AnnouncementAgent
 from src.res.factor.api import RiskModelUpdater
@@ -74,7 +74,9 @@ class DataAPI:
         wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
 
         # update announcement data
-        wrap_update(AnnouncementAgent.update , 'update announcement data')
+        announcement_status = wrap_update(AnnouncementAgent.update , 'update announcement data')
+        if announcement_status == Base.UpdateFlag.FAILED:
+            raise RuntimeError('Announcement update incomplete. See the failed exchanges and date ranges above.')
 
 
     @classmethod

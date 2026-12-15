@@ -6,7 +6,7 @@ import pandas as pd
 
 from src.proj import DB
 
-__all__ = ['statement_for', 'indicator_candidates', 'corroborated_values']
+__all__ = ['statement_for', 'uses_period_end_shares', 'indicator_candidates', 'corroborated_values']
 
 _RATIOS = {
     'bps': ('total_hldr_eqy_exc_min_int', 'total_share', 1),
@@ -20,6 +20,11 @@ _RATIOS = {
 }
 _CASH_ITEMS = ['money_cap', 'trad_asset', 'notes_receiv', 'accounts_receiv', 'oth_rcv_total']
 _DEDUCTIONS = ['intan_assets', 'r_and_d', 'goodwill', 'lt_amor_exp', 'defer_tax_assets']
+_PER_SHARE = {
+    'revenue_ps': 'revenue',
+    'diluted2_eps': 'n_income_attr_p',
+    'ocfps': 'n_cashflow_act',
+}
 _COMPONENTS = {
     'cash_ratio': [*_CASH_ITEMS, 'total_cur_liab'],
     'tangible_asset': ['total_hldr_eqy_exc_min_int', *_DEDUCTIONS],
@@ -29,6 +34,7 @@ _COMPONENTS = {
     'gross_margin': ['revenue', 'oper_cost'],
     'profit_dedt': ['n_income_attr_p'],
     'roic': ['income_tax', 'total_profit'],
+    **{field: [column] for field, column in _PER_SHARE.items()},
 }
 _KEYS = ['secid', 'ann_date']
 
@@ -36,11 +42,16 @@ _KEYS = ['secid', 'ann_date']
 def statement_for(field: str) -> str | None:
     if field in _RATIOS or field in ('cash_ratio', 'quick_ratio', 'tangible_asset'):
         return 'balance'
-    if field == 'fcfe':
+    if field in ('fcfe', 'ocfps'):
         return 'cashflow'
-    if field in ('eps', 'gross_margin', 'profit_dedt', 'roic'):
+    if field in ('eps', 'gross_margin', 'profit_dedt', 'roic', 'revenue_ps', 'diluted2_eps'):
         return 'income'
     return None
+
+
+def uses_period_end_shares(field: str) -> bool:
+    """Whether corroboration joins the numerator to period-end shares."""
+    return field in _PER_SHARE
 
 
 def indicator_candidates(rows: pd.DataFrame) -> pd.DataFrame:
@@ -60,6 +71,8 @@ def indicator_candidates(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 def _reference(rows: pd.DataFrame, field: str) -> pd.Series:
+    if field in _PER_SHARE:
+        return rows[_PER_SHARE[field]].div(rows.total_share.where(rows.total_share.gt(0)))
     if field in _RATIOS:
         numerator, denominator, scale = _RATIOS[field]
         return rows[numerator].div(rows[denominator].replace(0, np.nan)).mul(scale)
@@ -85,17 +98,12 @@ def _reference(rows: pd.DataFrame, field: str) -> pd.Series:
     raise ValueError(field)
 
 
-def corroborated_values(candidates: pd.DataFrame, field: str, date: int, statement: pd.DataFrame) -> pd.Series:
-    """Return only unique matching candidate values, never synthetic replacements."""
-    columns = list(_RATIOS[field][:2]) if field in _RATIOS else _COMPONENTS[field]
+def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: int, columns: list[str]) -> pd.DataFrame:
     required = [*_KEYS, 'f_ann_date', 'report_type', 'update_flag', *columns]
-    if not set(required).issubset(statement) or (field == 'profit_dedt' and 'extra_item' not in candidates):
-        return pd.Series(dtype=float)
-    if 'ts_code' in candidates:
-        by_security = candidates.groupby(_KEYS).ts_code
-        candidates = candidates.loc[by_security.transform('nunique', dropna=False).eq(1) & candidates.ts_code.notna()]
-        if 'ts_code' in statement:
-            required.append('ts_code')
+    if not set(required).issubset(statement):
+        return pd.DataFrame()
+    if 'ts_code' in candidates and 'ts_code' in statement:
+        required.append('ts_code')
     eligible = statement.secid.isin(candidates.secid)
     if 'end_date' in statement:
         eligible &= pd.to_numeric(statement.end_date, errors='coerce').isin(candidates.end_date)
@@ -104,11 +112,40 @@ def corroborated_values(candidates: pd.DataFrame, field: str, date: int, stateme
         filings[column] = pd.to_numeric(filings[column], errors='coerce')
     filings = filings.loc[filings.report_type.eq(1) & filings.f_ann_date.between(filings.ann_date, date)]
     if filings.empty:
-        return pd.Series(dtype=float)
+        return filings
     filings = indicator_candidates(filings)
     filings = filings.loc[filings.f_ann_date.eq(filings.groupby(_KEYS).f_ann_date.transform('max'))]
     flags = filings.update_flag.fillna(-1)
-    filings = filings.loc[flags.eq(flags.groupby([filings.secid, filings.ann_date]).transform('max'))]
+    return filings.loc[flags.eq(flags.groupby([filings.secid, filings.ann_date]).transform('max'))]
+
+
+def corroborated_values(
+    candidates: pd.DataFrame, field: str, date: int, statement: pd.DataFrame, *,
+    balance: pd.DataFrame | None = None,
+) -> pd.Series:
+    """Return only unique matching candidate values, never synthetic replacements."""
+    columns = list(_RATIOS[field][:2]) if field in _RATIOS else _COMPONENTS[field]
+    if field == 'profit_dedt' and 'extra_item' not in candidates:
+        return pd.Series(dtype=float)
+    if 'ts_code' in candidates:
+        by_security = candidates.groupby(_KEYS).ts_code
+        candidates = candidates.loc[by_security.transform('nunique', dropna=False).eq(1) & candidates.ts_code.notna()]
+    filings = _visible_filings(statement, candidates, date, columns)
+    if filings.empty:
+        return pd.Series(dtype=float)
+    if field in _PER_SHARE:
+        if balance is None:
+            return pd.Series(dtype=float)
+        shares = _visible_filings(balance, candidates, date, ['total_share'])
+        if shares.empty:
+            return pd.Series(dtype=float)
+        # Both line items must describe the same consolidated disclosure.
+        join_keys = [*_KEYS, 'f_ann_date']
+        if 'ts_code' in filings and 'ts_code' in shares:
+            join_keys.append('ts_code')
+        shares = shares[join_keys + ['total_share']].drop_duplicates()
+        shares = shares.loc[~shares.duplicated(_KEYS, keep=False)]
+        filings = filings.merge(shares, on=join_keys, how='inner')
     filings = filings.assign(_reference=_reference(filings, field))
     # Do not filter away a conflicting statement version just because one row matches.
     keys = [*_KEYS, 'ts_code'] if 'ts_code' in filings else _KEYS
