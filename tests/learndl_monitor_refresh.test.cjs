@@ -158,6 +158,22 @@ test('restart progress updates details without reopening a dismissed code warnin
  assert.equal(bar.state.closed,false);
 });
 
+test('restoring a dismissed warning accepts previously saved object fingerprints', () => {
+ const context=vm.createContext({document:{getElementById:()=>null}});
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
+   {state:MonitorWarningBar.initialState(),render(){}})`,context);
+ const field={value:'Waiting for verification'};
+ const saved=JSON.parse(JSON.stringify({
+   closed:true,
+   fingerprints:[['git',{content:JSON.stringify([null,null,null,[field],null]),failures:[]}]],
+ }));
+ bar.state={...bar.state,...saved,fingerprints:new Map(saved.fingerprints)};
+ bar.update([{id:'git',fields:[field]}],'en');
+ assert.equal(bar.state.closed,true);
+ assert.equal(typeof bar.state.fingerprints.get('git'),'string');
+});
+
 test('maintenance requests explain old console HTML responses and preserve JSON errors', async()=>{
  const warningBar=fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8');
  const context=vm.createContext({AbortSignal, document:{getElementById:()=>null}});

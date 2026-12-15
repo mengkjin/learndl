@@ -12,6 +12,7 @@ function warningChanged(previous, next) {
   if (previous === next) return false;
   if (previous === undefined || next === undefined) return true;
   const classify = fingerprint => {
+    if (typeof fingerprint?.content === 'string' && Array.isArray(fingerprint.failures)) return fingerprint;
     const [level, title, source, fields, solutions] = JSON.parse(fingerprint);
     const stable = fields?.filter(field => field.transient == null);
     return {
