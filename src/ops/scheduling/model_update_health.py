@@ -16,6 +16,7 @@ from src.proj import Logger
 from src.shared.file_ops import atomic_json
 
 from .config import installed_config, runtime_dir
+from .model_dependency_state import FILENAME, read_health as _read_health
 
 if TYPE_CHECKING:
     from src.res.model.runtime.model_update_graph import UpdateGraph
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
 __all__ = ['FILENAME', 'read_health', 'inspect_health', 'check_admission',
            'pending_updates', 'refresh_dependencies', 'ordered_models', 'failed_upstream', 'verify_scheduled_build', 'AutomaticUpdateWaiting', 'production_update', 'production_checkpoint']
 
-FILENAME = 'model-update-health.json'
 _production: ContextVar[bool] = ContextVar('production_model_update_active', default=False)
 
 
@@ -49,22 +49,7 @@ def production_checkpoint() -> None:
 
 
 def read_health(root: Path | None = None) -> dict:
-    from .model_dependency_snapshot import snapshot_cycle
-
-    directory = root if root is not None else runtime_dir()
-    try:
-        health = json.loads((directory / FILENAME).read_text())
-    except (FileNotFoundError, ValueError):
-        health = {}
-    if not isinstance(health, dict):
-        health = {}
-    if not health.get('graph_revision') and (snapshot := snapshot_cycle(directory)):
-        revision, cycle = snapshot
-        # Prefer a confirmed cycle when an older process or interrupted publish
-        # left the operational projection at a different generation.
-        if health.get('graph_revision') != revision and cycle:
-            return health | {'cycle': cycle}
-    return health
+    return _read_health(root if root is not None else runtime_dir())
 
 
 def inspect_health(*, refresh_alerts: bool = False) -> UpdateGraph:

@@ -42,7 +42,7 @@ def management_context(
         instance_state = root / 'experiments'
         instance_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if running_instances is None and instance_state is not None:
-        from .instances import discover_instances
+        from src.res.experiment_instances import discover_instances
         running_instances = partial(discover_instances, instance_state, PATH.main)
     lock = None if instance_state is None else instance_state / 'operations.lock'
     return ModelManagementContext(config, state, PATH.model, PATH.model_archive, lock, running_instances)

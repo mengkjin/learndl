@@ -13,7 +13,6 @@ from src.ops.maintenance_stages import bounds, namespace, progress, receipt_revi
 from src.ops.nightly_factor_repair import Repair, _factor_groups, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import show_progress
-from src.data.download.tushare.basic.financial import fcfe_ready
 from src.data.loader import DATAVENDOR, financial_observation_cache
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
@@ -24,11 +23,15 @@ from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
 from .financial_indicators import _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['run', 'recover_fcfe', 'replay_reviewed_disclosures']
+__all__ = ['run']
 
 _REVISION = 'financial_replay_v1'
-_FCFE = 'financial_fcfe_2026q3_v1'
-_REVIEWED_DISCLOSURES = 'financial_reviewed_disclosures_20261214_v1'
+_REVIEWED_START = {
+    'liab_equ': 20220315, 'liab_ta': 20220315,
+    'ta_equ': 0, 'ratio_cash': 0, 'ratio_current': 0, 'ratio_quick': 0,
+    'npro_core_ratio': 20220315,
+    'btop_augment': 20250819, 'valuation_augment': 20250819,
+}
 _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
 _ANNOUNCEMENTS = (
     'anndt_phigh', 'outperform_title', 'outperform_titlepct',
@@ -47,7 +50,7 @@ def _groups(recovery):
     base, first, second = _factor_groups()
     if recovery:
         return {'values': [n for n in base if n.startswith('fcfetop_')]}
-    direct = (set(base) - set(_INTRADAY)) | set(_ANNOUNCEMENTS) | {'liab_equ', 'cfev_stability'}
+    direct = ({name for name in base if not name.startswith('fcfetop_')} - set(_INTRADAY)) | set(_ANNOUNCEMENTS) | {'liab_equ', 'cfev_stability'}
     return {'values': sorted(direct - set(_RESIDUALS) - {'dtop_stability'}), 'residuals': _RESIDUALS,
             'components': list(first), 'composite': list(second)}
 
@@ -74,12 +77,13 @@ def _formula_pending(guard, recovery):
                           if extension is not None or not read('stage_complete', f'{frame}/{key}')]
         finished = extension is None and read('stage_complete', 'statistics')
         for name, dates in plans.items():
-            selected = {day for day in dates if first <= day <= last
-                        and (name.startswith('fcfetop_') and day >= 20261001) == recovery}
+            selected = {day for day in dates if first <= day <= last and name.startswith('fcfetop_') == recovery}
             if not selected:
                 continue
             guard(stage='values', item=f'carry/{name}')
             factor = FactorCalculator.get(name)
+            if recovery:
+                selected = {day for day in selected if day >= factor.init_date}
             if not finished:
                 for period, stored in factor.stats_stored_dates().items():
                     done = (stat_receipt_dates(db, [('stats', 'stats-plan', name)], name, period)
@@ -93,25 +97,29 @@ def _formula_pending(guard, recovery):
     return stats, {key: sorted(days) for key, days in blocks.items()}
 
 
-def _freeze(guard, recovery, *, reviewed_disclosures=False):
+def _freeze(guard, recovery):
     # Strict cumulative inputs can change any historical window, even before
     # the first capped period. Compare existing values rather than rewriting ranges.
-    groups = ({'values': ['liab_equ', 'liab_ta', 'ta_equ'], 'residuals': _RESIDUALS}
-              if reviewed_disclosures else _groups(recovery))
+    groups = _groups(recovery)
     values = {}
     first, last = bounds(guard, None, None)
+    traded = DB.dates('trade', 'day_val').slice(first, last) if recovery else None
     for name in chain.from_iterable(groups.values()):
         guard(stage='values', item=f'inventory/{name}')
         factor = FactorCalculator.get(name)
-        start = max(first or 0, 20261001) if recovery else first
-        end = min(last or 99991231, 20260930) if not recovery and name.startswith('fcfetop_') else last
-        values[name] = ([] if start and end and start > end else
-                        list(map(int, factor.stored_dates(start=start, end=end))))
-    stats, blocks = ({}, {}) if reviewed_disclosures else _formula_pending(guard, recovery)
+        start = max(first or 0, factor.init_date)
+        if last and start > last:
+            values[name] = []
+            continue
+        stored = factor.stored_dates(start=start, end=last)
+        if traded is not None:
+            stored = stored.union(factor.update_calendar.slice(start, last).intersect(traded))
+        values[name] = list(map(int, stored))
+    stats, blocks = _formula_pending(guard, recovery)
     return {'groups': groups, 'values': values, 'pending_stats': stats, 'pending_blocks': blocks}
 
 
-def _compare(ledger, guard, names, values, factors):
+def _compare(ledger, guard, names, values, factors, *, allow_create=False):
     items = sorted((day, n) for n in names for day in values[n])
     done = ledger.receipts('values')
     count = sum(f'{n}/{day}' in done for day, n in items)
@@ -129,7 +137,7 @@ def _compare(ledger, guard, names, values, factors):
             for source in _INPUTS.get(name, ()):
                 if factors[source].load_factor(day).empty:
                     return False
-            _repair(ledger, factors[name], day, None)
+            _repair(ledger, factors[name], day, None, allow_create=allow_create)
             count += 1
             show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
             progress(guard, count, f'{count}/{len(items)} factor dates compared')
@@ -232,7 +240,7 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
                 if not frame.index.isin(series.index).all():
                     raise ValueError(f'CNE5 {key} universe mismatch at {day}')
                 current = series.reindex(frame.index)
-                if not np.array_equal(frame[key], current, equal_nan=True):
+                if not np.allclose(frame[key], current, rtol=1e-12, atol=1e-12, equal_nan=True):
                     frame[key] = current
                     changed.add(day)
             if day in changed:
@@ -240,12 +248,14 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
                 _publish(ledger, frame, 'models', 'tushare_cne5_exp', day)
             if day in changed or day in prior:
                 following = CALENDAR.td(day, 1).as_int()
-                if following in stored and (day in changed or following not in scope['inherited']):
+                written = ledger.read('regression_done', str(following))
+                if following in stored and not written and (day in changed or following not in scope['inherited']):
                     regress(following)
             DATAVENDOR.data_storage_control()
 
         _repair_dates(ledger, guard, 'chronology', scope['exposures'], update)
         ledger.mark('scope', 'regression', sorted(regressions))
+        ledger.mark('scope', 'new_regression', sorted(map(int, ledger.receipts('regression_done'))))
         ledger.mark('scope', 'style', sorted(changed | prior.intersection(scope['exposures'])))
 
     run_stage('exposure', replay)
@@ -277,9 +287,18 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
     def risk(ledger):
         targets = ledger.read('scope', 'risk')
         if targets is None:
+            new = set(exposure.read('scope', 'new_regression') or ())
+            published = {int(day) for (day,) in ledger.db.execute(
+                'SELECT item FROM checkpoints WHERE stage LIKE ? AND stage <> ?',
+                ('%/risk', ledger.prefix + 'risk')
+            ) if day.isdecimal()}
             affected = set(regressions)
-            targets = [day for day in inventory(('cov', 'spec'), max(first, regressions[0]))
-                       if affected.intersection(map(int, CALENDAR.trailing(day, 504, 'td')))] if regressions else []
+            targets = []
+            if affected:
+                for day in inventory(('cov', 'spec'), max(first, min(affected))):
+                    lookback = set(map(int, CALENDAR.trailing(day, 504, 'td')))
+                    if lookback.intersection(new) or (day not in published and lookback.intersection(affected)):
+                        targets.append(day)
             ledger.mark('scope', 'risk', targets)
 
         def publish(day):
@@ -344,12 +363,10 @@ def _labels(ledger, guard, regressions):
 
 
 def _execute(db, guard, reserve, revision):
-    recovery = revision == _FCFE
-    reviewed_disclosures = revision == _REVIEWED_DISCLOSURES
-
     def ledger_for(name):
-        version = namespace(guard, name, revision)
-        prior = receipt_revisions(guard, revision, contract=name)
+        fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values') else revision
+        version = namespace(guard, name, fallback)
+        prior = receipt_revisions(guard, fallback, contract=name)
         return Repair(db, guard, reserve, revision=version, scoped=True, prior_revisions=prior)
 
     def run_stage(name, execute):
@@ -366,33 +383,68 @@ def _execute(db, guard, reserve, revision):
     plan = ledger_for('values')
     manifest = plan.read('scope', 'manifest')
     if manifest is None:
-        if recovery:
-            current = DB.load('financial', 'indicator', 20260930, check_na_cols=False)
-            if not fcfe_ready(current):
-                return 'waiting on data', '2026Q3 FCFE provider coverage below 80%'
-        manifest = (_freeze(guard, False, reviewed_disclosures=True) if reviewed_disclosures else _freeze(guard, recovery))
+        manifest = _freeze(guard, False)
         plan.mark('scope', 'manifest', manifest)
-    factors = {name: FactorCalculator.get(name) for name in manifest['values']}
+    free_cash = ledger_for('fcfe_values')
+    free_manifest = free_cash.read('scope', 'manifest')
+    if free_manifest is None:
+        free_manifest = _freeze(guard, True)
+        free_cash.mark('scope', 'manifest', free_manifest)
+    factors = {name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']}
     by_category: dict[str, set[int]] = {}
-    if not recovery:
-        by_category['style'] = _risk_stages(guard, run_stage, ledger_for, inherit_legacy=not reviewed_disclosures)
-        DATAVENDOR.RISK.clear_all()
-        regressions = ledger_for('exposure').read('scope', 'regression')
-        if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
-            return 'waiting on data', 'incomplete residual return window'
-        first, last = bounds(guard, 0, 99991231)
-        for item in ledger_for('labels').receipts('label_writes'):
-            key, day = item.split('/')
-            if first <= int(day) <= last:
-                by_category.setdefault('y' if key.endswith('_lag') else 'y_lag0', set()).add(int(day))
     changed = {}
-    for phase, names in manifest['groups'].items():
-        if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, manifest['values'], factors)):
-            return 'waiting on data', f'{phase} missing stored input'
+
+    def compare(phase, names, values):
+        if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, values, factors,
+                                                       allow_create=phase == 'fcfe_values')):
+            return False
         writes = ledger_for(phase).receipts('writes')
         for name in names:
-            changed[name] = [day for day in manifest['values'][name] if f'{name}/{day}' in writes]
-    pending_stats = manifest.get('pending_stats', {})
+            dates = (day for day in values[name] if f'{name}/{day}' in writes)
+            changed[name] = sorted(set(changed.get(name, ())).union(dates))
+        return True
+
+    if not compare('fcfe_values', free_manifest['groups']['values'], free_manifest['values']):
+        return 'waiting on data', 'free cash flow factors missing stored input'
+
+    for phase, names in manifest['groups'].items():
+        if phase == 'residuals':
+            continue
+        names = [name for name in names if not name.startswith('fcfetop_')]
+        if not compare(phase, names, manifest['values']):
+            return 'waiting on data', f'{phase} missing stored input'
+
+    reviewed = ledger_for('reviewed_values')
+    values = reviewed.read('scope', 'reviewed')
+    if values is None:
+        first, last = bounds(guard, 0, None)
+        values = {}
+        for name, since in _REVIEWED_START.items():
+            guard(stage='reviewed_values', item=f'inventory/{name}')
+            factor = FactorCalculator.get(name)
+            start = max(first, factor.init_date, since)
+            values[name] = ([] if last and last < start else
+                            list(map(int, factor.stored_dates(start=start, end=last))))
+        reviewed.mark('scope', 'reviewed', values)
+    factors.update({name: FactorCalculator.get(name) for name in values})
+    if not compare('reviewed_values', list(values), values):
+        return 'waiting on data', 'reviewed financial factors missing stored input'
+
+    by_category['style'] = _risk_stages(guard, run_stage, ledger_for)
+    DATAVENDOR.RISK.clear_all()
+    regressions = ledger_for('exposure').read('scope', 'regression')
+    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
+        return 'waiting on data', 'incomplete residual return window'
+    first, last = bounds(guard, 0, 99991231)
+    for item in ledger_for('labels').receipts('label_writes'):
+        key, day = item.split('/')
+        if first <= int(day) <= last:
+            by_category.setdefault('y' if key.endswith('_lag') else 'y_lag0', set()).add(int(day))
+    if not compare('residuals', manifest['groups'].get('residuals', []), manifest['values']):
+        return 'waiting on data', 'residual factors missing stored input'
+    pending_stats = {name: dates for name, dates in manifest.get('pending_stats', {}).items()
+                     if not name.startswith('fcfetop_')}
+    pending_stats.update(free_manifest.get('pending_stats', {}))
 
     def statistics(ledger):
         selected = {name: days for name, days in changed.items() if days}
@@ -409,7 +461,10 @@ def _execute(db, guard, reserve, revision):
         if targets is None:
             targets = {}
             for frame in _FRAMES:
-                carried = manifest.get('pending_blocks', {})
+                carried: dict[str, set[int]] = {}
+                for inventory in (manifest, free_manifest):
+                    for name, dates in inventory.get('pending_blocks', {}).items():
+                        carried.setdefault(name, set()).update(dates)
                 categories = set(by_category) | {name.split('/')[1] for name in carried}
                 for key in sorted(categories):
                     selected = by_category.get(key, set()).union(carried.get(f'{frame}/{key}', []))
@@ -444,13 +499,3 @@ def _run(guard, revision):
 def run(guard, _slot: float) -> tuple[str, str]:
     """Compare the stored financial factor universe after all older repairs finish."""
     return _run(guard, _REVISION)
-
-
-def recover_fcfe(guard, _slot: float) -> tuple[str, str]:
-    """Independently revisit the affected FCFE history after the supplier fills 2026Q3."""
-    return _run(guard, _FCFE)
-
-
-def replay_reviewed_disclosures(guard, _slot: float) -> tuple[str, str]:
-    """Refresh CNE5 and dependent outputs after the December 14 disclosure review."""
-    return _run(guard, _REVIEWED_DISCLOSURES)

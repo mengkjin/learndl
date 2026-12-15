@@ -150,7 +150,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
             self.assertEqual(list(training_maintenance.candidates(self.store)), [])
             self.assertEqual(self.store.get(ticket_id)['phase'], 'cancelled')
             with patch.object(model_update.Const, 'Model', Mock(non_production_updates={'include_short_test': True})):
-                from src.res.model.util.model_properties import write_properties
+                from src.res.model.runtime.model_properties import write_properties
                 from src.shared.model_provenance import metadata_path
                 path = metadata_path(model_update.ModelPath(model).base, 'property.jsonl')
                 self.assertFalse(model_update.automatic_model_eligible(model_update.ModelPath(model)))

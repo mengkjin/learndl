@@ -204,7 +204,7 @@ def _archived_model_keys(name : str) -> tuple[str , str] | None:
     ``module`` is ``{module_type}@{module_name}``, with an ``st@`` prefix for short tests.
     ``model_name`` appends ``@{index}`` only when the index is at least 2.
     """
-    from src.res.model.runtime.core.basic import split_full_name
+    from src.res.model_names import split_full_name
 
     stem , sep , stamp = name.rpartition('.')
     if sep != '.' or len(stamp) != 14 or not stamp.isdigit():

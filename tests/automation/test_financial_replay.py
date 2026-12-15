@@ -41,7 +41,7 @@ class ReplayTest(unittest.TestCase):
 
     def test_independent_job_identity_and_registered_factors(self):
         jobs = _continuous()
-        new = {'financial_filings', 'financial_replay', 'financial_fcfe_2026q3', 'financial_reviewed_disclosures_20261214'}
+        new = {'financial_filings', 'financial_replay'}
         existing = {j.key: ('complete', '', 0) for j in jobs if j.identity not in new}
         ready = _remaining(jobs, existing)
         self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], ['financial_filings'])
@@ -51,7 +51,7 @@ class ReplayTest(unittest.TestCase):
         inventory = [name for names in job._groups(False).values() for name in names]
         self.assertEqual(len(inventory), len(set(inventory)))
         self.assertEqual(len(job._groups(True)['values']), 6)
-        self.assertTrue(set(job._groups(True)['values']) <= set(inventory))
+        self.assertFalse(set(job._groups(True)['values']) & set(inventory))
         self.assertTrue(set(job._INPUTS) <= set(inventory))
         self.assertTrue({name for dep in job._INPUTS.values() for name in dep} <= set(inventory))
         self.assertTrue({'liab_equ', 'exret_std12m', 'exret_std1m', 'mom_aaa'} <= set(inventory))
@@ -60,24 +60,40 @@ class ReplayTest(unittest.TestCase):
         self.assertNotIn('inday_regain_conf_persist', inventory)
         self.assertNotIn('dtop_stability', inventory)
 
-    def test_reviewed_disclosure_replay_has_an_independent_scope_and_relevant_factors(self):
-        task = next(j for j in _continuous() if j.identity == 'financial_reviewed_disclosures_20261214')
-        first, last = 20220315, 20261214
-        self.assertEqual(task.ranges, [[first, last]])
-        self.assertEqual(task.after, ('financial_replay',))
-        self.assertEqual(task.revision, job._REVIEWED_DISCLOSURES)
-        factor = Mock()
-        factor.stored_dates.return_value = [20250429, 20260429]
-        with (patch.object(job, 'bounds', return_value=(first, last)),
-              patch.object(job.FactorCalculator, 'get', return_value=factor),
-              patch.object(job, '_formula_pending') as pending):
-            manifest = job._freeze(self.guard, False, reviewed_disclosures=True)
-        pending.assert_not_called()
-        self.assertEqual(manifest['groups'], {'values': ['liab_equ', 'liab_ta', 'ta_equ'], 'residuals': job._RESIDUALS})
-        self.assertTrue(all(days == [20250429, 20260429] for days in manifest['values'].values()))
-        with patch.object(job, '_run', return_value=('complete', 'verified')) as run:
-            self.assertEqual(job.replay_reviewed_disclosures(self.guard, 0)[0], 'complete')
-        run.assert_called_once_with(self.guard, job._REVIEWED_DISCLOSURES)
+    def test_finance_stages_finish_before_the_single_cne5_replay(self):
+        task = next(j for j in _continuous() if j.identity == 'financial_replay')
+        assert task.stages is not None
+        self.assertEqual(task.stages['exposure']['after'], ['fcfe_values', 'reviewed_values'])
+        self.assertEqual(task.stages['reviewed_values']['after'], ['composite'])
+        self.assertEqual(task.stages['residuals']['after'], ['exposure'])
+        self.assertEqual(task.stages['datablocks']['after'], ['labels', 'risk', 'statistics'])
+        before = {'groups': {'values': ['liab_equ'], 'components': [], 'composite': [], 'residuals': []},
+                  'values': {'liab_equ': []}}
+        cash = {'groups': {'values': ['fcfetop_qtr']}, 'values': {'fcfetop_qtr': []}}
+        order = []
+
+        def run_stage(guard, name, contract, legacy, recorded, execute):
+            order.append(name)
+            return execute()
+
+        def risk(guard, run, ledger_for):
+            run('exposure', lambda ledger: ledger.mark('scope', 'regression', []))
+            run('risk', lambda ledger: True)
+            return set()
+
+        with (patch.object(job, '_freeze', side_effect=[before, cash]),
+              patch.object(job, 'stage', side_effect=run_stage),
+              patch.object(job, '_compare', return_value=True),
+              patch.object(job, '_risk_stages', side_effect=risk) as replay,
+              patch.object(job, '_labels', return_value=True),
+              patch.object(job, '_stats'),
+              patch.object(job.FactorCalculator, 'get', return_value=Mock(init_date=20110101, category1='value',
+                                                                        stored_dates=Mock(return_value=[]))),
+              patch.object(job.DATAVENDOR.RISK, 'clear_all')):
+            self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
+        replay.assert_called_once()
+        self.assertEqual(order, ['fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
+                                 'exposure', 'risk', 'labels', 'residuals', 'statistics', 'datablocks'])
 
     def test_fresh_formula_handoff_includes_intraday_blocks_without_a_legacy_plan(self):
         reports = Mock(spec=formula.StageReports, scope=None)
@@ -155,7 +171,7 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in publish.call_args_list], ['balance', 'cashflow'])
             self.assertEqual(publish.call_args_list[0].args[2].to_dict('list'), {'secid': [1]})
 
-    def test_formula_handoff_preserves_finished_stat_batches_and_splits_late_fcfe(self):
+    def test_formula_handoff_preserves_finished_stat_batches_and_splits_fcfe(self):
         root = self.path.parent
         path = root / 'machine' / 'stock_factor_formulas_v1' / 'progress-v2.sqlite'
         path.parent.mkdir(parents=True)
@@ -168,16 +184,15 @@ class ReplayTest(unittest.TestCase):
             ledger.mark('stage_complete', 'fit/value')
             ledger.mark('stats-plan', name, {'daily': days})
             ledger.mark('stats', name + '/daily/20250901-20250901')
-        factor = Mock(category1='value')
+        factor = Mock(category1='value', init_date=20190506)
         factor.stats_stored_dates.return_value = {'daily': days, 'weekly': days}
         with (patch.object(job, 'PATH', Mock(local=root)), patch.object(job, 'MACHINE', SimpleNamespace(name='machine')),
               patch.object(job.FactorCalculator, 'get', return_value=factor)):
             current, blocks = job._formula_pending(self.guard, False)
-            self.assertEqual(current[name], {'daily': days[1:2], 'weekly': days[:2]})
-            self.assertEqual(blocks, {'predict/value': days[:2]})
-            late, blocks = job._formula_pending(self.guard, True)
-            self.assertEqual(late[name], {'daily': days[2:], 'weekly': days[2:]})
-            self.assertEqual(blocks, {'predict/value': days[2:]})
+            self.assertEqual((current, blocks), ({}, {}))
+            cash, blocks = job._formula_pending(self.guard, True)
+            self.assertEqual(cash[name], {'daily': days[1:], 'weekly': days})
+            self.assertEqual(blocks, {'predict/value': days})
 
     def test_merge_changed_and_pending_statistics_once_per_frequency(self):
         factor = Mock(factor_name='sample', db_key='sample')
@@ -248,12 +263,6 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual(job._risk_stages(self.guard, run, ledger), {days[0], days[2]})
             self.assertEqual([c.args[0] for c in model.calc_model.call_args_list], days[1::2])
             self.assertEqual(ledger('exposure').read('scope', 'regression'), days[1::2])
-
-    def test_wait_for_provider_before_freezing_fcfe(self):
-        upstream = pd.DataFrame(dict(secid=range(100), fcfe=np.nan))
-        with (patch.object(job.DB, 'load', return_value=upstream), patch.object(job, '_freeze') as freeze):
-            self.assertEqual(job._execute(self.db, self.guard, 0, job._FCFE)[0], 'waiting on data')
-            freeze.assert_not_called()
 
     def test_retired_exposure_without_regression_repairs_next_session_and_style(self):
         path = self.path.parent / 'machine' / 'financial_pit_920985_v1' / 'progress.sqlite'
@@ -326,7 +335,7 @@ class ReplayTest(unittest.TestCase):
     def test_extension_bounds_factors_regressions_risk_and_labels(self):
         first, last = 20250901, 20250902
         outside = [20250829, 20250903]
-        factor = Mock()
+        factor = Mock(init_date=20110101)
         factor.stored_dates.return_value = [first, last]
         model = Mock(START_DATE=20050101)
         values = pd.Series([0.], index=[1])
@@ -363,7 +372,8 @@ class ReplayTest(unittest.TestCase):
         name = 'ratio_cash'
         dates = [20250829, 20250901]
         scope = {'groups': {'values': [name]}, 'values': {name: dates}}
-        factor = Mock(factor_name=name, db_src='stock_factor', db_key=name, category1='quality')
+        factor = Mock(factor_name=name, db_src='stock_factor', db_key=name, category1='quality', init_date=20110101)
+        factor.stored_dates.return_value = []
         factor.target_path.return_value = self.path
         factor.return_value = pd.DataFrame({'secid': [1, 2], name: [2., 3.]})
         old = {day: pd.DataFrame({'secid': [1, 2], name: [2., 3.]}) for day in dates}
@@ -376,7 +386,7 @@ class ReplayTest(unittest.TestCase):
             old[day] = frame
             raise InterruptedError()
 
-        with (patch.object(job, '_freeze', return_value=scope) as freeze,
+        with (patch.object(job, '_freeze', side_effect=[scope, {'groups': {'values': []}, 'values': {}}]) as freeze,
               patch.object(job.FactorCalculator, 'get', return_value=factor),
               patch.object(job.Repair, 'publish', side_effect=replace) as publish,
               patch.object(job, '_model_dates', return_value=[]),
@@ -390,7 +400,7 @@ class ReplayTest(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
             publish.assert_called_once()
-            freeze.assert_called_once()
+            self.assertEqual(freeze.call_count, 2)
             stats.assert_called_once()
             self.assertEqual(stats.call_args.args[2], {name: dates[:1]})
             self.assertEqual([c.kwargs['repair_dates'] for c in rebuild.call_args_list], [{dates[0]}] * 2)
@@ -409,7 +419,9 @@ class ReplayTest(unittest.TestCase):
                 self.assertEqual(first, 20050101)
             return targets[keys]
 
-        with (patch.object(job, '_freeze', return_value={'groups': {}, 'values': {}}),
+        with (patch.object(job, '_freeze', return_value={'groups': {'values': [], 'residuals': []}, 'values': {}}),
+              patch.object(job.FactorCalculator, 'get', return_value=Mock(init_date=20110101, category1='value',
+                                                                        stored_dates=Mock(return_value=[]))),
               patch.object(job, '_model_dates', side_effect=stored),
               patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
               patch.object(job, '_publish'), patch.object(job.DB, 'load', return_value=frame),

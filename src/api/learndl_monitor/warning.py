@@ -25,6 +25,7 @@ class WarningField:
     label: Localized
     value: str | int | Localized | None = None
     timestamp: float | None = None
+    transient: bool | None = None
 
     def payload(self) -> dict:
         return asdict(self, dict_factory=_present_values)

@@ -72,6 +72,7 @@
     - src/ops/nightly_factor_repair.py
     - src/ops/maintenance_jobs/
     - src/data/loader/financial_data.py
+    - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
@@ -87,10 +88,11 @@
     - .resources/default_data/mapping/financial/issuer_history.csv
     - .resources/default_data/supplement/financial/
     - src/data/loader/financial_data.py
+    - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
     - configs/automation/continuous.yaml
-    - tests/test_financial_supplements.py
+    - tests/data/test_financial_supplements.py
 
 - doc: src/res/factor/fmp/annual_inputs.md
   sources:
@@ -208,6 +210,9 @@
     - src/ops/scheduling/host_status.py
     - src/api/interactive/
     - src/api/learndl_monitor/
+    - src/res/model_names.py
+    - src/res/experiment_instances.py
+    - src/ops/scheduling/model_dependency_state.py
     - src/api/task_monitor/
     - src/ops/tasks/
     - src/api/cli/app.py
@@ -284,6 +289,7 @@
     - src/res/model/runtime/model_properties.py
     - src/ops/scheduling/model_update_health.py
     - src/ops/scheduling/model_dependency_snapshot.py
+    - src/ops/scheduling/model_dependency_state.py
     - src/ops/scheduling/model_dependency_changes.py
     - src/ops/scheduling/model_update_candidates.py
     - src/ops/scheduling/model_update_work.py

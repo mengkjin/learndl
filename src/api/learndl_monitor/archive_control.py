@@ -12,7 +12,7 @@ from .access import ROLE_HEADER
 from .service_code import changed_code
 from .services import ROOT, STATE, open_loopback
 
-__all__ = ['registered_request', 'service_code_changes']
+__all__ = ['registered_request', 'service_code_changes', 'probe_service_code']
 
 
 def registered_request(service: str, path: str, body: bytes | None = None, *, guest: bool = False,
@@ -47,12 +47,17 @@ def registered_request(service: str, path: str, body: bytes | None = None, *, gu
     return open_loopback(Request(origin + prefix + path, data=body, headers=headers), timeout=timeout)
 
 
-def service_code_changes(service: str, *, started: float | None = None, state=STATE, verified_only=False) -> list[str]:
+def probe_service_code(service: str, *, state=STATE) -> tuple[list[str], bool]:
     endpoint = '/restart-needed' if service == 'storage' else '/api/restart-needed'
+    with registered_request(service, endpoint, timeout=2, state=state) as response:
+        result = json.load(response)
+        return result['files'], result.get('content_verified') is True
+
+
+def service_code_changes(service: str, *, started: float | None = None, state=STATE, verified_only=False) -> list[str]:
     try:
-        with registered_request(service, endpoint, timeout=2, state=state) as response:
-            result = json.load(response)
-            return result['files'] if not verified_only or result.get('content_verified') is True else []
+        files, verified = probe_service_code(service, state=state)
+        return files if not verified_only or verified else []
     except (OSError, ValueError, KeyError, TypeError, psutil.Error):
         # The standalone task and mail processes predate control registration.
         # Their imported entry modules provide the first restart after rollout.

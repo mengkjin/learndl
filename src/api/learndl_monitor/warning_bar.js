@@ -116,9 +116,9 @@ class MonitorWarningBar {
     this.lang = lang;
     this.ready = entries !== null;
     entries ??= [];
-    // Advancing sample timestamps never reopens a dismissed message.
+    // Polling updates the details without reopening a dismissed warning.
     const fingerprints = new Map((knownEntries ?? []).map(item => [
-      item.id, JSON.stringify([item.level, item.title, item.source, item.fields, item.solutions]),
+      item.id, JSON.stringify([item.level, item.title, item.source, item.fields?.filter(field => !field.transient), item.solutions]),
     ]));
     const added = entries.find(item => this.state.fingerprints.get(item.id) !== fingerprints.get(item.id));
     if (added && this.state.closed) {

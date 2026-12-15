@@ -406,9 +406,10 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         """calculate leverage of a given date"""
 
         cp = DATAVENDOR.TRADE.get_trd(date , ['secid' , 'close']).set_index('secid')['close']
-        mlev = (DATAVENDOR.INDI.acc_latest('longdeb_to_debt' , date).fillna(100) / 100 *
-            DATAVENDOR.INDI.acc_latest('debt_to_eqt' , date) / 100 *
-            DATAVENDOR.INDI.acc_latest('bps' , date) / cp)
+        long_debt_share = DATAVENDOR.INDI.acc_latest('longdeb_to_debt', date) / 100
+        debt_to_equity = DATAVENDOR.INDI.acc_latest('debt_to_eqt', date)
+        long_debt_to_equity = (long_debt_share * debt_to_equity).mask(debt_to_equity.eq(0), 0.)
+        mlev = long_debt_to_equity * DATAVENDOR.INDI.acc_latest('bps', date) / cp
         mlev = self.descriptor(mlev , date , 'mlev' , 'median')
 
         dtoa = DATAVENDOR.INDI.acc_latest('debt_to_assets' , date)

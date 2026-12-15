@@ -265,24 +265,32 @@ For new reviewed financial corrections, verify the data and determine
 which persisted outputs need repair using the
 [financial PIT review workflow](../../doc/workflows/financial_pit_review.md).
 
-`financial_reviewed_disclosures_20261214` applies the December 14 PIT
-corrections to existing CNE5 history after `financial_replay`. Its frozen
-range is 2022-03-15 through 2026-12-14 and includes the label lookback before
-the earliest reviewed disclosure. It compares CNE5 and the three directly
-affected leverage factors, then follows changed regressions through risk
-windows, residual factors, residual labels, statistics and existing DataBlocks.
-It uses its own receipts under `financial_reviewed_disclosures_20261214_v1`.
-The base financial replay and its receipts retain their existing identities.
+The `fcfe_values` stage of `financial_replay` rebuilds the six
+`fcfetop_*` factors using the project's cash-flow formulas. It freezes
+the existing factor partitions and missing update dates with available market
+data within each factor's active dates and uses
+daily PIT disclosures starting at 2018Q3. The existing calculation
+start dates depend on the relevant quarterly, TTM and rank windows.
+Predecessor vendor-recovery receipts can be retained for audit. No supplier
+FCFE coverage gate applies to the new stage.
 
-The six FCFE valuation factors from October 2026 onward have a separate
-`financial_fcfe_2026q3` replay. The latest Q3 indicator filing must have
-an unambiguous FCFE for at least 80% of issuers listed at quarter end.
-Missing issuers count against coverage. Daily updates keep polling this period beyond the
-usual three quarters while latest vendor coverage is below threshold. For October 2026
-through April 2027, a full-universe FCFE result can be sparse if at least
-98% of the universe has visible Q3 filings without FCFE and the corresponding
-values are missing. The validator logs the outage and rejects infinities.
-Other factors retain normal validation.
+The `reviewed_values` stage folds the December 14 leverage-factor
+corrections and the inventory and R&D supplement effects into the same replay.
+The earliest disclosure scope starts at 2022-03-15
+to include the relevant label lookback. Equity multiplier and liquidity
+ratios are recomputed over their existing history to correct the source units.
+CNE5 uses the published debt-to-equity multiple in market leverage and
+passes missing long-term debt shares to the existing descriptor imputation. The previous `financial_reviewed_disclosures_20261214`
+and `financial_fcfe_2026q3` worklist entries have been superseded by these stages.
+
+Register additional reviewed financial value repairs before `exposure` and
+make `exposure` depend on their stages. The final exposure pass compares the
+combined result, updates the next-session regression for changed exposures
+and follows those changes through the covariance, specific risk, residual
+factor and label windows. Statistics and existing DataBlocks consume the
+persisted factor and risk receipts. Keep the existing task and stage IDs
+when extending the range. Declare the changed data revision when the inputs
+or formulas change.
 
 The independent `financial_pit_600816` job uses the reviewed 2019-12-31 balance
 sheet announced on 2020-04-30. It intersects the frozen 600816 valuation replay
