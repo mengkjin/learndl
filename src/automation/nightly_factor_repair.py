@@ -163,7 +163,8 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
     by_date = defaultdict(list)
     for factor in group:
         for day in manifest[factor.factor_name]:
-            by_date[day].append(factor)
+            if not factor.factor_name.startswith('fcfetop_'):
+                by_date[day].append(factor)
 
     written = 0
     done = 0

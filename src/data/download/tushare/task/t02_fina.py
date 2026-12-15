@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from src.data.download.tushare.basic import FinaFetcher
-from src.data.download.tushare.basic.financial import APIS, fcfe_ready, fetch_period, publish_period
-from src.proj import DB, Dates
+from src.data.download.tushare.basic.financial import APIS, fetch_period, publish_period
+from src.proj import Dates
 
 __all__ = [
     'FinaIndicator', 'IncomeStatement', 'BalanceSheet', 'CashFlow',
@@ -26,14 +26,6 @@ class _PeriodFetcher(FinaFetcher):
 
 class FinaIndicator(_PeriodFetcher):
     DB_KEY = 'indicator'
-
-    def target_dates(self) -> Dates:
-        dates = super().target_dates()
-        # Keep polling a delayed field after the normal rolling window moves on.
-        if not dates.empty and dates.min > 20260930 and 20260930 in self.stored_dates():
-            if not fcfe_ready(DB.load('financial', self.DB_KEY, 20260930, check_na_cols=False)):
-                return dates.union([20260930])
-        return dates
 
 
 class IncomeStatement(_PeriodFetcher):

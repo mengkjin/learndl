@@ -241,6 +241,18 @@ Early cash-flow filings are sparse in the local archive. A single-period read of
 
 `DATAVENDOR` loads reviewed supplements from `<table>/<secid>.json` at startup. Grouping by security keeps an issuer's original disclosures, restatements and evidence together. The `filings` array has one item for each reporting period and daily PIT availability date. Financial queries apply only the supplements for the requested reporting periods, matching the source partition layout. The loader also accepts older single-filing JSON files and `fields.csv`. Duplicate filings or field corrections across formats fail at startup. Deploy the data files with the matching reader. See the [supplement directory](../../.resources/default_data/supplement/financial) and the [financial PIT review workflow](../workflows/financial_pit_review.md#按证券归档按报告期读取).
 
+`FinData` supports `fcf@acc`, `fcff@qtr`, `fcfe@ttm` and the other
+cumulative, quarterly and TTM combinations. Calculation starts with
+2018Q3 general-enterprise consolidated cash-flow statements. FCFF
+subtracts the estimated interest tax shield from operating cash flow
+less cash CapEx. FCFE subtracts disclosed interest expense as a proxy for
+cash interest and adds net borrowing, including bond proceeds. Income
+statement and cash-flow inputs must match the visible disclosure date.
+Financing details can be zero when the subtotals and full cash-flow
+movement reconcile. A blank section on both sides of financing and
+missing interest are left unavailable. Vendor observations remain
+accessible via explicit `indi@fcff@acc` and `indi@fcfe@acc` queries.
+
 [Issuer history](../../.resources/default_data/mapping/financial/issuer_history.csv) bridges reports for periods before the successor listing. Financial queries use the old ID until listing and the successor ID from listing. The trading universe and quotes keep their own identities.
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.

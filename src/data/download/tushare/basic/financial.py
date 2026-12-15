@@ -13,7 +13,7 @@ from src.proj.db.io.output_lock import output_lock
 from .core import TS
 from .fetcher import TushareIterateFetcher
 
-__all__ = ['APIS', 'fetch_period', 'publish_period', 'coverage_issues', 'fcfe_ready']
+__all__ = ['APIS', 'fetch_period', 'publish_period', 'coverage_issues']
 
 APIS = {
     'indicator': 'fina_indicator_vip', 'income': 'income_vip',
@@ -125,24 +125,6 @@ def coverage_issues(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> 
         if n < old * .9 or (stocks >= 100 and n < stocks * .1):
             issues.append(f'{field}={n}/{stocks} (previous {old})')
     return issues
-
-
-def fcfe_ready(frame: pd.DataFrame, period: int = 20260930) -> bool:
-    """Count valid latest observations against all issuers listed at period end."""
-    if frame.empty or not {'fcfe', 'secid', 'ann_date', 'update_flag'}.issubset(frame):
-        return False
-    if _RETAINED in frame:
-        frame = frame.loc[~frame[_RETAINED].astype('boolean').fillna(False)]
-    visible = frame.loc[frame.secid.ge(0) & frame.ann_date.notna()]
-    latest = visible.loc[visible.ann_date.eq(visible.groupby('secid').ann_date.transform('max'))]
-    flags = pd.to_numeric(latest.update_flag, errors='coerce').fillna(-1)
-    latest = latest.loc[flags.eq(flags.groupby(latest.secid).transform('max'))]
-    valid = latest.groupby('secid').fcfe.nunique(dropna=False).eq(1) & latest.groupby('secid').fcfe.count().gt(0)
-    description = DB.load('information', 'description')
-    if description.empty:
-        return False
-    pool = description.loc[description.list_dt.le(period) & description.delist_dt.gt(period), 'secid'].unique()
-    return bool(len(pool) and valid.reindex(pool, fill_value=False).mean() >= .8)
 
 
 def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os.stat_result | None = None,

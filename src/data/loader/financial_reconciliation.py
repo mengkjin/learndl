@@ -29,7 +29,7 @@ _COMPONENTS = {
     'cash_ratio': [*_CASH_ITEMS, 'total_cur_liab'],
     'tangible_asset': ['total_hldr_eqy_exc_min_int', *_DEDUCTIONS],
     'quick_ratio': ['total_cur_assets', 'inventories', 'total_cur_liab'],
-    'fcfe': ['free_cashflow', 'c_recp_borrow', 'c_prepay_amt_borr'],
+    'fcfe': ['free_cashflow', 'c_recp_borrow', 'proc_issue_bonds', 'c_prepay_amt_borr'],
     'eps': ['basic_eps'],
     'gross_margin': ['revenue', 'oper_cost'],
     'profit_dedt': ['n_income_attr_p'],
@@ -85,7 +85,8 @@ def _reference(rows: pd.DataFrame, field: str) -> pd.Series:
     if field == 'tangible_asset':
         return rows.total_hldr_eqy_exc_min_int - rows[_DEDUCTIONS].fillna(0).sum(axis=1)
     if field == 'fcfe':
-        return rows.free_cashflow + rows.c_recp_borrow.fillna(0) - rows.c_prepay_amt_borr.fillna(0)
+        return (rows.free_cashflow + rows.c_recp_borrow.fillna(0) + rows.proc_issue_bonds.fillna(0)
+                - rows.c_prepay_amt_borr.fillna(0))
     if field == 'eps':
         return rows.basic_eps
     if field == 'gross_margin':
@@ -100,6 +101,8 @@ def _reference(rows: pd.DataFrame, field: str) -> pd.Series:
 
 def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: int, columns: list[str]) -> pd.DataFrame:
     required = [*_KEYS, 'f_ann_date', 'report_type', 'update_flag', *columns]
+    if 'proc_issue_bonds' in required and 'proc_issue_bonds' not in statement:
+        statement = statement.assign(proc_issue_bonds=np.nan)
     if not set(required).issubset(statement):
         return pd.DataFrame()
     if 'ts_code' in candidates and 'ts_code' in statement:
