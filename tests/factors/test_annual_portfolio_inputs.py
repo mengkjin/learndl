@@ -1,7 +1,6 @@
 """Cover annual publication, partial cache hits and retirement of the shared snapshot."""
 
 from contextlib import ExitStack
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -122,27 +121,6 @@ class AnnualInputsTest(TestCase):
             industry = reader.industry(20241230)
             assert industry is not None
             self.assertEqual(industry.loc[1, 'indus'], 'coal')
-
-    def test_migration_preserves_old_cache_until_replacement_is_verified(self):
-        path = Path(__file__).resolve().parents[2] / 'scripts/.version_patch/0.7.30/001_annual_portfolio_inputs.py'
-        spec = spec_from_file_location('portfolio_patch', path)
-        assert spec is not None and spec.loader is not None
-        migration = module_from_spec(spec)
-        spec.loader.exec_module(migration)
-        legacy = self.interim / 'training_analysis_snapshot'
-        legacy.mkdir()
-        (legacy / 'current.json').write_text('{}')
-        with patch.object(annual, 'verify', return_value=False):
-            with self.assertRaisesRegex(ValueError, 'verification failed'):
-                migration.apply(None)
-        self.assertTrue(legacy.is_dir())
-        with patch.object(annual, 'rebuild', wraps=annual.rebuild) as build:
-            migration.apply(None)
-            migration.apply(None)
-            build.assert_not_called()
-        self.assertTrue(migration.verify(None))
-        self.assertFalse(legacy.exists())
-
 
 class LiveEvaluationInputTest(TestCase):
     def test_no_exposure_is_unknown(self):

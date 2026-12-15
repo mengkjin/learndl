@@ -283,10 +283,10 @@ class RecoveryTest(unittest.TestCase):
         name = 'learndl-idle-worklist.service'
         unit = plan['units'][name]
         self.assertIn('ExecStopPost=', unit)
-        self.assertIn('src.automation.scheduling.recovery', unit)
+        self.assertIn('src.ops.scheduling.recovery', unit)
         validate_unit(name, unit)
         validate_unit(name, '\n'.join(line for line in unit.splitlines() if not line.startswith('ExecStopPost=')))
         with self.assertRaises(ValueError):
-            validate_unit(name, unit.replace('src.automation.scheduling.recovery', 'evil.module'))
+            validate_unit(name, unit.replace('src.ops.scheduling.recovery', 'evil.module'))
         with self.assertRaises(ValueError):
             validate_unit(name, unit + 'ExecStopPost=/bin/true\n')

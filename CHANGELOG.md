@@ -2,6 +2,13 @@
 
 从 v0.7.11 起，每次版本更新都在此记录相对上一版本的功能变化、兼容性影响和部署步骤，最新版本排在最前。
 
+## v0.8.0
+
+- 按职责迁移至 `shared`、`proj`、`data`、`res`、`ops` 和 `api`。统一 CLI 与 Streamlit 启动，显式登记机器并按需建目录。公共包延迟加载，模型注册及训练配置可独立检查。
+- 因子回滚以最后一个可信交易日为边界，覆盖源数据、附属数据、因子导出、年度组合输入及 fit 和 predict 数据块。保存阶段回执，验证后恢复相关任务。
+- 统一任务状态及因子计划的校验、执行和发布。记录模型配置生效值和来源，支持旧模型断点恢复。运维入口迁移到 `src.ops`，移除 `src.automation`。
+- **首次部署**　先人工确认全部存量机器已应用各自适用的 0.7.x 补丁，再在维护窗口排空并切换。历史补丁记录保留在各机执行账本、Git 历史与本日志。重新安装 Watchdog 和已启用的接收端服务，核实新路径、安装回执及恢复点。失败即停，由操作员决定后续操作。见[升级说明](configs/automation/README.md#从-v0733-迁移到远程科研契约)。
+
 ## v0.7.33
 
 - 财报下载与既有 Tushare 分页任务共用分页器。按实际返回行数推进，用重叠行核对连续性，保留断点续传和单轮页数限制。历史主营业务构成表按分类拆分并校验总表可读部分。遇到无法继续的 offset 上限时，报错列出接口、查询条件和偏移量，未通过校验的结果不发布。
@@ -38,14 +45,14 @@
 - 项目控制台在 Git 工作区连续干净 30 秒后，自动重启已确认受到源码变化影响的运行中子服务。升级或安装占用期间延后处理。日更继续发布 Storage Insights 报告，精简常规扫描输出并保留失败日志。[项目控制台](doc/modules/interactive_app.md)
 - 日更直接发布年度组合输入。训练与续测只读行情收益和股票池年度文件，缺失日期按需读取逐日数据。因子评估沿用实时数据接口，行业无暴露时记为 `unknown`。日常构建不再回看多年来源指纹，也不生成逐项差异审计。[组合输入](src/res/factor/fmp/annual_inputs.md)
 - 年度行情分区须覆盖本机该年所有可用交易日才能通过校验。模型显式配置预生成股票池时，沿用该股票池的来源与时效校验。[股票池配置](src/res/factor/core/classes/prepared_universe.md)
-- 版本补丁 `0.7.30/001` 从本机行情补建并核验 2017 年起可用年度，成功后删除旧共享分析快照。历史数据订正后通过手动入口重建受影响年份。[迁移说明](scripts/.version_patch/README.md#annual-portfolio-inputs-in-0730001)
+- 版本补丁 `0.7.30/001` 从本机行情补建并核验 2017 年起可用年度，成功后删除旧共享分析快照。历史数据订正后通过手动入口重建受影响年份。[迁移说明](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#annual-portfolio-inputs-in-0730001)
 
 ## v0.7.29
 
 - CLI Hub 的 Project Upgrade 和本机 Project Upgrade (Remote) 在任务持有业务锁时也直接清理并拉取。Git 操作仍互斥；拉取后按需登记 Watchdog 安装，补丁与安装等对应资源空闲再执行。失败分屏保留错误和退出码，按 Enter 关闭。Watchdog 自动拉取继续遵守原有准入条件。[手动升级](configs/automation/README.md#一条命令升级服务器)
 - 任务中心按主机展示 Watchdog 调度与版本补丁的最近输出，补丁心跳参与判断任务列表是否过期。续测允许跨模型重叠写入报告、预测快照和 PDF；模型锁保留到写入核验和产物交接完成。[续测说明](doc/workflows/training_run.md#resume-testing)
 - 新增模型更新扫描与推进接口。统一训练调度可在低优先级追赶落后超过五个交易日的非 production 构建，支持检查点让出、恢复以及失败退避。清单扫描在独立训练 worker 中运行。[模型更新](doc/workflows/training_run.md#将已有模型对齐到同一交易日)
-- 新增持续维护任务，按构建身份、文件校验和与持久回执核对历史模型归档并补投。修复历史续测分析项恢复；三个冻结 GRU 模型重试 0.7.28/002 前可使用专用工具备份并移出已停用的组合快照。[归档补投](runs/artifact_exchange/README.md#模型最终验收与一次性历史补投) · [续测修复](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
+- 新增持续维护任务，按构建身份、文件校验和与持久回执核对历史模型归档并补投。修复历史续测分析项恢复；三个冻结 GRU 模型重试 0.7.28/002 前可使用专用工具备份并移出已停用的组合快照。[归档补投](runs/artifact_exchange/README.md#模型最终验收与一次性历史补投) · [续测修复](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
 - **服务器部署**：训练队列与恢复票据契约由 v1 升至 v2。仍用 v1 的服务器须先排空旧 worker 和队列，通过专用迁移脚本快进并检查安装；已经切换至 v2 的主机按常规升级。原有账本和调度模式保留。[迁移步骤](configs/automation/README.md#安装与进程契约迁移)
 
 ## v0.7.28
@@ -56,11 +63,11 @@
 - 新增五组 ASTGNN Top50 候选，以及七组日频增量训练和九组固定 GRU 读出，用同一评估口径比较中性化收益、残差标签、门控图和组合表现。[实验配置和对照](doc/modules/nn_models.md)
 - 财务数据按公告时点处理重述冲突，并修正过期基准成分；新增持续维护任务 `financial_pit_920985`。收紧早期空现金流及周频退市持仓的告警范围。[维护任务](configs/automation/continuous.yaml) [交易告警](doc/modules/trading.md)
 - 新增项目发布技能。默认指令“请升级项目”执行补丁版审阅、修复、验证和正式发布，也支持指定版本或限制提交、推送。[发布流程](.agents/skills/learndl-release/SKILL.md)
-- 基础测试和详细因子分析改存多表 Feather 包，模型预览可切换和查看工作表。读取迁移后的历史表时沿用 Excel 对数字文本、空值和重名列的解析规则。补丁 `0.7.28/003` 并行转换历史评估工作簿，更新同步归档索引并保留校验过的原件。接收端按同一报告的构建序号比较 XLSX 与 TAR，延迟抵达的旧包不会覆盖更新的分数。[升级说明](scripts/.version_patch/README.md#model-report-bundles-in-0728003)
-- 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。后续补丁 004 核对 002 与 003 的校验清单，在旧 TAR 与本轮重测结果并存时恢复重测分数，保留旧 TAR。已完成前序补丁的主机可继续执行。[补丁说明](scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
+- 基础测试和详细因子分析改存多表 Feather 包，模型预览可切换和查看工作表。读取迁移后的历史表时沿用 Excel 对数字文本、空值和重名列的解析规则。补丁 `0.7.28/003` 并行转换历史评估工作簿，更新同步归档索引并保留校验过的原件。接收端按同一报告的构建序号比较 XLSX 与 TAR，延迟抵达的旧包不会覆盖更新的分数。[升级说明](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#model-report-bundles-in-0728003)
+- 服务器补丁 `0.7.28/002` 用现有权重从头重测日更注册模型，重建预测、基础指标、因子分析、组合账户和报告，备份原测试结果。后续补丁 004 核对 002 与 003 的校验清单，在旧 TAR 与本轮重测结果并存时恢复重测分数，保留旧 TAR。已完成前序补丁的主机可继续执行。[补丁说明](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#daily-model-historical-retest-in-0728002)
 - 模型将训练和验证的逐 epoch 指标、batch 数及子模型选择记录保存到 `results/metrics/`，完整工作簿保存到 `snapshot/metrics_full/`。FactorSeq 比较优先读取精简版，并兼容旧的完整工作簿路径。TensorBoard 和 Optuna 沿用各自的 `results/` 路径。
 - `metadata/model_manifest.json` 按完整配置的内容摘要去重。节点保留有效配置引用、训练记录和权重校验。原验收摘要继续有效。
-- 版本补丁 `0.7.28/001` 同时迁移完整指标目录、补齐精简结果、压缩现有模型清单并保留 gzip 原件。补丁按源文件和摘要的校验和恢复进度，重试沿用原始清单验收记录。接收端同步精简 external build 的清单并更新索引；历史指标投递只更新文件和回执，保留训练状态、时间与运行记录。[升级说明](scripts/.version_patch/README.md#training-metrics-in-0728)
+- 版本补丁 `0.7.28/001` 同时迁移完整指标目录、补齐精简结果、压缩现有模型清单并保留 gzip 原件。补丁按源文件和摘要的校验和恢复进度，重试沿用原始清单验收记录。接收端同步精简 external build 的清单并更新索引；历史指标投递只更新文件和回执，保留训练状态、时间与运行记录。[升级说明](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#training-metrics-in-0728)
 
 ## v0.7.27
 
@@ -105,7 +112,7 @@
 - RCQuant 对 2008-10-24 和 2008-10-27 的已知证券分钟缺口作专项处理。可转债、期货、ETF 和股票下载共用当晚的配额记录，配额耗尽后仍可核验本地数据，并继续无需下载的因子修复。[夜间维护](configs/automation/README.md)
 - RCQuant 可在交易库改名后从旧暂存回执续发，并复用历史发布和压缩回执完成六种周期的校验与压缩。可转债、期货和 ETF 回补先检查主机与北京时间窗口，跳过时不创建配额账本。
 - 修复日更在 `WeekRankLoserUpdater` 加载行情时因 `Unsupported category: None` 中断的问题。原始 DataBlock 缓存首次写入或合并新增行情字段时，在保存前补齐类别、数据源和表名。按字段读取时仍缓存全部源字段。已遇到该错误的主机升级后可重跑失败交易日，复用现有行情缓存。[原始数据缓存](doc/modules/data_pipeline.md)
-- 先升级模型产物接收端，再升级发布端。在各有存量模型的主机通过版本补丁运行器执行 `0.7.23/001`。补丁整理正式、短测、历史归档及接收端模型，保存迁移清单、原文件和原索引，已识别的历史运行 HTML 移入 `logs/html/`。[补丁操作](scripts/.version_patch/README.md#model-layout-in-0723)
+- 先升级模型产物接收端，再升级发布端。在各有存量模型的主机通过版本补丁运行器执行 `0.7.23/001`。补丁整理正式、短测、历史归档及接收端模型，保存迁移清单、原文件和原索引，已识别的历史运行 HTML 移入 `logs/html/`。[补丁操作](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#model-layout-in-0723)
 
 ## v0.7.22
 
@@ -226,4 +233,4 @@
 - 移动控制台按服务和操作执行访客权限检查。控制台与子页面共享导航、语言和刷新控件，支持批量重启正在运行的服务。任务中心合并重复的远程训练包装进程、显示 ANSI 日志，并在确认手工停止任务后通知操作者、附上可用的退出日志。
 - 版本补丁执行前会重试待恢复的界面服务。升级服务器时，核对两项数据补丁的备份与验证结果，再通过调度安装器的 `plan --diff`、`apply` 和 `status` 发布并检查夜间定时器。[安装说明](configs/automation/README.md#overnight-production-training)
 - `0.7.11/001` 在平台服务器回放使用指定东方评分因子的跟踪与回测组合，从 2026-01-01 起首个已保存的调仓日开始，以此前持仓为起点。备份原始文件并校验重建结果，接收机通过生产产物通道获取更新。
-- `0.7.11/002` 从已存因子数据修复受影响的 fit 和 predict DataBlock。fit 保留可用历史，predict 按当前窗口重建；每个写入的块都会检查最近源日期是否有有效值。升级后可在补丁备份目录核对 `factor-datablocks.json`。[数据修复说明](scripts/.version_patch/README.md#data-repairs-in-0711)
+- `0.7.11/002` 从已存因子数据修复受影响的 fit 和 predict DataBlock。fit 保留可用历史，predict 按当前窗口重建；每个写入的块都会检查最近源日期是否有有效值。升级后可在补丁备份目录核对 `factor-datablocks.json`。[数据修复说明](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#data-repairs-in-0711)

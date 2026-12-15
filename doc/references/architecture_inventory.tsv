@@ -340,47 +340,6 @@ runs/systemd/README.md	runs/systemd/README.md	runs/systemd	原位保留
 runs/train_factor_sequence.sh	runs/train_factor_sequence.sh	runs	原位保留
 runs/weekly_update.sh	runs/weekly_update.sh	runs	原位保留
 scripts/.core/0.run_api_endpoint.py	scripts/.core/0.run_api_endpoint.py	scripts/.core	原位保留
-scripts/.version_patch/0.7.10/001_model_html_logs.py	scripts/.version_patch/0.7.10/001_model_html_logs.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.11/001_replay_sellside_portfolios.py	scripts/.version_patch/0.7.11/001_replay_sellside_portfolios.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.11/002_rebuild_factor_datablocks.py	scripts/.version_patch/0.7.11/002_rebuild_factor_datablocks.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.11/support/factor_datablocks.py	scripts/.version_patch/0.7.11/support/factor_datablocks.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.11/support/sellside_portfolios.py	scripts/.version_patch/0.7.11/support/sellside_portfolios.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.11/timeouts.json	scripts/.version_patch/0.7.11/timeouts.json	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.13/001_repair_turnover_snapshot.py	scripts/.version_patch/0.7.13/001_repair_turnover_snapshot.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.13/support/turnover_snapshot.py	scripts/.version_patch/0.7.13/support/turnover_snapshot.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.14/001_restore_use_daily.py	scripts/.version_patch/0.7.14/001_restore_use_daily.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.14/002_rebuild_sellside_model_tests.py	scripts/.version_patch/0.7.14/002_rebuild_sellside_model_tests.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.14/support/sellside_tests.py	scripts/.version_patch/0.7.14/support/sellside_tests.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.14/support/use_daily_history.py	scripts/.version_patch/0.7.14/support/use_daily_history.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.14/timeouts.json	scripts/.version_patch/0.7.14/timeouts.json	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.2/001_experiment_results.py	scripts/.version_patch/0.7.2/001_experiment_results.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.2/002_recent_mail_archive.py	scripts/.version_patch/0.7.2/002_recent_mail_archive.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.2/support/mail_backfill.py	scripts/.version_patch/0.7.2/support/mail_backfill.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.2/support/result_layout.py	scripts/.version_patch/0.7.2/support/result_layout.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.22/001_rename_database_sources.py	scripts/.version_patch/0.7.22/001_rename_database_sources.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.23/001_model_layout.py	scripts/.version_patch/0.7.23/001_model_layout.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.23/support/model_layout.py	scripts/.version_patch/0.7.23/support/model_layout.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.24/001_migrate_raw_caches.py	scripts/.version_patch/0.7.24/001_migrate_raw_caches.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.24/timeouts.json	scripts/.version_patch/0.7.24/timeouts.json	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/001_training_metrics.py	scripts/.version_patch/0.7.28/001_training_metrics.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/002_retest_daily_models.py	scripts/.version_patch/0.7.28/002_retest_daily_models.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/003_convert_model_reports.py	scripts/.version_patch/0.7.28/003_convert_model_reports.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/004_reconcile_retested_reports.py	scripts/.version_patch/0.7.28/004_reconcile_retested_reports.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/support/compact_model_manifests.py	scripts/.version_patch/0.7.28/support/compact_model_manifests.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/support/retire_portfolios.py	scripts/.version_patch/0.7.28/support/retire_portfolios.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/support/training_metrics.py	scripts/.version_patch/0.7.28/support/training_metrics.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.28/timeouts.json	scripts/.version_patch/0.7.28/timeouts.json	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.3/001_factor_residual_snapshot.py	scripts/.version_patch/0.7.3/001_factor_residual_snapshot.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.30/001_annual_portfolio_inputs.py	scripts/.version_patch/0.7.30/001_annual_portfolio_inputs.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.4/001_results_layout.py	scripts/.version_patch/0.7.4/001_results_layout.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.4/support/results.py	scripts/.version_patch/0.7.4/support/results.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.5/001_external_models.py	scripts/.version_patch/0.7.5/001_external_models.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.6/001_model_metadata.py	scripts/.version_patch/0.7.6/001_model_metadata.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.6/support/model_metadata.py	scripts/.version_patch/0.7.6/support/model_metadata.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.7/001_status_logger.py	scripts/.version_patch/0.7.7/001_status_logger.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.7/002_model_builds.py	scripts/.version_patch/0.7.7/002_model_builds.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.7/support/model_builds.py	scripts/.version_patch/0.7.7/support/model_builds.py	scripts/.version_patch	原位保留
-scripts/.version_patch/0.7.9/001_universe_listing_dates.py	scripts/.version_patch/0.7.9/001_universe_listing_dates.py	scripts/.version_patch	原位保留
 scripts/.version_patch/README.md	scripts/.version_patch/README.md	scripts/.version_patch	原位保留
 scripts/0_check/.0_test_streamlit.py	scripts/0_check/.0_test_streamlit.py	scripts/0_check	原位保留
 scripts/0_check/.1_temporary_fix.py	scripts/0_check/.1_temporary_fix.py	scripts/0_check	原位保留
@@ -603,21 +562,19 @@ src/api/util/st_frontend/param_input.py	src/api/interactive/widgets/param_input.
 src/api/util/st_frontend/widgets.py	src/api/interactive/widgets/widgets.py	src/api/interactive/widgets	迁移并保留旧导入
 src/api/util/st_frontend/yaml_editor.py	src/api/interactive/widgets/yaml_editor.py	src/api/interactive/widgets	迁移并保留旧导入
 src/api/util/wrapper.py	src/ops/tasks/update_records.py	src/ops/tasks	迁移，保留兼容入口
-src/automation/__init__.py	src/ops/__init__.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/__init__.py	src/ops/artifact_exchange/__init__.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/__main__.py	src/ops/artifact_exchange/__main__.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/archive_paths.py	src/ops/artifact_exchange/archive_paths.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/core.py	src/ops/artifact_exchange/core.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/mail_archive.py	src/ops/artifact_exchange/mail_archive.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/mail_backfill.py	src/ops/artifact_exchange/mail_backfill.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/mail_spool.py	src/ops/artifact_exchange/mail_spool.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/management.py	src/ops/artifact_exchange/management.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/model_builds.py	src/ops/artifact_exchange/model_builds.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/model_metadata.py	src/ops/artifact_exchange/model_metadata.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/model_reconcile.py	src/ops/artifact_exchange/model_reconcile.py	src/ops	迁移，保留兼容入口
+src/automation/__init__.py	src/ops/__init__.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/__init__.py	src/ops/artifact_exchange/__init__.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/__main__.py	src/ops/artifact_exchange/__main__.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/archive_paths.py	src/ops/artifact_exchange/archive_paths.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/core.py	src/ops/artifact_exchange/core.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/mail_archive.py	src/ops/artifact_exchange/mail_archive.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/mail_spool.py	src/ops/artifact_exchange/mail_spool.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/management.py	src/ops/artifact_exchange/management.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/model_builds.py	src/ops/artifact_exchange/model_builds.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/model_metadata.py	src/ops/artifact_exchange/model_metadata.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/artifact_exchange/model_reconcile.py	src/ops/artifact_exchange/model_reconcile.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/artifact_exchange/production.py	src/ops/artifact_exchange/production.py	src/ops	迁移
-src/automation/artifact_exchange/research.py	src/ops/artifact_exchange/research.py	src/ops	迁移，保留兼容入口
-src/automation/artifact_exchange/result_layout.py	src/ops/artifact_exchange/result_layout.py	src/ops	迁移，保留兼容入口
+src/automation/artifact_exchange/research.py	src/ops/artifact_exchange/research.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/artifact_exchange/share.py	src/ops/artifact_exchange/share.py	src/ops	迁移
 src/automation/artifact_exchange/storage_insights.py	src/ops/artifact_exchange/storage_insights.py	src/ops	迁移
 src/automation/artifact_exchange/trading_ports_mail.py	src/ops/artifact_exchange/trading_ports_mail.py	src/ops	迁移
@@ -628,37 +585,37 @@ src/automation/baidu_backup/cli.py	src/ops/baidu_backup/cli.py	src/ops	迁移
 src/automation/baidu_backup/remote.py	src/ops/baidu_backup/remote.py	src/ops	迁移
 src/automation/baidu_backup/restore.py	src/ops/baidu_backup/restore.py	src/ops	迁移
 src/automation/baidu_backup/worker.py	src/ops/baidu_backup/worker.py	src/ops	迁移
-src/automation/cli_recovery.py	src/ops/cli_recovery.py	src/ops	迁移，保留兼容入口
-src/automation/console.py	src/ops/console.py	src/ops	迁移，保留兼容入口
-src/automation/maintenance_jobs/__init__.py	src/ops/maintenance_jobs/__init__.py	src/ops	迁移，保留兼容入口
-src/automation/maintenance_jobs/alpha158.py	src/ops/maintenance_jobs/alpha158.py	src/ops	迁移，保留兼容入口
-src/automation/maintenance_jobs/citic_industry.py	src/ops/maintenance_jobs/citic_industry.py	src/ops	迁移，保留兼容入口
-src/automation/maintenance_jobs/financial_302132.py	src/ops/maintenance_jobs/financial_302132.py	src/ops	迁移，保留兼容入口
-src/automation/maintenance_jobs/financial_600816.py	src/ops/maintenance_jobs/financial_600816.py	src/ops	迁移，保留兼容入口
+src/automation/cli_recovery.py	src/ops/cli_recovery.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/console.py	src/ops/console.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/maintenance_jobs/__init__.py	src/ops/maintenance_jobs/__init__.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/maintenance_jobs/alpha158.py	src/ops/maintenance_jobs/alpha158.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/maintenance_jobs/citic_industry.py	src/ops/maintenance_jobs/citic_industry.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/maintenance_jobs/financial_302132.py	src/ops/maintenance_jobs/financial_302132.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/maintenance_jobs/financial_600816.py	src/ops/maintenance_jobs/financial_600816.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/maintenance_jobs/financial_indicators.py	src/ops/maintenance_jobs/financial_indicators.py	src/ops	迁移
 src/automation/maintenance_jobs/financial_pit.py	src/ops/maintenance_jobs/financial_pit.py	src/ops	迁移
-src/automation/maintenance_jobs/holding.py	src/ops/maintenance_jobs/holding.py	src/ops	迁移，保留兼容入口
+src/automation/maintenance_jobs/holding.py	src/ops/maintenance_jobs/holding.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/maintenance_logs.py	src/ops/maintenance_logs.py	src/ops	迁移
-src/automation/maintenance_nights.py	src/ops/maintenance_nights.py	src/ops	迁移，保留兼容入口
+src/automation/maintenance_nights.py	src/ops/maintenance_nights.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/maintenance_stages.py	src/ops/maintenance_stages.py	src/ops	迁移
-src/automation/maintenance_work.py	src/ops/maintenance_work.py	src/ops	迁移，保留兼容入口
+src/automation/maintenance_work.py	src/ops/maintenance_work.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/nightly_factor_repair.py	src/ops/nightly_factor_repair.py	src/ops	迁移
-src/automation/nightly_maintenance.py	src/ops/nightly_maintenance.py	src/ops	迁移，保留兼容入口
-src/automation/patch_diagnostics.py	src/ops/patch_diagnostics.py	src/ops	迁移，保留兼容入口
-src/automation/patch_services.py	src/ops/patch_services.py	src/ops	迁移，保留兼容入口
-src/automation/paths.py	src/ops/paths.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/__init__.py	src/ops/scheduling/__init__.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/autofix.py	src/ops/scheduling/autofix.py	src/ops	迁移，保留兼容入口
+src/automation/nightly_maintenance.py	src/ops/nightly_maintenance.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/patch_diagnostics.py	src/ops/patch_diagnostics.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/patch_services.py	src/ops/patch_services.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/paths.py	src/ops/paths.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/__init__.py	src/ops/scheduling/__init__.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/autofix.py	src/ops/scheduling/autofix.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/autofix_mailbox.py	src/ops/scheduling/autofix_mailbox.py	src/ops	迁移
 src/automation/scheduling/autofix_sandbox.py	src/ops/scheduling/autofix_sandbox.py	src/ops	迁移
 src/automation/scheduling/autofix_spec.py	src/ops/scheduling/autofix_spec.py	src/ops	迁移
-src/automation/scheduling/autofix_store.py	src/ops/scheduling/autofix_store.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/auxiliary.py	src/ops/scheduling/auxiliary.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/backup_service.py	src/ops/scheduling/backup_service.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/autofix_store.py	src/ops/scheduling/autofix_store.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/auxiliary.py	src/ops/scheduling/auxiliary.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/backup_service.py	src/ops/scheduling/backup_service.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/calendar_lanes.py	src/ops/scheduling/calendar_lanes.py	src/ops	迁移
-src/automation/scheduling/channels.py	src/ops/scheduling/channels.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/config.py	src/ops/scheduling/config.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/cuda_health.py	src/ops/scheduling/cuda_health.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/channels.py	src/ops/scheduling/channels.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/config.py	src/ops/scheduling/config.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/cuda_health.py	src/ops/scheduling/cuda_health.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/data_maintenance.py	src/ops/scheduling/data_maintenance.py	src/ops	迁移
 src/automation/scheduling/factor_sequence.py	src/ops/scheduling/factor_sequence.py	src/ops	迁移
 src/automation/scheduling/factor_sequence_progress.py	src/ops/scheduling/factor_sequence_progress.py	src/ops	迁移
@@ -667,46 +624,46 @@ src/automation/scheduling/factor_sequence_restart.py	src/ops/scheduling/factor_s
 src/automation/scheduling/force_install.py	src/ops/scheduling/force_install.py	src/ops	迁移
 src/automation/scheduling/git_block_notice.py	src/ops/scheduling/git_block_notice.py	src/ops	迁移
 src/automation/scheduling/git_handoff.py	src/ops/scheduling/git_handoff.py	src/ops	迁移
-src/automation/scheduling/git_update.py	src/ops/scheduling/git_update.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/idle_worklist.py	src/ops/scheduling/idle_worklist.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/install_check.py	src/ops/scheduling/install_check.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/git_update.py	src/ops/scheduling/git_update.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/idle_worklist.py	src/ops/scheduling/idle_worklist.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/install_check.py	src/ops/scheduling/install_check.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/install_flow.py	src/ops/scheduling/install_flow.py	src/ops	迁移
 src/automation/scheduling/install_impact.py	src/ops/scheduling/install_impact.py	src/ops	迁移
 src/automation/scheduling/install_privileged.py	src/ops/scheduling/install_privileged.py	src/ops	迁移
-src/automation/scheduling/install_request.py	src/ops/scheduling/install_request.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/install_request.py	src/ops/scheduling/install_request.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/install_state.py	src/ops/scheduling/install_state.py	src/ops	迁移
-src/automation/scheduling/installer.py	src/ops/scheduling/installer.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/maintenance_gate.py	src/ops/scheduling/maintenance_gate.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/installer.py	src/ops/scheduling/installer.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/maintenance_gate.py	src/ops/scheduling/maintenance_gate.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/maintenance_notice.py	src/ops/scheduling/maintenance_notice.py	src/ops	迁移
 src/automation/scheduling/model_dependency_changes.py	src/ops/scheduling/model_dependency_changes.py	src/ops	迁移
 src/automation/scheduling/model_dependency_snapshot.py	src/ops/scheduling/model_dependency_snapshot.py	src/ops	迁移
 src/automation/scheduling/model_lifecycle.py	src/ops/scheduling/model_lifecycle.py	src/ops	迁移
 src/automation/scheduling/model_update_candidates.py	src/ops/scheduling/model_update_candidates.py	src/ops	迁移
-src/automation/scheduling/model_update_health.py	src/ops/scheduling/model_update_health.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/model_update_health.py	src/ops/scheduling/model_update_health.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/model_update_notifications.py	src/ops/scheduling/model_update_notifications.py	src/ops	迁移
 src/automation/scheduling/model_update_work.py	src/ops/scheduling/model_update_work.py	src/ops	迁移
 src/automation/scheduling/nightly_window.py	src/ops/scheduling/nightly_window.py	src/ops	迁移
 src/automation/scheduling/notification_content.py	src/ops/scheduling/notification_content.py	src/ops	迁移
 src/automation/scheduling/operator_stop.py	src/ops/scheduling/operator_stop.py	src/ops	迁移
-src/automation/scheduling/pause_state.py	src/ops/scheduling/pause_state.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/priority.py	src/ops/scheduling/priority.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/pause_state.py	src/ops/scheduling/pause_state.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/priority.py	src/ops/scheduling/priority.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/process_contracts.py	src/ops/scheduling/process_contracts.py	src/ops	迁移
 src/automation/scheduling/publication.py	src/ops/scheduling/publication.py	src/ops	迁移
-src/automation/scheduling/recovery.py	src/ops/scheduling/recovery.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/recovery.py	src/ops/scheduling/recovery.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/scheduling/remote_upgrade.py	src/ops/scheduling/remote_upgrade.py	src/ops	迁移
 src/automation/scheduling/retiming_privileged.py	src/ops/scheduling/retiming_privileged.py	src/ops	迁移
 src/automation/scheduling/rl_experiment.py	src/ops/scheduling/rl_experiment.py	src/ops	迁移
 src/automation/scheduling/rl_resume.py	src/ops/scheduling/rl_resume.py	src/ops	迁移
-src/automation/scheduling/runner.py	src/ops/scheduling/runner.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/runtime.py	src/ops/scheduling/runtime.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/task_pause.py	src/ops/scheduling/task_pause.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/training_maintenance.py	src/ops/scheduling/training_maintenance.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/training_scheduler.py	src/ops/scheduling/training_scheduler.py	src/ops	迁移，保留兼容入口
-src/automation/scheduling/worker_bootstrap.py	src/ops/scheduling/worker_bootstrap.py	src/ops	迁移，保留兼容入口
+src/automation/scheduling/runner.py	src/ops/scheduling/runner.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/runtime.py	src/ops/scheduling/runtime.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/task_pause.py	src/ops/scheduling/task_pause.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/training_maintenance.py	src/ops/scheduling/training_maintenance.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/training_scheduler.py	src/ops/scheduling/training_scheduler.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/scheduling/worker_bootstrap.py	src/ops/scheduling/worker_bootstrap.py	src/ops	迁移，v0.8.0 删除旧入口
 src/automation/upgrade_requests.py	src/ops/upgrade_requests.py	src/ops	迁移
 src/automation/version_autofix.py	src/ops/version_autofix.py	src/ops	迁移
-src/automation/version_patch.py	src/ops/version_patch.py	src/ops	迁移，保留兼容入口
-src/automation/watchdog.py	src/ops/watchdog.py	src/ops	迁移，保留兼容入口
+src/automation/version_patch.py	src/ops/version_patch.py	src/ops	迁移，v0.8.0 删除旧入口
+src/automation/watchdog.py	src/ops/watchdog.py	src/ops	迁移，v0.8.0 删除旧入口
 src/data/__init__.py	src/data/__init__.py	src/data	原位保留
 src/data/crawler/__init__.py	src/data/crawler/__init__.py	src/data	原位保留
 src/data/crawler/announcement/agent.py	src/data/crawler/announcement/agent.py	src/data	原位保留

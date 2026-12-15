@@ -17,6 +17,10 @@ class UpgradeTest(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.directory = self.root / 'scheduling'
         self.directory.mkdir()
+        self.enterContext(patch.object(migration.os, 'getuid', return_value=1000))
+        triggers = migration._trigger_receipt(self.directory, 'b' * 40)
+        triggers.parent.mkdir()
+        triggers.write_text('{}')
         self.enterContext(patch.object(migration, 'state_dir', return_value=self.root / 'control'))
         self.enterContext(patch.object(migration, 'runtime_dir', return_value=self.directory))
         self.enterContext(patch.object(migration, 'permit', return_value=nullcontext()))
@@ -87,6 +91,46 @@ class UpgradeTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM receipts').fetchall(), [('after-interruption',)])
         self.assertEqual(len(list(refreshed.parent.glob('*.previous-*'))), 1)
 
+    def test_capture_requires_stopped_timers_and_drained_services(self):
+        old, new = 'a' * 40, 'c' * 40
+        units = {'learndl-watchdog.timer': 'timer', 'learndl-watchdog.service': 'service'}
+        timer = {'UnitFileState': 'enabled', 'ActiveState': 'active'}
+        service = {'ActiveState': 'active'}
+        with (patch.object(migration, '_unit_files', return_value=units),
+              patch.object(migration, '_unit_state', side_effect=lambda name: timer if name.endswith('.timer') else service)):
+            migration._prepare(self.directory, old, new)
+            with self.assertRaisesRegex(RuntimeError, 'timer still enabled or active'):
+                migration._check_stopped(self.directory, old, new)
+            receipt = migration._trigger_receipt(self.directory, new)
+            initial = receipt.read_bytes()
+            timer.update(UnitFileState='disabled', ActiveState='inactive')
+            with self.assertRaisesRegex(RuntimeError, 'service to finish'):
+                migration._check_stopped(self.directory, old, new)
+            service['ActiveState'] = 'inactive'
+            migration._check_stopped(self.directory, old, new)
+            migration._prepare(self.directory, old, new)
+            self.assertEqual(receipt.read_bytes(), initial)
+            self.assertEqual(json.loads(initial)['states']['learndl-watchdog.timer']['ActiveState'], 'active')
+
+    def test_root_is_rejected_before_accessing_upgrade_state(self):
+        with (patch.object(migration.sys, 'platform', 'linux'),
+              patch.object(migration.os, 'getuid', return_value=0),
+              patch.object(migration, '_pin') as pin):
+            with self.assertRaisesRegex(ValueError, 'service user'):
+                migration.main('b' * 40)
+            pin.assert_not_called()
+
+    def test_verified_target_does_not_register_installation_again(self):
+        target = 'b' * 40
+        receipt = {'id': 'original', 'phase': 'success',
+                   'verification': {'approved_head': target, 'result': 'verified'}}
+        with (patch.object(migration.sys, 'platform', 'linux'),
+              patch.object(migration, '_pin', return_value=target),
+              patch.object(migration.install_request, 'reconcile', return_value=receipt),
+              patch.object(migration.subprocess, 'run') as run):
+            self.assertEqual(migration.main(target), 0)
+            run.assert_not_called()
+
     def test_pinned_transition_and_retry_after_install_failure(self):
         old, new = 'a'*40, 'b'*40
         head = [old]
@@ -103,6 +147,8 @@ class UpgradeTest(unittest.TestCase):
             if args[0] == 'git':
                 self.assertEqual(args[-5:], ['merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', new])
                 head[0] = new
+            else:
+                self.assertEqual(args[1:4], ['-m', 'src.ops.scheduling.installer', 'defer'])
             return Mock(returncode=1 if len(commands) == 2 else 0)
 
         with closing(sqlite3.connect(self.directory / 'runs.sqlite')) as db:
@@ -110,6 +156,7 @@ class UpgradeTest(unittest.TestCase):
             db.execute("INSERT INTO receipts VALUES ('prior')")
             db.commit()
         with (patch.object(migration.sys, 'platform', 'linux'), patch.object(migration, 'git', side_effect=git),
+              patch.object(migration, '_check_stopped'),
               patch.object(migration.subprocess, 'run', side_effect=run)):
             with self.assertRaisesRegex(ValueError, 'upstream'):
                 migration.main('c'*40)

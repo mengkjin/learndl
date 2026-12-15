@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
-import importlib.util
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -14,8 +11,6 @@ import pandas as pd
 from openpyxl import Workbook
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.ops.artifact_exchange.core import Config
-from src.ops.version_patch import Context
 from src.shared.model_report import (
     BASIC_REPORT, DETAIL_REPORT, ReportReader, convert_workbook, replace_sheets, write_report,
 )
@@ -129,132 +124,3 @@ class ModelReportBundleTest(TestCase):
             convert_workbook(source, target)
             with ReportReader(target) as report:
                 self.assertEqual(report.preview()['rows'], [['1', ''], ['1.5', '2']])
-
-    def test_patch_preserves_workbook_if_existing_archive_contains_unreadable_feather(self):
-        from runpy import run_path
-        from src.shared import model_report
-
-        script = Path(__file__).resolve().parents[2] / 'scripts/.version_patch/0.7.28/003_convert_model_reports.py'
-        install = run_path(str(script))['_install']
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / 'basic_test.xlsx'
-            pd.DataFrame({'score': [.5]}).to_excel(source)
-            target = source.with_suffix('.tar')
-            model_report._write_members(target, [('scores', b'invalid Feather')])
-            job = dict(base=str(root), relative=source.name, canonical=sha256(target.read_bytes()).hexdigest(),
-                       sha256=sha256(source.read_bytes()).hexdigest(), external=False)
-            with self.assertRaises(ValueError):
-                install(job, root)
-            self.assertTrue(source.is_file())
-
-    def test_followup_reconciles_verified_retest_and_protects_later_changes(self):
-        from runpy import run_path
-        from src.ops.artifact_exchange.core import digest
-        from src.proj import MACHINE, PATH
-
-        script = PATH.main / 'scripts/.version_patch/0.7.28/004_reconcile_retested_reports.py'
-        migration = run_path(str(script))
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            models = root / 'models'
-            base = models / 'nn/gru@test'
-            relative = Path('results/basic_test.xlsx')
-            target = (base / relative).with_suffix('.tar')
-            write_report(target, {'scores': pd.DataFrame({'score': [.1]})})
-            old = digest(target)
-            backup = root / 'attempts/first/backup'
-            backup.mkdir(parents=True)
-            ctx = Context(root, '0.7.28', '0.7.28', backup.parent / 'patch.log', backup)
-            reports = root / 'model_report_feather'
-            workbook = reports / '0' / relative.name
-            workbook.parent.mkdir(parents=True)
-            pd.DataFrame({'score': [.9]}).to_excel(workbook, sheet_name='scores', index=False)
-            job = dict(base=str(base), relative=str(relative), sha256=digest(workbook), canonical=old, external=False)
-            (reports / 'plan.json').write_text(json.dumps([job]))
-            work = models / '.version-patch-0.7.28-002' / base.relative_to(models)
-            work.mkdir(parents=True)
-            plan = work / 'plan.json'
-            with patch.object(PATH, 'model', models), patch.object(MACHINE, 'platform_server', True):
-                plan.write_text(json.dumps({str(relative): 'unrelated-workbook'}))
-                migration['apply'](ctx)
-                self.assertEqual(digest(target), old)
-                plan.write_text(json.dumps({str(relative): job['sha256']}))
-                migration['apply'](ctx)
-                self.assertTrue(migration['verify'](ctx))
-                self.assertEqual(digest(work / 'reports/basic_test/original.tar'), old)
-                with ReportReader(target) as report:
-                    self.assertEqual(report.table('scores').score.tolist(), [.9])
-                first = target.stat().st_mtime_ns
-                migration['apply'](ctx)
-                self.assertEqual(target.stat().st_mtime_ns, first)
-                write_report(target, {'scores': pd.DataFrame({'score': [.95]})})
-                self.assertFalse(migration['verify'](ctx))
-                with self.assertRaisesRegex(ValueError, 'changed after patch 003'):
-                    migration['apply'](ctx)
-                with ReportReader(target) as report:
-                    self.assertEqual(report.table('scores').score.tolist(), [.95])
-
-    def test_patch_converts_in_parallel_and_retries_with_new_attempt_directory(self):
-        script = Path(__file__).resolve().parents[2] / 'scripts/.version_patch/0.7.28/003_convert_model_reports.py'
-        spec = importlib.util.spec_from_file_location('report_patch', script)
-        assert spec is not None and spec.loader is not None
-        from importlib.util import module_from_spec
-        patch_module = module_from_spec(spec)
-        spec.loader.exec_module(patch_module)
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            live = root / 'models/nn/gru@one'
-            external = root / 'results/external/models/server/nn@gru@one/build20260101.000000.0'
-            records = {}
-            for base, name in ((live, BASIC_REPORT), (external, DETAIL_REPORT)):
-                workbook = base / 'results' / Path(name).with_suffix('.xlsx')
-                workbook.parent.mkdir(parents=True)
-                pd.DataFrame({'ic': [.6]}).to_excel(workbook, sheet_name='results', index=False)
-                records[base] = workbook
-            relative = records[external].relative_to(external).as_posix()
-            record = dict(path=relative, sha256=sha256(records[external].read_bytes()).hexdigest(),
-                          stamp='20261209T010000Z', sequence=31, package='run-original', run='run', kind='reports',
-                          size=records[external].stat().st_size)
-            index = external / 'build.json'
-            index.write_text(json.dumps({'build': {'name': external.name, 'fingerprint': 'invariant'},
-                                         'files': {relative: record}}))
-            receipt = live / 'snapshot/test_resume.json'
-            receipt.parent.mkdir()
-            original = records[live].stat()
-            receipt.write_text(json.dumps({'version': 2, 'basic_outputs': {
-                'basic_test.xlsx': [original.st_size, original.st_mtime_ns],
-            }}))
-            cfg = Config(enabled=False, role='receiver', shared_root=root / 'share', state=root / 'state',
-                         results=root / 'results', source_host='local')
-
-            def context(attempt):
-                folder = root / 'version_patch' / 'attempts' / attempt
-                backup = folder / 'backup'
-                backup.mkdir(parents=True)
-                return Context(root, '0.7.28', '0.7.28', folder / 'patch.log', backup)
-
-            first, retry = context('first'), context('retry')
-            with patch.object(patch_module.Config, 'load', return_value=cfg), patch.object(
-                patch_module, 'source_models', return_value=[(None, live, '')],
-            ):
-                install = patch_module._install
-                installed = 0
-                def interrupt(job, directory):
-                    nonlocal installed
-                    install(job, directory)
-                    installed += 1
-                    if installed == 1:
-                        raise RuntimeError('simulated interruption after one installed report')
-                with patch.object(patch_module, '_install', side_effect=interrupt):
-                    with self.assertRaisesRegex(RuntimeError, 'simulated interruption'):
-                        patch_module.apply(first)
-                self.assertFalse(patch_module.verify(first))
-                patch_module.apply(retry)
-                self.assertTrue(patch_module.verify(retry))
-            self.assertTrue(all(not path.exists() for path in records.values()))
-            swapped = json.loads(index.read_text())
-            self.assertEqual(swapped['build']['fingerprint'], 'invariant')
-            self.assertEqual(list(swapped['files']), [f'results/{DETAIL_REPORT}'])
-            self.assertEqual(swapped['files'][f'results/{DETAIL_REPORT}']['sequence'], 31)
-            self.assertIn(BASIC_REPORT, json.loads(receipt.read_text())['basic_outputs'])

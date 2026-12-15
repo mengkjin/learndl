@@ -63,7 +63,7 @@ def desktop_entry(root: Path, python: Path) -> str:
         for char in ('\\', '"', '`', '$'):
             value = value.replace(char, '\\' + char)
         return '"' + value.replace('%', '%%') + '"'
-    argv = [str(python), str(root / 'src/automation/cli_recovery.py'), 'login',
+    argv = [str(python), str(root / 'src/ops/cli_recovery.py'), 'login',
             '--state', str(runtime_dir().parent / 'cli_recovery/state.json')]
     return ('[Desktop Entry]\nType=Application\nName=Learndl CLI recovery\n'
             'Comment=Refresh the desktop session for an opted-in Learndl menu\n'
@@ -221,7 +221,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
                                  f'OnBootSec=90s\nOnUnitInactiveSec={interval}s\nAccuracySec=1s\n'
                                  '[Install]\nWantedBy=timers.target\n')
     # Git is internally bounded, and each version patch has its own deadline.
-    units['learndl-git-update.service'] = service(root, python, 'src.automation.scheduling.git_update', [])
+    units['learndl-git-update.service'] = service(root, python, 'src.ops.scheduling.git_update', [])
     units['learndl-git-update.timer'] = ('[Unit]\nDescription=Learndl Git check and maintenance\n[Timer]\n'
         'OnBootSec=60s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     # Watchdog always has one trigger, even when individual jobs are disabled.
@@ -237,7 +237,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
             units['learndl-idle-worklist.service'] = protected_service(root, python, 'training')
             units['learndl-idle-worklist.service'] += (
                 'ExecStopPost=' + ' '.join(unit_quote(str(value)) for value in
-                                          [python, '-m', 'src.automation.scheduling.recovery']) + '\n')
+                                          [python, '-m', 'src.ops.scheduling.recovery']) + '\n')
             units['learndl-idle-worklist.timer'] = ('[Unit]\nDescription=Learndl queued idle training\n[Timer]\n'
                 'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     if config['default_backend'] == 'systemd' and jobs.get('baidu_backup', {}).get('enabled'):
@@ -327,15 +327,15 @@ def validate_unit(name: str, contents: str) -> None:
         argv = shlex.split(starts[0])
         if not argv or Path(argv[0]).resolve() != Path(sys.executable).resolve():
             raise ValueError('Unexpected service interpreter')
-        expected = ['-m', 'src.automation.watchdog'] if name == 'learndl-watchdog.service' else ['-m', 'src.automation.scheduling.runner', 'run', name.removeprefix(PREFIX).removesuffix('.service')]
+        expected = ['-m', 'src.ops.watchdog'] if name == 'learndl-watchdog.service' else ['-m', 'src.ops.scheduling.runner', 'run', name.removeprefix(PREFIX).removesuffix('.service')]
         if name == 'learndl-autofix.service':
             if fields.get('RestrictAddressFamilies') != ['AF_INET AF_INET6']:
                 raise ValueError('Autofix must not access host Unix control sockets')
-            expected = ['-m', 'src.automation.scheduling.autofix', 'worker']
+            expected = ['-m', 'src.ops.scheduling.autofix', 'worker']
         if name == 'learndl-deferred.service':
-            expected = ['-m', 'src.automation.scheduling.runner', 'deferred']
+            expected = ['-m', 'src.ops.scheduling.runner', 'deferred']
         if name == 'learndl-idle-worklist.service':
-            expected = ['-m', 'src.automation.scheduling.idle_worklist', 'worker']
+            expected = ['-m', 'src.ops.scheduling.idle_worklist', 'worker']
         from .autofix_store import state_dir
         kind = {'learndl-watchdog.service': 'watchdog', 'learndl-autofix.service': 'autofix', 'learndl-deferred.service': 'deferred',
                 'learndl-idle-worklist.service': 'training'}.get(name)
@@ -351,7 +351,7 @@ def validate_unit(name: str, contents: str) -> None:
             kind, arguments = 'lane', [name.removeprefix('learndl-lane-').removesuffix('.service')]
             expected = None
         if name == 'learndl-git-update.service':
-            expected = ['-m', 'src.automation.scheduling.git_update']
+            expected = ['-m', 'src.ops.scheduling.git_update']
         if name == 'learndl-baidu-backup.service':
             from .backup_service import state_dir as backup_state
 
@@ -360,15 +360,17 @@ def validate_unit(name: str, contents: str) -> None:
         protected = [str(state_dir() / 'worker_bootstrap.py'), kind, *arguments] if kind else None
         # Old snapshots remain valid for upgrades and rollback. Do not normalize
         # arbitrary commands: only the exact historical module spelling is allowed.
-        legacy = [part.replace('src.automation.', 'src.api.task_monitor.') for part in expected] if expected else None
-        if argv[1:] != expected and argv[1:] != legacy and argv[1:] != protected:
+        historical = [[part.replace('src.ops.', prefix) for part in expected]
+                      for prefix in ('src.automation.', 'src.api.task_monitor.')] if expected else []
+        if argv[1:] not in [expected, protected, *historical]:
             raise ValueError('Unexpected service command')
         if 'ExecStopPost' in fields:
             if name != 'learndl-idle-worklist.service' or len(fields['ExecStopPost']) != 1:
                 raise ValueError('Unexpected stop observer')
             observer = shlex.split(fields['ExecStopPost'][0])
             if (len(observer) != 3 or Path(observer[0]).resolve() != Path(sys.executable).resolve()
-                    or observer[1:] not in (['-m', 'src.automation.scheduling.recovery'],
+                    or observer[1:] not in (['-m', 'src.ops.scheduling.recovery'],
+                                           ['-m', 'src.automation.scheduling.recovery'],
                                            ['-m', 'src.api.task_monitor.scheduling.recovery'])):
                 raise ValueError('Unexpected stop observer command')
         for values in fields.get('Environment', []):

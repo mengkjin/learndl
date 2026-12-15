@@ -5,28 +5,45 @@ import argparse
 from contextlib import closing
 from hashlib import file_digest
 import json
+from importlib import import_module
+import os
 from pathlib import Path
 import re
 import socket
 import sqlite3
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
 import portalocker
 
-from src.automation.console import logger
-from src.automation.paths import ROOT
-from src.automation.scheduling import channels, install_request, priority, training_scheduler
-from src.automation.scheduling.autofix_store import Store, state_dir
-from src.automation.scheduling.config import runtime_dir
-from src.automation.scheduling.git_update import training_blocker
-from src.automation.scheduling.idle_worklist import queue_lock
-from src.automation.scheduling.maintenance_gate import permit
-from src.automation.scheduling.recovery import evidence
-from src.automation.scheduling.runtime import RunStore
-from src.automation.version_patch import code_lease, ledger_path
+# This file is extracted from the target Git tree and run outside the checkout.
+# Use the current checkout's maintenance locks before switching. The installer
+# always starts in a fresh interpreter from the target tree.
+ROOT = Path.cwd().resolve()
+_OPERATIONS = 'src.ops' if (ROOT / 'src/ops/scheduling/maintenance_gate.py').is_file() else 'src.automation'
+
+
+def _module(suffix: str):
+    return import_module(f'{_OPERATIONS}.{suffix}')
+
+
+logger = _module('console').logger
+channels = _module('scheduling.channels')
+install_request = _module('scheduling.install_request')
+priority = _module('scheduling.priority')
+training_scheduler = _module('scheduling.training_scheduler')
+Store = _module('scheduling.autofix_store').Store
+state_dir = _module('scheduling.autofix_store').state_dir
+runtime_dir = _module('scheduling.config').runtime_dir
+training_blocker = _module('scheduling.git_update').training_blocker
+queue_lock = _module('scheduling.idle_worklist').queue_lock
+permit = _module('scheduling.maintenance_gate').permit
+evidence = _module('scheduling.recovery').evidence
+RunStore = _module('scheduling.runtime').RunStore
+code_lease = _module('version_patch').code_lease
+ledger_path = _module('version_patch').ledger_path
 
 _BEFORE = dict(leases=1, ledger=1, queue=2, resume_ticket=2)
 _AFTER = dict(leases=2, ledger=1, queue=3, resume_ticket=4)
@@ -135,6 +152,8 @@ def _snapshot(directory: Path, before: str, target: str) -> Path:
             path = directory / name
             if path.exists():
                 (root / name).write_bytes(path.read_bytes())
+        triggers = _trigger_receipt(directory, target)
+        (root / 'pre-stop-systemd.json').write_bytes(triggers.read_bytes())
         tickets = root / 'maintenance-resumes'
         tickets.mkdir()
         for path in (directory / 'maintenance-resumes').glob('*.json'):
@@ -155,14 +174,94 @@ def _snapshot(directory: Path, before: str, target: str) -> Path:
     return final
 
 
-def main(target: str) -> int:
-    if sys.platform != 'linux' or Path.cwd().resolve() != ROOT.resolve():
+def _trigger_receipt(directory: Path, target: str) -> Path:
+    return directory / 'contract-migrations' / f'{target}.systemd.json'
+
+
+def _unit_state(name: str) -> dict[str, str]:
+    raw = subprocess.check_output(
+        ['systemctl', 'show', '--no-pager', '--property=LoadState,ActiveState,UnitFileState', '--', name],
+        text=True, timeout=10,
+    )
+    state = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line)
+    if state.get('LoadState') not in {'loaded', 'masked'} or not state.get('ActiveState'):
+        raise RuntimeError(f'Unable to verify systemd unit {name}')
+    return state
+
+
+def _unit_files(directory: Path) -> dict[str, str]:
+    # Include installed system units even when an old manifest is incomplete.
+    installer = _module('scheduling.installer')
+    pattern = _module('scheduling.install_privileged').NAME
+    manifest = directory / 'manifest.json'
+    names = set(json.loads(manifest.read_text())['units']) if manifest.exists() else set()
+    names.update(path.name for path in installer.UNIT_DIR.glob('learndl-*') if pattern.fullmatch(path.name))
+    if not names or any(not pattern.fullmatch(name) for name in names):
+        raise RuntimeError('Unable to identify the installed Learndl units')
+    return {name: (installer.UNIT_DIR / name).read_text() for name in sorted(names)}
+
+
+def _prepare(directory: Path, before: str, target: str) -> None:
+    if before == target:
+        raise RuntimeError('Use the pre-switch systemd receipt from the original checkout')
+    path = _trigger_receipt(directory, target)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    files = _unit_files(directory)
+    if path.exists():
+        original = json.loads(path.read_text())
+        if original['before'] != before or original['units'] != files:
+            raise RuntimeError(f'Original unit definitions differ from {path}')
+    else:
+        states = {name: _unit_state(name) for name in files}
+        with NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as temporary:
+            json.dump(dict(before=before, target=target, units=files, states=states), temporary, indent=2)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        Path(temporary.name).replace(path)
+    timers = ' '.join(name for name in files if name.endswith('.timer'))
+    logger.info('Saved pre-stop systemd state: %s', path)
+    logger.info('After draining all work, disable and stop these timers: %s', timers)
+
+
+def _check_stopped(directory: Path, before: str, target: str) -> None:
+    path = _trigger_receipt(directory, target)
+    receipt = json.loads(path.read_text())
+    if receipt['target'] != target or before not in {receipt['before'], target}:
+        raise RuntimeError(f'Systemd snapshot does not match this migration: {path}')
+    files = _unit_files(directory)
+    if files != receipt['units']:
+        raise RuntimeError(f'Installed units changed since {path}. Check the installation request before proceeding.')
+    for name in files:
+        state = _unit_state(name)
+        if name.endswith('.timer'):
+            if (state.get('UnitFileState') not in {'disabled', 'masked', 'masked-runtime', 'static'}
+                    or state['ActiveState'] != 'inactive'):
+                raise RuntimeError(f'Old timer still enabled or active: {name}')
+        elif state['ActiveState'] not in {'inactive', 'failed'}:
+            raise RuntimeError(f'Wait for the old service to finish: {name}')
+
+
+def main(target: str, *, prepare: bool = False) -> int:
+    if sys.platform != 'linux' or os.getuid() == 0 or not (ROOT / 'pyproject.toml').is_file():
+        raise ValueError('Run from the server checkout as the service user')
+    if Path.cwd().resolve() != ROOT:
         raise ValueError('Run from the server checkout as the service user')
     directory = runtime_dir()
     with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+        before = _pin(target)
+        if prepare:
+            _prepare(directory, before, target)
+            return 0
+        if before == target:
+            current = install_request.reconcile()
+            verified = current.get('verification') or {}
+            if (current.get('phase') == 'success' and verified.get('result') == 'verified'
+                    and verified.get('approved_head') == target):
+                logger.info('Target installation already verified: %s', current.get('id'))
+                return 0
         with permit(exclusive=True, blocking=False, task_class='git'), code_lease(directory), queue_lock():
-            before = _pin(target)
             _drained(directory)
+            _check_stopped(directory, before, target)
             snapshot = _snapshot(directory, before, target)
             if _pin(target) != before:
                 raise ValueError('Checkout moved during migration')
@@ -172,12 +271,24 @@ def main(target: str) -> int:
                                 '--no-overwrite-ignore', target], cwd=ROOT, check=True)
             if git('rev-parse', 'HEAD') != target:
                 raise RuntimeError('Unexpected checkout after fast-forward')
-        logger.info('Migration snapshot: %s. Check installation before resuming work.', snapshot)
-        return subprocess.run([sys.executable, '-m', 'src.automation.scheduling.installer', 'defer',
-                               '--host', socket.gethostname().split('.')[0], '--approved-head', target]).returncode
+        logger.info('Target %s checked out. Recovery snapshot: %s', target, snapshot)
+        result = subprocess.run([sys.executable, '-m', 'src.ops.scheduling.installer', 'defer',
+                                 '--host', socket.gethostname().split('.')[0], '--approved-head', target],
+                                cwd=ROOT)
+        if result.returncode:
+            logger.error('Installation registration exited %s. Check the original request with '
+                         'bash runs/install_schedules.sh pending before retrying. Recovery snapshot: %s',
+                         result.returncode, snapshot)
+        return result.returncode
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target')
-    raise SystemExit(main(parser.parse_args().target))
+    parser.add_argument('--prepare', action='store_true', help='Save original units and timer state before stopping them')
+    args = parser.parse_args()
+    try:
+        raise SystemExit(main(args.target, prepare=args.prepare))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, portalocker.LockException) as exc:
+        logger.error('Upgrade stopped for target %s: %s', args.target, exc)
+        raise SystemExit(1) from None

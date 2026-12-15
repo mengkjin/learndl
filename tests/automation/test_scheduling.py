@@ -157,7 +157,7 @@ class ScheduleConfigTest(unittest.TestCase):
                 schedule_slots(schedule)
 
     def test_manifest_cannot_install_privileged_or_injected_service(self):
-        valid = service(ROOT, Path(sys.executable), 'src.automation.scheduling.runner', ['run', 'daily_update'])
+        valid = service(ROOT, Path(sys.executable), 'src.ops.scheduling.runner', ['run', 'daily_update'])
         validate_unit('learndl-schedule-daily_update.service', valid)
         for changed in (valid + 'ExecStartPre=/bin/evil\n',
                         valid.replace('After=network-online.target', 'After=poweroff.target'),
@@ -682,10 +682,10 @@ class InstallerTransactionTest(unittest.TestCase):
     def test_legacy_module_upgrade_and_rollback_preserve_ledger_and_locks(self):
         from src.ops.scheduling.autofix_store import Store
         legacy = self.plan()
-        legacy['units'] = {name: content.replace('src.automation.', 'src.api.task_monitor.')
+        legacy['units'] = {name: content.replace('src.ops.', 'src.automation.')
                            for name, content in legacy['units'].items()}
         legacy['desktop_autostart'] = legacy['desktop_autostart'].replace(
-            'src/automation/cli_recovery.py', 'src/api/task_monitor/cli_recovery.py')
+            'src/ops/cli_recovery.py', 'src/automation/cli_recovery.py')
         apply_plan(copy.deepcopy(legacy), self.state)
         store = Store(self.root/'control')
         item = {'id': 'finished-before-move', 'script': 'scripts/repair.py', 'params': {}}

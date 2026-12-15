@@ -365,72 +365,17 @@ SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通�
 可用 `.venv/bin/python -m src.ops.artifact_exchange receive --once` 立即检查一次。
 现有 Mac 接收任务每五分钟加载配置，无需重新安装。移除 `trading_ports_mail_dir` 可停止交付。
 
-## 10. 0.7.2 目录迁移与历史邮件补投
+## 10. v0.8.0 首次升级
 
-空环境会以当前代码版本建账并跳过这些历史补丁。迁入旧环境的文件时，先恢复原版本台账。
-如果没有台账，先用 `python -m src.ops.version_patch init --baseline <数据版本>`
-登记已确认的数据版本，再查看迁移计划。
-
-升级前，在将要运行补丁的 checkout 中用项目解释器查看只读预检：
+在旧版确认适用补丁已完成后，保存已安装的 LaunchAgent、配置和接收回执。在 Mac 接收端先停止接收触发，等待正在处理的批次结束。切换代码后用原配置和项目解释器重新安装服务。若此前没有安装接收服务，继续使用原手工入口即可。
 
 ```bash
-PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.2/support/result_layout.py
-PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.2/support/mail_backfill.py
-.venv/bin/python -m src.ops.version_patch plan
+.venv/bin/python -m src.ops.artifact_exchange service plan
+.venv/bin/python -m src.ops.artifact_exchange service install
+.venv/bin/python -m src.ops.artifact_exchange service status
 ```
 
-先更新接收机，再更新服务器。按 [版本补丁说明](../../scripts/.version_patch/README.md)
-在空闲窗口运行补丁。迁移前关停正在阅读或写入实验文件的 TensorBoard、Optuna 和其他程序。
-本机接收程序会通过接收锁与迁移互斥。升级后重启控制台和实验面板。
-
-- `0.7.2/001` 将模型的 TensorBoard 移到 `results/tensorboard/`，将可唯一归属到模型的
-  Optuna SQLite 备份到 `results/optuna/`。旧 SQLite 和 WAL 保留供恢复。
-  同步批次内的 ZIP 同样移到 `results/{tensorboard,optuna}/`，原清单和接收回执不变。
-  若报告显示冲突或文件正在使用，处理原因后重试该补丁。
-- `0.7.2/002` 在已启用的发布端固定首次执行时刻之前七天的窗口，补投有 SMTP 接受凭据的
-  日常数据和模型任务邮件。原始 EML、留档附件和可关联的分卷一并打包。
-  接收机跳过发布；服务器不会重发 SMTP 邮件。若报告显示待投递，恢复共享目录后使用
-  `python -m src.ops.artifact_exchange retry`，本机再核对接收档案。
-- 两个补丁在各自的版本补丁尝试目录写入 JSON 报告。历史发送前就移除的附件无法恢复；
-  无法确认所属模型的旧数据库保留在独立实验入口。
-
-## 11. 0.7.3 模型结果浏览与残差数据目录
-
-模型预览以来源和模型为单位列出文件夹。选择模型后可预览结果文件与日志，也可打开
-TensorBoard 和 Optuna。XLSX 预览可切换工作表，每张显示前 40 行和 20 列。
-
-`0.7.3/001` 把模型目录（含旧模型归档）和已接收的 `model_training` 批次中的
-`results/factor_residual/` 移到同级 `snapshot/factor_residual/`。训练以后将相关中间
-数据直接写入 snapshot。旧版在途包在接收时映射到新路径，原收据和校验清单仍然有效。
-如果目标已存在或相关文件仍被占用，补丁停止并在报告中指出该目录；处理后用版本
-补丁的 retry 命令继续。升级后重启模型预览服务，以启用 XLSX 预览接口。
-
-
-## 12. 0.7.4 两端 results 目录
-
-项目结果目录固定为 `test`、`trade`、`factor`、`gp`、`custom`、`external`。
-本机生成的通用报告、运维诊断和研究工作目录写入 `results/custom/<用途>/`。
-项目代码用 `PATH.rslt_custom`，显式扫描其他项目根目录的工具用
-`src.proj.env.path.custom_results(root)`。磁盘报告的 HTML 和同名 SQLite 索引一起保存在
-`custom/storage_reports/`。服务器的 RL 工作目录是 `custom/rl_experimental/`。
-
-接收端使用 `external/<类别>/<来源电脑>/<实验>/<批次>/`。模型的投递类别仍填写
-`model_training`，新共享包放入 `artifact_exchange/models/<完整模型名>/`。
-RL 批次归入 `rl_experiment`，因子序列修复批次归入 `factor_sequence`。
-模型归档目录为 `external/models/`，已有归档由 0.7.5 补丁迁移。0.7.7 补丁将旧批次和 `run_logs/` 合并到对应 build。未能确认来源的历史材料保存在 `custom/legacy/`。
-
-先在接收机更新，再更新服务器。在两端的项目根目录预检并走现有版本补丁流程：
-
-```bash
-PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.4/support/results.py
-.venv/bin/python -m src.ops.version_patch plan
-.venv/bin/python -m src.ops.version_patch apply
-```
-
-迁移清单逐项记录源路径、目标和内容校验值，并更新接收回执和面板恢复路径。
-出现冲突时先核对两处文件，保留需要的副本，再用
-`python -m src.ops.version_patch retry 0.7.4/001` 继续。升级后重启模型预览、
-实验、邮件和存储面板。旧 RL 请求、配置、身份文件使用原字节进行校验。
+确认 LaunchAgent 从原工作目录使用 `src.ops.artifact_exchange`，核对同一接收回执及首轮投递。接收端异常时保留现场，由操作员决定重试或成对恢复旧源码和 LaunchAgent。参阅[主机升级说明](../../configs/automation/README.md#从-v0733-迁移到远程科研契约)。
 
 ### 存储洞察日报
 
@@ -475,7 +420,7 @@ deduplication. Per-run captures live under `logs/html/`. The receiver records ea
 normalized historical capture path in `build.json` under `layout_aliases`, so later
 packets for an old path update its own file. Adoption keeps those routes. If the
 two indexes disagree on a route, adoption stops before moving either build. Upgrade receivers before publishers. See the
-[model layout runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
+[model layout runbook](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#model-layout-in-0723).
 
 Model builds also deliver `metadata/hidden_sources.json`,
 `metadata/hidden_node_inputs.json`, and `metadata/model_retirement.json` when present. These files travel with the
@@ -487,7 +432,7 @@ Compact training workbooks in `results/metrics/` travel in ordinary model-build
 packages. The receiver indexes them at the same relative path, so Project Console
 shows them under Results for the matching build. Full `snapshot/metrics_full/` files
 remain on the source. TensorBoard and Optuna retain their experiment roles under
-`results/`. See the [historical backfill](../../scripts/.version_patch/README.md#training-metrics-in-0728).
+`results/`. See the [historical backfill](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#training-metrics-in-0728).
 
 ## 服务器模型管理工单
 

@@ -84,7 +84,7 @@ class GitUpdateTest(unittest.TestCase):
     def test_git_notice_reads_installation_decision_from_new_checkout(self):
         self.commit('configs/automation/README.md', 'Updated documentation')
         self.commit('src/ops/maintenance_logs.py', '# New HTML attachment renderer')
-        for part in ('src', 'src/automation', 'src/ops/scheduling'):
+        for part in ('src', 'src/ops/scheduling'):
             self.commit(part + '/__init__.py', '')
         self.commit('src/ops/scheduling/install_check.py',
                     'import sys\nassert sys.argv[1:] == ["--summary"]\nsys.stdout.write("Watchdog installation: current")')

@@ -11,7 +11,7 @@
 项目技能统一维护在 `.agents/skills/`。通过 `src.api.pkgs` 的 DataAPI、FactorAPI、ModelAPI 和 TradingAPI 使用相应业务接口。模型、因子和组合参数由 `configs/` 管理。
 
 目录职责、依赖方向及历史路径兼容约定见 [项目目录与依赖边界](doc/architecture.md)。
-新调用方使用目标模块或领域公共入口。包内优先引用定义模块。旧路径转发模块用于保留已发布调用方的兼容性。对有实测启动收益的公共入口使用 `src.shared.lazy_exports`。
+新调用方使用目标模块或领域公共入口。包内优先引用定义模块。v0.8.0 后运维代码统一使用 `src.ops`。首次切换前须排空并替换仓库外旧启动路径。对有实测启动收益的公共入口使用 `src.shared.lazy_exports`。
 
 ## Logging
 Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directly.

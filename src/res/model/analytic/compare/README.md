@@ -134,4 +134,4 @@ workbook in `results/metrics/` for each model number and checkpoint date. The
 epoch tables carry `batch_steps` per attempt, redo, phase and epoch. On builds
 with only a full workbook in `snapshot/metrics_full/` or its legacy path,
 the tools count the rows in the corresponding
-batch totals sheet. See the [training metrics backfill](../../../../../scripts/.version_patch/README.md#training-metrics-in-0728).
+batch totals sheet. See the [training metrics backfill](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#training-metrics-in-0728).

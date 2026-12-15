@@ -29,7 +29,7 @@ def service(action, config_path, config) -> dict[str, Any]:
     if config.role != 'receiver':
         raise ValueError('Receiver role required')
     plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
-    definition = {'Label': LABEL, 'ProgramArguments': [sys.executable, '-m', 'src.automation.artifact_exchange',
+    definition = {'Label': LABEL, 'ProgramArguments': [sys.executable, '-m', 'src.ops.artifact_exchange',
                   '--config', str(Path(config_path).resolve()), 'receive', '--once'],
                   'WorkingDirectory': str(ROOT), 'RunAtLoad': True, 'StartInterval': 300,
                   'ProcessType': 'Background'}

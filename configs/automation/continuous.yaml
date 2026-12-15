@@ -2,29 +2,29 @@ mechanism: 1
 tasks:
   - id: financial_filings
     revision: financial_filings_v1
-    handler: src.automation.maintenance_jobs.financial_filings:run
+    handler: src.ops.maintenance_jobs.financial_filings:run
     stages:
       recent: {revision: v1}
       history: {revision: v1, after: [recent]}
       coverage: {revision: v1, after: [history]}
   - id: financial_mainbz
     revision: financial_mainbz_v1
-    handler: src.automation.maintenance_jobs.financial_filings:main_business
+    handler: src.ops.maintenance_jobs.financial_filings:main_business
     stages:
       mainbz: {revision: v1}
   - id: financial_dividend
     revision: financial_dividend_v1
-    handler: src.automation.maintenance_jobs.financial_filings:dividends
+    handler: src.ops.maintenance_jobs.financial_filings:dividends
     stages:
       dividend: {revision: v1}
   - id: model_archive_reconcile
     revision: model_archive_reconcile_v1
-    handler: src.automation.artifact_exchange.model_reconcile:run
+    handler: src.ops.artifact_exchange.model_reconcile:run
     stages:
       publish: {revision: v1}
   - id: citic_industry_repair
     revision: citic_daily_launch_v1
-    handler: src.automation.maintenance_jobs.citic_industry:run
+    handler: src.ops.maintenance_jobs.citic_industry:run
     stages:
       quotes: {revision: v1}
       prices: {revision: v1, after: [quotes]}
@@ -32,7 +32,7 @@ tasks:
       factormarket: {revision: v1, after: [event]}
   - id: financial_pit_600816
     revision: financial_pit_600816_v1
-    handler: src.automation.maintenance_jobs.financial_600816:run
+    handler: src.ops.maintenance_jobs.financial_600816:run
     stages:
       direct: {revision: v1}
       rolling: {revision: v1, after: [direct]}
@@ -43,7 +43,7 @@ tasks:
       blocks/predict: {revision: v1, after: [valuation_augment]}
   - id: financial_pit_302132
     revision: financial_pit_302132_v1
-    handler: src.automation.maintenance_jobs.financial_302132:run
+    handler: src.ops.maintenance_jobs.financial_302132:run
     stages:
       values: {revision: v1}
       statistics: {revision: v1, after: [values]}
@@ -51,7 +51,7 @@ tasks:
       blocks/predict: {revision: v1, after: [values]}
   - id: minute_downstream
     revision: historical_minutes_v1
-    handler: src.automation.nightly_maintenance:minute_downstream
+    handler: src.ops.nightly_maintenance:minute_downstream
     stages:
       risk_tables: {revision: v1}
       retire_60m: {revision: v1}
@@ -67,7 +67,7 @@ tasks:
       production_review: {revision: v1, after: [datablocks]}
   - id: factor_formula_repair
     revision: stock_factor_formulas_v2
-    handler: src.automation.nightly_maintenance:run_formula_repair
+    handler: src.ops.nightly_maintenance:run_formula_repair
     after: [minute_downstream]
     stages:
       base_formulas: {revision: v1}
@@ -78,7 +78,7 @@ tasks:
       datablocks: {revision: retired}
   - id: financial_replay
     revision: financial_replay_v1
-    handler: src.automation.maintenance_jobs.financial_replay:run
+    handler: src.ops.maintenance_jobs.financial_replay:run
     after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
     stages:
       values: {revision: v1}
@@ -92,7 +92,7 @@ tasks:
       datablocks: {revision: v1, after: [statistics, risk, labels]}
   - id: financial_reviewed_disclosures_20261214
     revision: financial_reviewed_disclosures_20261214_v1
-    handler: src.automation.maintenance_jobs.financial_replay:replay_reviewed_disclosures
+    handler: src.ops.maintenance_jobs.financial_replay:replay_reviewed_disclosures
     after: [financial_replay]
     # Include the label lookback before the earliest reviewed indicator disclosure.
     ranges: [[20220315, 20261214]]
@@ -106,7 +106,7 @@ tasks:
       datablocks: {revision: v1, after: [statistics, risk, labels]}
   - id: financial_fcfe_2026q3
     revision: financial_fcfe_2026q3_v1
-    handler: src.automation.maintenance_jobs.financial_replay:recover_fcfe
+    handler: src.ops.maintenance_jobs.financial_replay:recover_fcfe
     after: [financial_replay]
     stages:
       values: {revision: v1}
@@ -114,13 +114,13 @@ tasks:
       datablocks: {revision: v1, after: [statistics]}
   - id: fund_holding_repair
     revision: holding_disclosures_v1
-    handler: src.automation.maintenance_jobs.holding:run
+    handler: src.ops.maintenance_jobs.holding:run
     stages:
       values: {revision: v1}
       stats: {revision: v1, after: [values]}
       blocks: {revision: v1, after: [stats]}
   - id: alpha158_backfill
     revision: alpha158_daily_v1
-    handler: src.automation.maintenance_jobs.alpha158:run
+    handler: src.ops.maintenance_jobs.alpha158:run
     stages:
       values: {revision: v1}

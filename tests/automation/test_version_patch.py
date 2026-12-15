@@ -926,23 +926,54 @@ def verify(ctx):
         with self.assertRaisesRegex(version.MigrationError, 'Both version patch state directories'):
             version.initialize(self.runtime, required=True)
 
-    def test_shipped_072_scripts_match_successful_legacy_ledger(self):
-        self.release('0.7.2')
-        scripts = version.discover(version.ROOT, '0.7.2')
-        digests = {
-            '0.7.2/001': 'bb533144fb66d283df8c4489b59634b7b6b2ac7d4e61847ad69103e0b979a0a4',
-            '0.7.2/002': '81807ea1151ed09c553718566bc200aa5a32f8e237c660fb6412838049775762',
-        }
-        with closing(version.connect(self.runtime)) as db, db:
-            db.execute("UPDATE state SET applied='0.7.2'")
-            for key, digest in digests.items():
-                current = scripts[key].relative_path
-                self.write(current, (version.ROOT / current).read_text())
-                old = current.replace('.version_patch/', '.version_autofix/')
-                db.execute("""INSERT INTO attempts
-                    (id, patch, path, digest, commit_hash, host, attempt, started, status, log_path)
-                    VALUES (?, ?, ?, ?, 'legacy', 'test', 1, 0, 'success', '')""", (key, key, old, digest))
-        self.assertTrue(version.status(self.root, self.runtime)['ready'])
+    def test_v080_preserves_an_unfinished_retired_patch(self):
+        self.release('0.7.33')
+        old = self.patch_file('0.7.33', '001_old', 'def apply(ctx): pass\ndef verify(ctx): return False\n')
+        self.commit()
+        self.assertEqual(self.apply()['status'], 'blocked')
+        with closing(version.connect(self.runtime)) as db:
+            before = [dict(row) for row in db.execute('SELECT * FROM attempts')]
+        old.unlink()
+        self.release('0.8.0')
+        self.commit()
+        with self.assertRaisesRegex(version.MigrationError, 'Unfinished patch changed identity'):
+            version.status(self.root, self.runtime)
+        with closing(version.connect(self.runtime)) as db:
+            self.assertEqual([dict(row) for row in db.execute('SELECT * FROM attempts')], before)
+
+    def test_v080_retains_legacy_attempts_and_checks_new_patch_integrity(self):
+        body = 'def apply(ctx): pass\ndef verify(ctx): return True\n'
+        self.release('0.7.33')
+        old = self.patch_file('0.7.33', '001_old', body)
+        self.commit()
+        self.assertEqual(self.apply()['patches'], ['0.7.33/001'])
+        before = version.status(self.root, self.runtime)['records']
+        old.unlink()
+
+        self.release('0.8.0')
+        self.commit()
+        head = self.git('rev-parse', 'HEAD').decode().strip()
+        preview = version.preview_pending(self.root, self.runtime, head, '0.8.0')
+        self.assertEqual(preview['records'], before)
+        self.assertEqual(preview['pending'], [])
+        self.assertEqual(self.apply()['patches'], [])
+        self.assertEqual(version.status(self.root, self.runtime)['records'], before)
+
+        self.release('0.8.1')
+        patch_file = self.patch_file('0.8.1', '001_new', body)
+        self.commit()
+        self.assertEqual(self.apply()['patches'], ['0.8.1/001'])
+        for action in ('change', 'delete'):
+            with self.subTest(action=action):
+                if action == 'change':
+                    patch_file.write_text(body + '# changed')
+                else:
+                    patch_file.unlink()
+                self.commit()
+                with self.assertRaisesRegex(version.MigrationError, 'changed or disappeared: 0.8.1/001'):
+                    version.status(self.root, self.runtime)
+                with self.assertRaisesRegex(version.MigrationError, 'changed or disappeared: 0.8.1/001'):
+                    version.preview_pending(self.root, self.runtime, self.git('rev-parse', 'HEAD').decode().strip(), '0.8.1')
 
     def test_manual_upgrade_runs_when_fetch_disabled_and_defers_on_code_lock(self):
         self.git_worker(self.control())

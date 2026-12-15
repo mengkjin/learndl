@@ -84,13 +84,13 @@ The saved training parameters, schedule and production target live in `configs/`
 `metadata/` holds build/phase properties, schedule ownership, lifecycle state,
 and the model and evaluation manifests when available. Since v0.7.28 the
 model manifest shares identical effective configurations across nodes and keeps
-historical approval checksums valid. See the [compaction patch](../../scripts/.version_patch/README.md#training-metrics-in-0728).
+historical approval checksums valid. See the [compaction patch](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#training-metrics-in-0728).
 Training weights remain
 under `archive/`. Resume testing reads intermediate predictions and group statistics
 from `snapshot/`. Phase logs, lifecycle events and per-run HTML are under `logs/`;
 current workbooks, plots, TensorBoard and Optuna outputs are under `results/`.
 External builds follow the same categories for delivered files and keep their
-receiver-owned index at the build root. See the [migration runbook](../../scripts/.version_patch/README.md#model-layout-in-0723).
+receiver-owned index at the build root. See the [migration runbook](https://github.com/mengkjin/learndl/blob/c13ef96f441f13bbb2740705302e7bba4b7370f7/scripts/.version_patch/README.md#model-layout-in-0723).
 
 普通续训检查 `archive/<编号>/<日期>/<子模型>/` 下已创建的日期目录。每个子模型需要非空的
 `state_dict.pt` 或 `boost_dict.pt`，配置了 boost head 时还需要 `boost_head.pt`。

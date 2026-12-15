@@ -2,7 +2,7 @@
 
 ## Module and configuration boundaries
 
-`src/automation` owns the watchdog, CLI recovery and scheduling control (workers,
+`src/ops` owns the watchdog, CLI recovery and scheduling control (workers,
 installation, admission, recovery, Git updates and autofix). `src/api/task_monitor`
 owns the monitor UI, queries and output cache. Former scheduling forwarding modules
 have been removed; all scheduling commands use `src.ops.scheduling`.
@@ -1489,24 +1489,30 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 
 ### 从 v0.7.33 迁移到远程科研契约
 
-适用范围为 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
+v0.8.0 的首次迁移涉及 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
 
-1. 在 Linux 服务器维护窗口，先停止提交新任务。让排队任务和恢复票据执行完毕，或通过原管理入口确认取消。检查 `training_scheduler status`、任务中心及 `bash runs/install_schedules.sh pending`，确保无运行中的训练、安装及恢复操作，训练模式已稳定。排空后只暂停业务准入。使用 `bash runs/install_schedules.sh pause-tasks --scope business --minutes <分钟数>`，用 `task-pause-status` 确认到期时间，等待正在执行的备份轮次退出。保留系统任务执行版本检查的能力。保留原租约文件，勿复制或删除正在持有的锁。
-2. 核对工作区干净、部署分支及其上游正确。在旧项目根目录使用服务账号获取已审核的目标提交。逐一核对两个版本的契约、目标 SHA 及安装计划。以下命令在本机临时文件中提取迁移器，使用旧环境的准入、代码写锁和训练队列锁。仅允许干净快进。
+1. 在第一台机器开始升级前，发布负责人逐台在旧版核对所有适用的 0.7.x 补丁。缺项、失败或中断在旧版处理。已有本地账本、Git 历史和 CHANGELOG 分别保留执行结果、原实现和发布记录。空白新机可直接初始化。
+2. 在维护窗口停止人工与远程提交，排空队列、运行任务和恢复票据。核对训练模式、任务中心、安装、回滚和补丁均无进行中的变更。排空后用 `bash runs/install_schedules.sh pause-tasks --scope business --minutes <分钟数>` 暂停业务并核对到期时间。给安装验证或回退留出时间。保留租约文件，备份任务库、附件、日志、待发邮件及所需模型断点。
+3. 以原服务账号从干净的检出目录执行。确认原提交与已审核的目标 SHA，提取脚本并保存在检出目录之外。先保存原单元定义和定时器启用及运行状态。
 
 ```bash
 git fetch
 target=$(git rev-parse '@{u}')
 git show HEAD:configs/automation/process_contracts.json
-git show "$target:configs/automation/process_contracts.json"
+git show "${target}:configs/automation/process_contracts.json"
 migration=$(mktemp)
-git show "$target:runs/migrate_training_queue_v3.py" > "$migration" &&
-  PYTHONPATH=. .venv/bin/python "$migration" "$target"
+git show "${target}:runs/migrate_training_queue_v3.py" > "$migration" &&
+  PYTHONPATH=. .venv/bin/python "$migration" "$target" --prepare
 ```
 
-3. 切换前在调度运行目录的 `contract-migrations/<目标 SHA>/` 保存原 HEAD、契约、已有安装和队列配置、SQLite 一致性快照、恢复票据与校验清单。原账本与已完成历史原位保留。遇忙时继续排空，切勿删票据。旧训练反复暂停时，迁移器核对暂停回执和已结算的后继票据。确认未入队且调度器不会消费的票据随快照保留。其他未结算票据报出 ID，需人工核对。快进前中断时，下次重新生成快照并保留上一次快照。快进成功而登记安装中断时，核对 HEAD 和上游均为原目标，再用同一脚本重试。已有快照的校验不通过时先人工核对。
-4. 迁移器只登记延时安装。核对 `bash runs/install_schedules.sh pending`、`bash runs/install_schedules.sh status` 和 `bash runs/install_schedules.sh plan --diff`。确认安装差异消失，旧进程退出，安装清单与新契约一致。有安装请求时核对同一请求 ID 的 `success`、`verified` 和目标 SHA。核对安装后的 Git 检查及补丁账本，再确认原调度模式、已完成任务和账本可读。验证通过后恢复业务准入。未部署新版的主机保持远程训练关闭。
-5. 回退时关闭新操作，保持业务暂停并再次排空，单独保存升级后的新增回执。先在隔离目录验证快照校验值及 SQLite 完整性。按快照记录的原 HEAD 和相应安装快照成对切回，核实旧版可读取的状态后再恢复。若新进程已写入旧版不兼容的票据，先完成或处置这些票据，禁止直接覆盖在线账本。回退不重放已完成的远程请求。
+4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、Streamlit、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。
+
+```bash
+PYTHONPATH=. .venv/bin/python "$migration" "$target"
+```
+
+5. 核对 `bash runs/install_schedules.sh pending`、`status` 和 `plan --diff`。登记回执表示已授权安装。若有安装请求，确认同一请求的 `success`、`verified`、目标 SHA 与实际单元状态。核对 Git 检查和补丁账本、训练模式、历史任务、模型和断点。确认后重启常驻接口并解除本次业务暂停，抽查补跑与首个到期任务。Mac 接收端见[接收服务说明](../../runs/artifact_exchange/README.md#10-v080-首次升级)。
+6. 任何步骤失败时停止。保留输出、当前 HEAD、安装请求 ID 和 `contract-migrations/` 中的迁移快照与切换前 systemd 状态。快进前中断时，用原定时器回执核对现场。快进后 SSH 中断时，查询原安装请求，在结果明确前禁止重新登记。若安装已验证成功则检查实际状态。若未登记或明确失败，操作员核对主机状态及原快照后决定重试、修复事务或回退。回退时再次排空并保存升级后产生的回执，先在隔离环境验证快照，确认原版本的补丁账本和进程契约可恢复，离线成对恢复原提交、匹配的账本和安装，再还原步骤 3 记录的定时器启用和运行状态。核对旧服务后再解除业务暂停。勿覆盖在线账本或重放已完成请求。
 
 ### 一次性远程研究训练
 

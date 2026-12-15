@@ -53,6 +53,7 @@ __all__ = [
 ]
 
 MIN_DATA_VERSION = '0.7.1'
+_FIRST_ACTIVE_PATCH_RELEASE = (0, 8, 0)
 VERSION_FILE = 'src/__version__.py'
 PATCH_DIRECTORY = 'scripts/.version_patch'
 _LEGACY_PATCH_DIRECTORY = 'scripts/.version_autofix'
@@ -312,29 +313,7 @@ def _fresh_baseline(root: Path, runtime: Path, target: str) -> str:
 
 
 def _matches_success(patch: Patch, path: str, digest: str) -> bool:
-    if path != patch.relative_path:
-        return False
-    if digest == patch.digest:
-        return True
-    # Only these exact historical success receipts satisfy the revised patch.
-    compatible = {
-        # Retain the published reconciler and the subsequent rename-only receipts.
-        'scripts/.version_patch/0.7.24/001_migrate_raw_caches.py': (
-            '10fdd000027f07aba376b13c3af37683d86cf688c562ccb2e368100814bfbbf8',
-            '9d871c4eb040d1d254646f52a315dd4c7154ca521b1b6661296b5baa0dcf2014',
-            '8037d825bd251244448742498824816c2df87331423f3cb5bfc7b47ddfd689dc',
-        ),
-        'scripts/.version_patch/0.7.3/001_factor_residual_snapshot.py': (
-            '81ba2996a6f47dfe6329a896fed6e5d7bcb2c9274c7816e378461ae6d6fcd5b1',
-            '56f1a6df899a5828af288265bc85f1f3facbaedebaa50732037c310da54c089b',
-        ),
-        'scripts/.version_patch/0.7.7/001_status_logger.py': (
-            '8fcdcac45e7b16adf9c0eeefa5f9f097b50f5787cb5e4256d053ba6ce2cb2020',
-            'b68b6b3bec58dbae2541085f28dc8a532c1c237cd8049e64b7628e2644ce8c93',
-        ),
-    }
-    versions = compatible.get(path, ())
-    return bool(versions) and patch.digest == versions[-1] and digest in versions[:-1]
+    return path == patch.relative_path and digest == patch.digest
 
 
 def inspect(root: Path, runtime: Path, db: sqlite3.Connection | None) -> MigrationStatus:
@@ -360,6 +339,11 @@ def _inspect_catalog(target: str, baseline: str | None, current: str,
     for row in records:
         if row['status'] == 'success':
             patch = patches.get(row['patch'])
+            release = version_key(row['patch'].split('/', 1)[0])
+            # Missing retired scripts have no executable identity in this
+            # release. Leave their attempt history in the original ledger.
+            if patch is None and release < _FIRST_ACTIVE_PATCH_RELEASE <= version_key(target):
+                continue
             recorded_path = row['path']
             if recorded_path.startswith(_LEGACY_PATCH_DIRECTORY + '/'):
                 recorded_path = PATCH_DIRECTORY + recorded_path.removeprefix(_LEGACY_PATCH_DIRECTORY)

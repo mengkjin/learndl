@@ -52,8 +52,7 @@ For a failed worklist fit, verify the configuration revision and retry eligibili
   Preserve declaration fingerprints, runtime directories, service names, ledgers,
   lock paths and notification IDs when reorganizing modules.
 - Compatibility imports must resolve to the same module/state objects, especially
-  maintenance context variables. Keep old installed startup commands working until
-  explicit installer apply replaces them.
+  maintenance context variables. At the v0.8.0 cutover, use the drained migration before replacing installed startup commands.
 
 ## Historical data maintenance
 
@@ -95,7 +94,8 @@ When a release changes Git-ignored data, model configs, or directory layouts,
 ship the migration with the version bump in `scripts/.version_patch/<version>/`.
 Use ordered numbered scripts with explicit verification. Scope writes to the
 affected files, back up before changing them, and handle already migrated files
-and partial attempts safely. Preserve successful patch IDs, paths, and bytes.
+and partial attempts safely. Preserve successful v0.8.0 and later patch IDs, paths, and bytes.
+Record retired 0.7.x history in the original local ledger, Git and CHANGELOG.
 Put later corrections in a higher version.
 
 Keep one-off migration, historical backfill, and version-specific helper code

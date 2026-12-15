@@ -1,4 +1,4 @@
-"""Check the remaining legacy production and release patch imports."""
+"""Check the production import boundary and preserved task interfaces."""
 from importlib import import_module
 from importlib.util import find_spec
 from types import SimpleNamespace
@@ -7,17 +7,8 @@ from unittest.mock import patch
 
 
 class LegacyImportTest(unittest.TestCase):
-    def test_deployed_imports_use_the_current_module_objects(self):
-        for module in (
-            'watchdog', 'version_patch', 'scheduling.runtime', 'scheduling.maintenance_gate',
-            'artifact_exchange.core', 'artifact_exchange.research', 'artifact_exchange.mail_spool',
-            'scheduling.training_maintenance', 'scheduling.model_update_health', 'scheduling.cuda_health',
-            'scheduling.backup_service', 'scheduling.task_pause', 'patch_services', 'maintenance_work',
-            'maintenance_nights',
-        ):
-            with self.subTest(module=module):
-                self.assertIs(import_module(f'src.automation.{module}'), import_module(f'src.ops.{module}'))
-
+    def test_removed_ops_compatibility_package_is_not_importable(self):
+        self.assertIsNone(find_spec('src.automation'))
         self.assertIs(import_module('src.api.calls.launcher'), import_module('src.api.cli.launcher'))
 
     def test_worktree_transition_packages_are_removed(self):

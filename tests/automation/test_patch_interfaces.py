@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from src.ops import cli_recovery, patch_diagnostics, patch_services
 from src.ops.scheduling import git_update
-from src.ops.version_patch import AttemptRecord, Patch, _matches_success
+from src.ops.version_patch import AttemptRecord
 from src.shared.file_ops import atomic_json
 
 
@@ -77,28 +77,6 @@ class PatchDiagnosticsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'permission denied'):
                 patch_diagnostics.check_open_files(self.root)
 
-    def test_unrelated_desktop_mount_warnings_do_not_block_experiment_migration(self):
-        from src.ops.artifact_exchange.core import Config
-        from src.ops.version_patch import load_patch_support
-
-        layout = load_patch_support('0.7.2', 'result_layout')
-        source = self.root / 'snapshot/tensorboard'
-        target = self.root / 'results/tensorboard'
-        source.mkdir(parents=True)
-        (source / 'events.tfevents.1').write_text('events')
-        warnings = ("lsof: WARNING: can't stat() fuse.portal file system /root/.cache/doc\n"
-                    "  Output information may be incomplete.\n"
-                    "lsof: WARNING: can't stat() fuse.gvfsd-fuse file system /root/.cache/gvfs\n"
-                    "  Output information may be incomplete.\n")
-        probe = subprocess.CompletedProcess([], 1, '', warnings)
-        with (patch.object(layout, 'inventory', return_value=([layout.Move(source, target, 'tensorboard')], [])),
-              patch.object(patch_diagnostics.subprocess, 'run', return_value=probe)):
-            config = Config(role='publisher')
-            summary = layout.run(config, self.root, self.root, self.root,
-                                 report=self.backup / 'experiment-results.json')
-        self.assertEqual(summary['moves'][0]['state'], 'migrated')
-        self.assertEqual((target / 'events.tfevents.1').read_text(), 'events')
-
     def test_desktop_warnings_cannot_hide_open_files_or_probe_errors(self):
         unrelated = ("lsof: WARNING: can't stat() fuse.portal file system /root/.cache/doc\n"
                      "  Output information may be incomplete.\n")
@@ -115,28 +93,12 @@ class PatchDiagnosticsTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, message):
                     patch_diagnostics.check_open_files(self.root)
 
-    def test_residual_patch_accepts_the_previous_successful_digest(self):
-        from src.ops.version_patch import ROOT, discover
-
-        entry = discover(ROOT, '0.7.7')['0.7.3/001']
-        prior = '81ba2996a6f47dfe6329a896fed6e5d7bcb2c9274c7816e378461ae6d6fcd5b1'
-        self.assertTrue(_matches_success(entry, entry.relative_path, prior))
-        self.assertFalse(_matches_success(entry, entry.relative_path, 'unknown'))
-
     @unittest.skipUnless(shutil.which('lsof'), 'lsof required')
     def test_probe_identifies_actual_open_file(self):
         with self.log.open('w'):
             with self.assertRaisesRegex(RuntimeError, r'Open files at .*PID \d+'):
                 patch_diagnostics.check_open_files(self.log)
         patch_diagnostics.check_open_files(self.log)
-
-    def test_only_the_known_status_logger_revision_is_compatible(self):
-        name = 'scripts/.version_patch/0.7.7/001_status_logger.py'
-        known = '8fcdcac45e7b16adf9c0eeefa5f9f097b50f5787cb5e4256d053ba6ce2cb2020'
-        current = 'b68b6b3bec58dbae2541085f28dc8a532c1c237cd8049e64b7628e2644ce8c93'
-        self.assertTrue(_matches_success(Patch('0.7.7/001', '0.7.7', 1, name, current, 10), name, known))
-        self.assertFalse(_matches_success(Patch('0.7.7/001', '0.7.7', 1, name, 'changed', 10), name, known))
-
 
 class InterfaceLifecycleTest(unittest.TestCase):
     def setUp(self):

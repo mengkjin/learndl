@@ -66,8 +66,6 @@
     - src/api/pkgs/data.py
     - src/res/model/runtime/data/module_data.py
     - src/proj/db/
-    - scripts/.version_patch/0.7.22/
-    - scripts/.version_patch/0.7.24/
 
 - doc: doc/modules/factor_engine.md
   sources:
@@ -100,7 +98,6 @@
     - src/api/pkgs/update.py
     - src/ops/rollback/workflow.py
     - src/res/model/callback/test/detail.py
-    - scripts/.version_patch/0.7.30/
 
 - doc: doc/modules/nn_models.md
   sources:
@@ -291,7 +288,6 @@
     - src/ops/scheduling/model_update_candidates.py
     - src/ops/scheduling/model_update_work.py
     - src/ops/scheduling/training_maintenance.py
-    - scripts/.version_patch/0.7.23/
     - src/res/model/analytic/compare/README.md
     - src/res/rl_experimental/README.md
     - configs/schedule/current/
