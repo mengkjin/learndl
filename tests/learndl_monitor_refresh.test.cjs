@@ -143,6 +143,9 @@ test('restart progress updates details without reopening a dismissed code warnin
  bar.state.closed=true;
  update('dirty');
  assert.equal(bar.state.closed,true);
+ const cached=JSON.parse(JSON.stringify([...bar.state.fingerprints]));
+ assert.equal(new Map(cached).get('reload-services'),
+   JSON.stringify([null,null,null,[{value:'worker.py'},{value:'dirty',transient:true}],null]));
  update('settling');
  assert.equal(bar.state.closed,true);
  assert.equal(bar.entries[0].fields[1].value,'settling');

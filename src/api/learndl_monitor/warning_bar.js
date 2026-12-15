@@ -8,6 +8,27 @@ const legacyWarningSolutions = new Map([
   ['installation', {id:'installation', label:['查看安装差异', 'View installation changes'], operation:'installation_preview'}],
 ]);
 
+function warningChanged(previous, next) {
+  if (previous === next) return false;
+  if (previous === undefined || next === undefined) return true;
+  const classify = fingerprint => {
+    const [level, title, source, fields, solutions] = JSON.parse(fingerprint);
+    const stable = fields?.filter(field => field.transient == null);
+    return {
+      content: JSON.stringify([level, title, source, stable, solutions]),
+      failures: (fields ?? []).filter(field => field.transient === false).map(field => JSON.stringify(field)),
+    };
+  };
+  try {
+    const before = classify(previous);
+    const after = classify(next);
+    return before.content !== after.content ||
+      after.failures.some(failure => !before.failures.includes(failure));
+  } catch {
+    return true;
+  }
+}
+
 class MonitorWarningBar {
   constructor(root, state = MonitorWarningBar.initialState()) {
     this.root = root;
@@ -116,22 +137,11 @@ class MonitorWarningBar {
     this.lang = lang;
     this.ready = entries !== null;
     entries ??= [];
-    // Routine status updates and cleared failures leave dismissed warnings closed.
-    const fingerprints = new Map((knownEntries ?? []).map(item => {
-      const fields = item.fields ?? [];
-      return [item.id, {
-        content: JSON.stringify([item.level, item.title, item.source, fields.filter(field => field.transient == null),
-          item.solutions]),
-        failures: fields.filter(field => field.transient === false).map(field => JSON.stringify(field)),
-      }];
-    }));
-    const added = entries.find(item => {
-      const previous = this.state.fingerprints.get(item.id);
-      const next = fingerprints.get(item.id);
-      const previousContent = typeof previous === 'string' ? previous : previous?.content;
-      return previousContent !== next?.content ||
-        next?.failures.some(failure => !previous?.failures?.includes(failure));
-    });
+    // Cached pages can still read this exact string format from session storage.
+    const fingerprints = new Map((knownEntries ?? []).map(item => [
+      item.id, JSON.stringify([item.level, item.title, item.source, item.fields, item.solutions]),
+    ]));
+    const added = entries.find(item => warningChanged(this.state.fingerprints.get(item.id), fingerprints.get(item.id)));
     if (added && this.state.closed) {
       this.state.closed = false;
       this.state.current = added.id;
