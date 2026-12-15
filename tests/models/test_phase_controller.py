@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import torch
 from torch.nn import functional as F
+from torch.optim.optimizer import register_optimizer_step_post_hook
 
 from src.proj import Const
 from src.proj.bases import FittingEventType
@@ -37,15 +39,23 @@ class PhaseTrainingTest(unittest.TestCase):
         self.batch = BatchInput(x, torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
                                 torch.ones(n, dtype=torch.bool), np.array([20240102]), np.arange(n))
 
-    def trainer(self, variant='b', phases=None, retry=False):
+    def trainer(self, variant='b', phases=None, retry=False, fixed_budget=False):
         override = {'train.callbacks': ['EarlyStoppage'] + (['BadAttemptRetrain'] if retry else [])}
+        if fixed_budget:
+            override['train.callbacks'] = ['FullEpochBudget', 'BadAttemptRetrain']
         if phases is not None:
             override['train.phases'] = phases
         config = ModelConfig(schedule_name=f'astgnn/astgnn_day_base_{variant}', stage=0, resume=0,
                              selection=0, short_test=False, lifecycle_options={'mode': 'sparse', 'step': 2},
                              override=override, vb_level='never')
         config.device = Device(try_cuda=False, policy='cpu_only')
-        config.model_param[0].update(input_dim=self.dims, hidden_dim=8)
+        batch = self.batch
+        if config.model_module == 'astgnn':
+            batch = replace(batch, x=[batch.x[0], batch.x[2]], y=torch.randn(len(batch.y), 2))
+            config.model_param[0].update(input_dim=[self.dims[0], self.dims[2]], hidden_dim=8,
+                                         alpha_num=4, beta_num=3)
+        else:
+            config.model_param[0].update(input_dim=self.dims, hidden_dim=8)
         trainer = object.__new__(BaseTrainer)
         BaseTrainer.__init__(trainer, vb_level='never')
         trainer._config = config
@@ -53,7 +63,7 @@ class PhaseTrainingTest(unittest.TestCase):
         trainer.status.stage = 'fit'
         trainer.status.model_num = 0
         trainer.status.model_date = 20240101
-        trainer._data = Mock(train_dataloader=lambda: [self.batch], val_dataloader=lambda: [self.batch])
+        trainer._data = Mock(train_dataloader=lambda: [batch], val_dataloader=lambda: [batch])
         trainer._record = Mock()
         trainer._texts = FutureUtils.texts(trainer)
         trainer._checkpoint = FutureUtils.checkpoint(trainer)
@@ -72,6 +82,31 @@ class PhaseTrainingTest(unittest.TestCase):
     def finish_writes(trainer):
         for record in trainer.checkpoint.epoch_maps.values():
             record.future.result()
+
+    def test_fixed_budget_includes_all_phases_and_no_retries(self):
+        for variant in 'defg':
+            with self.subTest(variant=variant):
+                trainer = self.trainer(variant, fixed_budget=True)
+                model = trainer.model
+                assert isinstance(model, NNPredictor)
+                updates = Mock(return_value=None)
+                with register_optimizer_step_post_hook(updates):
+                    model.fit()
+                self.assertEqual(updates.call_count, 80)
+                self.assertEqual((trainer.status.attempt, trainer.status.redo), (0, 0))
+                rows = trainer.status.fitting_epochs.epochs[1:]
+                self.assertEqual([r.details['optimizer_updates'] for r in rows], list(range(1, 81)))
+                expected = [0] * 16 + [1] * 32 + [2] * 32 if variant in 'ef' else [0] * 80
+                self.assertEqual([r.phase for r in rows], expected)
+                self.assertEqual(model.submodels['best'].source_epochs()[0][1], expected[-1])
+                self.finish_writes(trainer)
+
+    def test_fixed_budget_rejects_a_skipped_update(self):
+        trainer = self.trainer('d', fixed_budget=True)
+        with patch.object(trainer.model, 'batch_backward'), self.assertRaisesRegex(
+            RuntimeError, 'expected 1, observed 0',
+        ):
+            trainer.model.fit()
 
     def test_real_training_and_final_candidate(self):
         for variant in ('b', 'c'):

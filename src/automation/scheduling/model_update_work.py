@@ -169,12 +169,14 @@ def resume(ticket: dict):
     from . import training_maintenance as maintenance
 
     model = ModelPath(Path(ticket['model_path']))
-    from .model_update_health import check_admission
+    from .model_update_health import AutomaticUpdateWaiting, check_admission
 
     check_admission(model.full_name)
     manager = ModelLifecycle(model.base)
     with manager.lock():
         plans = scan_model_updates([model.full_name], automatic=True)
+        if plans and not plans[0]['target']:
+            raise AutomaticUpdateWaiting(plans[0]['reason'])
         if not plans or plans[0]['build'] != ticket['model_build']:
             raise AutomaticDeferred('Paused model build is no longer present')
         if issues := plans[0].get('input_issues'):

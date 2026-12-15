@@ -3,7 +3,7 @@
 ``AstgnnLegacy`` retains the original graph-free checkpoint layout and loss.
 ``Astgnn`` requires new weights and complete, single-date stock batches.
 Its fit/R² label horizons are selected by schedule, not hard-coded here.
-The graph excludes self edges and has quadratic memory cost in stock count.
+The learned graph excludes self edges. Uniform neighbors need only a cross-sectional sum.
 
 One encoder when ``ab_split_input`` is false. When it is true, inputs before
 ``ab_split_pos`` feed the alpha GRU and the rest feed the beta GRU.
@@ -266,10 +266,14 @@ class _SingletonBatchNorm1d(nn.BatchNorm1d):
 class _AsymmetricStockGraph(nn.Module):
     """Dense directed stock graph, with self information only in the residual."""
 
-    def __init__(self, factor_dim: int, *, local_readout: nn.Linear | None = None):
+    def __init__(self, factor_dim: int, *, local_readout: nn.Linear | None = None, uniform: bool = False):
         super().__init__()
-        self.query = nn.Linear(factor_dim, factor_dim)
-        self.key = nn.Linear(factor_dim, factor_dim)
+        self.uniform = uniform
+        # Preserve the paired value projection initialization without retaining unused parameters.
+        query = nn.Linear(factor_dim, factor_dim)
+        key = nn.Linear(factor_dim, factor_dim)
+        self.query = None if uniform else query
+        self.key = None if uniform else key
         self.value = nn.Linear(factor_dim, factor_dim)
         self.output = local_readout if local_readout is not None else nn.Linear(factor_dim, factor_dim)
         self.gate = nn.Parameter(torch.zeros(())) if local_readout is not None else None
@@ -277,6 +281,9 @@ class _AsymmetricStockGraph(nn.Module):
         self.probe: dict[str, float] = {}
 
     def adjacency(self, x: Tensor) -> Tensor:
+        if self.uniform:
+            return (1 - torch.eye(len(x), device=x.device, dtype=x.dtype)) / max(len(x) - 1, 1)
+        assert self.query is not None and self.key is not None
         scores = torch.relu(self.query(x) @ self.key(x).T)
         if len(x) <= 1:
             return scores * 0
@@ -284,21 +291,29 @@ class _AsymmetricStockGraph(nn.Module):
         return scores.masked_fill(diagonal, -torch.inf).softmax(dim=-1)
 
     def forward(self, x: Tensor) -> Tensor:
-        adjacency = self.adjacency(x)
-        message = adjacency @ self.value(x)
+        values = self.value(x)
+        adjacency = None
+        if self.uniform:
+            message = (values.sum(dim=0, keepdim=True) - values) / max(len(x) - 1, 1)
+        else:
+            adjacency = self.adjacency(x)
+            message = adjacency @ values
         if self.gate is not None:
             message = self.gate * message
             if self.capture_next:
                 # The end-of-window call precedes the shared start-of-window call.
                 self.capture_next = False
                 with torch.no_grad():
-                    row_norm = torch.linalg.vector_norm(
-                        adjacency, dim=1, dtype=torch.promote_types(adjacency.dtype, torch.float32))
-                    effective = row_norm.square().clamp_min(1e-12).reciprocal()
+                    neighbors = float(max(len(x) - 1, 0))
+                    if adjacency is not None:
+                        row_norm = torch.linalg.vector_norm(
+                            adjacency, dim=1, dtype=torch.promote_types(adjacency.dtype, torch.float32))
+                        effective = row_norm.square().clamp_min(1e-12).reciprocal()
+                        neighbors = torch.where(row_norm > 0, effective, 0.).mean().item()
                     self.probe = {
                         'graph_gate': self.gate.item(),
                         'neighbor_to_local_norm': (message.float().norm() / x.float().norm().clamp_min(1e-12)).item(),
-                        'effective_neighbors': torch.where(row_norm > 0, effective, 0.).mean().item(),
+                        'effective_neighbors': neighbors,
                     }
         return self.output(x + message)
 
@@ -320,7 +335,7 @@ class Astgnn(AstgnnLegacy):
         loss_rsquare_weight: float = 1., loss_turnover_lamb: float = 1.,
         variant: str = 'full', alpha_mlp: bool = False, loss_top_weight: float = 0.,
         dropout: float = 0.1, act_type: str = 'leaky', alpha_contrast_days: int = 0,
-        loss_graph_gate_lamb: float = 0., **kwargs,
+        loss_graph_gate_lamb: float = 0., graph_aggregation: str = 'learned', **kwargs,
     ):
         if alpha_num < 1 or beta_num < 1:
             raise ValueError('alpha_num and beta_num must be positive')
@@ -330,6 +345,8 @@ class Astgnn(AstgnnLegacy):
         )
         if variant not in ('alpha_only', 'no_graph', 'full', 'gated_graph'):
             raise ValueError(f'Unknown ASTGNN variant: {variant}')
+        if graph_aggregation != 'learned' and (graph_aggregation != 'uniform' or variant != 'gated_graph'):
+            raise ValueError('graph_aggregation must be learned, or uniform for gated_graph')
         if not 0 <= loss_graph_gate_lamb < float('inf') or (loss_graph_gate_lamb and variant != 'gated_graph'):
             raise ValueError('loss_graph_gate_lamb must be finite, nonnegative and used only with gated_graph')
         self.loss_graph_gate_lamb = loss_graph_gate_lamb
@@ -373,7 +390,9 @@ class Astgnn(AstgnnLegacy):
             # AlgoModule constructs the net on CPU before device transfer. Preserve the
             # no-graph initialization and the next random draw (e.g. GRU dropout).
             with torch.random.fork_rng(devices=[]):
-                self.beta_net[1] = _AsymmetricStockGraph(beta_num, local_readout=readout)
+                self.beta_net[1] = _AsymmetricStockGraph(
+                    beta_num, local_readout=readout, uniform=graph_aggregation == 'uniform',
+                )
 
     @property
     def gated_graph(self) -> _AsymmetricStockGraph | None:

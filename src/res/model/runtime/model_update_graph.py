@@ -105,7 +105,7 @@ def _directories() -> set[str]:
 def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str] = (),
                          discover: bool = False) -> dict:
     """Read structural inputs. Reuse unchanged model records on incremental refreshes."""
-    from .model_update import automatic_model_eligible
+    from .model_update import automatic_model_policy
 
     registrations = ModelLifecycle.registrations()
     registered = {Path(row['base']).resolve() for row in registrations}
@@ -141,7 +141,7 @@ def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str]
             unreadable = True
         is_registered = base.resolve() in registered
         entries[relative] = dict(name=name, build=build, references=None, registered=is_registered,
-                                 root=is_registered or automatic_model_eligible(model), unreadable=unreadable)
+                                 root=is_registered or automatic_model_policy(model), unreadable=unreadable)
 
     by_name, by_build = _indexes(entries)
     todo = sorted(relative for relative, row in entries.items() if row['root'])

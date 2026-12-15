@@ -14,9 +14,139 @@ import pandas as pd
 
 from src.automation.scheduling import model_update_work
 from src.res.model.runtime import model_update
+from src.res.model.runtime.model_properties import Phase, has_completed_fit, write_properties
+from src.shared.model_provenance import metadata_path, read_properties
+
+__all__ = ['ModelUpdateTest']
 
 
 class ModelUpdateTest(TestCase):
+    def test_failed_fit_requires_formal_recovery_across_the_original_grid(self):
+        from src.proj import PATH
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(PATH, 'model_nn', root))
+        model = model_update.ModelPath('nn@gru@sample')
+        weight = model.base / 'archive/0/20250102/best/state_dict.pt'
+        weight.parent.mkdir(parents=True)
+        weight.write_bytes(b'partial')
+        trainer = SimpleNamespace(base_path=model, config=SimpleNamespace(is_resuming=False, model_num_list=[0, 1]),
+                                  data=SimpleNamespace(model_date_list=[20250102, 20250203]))
+
+        def fit(run_id, operation, status='success', *, worked=True, options=None):
+            trainer.training_run = SimpleNamespace(run_id=run_id, data={'git': {'head': 'head'}, 'requested': options or {}})
+            trainer.run_operation = operation
+            phase = Phase(trainer, 'initial_training')
+            if worked:
+                phase.worked(20240102, 20241231)
+            phase.finish(status)
+            return read_properties(phase.path)
+
+        self.assertFalse(model_update.automatic_model_eligible(model))
+        fit('first', 'schedule', 'failed')
+        trainer.config.is_resuming = True
+        fit('incremental', 'model_update')
+        self.assertFalse(model_update.automatic_model_eligible(model))
+        with (patch.object(model_update.ModelLifecycle, 'registrations', return_value=[]),
+              patch.object(model_update, '_scan', side_effect=AssertionError('premature update scan'))):
+            pending, = model_update.scan_model_updates([model.full_name], automatic=True)
+            self.assertEqual(pending['reason'], 'no completed training')
+            self.assertEqual(pending['gap_sessions'], 0)
+        trainer.data.model_date_list = [20250203]
+        fit('partial', 'resume_train')
+        self.assertFalse(model_update.automatic_model_eligible(model))
+        trainer.data.model_date_list = [20250102, 20250203]
+        trainer.config.model_num_list = [0]
+        fit('member', 'schedule')
+        self.assertFalse(model_update.automatic_model_eligible(model))
+        trainer.config.model_num_list = [0, 1]
+        fit('recovered', 'schedule', worked=False)
+        self.assertTrue(model_update.automatic_model_eligible(model))
+        fit('later', 'model_update', 'failed')
+        initial = fit('update', 'model_update')['initial_training']
+        self.assertEqual(initial['status'], 'failed')
+        self.assertEqual(initial['completed_by'], 'recovered')
+        self.assertTrue(model_update.automatic_model_eligible(model))
+        write_properties(metadata_path(model.base, 'property.jsonl'), {})
+        fit('update-only', 'model_update', worked=False)
+        fit('subset', 'resume_train', worked=False, options={'end': 20250203})
+        self.assertFalse(model_update.automatic_model_eligible(model))
+        fit('verified', 'resume_train', worked=False)
+        self.assertTrue(model_update.automatic_model_eligible(model))
+        for operation in ('model_update', 'resume_train'):
+            write_properties(metadata_path(model.base, 'property.jsonl'), {})
+            fit('first-recorded', operation, options={'end': 20250203})
+            self.assertFalse(model_update.automatic_model_eligible(model))
+            fit('restricted', 'resume_train', options={'training_mode': 'sparse'})
+            self.assertFalse(model_update.automatic_model_eligible(model))
+            fit('shortened', 'resume_train', options={'model.end_date': 20250203})
+            self.assertFalse(model_update.automatic_model_eligible(model))
+            fit('formal', 'resume_train')
+            self.assertTrue(model_update.automatic_model_eligible(model))
+        for operation, paused in [('schedule', True), ('hidden_source_replacement', False)]:
+            write_properties(metadata_path(model.base, 'property.jsonl'), {})
+            trainer.config.is_resuming = paused
+            with patch('src.automation.scheduling.training_maintenance.allows_empty_fit_resume', return_value=paused):
+                fresh = fit('fresh', operation, options={'lifecycle_options': {'step': 2}})
+            self.assertEqual(fresh['initial_training']['fit_dates'], trainer.data.model_date_list)
+            self.assertTrue(model_update.automatic_model_eligible(model))
+
+    def test_legacy_recovery_checks_training_source_and_survives_next_update(self):
+        from src.proj import PATH
+
+        base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        run_id = 'a' * 32
+        first_id = 'b' * 32
+        records = {'initial_training': {'kind': 'initial_training', 'status': 'failed', 'run_id': first_id},
+                   'resume_training': {'kind': 'resume_training', 'status': 'success', 'run_id': run_id}}
+        self.assertFalse(has_completed_fit({'initial_training': {'status': 'estimated'}}))
+        self.assertFalse(has_completed_fit({'initial_training': {'status': 'success', 'resume': True}}))
+        self.assertFalse(has_completed_fit({'initial_training': {'status': 'success'}}))
+        self.assertTrue(has_completed_fit({'initial_training': {'status': 'success', 'resume': False}}))
+        self.assertTrue(has_completed_fit({'initial_training': {'status': 'failed',
+                                                               'latest_full_training': {'status': 'success'}}}))
+        with patch.object(PATH, 'lc_machine', base):
+            path = base / 'training_history' / run_id / 'run.json'
+            config = {'model.end_date': 20261214}
+            PATH.dump_json(dict(run_id=first_id, model_config=config, algo_config={}, requested={'schedule_name': 'sample'}),
+                           base / 'training_history' / first_id / 'run.json')
+            history = dict(run_id=run_id, status='success', resume=True, stages=['fit', 'test'],
+                           model_config=config, algo_config={})
+            self.assertFalse(has_completed_fit(records))
+            PATH.dump_json(dict(history, requested={'preserve_saved_config': True}), path)
+            self.assertFalse(has_completed_fit(records))
+            self.assertFalse(has_completed_fit({'initial_training': records['resume_training']}))
+            PATH.dump_json(dict(history, requested={'schedule_name': 'sample'}, algo_config={'n_model': 1}),
+                           path, overwrite=True)
+            self.assertFalse(has_completed_fit(records))
+            for partial in ({'lifecycle_options': {'step': 4}}, {'override': {'model.end_date': 20241231}},
+                            {'training_mode': 'sparse'}):
+                PATH.dump_json(dict(history, requested={'schedule_name': 'sample', **partial}), path, overwrite=True)
+                self.assertFalse(has_completed_fit(records))
+            PATH.dump_json(dict(history, requested={'schedule_name': 'sample'}), path, overwrite=True)
+            self.assertTrue(has_completed_fit(records))
+            original_path = base / 'training_history' / first_id / 'run.json'
+            original = PATH.read_json(original_path)
+            PATH.dump_json(dict(original, resume=True), original_path, overwrite=True)
+            self.assertFalse(has_completed_fit(records))
+            PATH.dump_json(original, original_path, overwrite=True)
+            write_properties(metadata_path(base, 'property.jsonl'), records)
+            trainer = SimpleNamespace(base_path=SimpleNamespace(base=base), run_operation='model_update',
+                                      training_run=SimpleNamespace(run_id='update', data={'git': {'head': 'head'}}),
+                                      config=SimpleNamespace(is_resuming=True))
+            phase = Phase(trainer, 'initial_training')
+            phase.worked(20250101, 20250131)
+            phase.finish('success')
+            self.assertEqual(read_properties(phase.path)['initial_training']['completed_by'], run_id)
+            original_path.write_text('{')
+            write_properties(phase.path, {'initial_training': records['initial_training']})
+            trainer.run_operation = 'resume_train'
+            trainer.training_run.run_id = 'verified'
+            trainer.config.model_num_list = [0]
+            trainer.data = SimpleNamespace(model_date_list=[20250102])
+            Phase(trainer, 'initial_training').finish('success')
+            self.assertEqual(read_properties(phase.path)['initial_training']['completed_by'], 'verified')
+
     def test_incomplete_date_blocks_fit_but_untrained_date_is_due(self):
         from src.automation.scheduling.runtime import RunStore
         from src.proj import Load
@@ -128,6 +258,7 @@ class ModelUpdateTest(TestCase):
                 self.assertIsNotNone(model_update_work.candidate(store, 'unified', selected=due['model']))
 
     def test_worker_reopens_absolute_path_from_test_ticket(self):
+        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
         from src.proj import PATH
         from src.res.model.model_module.application.trainer import ModelTrainer
         from src.res.model.runtime.core import ModelPath
@@ -145,6 +276,11 @@ class ModelUpdateTest(TestCase):
                 scan.assert_called_once_with([model.full_name], automatic=True)
                 self.assertEqual(go.call_args.kwargs['base_path'].base, model.base)
                 self.assertFalse(go.call_args.kwargs['test_plot'])
+                scan.return_value = [{'target': 0, 'build': '', 'reason': 'temporary read error'}]
+                with self.assertRaises(AutomaticUpdateWaiting):
+                    model_update_work.resume({'model_path': str(model.base), 'end': 20261204,
+                                              'model_build': 'original'})
+                go.assert_called_once()
 
     def test_non_production_alignment_never_enables_plots(self):
         from src.automation.scheduling import training_scheduler

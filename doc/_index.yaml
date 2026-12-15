@@ -284,6 +284,7 @@
     - src/res/model/runtime/resume_validation.py
     - src/res/model/runtime/model_update_graph.py
     - src/res/model/runtime/hidden_provenance.py
+    - src/res/model/runtime/model_properties.py
     - src/automation/scheduling/model_update_health.py
     - src/automation/scheduling/model_dependency_snapshot.py
     - src/automation/scheduling/model_dependency_changes.py

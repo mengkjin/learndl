@@ -127,3 +127,16 @@ A keeps the original single-head training path. The [B](../../configs/schedule/c
 The stock phase holds the learned representation fixed. Joint training can change it again at 0.2 times the base learning rate. Saved B/C configurations without a phase plan retain joint training throughout.
 
 The schedules share seed 42 with date/attempt pairing, a 2,400-session training window, a 200-epoch cap per attempt and the same chronological split and purging as the previous z5 controls. The sparse lifecycle uses step 2. Each schedule starts a fresh build with weight transfer disabled.
+
+### Daily ASTGNN fixed-budget controls
+
+The [D/E/F/G worklist](../../configs/schedule/worklists/astgnn_day_base_defg.yaml) runs independent daily models. Each uses seed 42, a 2,400-session window, equal weights and the same standardized five-day target as A/B/C. The [training budget](../workflows/training_run.md#training-phase-schedules) allows one attempt per node and 80 complete epochs. D/E/F retain the same day, industry and style eligibility rules and rank on the stock head trained on total `z`. The component switch changes supervision only. Size remains an encoder input even in E.
+
+| Schedule | Auxiliary supervision or graph | Training |
+| --- | --- | --- |
+| [D](../../configs/schedule/current/astgnn/astgnn_day_base_d.yaml) | B's industry and size projection, with both common heads | Joint from the first epoch |
+| [E](../../configs/schedule/current/astgnn/astgnn_day_base_e.yaml) | Industry mean of `z`, predicted from the industry's mean hidden state | 16 common, 32 stock, 32 joint |
+| [F](../../configs/schedule/current/astgnn/astgnn_day_base_f.yaml) | Projection of `z` onto cross-sectionally centered size, with a single slope predicted from the market mean hidden state | Same as E |
+| [G](../../configs/schedule/current/astgnn/astgnn_day_base_g.yaml) | Gated z5 with equal weights on every other stock and a separate 20-day joint explanation label | Joint from the first epoch |
+
+E and F carry forward the best validation MSE checkpoint from each pretraining phase, freeze the representation during the stock phase and use 0.2 times the base learning rate in joint training. A constant size exposure produces zero size signal. G keeps the original gated model's day and style inputs, beta readout, trainable scalar gate and zero gate penalty. It computes the mean of other stocks' projected values by subtracting the current stock from the sum. There is no neighbor contribution for a singleton. The same layer processes both endpoints. The learned graph remains the default for prior schedules.

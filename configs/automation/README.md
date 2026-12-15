@@ -1396,6 +1396,9 @@ Production 自动更新同时遵守注册的截止日，从注册起点及其前
 
 `non_production_model_update` Watchdog job 使用已有的 training worker。默认检查已完成训练的
 非 production NN 和 boost 模型，缺口严格超过五个交易日才入队。到期前的正常训练间隔不算缺口。
+自动扫描、已排队请求和维护续跑均须核实当前构建有成功的正式 fit 记录。部分权重、增量更新成功和
+测试成功都不能单独证明首次训练完成。正式续训须覆盖原训练节点和成员，证据随构建保存在
+`property.jsonl`。历史记录判定和恢复步骤见[训练工作流](../../doc/workflows/training_run.md#非生产模型的首次训练与更新)。
 全库扫描在独立 training worker 中执行，扫描期间队列可接收新任务。扫描结束后重新比较优先级，
 模型开始运行时在模型锁内复核实际缺口。
 Hidden 输入预检返回 `input_issues`，记录下游指纹、输入位置、期望源、候选位置及恢复动作。

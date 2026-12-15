@@ -32,6 +32,7 @@ The [GRU increment worklist](../../configs/schedule/worklists/archive/astgnn_day
 
 The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) fits and tests A, B and C in order with sparse mode and step 2. Each builds its own weights from scratch and selects its own `best` checkpoint. B and C each run three phases within a single attempt. C evaluates its two rankings from that checkpoint. See the [three objectives and score definitions](../modules/nn_models.md#daily-astgnn-industry-and-size-return-decomposition).
 
+The [D/E/F/G worklist](../../configs/schedule/worklists/astgnn_day_base_defg.yaml) runs four independent daily fits and evaluations in order, with sparse mode and step 2. Each node runs 80 full passes with no quality retries or NaN redos. The [auxiliary targets and uniform graph](../modules/nn_models.md#daily-astgnn-fixed-budget-controls) use the same signal dates as A/B/C. No GRU fusion is queued.
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`. The hidden-feature RankIC histogram includes only finite epoch averages. Check `02.HiddenFeatures/RankicFiniteCount` for the number of finite features and `02.HiddenFeatures/RankicCoverage` for their fraction. A zero count skips that histogram and training continues with the same loss and selection metrics.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
@@ -72,6 +73,8 @@ train:
 - The sum of phase caps must fit within `train.max_epoch`. Override the model's `min_epochs`, `patience` and `min_delta` per entry. Set `patience: null` to disable the default plateau rule. Unused epochs expire. Quick and short runs scale down the budgets, keeping at least one epoch per entry. For B/C the default quick budget gives 4/6/10 and the short test gives 1/1/1.
 - Each subsequent phase starts from `init_from: previous_best` by default. Use `last` for the last epoch. The default `optimizer: reset` creates a fresh optimizer and scheduler with the attempt's learning-rate multiplier times the phase multiplier. With `optimizer: keep`, inherit the same checkpoint's optimizer and scheduler with compatible parameter groups and no new rate multiplier.
 - The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
+
+For fixed-pass NN comparisons, include `FullEpochBudget`, omit `EarlyStoppage`, set both `BadAttemptRetrain.max_attempt` and `max_nan_redo` to zero and disable phase patience. The phase lengths must add up to `train.max_epoch`. The callback checks completed optimizer updates against the training loader length after each epoch, including across optimizer resets. A skipped update, a changed batch count, a retry or an early finish fails the fit. Compare the logged node totals and the sum of training `batch_steps` in each compact metrics workbook. Nodes with fewer valid trading dates naturally have fewer updates.
 
 ### Model directories since v0.7.23
 
@@ -244,6 +247,20 @@ Model Management keeps received copies separate from server originals. Use a con
 ticket to pack, restore, rename or renumber a server build. A compact archive retains
 weights and reports, while resumed evaluation may need to rebuild intermediate data.
 See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).
+
+## 非生产模型的首次训练与更新
+
+首次 fit 由训练任务负责。Watchdog 自动追赶只接收已有成功 fit 凭据的构建。训练中途落盘的权重只证明部分节点完成。即使一次增量更新补齐当前日期的所有缺口，原 worklist 的失败记录仍需独立处理。
+
+训练器在构建的 `property.jsonl` 中保留 `initial_training` 和最近一次完整重训 `latest_full_training` 的结果。正式续训成功并覆盖原节点日期和成员后，`initial_training.completed_by` 记录完成该次恢复的运行 ID，后续增量更新可以继续刷新 `resume_training`。维护恰好在最后一个节点后暂停时，正式续训核验已有节点并完成 fit 收尾也可取得凭据。
+
+旧构建沿用可核实的首次训练或完整重训记录。对缺少操作类型的历史续训，按运行 ID 核对本机 `training_history` 中成功的正式 schedule 续训，要求与首次训练的模型和算法配置、起止日、覆盖参数、训练模式和生命周期选项一致。若首次记录本身是续训，须用正式训练入口按保存的配置完整续训，避免把局部更新范围当成训练目标。
+
+只有估算时间或缺少完成证据时，自动更新跳过该构建，候选缓存按小时复查。读取证据发生异常时延后检查，保留维护续跑票据。恢复后分别核查 fit、测试和 worklist 的结果。
+
+修复训练脚本错误后，如果配置版本相同，逐项核对失败任务并用
+`.venv/bin/python -m src.automation.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复调度资格。
+重置保留历史，下一次执行沿用该项的 `resume` 设置。参见[空闲训练调度](../../configs/automation/README.md#idle-worklist-training)。
 
 ## 将已有模型对齐到同一交易日
 

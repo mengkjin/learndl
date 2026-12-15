@@ -136,12 +136,26 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
              'model_path': str(root / 'st/nn@gru@sample')}))
         with (patch.object(PATH, 'model', root), patch.object(PATH, 'model_st', root / 'st'),
               patch.object(training_maintenance, 'runtime_dir', return_value=root)):
+            with (patch.object(model_update.Const, 'Model', Mock(non_production_updates={'include_short_test': True})),
+                  patch.object(model_update, 'read_properties', side_effect=OSError('temporary read error'))):
+                idle_worklist._defer_retired_requests(self.store)
+                self.assertEqual(self.store.get(queue['id'])['phase'], 'deferred')
+                self.assertTrue(self.store.get(queue['id'])['finished_at'])
+                self.assertEqual(list(training_maintenance.candidates(self.store)), [])
+                self.assertFalse(self.store.get(ticket_id))
+            self.store.put(queue)
             self.assertFalse(model_update.automatic_model_eligible(model_update.ModelPath(model)))
             idle_worklist._defer_retired_requests(self.store)
             self.assertEqual(self.store.get(queue['id'])['phase'], 'cancelled')
             self.assertEqual(list(training_maintenance.candidates(self.store)), [])
             self.assertEqual(self.store.get(ticket_id)['phase'], 'cancelled')
             with patch.object(model_update.Const, 'Model', Mock(non_production_updates={'include_short_test': True})):
+                from src.res.model.util.model_properties import write_properties
+                from src.shared.model_provenance import metadata_path
+                path = metadata_path(model_update.ModelPath(model).base, 'property.jsonl')
+                self.assertFalse(model_update.automatic_model_eligible(model_update.ModelPath(model)))
+                write_properties(path, {'initial_training': {'kind': 'initial_training', 'status': 'success',
+                                                            'operation': 'train', 'resumed': False}})
                 self.assertTrue(model_update.automatic_model_eligible(model_update.ModelPath(model)))
                 self.assertEqual(list(training_maintenance.candidates(self.store)), [])
 
