@@ -21,15 +21,21 @@ def _industry_means(industry: Tensor, values: Tensor) -> Tensor:
 
 
 @torch.no_grad()
-def _common_target(label: Tensor, industry: Tensor, size: Tensor) -> Tensor:
-    """Project one effective date's standardized returns onto industry dummies and size."""
+def _common_target(label: Tensor, industry: Tensor, size: Tensor, component: str = 'both') -> Tensor:
+    """Project standardized returns onto the same exposures as the active common head."""
     # With one industry per stock, first remove industry means, then fit one size slope.
     # This also works when industries are absent or size is in the industry span.
     dtype = torch.float32 if label.device.type == 'mps' else torch.float64
     with torch.autocast(device_type=label.device.type, enabled=False):
         industry, size, z = industry.to(dtype), size.to(dtype), label.to(dtype)
-        group_return = industry @ _industry_means(industry, z)
-        within_size = size - industry @ _industry_means(industry, size)
+        if component == 'size':
+            group_return = torch.zeros_like(z)
+            within_size = size - size.mean()
+        else:
+            group_return = industry @ _industry_means(industry, z)
+            if component == 'industry':
+                return group_return.to(label.dtype)
+            within_size = size - industry @ _industry_means(industry, size)
         energy = within_size.square().sum()
         tolerance = size.square().sum() * (torch.finfo(dtype).eps * max(industry.shape)) ** 2
         slope = (within_size * (z - group_return)).sum() / energy.clamp_min(torch.finfo(dtype).tiny)
@@ -42,7 +48,7 @@ class AstgnnBase(TrainingPhaseMixin):
 
     All variants receive the same sorted input streams (day, indus, style).
     Industry is a signal-date one-hot vector. It affects the common head only.
-    The scalar public prediction is the stock head in A/B and both heads' sum in C.
+    Only the decomposed variant adds the common prediction to the stock score.
     """
 
     _default_data_type = 'day+indus+style'
@@ -50,11 +56,16 @@ class AstgnnBase(TrainingPhaseMixin):
     def __init__(
         self, input_dim: list[int] | tuple[int, ...], hidden_dim: int = 64,
         dropout: float = 0.1, rnn_layers: int = 2, variant: str = 'single',
-        common_weight: float = 1., **kwargs,
+        common_weight: float = 1., common_component: str = 'both', **kwargs,
     ):
         super().__init__()
         if variant not in ('single', 'auxiliary', 'decomposed'):
             raise ValueError(f'Unknown astgnn_base variant: {variant}')
+        if common_component not in ('both', 'industry', 'size') or (
+            common_component != 'both' and variant != 'auxiliary'
+        ):
+            raise ValueError('common_component must be both, or industry/size for the auxiliary variant')
+        self.common_component = common_component
         if len(input_dim) != 3 or input_dim[2] != len(Const.Factor.RISK.style):
             raise ValueError('astgnn_base requires day, industry, and the canonical CNE5 style vector')
         if not math.isfinite(common_weight) or common_weight < 0:
@@ -69,8 +80,13 @@ class AstgnnBase(TrainingPhaseMixin):
         if variant != 'single':
             # Keep the next draw for shared encoder dropout paired with the single-head model.
             with torch.random.fork_rng(devices=[]):
-                self.industry_head = nn.Linear(hidden_dim, 1)
-                self.size_head = nn.Linear(hidden_dim, 1)
+                # Draw both in B's order, but register only the heads used by this experiment.
+                industry_head = nn.Linear(hidden_dim, 1)
+                size_head = nn.Linear(hidden_dim, 1)
+                if common_component != 'size':
+                    self.industry_head = industry_head
+                if common_component != 'industry':
+                    self.size_head = size_head
 
     def phase_specs(self) -> dict[str, PhaseSpec]:
         """Only the two-head variants support component pretraining."""
@@ -85,10 +101,11 @@ class AstgnnBase(TrainingPhaseMixin):
 
     def set_phase(self, name: str) -> None:
         """Learn the common representation, fit a stock readout, or fine-tune both."""
-        if name not in self.phase_specs() or self.industry_head is None or self.size_head is None:
+        if name not in self.phase_specs():
             raise ValueError(f'Unsupported astgnn_base {self.variant} phase: {name}')
         if name == 'common':
-            self.train_only(self.project, self.encoder, self.industry_head, self.size_head)
+            heads = [head for head in (self.industry_head, self.size_head) if head is not None]
+            self.train_only(self.project, self.encoder, *heads)
         elif name == 'stock':
             self.train_only(self.stock_head)
         else:
@@ -102,14 +119,17 @@ class AstgnnBase(TrainingPhaseMixin):
         hidden = self.encoder(self.project(torch.cat([day, style], dim=-1)))[:, -1]
         stock = self.stock_head(hidden)
         outputs = {'hidden': hidden, 'pred_stock': stock}
-        if self.industry_head is None or self.size_head is None:
+        if self.variant == 'single':
             return stock, outputs
 
         industry = industry_window[:, 0]
         size = style[:, -1, self.size_index:self.size_index + 1]
-        industry_return = self.industry_head(_industry_means(industry, hidden))
-        size_slope = self.size_head(hidden.mean(dim=0, keepdim=True))
-        common = industry @ industry_return + size * size_slope
+        common = torch.zeros_like(stock)
+        if self.industry_head is not None:
+            common = industry @ self.industry_head(_industry_means(industry, hidden))
+        if self.size_head is not None:
+            exposure = size - size.mean() if self.common_component == 'size' else size
+            common = common + exposure * self.size_head(hidden.mean(dim=0, keepdim=True))
         outputs.update(pred_common=common, industry=industry, size=size)
         if self.variant == 'decomposed':
             outputs['score_stock'] = stock
@@ -127,7 +147,7 @@ class AstgnnBase(TrainingPhaseMixin):
             return {'stock_mse': F.mse_loss(pred_stock, label)}
         if pred_common is None or industry is None or size is None:
             raise ValueError('Missing common prediction or industry/size exposures')
-        common = _common_target(label, industry, size)
+        common = _common_target(label, industry, size, self.common_component)
         if self.phase == 'common':
             return {'common_mse': F.mse_loss(pred_common, common)}
         stock_target = label - common if self.variant == 'decomposed' else label

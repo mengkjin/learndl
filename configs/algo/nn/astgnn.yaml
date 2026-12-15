@@ -20,6 +20,7 @@ loss_top_weight: 0.0 # SoftTopK on the first label, independent of fit sample we
 # Raw-return prediction: leave output normalization disabled.
 pred_batchnorm: false
 loss_graph_gate_lamb: 0.0 # Coefficient on the scalar neighbor gate squared (gated_graph only).
+graph_aggregation: learned # gated_graph also supports uniform leave-one-out aggregation.
 loss_fit_weight: 1.0
 loss_rsquare_weight: 1.0
 loss_corr_lamb: 0.1

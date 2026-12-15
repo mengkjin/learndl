@@ -1,0 +1,12 @@
+fit:
+  - astgnn/astgnn_day_base_d
+  - astgnn/astgnn_day_base_e
+  - astgnn/astgnn_day_base_f
+  - astgnn/astgnn_day_base_g
+
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false

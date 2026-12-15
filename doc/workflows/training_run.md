@@ -30,6 +30,8 @@ The [GRU increment worklist](../../configs/schedule/worklists/archive/astgnn_day
 
 The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) fits and tests A, B and C in order with sparse mode and step 2. Each builds its own weights from scratch and selects its own `best` checkpoint. B and C each run three phases within a single attempt. C evaluates its two rankings from that checkpoint. See the [three objectives and score definitions](../modules/nn_models.md#daily-astgnn-industry-and-size-return-decomposition).
 
+The [D/E/F/G worklist](../../configs/schedule/worklists/astgnn_day_base_defg.yaml) runs four independent daily fits and evaluations in order, with sparse mode and step 2. Each node runs 80 full passes with no quality retries or NaN redos. The [auxiliary targets and uniform graph](../modules/nn_models.md#daily-astgnn-fixed-budget-controls) use the same signal dates as A/B/C. No GRU fusion is queued.
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
@@ -57,6 +59,8 @@ train:
 - The sum of phase caps must fit within `train.max_epoch`. Override the model's `min_epochs`, `patience` and `min_delta` per entry. Set `patience: null` to disable the default plateau rule. Unused epochs expire. Quick and short runs scale down the budgets, keeping at least one epoch per entry. For B/C the default quick budget gives 4/6/10 and the short test gives 1/1/1.
 - Each subsequent phase starts from `init_from: previous_best` by default. Use `last` for the last epoch. The default `optimizer: reset` creates a fresh optimizer and scheduler with the attempt's learning-rate multiplier times the phase multiplier. With `optimizer: keep`, inherit the same checkpoint's optimizer and scheduler with compatible parameter groups and no new rate multiplier.
 - The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
+
+For fixed-pass NN comparisons, include `FullEpochBudget`, omit `EarlyStoppage`, set both `BadAttemptRetrain.max_attempt` and `max_nan_redo` to zero and disable phase patience. The phase lengths must add up to `train.max_epoch`. The callback checks completed optimizer updates against the training loader length after each epoch, including across optimizer resets. A skipped update, a changed batch count, a retry or an early finish fails the fit. Compare the logged node totals and the sum of training `batch_steps` in each compact metrics workbook. Nodes with fewer valid trading dates naturally have fewer updates.
 
 ### Model directories since v0.7.23
 

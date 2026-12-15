@@ -110,7 +110,7 @@ class AstgnnIncrementTest(unittest.TestCase):
             optimizer.zero_grad()
             torch.stack(list(losses.values())).sum().backward()
             self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all() for p in net.parameters()))
-            assert graph.query.weight.grad is not None
+            assert graph.query is not None and graph.query.weight.grad is not None
             self.assertEqual(torch.count_nonzero(graph.query.weight.grad).item() == 0, step == 0)
             optimizer.step()
         cb.trainer.batch_idx = 1
