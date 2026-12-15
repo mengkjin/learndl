@@ -7,12 +7,13 @@ import tempfile
 from types import SimpleNamespace
 import threading
 import unittest
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.request import ProxyHandler, build_opener
 
-from src.api.learndl_monitor import auto_restart, service_code, services
+from src.api.learndl_monitor import archive_control, auto_restart, service_code, services
 
 __all__ = []
 
@@ -413,6 +414,21 @@ for module in ('src.res.model', 'src.res.algo.nn', 'src.automation.scheduling.mo
         manager.restart_running.assert_not_called()
         self.assertEqual(worker.status['workers']['tasks']['reason'], 'unverified')
         self.assertEqual(worker.status['workers']['experiments']['reason'], 'unreachable')
+
+    def test_missing_legacy_registration_requires_manual_restart(self):
+        manager = MagicMock(spec=services.Manager)
+        manager.restart_status.return_value = None
+        manager.snapshots.return_value = [
+            dict(id=key, state='running', pid=pid, created=10)
+            for key, pid in [('tasks', 11), ('mail_archive', 12), ('experiments', 13)]
+        ]
+        worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
+        probe = partial(archive_control.probe_service_code, state=Path(self.temporary.name))
+        with patch.object(auto_restart, 'probe_service_code', side_effect=probe):
+            worker.restart('head')
+        manager.restart_running.assert_not_called()
+        self.assertEqual({key: row['reason'] for key, row in worker.status['workers'].items()},
+                         {'tasks': 'unverified', 'mail_archive': 'unverified', 'experiments': 'unreachable'})
 
     def test_automatic_failure_does_not_retry_same_service_on_same_revision(self):
         state = Path(self.temporary.name)

@@ -9,7 +9,7 @@ from typing import TypedDict
 import portalocker
 import psutil
 
-from .archive_control import probe_service_code
+from .archive_control import LegacyRegistrationMissing, probe_service_code
 from .checkout import checkout_status, clean_head
 from .services import ARCHIVE_SERVICES, ROOT, STATE, Manager
 
@@ -104,6 +104,9 @@ class _AutoRestart:
                     continue
                 try:
                     files, verified = probe_service_code(row['id'])
+                except LegacyRegistrationMissing:
+                    note(row, 'unverified')
+                    continue
                 except (OSError, ValueError, KeyError, TypeError, psutil.Error):
                     note(row, 'unreachable')
                     continue

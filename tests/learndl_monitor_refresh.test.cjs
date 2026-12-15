@@ -139,11 +139,18 @@ test('restart progress updates details without reopening a dismissed code warnin
    {state:MonitorWarningBar.initialState(),render(){}})`,context);
  const update=(value,transient=true)=>bar.update([{id:'reload-services',
    fields:[{value:'worker.py'},{value,transient}]}],'en');
- update('dirty');
+ bar.state.fingerprints.set('reload-services',JSON.stringify([null,null,null,[{value:'worker.py'}],null]));
  bar.state.closed=true;
+ update('dirty');
+ assert.equal(bar.state.closed,true);
  update('settling');
  assert.equal(bar.state.closed,true);
  assert.equal(bar.entries[0].fields[1].value,'settling');
+ update('failed',false);
+ assert.equal(bar.state.closed,false);
+ bar.state.closed=true;
+ update('dirty');
+ assert.equal(bar.state.closed,true);
  update('failed',false);
  assert.equal(bar.state.closed,false);
 });
