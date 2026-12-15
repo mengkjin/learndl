@@ -303,6 +303,36 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual([row['service'] for row in admin['services']], list(service_names))
         self.assertEqual([row['service'] for row in guest['services']], ['experiments', 'tasks'])
 
+    def test_controller_returns_last_restart_decision_for_visible_workers_only(self):
+        rows = {key: dict(pid=pid, created=1, reason='busy') for key, pid in [('tasks', 11), ('model_management', 12)]}
+        with (patch.object(console, 'STATE', self.state), patch('sys.argv', ['monitor', '--serve']),
+              patch.object(console, 'start_auto_restart') as start):
+            start.return_value.status = {'reason': 'checking', 'workers': rows}
+            request = self.handler(console, 8500, console.main)
+        self.assertEqual(request('/api/auto-restart', extra_headers={'Authorization': ''})[0], 403)
+        self.assertEqual(json.loads(request('/api/auto-restart', guest=False)[1])['workers'], rows)
+        self.assertEqual(list(json.loads(request('/api/auto-restart')[1])['workers']), ['tasks'])
+
+    def test_restart_reasons_match_process_identity_and_keep_dashboards_manual(self):
+        changes = [
+            dict(id='tasks', name=('任务中心', 'Tasks'), pid=11, created=1),
+            dict(id='experiments', name=('项目控制台', 'Console'), pid=12, created=2),
+            dict(kind='optuna', name=('Optuna', 'Optuna'), pid=13, created=3),
+        ]
+        response = {'reason': 'settling', 'workers': {
+            'tasks': dict(pid=11, created=1, reason='busy'),
+            'experiments': dict(pid=12, created=1, reason='failed'),
+        }}
+        with patch.object(experiments, 'registered_request', return_value=BytesIO(json.dumps(response).encode())):
+            fields = experiments._restart_fields(changes, self.state, False)
+        self.assertEqual([field.label[1] for field in fields], [
+            'Automatic restart · Tasks', 'Automatic restart · Console', 'Automatic restart · Optuna'])
+        self.assertEqual([field.value for field in fields],
+                         [experiments._RESTART_REASONS[key] for key in ('busy', 'settling', 'manual')])
+        with patch.object(experiments, 'registered_request', side_effect=OSError):
+            fallback, = experiments._restart_fields(changes[:2], self.state, False)
+        self.assertEqual(fallback.value, experiments._RESTART_REASONS['unavailable'])
+
     def test_archive_groups_changed_workers_and_shell_in_one_warning(self):
         instances = MagicMock(state=self.state / 'experiments')
         instances.state.mkdir()
@@ -315,11 +345,18 @@ class GuestAccessTest(unittest.TestCase):
             for key, pid in [('tasks', 11), ('mail_archive', 12)]
         ]
         with (patch.object(experiments, 'warning_response', return_value=({'warnings': []}, 200)),
+              patch.object(experiments, 'registered_request',
+                           side_effect=lambda *a, **kw: BytesIO(b'{"reason":"dirty","workers":{}}')),
               patch.object(experiments, 'project_code', return_value=['archive.py']),
               patch.object(experiments, 'service_code_changes', side_effect=lambda key, **_: [key + '.py'])):
             admin = json.loads(request('/api/warnings', guest=False)[1])['warnings']
             guest = json.loads(request('/api/warnings')[1])['warnings']
         self.assertEqual([notice['id'] for notice in admin], ['reload-services'])
+        self.assertEqual(len(admin[0]['fields']), 4)
+        field = admin[0]['fields'][-1]
+        self.assertEqual(field['label'], ['自动重启', 'Automatic restart'])
+        self.assertIn('未跟踪', field['value'][0])
+        self.assertIn('30 seconds', field['value'][1])
         self.assertEqual(len(admin[0]['solutions']), 1)
         targets = admin[0]['solutions'][0]['target']['targets']
         self.assertEqual({item['id'] for item in targets}, {'experiments', 'tasks', 'mail_archive'})

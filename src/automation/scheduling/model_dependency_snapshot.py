@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from functools import lru_cache
-import json
 from pathlib import Path
 from time import monotonic, time
 from uuid import uuid4
@@ -14,25 +13,16 @@ from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import json_digest
 from src.res.model.util.model_update_graph import UpdateGraph, collect_dependencies, dependency_roots, resolve_dependencies
 
-from .config import runtime_dir
+from .model_dependency_state import (
+    SCHEMA, SNAPSHOT_FILE, read_document as _document, read_snapshot, snapshot_cycle,
+)
 from .model_dependency_changes import change_in_progress, change_path, read_changes
 
 __all__ = ['DependencySnapshotUnavailable', 'load_graph', 'snapshot_cycle']
 
-SCHEMA = 1
-_FILENAME = 'model-dependency-graph.json'
-
 
 class DependencySnapshotUnavailable(ValueError):
     """The current dependency structure could not be verified."""
-
-
-def _document(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text())
-        return value if isinstance(value, dict) else {}
-    except (FileNotFoundError, ValueError):
-        return {}
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -65,26 +55,12 @@ def _policy() -> str:
 
 
 def _read_snapshot(path: Path) -> tuple[dict, UpdateGraph | None]:
-    value = _document(path)
-    if value.get('schema') == SCHEMA:
-        try:
-            data = dict(value['graph'])
-            data['unreadable'] = set(data['unreadable'])
-            graph = UpdateGraph(**data)
-            if (not graph.revision or not isinstance(value['records']['entries'], dict)
-                    or not isinstance(value['records']['aliases'], dict) or not isinstance(value['cycle'], list)
-                    or not isinstance(graph.edges, dict) or not isinstance(graph.builds, dict)):
-                raise ValueError('Invalid dependency snapshot')
-            return value, graph
-        except (KeyError, TypeError, ValueError):
-            pass
-    return {}, None
-
-
-def snapshot_cycle(directory: Path | None = None) -> tuple[str, list] | None:
-    """Return the authoritative cycle if the monitoring projection is out of date."""
-    value, graph = _read_snapshot((directory if directory is not None else runtime_dir()) / _FILENAME)
-    return (graph.revision, value['cycle']) if graph is not None else None
+    value = read_snapshot(path)
+    if not value:
+        return {}, None
+    data = dict(value['graph'])
+    data['unreadable'] = set(data['unreadable'])
+    return value, UpdateGraph(**data)
 
 
 def _cycle_edges(graph: UpdateGraph) -> list[dict]:
@@ -96,7 +72,7 @@ def _cycle_edges(graph: UpdateGraph) -> list[dict]:
 
 def load_graph(health_path: Path, *, full: bool = False) -> UpdateGraph:
     """Read without a writer lock. Publish only if the source observation still wins."""
-    path, journal = health_path.with_name(_FILENAME), change_path()
+    path, journal = health_path.with_name(SNAPSHOT_FILE), change_path()
     started = monotonic()
     for _ in range(3):
         previous, graph = _read_snapshot(path)

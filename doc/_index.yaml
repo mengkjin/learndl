@@ -182,6 +182,8 @@
   sources:
     - src/api/interactive/
     - src/api/learndl_monitor/
+    - src/res/model_names.py
+    - src/automation/scheduling/model_dependency_state.py
     - src/api/task_monitor/
     - src/api/util/backend/
     - src/api/calls/app.py
@@ -217,6 +219,7 @@
     - src/res/model/util/hidden_provenance.py
     - src/automation/scheduling/model_update_health.py
     - src/automation/scheduling/model_dependency_snapshot.py
+    - src/automation/scheduling/model_dependency_state.py
     - src/automation/scheduling/model_dependency_changes.py
     - src/automation/scheduling/model_update_candidates.py
     - src/automation/scheduling/model_update_work.py

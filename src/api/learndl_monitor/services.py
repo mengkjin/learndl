@@ -254,7 +254,8 @@ class Manager:
                     'affected': self._restart_batch['affected'],
                     'services': self._restart_batch['services'].copy()}
 
-    def restart_running(self, targets, *, affected=False, retry=False, automatic_check: Callable[[], bool] | None = None):
+    def restart_running(self, targets, *, affected=False, retry=False, automatic_check: Callable[[], bool] | None = None,
+                        on_skip: Callable[[dict, str], None] | None = None):
         if not isinstance(targets, list) or not 1 <= len(targets) <= 100:
             raise ValueError('Select one or more running services')
         confirmed = {}
@@ -303,6 +304,11 @@ class Manager:
             with self._restart_lock:
                 batch['services'][key] = {**confirmed[key], 'state': state, 'error': error}
 
+        def skip(key, reason):
+            record(key, 'skipped')
+            if on_skip is not None:
+                on_skip(confirmed[key], reason)
+
         def run():
             from .archive_control import service_code_changes
             from .experiments import Instances
@@ -320,7 +326,7 @@ class Manager:
                                 self.submit(service, 'start', None).join()
                             else:
                                 if current['state'] != 'running' or (current['pid'], current['created']) != (pid, created):
-                                    record(key, 'skipped')
+                                    skip(key, 'deferred')
                                     continue
                                 automatic = automatic_check is not None
                                 guard = service_activity(STATE, service) if automatic else nullcontext()
@@ -328,11 +334,11 @@ class Manager:
                                     with guard:
                                         if automatic_check is not None and (
                                                 self.snapshot(service)['state'] != 'running' or not automatic_check()):
-                                            record(key, 'skipped')
+                                            skip(key, 'deferred')
                                             continue
                                         if affected and not service_code_changes(
                                                 service, started=created, verified_only=automatic):
-                                            record(key, 'skipped')
+                                            skip(key, 'checking')
                                             continue
                                         record(key, 'restarting')
                                         if automatic_check is None:
@@ -342,12 +348,12 @@ class Manager:
                                 except (portalocker.exceptions.LockException, _ServiceBusy):
                                     if not automatic:
                                         raise
-                                    record(key, 'skipped')
+                                    skip(key, 'busy')
                                     continue
                             current = self.snapshot(service)
                             if (automatic_check is not None and not current['error']
                                     and (current['pid'], current['created']) == (pid, created)):
-                                record(key, 'skipped')
+                                skip(key, 'deferred')
                                 continue
                             if current['state'] != 'running' or (current['pid'], current['created']) == (pid, created):
                                 raise RuntimeError(current['error'] or 'Service did not become ready')

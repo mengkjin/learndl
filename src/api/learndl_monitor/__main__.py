@@ -287,6 +287,10 @@ def main():
                             'preferences': preferences.read(), 'instance': instance,
                             'restart_batch': manager.restart_status(),
                             **({} if guest else {'desktop_upgrade': upgrades.desktop_upgrade_status()})})
+            elif self.path == '/api/auto-restart':
+                status = restart_worker.status
+                workers = {key: row for key, row in status['workers'].items() if not guest or key in GUEST_SERVICES}
+                self.reply({'reason': status['reason'], 'workers': workers})
             elif path in ('/api/upgrade', '/api/upgrade/installation'):
                 if guest:
                     return self.reply({'error': ADMIN_REQUIRED}, 403)
@@ -393,7 +397,7 @@ def main():
             record.write_text(json.dumps({'url': origin, 'token': token, 'pid': os.getpid(), 'created': psutil.Process().create_time()}))
             record.chmod(0o600)
             upgrades.start_desktop_worker(stop_upgrades, upgrade_execution)
-            start_auto_restart(manager, stop_upgrades, upgrade_execution)
+            restart_worker = start_auto_restart(manager, stop_upgrades, upgrade_execution)
             try:
                 server.serve_forever()
             finally:

@@ -132,6 +132,22 @@ test('inline restart checks the active service origin and PID before submitting'
  }
 });
 
+test('restart progress updates details without reopening a dismissed code warning', () => {
+ const context=vm.createContext({document:{getElementById:()=>null}});
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
+   {state:MonitorWarningBar.initialState(),render(){}})`,context);
+ const update=(value,transient=true)=>bar.update([{id:'reload-services',
+   fields:[{value:'worker.py'},{value,transient}]}],'en');
+ update('dirty');
+ bar.state.closed=true;
+ update('settling');
+ assert.equal(bar.state.closed,true);
+ assert.equal(bar.entries[0].fields[1].value,'settling');
+ update('failed',false);
+ assert.equal(bar.state.closed,false);
+});
+
 test('maintenance requests explain old console HTML responses and preserve JSON errors', async()=>{
  const warningBar=fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8');
  const context=vm.createContext({AbortSignal, document:{getElementById:()=>null}});

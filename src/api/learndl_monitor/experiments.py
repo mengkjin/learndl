@@ -40,6 +40,66 @@ __all__ = ['Instances', 'main', 'argument', 'KINDS']
 KINDS = {'tensorboard': ('tensorboard.main', 6006), 'optuna': ('optuna_dashboard', 8080)}
 
 
+_RESTART_REASONS = {
+    'dirty': ('工作区有未提交的修改或未跟踪的文件，工作区干净并稳定 30 秒后再检查', 'Local changes or untracked files. The checkout must stay clean for 30 seconds.'),
+    'git_unavailable': ('无法确认 Git 工作区状态，稍后重试', 'Cannot check the Git workspace. Will retry.'),
+    'settling': ('工作区已干净，等待同一版本保持干净 30 秒', 'Waiting for the same revision to stay clean for 30 seconds.'),
+    'checking': ('等待控制服务检查代码变化', 'Waiting for the controller to check for changes.'),
+    'changed': ('工作区或版本已变化，等待重新检查', 'Checkout changed. Will check again.'),
+    'upgrade': ('正在检查或执行项目升级，等待完成', 'Waiting for upgrade checks or an upgrade to finish.'),
+    'installation': ('等待安装事务完成', 'Waiting for installation to complete.'),
+    'patch': ('等待版本补丁完成或解除阻塞', 'Waiting for version patches to finish or unblock.'),
+    'verification': ('等待代码和版本补丁通过校验', 'Waiting for checkout and patch verification.'),
+    'locked': ('其他操作正在使用代码或维护锁，稍后重试', 'Code or maintenance lock in use. Will retry.'),
+    'busy': ('服务正在处理其他操作，空闲后重试', 'Service busy. Will retry when idle.'),
+    'restarting': ('正在执行服务重启，请稍候', 'Service restart in progress.'),
+    'deferred': ('服务或工作区状态已变化，稍后重试', 'Service or checkout state changed. Will retry.'),
+    'failed': ('本版本自动重启失败，请查看重启结果并手动重试', 'Automatic restart failed for this revision. Check the result and retry manually.'),
+    'unverified': ('服务未提供代码内容校验，需要手动重启', 'Service does not verify code content. Restart manually.'),
+    'unreachable': ('暂时无法向服务核实代码变化，稍后重试', 'Cannot verify changes with the service. Will retry.'),
+    'manual': ('此类实验面板需要手动重启', 'Experiment dashboards require a manual restart.'),
+    'legacy': ('当前控制服务未提供状态，请通过 CLI 重启 Learndl Monitor', 'Restart Learndl Monitor from the CLI to enable status reporting.'),
+    'unavailable': ('暂时无法获取自动重启状态', 'Automatic restart status is unavailable.'),
+}
+
+
+def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[WarningField]:
+    """Group identical reasons and ignore decisions for replaced processes."""
+    default_reason = 'unavailable'
+    workers: dict[str, dict] = {}
+    if any('id' in row for row in changes):
+        try:
+            with registered_request('console', '/api/auto-restart', guest=guest, state=state, timeout=1) as response:
+                data = json.load(response)
+                if isinstance(data, dict) and isinstance(data.get('workers'), dict) and isinstance(data.get('reason'), str):
+                    default_reason, workers = data['reason'], data['workers']
+        except HTTPError as exc:
+            if exc.code == 404:
+                default_reason = 'legacy'
+            exc.close()
+        except (OSError, ValueError, KeyError, TypeError, psutil.Error):
+            pass  # Keep manual actions available if the controller is unreachable.
+    groups: dict[str, list] = {}
+    for row in changes:
+        reason = 'manual'
+        if 'id' in row:
+            reason = default_reason
+            worker = workers.get(row['id'])
+            if isinstance(worker, dict) and (worker.get('pid'), worker.get('created')) == (row['pid'], row['created']):
+                if isinstance(worker.get('reason'), str):
+                    reason = worker['reason']
+        groups.setdefault(reason, []).append(row['name'])
+    fields = []
+    for reason, names in groups.items():
+        label = ('自动重启', 'Automatic restart')
+        if len(groups) > 1:
+            label = ('自动重启 · ' + '、'.join(name[0] for name in names),
+                     'Automatic restart · ' + ', '.join(name[1] for name in names))
+        fields.append(WarningField(label, _RESTART_REASONS.get(reason, _RESTART_REASONS['unavailable']),
+                                   transient=reason != 'failed'))
+    return fields
+
+
 def argument(args, name, default=''):
     for index, value in enumerate(args):
         if value == name and index + 1 < len(args):
@@ -541,6 +601,7 @@ def main():
                     kind=kind, pid=row['pid'], created=row['created'])
             if changes:
                 fields = [WarningField(row['name'], f"PID {row['pid']} · " + ', '.join(row['files'])) for row in changes]
+                fields.extend(_restart_fields(changes, manager.state.parent, guest))
                 solutions = [] if guest else [WarningSolution(
                     'restart', ('重启受影响服务', 'Restart affected services'), 'restart_dependencies', {'targets': changes})]
                 entries.append(MonitorWarning('reload-services', ('服务代码已更新', 'Service code changed'),

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import threading
@@ -25,6 +26,45 @@ class ImmediateThread:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_console_reads_cycle_and_archive_without_importing_training(self):
+        # A suite that has already imported the trainer cannot detect accidental imports.
+        code = """
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from src.api.learndl_monitor import experiments, library_server, model_update_warnings
+from src.api.pkgs.dashboard import archived_tensorboard_index
+from src.automation.scheduling import model_dependency_state as state
+from src.automation.artifact_exchange.core import Config
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    config = Config(enabled=False, source_host='test')
+    with patch.object(state, 'runtime_dir', return_value=root), patch.object(Config, 'load', return_value=config):
+        assert model_update_warnings.model_warnings() == []
+        (root / state.FILENAME).write_text(json.dumps({'cycle': []}))
+        edge = dict(upstream='a', downstream='a', source_build='1', downstream_build='1', expressions=['a'])
+        snapshot = dict(schema=state.SCHEMA, records={'entries': {}, 'aliases': {}}, cycle=[edge],
+                        graph=dict(edges={}, builds={}, unreadable=[], revision='r1'))
+        (root / state.SNAPSHOT_FILE).write_text(json.dumps(snapshot))
+        warning, = model_update_warnings.model_warnings()
+        assert warning.id == 'model-cycle:test'
+        (root / state.FILENAME).write_text(json.dumps({'graph_revision': 'r2', 'cycle': []}))
+        assert model_update_warnings.model_warnings() == []
+    archive = root / 'nn@gru@day@2.20240101120000'
+    run = archive / 'results/tensorboard/run'
+    run.mkdir(parents=True)
+    (run / 'event1').touch()
+    (run / 'event2').touch()
+    assert archived_tensorboard_index(root)['nn@gru']['day@2'] == [archive]
+for module in ('src.res.model', 'src.res.algo.nn', 'src.automation.scheduling.model_dependency_snapshot'):
+    assert module not in sys.modules, module
+"""
+        result = subprocess.run([sys.executable, '-B', '-c', code], cwd=services.ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_restart_needed_only_for_newer_or_deleted_code(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'worker.py'
@@ -251,20 +291,24 @@ class MonitorTests(unittest.TestCase):
     def test_automatic_restart_waits_for_clean_checkout_and_upgrade_lock(self):
         lock = threading.Lock()
         worker = auto_restart._AutoRestart(self.manager, threading.Event(), lock)
-        with (patch.object(auto_restart, '_clean_head', side_effect=[None, 'before', None, 'after', 'after', 'after', 'after']),
+        with (patch.object(auto_restart, 'checkout_status', side_effect=[
+                (None, 'dirty'), ('before', ''), (None, 'dirty'), *[('after', '')] * 4]),
               patch.object(auto_restart, 'monotonic', side_effect=[0, 5, 25, 30, 59, 60, 65]),
               patch.object(worker, 'restart') as restart):
-            for _ in range(5):
+            for reason in ('dirty', 'settling', 'dirty', 'settling', 'settling'):
                 worker.tick()
+                self.assertEqual(worker.status['reason'], reason)
             restart.assert_not_called()
             with lock:
                 worker.tick()
+                self.assertEqual(worker.status['reason'], 'upgrade')
                 restart.assert_not_called()
             worker.tick()
             restart.assert_called_once_with('after')
 
     def test_clean_head_includes_staged_unstaged_and_untracked_edits(self):
         root = Path(self.temporary.name)
+        self.assertEqual(auto_restart.checkout_status(root), (None, 'git_unavailable'))
 
         def git(*args: str):
             subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
@@ -287,6 +331,7 @@ class MonitorTests(unittest.TestCase):
             extra = root / 'untracked'
             extra.touch()
             self.assertIsNone(auto_restart._clean_head())
+            self.assertEqual(auto_restart.checkout_status(root), (None, 'dirty'))
             extra.unlink()
             self.assertEqual(auto_restart._clean_head(), head)
 
@@ -307,8 +352,10 @@ class MonitorTests(unittest.TestCase):
               patch.object(self.manager, 'submit', side_effect=submit) as operation,
               patch('src.api.learndl_monitor.archive_control.service_code_changes', return_value=['changed.py']),
               services.service_activity(Path(self.temporary.name), 'mail_archive', shared=True)):
-            result = self.manager.restart_running(targets[::-1], affected=True,
-                                                  automatic_check=lambda: checkout_is_clean)
+            skipped = {}
+            result = self.manager.restart_running(targets[::-1], affected=True, automatic_check=lambda: checkout_is_clean,
+                                                  on_skip=lambda row, reason: skipped.update({row['id']: reason}))
+        self.assertEqual(skipped, {'mail_archive': 'busy', 'experiments': 'deferred'})
         assert result is not None
         self.assertEqual({key: value['state'] for key, value in result['services'].items()},
                          {'tasks': 'restarted', 'mail_archive': 'skipped', 'experiments': 'skipped'})
@@ -349,10 +396,23 @@ class MonitorTests(unittest.TestCase):
         manager.snapshots.return_value = [{'id': 'tasks', 'state': 'running', 'pid': 11, 'created': 10}]
         worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
         with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
-              patch.object(auto_restart, 'service_code_changes', return_value=['changed.py']),
+              patch.object(auto_restart, 'probe_service_code', return_value=(['changed.py'], True)),
               portalocker.Lock(state / 'git-worker.lock', timeout=0)):
             worker.restart('head')
         manager.restart_running.assert_not_called()
+        self.assertEqual(worker.status['reason'], 'locked')
+
+    def test_unverified_and_unreachable_workers_remain_manual_or_pending(self):
+        manager = MagicMock(spec=services.Manager)
+        manager.restart_status.return_value = None
+        manager.snapshots.return_value = [dict(id=key, state='running', pid=pid, created=10)
+                                          for key, pid in [('tasks', 11), ('experiments', 12)]]
+        worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
+        with patch.object(auto_restart, 'probe_service_code', side_effect=[(['changed.py'], False), OSError()]):
+            worker.restart('head')
+        manager.restart_running.assert_not_called()
+        self.assertEqual(worker.status['workers']['tasks']['reason'], 'unverified')
+        self.assertEqual(worker.status['workers']['experiments']['reason'], 'unreachable')
 
     def test_automatic_failure_does_not_retry_same_service_on_same_revision(self):
         state = Path(self.temporary.name)
@@ -366,10 +426,11 @@ class MonitorTests(unittest.TestCase):
         with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
               patch.object(auto_restart, 'STATE', state), patch.object(auto_restart, 'ROOT', state),
               patch.object(auto_restart, '_clean_head', return_value='head'),
-              patch.object(auto_restart, 'service_code_changes', return_value=['changed.py'])):
+              patch.object(auto_restart, 'probe_service_code', return_value=(['changed.py'], True))):
             worker.restart('head')
             worker.restart('head')
         manager.restart_running.assert_called_once()
+        self.assertEqual(worker.status['workers']['tasks']['reason'], 'failed')
 
 
 if __name__ == '__main__':
