@@ -30,7 +30,7 @@ _REVIEWED_START = {
     'liab_equ': 20220315, 'liab_ta': 20220315,
     'ta_equ': 0, 'ratio_cash': 0, 'ratio_current': 0, 'ratio_quick': 0,
     'npro_core_ratio': 20220315,
-    'btop_augment': 20250819, 'valuation_augment': 20250819,
+    'btop_augment': 20250311, 'valuation_augment': 20250311,
 }
 _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
 _ANNOUNCEMENTS = (

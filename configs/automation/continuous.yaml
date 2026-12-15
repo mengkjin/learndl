@@ -85,7 +85,7 @@ tasks:
       values: {revision: v1}
       components: {revision: v1, after: [values]}
       composite: {revision: v1, after: [components]}
-      reviewed_values: {revision: v1, after: [composite]}
+      reviewed_values: {revision: v2, after: [composite]}
       exposure: {revision: v2, after: [reviewed_values, fcfe_values]}
       risk: {revision: v1, after: [exposure]}
       labels: {revision: v1, after: [exposure]}
