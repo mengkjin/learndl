@@ -32,6 +32,7 @@ from src.data.util import INFO
 from .access import DateDataAccess
 from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for, uses_period_end_shares
 from .financial_supplements import FinancialSupplements
+from .free_cash_flow import CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_FIELDS, free_cash_flow
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
@@ -49,6 +50,7 @@ DiffMethod : TypeAlias = Literal['pct' , 'diff']
 
 _PIT_KEYS = ['secid', 'end_date']
 _PIT_BLOCKED = 'financial_pit_blocked'
+_FREE_CASH_FIELDS = frozenset(('fcf', 'fcff', 'fcfe'))
 
 
 @lru_cache(maxsize=2048)
@@ -428,6 +430,13 @@ class FDataAccess(DateDataAccess):
         dates = CALENDAR.qe_trailing(date , n_past = lastn + 4 , year_only = year_only)
         cache = _observation_cache.get()
         prepare = cache[2] if cache is not None else _prepare_filings
+        if data_type == 'cashflow' and val in _FREE_CASH_FIELDS:
+            compute = cache[3] if cache is not None else _free_cash_flow_at
+            df_acc = compute(date, tuple(map(int, dates)))[[val]].copy()
+            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
+            df_acc = self.index_interpolate(df_acc, year_only=year_only)
+            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
+            return self._fin_hist_data_transform(df_acc, val, None, lastn, pivot, ffill)
         raw = prepare(self, tuple(map(int, dates)), data_type, val)
         if raw.empty:
             index = pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS)
@@ -788,6 +797,67 @@ def _prepare_filings(
     return rows
 
 
+def _free_cash_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -> pd.DataFrame:
+    raw = access.get(period, access.SINGLE_TYPE)
+    columns = ['secid', 'end_date', 'ann_date', '_flag', 'ts_code', *fields]
+    if raw.empty:
+        return pd.DataFrame(columns=columns + ['_free_cash_inputs'])
+    raw = raw.loc[raw.comp_type.astype(str).eq('1') & raw.report_type.astype(str).eq('1')]
+    rows = raw.assign(end_date=period, ann_date=raw[access.ANN_DATA_COL],
+                      _flag=pd.to_numeric(raw['update_flag'], errors='coerce').fillna(-1))
+    rows = rows.reindex(columns=columns).reset_index(drop=True)
+    for field in ('ann_date', *fields):
+        rows[field] = pd.to_numeric(rows[field], errors='coerce')
+    rows = rows.dropna(subset=['ann_date']).astype({'ann_date': int})
+    keys = pd.util.hash_pandas_object(rows[['ann_date', *fields]], index=False)
+    return rows.assign(_free_cash_inputs=pd.factorize(keys)[0])
+
+
+def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) -> pd.DataFrame:
+    # Resolve complete input rows by the existing PIT priority before using any zero.
+    payload = ['ann_date', *fields]
+    values = _select_pit_rows(rows, '_free_cash_inputs', date, 'cashflow')
+    snapshots = rows.drop_duplicates('_free_cash_inputs').set_index('_free_cash_inputs')[payload]
+    return values.join(snapshots, on='_free_cash_inputs')[payload]
+
+
+def _free_cash_inputs(period: int) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+    cash = _free_cash_rows(CF, period, CASH_FIELDS)
+    income = _free_cash_rows(IS, period, INCOME_FIELDS)
+    events = np.union1d(cash.ann_date.to_numpy(dtype=int), income.ann_date.to_numpy(dtype=int))
+    if CF.supplements is not None:
+        for table in ('cashflow', 'income'):
+            events = np.union1d(events, np.asarray(CF.supplements.events(table, (period,)), dtype=int))
+    return cash, income, events
+
+
+def _free_cash_period(period: int, date: int) -> pd.DataFrame:
+    cache = _observation_cache.get()
+    load = cache[4] if cache is not None else _free_cash_inputs
+    cash, income, _ = load(period)
+    return free_cash_flow(_free_cash_filing(cash, CASH_FIELDS, date),
+                          _free_cash_filing(income, INCOME_FIELDS, date))
+
+
+def _free_cash_flow_at(date: int, quarters: tuple[int, ...]) -> pd.DataFrame:
+    cache = _observation_cache.get()
+    frames = []
+    for period in quarters:
+        if period < FREE_CASH_FLOW_START:
+            continue
+        if cache is None:
+            frames.append(_free_cash_period(period, date))
+        else:
+            _, _, events = cache[4](period)
+            last = events.searchsorted(date, side='right') - 1
+            if last >= 0:
+                frames.append(cache[5](period, int(events[last])))
+    if frames:
+        return pd.concat(frames).sort_index()
+    index = pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS)
+    return pd.DataFrame(index=index, columns=sorted(_FREE_CASH_FIELDS), dtype=float)
+
+
 def _latest_observation(expression: str, method: QtrMethod, day: int) -> pd.Series:
     return FinData(expression, **({'qtr_method': method} if expression.startswith('indi@') else {})).get_latest(day)
 
@@ -807,6 +877,9 @@ _observation_cache: ContextVar[tuple[
     Callable[[str, QtrMethod, int], pd.Series],
     Callable[[FDataAccess, tuple[int, ...]], np.ndarray],
     Callable[[FDataAccess, tuple[int, ...], str, str], pd.DataFrame],
+    Callable[[int, tuple[int, ...]], pd.DataFrame],
+    Callable[[int], tuple[pd.DataFrame, pd.DataFrame, np.ndarray]],
+    Callable[[int, int], pd.DataFrame],
 ] | None] = ContextVar('financial_observation_cache', default=None)
 
 
@@ -818,7 +891,10 @@ def financial_observation_cache():
         return
     token = _observation_cache.set((lru_cache(maxsize=3072)(_latest_observation),
                                     lru_cache(maxsize=64)(_disclosure_dates),
-                                    lru_cache(maxsize=24)(_prepare_filings)))
+                                    lru_cache(maxsize=24)(_prepare_filings),
+                                    lru_cache(maxsize=4)(_free_cash_flow_at),
+                                    lru_cache(maxsize=24)(_free_cash_inputs),
+                                    lru_cache(maxsize=512)(_free_cash_period)))
     try:
         yield
     finally:
@@ -891,7 +967,9 @@ class FinData:
             'dedt'      : 'indi@profit_dedt' ,
             'eps'       : 'indi@eps' ,
             'gp'        : 'indi@gross_margin' ,
-            'fcfe'      : 'indi@fcfe' ,
+            'fcf'       : 'cf@fcf' ,
+            'fcff'      : 'cf@fcff' ,
+            'fcfe'      : 'cf@fcfe' ,
             'roic'      : 'indi@roic' ,
 
             'tangible_asset' : 'indi@tangible_asset' ,
@@ -900,7 +978,7 @@ class FinData:
             ...
         else:
             expr = expr.replace(f'{first_signal}@' , f'{reserved_signals[first_signal]}@')
-            if first_signal in ['gp' , 'dedt' , 'fcfe' , 'eps' , 'roic']:
+            if first_signal in ['gp' , 'dedt' , 'eps' , 'roic']:
                 kwargs['qtr_method'] = 'diff'
             elif first_signal in ['tangible_asset']:
                 kwargs['qtr_method'] = 'exact'
@@ -1002,6 +1080,8 @@ class FinData:
         cache = _observation_cache.get()
         latest, disclosure = cache[:2] if cache is not None else (_latest_observation, _disclosure_dates)
         events = disclosure(access, tuple(map(int, quarters)))
+        if source == 'cf' and field in ('fcff', 'fcfe'):
+            events = np.union1d(events, disclosure(IS, tuple(map(int, quarters))))
         if source == 'indi' and (statement := statement_for(field)):
             events = np.union1d(events, disclosure(_STATEMENTS[statement], tuple(map(int, quarters))))
             if uses_period_end_shares(field):

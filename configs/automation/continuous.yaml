@@ -81,37 +81,17 @@ tasks:
     handler: src.automation.maintenance_jobs.financial_replay:run
     after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
     stages:
+      fcfe_values: {revision: v1}
       values: {revision: v1}
       components: {revision: v1, after: [values]}
       composite: {revision: v1, after: [components]}
-      exposure: {revision: v1}
+      reviewed_values: {revision: v1, after: [composite]}
+      exposure: {revision: v2, after: [reviewed_values, fcfe_values]}
       risk: {revision: v1, after: [exposure]}
       labels: {revision: v1, after: [exposure]}
       residuals: {revision: v1, after: [exposure]}
       statistics: {revision: v1, after: [composite, residuals]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
-  - id: financial_reviewed_disclosures_20261214
-    revision: financial_reviewed_disclosures_20261214_v1
-    handler: src.automation.maintenance_jobs.financial_replay:replay_reviewed_disclosures
-    after: [financial_replay]
-    # Include the label lookback before the earliest reviewed indicator disclosure.
-    ranges: [[20220315, 20261214]]
-    stages:
-      values: {revision: v1}
-      exposure: {revision: v1}
-      risk: {revision: v1, after: [exposure]}
-      labels: {revision: v1, after: [exposure]}
-      residuals: {revision: v1, after: [exposure]}
-      statistics: {revision: v1, after: [values, residuals]}
-      datablocks: {revision: v1, after: [statistics, risk, labels]}
-  - id: financial_fcfe_2026q3
-    revision: financial_fcfe_2026q3_v1
-    handler: src.automation.maintenance_jobs.financial_replay:recover_fcfe
-    after: [financial_replay]
-    stages:
-      values: {revision: v1}
-      statistics: {revision: v1, after: [values]}
-      datablocks: {revision: v1, after: [statistics]}
   - id: fund_holding_repair
     revision: holding_disclosures_v1
     handler: src.automation.maintenance_jobs.holding:run

@@ -8,8 +8,8 @@ import pandas as pd
 from typing import Literal , TypeAlias
 
 from src.data import DATAVENDOR
-from src.proj import Logger
 from src.data.loader.financial_data import FinData, QtrMethod, financial_observation_cache
+from src.proj import Base, Dates
 from src.res.factor.calculator import ValueFactor
 
 __all__ = [
@@ -284,71 +284,92 @@ class etop_rank3y(ValueFactor):
         return valuation_rank3y('npro@qtr' , 'mv' , date)
     
 
-class _FCFEFactor(ValueFactor):
-    """Keep explicit missing observations during the confirmed Q3 provider outage."""
+def _fcfe_rank(date: int, transform: str, start: int, years: int, step: int) -> pd.Series:
+    window = _valuation_panel(f'fcfe@{transform}', 'mv', date, years, step)
+    window = window.loc[window.index >= start]
+    return window.rank(pct=True).iloc[-1]
 
-    def validate_value(self, df, date, strict=False):
-        values = df[self.factor_name]
-        minimum = self.UPDATE_MIN_VALID_COUNT_STRICT if strict else self.UPDATE_MIN_VALID_COUNT_RELAX
-        if (20261001 <= date <= 20270430 and values.count() < minimum and len(df) >= minimum
-                and not np.isinf(values).any() and not df.secid.duplicated().any()
-                and set(df.secid) == set(DATAVENDOR.secid(date))):
-            source = DATAVENDOR.INDI.get(20260930, 'indicator')
-            if {'secid', 'fcfe', 'ann_date'}.issubset(source):
-                visible = source.loc[pd.to_numeric(source.ann_date, errors='coerce').le(date)]
-                absent = visible.groupby('secid').fcfe.count().eq(0)
-                missing = df.secid.isin(absent.index[absent])
-                if missing.mean() >= .98 and values[missing].isna().all():
-                    Logger.warning(f'{self.factor_name}/{date}: 2026Q3 FCFE missing for {missing.sum()} issuers, '
-                                   'pending provider recovery')
-                    return df
-        return super().validate_value(df, date, strict=strict)
+
+class _FCFEFactor(ValueFactor):
+    """Limit project factor reads to the corresponding self-calculated window."""
+
+    @classmethod
+    def stored_dates(cls, start: int | None = None, end: int | None = None, step: int = 1) -> Dates:
+        return super().stored_dates(start=max(start or cls.init_date, cls.init_date), end=end, step=step)
+
+    def load_factor(self, date: int | None = None, closest=False) -> pd.DataFrame:
+        if date is not None:
+            if date < self.init_date:
+                return pd.DataFrame()
+            if closest:
+                available = self.stored_dates(end=date)
+                if available.empty:
+                    return pd.DataFrame()
+                date = int(available.max)
+        return super().load_factor(date, closest=False)
+
+    @classmethod
+    def Loads(cls, dates: Base.intDates, normalize=False, closest=False,
+              fill_method: Base.lit.FactorFillNanMethod = 'drop') -> pd.DataFrame:
+        eligible = Dates(dates).slice(start=cls.init_date)
+        if eligible.empty:
+            return pd.DataFrame()
+        if closest:
+            stored = cls.stored_dates()
+            if stored.empty:
+                return pd.DataFrame()
+            eligible = eligible.slice(start=int(stored.min))
+        return super().Loads(eligible, normalize=normalize, closest=closest, fill_method=fill_method)
 
 
 class fcfetop_ttm(_FCFEFactor):
-    init_date = 20110101
-    description = 'TTM企业股权自由现金流量/市值'
-    
+    init_date = 20191101
+    description = 'TTM自算股权自由现金流量/市值'
+
     def calc_factor(self, date: int):
-        return valuation_latest('fcfe@ttm' , 'mv' , date)
+        return valuation_latest('fcfe@ttm', 'mv', date)
+
 
 class fcfetop_ttm_rank1y(_FCFEFactor):
-    init_date = 20110101
-    description = 'TTM企业股权自由现金流量/市值,1年分位数'
-    
+    init_date = 20201102
+    description = 'TTM自算股权自由现金流量/市值,1年分位数'
+
     def calc_factor(self, date: int):
-        return valuation_rank1y('fcfe@ttm' , 'mv' , date)
-    
+        return _fcfe_rank(date, 'ttm', fcfetop_ttm.init_date, 1, 1)
+
+
 class fcfetop_ttm_rank3y(_FCFEFactor):
-    init_date = 20110101
-    description = 'TTM企业股权自由现金流量/市值,3年分位数'
-    
+    init_date = 20221101
+    description = 'TTM自算股权自由现金流量/市值,3年分位数'
+
     def calc_factor(self, date: int):
-        return valuation_rank3y('fcfe@ttm' , 'mv' , date)
+        return _fcfe_rank(date, 'ttm', fcfetop_ttm.init_date, 3, 21)
 
 
 class fcfetop_qtr(_FCFEFactor):
-    init_date = 20110101
-    description = '单季度企业股权自由现金流量/市值'
-    
+    init_date = 20190506
+    description = '单季度自算股权自由现金流量/市值'
+
     def calc_factor(self, date: int):
-        return valuation_latest('fcfe@qtr' , 'mv' , date)
+        return valuation_latest('fcfe@qtr', 'mv', date)
+
 
 class fcfetop_qtr_rank1y(_FCFEFactor):
-    init_date = 20110101
-    description = '单季度企业股权自由现金流量/市值,1年分位数'
-    
-    def calc_factor(self, date: int):
-        return valuation_rank1y('fcfe@qtr' , 'mv' , date)
-    
-class fcfetop_qtr_rank3y(_FCFEFactor):
-    init_date = 20110101
-    description = '单季度企业股权自由现金流量/市值,3年分位数'
-    
-    def calc_factor(self, date: int):
-        return valuation_rank3y('fcfe@qtr' , 'mv' , date)
+    init_date = 20200506
+    description = '单季度自算股权自由现金流量/市值,1年分位数'
 
-    
+    def calc_factor(self, date: int):
+        return _fcfe_rank(date, 'qtr', fcfetop_qtr.init_date, 1, 1)
+
+
+class fcfetop_qtr_rank3y(_FCFEFactor):
+    init_date = 20220505
+    description = '单季度自算股权自由现金流量/市值,3年分位数'
+
+    def calc_factor(self, date: int):
+        return _fcfe_rank(date, 'qtr', fcfetop_qtr.init_date, 3, 21)
+
+
 class cfotop_ttm(ValueFactor):
     init_date = 20110101
     description = 'TTM经营现金流/市值'

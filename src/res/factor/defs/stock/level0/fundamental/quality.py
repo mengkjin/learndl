@@ -50,21 +50,21 @@ class ratio_cash(QualityFactor):
     description = '现金比率'
     
     def calc_factor(self, date: int):
-        return DATAVENDOR.INDI.acc_latest('cash_ratio' , date) / 100
+        return DATAVENDOR.INDI.acc_latest('cash_ratio' , date)
     
 class ratio_current(QualityFactor):
     init_date = 20110101
     description = '流动比率'
     
     def calc_factor(self, date: int):
-        return DATAVENDOR.INDI.acc_latest('current_ratio' , date) / 100
+        return DATAVENDOR.INDI.acc_latest('current_ratio' , date)
     
 class ratio_quick(QualityFactor):
     init_date = 20110101
     description = '速动比率'
     
     def calc_factor(self, date: int):
-        return DATAVENDOR.INDI.acc_latest('quick_ratio' , date) / 100
+        return DATAVENDOR.INDI.acc_latest('quick_ratio' , date)
 
 class assetsturn_qtr(QualityFactor):
     init_date = 20110101
@@ -88,7 +88,7 @@ class ta_equ(QualityFactor):
     description = '权益乘数'
     
     def calc_factor(self, date: int):
-        return DATAVENDOR.INDI.acc_latest('assets_to_eqt' , date) / 100
+        return DATAVENDOR.INDI.acc_latest('assets_to_eqt' , date)
     
 class npro_tp_qtr(QualityFactor):
     init_date = 20110101

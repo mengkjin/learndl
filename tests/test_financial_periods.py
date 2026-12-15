@@ -160,20 +160,11 @@ class DownloadTest(unittest.TestCase):
                 warn.assert_called_once()
                 self.assertEqual(save.call_count, 2)
 
-    def test_late_provider_refresh_ignores_archived_and_superseded_rows(self):
-        rows = _rows(100).assign(secid=range(1, 101), fcfe=1., ann_date='20261030')
-        issuers = pd.DataFrame(dict(secid=range(1, 101), list_dt=20010101, delist_dt=99991231))
-        feed = pd.concat([rows, rows.assign(ann_date='20261031', fcfe=np.nan),
-                          rows.assign(ann_date='20261101', _retained_disclosure=True)])
+    def test_provider_outage_does_not_extend_the_normal_download_window(self):
         with (patch.object(FinaFetcher, 'target_dates', return_value=Dates([20270630])),
-              patch.object(FinaIndicator, 'stored_dates', return_value=Dates([20260930])),
-              patch.object(DB, 'load', side_effect=[feed, issuers, rows, issuers])):
-            self.assertEqual(list(FinaIndicator().target_dates()), [20260930, 20270630])
+              patch.object(DB, 'load') as load):
             self.assertEqual(list(FinaIndicator().target_dates()), [20270630])
-        with patch.object(DB, 'load', return_value=issuers):
-            self.assertFalse(fin.fcfe_ready(rows.iloc[:1]))
-            self.assertFalse(fin.fcfe_ready(rows.iloc[21:]))
-            self.assertTrue(fin.fcfe_ready(rows.iloc[20:]))
+            load.assert_not_called()
 
     def test_flag_and_field_coverage_are_independent(self):
         rows = _rows(200).assign(secid=range(200))
@@ -240,16 +231,9 @@ class FilingTest(unittest.TestCase):
             np.testing.assert_allclose(IS.yoy('ebitda', 20250831, yoy_method='ttm')['ebitda'], [24 / 15 - 1])
             self.assertTrue(pd.isna(IS.qoq('ebitda', 20250831, qoq_method='ttm').iloc[-1, 0]))
 
-    def test_fcfe_outage_only_for_missing_upstream_and_complete_universe(self):
+    def test_fcfe_uses_normal_coverage_validation(self):
         factor = FactorCalculator.get('fcfetop_qtr')
         df = pd.DataFrame(dict(secid=range(500), fcfetop_qtr=np.nan))
-        source = pd.DataFrame(dict(secid=range(500), ann_date=20261030, fcfe=np.nan))
-        with (patch.object(DATAVENDOR, 'secid', return_value=df.secid.to_numpy()),
-              patch.object(DATAVENDOR.INDI, 'get', return_value=source)):
-            self.assertIs(factor.validate_value(df, 20261031, strict=True), df)
-            for day, result in [(20261029, df), (20261031, df.iloc[:-1]), (20261031, df.assign(fcfetop_qtr=np.inf))]:
-                with self.assertRaises(ValueError):
-                    factor.validate_value(result, day, strict=True)
-            source['fcfe'] = 1.
-            with self.assertRaises(ValueError):
-                factor.validate_value(df, 20261031, strict=True)
+        with self.assertRaises(ValueError):
+            factor.validate_value(df, 20261031, strict=True)
+        self.assertIsNotNone(factor.validate_value(df.assign(fcfetop_qtr=0.), 20261031, strict=True))

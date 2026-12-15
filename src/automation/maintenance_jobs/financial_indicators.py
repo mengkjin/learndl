@@ -97,14 +97,20 @@ def _freeze(guard):
     return {'affected': affected, 'values': values, 'blocks': blocks}
 
 
-def _repair(ledger, factor, day, targets):
+def _repair(ledger, factor, day, targets, *, allow_create=False):
     name = factor.factor_name
     item = f'{name}/{day}'
-    current = factor.validate_value(factor(day), day, strict=True).set_index('secid')[name]
+    calculated = factor.validate_value(factor(day), day, strict=True)
+    current = calculated.set_index('secid')[name]
     path = factor.target_path(day)
     with output_lock(path):
         if not path.is_file():
-            raise FileNotFoundError(path)
+            if not allow_create or targets is not None:
+                raise FileNotFoundError(path)
+            ledger.mark('writes', item, {'missing': 0, 'filled': int(current.count()), 'revised': 0})
+            ledger.publish(calculated, factor.db_src, factor.db_key, day, guard=False)
+            ledger.mark('values', item, True)
+            return
         original = factor.load_factor(day)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
