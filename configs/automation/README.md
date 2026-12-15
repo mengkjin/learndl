@@ -1514,6 +1514,8 @@ git show "$target:runs/migrate_training_queue_v3.py" > "$migration" &&
 
 在 Project Console 的服务器概览选择已配对的主机，打开 **远程科研**，读取获准计划后登记一次训练。也可通过 `remote-operations submit training.catalog` 取指纹，再调用 `remote-operations submit training.submit --parameters '{"plan":"<来源和计划>","fingerprint":"<目录中的指纹>"}'`。断线后用原请求 ID 查询或补投。登记回执表示进入闲时调度，训练进度由 `training.status` 提供。该入口使用服务器普通研究队列及既有回滚、锁和依赖检查。
 
+请求到期后不会重新提交。若曾通过 SSH 发送，客户端先读取本地和同步回执，再通过签名的只读查询核对服务器账本。原回执可恢复时沿用其结果。网络超时、旧服务不支持查询或回复无法核实时仍显示 `uncertain`，应继续查询原单。只有确认缺少回执后才显示 `expired` 并解除待登记状态。训练进度查询可能结算已停止的任务，切换代码时需等待共享代码租约可用。
+
 自动续跑跳过已登记的生产目录。远程任务在实际构建准备阶段再次核对生命周期，覆盖仅测试的 stage 2。成功的远程请求保留独立回执。同一版本不重复执行，Git 更新或重置触发的新任务使用自己的记录。收到 `unavailable` 后可以重新登记，结果未知时先用原 ID 查询。人工终止已结算后，查询或重新登记会记录原请求已停止，新请求使用新 ID。
 
 ### 研究暂停与安全让出

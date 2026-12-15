@@ -125,6 +125,35 @@ class StateBundleTest(unittest.TestCase):
                               recovery.public_key(), signing.public_key(), staging=root)
 
 
+    def test_large_local_delivery_receipt_exports_only_compact_identifiers(self):
+        import json
+
+        from src.ops.artifact_exchange.core import Config
+        from src.ops.backup_state_export import _MAX_RECEIPT_BYTES, _publication_history
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            config = Config(enabled=True, role='publisher', source_host='lab',
+                            shared_root=root / 'share', state=root / 'state')
+            receipt = config.state / 'outbox' / ('1' * 64) / 'delivery.json'
+            receipt.parent.mkdir(parents=True)
+            paths = [f'results/subdir/report_{i:05d}.csv' for i in range(8000)]
+            manifest = {'run_id': '4' * 32, 'artifacts': [{'paths': paths}],
+                        'files': [{'path': path, 'size': 100, 'sha256': '5' * 64} for path in paths]}
+            sources = [{'source': str(root / path), 'sha256': '5' * 64} for path in paths]
+            receipt.write_text(json.dumps({'id': '2' * 32, 'status': 'published', 'sha256': '3' * 64,
+                                           'manifest': manifest, 'source_files': sources}))
+            self.assertGreater(receipt.stat().st_size, 2 * 1024**2)
+            target = root / 'deliveries.json'
+            _publication_history(config, target)
+            self.assertEqual(json.loads(target.read_text()), {'schema': 1, 'deliveries': [
+                {'outbox_key': '1' * 64, 'artifact_id': '2' * 32, 'sha256': '3' * 64,
+                 'run_id': '4' * 32, 'build': None}]})
+            with receipt.open('r+b') as stream:
+                stream.truncate(_MAX_RECEIPT_BYTES + 1)
+            with self.assertRaisesRegex(ValueError, 'read budget'):
+                _publication_history(config, root / 'oversize.json')
+
     def test_app_export_uses_owned_receipt_ledger_and_leaves_peer_secret_out(self):
         import json
         from subprocess import CompletedProcess

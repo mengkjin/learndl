@@ -94,6 +94,35 @@ class LegacyScheduleTest(unittest.TestCase):
         shutil.copytree(self.original, other)
         return other
 
+    def test_astgnn_legacy_defaults_resume_without_conflating_variants(self):
+        for module, key, different in (
+            ('astgnn', 'graph_aggregation', 'uniform'),
+            ('astgnn_base', 'common_component', 'industry'),
+        ):
+            with self.subTest(module=module):
+                name = 'astgnn_day_z5_no_graph' if module == 'astgnn' else 'astgnn_day_base_a'
+                shutil.copyfile(PATH.conf / 'schedule/current/astgnn' / f'{name}.yaml', PATH.sched / f'{name}.yaml')
+                cfg = ModelConfig(schedule_name=name, stage=1, resume=0, selection=0,
+                                  short_test=False, vb_level='never').start_model()
+                weight = cfg.base_path.base / 'archive/0/20240101/best/state_dict.pt'
+                weight.parent.mkdir(parents=True)
+                torch.save({'weight': torch.ones(1)}, weight)
+                path = cfg.base_path.conf_file(f'algo.{module}')
+                params = yaml.safe_load(path.read_text())
+                del params[key]
+                path.write_text(yaml.safe_dump(params))
+                before = path.read_bytes()
+                args = {'schedule_name': name, 'base_path': None}
+                options = dict(stage=2, resume=1, selection=0, short_test=False, vb_level='never')
+                resumed = recovery.automatic_schedule_config(args, options)
+                self.assertEqual(resumed.base_path.base, cfg.base_path.base)
+                self.assertEqual(resumed.options.resume, 1)
+                self.assertEqual(path.read_bytes(), before)
+                path.write_text(yaml.safe_dump(params | {key: different}))
+                fresh = recovery.automatic_schedule_config(args, options)
+                self.assertNotEqual(fresh.base_path.base, cfg.base_path.base)
+                self.assertEqual(fresh.options.resume, 0)
+
     def test_automatic_numeric_order_deleted_and_renamed_runs(self):
         second = self.copy_run(2)
         tenth = self.copy_run(10)

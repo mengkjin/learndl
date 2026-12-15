@@ -60,3 +60,22 @@ require('node:test').test('Retry retains the queried training ID after refreshin
     await click('Retry over SSH');
     assert.deepEqual(sent.at(-1),{host:'retry-host',request_id:trainingId,resend:true,channel:'ssh'});
 });
+
+require('node:test').test('Expired pending training is cleared before a new registration', async()=>{
+    const sent = [];
+    const panel = mount(section,{language:'en',api:async(_,payload)=>{
+        sent.push(payload.operation || 'lookup');
+        if (payload.operation === 'training.catalog') return api(null, payload);
+        if (payload.operation === 'training.submit') return {request_id:'old',status:'pending'};
+        return {request_id:'old',status:'expired',receipt:null,retry_channels:[]};
+    }});
+    panel.target('expired-host');
+    await click('Fetch approved plans');
+    await click('Register one training run');
+    await click('Register one training run');
+    panel.target(null);
+    panel.target('expired-host');
+    await click('Fetch approved plans');
+    await click('Register one training run');
+    assert.deepEqual(sent,['training.catalog','training.submit','lookup','training.catalog','training.submit']);
+});

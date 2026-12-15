@@ -121,7 +121,15 @@ def training_definition(config) -> dict:
             or key in ('env.precision', 'env.random_seed', 'env.allow_tf32'))
         and key not in excluded and not key.startswith('train.torch_compile')
     }
-    definition['algo'] = config.algo_config.params
+    # Before the aggregation and exposure controls were introduced, these
+    # behaviors were fixed. Compare their expanded defaults without changing
+    # archived configs or treating a new variant as the original model.
+    legacy_defaults = {
+        'astgnn': {'graph_aggregation': 'learned'},
+        'astgnn_base': {'common_component': 'both'},
+    }
+    defaults = legacy_defaults.get(config.algo_config.model_module, {})
+    definition['algo'] = [defaults | params for params in config.algo_config.params]
     definition['boost_head_algo'] = (config.boost_head_config.params
                                      if config.boost_head_config else None)
     return definition

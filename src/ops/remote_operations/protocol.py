@@ -300,8 +300,9 @@ def new_request(peer: Pairing, operation: str, *, parameters: dict[str, object] 
             'expires_at': created + rule.ttl_seconds, 'parameters': _parameters(operation, parameters or {})}
 
 
-def verify_request(peer: Pairing, envelope: Mapping[str, object]) -> Request:
-    payload = peer.verify('request', envelope)
+def verify_request(peer: Pairing, envelope: Mapping[str, object], *,
+                   kind: Literal['request', 'lookup'] = 'request') -> Request:
+    payload = peer.verify(kind, envelope)
     operation = payload.get('operation')
     rule = OPERATIONS.get(operation) if isinstance(operation, str) else None
     if rule is None or peer.role not in rule.roles or not isinstance(operation, str):

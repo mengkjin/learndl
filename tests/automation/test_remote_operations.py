@@ -61,6 +61,81 @@ class RemoteOperationsTest(unittest.TestCase):
         self.assertEqual(receipt, request_record[0]['payload'])
         self.assertEqual(receipt['state'], 'succeeded')
 
+    def test_training_status_cannot_settle_during_checkout(self):
+        from src.ops.remote_operations.protocol import new_request
+        from src.ops.version_patch import CodeBusy, code_lease
+
+        peer = Pairing.load(self.mac)
+        request = new_request(peer, 'training.status', parameters={'request_id': 'a' * 32})
+        root = self.share.parent
+        with (patch('src.ops.scheduling.config.runtime_dir', return_value=root),
+              code_lease(root), patch('src.ops.remote_operations.service._dispatch') as dispatch):
+            with self.assertRaises(CodeBusy):
+                accept(self.linux, peer.sign('request', request), guard_checkout=True)
+            dispatch.assert_not_called()
+
+    def test_expired_pending_training_returns_original_identity_and_no_retry(self):
+        from src.api.pkgs.remote import RemoteAPI
+
+        client = OperationsClient(self.mac)
+        pending = client.submit('training.submit', parameters={'plan': 'current/gru/day', 'fingerprint': 'a' * 64},
+                                prefer_ssh=False)
+        with (patch.object(Config, 'load', return_value=self.mac),
+              patch('src.ops.remote_operations.service.time', return_value=time() + 90000),
+              patch('src.ops.remote_operations.service.run') as ssh):
+            result = RemoteAPI.result(pending['request_id'], expected_host='linux')
+        self.assertEqual(result['request_id'], pending['request_id'])
+        self.assertEqual(result['status'], 'expired')
+        self.assertEqual(result['retry_channels'], ())
+        ssh.assert_not_called()
+
+    def test_expired_ssh_lookup_recovers_lost_receipt_without_dispatch(self):
+        from subprocess import CompletedProcess
+
+        client = OperationsClient(self.mac)
+        with patch('src.ops.remote_operations.service.run', side_effect=TimeoutExpired('ssh', 8)) as send:
+            pending = client.submit('host.inspect')
+        envelope = json.loads(send.call_args.kwargs['input'])
+        original = accept(self.linux, envelope)
+        identity = pending['request_id']
+
+        def lookup(*args, **kwargs):
+            message = json.loads(kwargs['input'])
+            self.assertEqual(message['kind'], 'lookup')
+            return CompletedProcess(args[0], 0, canonical(accept(self.linux, message)))
+
+        with (patch('src.ops.remote_operations.service.time', return_value=time() + 90000),
+              patch('src.ops.remote_operations.service._dispatch') as dispatch,
+              patch('src.ops.remote_operations.service.run', side_effect=lookup) as ssh):
+            recovered = client.deliver(identity)
+            self.assertEqual(recovered['receipt'], original['payload'])
+            self.assertEqual(recovered['status'], 'received')
+            self.assertEqual(OperationsClient(self.mac).status(identity), recovered['receipt'])
+            self.assertEqual(ssh.call_count, 1)
+            dispatch.assert_not_called()
+
+    def test_missing_ssh_receipt_requires_authenticated_lookup_and_never_creates_ledger(self):
+        from subprocess import CompletedProcess
+
+        client = OperationsClient(self.mac)
+        with patch('src.ops.remote_operations.service.run', side_effect=TimeoutExpired('ssh', 8)) as send:
+            pending = client.submit('host.inspect')
+        message = json.loads(send.call_args.kwargs['input'])
+        with self.assertRaises(ProtocolError):
+            accept(self.linux, message | {'kind': 'lookup'})
+        lookup = client.peer.sign('lookup', message['payload'])
+        with self.assertRaises(ProtocolError):
+            accept(self.linux, lookup, route='ticket')
+        signed = accept(self.linux, lookup)
+        self.assertEqual(signed['kind'], 'missing')
+        self.assertFalse(receipt_database(self.linux).exists())
+        with (patch('src.ops.remote_operations.service.time', return_value=time() + 90000),
+              patch('src.ops.remote_operations.service.run', side_effect=[
+                  TimeoutExpired('ssh', 8), CompletedProcess([], 0, canonical(signed | {'tag': '0' * 64})),
+                  CompletedProcess([], 0, canonical(signed))])):
+            for status in ('uncertain', 'uncertain', 'expired'):
+                self.assertEqual(client.query(pending['request_id'])['status'], status)
+
     def test_retry_uses_original_ssh_without_syncthing(self):
         client = OperationsClient(self.mac)
         attempts = []

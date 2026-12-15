@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from os import fstat
 import sqlite3
 from hashlib import sha256
 from pathlib import Path
@@ -23,6 +24,11 @@ from src.ops.version_patch import ledger_path
 from src.shared.file_ops import atomic_bytes, real_tree
 
 __all__ = ['ledger_sources', 'main']
+
+# A local delivery receipt includes the archive manifest (up to 16 MiB)
+# plus original filenames, hashes and publication metadata. Only its compact
+# reconciliation fields count towards the separate 4 MiB export limit.
+_MAX_RECEIPT_BYTES = 64 * 1024**2
 
 
 def ledger_sources(runtime: Path, config: Config, *, task_db: Path | None = None,
@@ -143,10 +149,14 @@ def _publication_history(config: Config, target: Path) -> StateSource:
         if monotonic() > deadline:
             raise ValueError('Artifact receipt scan exceeded its time budget')
         with real_tree(path).open('rb') as stream:
-            raw = stream.read(2 * 1024 * 1024 + 1)
-        if len(raw) > 2 * 1024 * 1024:
-            raise ValueError('Artifact receipt exceeds its read budget')
+            size = fstat(stream.fileno()).st_size
+            if size > _MAX_RECEIPT_BYTES:
+                raise ValueError('Artifact receipt exceeds its read budget')
+            raw = stream.read(size + 1)
+        if len(raw) != size:
+            raise ValueError('Artifact receipt changed during capture')
         receipt = json.loads(raw)
+        del raw
         if receipt.get('status') != 'published':
             continue
         manifest = receipt['manifest']

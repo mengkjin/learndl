@@ -45,4 +45,4 @@
 | `src.proj.util.shell.Shell` | `src.ops.terminal.Shell` |
 | 通用进程、Git 和脚本上下文 | `src.shared.process`、`src.shared.git`、`src.shared.python_script` |
 
-`src.automation` 下的转发文件服务于已安装命令、旧安装快照、持久化维护入口和已发布补丁。仓库外仍在使用的脚本和 Notebook 按表更新。旧任务库原位读取，历史命令和堆栈保留原文。跨契约发布、排空及回退见[生产升级流程](../configs/automation/README.md#从-v0733-迁移到远程科研契约)。
+`src.automation` 下的转发文件服务于已安装命令、旧安装快照、持久化维护入口和已发布补丁。切换时仍可能有旧进程在退出、发送邮件、检查健康状态或处理维护记录，因此保留对应的延迟导入路径。跨契约升级仍需排空业务任务。仓库外仍在使用的脚本和 Notebook 按表更新。旧任务库原位读取，历史命令和堆栈保留原文。跨契约发布、排空及回退见[生产升级流程](../configs/automation/README.md#从-v0733-迁移到远程科研契约)。

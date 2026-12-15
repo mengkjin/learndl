@@ -59,12 +59,37 @@ def _inspect(config: Config, now: float) -> tuple[Literal['succeeded', 'unavaila
     return 'succeeded', dict(snapshot)
 
 
+def _lookup(config: Config, peer: Pairing, request: Request) -> dict[str, object]:
+    """An authenticated lookup cannot initialize a ledger or dispatch a request."""
+    database = receipt_database(config)
+    digest = request_digest(request)
+    if database.is_file():
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+            row = db.execute(
+                'SELECT digest,receipt FROM remote_receipt WHERE actor=? AND request_id=?',
+                (request['actor'], request['id']),
+            ).fetchone()
+        if row is not None:
+            if row[0] != digest:
+                raise ProtocolError('Request identity already has different content')
+            return peer.sign('receipt', json.loads(row[1]))
+    return peer.sign('missing', {'id': request['id'], 'request_digest': digest})
+
+
+def _ssh(alias: str, envelope: dict[str, object]):
+    return run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                '-o', 'ConnectTimeout=4', alias, 'learndl-remote-operations'],
+               input=canonical(envelope), capture_output=True, timeout=_TRANSPORT_TIMEOUT, check=False)
+
+
 def accept(config: Config, envelope: Mapping[str, object], *, now: float | None = None,
            route: Literal['ssh', 'ticket'] = 'ssh', guard_checkout: bool = False) -> dict[str, object]:
     """Authenticate and deduplicate before taking any operation-specific action."""
     if config.role != 'publisher':
         raise ProtocolError('Remote requests require the publisher role')
     peer = Pairing.load(config, actor=request_actor(envelope))
+    if route == 'ssh' and envelope.get('kind') == 'lookup':
+        return _lookup(config, peer, verify_request(peer, envelope, kind='lookup'))
     request = verify_request(peer, envelope)
     if route == 'ticket' and not OPERATIONS[request['operation']].backup_channel:
         raise ProtocolError('Operation requires the online channel')
@@ -76,7 +101,7 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
     database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lease_directory: Path | None = None
     if guard_checkout and request['operation'] in (
-        'training.submit', 'research.pause', 'research.resume', 'stop.preview', 'analysis.ic', 'diagnostic.collect',
+        'training.submit', 'training.status', 'research.pause', 'research.resume', 'stop.preview', 'analysis.ic', 'diagnostic.collect',
     ):
         from src.ops.scheduling.config import runtime_dir
 
@@ -289,8 +314,8 @@ class OperationsClient:
         atomic_json(self._local('outbox', request['id']), envelope)
         return self.deliver(request['id'], prefer_ssh=prefer_ssh)
 
-    def status(self, request_id: str) -> Receipt | None:
-        request, _ = self._saved(request_id)
+    def _cached_receipt(self, request: Request) -> Receipt | None:
+        request_id = request['id']
         try:
             return verify_receipt(self.peer, read_message(self._local('receipts', request_id)), request)
         except FileNotFoundError:
@@ -300,6 +325,43 @@ class OperationsClient:
             return self._receipt(request, read_message(remote))
         except FileNotFoundError:
             return None
+
+    def query(self, request_id: str) -> Delivery:
+        """Check local and shared receipts, then reconcile expired SSH attempts without resubmitting."""
+        request, _ = self._saved(request_id)
+        try:
+            route = json.loads(self._local('transport', request_id).read_text())
+        except FileNotFoundError:
+            route = {}
+        channel: Literal['ssh', 'ticket'] = 'ssh' if route.get('channel') == 'ssh' else 'ticket'
+        receipt = self._cached_receipt(request)
+        if receipt:
+            return self._delivery(request_id, channel, 'received', receipt)
+        if self._local('denied', request_id).is_file():
+            return self._delivery(request_id, channel, 'denied')
+        if within_receipt_window(request, time()):
+            return self._delivery(request_id, channel, 'pending')
+        if channel == 'ssh' or route.get('ssh_attempted'):
+            # A lost acknowledgement can leave the only copy in the server ledger.
+            # A timeout or an older server cannot prove that the operation expired.
+            try:
+                if not self.peer.ssh_alias:
+                    return self._delivery(request_id, 'ssh', 'uncertain')
+                reply = _ssh(self.peer.ssh_alias, self.peer.sign('lookup', request))
+                if reply.returncode != 0:
+                    return self._delivery(request_id, 'ssh', 'uncertain')
+                envelope = load_json(reply.stdout)
+                if envelope.get('kind') != 'missing':
+                    return self._delivery(request_id, 'ssh', 'received', self._receipt(request, envelope))
+                missing = self.peer.verify('missing', envelope)
+                if missing != {'id': request_id, 'request_digest': request_digest(request)}:
+                    return self._delivery(request_id, 'ssh', 'uncertain')
+            except (TimeoutExpired, OSError, ProtocolError):
+                return self._delivery(request_id, 'ssh', 'uncertain')
+        return self._delivery(request_id, channel, 'expired')
+
+    def status(self, request_id: str) -> Receipt | None:
+        return self.query(request_id)['receipt']
 
     def retry_channels(self, request_id: str) -> tuple[str, ...]:
         request, _ = self._saved(request_id)
@@ -323,7 +385,7 @@ class OperationsClient:
         if denial.is_file():
             return self._delivery(request_id, channel, 'denied')
         try:
-            prior = self.status(request_id)
+            prior = self._cached_receipt(request)
         except OSError:
             if channel != 'ssh':
                 raise
@@ -331,16 +393,16 @@ class OperationsClient:
         if prior:
             return self._delivery(request_id, channel, 'received', prior)
         if not within_receipt_window(request, time()):
-            return self._delivery(request_id, channel, 'expired')
+            return self.query(request_id)
         if require_channel and prefer_ssh and channel != 'ssh':
             raise ValueError('SSH is unavailable for this pairing')
         if original_channel is None:
             atomic_json(route, {'channel': channel})
         if channel == 'ssh' and (alias := self.peer.ssh_alias):
+            if original_channel == 'ticket':
+                atomic_json(route, {'channel': 'ticket', 'ssh_attempted': True})
             try:
-                result = run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                              '-o', 'ConnectTimeout=4', alias, 'learndl-remote-operations'],
-                             input=canonical(envelope), capture_output=True, timeout=_TRANSPORT_TIMEOUT, check=False)
+                result = _ssh(alias, envelope)
             except FileNotFoundError:
                 if require_channel:
                     return self._delivery(request_id, channel, 'uncertain')
