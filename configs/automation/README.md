@@ -5,7 +5,7 @@
 `src/automation` owns the watchdog, CLI recovery and scheduling control (workers,
 installation, admission, recovery, Git updates and autofix). `src/api/task_monitor`
 owns the monitor UI, queries and output cache. Former scheduling forwarding modules
-have been removed; all scheduling commands use `src.automation.scheduling`.
+have been removed; all scheduling commands use `src.ops.scheduling`.
 Publish source and installed entrypoints together in an idle maintenance window.
 Historical service snapshots remain readable for rollback with matching old code.
 General mail, script locks and task database helpers remain in their existing packages.
@@ -180,7 +180,7 @@ scheduling runtime and alerts once. A verified different commit reopens the lane
 
 The checkout worklist in [continuous.yaml](continuous.yaml) declares the stable
 task ID, handler, task revision, stage revisions and dependencies. Add new
-handlers under `src/automation/maintenance_jobs/`. The supervisor compares
+handlers under `src/ops/maintenance_jobs/`. The supervisor compares
 the previous effective worklist with the verified checkout before admitting
 compute or reporting idle. It sends a single change report when tasks, dates
 or calculation contracts change, including changes that leave an empty list.
@@ -632,8 +632,8 @@ recoverable abnormal exits follow the bounded retry policy above. Other eligible
 reset makes it eligible again. Reset preserves past run records:
 
 ```bash
-.venv/bin/python -m src.automation.scheduling.idle_worklist status
-.venv/bin/python -m src.automation.scheduling.idle_worklist reset SCHEDULE_NAME
+.venv/bin/python -m src.ops.scheduling.idle_worklist status
+.venv/bin/python -m src.ops.scheduling.idle_worklist reset SCHEDULE_NAME
 ```
 
 There is no total training duration limit. By default **12 hours without stdout
@@ -752,7 +752,7 @@ ssh -t mengkjin-server 'cd ~/workspace/learndl && bash runs/install_schedules.sh
 1. **清理拉取。** 有新提交时直接执行 Git Clear Pull，即使任务正在运行。清理会丢弃已跟踪文件的未提交修改和未忽略的未跟踪文件；确认目标提交后快进。没有新提交时保留工作区，仍检查安装差异。上游变动、分叉或进程契约不兼容会中止切换。Watchdog 自动拉取仍遵守原有锁和准入规则。
 2. **检查 Watchdog 安装差异。** 拉取后立即比较安装配置。没有差异时报告成功并关闭分屏。有差异时显示精简 diff（变更类别、代表条目、等待范围），再重新进行 sudo 认证。密码认证的服务器会提示输入密码，无需输入 `y`。免密 sudo 遵循主机策略。授权后登记最长 24 小时的后台安装请求，登记成功即关闭分屏，安装由后台按既有准入规则在相应资源可用时执行。用 `bash runs/install_schedules.sh pending` 查看安装状态，完整 diff 可通过 `bash runs/install_schedules.sh plan --diff` 查看。
 
-待办版本补丁由 Watchdog 的 Git 维护轮询读取账本，资源可用时执行并验证。手动升级无需在前台等待任务空闲、补丁完成或实际安装。分屏成功退出表示拉取和安装检查或登记已完成。用 `.venv/bin/python -m src.automation.version_patch status` 查看后台补丁结果和日志路径。SSH 会话只需保持到安装差异确认或授权登记完成。
+待办版本补丁由 Watchdog 的 Git 维护轮询读取账本，资源可用时执行并验证。手动升级无需在前台等待任务空闲、补丁完成或实际安装。分屏成功退出表示拉取和安装检查或登记已完成。用 `.venv/bin/python -m src.ops.version_patch status` 查看后台补丁结果和日志路径。SSH 会话只需保持到安装差异确认或授权登记完成。
 
 With automatic Git updates and version patches enabled, a recorded patch
 failure blocks new business work. Git maintenance can still fetch a fix into
@@ -796,7 +796,7 @@ Git 检查每条命令最多等待 10 秒，并禁用可选的索引写锁。超
 worklist 仍可参与调度。YAML 内容或参数确实无效时仍按原规则发送配置错误通知。
 
 ```bash
-python -m src.automation.scheduling.idle_worklist rl-status
+python -m src.ops.scheduling.idle_worklist rl-status
 python scripts/4_train/.3_train_rl_experiment.py --config_path configs/strategy/rl_experiment.yaml
 ```
 
@@ -1168,7 +1168,7 @@ The Git notice and periodic installation check use the same host plan and author
 
 Only `configs/schedule/worklists/*.yaml` is loaded (no legacy file fallback). Files run by last Git committer timestamp ascending, then filename; entries retain their list order. Files without Git history wait in automatic scheduling. Each file owns its defaults and revision; changes do not invalidate other files. Duplicate schedules across files are blocked and reported; malformed files are isolated.
 
-Use `python -m src.automation.scheduling.idle_worklist worklist-status` to inspect loaded files, Git times, records and validation errors. `reset-worklist` resets all lists. Keep the existing safe Git update boundary: finish running training before pulling this source/configuration change. No training-history migration or reset is necessary.
+Use `python -m src.ops.scheduling.idle_worklist worklist-status` to inspect loaded files, Git times, records and validation errors. `reset-worklist` resets all lists. Keep the existing safe Git update boundary: finish running training before pulling this source/configuration change. No training-history migration or reset is necessary.
 
 ## Training during maintenance
 
@@ -1201,7 +1201,7 @@ including entries from worklists without Git history. Before testing, the record
 checks predictions for the refitted nodes recorded on the continuation ticket.
 
 The pause log includes a resume ID. Cancel a continuation that is still waiting
-with `python -m src.automation.scheduling.idle_worklist cancel-resume RESUME_ID`.
+with `python -m src.ops.scheduling.idle_worklist cancel-resume RESUME_ID`.
 Use the regular task stop once a continuation has started. A cancelled
 worklist version can be made eligible again with a worklist change or
 `reset-worklist`.
@@ -1224,22 +1224,22 @@ its migration manifest together in the same commit.
 
 ### 统一远程操作入口
 
-`python -m src.automation.launcher remote-operations catalog` 列出操作、通道和授权方式。Model Management 使用原有配对与逐单确认提交模型工单。`remote-operations model-tickets --id <工单ID>` 查询同一私有发件箱和回执。已确认的模型操作按原有双路径投递。
+`python -m src.ops.launcher remote-operations catalog` 列出操作、通道和授权方式。Model Management 使用原有配对与逐单确认提交模型工单。`remote-operations model-tickets --id <工单ID>` 查询同一私有发件箱和回执。已确认的模型操作按原有双路径投递。
 
-在登记的管理员 Mac 上，`python -m src.automation.launcher remote-operations project-upgrade` 与 CLI Hub 的远程升级共用 SSH 命令和主机配置。该命令要求交互终端，返回原 SSH 退出码。查看升级结果时区分安装差异已检查、已登记安装以及后台实际完成。
+在登记的管理员 Mac 上，`python -m src.ops.launcher remote-operations project-upgrade` 与 CLI Hub 的远程升级共用 SSH 命令和主机配置。该命令要求交互终端，返回原 SSH 退出码。查看升级结果时区分安装差异已检查、已登记安装以及后台实际完成。
 
 ### 只读远程状态核查
 
-`python -m src.automation.launcher remote-operations list` 列出当前检出支持的操作。首个操作 `host.inspect` 返回服务器已发布的摘要、数据时间和签名回执。它使用独立配对，允许 administrator 与 codex 身份，服务器仍独立校验授权和目标。
+`python -m src.ops.launcher remote-operations list` 列出当前检出支持的操作。首个操作 `host.inspect` 返回服务器已发布的摘要、数据时间和签名回执。它使用独立配对，允许 administrator 与 codex 身份，服务器仍独立校验授权和目标。
 
 配对记录由管理员在两端 Artifact Exchange 私有状态目录保存，文件名为 `remote_operations_peer.json`，权限为 0600。填写 `client`、`server`、`actor`、`role`、`generation` 和 `key`。主机名使用现有固定 `source_host`。授权代次使用新的 32 位小写十六进制 ID，密钥使用独立生成的 32 字节随机值并用小写十六进制储存。凭据通过受保护的渠道传递和保存。 服务器可按身份使用私有 `remote_operations_peers/<actor>.json` 保存配对记录。每个文件使用独立密钥和代次，文件名与文件内的 actor 一致。更新配对时同时切换密钥与代次，再以旧工单做拒绝验证。
 
-如果 Mac 配对记录设置 `ssh_alias`，该别名应使用已验证的主机密钥和专用受限 SSH 入口，将 `learndl-remote-operations` 固定映射到正确检出的 `python -m src.automation.launcher remote-operations accept`。式样与本机实现随主机已有的 SSH 管理方式核对。同步备用通道由现有已启用的远程监视轮次处理。
+如果 Mac 配对记录设置 `ssh_alias`，该别名应使用已验证的主机密钥和专用受限 SSH 入口，将 `learndl-remote-operations` 固定映射到正确检出的 `python -m src.ops.launcher remote-operations accept`。式样与本机实现随主机已有的 SSH 管理方式核对。同步备用通道由现有已启用的远程监视轮次处理。
 
 ```sh
-.venv/bin/python -m src.automation.launcher remote-operations submit host.inspect
-.venv/bin/python -m src.automation.launcher remote-operations status <请求ID>
-.venv/bin/python -m src.automation.launcher remote-operations resend <请求ID> --ticket
+.venv/bin/python -m src.ops.launcher remote-operations submit host.inspect
+.venv/bin/python -m src.ops.launcher remote-operations status <请求ID>
+.venv/bin/python -m src.ops.launcher remote-operations resend <请求ID> --ticket
 ```
 
 当发送后失联，先查原请求。补投默认沿用原通道。允许切换时，在远程科研中选择 SSH 或 Syncthing，也可用 resend 的 --ssh 或 --ticket。两个通道继续使用原请求 ID 和原签名。明确拒绝或过期时不再投递。依赖检出版本的 SSH 写操作遇到自动更新的写租约时可稍后补投。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
@@ -1312,8 +1312,8 @@ Project Console 的项目管理按主机与设备查看最近 24 小时、7 天�
 暂停写入可在服务器的 `PATH.runtime/gpu_time/` 下创建 `disabled` 文件，移走后继续采样。历史仍可读取。使用离线样本或已验证的 `evidence/gpu/summaries.json` 恢复时，明确填写来源主机和隔离运行目录。相同版本重复导入不会增加时间。状态包只包括已封存小时和日汇总，采样明细排除在外。
 
 ```bash
-.venv/bin/python -m src.automation.launcher gpu-history export --host <来源主机> --runtime <运行目录> --file <新建的汇总文件>
-.venv/bin/python -m src.automation.launcher gpu-history restore --host <来源主机> --runtime <隔离运行目录> --file <汇总文件>
+.venv/bin/python -m src.ops.launcher gpu-history export --host <来源主机> --runtime <运行目录> --file <新建的汇总文件>
+.venv/bin/python -m src.ops.launcher gpu-history restore --host <来源主机> --runtime <隔离运行目录> --file <汇总文件>
 ```
 
 
@@ -1480,8 +1480,8 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 确认安装配置包含 `non_production_model_update`，检查 training worker 持有新版代码，再申请 unified：
 
 ```bash
-.venv/bin/python -m src.automation.scheduling.training_scheduler status
-.venv/bin/python -m src.automation.scheduling.training_scheduler mode unified
+.venv/bin/python -m src.ops.scheduling.training_scheduler status
+.venv/bin/python -m src.ops.scheduling.training_scheduler mode unified
 ```
 
 从契约 2 回退到契约 1 前，先停用新 job 并让所有 `non_production_model_update` 队列和对应恢复
@@ -1491,7 +1491,7 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 
 适用范围为 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
 
-1. 在 Linux 服务器维护窗口，先停止提交新任务。让排队任务和恢复票据执行完毕，或通过原管理入口确认取消。检查 `training_scheduler status`、任务中心及 `bash runs/install_schedules.sh pending`，确保无运行中的训练、安装及恢复操作，训练模式已稳定。暂停业务准入，等待正在执行的备份轮次退出。保留原租约文件，勿复制或删除正在持有的锁。
+1. 在 Linux 服务器维护窗口，先停止提交新任务。让排队任务和恢复票据执行完毕，或通过原管理入口确认取消。检查 `training_scheduler status`、任务中心及 `bash runs/install_schedules.sh pending`，确保无运行中的训练、安装及恢复操作，训练模式已稳定。排空后只暂停业务准入。使用 `bash runs/install_schedules.sh pause-tasks --scope business --minutes <分钟数>`，用 `task-pause-status` 确认到期时间，等待正在执行的备份轮次退出。保留系统任务执行版本检查的能力。保留原租约文件，勿复制或删除正在持有的锁。
 2. 核对工作区干净、部署分支及其上游正确。在旧项目根目录使用服务账号获取已审核的目标提交。逐一核对两个版本的契约、目标 SHA 及安装计划。以下命令在本机临时文件中提取迁移器，使用旧环境的准入、代码写锁和训练队列锁。仅允许干净快进。
 
 ```bash
@@ -1505,7 +1505,7 @@ git show "$target:runs/migrate_training_queue_v3.py" > "$migration" &&
 ```
 
 3. 切换前在调度运行目录的 `contract-migrations/<目标 SHA>/` 保存原 HEAD、契约、已有安装和队列配置、SQLite 一致性快照、恢复票据与校验清单。原账本与已完成历史原位保留。遇忙时继续排空，切勿删票据。旧训练反复暂停时，迁移器核对暂停回执和已结算的后继票据。确认未入队且调度器不会消费的票据随快照保留。其他未结算票据报出 ID，需人工核对。快进前中断时，下次重新生成快照并保留上一次快照。快进成功而登记安装中断时，核对 HEAD 和上游均为原目标，再用同一脚本重试。已有快照的校验不通过时先人工核对。
-4. 迁移器只登记延时安装。核对 `bash runs/install_schedules.sh pending`、`bash runs/install_schedules.sh status` 和 `bash runs/install_schedules.sh plan --diff`。确认安装差异消失，旧进程退出，安装清单与新契约一致，并确认原调度模式、已完成任务和账本可读后，才恢复业务准入。未部署新版的主机保持远程训练关闭。
+4. 迁移器只登记延时安装。核对 `bash runs/install_schedules.sh pending`、`bash runs/install_schedules.sh status` 和 `bash runs/install_schedules.sh plan --diff`。确认安装差异消失，旧进程退出，安装清单与新契约一致。有安装请求时核对同一请求 ID 的 `success`、`verified` 和目标 SHA。核对安装后的 Git 检查及补丁账本，再确认原调度模式、已完成任务和账本可读。验证通过后恢复业务准入。未部署新版的主机保持远程训练关闭。
 5. 回退时关闭新操作，保持业务暂停并再次排空，单独保存升级后的新增回执。先在隔离目录验证快照校验值及 SQLite 完整性。按快照记录的原 HEAD 和相应安装快照成对切回，核实旧版可读取的状态后再恢复。若新进程已写入旧版不兼容的票据，先完成或处置这些票据，禁止直接覆盖在线账本。回退不重放已完成的远程请求。
 
 ### 一次性远程研究训练
@@ -1533,7 +1533,7 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 实际确认在服务器交互终端，以运行监督器的账号执行：
 
 ```bash
-.venv/bin/python -m src.automation.launcher remote-operations stop-confirm <预览ID>
+.venv/bin/python -m src.ops.launcher remote-operations stop-confirm <预览ID>
 ```
 
 该命令核对终端、目标和时效，显示即将丢失的进度风险，要求输入本次确认词，并重新验证管理员凭据。允许免密批准的 sudo 策略下只提供预览。确认后再次核对进程身份，由原监督器持久化停止决定并处理进程组。查询区分已请求、已退出、已结算及产物待核验。恢复时保留终止决定，临时确认材料不参与灾备。

@@ -9,10 +9,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock, patch
-from src.automation.artifact_exchange import ArtifactSpec, Config, publish_artifacts, receive
-from src.automation.artifact_exchange.core import checked_entries, retry, locked
-from src.automation.artifact_exchange.management import migration, service
-from src.automation.artifact_exchange.research import analysis_specs
+from src.ops.artifact_exchange import ArtifactSpec, Config, publish_artifacts, receive
+from src.ops.artifact_exchange.core import checked_entries, retry, locked
+from src.ops.artifact_exchange.management import migration, service
+from src.ops.artifact_exchange.research import analysis_specs
 from src.api.learndl_monitor.experiment_archives import unpack_experiment
 
 __all__ = [
@@ -57,8 +57,8 @@ class ExchangeTest(unittest.TestCase):
         self.assertFalse(archive.exists())
 
     def test_model_log_merge_survives_receipt_failure_and_replay(self):
-        from src.automation.artifact_exchange import core
-        from src.automation.artifact_exchange.model_builds import archived_builds
+        from src.ops.artifact_exchange import core
+        from src.ops.artifact_exchange.model_builds import archived_builds
 
         fragment = self.source / 'train.md'
         fragment.write_text('## 2026-11-01 · run-one\n\n- epoch 0\n')
@@ -94,7 +94,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_model_snapshot_uses_only_current_html_and_complete_log(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.research import model_run
+        from src.ops.artifact_exchange.research import model_run
         from src.proj import PATH
 
         class BasePath:
@@ -132,7 +132,7 @@ class ExchangeTest(unittest.TestCase):
                                   model_html_title='Test', callback=SimpleNamespace(callbacks=[]))
         first, second = '1' * 32, '2' * 32
         with patch.object(PATH, 'lc_machine', self.root / 'machine'), \
-                patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+                patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                 patch('src.proj.util.catcher.HtmlCatcher', Catcher), patch('src.proj.Save.async_wait_all'):
             trainer.training_run = SimpleNamespace(run_id=first)
             with model_run(trainer):
@@ -154,7 +154,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual((target / 'logs/test.md').read_text(), log.read_text())
 
     def test_legacy_model_html_migration_preserves_conflicts_and_artifacts(self):
-        from src.automation.artifact_exchange.research import model_result_specs
+        from src.ops.artifact_exchange.research import model_result_specs
 
         old = self.source / 'run_logs/html'
         new = self.source / 'logs/html'
@@ -175,7 +175,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(sorted(p.read_text() for p in target.rglob('*.html')), ['new', 'old', 'same'])
 
     def test_daily_delivery_excludes_previous_manual_report_plot(self):
-        from src.automation.artifact_exchange import research
+        from src.ops.artifact_exchange import research
         results = self.source / 'results'
         results.mkdir()
         plot = results / 'detailed_alpha_plot.pdf'
@@ -207,7 +207,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_deferred_pdf_joins_same_model_package_only_after_install(self):
         from src.proj.db.io.async_saver import AsyncSaver
-        from src.automation.artifact_exchange import research
+        from src.ops.artifact_exchange import research
         from src.res.model.runtime.trainer.deferred_saves import DeferredModelSaves
 
         results = self.source / 'results'
@@ -241,7 +241,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_report_formats_share_sequence_order_including_delayed_packets(self):
         import pandas as pd
-        from src.automation.artifact_exchange.model_builds import archived_builds
+        from src.ops.artifact_exchange.model_builds import archived_builds
         from src.shared.model_report import DETAIL_REPORT, ReportReader, write_report
 
         native = self.source / DETAIL_REPORT
@@ -305,7 +305,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_model_html_mail_requires_no_parent_report(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.research import CURRENT_TASK, model_run
+        from src.ops.artifact_exchange.research import CURRENT_TASK, model_run
         from src.proj import Proj
 
         class Catcher:
@@ -336,7 +336,7 @@ class ExchangeTest(unittest.TestCase):
                 Catcher.PrimaryInstance = parent
                 with patch('src.proj.util.catcher.HtmlCatcher', Catcher), \
                         patch('src.proj.Save.async_wait_all'), \
-                        patch('src.automation.artifact_exchange.research.sandboxed', return_value=True), \
+                        patch('src.ops.artifact_exchange.research.sandboxed', return_value=True), \
                         patch.object(Proj.exit_files, 'append') as append:
                     with model_run(trainer):
                         pass
@@ -349,7 +349,7 @@ class ExchangeTest(unittest.TestCase):
     def test_daily_trading_attachment_retries_and_keeps_newest_version(self):
         from dataclasses import replace
         from email.message import EmailMessage
-        from src.automation.artifact_exchange.mail_archive import publish_archive
+        from src.ops.artifact_exchange.mail_archive import publish_archive
 
         target = self.root / 'downstream'
         config = replace(self.rec, trading_ports_mail_dir=target,
@@ -390,8 +390,8 @@ class ExchangeTest(unittest.TestCase):
         from email.message import EmailMessage
         from types import SimpleNamespace
         from src.api.learndl_monitor.artifact_library import Library
-        from src.automation.artifact_exchange.mail_spool import deliver_pending, retain
-        from src.automation.artifact_exchange.research import CURRENT_TASK
+        from src.ops.artifact_exchange.mail_spool import deliver_pending, retain
+        from src.ops.artifact_exchange.research import CURRENT_TASK
 
         message = EmailMessage()
         message['Subject'] = 'Daily run'
@@ -489,7 +489,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_disabled_mail_override_keeps_archive_private(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.mail_archive import enabled
+        from src.ops.artifact_exchange.mail_archive import enabled
 
         owner = SimpleNamespace(task_name='daily_update', kwargs={'mail_sync': 'false'})
         self.assertTrue(enabled(None))
@@ -546,14 +546,14 @@ class ExchangeTest(unittest.TestCase):
                 target.parent.rmdir()
                 removed.append(target.parent)
             return original(source, target)
-        with patch('src.automation.artifact_exchange.core.os.replace', side_effect=race):
+        with patch('src.ops.artifact_exchange.core.os.replace', side_effect=race):
             archive = self.publish()
         self.assertEqual(len(removed), 1)
         self.assertTrue(archive.exists())
         self.assertEqual(receive(self.rec)[0]['status'], 'received')
 
     def test_cleanup_preserves_files_links_nested_content_and_arrivals(self):
-        from src.automation.artifact_exchange.core import _prune_empty_routes
+        from src.ops.artifact_exchange.core import _prune_empty_routes
         route = self.rec.inbox/'custom/experiment'
         route.mkdir(parents=True)
         (route/'.syncthing-incoming.tmp').write_bytes(b'pending transfer')
@@ -591,7 +591,7 @@ class ExchangeTest(unittest.TestCase):
             self.publish(ArtifactSpec(path, kind=kind), run=kind)
             result = receive(self.rec)[0]
             archive = next(Path(result['target']).rglob('*.zip'))
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.rec):
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.rec):
                 source = unpack_experiment(kind, archive, self.root/'imports')
             self.assertTrue(source.exists())
 
@@ -607,7 +607,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_crash_after_target_commit_before_receipt(self):
         archive = self.publish()
-        from src.automation.artifact_exchange import core
+        from src.ops.artifact_exchange import core
         original = core.atomic_json
         def crash(path, value):
             if Path(path).parent.name == 'received':
@@ -688,7 +688,7 @@ class ExchangeTest(unittest.TestCase):
         (self.source/'stdout.log').write_text('research log')
         metadata = create_bundle(self.source, self.root/'bundles')
         legacy = bundle_attachments(metadata)
-        with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub):
+        with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
             records = handoff_bundle(metadata, self.source, 'rl')
         self.assertTrue(all(r['status'] == 'published' for r in records))
         attachments = bundle_attachments(metadata)
@@ -704,7 +704,7 @@ class ExchangeTest(unittest.TestCase):
     def test_disabled_handoff_does_not_eagerly_validate_rl_parts(self):
         from src.res.rl_experimental.bundle import handoff_result
         self.pub.enabled = False
-        with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+        with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                 patch('src.res.rl_experimental.bundle._parts', side_effect=ValueError('broken attachment')) as parts:
             records = handoff_result(self.root / 'missing.parts.json', self.source, 'rl')
         self.assertTrue(all(record['status'] == 'skipped' for record in records))
@@ -767,7 +767,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(len(sources['optuna']), 2)
         for kind, items in sources.items():
             for item in items:
-                with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.rec):
+                with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.rec):
                     imported = unpack_experiment(kind, Path(item['path']), self.root/'imports')
                 self.assertTrue(imported.exists())
         # A staging tree with the same manifest is not a completed batch.
@@ -778,7 +778,7 @@ class ExchangeTest(unittest.TestCase):
     def test_legacy_v1_packet_and_migration_alias(self):
         import json
         import hashlib
-        from src.automation.artifact_exchange.core import archive_target
+        from src.ops.artifact_exchange.core import archive_target
         pid = 'a' * 32
         data = b'legacy report'
         manifest = dict(schema_version=1, id=pid, task='old', run_id='run',
@@ -804,7 +804,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue((legacy/'old.pdf').exists())
 
     def test_destination_conflicts_custom_category_and_stable_host(self):
-        from src.automation.artifact_exchange.core import atomic_json
+        from src.ops.artifact_exchange.core import atomic_json
         config_path = self.root/'pub.json'
         atomic_json(config_path, {'enabled': True, 'role': 'publisher', 'shared_root': str(self.pub.shared_root),
                                  'state': str(self.pub.state), 'results': str(self.pub.results)})
@@ -823,7 +823,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_model_scope_batches_full_results_after_writer_close(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.research import model_run, register, CURRENT_TASK
+        from src.ops.artifact_exchange.research import model_run, register, CURRENT_TASK
         reports = self.source
         events = self.root/'events'
         events.mkdir()
@@ -838,7 +838,7 @@ class ExchangeTest(unittest.TestCase):
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[])
         token = CURRENT_TASK.set(owner)
         try:
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.Save.async_wait_all') as wait:
                 with model_run(trainer):
                     self.assertFalse(list(self.pub.inbox.rglob('*.transfer.zip')))
@@ -848,11 +848,11 @@ class ExchangeTest(unittest.TestCase):
             self.assertEqual(owner._artifact_results[0]['status'], 'prepared')
             self.assertEqual(receive(self.rec), [])
             (reports/'complete.binary').write_bytes(b'next model overwrote this file')
-            from src.automation.artifact_exchange.research import finalize_task_artifacts
+            from src.ops.artifact_exchange.research import finalize_task_artifacts
             finalize_task_artifacts(owner)
             received = receive(self.rec)[0]
             self.assertEqual((Path(received['target'])/'results/complete.binary').read_bytes(), b'all files')
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.Save.async_wait_all', side_effect=OSError('pending saves')):
                 with self.assertRaisesRegex(RuntimeError, 'research failed'):
                     with model_run(trainer):
@@ -868,7 +868,7 @@ class ExchangeTest(unittest.TestCase):
             CURRENT_TASK.reset(token)
 
     def test_snapshot_detects_late_changes_and_migration_skips_batches(self):
-        from src.automation.artifact_exchange import core
+        from src.ops.artifact_exchange import core
         original = core._copy
         def changing(source, target):
             original(source, target)
@@ -887,8 +887,8 @@ class ExchangeTest(unittest.TestCase):
     def test_task_context_resets_even_when_cleanup_fails(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.proj.util.script.autorun import AutoRunTask
-        from src.automation.artifact_exchange.research import CURRENT_TASK
+        from src.ops.tasks.autorun import AutoRunTask
+        from src.ops.artifact_exchange.research import CURRENT_TASK
         outer = object()
         outer_token = CURRENT_TASK.set(outer)
         inner = SimpleNamespace(_finish_task=Mock(side_effect=OSError('cleanup failed')))
@@ -901,7 +901,7 @@ class ExchangeTest(unittest.TestCase):
             CURRENT_TASK.reset(outer_token)
 
     def test_mail_handoff_checks_current_bytes_and_keeps_logs(self):
-        from src.automation.artifact_exchange.research import delivered_report_paths
+        from src.ops.artifact_exchange.research import delivered_report_paths
         (self.source/'run.log').write_text('log')
         (self.source/'execution.html').write_text('execution report')
         records = publish_artifacts('research', 'mail', [ArtifactSpec(self.source)], config=self.pub)
@@ -914,11 +914,11 @@ class ExchangeTest(unittest.TestCase):
     def test_queued_delivery_deduplicates_and_retries_frozen_snapshot(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.automation.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
         owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
         token = CURRENT_TASK.set(owner)
         try:
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub):
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
                 first = publish_safe('test', 'frozen', [ArtifactSpec(self.source)])
                 again = publish_safe('test', 'frozen', [ArtifactSpec(self.source)])
             self.assertIs(first[0], again[0])
@@ -938,15 +938,15 @@ class ExchangeTest(unittest.TestCase):
     def test_task_delivery_disabled_and_autofix_are_quiet_without_snapshots(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.automation.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import CURRENT_TASK, publish_safe, finalize_task_artifacts
         for autofix in (False, True):
             owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
             token = CURRENT_TASK.set(owner)
             self.pub.enabled = False
             try:
                 with patch.dict(os.environ, {'LEARNDL_AUTOFIX_ID': 'test' if autofix else ''}), \
-                        patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub) as load, \
-                        patch('src.automation.artifact_exchange.core._snapshot') as snapshot:
+                        patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub) as load, \
+                        patch('src.ops.artifact_exchange.core._snapshot') as snapshot:
                     rows = publish_safe('test', 'disabled', [ArtifactSpec(self.source)])
                     finalize_task_artifacts(owner)
                     self.assertEqual(rows[0]['status'], 'skipped')
@@ -961,7 +961,7 @@ class ExchangeTest(unittest.TestCase):
     def test_routine_skips_are_quiet_but_blocked_work_is_visible(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.automation.artifact_exchange.research import log_results, notice, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import log_results, notice, finalize_task_artifacts
         owner = SimpleNamespace(_artifacts=[], _artifact_results=[], logger=Mock())
         finalize_task_artifacts(owner)
         owner.logger.note.assert_not_called()
@@ -985,7 +985,7 @@ class ExchangeTest(unittest.TestCase):
     def test_many_task_artifacts_emit_one_summary_without_package_ids(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.automation.artifact_exchange.research import log_results, notice, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import log_results, notice, finalize_task_artifacts
         records = [{'status': 'published', 'id': f'package-{i}'} for i in range(30)]
         records += [{'status': 'failed', 'id': 'failed-package', 'error': 'disk full'}]
         owner = SimpleNamespace(_artifacts=[], _artifact_results=records, logger=Mock())
@@ -1005,10 +1005,11 @@ class ExchangeTest(unittest.TestCase):
         from datetime import datetime
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.env.variable.files import UniqueFileList
-        from src.automation.artifact_exchange.research import CURRENT_TASK, defer_mail
-        import src.proj.util.script.autorun as autorun
+        from src.ops.artifact_exchange.research import CURRENT_TASK, defer_mail
+        import src.ops.tasks.autorun as autorun
+        from src.ops.tasks import delivery
         for fail in (False, True):
             with self.subTest(fail=fail):
                 events = []
@@ -1042,8 +1043,9 @@ class ExchangeTest(unittest.TestCase):
                 token = CURRENT_TASK.set(owner)
                 try:
                     defer_mail(lambda: events.append('deferred_mail') or {'status': 'sent'})
-                    with patch.object(autorun, 'Proj', fake_proj), patch.object(autorun.Save, 'async_wait_all'), \
-                            patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub):
+                    with patch.object(autorun, 'Proj', fake_proj), patch.object(delivery, 'Proj', fake_proj), \
+                            patch.object(autorun.Save, 'async_wait_all'), \
+                            patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub):
                         AutoRunTask._finish_task(cast(AutoRunTask, owner), None, None, None)
                     self.assertLess(events.index('log'), events.index('close'))
                     self.assertLess(events.index('close'), events.index('deferred_mail'))
@@ -1056,7 +1058,7 @@ class ExchangeTest(unittest.TestCase):
     def test_training_mail_waits_for_task_publication(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from src.automation.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts, run_deferred_mail
+        from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts, run_deferred_mail
         from src.res.model.experiment.factor_sequence.training_mail import send_training_result
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
         token = CURRENT_TASK.set(owner)
@@ -1064,7 +1066,7 @@ class ExchangeTest(unittest.TestCase):
             result = dict(name='attempt', model='test-model', seed=1, status='passed')
             log = self.source/'attempt.log'
             log.write_text('training output')
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.MACHINE', SimpleNamespace(emailable=True)), \
                     patch('src.proj.util.web.task_mail.TaskResultMail') as sender:
                 sender.return_value.return_value = True
@@ -1088,7 +1090,7 @@ class ExchangeTest(unittest.TestCase):
         from unittest.mock import Mock
         from src.proj.env.variable.files import UniqueFileList
         from src.res.rl_experimental.bundle import create_bundle, bundle_attachments
-        from src.automation.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts
+        from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts
         from src.res.rl_experimental.bundle import handoff_result as handoff_bundle
         metadata = create_bundle(self.source, self.root/'bundles')
         originals = bundle_attachments(metadata)
@@ -1098,7 +1100,7 @@ class ExchangeTest(unittest.TestCase):
         owner = SimpleNamespace(_artifact_results=[], _artifacts=[], logger=Mock())
         token = CURRENT_TASK.set(owner)
         try:
-            with patch('src.automation.artifact_exchange.core.Config.load', return_value=self.pub), \
+            with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
                     patch('src.proj.Proj', SimpleNamespace(email_attachments=files, exit_files=UniqueFileList('test_bundle_exit'))):
                 records = handoff_bundle(metadata, self.source, 'rl')
                 self.assertEqual(records[0]['status'], 'prepared')

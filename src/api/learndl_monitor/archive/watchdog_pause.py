@@ -5,9 +5,9 @@ from pathlib import Path
 from time import time
 from typing import Literal, NotRequired, TypedDict
 
-from src.automation.scheduling import task_pause
-from src.automation.scheduling.autofix_store import state_dir
-from src.automation.scheduling.pause_state import Pause, PauseScope, read_pauses
+from src.ops.scheduling import task_pause
+from src.ops.scheduling.autofix_store import state_dir
+from src.ops.scheduling.pause_state import Pause, PauseScope, read_pauses
 
 __all__ = ['PauseStatus', 'change_pause', 'pause_status']
 

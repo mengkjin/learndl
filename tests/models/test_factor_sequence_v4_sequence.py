@@ -182,7 +182,7 @@ class ContextualSequenceTests(unittest.TestCase):
             self.assertLessEqual(other["film_beta"].abs().max().item(), 0.100001)
 
     def test_context_summary_uses_model_result_collector(self):
-        from src.automation.artifact_exchange.research import model_result_specs
+        from src.ops.artifact_exchange.research import model_result_specs
         from src.res.model.callback.test.factor_residual import (
             FactorResidualDiagnostics,
         )

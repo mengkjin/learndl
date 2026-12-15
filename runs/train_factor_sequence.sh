@@ -24,7 +24,7 @@ cd -- "$factorseq_root"
 export PYTHONUNBUFFERED=1
 factorseq_script="$("$factorseq_python" -c '
 import sys
-from src.automation.scheduling.config import resolve_entrypoint
+from src.ops.scheduling.config import resolve_entrypoint
 sys.stdout.write(str(resolve_entrypoint("factor_sequence_verify")))
 ')"
 exec "$factorseq_python" "$factorseq_script" "$@"

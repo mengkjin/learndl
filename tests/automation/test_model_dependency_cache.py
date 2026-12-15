@@ -8,11 +8,11 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling import model_dependency_changes as changes
-from src.automation.scheduling import model_dependency_snapshot as snapshots
-from src.automation.scheduling import model_update_candidates as candidates
-from src.automation.scheduling import model_update_health as health
-from src.automation.scheduling.runtime import RunStore
+from src.ops.scheduling import model_dependency_changes as changes
+from src.ops.scheduling import model_dependency_snapshot as snapshots
+from src.ops.scheduling import model_update_candidates as candidates
+from src.ops.scheduling import model_update_health as health
+from src.ops.scheduling.runtime import RunStore
 from src.res.model.runtime.model_update import ModelUpdate
 from src.res.model.runtime.model_update_graph import UpdateGraph, resolve_dependencies
 from src.shared.file_ops import atomic_json

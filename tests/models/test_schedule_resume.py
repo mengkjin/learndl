@@ -14,6 +14,7 @@ from unittest.mock import patch
 import torch
 import yaml
 
+from src.api.cli import resume as cli_resume
 from src.proj import PATH
 from src.res.model.runtime import schedule_resume as recovery
 from src.res.model.runtime import training_history as history
@@ -32,6 +33,7 @@ class LegacyTrainer:
     def __init__(self, base_path=None, short_test: bool | None = False):
         self._config_kwargs = {'base_path': base_path, 'schedule_name': 'gru_day_new_rtn'}
         self._kwargs = dict(stage=1, resume=1, selection=0, short_test=short_test, vb_level='never')
+        self._resume_selector = cli_resume.select_resume_directory
         self.input_model_kwargs = self._kwargs
 
     @history.record_training
@@ -206,12 +208,12 @@ class LegacyScheduleTest(unittest.TestCase):
     def test_multiple_candidates_require_explicit_choice(self):
         other = self.original.with_name(self.original.name + '@2')
         shutil.copytree(self.original, other)
-        with patch.object(recovery.sys.stdin, 'isatty', return_value=True), \
-             patch('src.proj.util.cli.AskFor.Options', return_value=SimpleNamespace(valid=True, result=str(other))) as prompt:
+        with patch.object(cli_resume.sys.stdin, 'isatty', return_value=True), \
+             patch('src.api.cli.AskFor.Options', return_value=SimpleNamespace(valid=True, result=str(other))) as prompt:
             config = LegacyTrainer().execute()
         self.assertEqual(config.base_path.base, other)
         self.assertEqual(set(prompt.call_args.args[0]), {str(self.original), str(other)})
-        with patch.object(recovery.sys.stdin, 'isatty', return_value=False):
+        with patch.object(cli_resume.sys.stdin, 'isatty', return_value=False):
             with self.assertRaisesRegex(ValueError, 'Multiple training directories'):
                 LegacyTrainer().execute()
 
@@ -233,8 +235,8 @@ class LegacyScheduleTest(unittest.TestCase):
     def test_cancel_does_not_start_or_modify_models(self):
         other = self.original.with_name(self.original.name + '@2')
         shutil.copytree(self.original, other)
-        with patch.object(recovery.sys.stdin, 'isatty', return_value=True), \
-             patch('src.proj.util.cli.AskFor.Options', return_value=SimpleNamespace(valid=False, result=None)), \
+        with patch.object(cli_resume.sys.stdin, 'isatty', return_value=True), \
+             patch('src.api.cli.AskFor.Options', return_value=SimpleNamespace(valid=False, result=None)), \
              patch.object(ModelConfig, 'start_model') as start:
             with self.assertRaises(InterruptedError):
                 LegacyTrainer().execute()

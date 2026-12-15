@@ -10,12 +10,12 @@
 from __future__ import annotations
 
 from src.proj import CALENDAR
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('rcquant_alt_min_backfill', CALENDAR.today(), lock_name='rcquant_sec_backfill')
 def main(**kwargs):
-    from src.automation.nightly_maintenance import run_alt_minute_backfill
+    from src.ops.nightly_maintenance import run_alt_minute_backfill
 
     run_alt_minute_backfill()
 

@@ -52,10 +52,10 @@ class _AutoRestart:
             self.upgrade_lock.release()
 
     def restart(self, head: str) -> None:
-        from src.automation.patch_services import JOURNAL, read_record
-        from src.automation.scheduling.config import runtime_dir
-        from src.automation.upgrade_requests import ACTIVE, read
-        from src.automation.version_patch import CodeBusy, code_lease
+        from src.ops.patch_services import JOURNAL, read_record
+        from src.ops.scheduling.config import runtime_dir
+        from src.ops.upgrade_requests import ACTIVE, read
+        from src.ops.version_patch import CodeBusy, code_lease
         from .desktop_upgrade import restart_blocked
 
         def unchanged_checkout() -> bool:

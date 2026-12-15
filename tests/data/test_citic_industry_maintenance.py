@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.automation.maintenance_jobs import citic_industry as job
-from src.automation.maintenance_jobs.citic_industry import _fill
+from src.ops.maintenance_jobs import citic_industry as job
+from src.ops.maintenance_jobs.citic_industry import _fill
 from src.data.download.tushare.task.t04_index import ZXIndexDaily
 from src.res.factor.defs.market.level0.market.event import _publication_dates, high_level_switch
 

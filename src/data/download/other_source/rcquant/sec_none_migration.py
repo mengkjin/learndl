@@ -901,6 +901,6 @@ def collect_daily_actions_through(through: int) -> bool:
 
 
 def run():
-    from src.automation.nightly_maintenance import run as run_nightly
+    from src.ops.nightly_maintenance import run as run_nightly
 
     return run_nightly()

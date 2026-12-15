@@ -56,7 +56,7 @@ def main(argv=None):
         models.extend(CompareModelSpec(**s) for s in json.loads(args.specs.read_text()))
     if not models:
         from src.proj import PATH, Options
-        from src.proj.util.cli import AskFor
+        from src.api.cli import AskFor
         from src.shared.model_report import resolve_report
 
         choices = [name for name in Options.available_models()

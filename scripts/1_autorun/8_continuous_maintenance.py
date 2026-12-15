@@ -5,14 +5,14 @@
 # mode: shell
 
 def main(**kwargs):
-    from src.automation.scheduling.data_maintenance import TASK, tick
-    from src.automation.scheduling.runner import inherited_lock
+    from src.ops.scheduling.data_maintenance import TASK, tick
+    from src.ops.scheduling.runner import inherited_lock
 
     if not inherited_lock(TASK):
         raise SystemExit(tick())
 
-    from src.automation.maintenance_work import run_continuous
-    from src.proj.util.script import ScriptTool
+    from src.ops.maintenance_work import run_continuous
+    from src.ops.tasks import ScriptTool
 
     return ScriptTool(TASK, lock_name=TASK, email=False, mail_sync=False)(run_continuous)(**kwargs)
 

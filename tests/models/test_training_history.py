@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import psutil
 import torch
 
-from src.api.calls.research import CarryOutScheduleWorkList
+from src.api.cli.research import CarryOutScheduleWorkList
 from src.res.model.workflow.worklist_state import WorklistState
 from src.proj import PATH
 from src.res.model.runtime import training_history as history
@@ -163,7 +163,7 @@ class WorklistTest(unittest.TestCase):
 
     def test_automatic_runs_one_schedule_and_force_only_once(self):
         from src.res.model.workflow.worklist_state import AutomaticDeferred
-        from src.automation.scheduling.idle_worklist import version
+        from src.ops.scheduling.idle_worklist import version
         self.worklist.write_text('fit: [example, second]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
         automatic = CarryOutScheduleWorkList(automatic=True, only_schedule='example', expected_version=expected)
@@ -193,8 +193,8 @@ class WorklistTest(unittest.TestCase):
 
     def test_recovery_requests_resume_without_binding_parent_directory(self):
         import os
-        from src.automation.scheduling import runtime, recovery
-        from src.automation.scheduling.idle_worklist import version
+        from src.ops.scheduling import runtime, recovery
+        from src.ops.scheduling.idle_worklist import version
         self.worklist.write_text('fit: [example]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
         with patch.object(runtime, 'runtime_dir', return_value=self.root / 'runtime'):

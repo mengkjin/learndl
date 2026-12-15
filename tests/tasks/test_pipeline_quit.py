@@ -8,9 +8,9 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-from src.api.calls.script import RunPipelineScript
-from src.proj.util.cli.ask import AskFor, AskFlag, LoopFlag
-from src.proj.util.shell.util.pausing import compose_with_done_action, EXPLICIT_QUIT_CODE
+from src.api.cli.script import RunPipelineScript
+from src.api.cli.ask import AskFor, AskFlag, LoopFlag
+from src.ops.terminal.util.pausing import compose_with_done_action, EXPLICIT_QUIT_CODE
 
 __all__ = ['PipelineQuitTest']
 
@@ -20,12 +20,12 @@ class PipelineQuitTest(unittest.TestCase):
         runner = SimpleNamespace(script_key='test', script=Path('/tmp/test.py'),
                                  format_path='test', header=SimpleNamespace(email=False))
         main = Mock(side_effect=[SystemExit(0), None, None])
-        with (patch('src.api.calls.script.iter_runnable_scripts', return_value=[runner]),
-              patch('src.api.calls.script.ScriptRunner.from_key', return_value=runner),
+        with (patch('src.api.cli.script.iter_runnable_scripts', return_value=[runner]),
+              patch('src.api.cli.script.ScriptRunner.from_key', return_value=runner),
               patch.object(RunPipelineScript, '_load_main', return_value=main),
-              patch('src.proj.util.cli.script_session.as_script_main', return_value=nullcontext()),
-              patch('src.automation.scheduling.maintenance_gate.script_permit', return_value=nullcontext()),
-              patch('src.proj.util.script.param_schema.ScriptParamSchema.from_source', return_value=object()),
+              patch('src.shared.python_script.as_script_main', return_value=nullcontext()),
+              patch('src.ops.scheduling.maintenance_gate.script_permit', return_value=nullcontext()),
+              patch('src.ops.tasks.param_schema.ScriptParamSchema.from_source', return_value=object()),
               patch.object(AskFor, 'LoopTillExit', return_value=iter([LoopFlag(), LoopFlag(), LoopFlag()])),
               patch.object(AskFor, 'ScriptKwargs', side_effect=[
                   AskFlag('valid').set_result([{'x': 1}]), AskFlag('valid').set_result([{'x': 2}])]) as params,
@@ -47,7 +47,7 @@ class PipelineQuitTest(unittest.TestCase):
         self.assertIn('Press any key', command)
 
     def test_manual_quit_keeps_normal_exit_status(self):
-        with patch('src.api.calls.base.can_exec_restart', return_value=True):
+        with patch('src.api.cli.base.can_exec_restart', return_value=True):
             with self.assertRaises(SystemExit) as error:
                 RunPipelineScript()._handle_quit('Quit selected')
         self.assertEqual(error.exception.code, 0)

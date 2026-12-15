@@ -11,7 +11,7 @@
 #       desc : backtest trade port name
 #       required : True
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('backtest_rebuild' , '@port_name')
 def main(port_name : str | None = None , **kwargs):

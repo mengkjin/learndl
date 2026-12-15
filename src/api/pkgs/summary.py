@@ -11,7 +11,7 @@ from src.res.model.model_module.application.trainer import ModelTrainer
 from src.res.factor.core.stats.aggregate import eval_period_ic_multi
 from src.proj import Logger , PATH , Const , Load
 
-from src.workflows.update_records import wrap_update
+from src.ops.tasks.update_records import wrap_update
 
 __all__ = ['SummaryAPI']
 

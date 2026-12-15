@@ -206,7 +206,7 @@ def main(kind, *, state=STATE):
                     return self.reply({'error': 'Unknown model comparison operation'}, 400)
                 if management and action in ('create_model_ticket', 'confirm_model_ticket'):
                     from src.res.model.workflow.model_management import inventory
-                    from src.automation.remote_operations.managed import model_tickets
+                    from src.ops.remote_operations.managed import model_tickets
 
                     tickets = model_tickets(catalog.config)
                     if action == 'confirm_model_ticket':

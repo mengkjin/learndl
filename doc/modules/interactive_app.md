@@ -3,18 +3,18 @@
 Run the Streamlit pipeline manager from the repository root.
 
 ```bash
-python -m src.automation.launcher streamlit
+python -m src.ops.launcher streamlit
 ```
 
-The platform launchers remain `runs/launch.sh` and `runs/launch.bat`. Run `python -m src.automation.launcher cli` for the terminal menu in the current terminal or `python cli.py` to open a separate terminal. New terminal panes and pipeline subprocesses use the checkout interpreter as well. The [launcher guide](../../runs/README.md#启动入口) describes interpreter selection and scheduled entry points.
+The platform launchers remain `runs/launch.sh` and `runs/launch.bat`. Run `python -m src.ops.launcher cli` for the terminal menu in the current terminal or `python cli.py` to open a separate terminal. New terminal panes and pipeline subprocesses use the checkout interpreter as well. The [launcher guide](../../runs/README.md#启动入口) describes interpreter selection and scheduled entry points.
 
 ## Streamlit pipeline manager
 
-`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Streamlit and the terminal menu use the same numbered pipeline script catalog and YAML headers. Standalone scripts can declare `entrypoint: standalone` and parse arguments on their own. Model comparison uses `python -m src.automation.launcher compare-models --help`. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector. Task history links still open the report for scripts disabled on the current host.
+`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Streamlit and the terminal menu use the same numbered pipeline script catalog and YAML headers. Standalone scripts can declare `entrypoint: standalone` and parse arguments on their own. Model comparison uses `python -m src.ops.launcher compare-models --help`. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector. Task history links still open the report for scripts disabled on the current host.
 
 Task queue actions distinguish stopping an execution, delisting it, and deleting its history. Stopping keeps the queue entry and outputs. Linked scheduler runs use the supervised group stop. The app records ordinary stops as operator actions so Watchdog can distinguish them from crashes. Deletion checks that the recorded execution ended. Submitting the same script twice in the same second leaves the first submission intact and reports the collision.
 
-The backend under `src/tasks/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
+The backend under `src/ops/tasks/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
 
 ### 任务状态与操作契约
 

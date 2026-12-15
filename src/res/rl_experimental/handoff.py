@@ -5,7 +5,7 @@ __all__ = ['RLPause', 'check_priority']
 
 from typing import Callable
 
-from src.automation.scheduling.training_maintenance import TrainingPaused
+from src.ops.scheduling.training_maintenance import TrainingPaused
 
 
 class RLPause(TrainingPaused):
@@ -18,7 +18,7 @@ class RLPause(TrainingPaused):
 
 def check_priority(save: Callable[[], None] | None = None) -> None:
     """Save the current unit before yielding to shared training admission."""
-    from src.automation.scheduling.training_scheduler import current, pause_request, request_kind
+    from src.ops.scheduling.training_scheduler import current, pause_request, request_kind
 
     active = current()
     if not active or request_kind(active) != 'rl':
@@ -27,7 +27,7 @@ def check_priority(save: Callable[[], None] | None = None) -> None:
         if save is not None:
             save()
         raise RLPause(reason)
-    from src.automation.scheduling import research_pause
+    from src.ops.scheduling import research_pause
 
     if save is None or not (reason := research_pause.checkpoint_request()):
         return

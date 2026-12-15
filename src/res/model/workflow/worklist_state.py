@@ -128,7 +128,7 @@ class WorklistState:
         if name and include_request:
             marker = cls(name).pending_remote_request()
             if marker:
-                from src.automation.remote_operations.training import training_options
+                from src.ops.remote_operations.training import training_options
 
                 return training_options(marker)
         return cls.entries(worklist).get(name, {'resume': False, 'force': False} | cls._options(worklist))
@@ -153,7 +153,7 @@ class WorklistState:
             return f'Waiting for successful worklist entry [{prior}] before [{name}]'
         # A paused fit already passed admission. Keep its existing continuation ticket valid.
         if not continuing and (task := entry.get('after_maintenance')):
-            from src.automation.maintenance_work import continuous_wait_reason
+            from src.ops.maintenance_work import continuous_wait_reason
 
             return continuous_wait_reason(task)
         return None
@@ -170,7 +170,7 @@ class WorklistState:
         return self.root / 'requests' / self.path.name
 
     def remote_request_ended(self, marker: dict) -> bool:
-        from src.automation.remote_operations.protocol import identifier
+        from src.ops.remote_operations.protocol import identifier
 
         identity = identifier(marker['id'])
         outcome = self.root / 'remote_outcomes' / f'{identity}.json'
@@ -243,8 +243,8 @@ class WorklistState:
         return request
 
     def _record_remote_intent(self, request: dict, previous: dict, worklist: dict) -> None:
-        from src.automation.remote_operations.protocol import identifier
-        from src.automation.remote_operations.training import validate_marker
+        from src.ops.remote_operations.protocol import identifier
+        from src.ops.remote_operations.training import validate_marker
 
         identity = identifier(request['id'])
         intent = self.root / 'remote_intents' / (identity + '.json')
@@ -277,7 +277,7 @@ class WorklistState:
         """Project a settled operator stop for the exact durable request under the worklist lock."""
         if self.remote_request_ended(marker):
             return
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
 
         if record.get('revisions', {}).get('training_request') != marker:
             return
@@ -342,7 +342,7 @@ class WorklistState:
                     if prior.get('revisions') == {**revisions, 'training_request': marker}:
                         revisions['training_request'] = marker
                     return revisions
-                from src.automation.remote_operations.training import validate_marker
+                from src.ops.remote_operations.training import validate_marker
 
                 try:
                     validate_marker(marker, worklist)
@@ -387,7 +387,7 @@ class WorklistState:
             self._save_outcome(marker, record)
 
     def _save_outcome(self, marker: dict, record: dict) -> None:
-        from src.automation.remote_operations.protocol import identifier
+        from src.ops.remote_operations.protocol import identifier
 
         identity = identifier(marker['id'])
         file = self.root / 'remote_outcomes' / f'{identity}.json'

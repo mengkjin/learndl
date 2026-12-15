@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange import core
-from src.automation.version_patch import load_patch_support
+from src.ops.artifact_exchange import core
+from src.ops.version_patch import load_patch_support
 
 
 class ResultsLayoutTest(unittest.TestCase):

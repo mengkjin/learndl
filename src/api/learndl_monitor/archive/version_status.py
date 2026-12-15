@@ -9,8 +9,8 @@ from typing import NotRequired, TypedDict
 
 from src.api.task_monitor.patch_progress import FILENAME, project_snapshot
 from src.api.task_monitor.remote_transport import task_key
-from src.automation.artifact_exchange.core import Config
-from src.automation.artifact_exchange.share import RUNTIME_STATE
+from src.ops.artifact_exchange.core import Config
+from src.ops.artifact_exchange.share import RUNTIME_STATE
 from .host_summary import VisibleSummary, summary
 
 __all__ = ['HostVersion', 'project_status']

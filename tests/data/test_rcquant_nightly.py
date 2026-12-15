@@ -17,10 +17,10 @@ import pandas as pd
 import polars as pl
 import torch
 
-from src.automation import nightly_maintenance
-from src.automation.scheduling.nightly_window import latest_nightly_slot, load_window, manual_nightly_slot
-from src.automation.scheduling import runtime
-from src.automation.scheduling.calendar_lanes import eligibility
+from src.ops import nightly_maintenance
+from src.ops.scheduling.nightly_window import latest_nightly_slot, load_window, manual_nightly_slot
+from src.ops.scheduling import runtime
+from src.ops.scheduling.calendar_lanes import eligibility
 from src.data.download.other_source.rcquant import sec_native_revision as native
 from src.data.download.other_source.rcquant import sec_none_migration as migration
 from src.data.download.other_source.rcquant import sec_storage_recovery as recovery
@@ -42,11 +42,11 @@ class NightlyTest(unittest.TestCase):
         self.job = migration.Migration(self.root, self.root / 'exfactor', db, None)
 
     def test_hub_nightly_entry_starts_supervisor_before_business(self):
-        from src.api.calls.script import RunPipelineScript
-        from src.tasks.script import ScriptRunner
-        from src.automation.scheduling import runner
+        from src.api.cli.script import RunPipelineScript
+        from src.ops.tasks.script import ScriptRunner
+        from src.ops.scheduling import runner
 
-        from src.automation.scheduling.config import resolve_entrypoint
+        from src.ops.scheduling.config import resolve_entrypoint
 
         script = resolve_entrypoint('nightly_maintenance')
         entry = ScriptRunner.from_key(f'{script.parent.name}/{script.name}')
@@ -77,7 +77,7 @@ class NightlyTest(unittest.TestCase):
             "timezone: Asia/Shanghai\ncutoff: '01:30'\ngrace_minutes: 10\ntasks: [minute_downstream]\n"
         )
         cutoff = scheduled + 4.5 * 3600
-        with patch('src.automation.scheduling.calendar_lanes.ROOT', self.root):
+        with patch('src.ops.scheduling.calendar_lanes.ROOT', self.root):
             for name in ('nightly_maintenance', 'rcquant_sec_none'):
                 config = {'timezone': 'Asia/Shanghai', 'tasks': {name: {'enabled': True, 'entrypoint': name}}}
                 key = f'{name}:{int(scheduled // 60)}'
@@ -770,7 +770,7 @@ class NightlyTest(unittest.TestCase):
         later.assert_called_once()
 
     def test_legacy_rcquant_schedule_uses_the_current_entrypoint(self):
-        from src.automation.scheduling.config import ENTRYPOINTS
+        from src.ops.scheduling.config import ENTRYPOINTS
 
         self.assertEqual(ENTRYPOINTS['rcquant_sec_none'], ENTRYPOINTS['nightly_maintenance'])
         root = Path(__file__).resolve().parents[2]

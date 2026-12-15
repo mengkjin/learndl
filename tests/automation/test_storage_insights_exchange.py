@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.storage_insights import (
+from src.ops.artifact_exchange.storage_insights import (
     ReportCatalog, daily_storage_reports, metadata, publish_daily, refresh_daily_safe,
 )
 from src.proj.util.filesys.storage_report import scan_storage, render_html
@@ -29,7 +29,7 @@ class StorageInsightsExchangeTest(TestCase):
         self.now = datetime.now(timezone.utc)
         self.target = self.base / 'share/persistent/storage_insights/server/latest.html'
         self.addCleanup(patch.stopall)
-        patch('src.automation.artifact_exchange.storage_insights.sandboxed', return_value=False).start()
+        patch('src.ops.artifact_exchange.storage_insights.sandboxed', return_value=False).start()
 
     def publish(self, now=None):
         return publish_daily(self.root, 0, config=self.config, now=now or self.now)
@@ -49,7 +49,7 @@ class StorageInsightsExchangeTest(TestCase):
     def test_each_daily_run_keeps_one_matching_local_and_synced_report(self):
         folder = daily_storage_reports(self.root)
         ids = []
-        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config), \
+        with patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config), \
                 patch('src.proj.util.filesys.storage_report.scan_storage', wraps=scan_storage) as scans:
             for _ in range(3):
                 refresh_daily_safe(self.root)
@@ -68,7 +68,7 @@ class StorageInsightsExchangeTest(TestCase):
 
     def test_non_publisher_daily_run_still_updates_local_report(self):
         self.config.role = 'receiver'
-        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config):
+        with patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config):
             refresh_daily_safe(self.root)
         self.assertEqual(len(list(daily_storage_reports(self.root).glob('*.html'))), 1)
         self.assertFalse(self.target.exists())
@@ -76,7 +76,7 @@ class StorageInsightsExchangeTest(TestCase):
     def test_daily_scan_logs_only_start_and_finish_with_duration(self):
         from src.proj import Logger
 
-        with (patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config),
+        with (patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config),
               patch.object(Logger, 'divider') as timing,
               patch.object(Logger, 'stdout') as progress):
             refresh_daily_safe(self.root)
@@ -104,7 +104,7 @@ class StorageInsightsExchangeTest(TestCase):
     def test_local_scan_failure_preserves_last_good_pair_and_synced_report(self):
         from src.proj import Logger
 
-        with patch('src.automation.artifact_exchange.storage_insights.Config.load', return_value=self.config):
+        with patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config):
             refresh_daily_safe(self.root)
             before = self.target.read_bytes()
             folder = daily_storage_reports(self.root)
@@ -168,7 +168,7 @@ class StorageInsightsExchangeTest(TestCase):
         self.config.role = 'receiver'
         self.assertEqual(self.publish(), 'disabled')
         self.config.role = 'publisher'
-        with patch('src.automation.artifact_exchange.storage_insights.sandboxed', return_value=True):
+        with patch('src.ops.artifact_exchange.storage_insights.sandboxed', return_value=True):
             self.assertEqual(self.publish(), 'disabled')
         self.assertFalse(self.target.exists())
 
@@ -207,8 +207,8 @@ class StorageInsightsExchangeTest(TestCase):
     def test_daily_hook_skips_incomplete_update_and_report_failure_is_contained(self):
         from src.api.pkgs.data import DataAPI
         from src.api.pkgs.update import UpdateAPI
-        from src.automation.artifact_exchange import production, storage_insights
-        from src.automation.scheduling.config import resolve_entrypoint
+        from src.ops.artifact_exchange import production, storage_insights
+        from src.ops.scheduling.config import resolve_entrypoint
         from src.proj import Logger, MACHINE, PATH
         from src.proj.util.filesys.shared_sync import SharedSync
 

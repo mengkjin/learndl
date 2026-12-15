@@ -16,9 +16,9 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from src.tasks.script import ScriptRunner
-from src.automation import nightly_maintenance
-from src.automation.scheduling.nightly_window import load_window
+from src.ops.tasks.script import ScriptRunner
+from src.ops import nightly_maintenance
+from src.ops.scheduling.nightly_window import load_window
 from src.data.download.other_source.rcquant import alt_minute_backfill as alt, bar_min
 from src.data.download.other_source.rcquant.initializer import MinDataType, QuotaExceeded
 
@@ -126,7 +126,7 @@ class AltBackfillTest(unittest.TestCase):
         self.assertTrue(self._path('trade', 'cb_min', DATES[0]).is_file())
 
     def test_finding_last_history_cutoff_queues_one_nightly_completion(self):
-        from src.automation import maintenance_nights as nights, maintenance_work as work
+        from src.ops import maintenance_nights as nights, maintenance_work as work
 
         job = work.Job('rcquant_alt_minutes', 'history_v1', '')
         channel = 'nightly_maintenance'
@@ -139,7 +139,7 @@ class AltBackfillTest(unittest.TestCase):
 
         with (patch.object(alt, '_ASSETS', (CB,)),
               patch.object(work, 'runtime_dir', return_value=self.root),
-              patch('src.automation.scheduling.data_maintenance.runtime_dir', return_value=self.root)):
+              patch('src.ops.scheduling.data_maintenance.runtime_dir', return_value=self.root)):
             for run in ('initial', 'retry'):
                 nights.begin(slot, slot + 10800, [job], run)
                 work.run_work(channel, [job], execute, lambda: None, night=slot)

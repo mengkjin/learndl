@@ -11,10 +11,10 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.automation.artifact_exchange.core import Config, digest, receive
-from src.automation.artifact_exchange.model_builds import INDEX, archived_builds
-from src.automation.artifact_exchange.research import model_result_specs
-from src.automation.version_patch import load_patch_support
+from src.ops.artifact_exchange.core import Config, digest, receive
+from src.ops.artifact_exchange.model_builds import INDEX, archived_builds
+from src.ops.artifact_exchange.research import model_result_specs
+from src.ops.version_patch import load_patch_support
 from src.proj import PATH, Save
 from src.res.model.analytic.factor_sequence.compare_v5 import _fit_detail
 from src.res.model.analytic.factor_sequence.context_diagnostics import epoch_curves

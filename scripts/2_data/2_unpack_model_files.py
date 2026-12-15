@@ -9,7 +9,7 @@
 # mode: shell
 
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('unpack_model_files')

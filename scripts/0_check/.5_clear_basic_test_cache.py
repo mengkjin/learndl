@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from src.proj import Logger , PATH , DB
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('clear_basic_test_cache')

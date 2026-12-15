@@ -18,7 +18,7 @@ from typing import Any , Literal , TypeAlias
 from collections.abc import Callable
 
 from src.proj import PATH , MACHINE , Base
-from src.tasks import ScriptRunner , TaskItem
+from src.ops.tasks import ScriptRunner , TaskItem
 from src.api.interactive.widgets import (
     FilePreviewer , YAMLFileEditor , ColoredText , subheader_expander , ParamInputsForm ,
 )

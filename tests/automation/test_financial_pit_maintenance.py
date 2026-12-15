@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from src.automation.maintenance_jobs import financial_pit as job
+from src.ops.maintenance_jobs import financial_pit as job
 from src.proj import Dates
 
 __all__ = ['FinancialPITMaintenanceTest']

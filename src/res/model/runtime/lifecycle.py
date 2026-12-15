@@ -128,7 +128,7 @@ class ModelLifecycle:
     @classmethod
     def validate_entry(cls, config) -> None:
         manager = cls(config.base_path.base)
-        from src.automation.scheduling.training_maintenance import remote_worklist_active
+        from src.ops.scheduling.training_maintenance import remote_worklist_active
 
         if remote_worklist_active() and (manager.is_registered() or manager.state.get('origin')
                                          or manager.state.get('promotion_version')):
@@ -712,7 +712,7 @@ class ModelLifecycle:
         """Explicitly replace the full target; never implicitly follow a live schedule."""
         if not all(key in target for key in ('model', 'algo')):
             raise ValueError('Production target requires model and algo mappings')
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         with self.lock(), dependency_change(self.base):
             _write(self.target_file, rename_status_callback(target))
@@ -729,8 +729,8 @@ class ModelLifecycle:
         """Update in place and report whether this attempt performed the repair."""
         from .core import ModelPath
         from .config import ModelConfig
-        from src.automation.artifact_exchange.research import final_model_delivery
-        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.ops.artifact_exchange.research import final_model_delivery
+        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
 
         with self.lock(), final_model_delivery():
             target = _read(self.target_file)
@@ -740,7 +740,7 @@ class ModelLifecycle:
             state = self.state
             if state.get('accepted_request') == request['version']:
                 return False
-            from src.automation.scheduling.cuda_health import require_training_cuda
+            from src.ops.scheduling.cuda_health import require_training_cuda
             require_training_cuda()
             if on_start is not None:
                 on_start()
@@ -766,7 +766,7 @@ class ModelLifecycle:
                                                      'files': self.file_stats(number, date, submodel)}
                 manifest.write(self.manifest_file)
                 if state.get('target_changed') or not matches_target:
-                    from src.automation.scheduling.model_dependency_changes import dependency_change
+                    from src.ops.scheduling.model_dependency_changes import dependency_change
 
                     with dependency_change(self.base):
                         # The production snapshot is fully resolved. Keep the
@@ -799,7 +799,7 @@ class ModelLifecycle:
             except BaseException as exc:
                 self.save(status='failed', error=f'{type(exc).__name__}: {exc}')
                 raise
-            from src.automation.artifact_exchange.production import publish_approved_model_safe
+            from src.ops.artifact_exchange.production import publish_approved_model_safe
             publish_approved_model_safe(self.base)
             return True
 

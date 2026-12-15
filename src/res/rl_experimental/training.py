@@ -388,7 +388,7 @@ def _restore_fit(path: Path, identity: str, env: DummyVecEnv, callback: Validati
 def train_experiment(panel: PanelData, output_dir: str | Path, config: ExperimentConfig, *,
                      splits: dict | None = None, evaluate_test: bool = True, prepared: tuple | None = None,
                      baseline_cache: dict | None = None) -> dict[str, Any]:
-    from src.automation.scheduling.cuda_health import require_training_cuda
+    from src.ops.scheduling.cuda_health import require_training_cuda
     require_training_cuda()
     if config.total_timesteps <= 0 or config.eval_freq < 0:
         raise ValueError("total_timesteps must be positive and eval_freq nonnegative")

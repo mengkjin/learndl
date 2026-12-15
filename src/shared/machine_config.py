@@ -113,7 +113,7 @@ def resolve_machine_profile(secret: Path) -> MachineProfile:
     if not isinstance(profile, dict):
         raise UnknownMachineError(
             f'Machine {name!r} is missing from the registered profiles at {secret}. '
-            'Run python -m src.automation.machine_registration in this checkout.'
+            'Run python -m src.ops.machine_registration in this checkout.'
         )
     selected = MachineProfile(**profile)
     if selected.name != name:

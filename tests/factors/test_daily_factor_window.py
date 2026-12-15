@@ -35,7 +35,7 @@ class DailyFactorWindowTest(unittest.TestCase):
         import src.api.pkgs.model as api
 
         with (
-            patch('src.workflows.update_records.wrap_update', side_effect=lambda fn, title: fn()),
+            patch('src.ops.tasks.update_records.wrap_update', side_effect=lambda fn, title: fn()),
             patch.object(api.ModelAPI, 'prepare_predict_data') as prepare,
             patch.object(api.ArchivedPredictorModel, 'update') as predict,
             patch.object(api.ModelPortfolioBuilder, 'update') as portfolio,
@@ -68,7 +68,7 @@ class DailyFactorWindowTest(unittest.TestCase):
             return True
 
         with (
-            patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
+            patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
             patch.object(trainer, 'MACHINE', SimpleNamespace(cuda_server=True)),
             patch.object(trainer, 'Proj'),
             patch('src.res.model.runtime.model_update.scan_model_updates', return_value=[]),

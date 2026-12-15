@@ -6,9 +6,9 @@ import unittest
 from tests.models import test_schedule_resume as resume
 from tests.automation import test_remote_training as remote
 from src.res.model.runtime.lifecycle import ModelLifecycle
-from src.automation.remote_operations.training import _plan, validate_marker
-from src.automation.remote_operations.protocol import new_request
-from src.automation.remote_operations.service import accept
+from src.ops.remote_operations.training import _plan, validate_marker
+from src.ops.remote_operations.protocol import new_request
+from src.ops.remote_operations.service import accept
 
 
 class Boundary(unittest.TestCase):

@@ -9,7 +9,7 @@ import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from src.automation.scheduling.factor_sequence_progress import collect
+from src.ops.scheduling.factor_sequence_progress import collect
 
 
 class ProgressTests(unittest.TestCase):

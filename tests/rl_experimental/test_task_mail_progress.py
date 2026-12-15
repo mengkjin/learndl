@@ -92,15 +92,15 @@ class TaskMailTest(unittest.TestCase):
             self.assertEqual(record['messages'][0]['attempts'], 1)
 
     def test_autorun_uses_opt_in_sender_and_records_only_full_delivery(self):
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         task = SimpleNamespace(execution_status='Success', email=True, task_name='rl_experiment',
             time_str='now', source='script', task_full_name='rl_experiment', init_time=datetime.now(),
             end_time=datetime.now(), status='Success', error_message='', exit_message='',
             exit_files=['closed-task.html'], kwargs={'email_recipient': 'test@example.com'})
-        with patch('src.automation.scheduling.runtime.termination_requested', return_value=False), \
-             patch('src.automation.scheduling.recovery.script_result'), \
-             patch('src.automation.scheduling.runtime.record_script_email') as receipt, \
+        with patch('src.ops.scheduling.runtime.termination_requested', return_value=False), \
+             patch('src.ops.scheduling.recovery.script_result'), \
+             patch('src.ops.scheduling.runtime.record_script_email') as receipt, \
              patch.object(Email, 'send', return_value=True) as default:
             AutoRunTask.send_email(cast(AutoRunTask, task))
             default.assert_called_once()

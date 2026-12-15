@@ -27,10 +27,10 @@ def imported_modules(path: Path, node: ast.AST) -> list[str]:
 class PackageBoundaryTest(unittest.TestCase):
     def test_data_and_delivery_dependency_directions(self):
         rules = [
-            ('src/data/preprocess', ('src.res', 'src.automation', 'src.data.maintenance')),
+            ('src/data/preprocess', ('src.res', 'src.ops', 'src.data.maintenance')),
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
-            ('src/automation/artifact_exchange', ('src.res.rl_experimental',)),
-            ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.automation', 'src.api')),
+            ('src/ops/artifact_exchange', ('src.res.rl_experimental',)),
+            ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
             ('src/res/model/workflow/model_management', ('src.api',)),
         ]
         for directory, forbidden in rules:
@@ -42,9 +42,9 @@ class PackageBoundaryTest(unittest.TestCase):
 
     def test_relative_imports_resolve_within_the_repository(self):
         source = ROOT / 'src/data/preprocess/fixture.py'
-        code = 'from ...automation import maintenance_stages\nfrom ... import api\nfrom . import core'
+        code = 'from ...ops import maintenance_stages\nfrom ... import api\nfrom . import core'
         modules = [name for node in ast.parse(code).body for name in imported_modules(source, node)]
-        self.assertEqual(modules, ['src.automation', 'src.api', 'src.data.preprocess.core'])
+        self.assertEqual(modules, ['src.ops', 'src.api', 'src.data.preprocess.core'])
 
     def test_shared_bootstrap_is_lightweight(self):
         subprocess.run([sys.executable, '-c', """
@@ -59,7 +59,7 @@ import src.shared.numeric
 import src.shared.resource.memory
 import src.shared.singleton
 for namespace in ('numpy', 'torch', 'pandas', 'scipy', 'statsmodels', 'psutil',
-                  'src.proj', 'src.data', 'src.res', 'src.api', 'src.automation'):
+                  'src.proj', 'src.data', 'src.res', 'src.api', 'src.ops'):
     assert namespace not in sys.modules, namespace
 """], cwd=ROOT, check=True, timeout=30)
 

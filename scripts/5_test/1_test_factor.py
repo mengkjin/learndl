@@ -26,7 +26,7 @@
 #       default : 99991231
 #       desc : end date
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('test_factor' , '@factor_name' , lock_num = 0)
 def main(factor_name : str | None = None , resume : bool | None = None , start : int | None = None , end : int | None = None , **kwargs):

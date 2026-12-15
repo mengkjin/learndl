@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from src.automation.watchdog import JobResult, WatchdogJob, run_watchdog
-from src.tasks.task import TaskDatabase, TaskItem
+from src.ops.watchdog import JobResult, WatchdogJob, run_watchdog
+from src.ops.tasks.task import TaskDatabase, TaskItem
 from src.proj import PATH
 
 
@@ -47,7 +47,7 @@ class TaskWatchdogTest(unittest.TestCase):
         self.addCleanup(retry.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.state_path = Path(self.temp_dir.name) / 'state.json'
-        for target in ('src.automation.scheduling.runtime.runtime_dir', 'src.automation.scheduling.config.runtime_dir'):
+        for target in ('src.ops.scheduling.runtime.runtime_dir', 'src.ops.scheduling.config.runtime_dir'):
             patcher = patch(target, return_value=Path(self.temp_dir.name) / 'scheduling')
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -67,14 +67,14 @@ class TaskWatchdogTest(unittest.TestCase):
         )
 
     def test_cuda_incidents_survive_ticks_and_delivery_retries(self):
-        from src.automation.scheduling import cuda_health
-        from src.automation.watchdog import default_jobs
+        from src.ops.scheduling import cuda_health
+        from src.ops.watchdog import default_jobs
 
         jobs = default_jobs({'jobs': {'cuda_health': {'enabled': True, 'interval_seconds': 60}}})
         job = next(j for j in jobs if j.name == 'cuda_health')
         sender = MagicMock(side_effect=[False, True, True, True])
-        with patch('src.automation.scheduling.autofix.recorded_task_blocker', return_value=None), \
-             patch('src.automation.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)), \
+        with patch('src.ops.scheduling.autofix.recorded_task_blocker', return_value=None), \
+             patch('src.ops.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)), \
              patch.object(cuda_health.MACHINE, 'cuda_server', True), \
              patch.object(cuda_health, '_probe', side_effect=[(True, ''), (False, 'driver lost'), (False, 'driver lost'), (True, ''), (True, ''), (False, 'driver lost')]):
             for _ in range(6):
@@ -92,12 +92,12 @@ class TaskWatchdogTest(unittest.TestCase):
         self.assertLess(body.index('重启服务器'), body.index('apt purge'))
 
     def test_unknown_probe_preserves_gpu_incident_and_uses_task_center_idle(self):
-        from src.automation.scheduling import cuda_health
-        with (patch('src.automation.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)),
+        from src.ops.scheduling import cuda_health
+        with (patch('src.ops.scheduling.auxiliary.runtime_dir', return_value=Path(self.temp_dir.name)),
               patch.object(cuda_health.MACHINE, 'cuda_server', True),
               patch.object(cuda_health, '_probe', side_effect=[
                   (False, 'driver'), (None, 'timeout'), (None, 'import'), (False, 'driver'), (True, '')]),
-              patch('src.automation.scheduling.autofix.recorded_task_blocker', side_effect=['active', None]),
+              patch('src.ops.scheduling.autofix.recorded_task_blocker', side_effect=['active', None]),
               patch.object(cuda_health, '_on_idle_cuda_failure') as idle):
             stats = [cuda_health.observe() for _ in range(5)]
             self.assertIs(stats[0]['task_center_idle'], False)
@@ -111,7 +111,7 @@ class TaskWatchdogTest(unittest.TestCase):
 
     def test_probe_exit_codes_separate_driver_and_environment_errors(self):
         import subprocess
-        from src.automation.scheduling import cuda_health
+        from src.ops.scheduling import cuda_health
         with patch.object(cuda_health.subprocess, 'run') as run:
             for code, available in ((0, True), (42, False), (1, None), (-9, None)):
                 run.return_value = subprocess.CompletedProcess([], code, '', 'probe detail')
@@ -120,7 +120,7 @@ class TaskWatchdogTest(unittest.TestCase):
             self.assertIsNone(cuda_health._probe()[0])
 
     def test_cuda_job_migrates_old_snapshot_and_respects_disabled_job(self):
-        from src.automation import watchdog
+        from src.ops import watchdog
         options = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
         with patch.object(watchdog.MACHINE, 'cuda_server', True):
             self.assertIn('cuda_health', [job.name for job in watchdog.default_jobs(options)])
@@ -138,7 +138,7 @@ class TaskWatchdogTest(unittest.TestCase):
         self.assertIn('pending', stats['mail_archive'])
 
     def test_email_outbox_old_config_and_explicit_disable(self):
-        from src.automation.watchdog import default_jobs
+        from src.ops.watchdog import default_jobs
         old = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
         self.assertIn('email_outbox', [j.name for j in default_jobs(old)])
         old['jobs']['email_outbox'] = {'enabled': False, 'interval_seconds': 60}
@@ -273,7 +273,7 @@ class TaskWatchdogTest(unittest.TestCase):
             database = TaskDatabase()
             task = TaskItem(str(PATH.scpt / 'train.py'), cmd='python train.py', create_time=2, status='running', pid=999_999, start_time=2)
             database.new_task(task)
-            with patch('src.tasks.task.process.check_status', return_value='complete'), patch.object(TaskItem, 'get_crash_protector', return_value=[]):
+            with patch('src.shared.process.check_status', return_value='complete'), patch.object(TaskItem, 'get_crash_protector', return_value=[]):
                 changed = database.reconcile_stopped_tasks()
         self.assertEqual(changed[task.id]['status'], 'killed')
 
@@ -288,7 +288,7 @@ class TaskWatchdogTest(unittest.TestCase):
     def test_disabled_installed_jobs_do_not_fall_back(self) -> None:
         db = _FakeTaskDatabase({'train.py@1': {'status': 'killed'}}, {'train.py@1': self.task})
         config = {'watchdog': {'jobs': {}, 'units': [], 'tick_seconds': 60}}
-        with patch('src.automation.scheduling.config.installed_config', return_value=config):
+        with patch('src.ops.scheduling.config.installed_config', return_value=config):
             self.assertTrue(self._run(db, MagicMock(return_value=True), now=1_000))
         self.assertEqual(db.changed, {'train.py@1': {'status': 'killed'}})
         state = json.loads(self.state_path.read_text())

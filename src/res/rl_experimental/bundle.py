@@ -172,7 +172,7 @@ def analyze_bundle(source: str | Path, output_dir: str | Path) -> Path:
 def bundle_attachments(metadata_path: str | Path) -> list[Path]:
     """Verified archive parts and their manifest for a host task's email."""
     metadata = Path(metadata_path).resolve()
-    from src.automation.artifact_exchange.research import bundle_delivery
+    from src.ops.artifact_exchange.research import bundle_delivery
     transfer = bundle_delivery(metadata)
     if transfer:
         return [Path(p) for p in transfer['logs'] if Path(p).is_file()] + [metadata.with_suffix('.artifacts.json')]
@@ -187,7 +187,7 @@ def send_bundle(
     only_failed: bool = False,
     transport: Callable[[str, str, str | None, list[Path]], bool] | None = None,
 ) -> dict[str, Any]:
-    from src.automation.artifact_exchange.research import defer_mail
+    from src.ops.artifact_exchange.research import defer_mail
     queued = defer_mail(lambda: send_bundle(metadata_path, recipient, only_failed=only_failed, transport=transport))
     if queued is not None:
         return queued
@@ -211,7 +211,7 @@ def send_bundle(
 
         transport = default_transport
 
-    from src.automation.artifact_exchange.research import bundle_delivery, notice
+    from src.ops.artifact_exchange.research import bundle_delivery, notice
     transfer = bundle_delivery(metadata)
     directory = metadata.parent / (metadata.stem + '.analysis_mail')
     if transfer and not delivery_path.exists():
@@ -226,7 +226,7 @@ def send_bundle(
     notification_id = previous.get('notification_id')
     if archive:
         from src.proj.util.web.emailer import Email
-        from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+        from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
 
         if MACHINE.emailable or publisher_wants_mail():
             # Use the ordered package definition as the identity even when a
@@ -270,7 +270,7 @@ def send_bundle(
 
 def handoff_result(metadata, folder, category, status='success'):
     """Describe RL attachments to the generic delivery service."""
-    from src.automation.artifact_exchange.research import handoff_bundle
+    from src.ops.artifact_exchange.research import handoff_bundle
     return handoff_bundle(metadata, folder, category, status,
                           attachment_paths=lambda: [Path(metadata), *_parts(Path(metadata))[1]],
                           replacement_attachments=lambda: bundle_attachments(metadata))

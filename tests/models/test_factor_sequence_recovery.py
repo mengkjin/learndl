@@ -11,8 +11,8 @@ from src.res.model.experiment.factor_sequence import training_mail
 from src.res.model.experiment.factor_sequence import resume
 from src.res.model.experiment.factor_sequence import server_suite
 from src.data.preprocess.factor_sequence.bundle import write_json
-from src.automation.scheduling import factor_sequence as queue
-from src.automation.scheduling.factor_sequence_recovery import original_inactive
+from src.ops.scheduling import factor_sequence as queue
+from src.ops.scheduling.factor_sequence_recovery import original_inactive
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -219,7 +219,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(execute.call_count, 1)  # Offline only, no model training.
 
     def test_host_checks_liveness_and_mail_failure_does_not_prevent_resume(self):
-        from src.automation.scheduling import factor_sequence_recovery as recovery
+        from src.ops.scheduling import factor_sequence_recovery as recovery
 
         with TemporaryDirectory() as tmp:
             report = {
@@ -233,7 +233,7 @@ class RecoveryTests(unittest.TestCase):
             with (
                 patch("src.proj.PATH.rslt_custom", Path(tmp)),
                 patch(
-                    "src.automation.scheduling.factor_sequence_progress.collect",
+                    "src.ops.scheduling.factor_sequence_progress.collect",
                     return_value=report,
                 ),
                 patch.object(

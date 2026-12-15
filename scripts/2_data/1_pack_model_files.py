@@ -15,7 +15,7 @@
 #       default : 20240101
 
 from src.proj import Proj
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('pack_model_files')
 def main(start_model_date : int = 20240101 , **kwargs):

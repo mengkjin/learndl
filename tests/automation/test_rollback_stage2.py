@@ -24,8 +24,8 @@ import yaml
 from src.api.interactive.widgets import ParamInputsForm
 from src.api.pkgs.data import DataAPI
 from src.api.pkgs.update import UpdateAPI
-from src.automation.scheduling import channels, priority, rollback_control
-from src.automation.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling import channels, priority, rollback_control
+from src.ops.scheduling.autofix_store import Store, initialize
 from src.data import DATAVENDOR
 from src.data.containers.data_block import DataBlock
 from src.data.preprocess.resume_window import read_window
@@ -38,11 +38,11 @@ from src.res.factor.fmp import annual_inputs as annual
 from src.res.model.runtime.config import ModelConfig
 from src.res.model.runtime.storage.checkpoint import Checkpoint
 from src.res.model.runtime.storage.deposition import Deposition
-from src.tasks.recorder import BackendTaskRecorder
-from src.tasks.script import iter_runnable_scripts
-from src.tasks.task import TaskDatabase, TaskQueue
-from src.workflows import rollback, rollback_affiliated, rollback_preprocess, rollback_sources
-from src.workflows.rollback_transaction import RollbackStage
+from src.ops.tasks.recorder import BackendTaskRecorder
+from src.ops.tasks.script import iter_runnable_scripts
+from src.ops.tasks.task import TaskDatabase, TaskQueue
+from src.ops.rollback import workflow as rollback, affiliated as rollback_affiliated, preprocess as rollback_preprocess, sources as rollback_sources
+from src.ops.rollback.transaction import RollbackStage
 
 _DAYS = (20261211, 20261214, 20261215)
 _DAILY = tuple(sorted(rollback_sources._DAILY))
@@ -105,13 +105,13 @@ def _environment(base: Path):
         for name, path in locations.items():
             patches.enter_context(patch.object(PATH, name, path))
         for name in ('channels', 'config', 'priority'):
-            patches.enter_context(patch(f'src.automation.scheduling.{name}.installed_config', return_value=config))
+            patches.enter_context(patch(f'src.ops.scheduling.{name}.installed_config', return_value=config))
         for name in ('reconcile', 'current'):
-            patches.enter_context(patch(f'src.automation.scheduling.install_request.{name}', return_value={}))
-        patches.enter_context(patch('src.automation.scheduling.install_flow.check_business_tasks'))
-        patches.enter_context(patch('src.automation.scheduling.maintenance_gate._script_code_lease',
+            patches.enter_context(patch(f'src.ops.scheduling.install_request.{name}', return_value={}))
+        patches.enter_context(patch('src.ops.scheduling.install_flow.check_business_tasks'))
+        patches.enter_context(patch('src.ops.scheduling.maintenance_gate._script_code_lease',
                                     side_effect=nullcontext))
-        patches.enter_context(patch('src.automation.scheduling.training_maintenance.runtime_dir',
+        patches.enter_context(patch('src.ops.scheduling.training_maintenance.runtime_dir',
                                     return_value=base / 'runtime'))
         patches.enter_context(patch.object(rollback_control, 'state_dir', return_value=base / 'control'))
         patches.enter_context(patch('src.data.download.tushare.basic.backup_data.path_bak_record',
@@ -157,7 +157,7 @@ def _environment(base: Path):
         patches.enter_context(patch.object(rollback_preprocess.PrePros, 'enabled_keys', return_value=['y', 'minc', 'mincr', '15m', '30m']))
         patches.enter_context(patch.object(rollback_preprocess.PrePros, 'get_processor',
                                             side_effect=lambda key, frame: _Processor(frame)))
-        hierarchy = 'src.workflows.rollback_export.StockFactorHierarchy'
+        hierarchy = 'src.ops.rollback.export.StockFactorHierarchy'
         patches.enter_context(patch(f'{hierarchy}.factor_table_paths', return_value=(
             base / 'data' / 'factor.csv', base / 'mirror' / 'factor.csv',
         )))
@@ -415,7 +415,7 @@ class UnifiedRollbackTest(unittest.TestCase):
                 DB.save(_quotes(17.), 'trade', 'day', 20261216, vb_level='never')
 
             with (_environment(base),
-                  patch('src.automation.scheduling.install_flow.check_business_tasks', side_effect=publish_next_day)):
+                  patch('src.ops.scheduling.install_flow.check_business_tasks', side_effect=publish_next_day)):
                 with self.assertRaisesRegex(ValueError, 'cutoff precedes'):
                     UpdateAPI.rollback(_DAYS[0], source_bundle=str(base / 'bundle'))
                 self.assertIsNone(rollback_control.request(base / 'control'))
@@ -433,7 +433,7 @@ class UnifiedRollbackTest(unittest.TestCase):
                 return func
 
         with (patch('src.api.pkgs.update.rollback_update') as endpoint,
-              patch('src.automation.scheduling.maintenance_gate.script_permit', side_effect=AssertionError),
+              patch('src.ops.scheduling.maintenance_gate.script_permit', side_effect=AssertionError),
               patch.object(tool, 'backend_recorder', new=lambda self, func: func),
               patch.object(tool, 'autorun_task', new=Recorder()),
               patch.object(tool, 'script_lock', new=lambda self, func: func)):

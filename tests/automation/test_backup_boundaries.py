@@ -6,10 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from src.automation.scheduling import autofix_store, backup_service, rollback_control
-from src.automation.baidu_backup import cli
-from src.automation.baidu_backup.state_bundle import BasePoint, capture_state, read_state
-from src.automation.backup_state_export import ledger_sources
+from src.ops.scheduling import autofix_store, backup_service, rollback_control
+from src.ops.baidu_backup import cli
+from src.ops.baidu_backup.state_bundle import BasePoint, capture_state, read_state
+from src.ops.backup_state_export import ledger_sources
 from tests.automation import test_remote_operations as remote
 
 

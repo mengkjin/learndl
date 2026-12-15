@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src.automation.launcher import launch_command
+from src.ops.launcher import launch_command
 from src.shared.project_root import execute_in_checkout, find_project_root
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,12 +23,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class CheckoutLauncherTest(unittest.TestCase):
     def test_production_routes_keep_the_same_dispatch(self):
-        runner = ['-m', 'src.automation.scheduling.runner', 'legacy']
+        runner = ['-m', 'src.ops.scheduling.runner', 'legacy']
         entries = {
             'daily': [*runner, 'daily_update'],
             'weekly': [*runner, 'weekly_update'],
             'rcquant': [*runner, 'rcquant_sec_backfill'],
-            'install-schedules': ['-m', 'src.automation.scheduling.installer'],
+            'install-schedules': ['-m', 'src.ops.scheduling.installer'],
         }
         for name, argv in entries.items():
             with self.subTest(name=name):
@@ -71,25 +71,25 @@ class CheckoutLauncherTest(unittest.TestCase):
                                             cwd=other, capture_output=True, text=True, env=env, timeout=20)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.splitlines(),
-                                     [str(checkout), '-m', 'src.automation.launcher', entry, '--data', 'input file'])
+                                     [str(checkout), '-m', 'src.ops.launcher', entry, '--data', 'input file'])
 
     def test_cli_dispatches_with_canonical_class_identity_for_reload(self):
-        from src.api.calls.launcher import DirectCallHub
-        from src.proj.util.cli.session import build_exec_argv
+        from src.api.cli.launcher import DirectCallHub
+        from src.api.cli.session import build_exec_argv
 
         command = launch_command(ROOT, 'cli')
-        self.assertEqual(command[1:], ['-m', 'src.api.calls'])
+        self.assertEqual(command[1:], ['-m', 'src.api.cli'])
         with patch.object(DirectCallHub, 'go') as go:
             runpy.run_module(command[-1], run_name='__main__')
         go.assert_called_once_with()
         executable, option, body = build_exec_argv(DirectCallHub, {})
         self.assertEqual([executable, option], [command[0], '-c'])
-        self.assertIn('from src.api.calls.launcher import DirectCallHub', body)
+        self.assertIn('from src.api.cli.launcher import DirectCallHub', body)
 
     def test_compare_models_is_standalone_and_preserves_argparse(self):
-        from src.api.calls.launcher import DirectCallHub
+        from src.api.cli.launcher import DirectCallHub
         from src.api.interactive.ui import page
-        from src.tasks.script import PathItem, iter_runnable_scripts
+        from src.ops.tasks.script import PathItem, iter_runnable_scripts
 
         items = PathItem.iter_folder()
         keys = [runner.script_key for runner in iter_runnable_scripts(items)]
@@ -99,7 +99,7 @@ class CheckoutLauncherTest(unittest.TestCase):
         with patch.object(page, 'SC', SimpleNamespace(path_items=items)), \
              patch.object(page, '_get_script_page', side_effect=lambda key: {'key': key}):
             self.assertEqual(keys, list(page.script_pages()))
-        result = subprocess.run([sys.executable, '-m', 'src.automation.launcher', 'compare-models', '--help'],
+        result = subprocess.run([sys.executable, '-m', 'src.ops.launcher', 'compare-models', '--help'],
                                 cwd=ROOT, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('--specs', result.stdout)
@@ -148,7 +148,7 @@ class CheckoutLauncherTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'requires descriptor passing')
     def test_legacy_scheduled_child_imports_the_selected_checkout(self):
-        from src.automation.scheduling import runner
+        from src.ops.scheduling import runner
         from src.proj import PATH
 
         with TemporaryDirectory() as directory:
@@ -161,18 +161,18 @@ class CheckoutLauncherTest(unittest.TestCase):
             with patch.object(PATH, 'main', checkout), patch.object(runner, 'installed_config', return_value=None), \
                  patch.object(runner, 'resolve_entrypoint', return_value=source), \
                  patch.object(runner.version_patch, 'business_lease', return_value=nullcontext(2)), \
-                 patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()), \
-                 patch('src.automation.scheduling.maintenance_gate.pass_fds', return_value=()):
+                 patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()), \
+                 patch('src.ops.scheduling.maintenance_gate.pass_fds', return_value=()):
                 self.assertEqual(runner.legacy('daily_update', []), 0)
 
     def test_windows_pipeline_has_a_direct_argv_for_detached_launches(self):
-        from src.proj.util.script import ScriptCmd
-        from src.proj.util.shell import Shell
+        from src.ops.tasks import ScriptCmd
+        from src.ops.terminal import Shell
 
         source_bundle = 'C:\\backup data\\'
         command = ScriptCmd(ROOT / 'scripts' / '1_autorun' / '3_rollback_update.py',
                             {'source_bundle': source_bundle, 'task_id': 'fixture-1'}, mode='os')
-        with patch('src.proj.util.shell.util.commands.sys.platform', 'win32'), patch.object(Shell, 'run') as run:
+        with patch('src.shared.commands.sys.platform', 'win32'), patch.object(Shell, 'run') as run:
             line = str(command)
             expected = subprocess.list2cmdline([source_bundle])
             self.assertIn(f'--source_bundle {expected} --task_id fixture-1', line)
@@ -182,14 +182,14 @@ class CheckoutLauncherTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix', 'requires POSIX shell argument rules')
     def test_pipeline_subprocess_preserves_paths_and_task_parameters(self):
-        from src.proj.util.script import ScriptCmd
+        from src.ops.tasks import ScriptCmd
 
         with TemporaryDirectory() as directory:
             source = Path(directory).resolve() / "script with spaces.py"
             capture = source.with_suffix('.json')
             source.write_text(
                 'from pathlib import Path\nimport json\n'
-                'from src.proj.util.shell.util.argparse import argparse_dict\n'
+                'from src.ops.tasks.arguments import argparse_dict\n'
                 'Path(__file__).with_suffix(".json").write_text(json.dumps(argparse_dict()))\n',
             )
             parameters = {'source_bundle': str(source), 'task_id': 'fixture-1', 'source': 'cli',

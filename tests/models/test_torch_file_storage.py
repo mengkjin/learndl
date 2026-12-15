@@ -99,7 +99,7 @@ sys.stdin.read()
 
         with (tempfile.TemporaryDirectory() as root, patch.object(PATH, 'minibatch', Path(root)),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
-              patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext())):
+              patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext())):
             config = SimpleNamespace(mem_storage=False, model_name='test', input_hidden_types=[])
             data = DataModule(config)  # type: ignore[arg-type]
             trainer = Mock(data=data, config=config, base_path=SimpleNamespace(base=Path(root) / 'model'),

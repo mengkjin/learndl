@@ -11,7 +11,7 @@ import time
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.automation.scheduling import idle_worklist, runtime, training_maintenance, training_scheduler as scheduler
+from src.ops.scheduling import idle_worklist, runtime, training_maintenance, training_scheduler as scheduler
 from src.shared.file_ops import atomic_json
 
 
@@ -19,7 +19,7 @@ CLIENT = """
 import sys
 import time
 from pathlib import Path
-from src.automation.scheduling import runtime, training_scheduler as scheduler
+from src.ops.scheduling import runtime, training_scheduler as scheduler
 
 root, name, kind, resource = sys.argv[1:]
 root = Path(root)
@@ -163,7 +163,7 @@ class SchedulerTest(TestCase):
                 self.marker('research.active')
 
     def test_paused_promotion_keeps_candidate_on_rollback_and_respects_cancellation(self):
-        from src.automation.scheduling import model_lifecycle
+        from src.ops.scheduling import model_lifecycle
         from src.res.model.runtime import lifecycle_promotion
         from src.res.model.workflow.worklist_state import AutomaticDeferred
 

@@ -44,7 +44,7 @@ bash runs/train_factor_sequence.sh --help
 也可在项目根目录运行（默认发送邮件附件）：
 
 ```bash
-uv run --frozen python -c 'from src.api.calls.computer import ProjectStorageReport; ProjectStorageReport.go(root=".")'
+uv run --frozen python -c 'from src.api.cli.computer import ProjectStorageReport; ProjectStorageReport.go(root=".")'
 ```
 
 `root` 支持绝对路径；`output` 可指定 HTML 文件路径，相对路径基于扫描根目录。默认输出到 `results/custom/storage_reports/storage_<timestamp>.html`，已有文件不会覆盖。传入 `email=False` 可只保存本地报告；`recipient="you@example.com"` 可覆盖默认收件人，否则沿用项目邮箱配置（发送给发件邮箱）。发送失败仍保留报告，并沿用现有邮件队列的重试机制。
@@ -85,9 +85,9 @@ runs/
 macOS 和 Linux 使用 `bash runs/launch.sh` 启动 Streamlit，Windows 使用 `runs/launch.bat`。从项目根目录也可以运行以下命令。
 
 ```bash
-python -m src.automation.launcher cli
-python -m src.automation.launcher streamlit
-python -m src.automation.launcher compare-models "first report.xlsx" "second report.xlsx"
+python -m src.ops.launcher cli
+python -m src.ops.launcher streamlit
+python -m src.ops.launcher compare-models "first report.xlsx" "second report.xlsx"
 ```
 
 `python cli.py` 继续在单独终端打开菜单。Unix 脚本从自身位置定位 checkout，依次选择 `LEARNDL_PYTHON`、该 checkout 的 `.venv` 和系统 Python 作为引导环境。统一启动器在未设置覆盖且 checkout 中没有 `.venv` 时，也会读取可用的已登记解释器。`--checkout "/path/to/another checkout"` 可显式选择另一个 checkout，参数应在子命令前。需要工作版本的解释器和依赖时先在目标 checkout 准备环境。

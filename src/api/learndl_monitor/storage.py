@@ -68,10 +68,10 @@ def _publish_record(path: Path, address: str) -> None:
 def main():
     from src.proj import MACHINE, PATH
     from src.proj.env.path import storage_reports
-    from src.api.calls.computer import ProjectStorageReport
+    from src.api.cli.computer import ProjectStorageReport
     from src.proj.util.filesys.storage_browser import StorageReportServer
-    from src.automation.artifact_exchange.storage_insights import ReportCatalog, daily_storage_reports, publish_daily_safe
-    from src.automation.artifact_exchange.core import Config
+    from src.ops.artifact_exchange.storage_insights import ReportCatalog, daily_storage_reports, publish_daily_safe
+    from src.ops.artifact_exchange.core import Config
     config = Config.load()
     catalog = ReportCatalog(config.shared_root)
     root = PATH.production.resolve()

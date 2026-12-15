@@ -64,7 +64,7 @@ class TaskResultMail:
                  project_attachments=False, confirmation_message='', mail_sync=None):
         notification_id = hashlib.sha256(str(self.directory).encode()).hexdigest()
         if _skip_disabled():
-            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
             from src.proj.util.web.emailer import Email
 
             if publisher_wants_mail(mail_sync):

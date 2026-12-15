@@ -44,8 +44,8 @@
 from __future__ import annotations
 
 from src.proj import DB , Dates , Logger
-from src.proj.util.script import ScriptTool
-from src.workflows.update_records import wrap_update
+from src.ops.tasks import ScriptTool
+from src.ops.tasks.update_records import wrap_update
 from src.data.update.custom.min_chars._common import (
     DB_MIN_SRC ,
     DB_SRC ,

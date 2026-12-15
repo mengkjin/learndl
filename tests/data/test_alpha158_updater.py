@@ -13,7 +13,7 @@ import polars as pl
 import torch
 
 from src.api.pkgs.data import DataAPI
-from src.tasks import ScriptHeader
+from src.ops.tasks import ScriptHeader
 from src.data.preprocess import alpha158 as reader
 from src.data.preprocess.alpha158 import read_alpha158_day
 from src.data.update.custom import alpha158 as updater

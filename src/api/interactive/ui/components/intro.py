@@ -10,7 +10,7 @@ import sys
 import re
 
 from src.proj import Const , PATH
-from src.tasks import ScriptRunner
+from src.ops.tasks import ScriptRunner
 from src.api.interactive.widgets import subheader_expander , YAMLFileEditor
 from src.api.interactive.ui.session_control import SC
 
@@ -173,7 +173,7 @@ def show_script_structure():
             with cols[1]:
                 st.info(f"**{runner.content}**" , icon = ":material/info:")
     with st.container(key="script-structure-container"):
-        from src.tasks.script import iter_runnable_scripts
+        from src.ops.tasks.script import iter_runnable_scripts
 
         items = SC.path_items
         available = {runner.script_key: runner for runner in iter_runnable_scripts(items)}

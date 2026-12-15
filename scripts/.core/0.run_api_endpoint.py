@@ -9,7 +9,7 @@
 from typing import Any
 
 from src.api.contract import APIEndpoint
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 def main(qualname: str = "", **kwargs: Any) -> Any:
     endpoint = APIEndpoint.from_qualname(qualname)
@@ -25,6 +25,6 @@ def main(qualname: str = "", **kwargs: Any) -> Any:
 
 
 if __name__ == "__main__":
-    from src.tasks import BackendTaskRecorder
+    from src.ops.tasks import BackendTaskRecorder
 
     raise SystemExit(main(**BackendTaskRecorder.parse_kwargs({})).exit_code)

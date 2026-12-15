@@ -15,7 +15,7 @@ from src.api.task_monitor.remote import publish_once
 from src.api.task_monitor.remote_archive import TaskArchive
 from src.api.task_monitor.remote_transport import Publisher, RETENTION, handoff_path, task_key
 from src.api.task_monitor.web_api import TaskCenter
-from src.automation.artifact_exchange.core import Config, receive
+from src.ops.artifact_exchange.core import Config, receive
 from src.shared.file_ops import atomic_json
 from tests.task_monitor.test_core import _create_database
 

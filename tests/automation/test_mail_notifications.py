@@ -16,11 +16,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.automation import watchdog
-from src.automation.artifact_exchange import core, mail_spool
-from src.automation.artifact_exchange.research import CURRENT_TASK
-from src.proj.util.script.autorun import AutoRunTask
-from src.proj.util.script.script_tool import ScriptTool
+from src.ops import watchdog
+from src.ops.artifact_exchange import core, mail_spool
+from src.ops.artifact_exchange.research import CURRENT_TASK
+from src.ops.tasks.autorun import AutoRunTask
+from src.ops.tasks.script_tool import ScriptTool
 from src.proj.util.web import emailer
 from src.proj.util.web.emailer import Email
 from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
@@ -57,7 +57,7 @@ class MailNotificationTest(unittest.TestCase):
         return stats
 
     def test_git_archive_before_patch_is_independent_of_smtp_retry(self):
-        from src.automation.scheduling import git_update
+        from src.ops.scheduling import git_update
 
         result = dict(before='a' * 40, after='b' * 40, changed_files=['worker.py'])
         with (
@@ -105,7 +105,7 @@ class MailNotificationTest(unittest.TestCase):
         ledger, = self.pub.state.glob('outbox/*/delivery.json')
         package = json.loads(ledger.read_text())['id']
         (self.share / '.stfolder').mkdir()
-        with patch('src.automation.artifact_exchange.mail_spool.time.time', return_value=4e9), \
+        with patch('src.ops.artifact_exchange.mail_spool.time.time', return_value=4e9), \
                 patch('src.proj.env.MACHINE.emailable', False):
             stats = self.run_archive_worker()
         self.assertEqual(stats['published'], 1)
@@ -131,7 +131,7 @@ class MailNotificationTest(unittest.TestCase):
         archive, = self.pub.inbox.glob('*/*/*.zip')
         saved = archive.read_bytes()
         item, = self.received()
-        with patch('src.automation.artifact_exchange.mail_spool.time.time', return_value=4e9):
+        with patch('src.ops.artifact_exchange.mail_spool.time.time', return_value=4e9):
             self.assertEqual(mail_spool.deliver_pending(self.outbox)['published'], 1)
         archive.parent.mkdir(parents=True, exist_ok=True)
         archive.write_bytes(saved)
@@ -348,10 +348,10 @@ class MailNotificationTest(unittest.TestCase):
             receiver = Recorder()
             tool.autorun_task = receiver
             tool.backend_recorder = lambda func: func
-            with patch('src.automation.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
-                    patch('src.automation.scheduling.runner.inherited_lock', return_value=True), \
-                    patch('src.proj.util.script.script_tool._resolve_script_header_path', return_value=Path('script.py')), \
-                    patch('src.tasks.ScriptHeader.read_from_file',
+            with patch('src.ops.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
+                    patch('src.ops.scheduling.runner.inherited_lock', return_value=True), \
+                    patch('src.ops.tasks.script_tool._resolve_script_header_path', return_value=Path('script.py')), \
+                    patch('src.ops.tasks.ScriptHeader.read_from_file',
                           return_value=SimpleNamespace(mail_sync=True, email=False)):
                 wrapped = tool(lambda: 'done')
                 first, _ = wrapped(**runtime)
@@ -368,7 +368,7 @@ class MailNotificationTest(unittest.TestCase):
         self.assertTrue(decorator['mail_sync'])
 
     def test_cli_and_programmatic_notification_settings_share_the_real_recorder(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
 
         tool = ScriptTool('training', email=True)
         with patch('sys.argv', ['train.py', '--email=0', '--mail_sync=true']):
@@ -413,7 +413,7 @@ class MailNotificationTest(unittest.TestCase):
         setattr(error, 'mail_stage', 'submit')
         self.smtp.side_effect = [error, None, None]
         with patch('src.res.rl_experimental.bundle._parts', return_value=({'run_id': 'run'}, parts)), \
-                patch('src.automation.artifact_exchange.research.bundle_delivery', return_value=None):
+                patch('src.ops.artifact_exchange.research.bundle_delivery', return_value=None):
             send_bundle(metadata)
             for ledger in self.outbox.glob('.external/*/payload/manifest.json'):
                 state = json.loads(ledger.read_text())

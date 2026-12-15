@@ -31,7 +31,7 @@ class ExperimentsTest(unittest.TestCase):
             event.write_text('')
             os.utime(event, (1800000000 if name == 'older' else 500, 1800000000 if name == 'older' else 500))
         paths = SimpleNamespace(model=model, model_archive=model / 'archive', optuna=self.root / 'optuna')
-        from src.automation.artifact_exchange.core import Config
+        from src.ops.artifact_exchange.core import Config
 
         root = self.root.resolve()
         exchange = Config(shared_root=root / 'share', state=root / 'exchange', results=root / 'results')

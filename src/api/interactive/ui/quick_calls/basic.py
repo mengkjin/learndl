@@ -6,7 +6,7 @@ from __future__ import annotations
 from abc import abstractmethod , ABCMeta
 from typing import Literal , TypeAlias , Any , get_args
 
-from src.proj.util.shell.util import DoneActionType
+from src.ops.terminal.util.pausing import DoneActionType
 from src.shared.project_root import checkout_python
 from src.api.interactive.ui.components.operations import ButtonOperation
 
@@ -79,7 +79,7 @@ class QuickCallButton(ButtonOperation , metaclass = QuickCallButtonMeta):
     def call_shell_run(self) -> None:
         """Call the shell run."""
         from src.proj.env.path import PATH
-        from src.proj.util.shell import Shell
+        from src.ops.terminal import Shell
         script_strings = self.script_string().strip().split('\n')
         script_string = ';'.join([s.strip() for s in script_strings])
         Shell.open(

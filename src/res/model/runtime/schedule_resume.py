@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import re
-import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import yaml
 
@@ -56,7 +55,8 @@ def find_schedule_runs(schedule_name: str, *, short_test: bool | None = None) ->
 
 
 def select_schedule_run(schedule_name: str, *, short_test: bool | None = None,
-                        policy: str = 'interactive') -> ModelPath:
+                        policy: str = 'interactive',
+                        selector: Callable[[str, tuple[str, ...]], str | None] | None = None) -> ModelPath:
     if policy not in ('interactive', 'latest'):
         raise ValueError(f'Unknown resume selection policy: {policy}')
     candidates = find_schedule_runs(schedule_name, short_test=short_test)
@@ -67,20 +67,15 @@ def select_schedule_run(schedule_name: str, *, short_test: bool | None = None,
     if policy == 'latest':
         return max(candidates, key=lambda model: (model.model_name_index, model.full_name))
     labels = {str(model.base): model for model in candidates}
-    if sys.stdin is None or not sys.stdin.isatty():
+    if selector is None:
         raise ValueError(
             f'Multiple training directories for [{schedule_name}]; select one interactively '
             f'or pass an explicit base_path: {", ".join(labels)}'
         )
-    from src.proj.util.cli import AskFor
-    flag = AskFor.Options(
-        list(labels), confirm=True, multiple=False,
-        title=f'Choose the existing training directory for [{schedule_name}]',
-        help_description='Resume the saved configuration in the selected directory. No directory is chosen by age.',
-    )
-    if not flag.valid or flag.result not in labels:
+    chosen = selector(schedule_name, tuple(labels))
+    if chosen is None or chosen not in labels:
         raise InterruptedError(f'Resume directory selection cancelled for [{schedule_name}]')
-    return labels[flag.result]
+    return labels[chosen]
 
 
 def validate_saved_configs(model: ModelPath, *, boost_head: str | None = None) -> None:

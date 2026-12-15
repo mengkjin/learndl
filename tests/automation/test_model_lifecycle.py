@@ -2,7 +2,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
-from src.automation.scheduling.idle_worklist import _defer_retired_requests
+from src.ops.scheduling.idle_worklist import _defer_retired_requests
 
 
 class LifecycleQueueTest(TestCase):

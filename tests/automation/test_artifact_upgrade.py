@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive, retry
-from src.automation.version_patch import load_patch_support
+from src.ops.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive, retry
+from src.ops.version_patch import load_patch_support
 
 mail_backfill = load_patch_support('0.7.2', 'mail_backfill')
 result_layout = load_patch_support('0.7.2', 'result_layout')
@@ -43,7 +43,7 @@ class ArtifactUpgradeTest(unittest.TestCase):
         canonical.rename(legacy)
         before = (target / 'source.json').read_bytes()
         self.assertEqual(synced_sources(self.rec.results)['tensorboard'][0]['path'], str(legacy))
-        from src.automation.artifact_exchange.core import _target
+        from src.ops.artifact_exchange.core import _target
         current = target
         target = _target(json.loads((current/'source.json').read_text()), self.rec)
         target.parent.mkdir(parents=True)
@@ -135,8 +135,8 @@ class ArtifactUpgradeTest(unittest.TestCase):
     def test_factor_residual_patch_moves_local_archive_and_received_results(self):
         from runpy import run_path
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.core import _verify_target
-        from src.automation.version_patch import ROOT
+        from src.ops.artifact_exchange.core import _verify_target
+        from src.ops.version_patch import ROOT
 
         self.shared.joinpath('.stfolder').mkdir()
         source = self.root / 'package/factor_residual'
@@ -151,7 +151,7 @@ class ArtifactUpgradeTest(unittest.TestCase):
         _verify_target(batch, json.loads(manifest))
 
         # Also emulate the layout of a batch received before updating.
-        from src.automation.artifact_exchange.core import _target
+        from src.ops.artifact_exchange.core import _target
         current = batch
         batch = _target(json.loads((current/'source.json').read_text()), self.rec)
         batch.parent.mkdir(parents=True)

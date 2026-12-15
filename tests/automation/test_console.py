@@ -8,7 +8,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from src.automation.console import logger
+from src.ops.console import logger
 
 __all__ = ['ConsoleTest']
 
@@ -29,7 +29,7 @@ class ConsoleTest(unittest.TestCase):
     def test_bootstrap_does_not_import_project(self):
         result = subprocess.run(
             [sys.executable, '-c',
-             'import sys; from src.automation.console import logger; '
+             'import sys; from src.ops.console import logger; '
              'assert "src.proj" not in sys.modules; logger.info("ready")'],
             capture_output=True, text=True, check=True,
         )

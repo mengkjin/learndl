@@ -114,7 +114,7 @@ class HtmlCatcher(OutputCatcher):
             self.__class__.PrimaryInstance = None
 
     def __enter__(self):
-        from src.proj.util.cli.session import git_head
+        from src.shared.git import git_head
 
         self.set_instance()
         self.start_time = datetime.now()

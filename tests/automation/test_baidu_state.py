@@ -12,8 +12,8 @@ from zipfile import ZipFile
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from src.automation.baidu_backup.state_bundle import BasePoint, StateSource, capture_state, inspect_state
-from src.automation.baidu_backup.state_crypto import open_state, seal_state, verify_seal
+from src.ops.baidu_backup.state_bundle import BasePoint, StateSource, capture_state, inspect_state
+from src.ops.baidu_backup.state_crypto import open_state, seal_state, verify_seal
 
 
 class StateBundleTest(unittest.TestCase):
@@ -89,8 +89,8 @@ class StateBundleTest(unittest.TestCase):
         from dataclasses import asdict
         from hashlib import sha256
 
-        from src.automation.baidu_backup.state_publish import completed_point, publish_state, verify_base
-        from src.automation.baidu_backup.remote import RemoteError
+        from src.ops.baidu_backup.state_publish import completed_point, publish_state, verify_base
+        from src.ops.baidu_backup.remote import RemoteError
         from tests.automation.test_baidu_backup import Cloud
 
         with TemporaryDirectory() as directory:
@@ -133,9 +133,9 @@ class StateBundleTest(unittest.TestCase):
 
         from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
-        from src.automation.artifact_exchange.core import Config
-        from src.automation.backup_state_export import main
-        from src.automation.remote_operations.service import receipt_database
+        from src.ops.artifact_exchange.core import Config
+        from src.ops.backup_state_export import main
+        from src.ops.remote_operations.service import receipt_database
 
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -169,9 +169,9 @@ class StateBundleTest(unittest.TestCase):
             backup = root / 'backup'
             point = BasePoint(11, '5' * 32, '6' * 64)
             with (patch('src.proj.PATH', SimpleNamespace(main=root, runtime=runtime, app_db=root / 'app', lc_machine=root / 'machine')),
-                  patch('src.automation.backup_state_export.Config.load', return_value=config),
-                  patch('src.automation.backup_state_export.state_dir', return_value=backup),
-                  patch('src.automation.backup_state_export.subprocess.run',
+                  patch('src.ops.backup_state_export.Config.load', return_value=config),
+                  patch('src.ops.backup_state_export.state_dir', return_value=backup),
+                  patch('src.ops.backup_state_export.subprocess.run',
                         return_value=CompletedProcess(['git'], 0, '7' * 40, ''))):
                 self.assertEqual(main(['--base-sequence', '11', '--base-id', point.batch_id,
                     '--base-sha256', point.manifest_sha256, '--recovery-public', str(public_path),
@@ -213,8 +213,8 @@ class StateBundleTest(unittest.TestCase):
     def test_source_map_includes_only_the_active_rollback_journal_and_known_tickets(self):
         import json
 
-        from src.automation.artifact_exchange.core import Config
-        from src.automation.backup_state_export import ledger_sources
+        from src.ops.artifact_exchange.core import Config
+        from src.ops.backup_state_export import ledger_sources
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -247,8 +247,8 @@ class StateBundleTest(unittest.TestCase):
     def test_state_tick_retries_same_sealed_candidate_and_paces_capture(self):
         from unittest.mock import patch
 
-        from src.automation.baidu_backup.remote import RemoteError
-        from src.automation.baidu_backup.state_tick import state_tick
+        from src.ops.baidu_backup.remote import RemoteError
+        from src.ops.baidu_backup.state_tick import state_tick
         from tests.automation.test_baidu_backup import Cloud
 
         with TemporaryDirectory() as directory:
@@ -262,10 +262,10 @@ class StateBundleTest(unittest.TestCase):
             sealed.write_bytes(b'fixture')
             for key in ('state-recovery.pub', 'state-signing.pub', 'state-signing.key'):
                 (root / key).touch()
-            with (patch('src.automation.baidu_backup.state_tick._capture', return_value=identity) as capture,
-                  patch('src.automation.baidu_backup.state_tick.publish_retained_state',
+            with (patch('src.ops.baidu_backup.state_tick._capture', return_value=identity) as capture,
+                  patch('src.ops.baidu_backup.state_tick.publish_retained_state',
                         side_effect=[RemoteError('simulated interruption'), {'sha256': identity}]) as publish,
-                  patch('src.automation.baidu_backup.state_tick.time', return_value=1000.0) as clock):
+                  patch('src.ops.baidu_backup.state_tick.time', return_value=1000.0) as clock):
                 state_tick(config, cloud, point)
                 capture.assert_not_called()
                 (root / 'state-enabled').touch()
@@ -290,8 +290,8 @@ class StateBundleTest(unittest.TestCase):
         import json
         from hashlib import sha256
 
-        from src.automation.baidu_backup.state_publish import publish_state
-        from src.automation.baidu_backup.state_recover import recover_state
+        from src.ops.baidu_backup.state_publish import publish_state
+        from src.ops.baidu_backup.state_recover import recover_state
         from tests.automation.test_baidu_backup import Cloud
 
         with TemporaryDirectory() as temporary:
@@ -350,7 +350,7 @@ class StateBundleTest(unittest.TestCase):
                 recover_state(cloud, 1, commit['sha256'], recipient, signer.public_key(),
                               destination, source_host='source-linux', reserved=[reserved])
     def test_prediction_recovery_reconciliation_checks_keys_before_numbers(self):
-        from src.automation.backup_prediction_check import compare_predictions, main
+        from src.ops.backup_prediction_check import compare_predictions, main
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

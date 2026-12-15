@@ -7,7 +7,7 @@ from html import unescape
 from pathlib import PurePosixPath
 import re
 
-from src.automation.artifact_exchange.model_metadata import read_inventory
+from src.ops.artifact_exchange.model_metadata import read_inventory
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import PROPERTY_FILE, read_properties
 

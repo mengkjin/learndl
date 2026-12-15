@@ -9,7 +9,7 @@ from functools import cached_property
 from typing import Any  , Self
 from collections.abc import Generator
 
-from src.automation.artifact_exchange.production import batched
+from src.ops.artifact_exchange.production import batched
 from src.proj import CALENDAR , Base , Dates
 from src.res.factor.core import StockFactor , Benchmark , Portfolio , PortfolioAccountManager , AlphaModel
 from src.res.factor.fmp import PortfolioBuilder , parse_full_name , get_port_index

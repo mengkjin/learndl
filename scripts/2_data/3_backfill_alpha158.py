@@ -30,7 +30,7 @@
 """Run the same Alpha158 publication path as daily and continuous maintenance."""
 from __future__ import annotations
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 __all__ = ['main']
 

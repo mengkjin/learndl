@@ -10,7 +10,7 @@ from src.api.interactive.ui.session_control import SC
 from src.api.interactive.ui.components.operations import ButtonOperation
 
 if TYPE_CHECKING:
-    from src.tasks import TaskItem , ScriptRunner
+    from src.ops.tasks import TaskItem , ScriptRunner
 
 __all__ = ['ControlPanelButton']
 
@@ -180,7 +180,7 @@ class ControlGitClearPullButton(ControlPanelButton):
         if MACHINE.platform_coding:
             raise ValueError(f"Git Pull is not available on coding platform {MACHINE.name}")
         SC.bump_backend_refresh_epoch()
-        from src.api.calls.source_code import GitClearPull
+        from src.api.cli.source_code import GitClearPull
         GitClearPull.go(verbose_level=1)
         st.rerun()
 
@@ -234,7 +234,7 @@ class ControlGitClearPullRunButton(ControlPanelButton):
         }
         SC.bump_backend_refresh_epoch()
         try:
-            from src.api.calls.source_code import GitClearPull
+            from src.api.cli.source_code import GitClearPull
             GitClearPull.go(verbose_level=1)
         except Exception:
             st.session_state.pop('pending_pull_and_run', None)

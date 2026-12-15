@@ -105,6 +105,7 @@ class BaseTrainer(BasePipeline):
         self.test_plot_written = False
         self._use_data = use_data
         self._resume_build: dict[str, str] | None = kwargs.pop('resume_build', None)
+        self._resume_selector: Callable[[str, tuple[str, ...]], str | None] | None = kwargs.pop('resume_selector', None)
         self._kwargs = kwargs
 
     def __bool__(self): 
@@ -114,7 +115,7 @@ class BaseTrainer(BasePipeline):
         return f'{self.__class__.__name__}(path={self.base_path})'
 
     def init_config(self, *, before_prepare=None) -> None:
-        from src.automation.scheduling.training_maintenance import configure_resume
+        from src.ops.scheduling.training_maintenance import configure_resume
 
         config_kwargs = dict(self._config_kwargs)
         model_kwargs = dict(self._kwargs)
@@ -145,7 +146,7 @@ class BaseTrainer(BasePipeline):
             selected = config_kwargs.get('base_path')
             model_path = ModelPath(selected) if selected else select_schedule_run(
                 config_kwargs['schedule_name'], short_test=self._kwargs.get('short_test'),
-                policy=model_kwargs.get('resume_selection', 'interactive'))
+                policy=model_kwargs.get('resume_selection', 'interactive'), selector=self._resume_selector)
             config_kwargs['base_path'] = model_path
             model_kwargs['short_test'] = model_path.is_short_test
             # Save the choice even if validation/setup fails, so retry never picks another run.
@@ -328,11 +329,11 @@ class BaseTrainer(BasePipeline):
     def main_process(self):
         """Main stage of data & fit & test"""
         from contextlib import ExitStack
-        from src.automation.scheduling import training_scheduler
-        from src.automation.scheduling.training_maintenance import checkpoint, checkpoint_group
+        from src.ops.scheduling import training_scheduler
+        from src.ops.scheduling.training_maintenance import checkpoint, checkpoint_group
         from src.proj.util.script.fit_lock import FitLockNN
 
-        from src.automation.scheduling.model_update_notifications import mark_phase
+        from src.ops.scheduling.model_update_notifications import mark_phase
 
         mark_phase('setup')
 
@@ -353,12 +354,12 @@ class BaseTrainer(BasePipeline):
             leases.callback(self.data.clear_disk_batches)
             from src.proj.db.io.async_saver import AsyncSaver
             from src.proj.util.memory_tracker import ProcessMemoryTracker
-            from src.automation.artifact_exchange.research import model_run
+            from src.ops.artifact_exchange.research import model_run
             tracker_label = self.config.model_name or self.config.full_module_name
             from src.res.model.runtime.lifecycle import ModelLifecycle
             from src.res.model.runtime.hidden_source import resolve_hidden_sources
             from src.res.model.runtime.hidden_provenance import lock_inputs
-            from src.automation.scheduling.training_maintenance import validate_active_checkpoint
+            from src.ops.scheduling.training_maintenance import validate_active_checkpoint
             from .resume_evaluation import EvaluationResume
             with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
                 if self._resume_build is not None:
@@ -512,9 +513,9 @@ class BaseTrainer(BasePipeline):
         """stage of fitting"""
         self.memory_tracker.mark('stage_fit_start')
         from src.res.model.runtime.model_properties import track_phase
-        from src.automation.scheduling.training_maintenance import checkpoint, checkpoint_group
+        from src.ops.scheduling.training_maintenance import checkpoint, checkpoint_group
 
-        from src.automation.scheduling.model_update_notifications import completed_node
+        from src.ops.scheduling.model_update_notifications import completed_node
 
         with (FitLock.trainer_guard(try_cuda=self.config.try_cuda,
                                     respect_production=bool(self.config.lifecycle_promotion) or checkpoint_group() is not None),
@@ -597,7 +598,7 @@ class BaseTrainer(BasePipeline):
         self.memory_tracker.mark('stage_test_start')
         self.config.apply_inference_device('test')
         from src.res.model.runtime.model_properties import track_phase
-        from src.automation.scheduling.training_maintenance import checkpoint
+        from src.ops.scheduling.training_maintenance import checkpoint
 
         with self.logger.paragraph('Stage [Test]' , 2), track_phase(self, 'last_test'):
             self.config.log_operation('test' , 'start')
@@ -656,7 +657,7 @@ class BaseTrainer(BasePipeline):
             match self.status.stage:
                 case 'fit':
                     from src.res.model.runtime.lifecycle import ModelLifecycle
-                    from src.automation.scheduling.training_maintenance import validate_remaining_nodes
+                    from src.ops.scheduling.training_maintenance import validate_remaining_nodes
                     pending = set(ModelLifecycle.pending_nodes(
                         self, model_iter, protect_recorded=self._resume_build is not None))
                     validate_remaining_nodes(model_iter, pending)

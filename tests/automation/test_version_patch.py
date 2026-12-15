@@ -17,13 +17,13 @@ from unittest.mock import Mock, patch
 
 import portalocker
 
-from src.automation import version_patch as version
-from src.automation import upgrade_requests
-from src.automation.scheduling import autofix, calendar_lanes, channels, git_update, priority, runner
-from src.automation.scheduling.autofix_store import Store, initialize
-from src.automation.scheduling import maintenance_gate, worker_bootstrap
-from src.automation.scheduling import idle_worklist as idle
-from src.automation.scheduling.runtime import RunStore
+from src.ops import version_patch as version
+from src.ops import upgrade_requests
+from src.ops.scheduling import autofix, calendar_lanes, channels, git_update, priority, runner
+from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling import maintenance_gate, worker_bootstrap
+from src.ops.scheduling import idle_worklist as idle
+from src.ops.scheduling.runtime import RunStore
 
 __all__ = ['VersionPatchTest']
 
@@ -235,7 +235,7 @@ class VersionPatchTest(unittest.TestCase):
         self.assertEqual(version.status(self.root, self.runtime)['records'], [])
 
     def test_empty_ledger_requires_verified_catalog_idle_worker_and_no_service_journal(self):
-        from src.automation.patch_services import PatchServices
+        from src.ops.patch_services import PatchServices
 
         self.release('0.7.2')
         with self.assertRaises(version.MigrationError):
@@ -254,7 +254,7 @@ class VersionPatchTest(unittest.TestCase):
         self.assertEqual(version.status(self.root, self.runtime)['applied'], '0.7.1')
 
     def test_project_upgrade_checks_installation_while_background_patch_waits_for_reader(self):
-        from src.automation.scheduling import install_flow, installer
+        from src.ops.scheduling import install_flow, installer
 
         self.git_worker(self.control())
         self.release('0.7.2')
@@ -298,7 +298,7 @@ class VersionPatchTest(unittest.TestCase):
             self.assertNotEqual(new_plan['id'], plan['id'])
 
     def test_monitor_rejects_non_platform_managed_host_even_with_recent_worker_heartbeat(self):
-        from src.automation.scheduling import config
+        from src.ops.scheduling import config
         from src.proj import MACHINE
 
         self.release('0.7.2')
@@ -443,9 +443,9 @@ def verify(ctx): return True
         config = {'scheduler_version': 3, 'version_patch': True}
         self.enterContext(patch.object(git_update, 'runtime_dir', return_value=self.scheduling))
         self.enterContext(patch.object(git_update, 'training_blocker', return_value=None))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate.permit', side_effect=lambda **_: nullcontext()))
-        self.enterContext(patch('src.automation.scheduling.autofix_store.state_dir', return_value=store.directory))
-        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value=config))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate.permit', side_effect=lambda **_: nullcontext()))
+        self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=store.directory))
+        self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value=config))
         self.enterContext(patch.object(priority, 'enabled', return_value=True))
 
     def test_model_rename_and_data_move_across_versions(self):
@@ -534,13 +534,13 @@ def verify(ctx):
     def test_monitor_publishes_while_exclusive_then_reports_failure_and_retry(self):
         from src.api.task_monitor import patch_progress
         from src.api.task_monitor.remote import task_key
-        from src.automation.artifact_exchange import share
+        from src.ops.artifact_exchange import share
         from src.shared.file_ops import atomic_json
 
         self.release('0.7.2')
         script = self.patch_file('0.7.2', '001_wait', """
 import time
-from src.automation.console import logger
+from src.ops.console import logger
 def apply(ctx):
     logger.info('older output %s', 'x' * 20000)
     logger.info('Copied batch 3/8')
@@ -663,9 +663,9 @@ def verify(ctx):
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
         self.enterContext(patch.object(priority, 'enabled', return_value=True))
         self.enterContext(patch.object(channels, 'enabled', return_value=True))
-        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value={'version_patch': True}))
-        self.enterContext(patch('src.automation.scheduling.config.runtime_dir', return_value=self.scheduling))
-        self.enterContext(patch('src.automation.scheduling.install_request.directory', return_value=control.parent / 'installation'))
+        self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value={'version_patch': True}))
+        self.enterContext(patch('src.ops.scheduling.config.runtime_dir', return_value=self.scheduling))
+        self.enterContext(patch('src.ops.scheduling.install_request.directory', return_value=control.parent / 'installation'))
 
     def test_manual_script_stops_on_failed_patch_and_restarts_after_repair(self):
         control = self.control().directory
@@ -707,15 +707,15 @@ def verify(ctx):
 import sys
 from pathlib import Path
 from unittest.mock import patch
-from src.automation.scheduling import channels, config, maintenance_gate, priority
-from src.proj.util.script import ScriptTool
+from src.ops.scheduling import channels, config, maintenance_gate, priority
+from src.ops.tasks import ScriptTool
 
 root, control, scheduling = map(Path, sys.argv[1:])
 with (patch.object(maintenance_gate, 'ROOT', root), patch.object(maintenance_gate, 'state_dir', return_value=control),
       patch.object(config, 'runtime_dir', return_value=scheduling),
       patch.object(config, 'installed_config', return_value={'version_patch': True}),
       patch.object(channels, 'enabled', return_value=True), patch.object(priority, 'enabled', return_value=True),
-      patch('src.automation.scheduling.install_request.directory', return_value=control.parent / 'installation')):
+      patch('src.ops.scheduling.install_request.directory', return_value=control.parent / 'installation')):
     tool = ScriptTool('patch_admission_fixture')
 
     @tool
@@ -799,7 +799,7 @@ with (patch.object(maintenance_gate, 'ROOT', root), patch.object(maintenance_gat
         self.release('0.7.2')
         support = self.patch_file('0.7.2', 'support/helper', 'VALUE = "verified"\n')
         self.patch_file('0.7.2', '001_use_support', """
-from src.automation.version_patch import load_patch_support
+from src.ops.version_patch import load_patch_support
 
 def apply(ctx):
     helper = load_patch_support('0.7.2', 'helper', root=ctx.root)
@@ -983,7 +983,7 @@ def verify(ctx):
             'idle_worklist': {'enabled': True}}}}))
         self.enterContext(patch.object(idle, 'idle_reason', return_value=None))
         self.enterContext(patch.object(idle, 'candidate', return_value=request))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()))
         launch = self.enterContext(patch.object(idle, '_launch', return_value=0))
 
         def assert_waiting(reason):
@@ -1039,9 +1039,9 @@ def verify(ctx):
         self.enterContext(patch.object(calendar_lanes, 'require_installed_config', return_value=config))
         self.enterContext(patch.object(calendar_lanes, 'RunStore', return_value=runs))
         self.enterContext(patch.object(channels, 'enabled', return_value=True))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate.configured', return_value=True))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()))
-        self.enterContext(patch('src.automation.scheduling.runtime.process_cgroup', return_value='/learndl-autofix.service'))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate.configured', return_value=True))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()))
+        self.enterContext(patch('src.ops.scheduling.runtime.process_cgroup', return_value='/learndl-autofix.service'))
         self.enterContext(patch.object(runner, 'installed_config', return_value=None))
         launch = self.enterContext(patch.object(runner, '_run', return_value=runner.CalendarExit(0)))
         controls.register([{'id': 'test-repair', 'script': 'scripts/test.py'}], 'fixture')
@@ -1140,7 +1140,7 @@ sys.stdin.buffer.read()
             self.assertEqual(children[0].returncode, 0)
 
     def test_upstream_plan_is_visible_while_local_patch_waits_for_live_reader(self):
-        from src.automation.scheduling import remote_upgrade
+        from src.ops.scheduling import remote_upgrade
 
         self.git_worker(self.control())
         self.release('0.7.2')
@@ -1184,7 +1184,7 @@ sys.stdin.buffer.read()
                          ('stale', sample.get('sampled_at'), sample.get('pending_patches', [])))
 
     def test_upstream_version_survives_unreadable_patch_ledger(self):
-        from src.automation.scheduling import remote_upgrade
+        from src.ops.scheduling import remote_upgrade
 
         revision = self.git('rev-parse', 'HEAD').decode().strip()
         with patch.object(version, 'connect', side_effect=version.sqlite3.OperationalError('database busy')):
@@ -1195,7 +1195,7 @@ sys.stdin.buffer.read()
         self.assertNotIn('pending_patches', sample)
 
     def test_malformed_committed_timeout_leaves_upstream_list_unconfirmed(self):
-        from src.automation.scheduling import remote_upgrade
+        from src.ops.scheduling import remote_upgrade
 
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_patch', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
@@ -1383,7 +1383,7 @@ sys.stdin.buffer.read()
               patch.object(sys, 'path', sys.path.copy()),
               patch.object(worker_bootstrap.runpy, 'run_module') as load):
             worker_bootstrap.main()
-            load.assert_called_once_with('src.automation.scheduling.runner', run_name='__main__')
+            load.assert_called_once_with('src.ops.scheduling.runner', run_name='__main__')
             load.reset_mock()
             self.assertEqual(self.apply()['status'], 'blocked')
             sys.argv = ['bootstrap', 'lane', 'daily_update']
@@ -1394,7 +1394,7 @@ sys.stdin.buffer.read()
                     worker_bootstrap.main()
                     load.assert_not_called()
                 worker_bootstrap.main()
-                load.assert_called_once_with('src.automation.watchdog', run_name='__main__')
+                load.assert_called_once_with('src.ops.watchdog', run_name='__main__')
                 load.reset_mock()
 
     def test_verified_git_checkout_stays_blocked_on_failure_but_allows_mail(self):
@@ -1405,7 +1405,7 @@ sys.stdin.buffer.read()
         (control / 'worker-settings.json').write_text(json.dumps({'runtime': str(self.scheduling)}))
         (self.scheduling / 'installed.json').write_text('{"scheduler_version": 3}')
         with (patch.object(priority, 'enabled', return_value=True),
-              patch('src.automation.scheduling.autofix_store.state_dir', return_value=control),
+              patch('src.ops.scheduling.autofix_store.state_dir', return_value=control),
               patch.object(git_update, 'repository_blocker', return_value=None)):
             result = git_update._admitted_update(self.root, {}, migrate=lambda: {'status': 'blocked', 'reason': 'test'})
             self.assertEqual(result['status'], 'blocked')
@@ -1431,7 +1431,7 @@ sys.stdin.buffer.read()
         self.assertIn('retry 0.7.2/001', sender.call_args.args[1])
 
     def test_ready_interface_recovery_defers_without_poisoning_next_patch(self):
-        from src.automation.patch_services import PatchServices
+        from src.ops.patch_services import PatchServices
 
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_apply', 'def apply(ctx): pass\ndef verify(ctx): return True\n')
@@ -1440,8 +1440,11 @@ sys.stdin.buffer.read()
         services.journal.parent.mkdir(parents=True, exist_ok=True)
         services.journal.write_text('{}')
         services.state_data = {'phase': 'ready', 'services': {}, 'experiments': [], 'restored': [], 'mappings': {}}
-        with (patch.object(version, 'ROOT', self.root),
-              patch('src.automation.patch_services.PatchServices', return_value=services),
+        # The temporary checkout contains the patch and version file only.
+        # Let the real child process import the runner from the tested checkout.
+        with (patch.dict(os.environ, PYTHONPATH=str(version.ROOT)),
+              patch.object(version, 'ROOT', self.root),
+              patch('src.ops.patch_services.PatchServices', return_value=services),
               patch.object(services, 'collect_paths'),
               patch.object(services, 'restore', return_value={'errors': {'cli': 'recovering'}}) as restore):
             self.assertTrue(services.reconcile_needed())
@@ -1471,7 +1474,7 @@ sys.stdin.buffer.read()
             self.assertEqual(state['records'][0]['attempt'], 1)
 
     def test_interfaces_stay_available_during_patch_failure_and_retry(self):
-        from src.automation.patch_services import PatchServices, interface_operation
+        from src.ops.patch_services import PatchServices, interface_operation
 
         self.release('0.7.2')
         self.patch_file('0.7.2', '001_apply', 'def apply(ctx): pass\ndef verify(ctx): return True\n')

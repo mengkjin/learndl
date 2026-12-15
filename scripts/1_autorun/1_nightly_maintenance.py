@@ -4,15 +4,15 @@
 # mode: shell
 
 def main(**kwargs):
-    from src.automation.scheduling.runner import supervise_nightly_script
+    from src.ops.scheduling.runner import supervise_nightly_script
 
     # The Hub imports main in its own process; only forward options for this script.
     args = None if __name__ == '__main__' else [f'--{key}={value}' for key, value in kwargs.items()]
     supervise_nightly_script('nightly_maintenance', script_args=args)
 
     from src.proj import CALENDAR
-    from src.proj.util.script import ScriptTool
-    from src.automation.nightly_maintenance import run
+    from src.ops.tasks import ScriptTool
+    from src.ops.nightly_maintenance import run
     task = ScriptTool('nightly_maintenance', CALENDAR.today(), lock_name='rcquant_sec_backfill')
     return task(run)(**kwargs)
 

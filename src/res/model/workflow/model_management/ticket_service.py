@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import sys
 
-from src.automation.artifact_exchange.core import Config
-from src.automation.console import logger
+from src.ops.artifact_exchange.core import Config
+from src.ops.console import logger
 
 from .inventory import management_context
 from .tickets import LIMIT, TicketPeer, TicketStore, service_tick
@@ -30,8 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         try:
             if config.role == 'publisher':
-                from src.automation.scheduling.config import runtime_dir
-                from src.automation.version_patch import CodeBusy, business_lease
+                from src.ops.scheduling.config import runtime_dir
+                from src.ops.version_patch import CodeBusy, business_lease
 
                 try:
                     with business_lease(runtime_dir()):

@@ -15,11 +15,11 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from src.automation.baidu_backup.capture import Changed, capture, excluded, fingerprint, group, open_source, source_fingerprint
-from src.automation.baidu_backup.cli import main
-from src.automation.baidu_backup.remote import Baidu, RemoteError
-from src.automation.baidu_backup.restore import catalog, restore
-from src.automation.baidu_backup.worker import Worker, weekly_slot
+from src.ops.baidu_backup.capture import Changed, capture, excluded, fingerprint, group, open_source, source_fingerprint
+from src.ops.baidu_backup.cli import main
+from src.ops.baidu_backup.remote import Baidu, RemoteError
+from src.ops.baidu_backup.restore import catalog, restore
+from src.ops.baidu_backup.worker import Worker, weekly_slot
 
 
 class Cloud(Baidu):
@@ -69,8 +69,8 @@ class Cloud(Baidu):
 
 class BackupTest(unittest.TestCase):
     def test_packaged_backup_obeys_business_pause_even_without_credentials(self):
-        from src.automation.scheduling import autofix_store, backup_service
-        from src.automation.scheduling.task_pause import control
+        from src.ops.scheduling import autofix_store, backup_service
+        from src.ops.scheduling.task_pause import control
 
         with TemporaryDirectory() as directory:
             base = Path(directory).resolve()
@@ -93,7 +93,7 @@ class BackupTest(unittest.TestCase):
             control('resume-tasks', pauses, scope='business')
             control('pause-tasks', pauses, scope='system')
             (state / 'target').write_text('/backup')
-            with patch('src.automation.baidu_backup.cli._run', return_value=0) as run:
+            with patch('src.ops.baidu_backup.cli._run', return_value=0) as run:
                 self.assertEqual(main(['--config', str(state / 'worker.json'), 'tick']), 0)
             run.assert_called_once()
 
@@ -122,7 +122,7 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual(restore(cloud, snap['files'], base / 'restored'), 2)
                 self.assertEqual((base / 'restored' / 'data' / other.name).read_bytes(), b'revised')
                 record.unlink()
-                with patch('src.automation.baidu_backup.worker.weekly_slot', return_value='2099-01-01'):
+                with patch('src.ops.baidu_backup.worker.weekly_slot', return_value='2099-01-01'):
                     for _ in range(6):
                         worker.tick()
                 self.assertEqual(list(catalog(cloud)['files']), ['data/' + other.name])
@@ -187,7 +187,7 @@ class BackupTest(unittest.TestCase):
             (base / 'data' / 'large').write_bytes(content)
             config = {key: str(base / key) for key in ('state', 'runtime', 'models', 'data')} | {'reserve_bytes': 0}
             cloud = Cloud()
-            with patch('src.automation.baidu_backup.worker.PART', 16):
+            with patch('src.ops.baidu_backup.worker.PART', 16):
                 worker = Worker(config, cloud)
                 worker.tick()
                 worker.tick()
@@ -270,7 +270,7 @@ class BackupTest(unittest.TestCase):
                         source.rename(source.with_name('recomputed'))
                     return source_fingerprint(path, info)
 
-                with patch('src.automation.baidu_backup.worker.source_fingerprint', side_effect=replace_during_scan):
+                with patch('src.ops.baidu_backup.worker.source_fingerprint', side_effect=replace_during_scan):
                     worker.tick()
                 cloud.fail_commit = True
                 with self.assertRaises(RemoteError):
@@ -392,7 +392,7 @@ class BackupTest(unittest.TestCase):
             with open_source(path) as stream:
                 yield stream
 
-        with patch('src.automation.baidu_backup.capture.open_source', side_effect=read):
+        with patch('src.ops.baidu_backup.capture.open_source', side_effect=read):
             for _ in range(10):
                 worker.tick()
         snapshot = catalog(cloud)

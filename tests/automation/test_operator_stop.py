@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from src.automation.scheduling import runtime
-from src.automation.scheduling.runtime import RunStore, timeout_message
-from src.automation.scheduling import operator_stop
+from src.ops.scheduling import runtime
+from src.ops.scheduling.runtime import RunStore, timeout_message
+from src.ops.scheduling import operator_stop
 
 
 class OperatorStopTests(unittest.TestCase):
@@ -85,7 +85,7 @@ class OperatorStopTests(unittest.TestCase):
                 patch.object(operator_stop, 'store_for', return_value=store),
                 patch.object(operator_stop, 'members', return_value=[Mock()]),
                 patch.object(operator_stop, 'signal_members', side_effect=signal),
-                patch('src.tasks.task.TaskDatabase', return_value=database),
+                patch('src.ops.tasks.task.TaskDatabase', return_value=database),
                 patch.object(runtime, 'members', side_effect=[[Mock()], [], []]),
                 patch.object(runtime, 'signal_members'),
             ):

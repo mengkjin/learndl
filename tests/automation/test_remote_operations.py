@@ -11,10 +11,10 @@ from time import time
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import Config
-from src.automation.remote_operations.protocol import Pairing, canonical, ProtocolError, read_message
-from src.automation.remote_operations.service import OperationsClient, accept, mailbox_tick, receipt_database
-from src.automation.scheduling.host_status import FILENAME, host_directory
+from src.ops.artifact_exchange.core import Config
+from src.ops.remote_operations.protocol import Pairing, canonical, ProtocolError, read_message
+from src.ops.remote_operations.service import OperationsClient, accept, mailbox_tick, receipt_database
+from src.ops.scheduling.host_status import FILENAME, host_directory
 from src.shared.file_ops import atomic_json
 
 
@@ -48,7 +48,7 @@ class RemoteOperationsTest(unittest.TestCase):
             request_record.append(accept(self.linux, json.loads(kwargs['input'])))
             raise TimeoutExpired(args[0], 8)
 
-        with patch('src.automation.remote_operations.service.run', side_effect=interrupted):
+        with patch('src.ops.remote_operations.service.run', side_effect=interrupted):
             begun = client.submit('host.inspect')
         self.assertEqual(begun['status'], 'uncertain')
         self.assertEqual(begun['channel'], 'ssh')
@@ -71,7 +71,7 @@ class RemoteOperationsTest(unittest.TestCase):
             from subprocess import CompletedProcess
             return CompletedProcess(args[0], 0, canonical(accept(self.linux, json.loads(attempts[-1]))))
 
-        with patch('src.automation.remote_operations.service.run', side_effect=ssh):
+        with patch('src.ops.remote_operations.service.run', side_effect=ssh):
             first = client.submit('host.inspect')
             (self.share / '.stfolder').rename(self.share / '.offline')
             second = OperationsClient(self.mac).deliver(first['request_id'], prefer_ssh=None)
@@ -114,7 +114,7 @@ class RemoteOperationsTest(unittest.TestCase):
             accept(self.linux, peer.sign('request', altered))
 
     def test_forged_receipt_cannot_replace_a_valid_receipt(self):
-        from src.automation.remote_operations.protocol import canonical
+        from src.ops.remote_operations.protocol import canonical
         from src.shared.file_ops import atomic_bytes
 
         client = OperationsClient(self.mac)
@@ -129,7 +129,7 @@ class RemoteOperationsTest(unittest.TestCase):
     def test_denied_ssh_has_no_automatic_ticket_fallback(self):
         from subprocess import CompletedProcess
         client = OperationsClient(self.mac)
-        with patch('src.automation.remote_operations.service.run',
+        with patch('src.ops.remote_operations.service.run',
                    return_value=CompletedProcess(['ssh'], 2, b'', b'')):
             result = client.submit('host.inspect')
         self.assertEqual(result['status'], 'denied')
@@ -164,7 +164,7 @@ class RemoteOperationsTest(unittest.TestCase):
             atomic_json(path, {'enabled': True, 'role': config.role,
                                'source_host': config.source_host, 'state': str(config.state),
                                'shared_root': str(config.shared_root), 'results': str(config.state / 'results')})
-            return subprocess.run([sys.executable, '-m', 'src.automation.launcher', 'remote-operations', *args],
+            return subprocess.run([sys.executable, '-m', 'src.ops.launcher', 'remote-operations', *args],
                                   input=body, capture_output=True, check=True, timeout=30,
                                   env={**os.environ, 'LEARNDL_ARTIFACT_CONFIG': str(path)})
 
@@ -179,8 +179,8 @@ class RemoteOperationsTest(unittest.TestCase):
 
     def test_unified_catalog_preserves_model_approval_and_interactive_upgrade(self):
         from src.api.pkgs import RemoteAPI
-        from src.automation.remote_operations import __main__ as entry
-        from src.automation.remote_operations.managed import project_upgrade_command
+        from src.ops.remote_operations import __main__ as entry
+        from src.ops.remote_operations.managed import project_upgrade_command
 
         catalog = {item['operation']: item for item in RemoteAPI.catalog()}
         self.assertEqual(catalog['model.rename']['authorization'], 'confirm-model-ticket')

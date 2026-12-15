@@ -233,7 +233,7 @@ class ModelConfigsBatchModifier:
 
     def dump_config(self , config : DictLoader):
         if isinstance(config, dict):
-            from src.automation.scheduling.model_dependency_changes import dependency_change
+            from src.ops.scheduling.model_dependency_changes import dependency_change
 
             path = self.current_path
             if path.parent.name == 'configs' and len(path.relative_to(self.root).parts) == 4:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.automation.version_patch import Context
+from src.ops.version_patch import Context
 from src.data.update.hfm import JSDataUpdater
 from src.proj.cal.basic import BasicCalendar
 from src.proj.db import DB

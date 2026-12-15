@@ -15,12 +15,12 @@ from uuid import uuid4
 
 import portalocker
 
-from src.automation.artifact_exchange.core import (
+from src.ops.artifact_exchange.core import (
     Config, archive_target, received_batches, atomic_json, experiment_members, fsync_dir, real_tree, received_member, safe_path,
 )
-from src.automation.artifact_exchange.model_builds import archived_builds
+from src.ops.artifact_exchange.model_builds import archived_builds
 from src.shared.model_provenance import LOG_PHASES, metadata_path, model_id, read_properties
-from src.automation.artifact_exchange.model_metadata import BACKFILL_TASK, INVENTORY
+from src.ops.artifact_exchange.model_metadata import BACKFILL_TASK, INVENTORY
 from .experiments import Instances
 from .model_catalog import describe_html_logs, html_log_run
 from .services import ROOT, STATE
@@ -626,7 +626,7 @@ class Library:
             atomic_json(marks_path, sorted(marks))
 
     def _write_guards(self, row):
-        from src.automation.artifact_exchange.core import locked
+        from src.ops.artifact_exchange.core import locked
 
         with ExitStack() as setup:
             if base := row.get('lock'):

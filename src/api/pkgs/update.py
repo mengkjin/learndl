@@ -15,8 +15,8 @@ from .trading import TradingAPI
 from .summary import SummaryAPI
 from .notification import NotificationAPI
 
-from src.workflows.rollback import rollback_update
-from src.workflows.update_records import wrap_update , print_update_records
+from src.ops.rollback.workflow import rollback_update
+from src.ops.tasks.update_records import wrap_update , print_update_records
 from src.res.factor.fmp.annual_inputs import refresh_daily
 
 __all__ = ['UpdateAPI']
@@ -110,7 +110,7 @@ class UpdateAPI:
             Logger.conclude(f'{MACHINE.name} is not updatable, skip rollback update' , level = 'error')
             return
         if MACHINE.cuda_server:
-            from src.automation.scheduling.model_update_health import refresh_dependencies
+            from src.ops.scheduling.model_update_health import refresh_dependencies
 
             refresh_dependencies(weekly=True)
             wrap_update(ModelAPI.prepare_fit_data, 'prepare fit data')

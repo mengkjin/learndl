@@ -92,9 +92,9 @@ class ModelTrainer(BaseTrainer):
             Proj.exit_files.ban('detailed_alpha_data' , 'detailed_alpha_plot')
             from src.res.model.runtime.lifecycle import ModelLifecycle
             from src.proj.util.script.fit_lock import FitLock
-            from src.automation.scheduling import training_scheduler
+            from src.ops.scheduling import training_scheduler
             from src.res.model.runtime.model_update import ModelUpdate, advance_model_update, scan_model_updates
-            from src.automation.scheduling.model_update_health import (
+            from src.ops.scheduling.model_update_health import (
                 AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update, read_health,
                 verify_scheduled_build,
             )
@@ -132,7 +132,7 @@ class ModelTrainer(BaseTrainer):
                         production_notice('finished', 'Production model scan failed:\n' + '\n'.join(scan_errors))
                     raise ExceptionGroup('Production model scan failed', failures)
                 return ScriptResult.skipped('No production models are due for training or testing.')
-            from src.automation.scheduling.cuda_health import require_training_cuda
+            from src.ops.scheduling.cuda_health import require_training_cuda
             try:
                 if requests:
                     require_training_cuda()
@@ -263,7 +263,7 @@ class ModelTrainer(BaseTrainer):
         models/factors (and the outer daily update) can continue.
         """
 
-        from src.automation.scheduling.model_update_health import (
+        from src.ops.scheduling.model_update_health import (
             AutomaticUpdateWaiting, check_admission, failed_upstream, inspect_health, ordered_models, production_update,
             verify_scheduled_build,
         )

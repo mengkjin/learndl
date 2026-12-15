@@ -7,7 +7,7 @@ import re
 import time
 from collections import defaultdict
 
-from src.automation.scheduling.config import entrypoint_filename_pattern
+from src.ops.scheduling.config import entrypoint_filename_pattern
 from src.shared.file_ops import atomic_json
 
 __all__ = ['is_schedule_script', 'HEAD_BYTES', 'TAIL_BYTES', 'read_local_evidence', 'log_evidence', 'TrainingTitles']

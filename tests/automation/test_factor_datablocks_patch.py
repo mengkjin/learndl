@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from src.automation.version_patch import load_patch_support
+from src.ops.version_patch import load_patch_support
 from src.data.loader import FactorLoader
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Dates, PATH

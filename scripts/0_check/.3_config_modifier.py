@@ -6,8 +6,8 @@
 # email: True
 # mode: shell
 
-from src.proj.util.script import ScriptTool
-from src.api.calls.files import CheckFixAllConfigFiles
+from src.ops.tasks import ScriptTool
+from src.api.cli.files import CheckFixAllConfigFiles
 
 @ScriptTool('config_modifier')
 def main(**kwargs):     

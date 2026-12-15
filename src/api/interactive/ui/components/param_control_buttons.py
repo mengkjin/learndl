@@ -3,7 +3,7 @@ param control buttons
 a horizontal row of buttons for resetting and last parameters
 """
 from __future__ import annotations
-from src.tasks import ScriptRunner
+from src.ops.tasks import ScriptRunner
 
 from src.api.interactive.widgets import SacBoundButton , SacOnClickButtons
 from src.api.interactive.ui.session_control import SC

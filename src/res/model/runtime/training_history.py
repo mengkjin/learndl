@@ -184,8 +184,8 @@ def record_training(func):
     @wraps(func)
     def wrapped(self, *args, **kwargs):
         from src.proj.util.script.result import TrainingCudaUnavailable
-        from src.automation.scheduling.maintenance_gate import script_permit
-        from src.automation.scheduling.training_maintenance import TrainingPaused, previous_training_run
+        from src.ops.scheduling.maintenance_gate import script_permit
+        from src.ops.scheduling.training_maintenance import TrainingPaused, previous_training_run
         with script_permit():
             run = TrainingRun(self)
             if previous := previous_training_run():

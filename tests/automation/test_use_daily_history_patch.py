@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.automation.version_patch import load_patch_support
+from src.ops.version_patch import load_patch_support
 
 history = load_patch_support('0.7.14', 'use_daily_history')
 old = load_patch_support('0.7.11', 'sellside_portfolios')

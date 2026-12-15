@@ -64,8 +64,8 @@
 from __future__ import annotations
 
 from src.proj import CALENDAR , Dates , Logger , PATH , Base
-from src.proj.util.script import ScriptTool
-from src.workflows.update_records import wrap_update
+from src.ops.tasks import ScriptTool
+from src.ops.tasks.update_records import wrap_update
 
 # Factors that read RISK.get_exret (residual returns).
 EXRET_FACTORS : tuple[str , ...] = (

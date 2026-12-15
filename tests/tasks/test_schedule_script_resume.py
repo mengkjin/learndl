@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.api.pkgs.model import ModelAPI
-from src.automation.scheduling.config import resolve_entrypoint
+from src.ops.scheduling.config import resolve_entrypoint
 
 
 class ScheduleScriptResumeTest(unittest.TestCase):

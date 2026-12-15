@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from src.api.learndl_monitor.archive import host_summary, version_status
 from src.api.task_monitor.patch_progress import FILENAME as VERSION_FILENAME
-from src.automation.artifact_exchange.core import Config
-from src.automation.artifact_exchange.share import RUNTIME_STATE
-from src.automation.scheduling import host_status
+from src.ops.artifact_exchange.core import Config
+from src.ops.artifact_exchange.share import RUNTIME_STATE
+from src.ops.scheduling import host_status
 from src.shared.file_ops import atomic_json
 from src.shared.resource.host import GPUUsage, ResourceSnapshot
 
@@ -31,7 +31,7 @@ class HostStatusTest(unittest.TestCase):
               patch('psutil.boot_time', return_value=10),
               patch.object(host_status, 'sample_resources', return_value=ResourceSnapshot(
                   100.2, None, 0.0, None, (), ())),
-              patch('src.automation.scheduling.gpu_accounting.collect_gpu_time') as accounting):
+              patch('src.ops.scheduling.gpu_accounting.collect_gpu_time') as accounting):
             with self.assertRaisesRegex(OSError, 'share full'):
                 remote.publish_once()
         accounting.assert_called_once()

@@ -109,7 +109,7 @@ fixes:
 #     type: int
 #     required: true
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('repair_prices')
 def main(start: int = 20200101, end: int = 20251231, **kwargs):
@@ -146,9 +146,9 @@ if __name__ == '__main__':
 在项目根目录使用项目 Python 环境：
 
 ```bash
-python -m src.automation.scheduling.autofix validate
-python -m src.automation.scheduling.autofix plan
-python -m src.automation.scheduling.autofix status
+python -m src.ops.scheduling.autofix validate
+python -m src.ops.scheduling.autofix plan
+python -m src.ops.scheduling.autofix status
 ```
 
 三者均为只读操作，不初始化账本，不执行修复。`plan` 展示解析后的实际参数（含默认值），`status` 在服务器上结合本机账本展示记录。本机没有服务器账本时会显示 `unknown (server ledger unavailable)`，这不等于服务器尚未执行。
@@ -213,7 +213,7 @@ bwrap --help
 ```bash
 systemctl status learndl-autofix.timer learndl-autofix.service learndl-deferred.timer learndl-deferred.service
 journalctl -u learndl-autofix.service -u learndl-deferred.service --since today
-python -m src.automation.scheduling.autofix status
+python -m src.ops.scheduling.autofix status
 bash runs/install_schedules.sh rollback --host mengkjin-server
 ```
 

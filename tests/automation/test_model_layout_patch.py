@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import Config, digest
-from src.automation.artifact_exchange.model_builds import ALIAS, INDEX, adopt_history, apply_update, validate_model_members
-from src.automation.scheduling.training_maintenance import validate_checkpoint
-from src.automation.version_patch import load_patch_support
+from src.ops.artifact_exchange.core import Config, digest
+from src.ops.artifact_exchange.model_builds import ALIAS, INDEX, adopt_history, apply_update, validate_model_members
+from src.ops.scheduling.training_maintenance import validate_checkpoint
+from src.ops.version_patch import load_patch_support
 from src.proj import PATH
 from src.res.model.runtime.lifecycle import ModelLifecycle, _digest
 from src.res.model.runtime.model_identity import build_identity
@@ -172,7 +172,7 @@ class ModelLayoutTest(unittest.TestCase):
         old, new = 'html/session.html', 'logs/html/session.html'
         index = self._deliver(base, 1, {new: 'before'})
         atomic_json(base / INDEX, index | {'layout_aliases': {old: new}})
-        from src.automation.artifact_exchange import model_builds
+        from src.ops.artifact_exchange import model_builds
         replace_file = model_builds.replace_file
 
         def interrupt(source, destination):
@@ -209,7 +209,7 @@ class ModelLayoutTest(unittest.TestCase):
 
     def test_script_preview_resolves_legacy_migrated_and_new_captures(self):
         from src.api.interactive.ui.components.script import conditional_path
-        from src.tasks.script import ScriptHeader
+        from src.ops.tasks.script import ScriptHeader
 
         header = ScriptHeader.read_from_file(PATH.main / 'scripts/5_test/0_test_model.py')
         template = header.file_previewer['path']

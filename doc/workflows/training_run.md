@@ -259,7 +259,7 @@ See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服
 只有估算时间或缺少完成证据时，自动更新跳过该构建，候选缓存按小时复查。读取证据发生异常时延后检查，保留维护续跑票据。恢复后分别核查 fit、测试和 worklist 的结果。
 
 修复训练脚本错误后，如果配置版本相同，逐项核对失败任务并用
-`.venv/bin/python -m src.automation.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复调度资格。
+`.venv/bin/python -m src.ops.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复调度资格。
 重置保留历史，下一次执行沿用该项的 `resume` 设置。参见[空闲训练调度](../../configs/automation/README.md#idle-worklist-training)。
 
 ## 将已有模型对齐到同一交易日

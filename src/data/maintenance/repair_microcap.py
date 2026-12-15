@@ -213,8 +213,8 @@ def save_block(block, path):
 
 
 def rebuild_microcap(start: int | np.integer = MicroCap_400.START_DATE, end=None, validate_only=False):
-    from src.automation.artifact_exchange.core import ArtifactSpec
-    from src.automation.artifact_exchange.research import register
+    from src.ops.artifact_exchange.core import ArtifactSpec
+    from src.ops.artifact_exchange.research import register
     from src.proj.util.functional.parallel import serial_execution
 
     start = int(start)

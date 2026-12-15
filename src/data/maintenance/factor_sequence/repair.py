@@ -304,8 +304,8 @@ def _run_repair(
     from src.res.factor.calculator import StockFactorHierarchy
     from src.res.factor.calculator.factor_calc import AffiliateFactorCalculator
     from src.res.factor.defs.stock.level0.behavior.behavior_ff3 import FamaFrench3
-    from src.automation.artifact_exchange.core import ArtifactSpec
-    from src.automation.artifact_exchange.research import register
+    from src.ops.artifact_exchange.core import ArtifactSpec
+    from src.ops.artifact_exchange.research import register
 
     if mode not in ("rebuild", "backfill", "recover") or batch_size < 1:
         raise ValueError("Invalid mode/batch size")

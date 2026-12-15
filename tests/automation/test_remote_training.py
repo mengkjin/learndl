@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import Config
-from src.automation.remote_operations.protocol import Pairing, new_request
-from src.automation.remote_operations.service import accept, receipt_database
-from src.automation.remote_operations.training import _plan, validate_marker
+from src.ops.artifact_exchange.core import Config
+from src.ops.remote_operations.protocol import Pairing, new_request
+from src.ops.remote_operations.service import accept, receipt_database
+from src.ops.remote_operations.training import _plan, validate_marker
 from src.proj import PATH
 from src.res.model.workflow.worklist_state import WorklistState
 from src.shared.file_ops import atomic_json
@@ -44,8 +44,8 @@ class RemoteTrainingTest(unittest.TestCase):
         self.worklist: dict = {'fit': [], '_blocked': set(), '_sources': {}, '_fallback': None}
         for item in (patch.object(PATH, 'lc_machine', machine),
                      patch.object(Config, 'load', return_value=self.config),
-                     patch('src.automation.scheduling.research_pause.installed_compatible', return_value=True),
-                     patch('src.automation.remote_operations.training._policy', return_value=self.plans),
+                     patch('src.ops.scheduling.research_pause.installed_compatible', return_value=True),
+                     patch('src.ops.remote_operations.training._policy', return_value=self.plans),
                      patch('src.res.model.workflow.worklists.load', return_value=(self.worklist, [], []))):
             item.start()
             self.addCleanup(item.stop)
@@ -62,7 +62,7 @@ class RemoteTrainingTest(unittest.TestCase):
         return request, signed, accept(self.config, signed)
 
     def test_settled_operator_stop_releases_request(self):
-        from src.automation.scheduling import config, idle_worklist, operator_stop, runtime
+        from src.ops.scheduling import config, idle_worklist, operator_stop, runtime
 
         request, _, reply = self.submit()
         self.assertEqual(_payload(reply)["state"], "succeeded")
@@ -109,9 +109,9 @@ class RemoteTrainingTest(unittest.TestCase):
         import fcntl
         import io
         from types import SimpleNamespace
-        from src.automation.remote_operations import __main__ as cli
-        from src.automation.remote_operations.protocol import canonical
-        from src.automation.scheduling import config
+        from src.ops.remote_operations import __main__ as cli
+        from src.ops.remote_operations.protocol import canonical
+        from src.ops.scheduling import config
 
         _, fp, _, _ = _plan(_PLAN, "codex", self.worklist, self.plans)
         request = new_request(
@@ -171,7 +171,7 @@ class RemoteTrainingTest(unittest.TestCase):
             validate_marker(marker, self.worklist)
 
     def test_uninstalled_worker_preserves_read_only_compatibility(self):
-        with patch('src.automation.scheduling.research_pause.installed_compatible', return_value=False):
+        with patch('src.ops.scheduling.research_pause.installed_compatible', return_value=False):
             _, _, receipt = self.submit()
         self.assertEqual(_payload(receipt)['result']['code'], 'scheduler_contract_not_installed')
         self.assertFalse(WorklistState(_REFERENCE).request_path.exists())
@@ -189,7 +189,7 @@ class RemoteTrainingTest(unittest.TestCase):
         value = _payload(accept(self.config, self.peer.sign('request', query)))['result']
         self.assertEqual(value['phase'], 'success')
         self.assertEqual(value['training_runs'], [run_id])
-        from src.automation.backup_state_export import _training_history
+        from src.ops.backup_state_export import _training_history
 
         frozen = self.config.state / 'history.json'
         snapshot = _training_history(PATH.lc_machine, frozen)

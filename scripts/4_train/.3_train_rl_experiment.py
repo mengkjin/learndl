@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src.proj import Proj, Logger
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 script_tool = ScriptTool('train_rl_experiment')
@@ -40,7 +40,7 @@ def main(
 ):
     from src.res.rl_experimental.bundle import bundle_attachments
     from src.res.rl_experimental.experiment import run_experiment
-    from src.automation.scheduling.rl_experiment import parse_config
+    from src.ops.scheduling.rl_experiment import parse_config
 
     task = script_tool.autorun_task
     if no_email:

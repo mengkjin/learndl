@@ -11,9 +11,9 @@ from unittest.mock import patch
 from src.api.learndl_monitor.archive import version_status, watchdog_pause, watchdog_status
 from src.api.task_monitor import patch_progress
 from src.api.task_monitor.remote_transport import task_key
-from src.automation.artifact_exchange.core import Config
-from src.automation.artifact_exchange.share import RUNTIME_STATE
-from src.automation.version_patch import Patch
+from src.ops.artifact_exchange.core import Config
+from src.ops.artifact_exchange.share import RUNTIME_STATE
+from src.ops.version_patch import Patch
 
 __all__ = []
 
@@ -47,7 +47,7 @@ class ProjectStatusTest(unittest.TestCase):
             self.assertEqual(result['git']['checkout_at'], 101)
 
     def test_upstream_fields_are_published_separately_and_filtered_for_guests(self):
-        from src.automation.scheduling import remote_upgrade
+        from src.ops.scheduling import remote_upgrade
         from src.shared.file_ops import atomic_json
 
         with TemporaryDirectory() as temp:

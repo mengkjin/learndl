@@ -15,7 +15,7 @@ __all__ = ['unpack_experiment']
 
 def unpack_experiment(kind: str, archive: Path, cache: Path) -> Path:
     """Reuse immutable imports; reject unsafe paths, links and oversized archives."""
-    from src.automation.artifact_exchange.core import digest
+    from src.ops.artifact_exchange.core import digest
 
     checksum = digest(archive)
     key = hashlib.sha256(f'{archive}:{checksum}:{kind}'.encode()).hexdigest()
@@ -30,7 +30,7 @@ def unpack_experiment(kind: str, archive: Path, cache: Path) -> Path:
         logs = work / name / 'snapshot' / 'tensorboard'
         logs.mkdir(parents=True)
         with zipfile.ZipFile(archive) as package:
-            from src.automation.artifact_exchange.core import Config, checked_entries
+            from src.ops.artifact_exchange.core import Config, checked_entries
             entries = checked_entries(package, Config.load())
             for item in entries:
                 path = PurePosixPath(item.filename)

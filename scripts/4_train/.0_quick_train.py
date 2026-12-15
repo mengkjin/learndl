@@ -10,7 +10,7 @@
 #   path: "configs/model/model.yaml"
 #   height : 300 # optional
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('quick_train_model')
 def main(**kwargs):

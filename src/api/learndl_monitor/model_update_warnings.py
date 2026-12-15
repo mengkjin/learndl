@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import json
 
-from src.automation.artifact_exchange.core import Config
-from src.automation.artifact_exchange.share import RUNTIME_STATE
-from src.automation.scheduling.model_update_health import FILENAME, read_health
+from src.ops.artifact_exchange.core import Config
+from src.ops.artifact_exchange.share import RUNTIME_STATE
+from src.ops.scheduling.model_update_health import FILENAME, read_health
 
 from .warning import MonitorWarning, WarningField
 

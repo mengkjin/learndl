@@ -24,12 +24,12 @@ from unittest.mock import MagicMock, patch
 
 import psutil
 
-from src.automation.scheduling.config import EntrypointError, duration, load_config, resolve_entrypoint, schedule_slots
-from src.automation import version_patch
-from src.automation.scheduling.installer import apply_plan, build_plan, command, service, validate_unit
-from src.automation.scheduling.maintenance_gate import MaintenanceBusy
-from src.automation.scheduling.runtime import RunStore, inspect_timeouts, members
-from src.automation.watchdog import default_jobs
+from src.ops.scheduling.config import EntrypointError, duration, load_config, resolve_entrypoint, schedule_slots
+from src.ops import version_patch
+from src.ops.scheduling.installer import apply_plan, build_plan, command, service, validate_unit
+from src.ops.scheduling.maintenance_gate import MaintenanceBusy
+from src.ops.scheduling.runtime import RunStore, inspect_timeouts, members
+from src.ops.watchdog import default_jobs
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +48,7 @@ class ScheduleConfigTest(unittest.TestCase):
                 duration(value)
         self.assertEqual(default_jobs({'jobs': {}}), ())
         old = {'jobs': {'task_lifecycle': {'enabled': True, 'interval_seconds': 60}}}
-        with patch('src.automation.watchdog.MACHINE.cuda_server', False):
+        with patch('src.ops.watchdog.MACHINE.cuda_server', False):
             self.assertEqual([job.name for job in default_jobs(old)], ['email_outbox', 'task_lifecycle', 'cli_recovery'])
             self.assertEqual(default_jobs({'jobs': {'cli_recovery': {'enabled': False}, 'email_outbox': {'enabled': False}}}), ())
 
@@ -167,13 +167,13 @@ class ScheduleConfigTest(unittest.TestCase):
                 validate_unit('learndl-schedule-daily_update.service', changed)
 
     def test_working_directory_is_not_shell_quoted(self):
-        contents = service(Path('/home/user/project with spaces'), Path(sys.executable), 'src.automation.watchdog', [])
+        contents = service(Path('/home/user/project with spaces'), Path(sys.executable), 'src.ops.watchdog', [])
         self.assertIn('\nWorkingDirectory=/home/user/project with spaces\n', contents)
         self.assertNotIn('WorkingDirectory="', contents)
 
     def test_verification_error_preserves_stderr(self):
         result = subprocess.CompletedProcess(['systemd-analyze'], 1, '', 'WorkingDirectory= path is not absolute')
-        with patch('src.automation.scheduling.installer.subprocess.run', return_value=result):
+        with patch('src.ops.scheduling.installer.subprocess.run', return_value=result):
             with self.assertRaisesRegex(RuntimeError, 'WorkingDirectory= path is not absolute'):
                 command(['systemd-analyze', 'verify', 'test.service'])
 
@@ -188,7 +188,7 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(self.run_record)
 
     def test_term_grace_then_kill_without_sleeping(self):
-        target = 'src.automation.scheduling.runtime.'
+        target = 'src.ops.scheduling.runtime.'
         with patch(target + 'members', return_value=[MagicMock()]), patch(target + 'signal_members') as send:
             inspect_timeouts(self.store, now=109)
             send.assert_not_called()
@@ -199,7 +199,7 @@ class TimeoutTest(unittest.TestCase):
             inspect_timeouts(self.store, now=140)
             self.assertEqual(send.call_args.args[2], signal.SIGKILL)
         self.assertEqual(self.store.get('run1')['phase'], 'terminating')
-        with patch(target + 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
+        with patch(target + 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
             inspect_timeouts(self.store, now=141)
             inspect_timeouts(self.store, now=200)
         self.assertEqual(self.store.get('run1')['phase'], 'killed')
@@ -207,7 +207,7 @@ class TimeoutTest(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 1)
 
     def test_permission_failure_is_not_marked_killed(self):
-        with patch('src.automation.scheduling.runtime.members', side_effect=psutil.AccessDenied(100)):
+        with patch('src.ops.scheduling.runtime.members', side_effect=psutil.AccessDenied(100)):
             inspect_timeouts(self.store, now=110)
             inspect_timeouts(self.store, now=170)
         self.assertEqual(self.store.get('run1')['phase'], 'running')
@@ -215,7 +215,7 @@ class TimeoutTest(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 1)
 
     def test_pid_reuse_never_signalled(self):
-        with patch('src.automation.scheduling.runtime.psutil.Process') as process:
+        with patch('src.ops.scheduling.runtime.psutil.Process') as process:
             process.return_value.create_time.return_value = 2.
             with self.assertRaisesRegex(RuntimeError, 'reused'):
                 members(self.run_record)
@@ -225,8 +225,8 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(run)
         self.store.link('task1', run['id'])
         task = MagicMock(pid=run['pid'])
-        with patch('src.automation.scheduling.runtime.members', return_value=[]), \
-             patch('src.tasks.task.TaskDatabase') as database:
+        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
+             patch('src.ops.tasks.task.TaskDatabase') as database:
             database.return_value.get_task.return_value = task
             database.return_value.update_task.side_effect = RuntimeError('temporary DB failure')
             inspect_timeouts(self.store, now=150)
@@ -237,15 +237,15 @@ class TimeoutTest(unittest.TestCase):
         self.assertEqual(self.store.get(run['id'])['finished_at'], 150)
 
     def test_normal_finish_and_no_timeout(self):
-        with patch('src.automation.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.runtime.members', return_value=[]):
             inspect_timeouts(self.store, now=105)
         self.assertEqual(self.store.get('run1')['phase'], 'error')
         with self.store.connect() as connection:
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 0)
 
     def test_calendar_result_cannot_override_termination_or_failed_exit(self):
-        from src.automation.scheduling.recovery import record
-        from src.automation.scheduling.runtime import calendar_exit
+        from src.ops.scheduling.recovery import record
+        from src.ops.scheduling.runtime import calendar_exit
 
         run: dict = dict(self.run_record, schedule_config={'entrypoint': 'daily_update'}, returncode=0)
         record(self.store, run['id'], calendar_result={'status': 'Skipped', 'reason': 'Already done'})
@@ -253,12 +253,12 @@ class TimeoutTest(unittest.TestCase):
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=1)).status, '')
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=-9)).status, 'killed')
         self.store.put(dict(run, term_at=110, phase='terminating'))
-        with patch('src.automation.scheduling.runtime.members', return_value=[]):
+        with patch('src.ops.scheduling.runtime.members', return_value=[]):
             inspect_timeouts(self.store, now=120)
         self.assertEqual(self.store.get(run['id'])['phase'], 'killed')
 
     def test_production_exit_notice_keeps_script_summary_and_falls_back_once(self):
-        from src.automation.scheduling.runtime import deliver_timeout_events
+        from src.ops.scheduling.runtime import deliver_timeout_events
 
         run = dict(self.run_record, task='production_model_update', returncode=1)
         self.store.put(run)
@@ -267,8 +267,8 @@ class TimeoutTest(unittest.TestCase):
         self.store.put(dict(run, id='no_models', returncode=0))
         self.store.put(dict(run, id='data_wait', returncode=75))
         send = MagicMock(return_value=True)
-        with (patch('src.automation.scheduling.runtime.members', return_value=[]),
-              patch('src.tasks.task.TaskDatabase')):
+        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+              patch('src.ops.tasks.task.TaskDatabase')):
             for _ in range(2):
                 inspect_timeouts(self.store, now=105)
                 deliver_timeout_events(send, self.store)
@@ -291,9 +291,9 @@ class TimeoutTest(unittest.TestCase):
             self.assertIsNone(proc.poll())
             inspect_timeouts(self.store, now=140)
             proc.wait(timeout=5)
-            with patch('src.tasks.task.TaskDatabase'):
+            with patch('src.ops.tasks.task.TaskDatabase'):
                 inspect_timeouts(self.store, now=141)
-                from src.automation.scheduling.runtime import deliver_timeout_events
+                from src.ops.scheduling.runtime import deliver_timeout_events
                 send = MagicMock(side_effect=[False, True])
                 self.assertFalse(deliver_timeout_events(send, self.store))
                 self.assertTrue(deliver_timeout_events(send, self.store))
@@ -319,27 +319,27 @@ class InstallerTransactionTest(unittest.TestCase):
         self.calls = []
         for name, value in [('UNIT_DIR', self.units), ('command', self.execute),
                             ('desktop_path', lambda: self.root / 'autostart/learndl.desktop')]:
-            patcher = patch('src.automation.scheduling.installer.' + name, value)
+            patcher = patch('src.ops.scheduling.installer.' + name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = patch('src.automation.scheduling.installer.psutil.process_iter', return_value=[])
+        patcher = patch('src.ops.scheduling.installer.psutil.process_iter', return_value=[])
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch('src.automation.scheduling.installer.timer_state', return_value={'ActiveState': 'active', 'UnitFileState': 'enabled'})
+        patcher = patch('src.ops.scheduling.installer.timer_state', return_value={'ActiveState': 'active', 'UnitFileState': 'enabled'})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.enterContext(patch('src.automation.scheduling.installer.runtime_dir', return_value=self.state))
-        self.enterContext(patch('src.automation.scheduling.publication.state_dir', return_value=self.root / 'control'))
+        self.enterContext(patch('src.ops.scheduling.installer.runtime_dir', return_value=self.state))
+        self.enterContext(patch('src.ops.scheduling.publication.state_dir', return_value=self.root / 'control'))
         self.config = load_config(ROOT / 'configs/automation', 'mengkjin-server')
-        for target, value in [('src.automation.scheduling.autofix_sandbox.preflight', lambda: '/usr/bin/bwrap'),
-                              ('src.automation.scheduling.autofix_store.state_dir', lambda root=None: self.root / 'control')]:
+        for target, value in [('src.ops.scheduling.autofix_sandbox.preflight', lambda: '/usr/bin/bwrap'),
+                              ('src.ops.scheduling.autofix_store.state_dir', lambda root=None: self.root / 'control')]:
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def test_upgrade_checks_installation_on_current_head_without_cleaning(self):
-        from src.api.calls.source_code import GitClearPull
-        from src.automation.scheduling import installer
+        from src.api.cli.source_code import GitClearPull
+        from src.ops.scheduling import installer
 
         with patch.object(sys, 'argv', ['installer', 'upgrade']), patch.object(sys, 'platform', 'linux'), \
                 patch.object(os, 'getuid', return_value=1000), patch.object(sys.stdin, 'isatty', return_value=False), \
@@ -353,8 +353,8 @@ class InstallerTransactionTest(unittest.TestCase):
             pull.assert_not_called()
 
     def test_manual_upgrade_pulls_during_active_tasks_then_checks_deferred_install(self):
-        from src.api.calls.source_code import GitClearPull
-        from src.automation.scheduling import installer
+        from src.api.cli.source_code import GitClearPull
+        from src.ops.scheduling import installer
 
         commit = 'a' * 40
         control = self.root / 'control'
@@ -364,8 +364,8 @@ class InstallerTransactionTest(unittest.TestCase):
             version_patch.code_lease(self.state, shared=True),
             patch.object(sys, 'platform', 'linux'),
             patch.object(os, 'getuid', return_value=1000),
-            patch('src.automation.scheduling.maintenance_gate.permit') as permit,
-            patch('src.automation.scheduling.git_update.training_blocker', return_value='training is active') as blocker,
+            patch('src.ops.scheduling.maintenance_gate.permit') as permit,
+            patch('src.ops.scheduling.git_update.training_blocker', return_value='training is active') as blocker,
             patch.object(GitClearPull, 'incoming_head', return_value=commit),
             patch.object(GitClearPull, 'run') as pull,
             patch.object(subprocess, 'run') as child,
@@ -398,7 +398,7 @@ class InstallerTransactionTest(unittest.TestCase):
 
     def test_installation_does_not_race_active_maintenance_worker(self):
         import portalocker
-        from src.automation.scheduling.autofix_store import initialize
+        from src.ops.scheduling.autofix_store import initialize
         control = self.root / 'control'
         initialize(control, ROOT)
         with portalocker.Lock(str(control / 'worker.lock'), mode='r+', timeout=0):
@@ -422,7 +422,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertTrue(list(self.units.glob('*.learndl-disabled')))
 
     def test_installation_manifest_protocol_migration_reconciles_without_system_commands(self):
-        from src.automation.scheduling.install_impact import PROTOCOL
+        from src.ops.scheduling.install_impact import PROTOCOL
 
         apply_plan(self.plan(), self.state)
         manifest = self.state / 'manifest.json'
@@ -438,7 +438,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertFalse(any(cmd[0] == 'sudo' for cmd in self.calls))
 
     def test_cli_preview_changes_shows_only_drift_and_does_not_apply(self):
-        from src.automation.scheduling import installer
+        from src.ops.scheduling import installer
 
         apply_plan(self.plan(), self.state)
         self.calls.clear()
@@ -465,7 +465,7 @@ class InstallerTransactionTest(unittest.TestCase):
 
     def test_two_periodic_checks_after_install_have_no_pending_notice(self):
         from contextlib import nullcontext
-        from src.automation.scheduling import install_check
+        from src.ops.scheduling import install_check
 
         apply_plan(self.plan(), self.state)
         manifest = self.state / 'manifest.json'
@@ -503,7 +503,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertIn('desktop-autostart', distinct['differences'])
 
     def test_live_service_drift_requires_exclusive_admission_even_after_preview(self):
-        from src.automation.scheduling import installer
+        from src.ops.scheduling import installer
         apply_plan(self.plan(), self.state)
         name = 'learndl-git-update.service'
         unit = self.units / name
@@ -526,7 +526,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(unit.read_text(), expected)
 
     def test_failed_deferred_install_restores_live_units_and_prior_manifest(self):
-        from src.automation.scheduling import install_flow, install_privileged, installer
+        from src.ops.scheduling import install_flow, install_privileged, installer
 
         apply_plan(self.plan(), self.state)
         manifest = json.loads((self.state / 'manifest.json').read_text())
@@ -569,7 +569,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertEqual(install_flow.rollback_plan(backup)['units'], manifest['units'])
 
     def test_cli_rollback_releases_repair_only_after_restore_and_ignores_legacy_cron(self):
-        from src.automation.scheduling import installer, install_request
+        from src.ops.scheduling import installer, install_request
         import portalocker
         fake_cron = self.root / 'crontab'
         marker = self.root / 'cron-accessed'
@@ -607,7 +607,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertFalse(marker.exists())
 
     def test_missing_and_damaged_installed_copies_are_repaired(self):
-        from src.automation.scheduling import install_flow
+        from src.ops.scheduling import install_flow
 
         apply_plan(self.plan(), self.state)
         control = self.root / 'control'
@@ -640,7 +640,7 @@ class InstallerTransactionTest(unittest.TestCase):
         def state(name):
             return {'ActiveState': 'inactive', 'UnitFileState': 'disabled'} if name == timer else {
                 'ActiveState': 'active', 'UnitFileState': 'enabled'}
-        with patch('src.automation.scheduling.installer.timer_state', side_effect=state):
+        with patch('src.ops.scheduling.installer.timer_state', side_effect=state):
             plan = self.plan()
             self.assertIn(timer + ' state', plan['differences'])
             with self.assertRaisesRegex(RuntimeError, 'Installation verification failed'):
@@ -680,7 +680,7 @@ class InstallerTransactionTest(unittest.TestCase):
         self.assertNotIn('rcquant_sec_backfill', installed['schedules'])
 
     def test_legacy_module_upgrade_and_rollback_preserve_ledger_and_locks(self):
-        from src.automation.scheduling.autofix_store import Store
+        from src.ops.scheduling.autofix_store import Store
         legacy = self.plan()
         legacy['units'] = {name: content.replace('src.automation.', 'src.api.task_monitor.')
                            for name, content in legacy['units'].items()}
@@ -717,7 +717,7 @@ class InstallerTransactionTest(unittest.TestCase):
                 raise RuntimeError('simulated installation interruption')
             return execute(argv, **kwargs)
 
-        with patch('src.automation.scheduling.installer.command', side_effect=fail_once):
+        with patch('src.ops.scheduling.installer.command', side_effect=fail_once):
             with self.assertRaisesRegex(RuntimeError, 'interruption'):
                 apply_plan(self.plan(), self.state)
         self.assertEqual(json.loads((self.state / 'transaction.json').read_text())['phase'], 'paused')
@@ -731,7 +731,7 @@ class InstallerTransactionTest(unittest.TestCase):
             if argv[:3] == ['sudo', 'systemctl', 'daemon-reload']:
                 raise RuntimeError('activation interrupted')
             return execute(argv, **kwargs)
-        with patch('src.automation.scheduling.installer.command', side_effect=fail_activate):
+        with patch('src.ops.scheduling.installer.command', side_effect=fail_activate):
             with self.assertRaisesRegex(RuntimeError, 'activation interrupted'):
                 apply_plan(self.plan(), self.state)
         self.assertTrue((self.root / 'autostart/learndl.desktop').exists())
@@ -751,10 +751,10 @@ class RunnerTest(unittest.TestCase):
         with version_patch.code_lease(directory) as fd:
             version_patch.initialize(root)
             version_patch.apply_pending(ROOT, root, pass_fds=(fd,), notify=MagicMock(), baseline=version_patch.code_version(ROOT))
-        return patch('src.automation.scheduling.runner.runtime_dir', return_value=directory)
+        return patch('src.ops.scheduling.runner.runtime_dir', return_value=directory)
 
     def test_real_runner_registers_and_releases_lock(self):
-        from src.automation.scheduling.runner import run
+        from src.ops.scheduling.runner import run
         from src.proj.util.script.script_lock import ScriptLockMultiple
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -763,10 +763,10 @@ class RunnerTest(unittest.TestCase):
             directory.mkdir(parents=True)
             shutil.copyfile(ROOT / 'tests/automation/fixtures/scheduler_probe.py', directory / '93_daily_update.py')
             with self.scheduling_runtime(root), \
-                 patch('src.automation.scheduling.runner.installed_config', return_value=config), \
-                 patch('src.automation.scheduling.runtime.runtime_dir', return_value=root), \
+                 patch('src.ops.scheduling.runner.installed_config', return_value=config), \
+                 patch('src.ops.scheduling.runtime.runtime_dir', return_value=root), \
                  patch.object(ScriptLockMultiple, 'LOCK_DIR', root / 'locks'), \
-                 patch('src.automation.scheduling.runner.resolve_entrypoint', side_effect=lambda name, _: resolve_entrypoint(name, root)):
+                 patch('src.ops.scheduling.runner.resolve_entrypoint', side_effect=lambda name, _: resolve_entrypoint(name, root)):
                 self.assertEqual(run('daily_update'), 0)
                 store = RunStore(root / 'runs.sqlite')
                 records = store.active()
@@ -781,16 +781,16 @@ class RunnerTest(unittest.TestCase):
                     pass
 
     def test_locked_skip_does_not_start_or_register_process(self):
-        from src.automation.scheduling.runner import run
+        from src.ops.scheduling.runner import run
         from src.proj.util.script.script_lock import ScriptLockMultiple
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             config = load_config(ROOT / 'configs/automation', 'mengkjin-server')
             config['tasks']['daily_update']['overlap'] = 'skip'
             with self.scheduling_runtime(root), \
-                 patch('src.automation.scheduling.runner.installed_config', return_value=config), \
+                 patch('src.ops.scheduling.runner.installed_config', return_value=config), \
                  patch.object(ScriptLockMultiple, 'LOCK_DIR', root / 'locks'), \
-                 patch('src.automation.scheduling.runner.subprocess.Popen') as start:
+                 patch('src.ops.scheduling.runner.subprocess.Popen') as start:
                 with ScriptLockMultiple('daily_update', 1, timeout=1):
                     self.assertEqual(run('daily_update'), 0)
                 start.assert_not_called()

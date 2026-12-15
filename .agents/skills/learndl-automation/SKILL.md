@@ -13,25 +13,25 @@ description: >-
 Follow the [project logging convention](../learndl-base-modules/SKILL.md#project-logging-convention):
 use `Logger.stdout` or an existing Logger, never direct `print` for ordinary output.
 Before project initialization/code-lock admission, use the lightweight standard-library
-`logger` from `src.automation.console`; it preserves plain stdout results and stderr errors.
+`logger` from `src.ops.console`; it preserves plain stdout results and stderr errors.
 
 ## Find the implementation
 
-- `src/automation/watchdog.py`: bounded lifecycle inspection and dispatch.
-- `src/automation/cli_recovery.py`: recovery of explicitly registered desktop CLI sessions.
-- `src/automation/scheduling/`: calendar lanes, automatic research queue, admission,
+- `src/ops/watchdog.py`: bounded lifecycle inspection and dispatch.
+- `src/ops/cli_recovery.py`: recovery of explicitly registered desktop CLI sessions.
+- `src/ops/scheduling/`: calendar lanes, automatic research queue, admission,
   process supervision, autofix, Git updates and transactional installation.
-- `src/automation/paths.py`: checkout and configuration locations. Runtime-state
+- `src/ops/paths.py`: checkout and configuration locations. Runtime-state
   paths remain owned by the existing stores; do not derive them from module depth.
 - `configs/automation/`: task registration, schedules, maintenance, hosts and
   `autofix.yaml`. Read `README.md` for operations and `AUTOFIX.md` for repair requests.
 
 Monitor UI, queries and output caching stay under `src/api/task_monitor`.
 Scheduling modules under the former monitor namespace have been removed.
-Use `src.automation.scheduling` for all commands and imports. Upgrade installed
+Use `src.ops.scheduling` for all commands and imports. Upgrade installed
 entrypoints in an idle maintenance window; historical installation snapshots
 remain readable for rollback together with their matching source revision. Shared mail, logging and script locks
-remain in `src/proj`; the task database lives in `src/tasks/task.py`.
+remain in `src/proj`; the task database lives in `src/ops/tasks/database.py`.
 Training worklists, model schedules and RL configurations are not automation
 configuration files and retain their existing locations.
 

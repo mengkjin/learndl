@@ -131,19 +131,19 @@ syncthing cli show connections
 服务器：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange init --role publisher --enable --source-host server
+.venv/bin/python -m src.ops.artifact_exchange init --role publisher --enable --source-host server
 ```
 
 Mac：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange init --role receiver --enable
+.venv/bin/python -m src.ops.artifact_exchange init --role receiver --enable
 ```
 
 `init` 不覆盖现有配置。已有文件时直接编辑 `.local_resources/artifact_exchange/config.json`。未创建配置或 `enabled=false` 时功能关闭，邮件路径维持原行为。路径必须是展开后的绝对路径；也支持 `~` 和环境变量。自定义配置用 CLI 的全局 `--config /absolute/config.json`，或脚本环境变量 `LEARNDL_ARTIFACT_CONFIG`。
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange doctor
+.venv/bin/python -m src.ops.artifact_exchange doctor
 ```
 
 确认角色、路径、enabled 和 folder_marker。不要在服务器设置 receiver；不要把 results 或私有 state 放入共享根目录。
@@ -157,14 +157,14 @@ Mac：
 ```bash
 .venv/bin/python - <<'PYCONFIG'
 import json
-from src.automation.artifact_exchange.core import DEFAULT_CONFIG, atomic_json
+from src.ops.artifact_exchange.core import DEFAULT_CONFIG, atomic_json
 values = json.loads(DEFAULT_CONFIG.read_text())
 assert values['role'] == 'publisher', '请先核对服务器角色'
 values.setdefault('source_host', 'server')
 atomic_json(DEFAULT_CONFIG, values)
 print('source_host:', values['source_host'], 'enabled:', values['enabled'])
 PYCONFIG
-.venv/bin/python -m src.automation.artifact_exchange doctor
+.venv/bin/python -m src.ops.artifact_exchange doctor
 ```
 
 若配置不存在，使用上面的 publisher init 命令。更新后的下一次研究执行会使用新批次协议；旧待发快照仍可 retry，接收器兼容 v1。Mac 的 launchd 每次启动新的 Python 进程，无需改变五分钟周期。更新项目控制台的代码后，从控制台重启相应服务再刷新页面。
@@ -176,14 +176,14 @@ PYCONFIG
 ```bash
 mkdir -p "$HOME/workspace/artifact-smoke-source"
 printf 'artifact smoke test\n' > "$HOME/workspace/artifact-smoke-source/report.txt"
-.venv/bin/python -m src.automation.artifact_exchange publish "$HOME/workspace/artifact-smoke-source" --task smoke --run-id smoke-001 --category custom --experiment smoke
+.venv/bin/python -m src.ops.artifact_exchange publish "$HOME/workspace/artifact-smoke-source" --task smoke --run-id smoke-001 --category custom --experiment smoke
 ```
 
 等待 Syncthing 同步，在 Mac 执行：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange receive --once
-.venv/bin/python -m src.automation.artifact_exchange status
+.venv/bin/python -m src.ops.artifact_exchange receive --once
+.venv/bin/python -m src.ops.artifact_exchange status
 ```
 
 核对输出 target 下 `results/report.txt`、`source.json`；确认两端共享包最终删除，服务器源目录保留。重复发布同一身份不再产生副本。修改报告后使用 `--run-id smoke-002`。
@@ -191,7 +191,7 @@ printf 'artifact smoke test\n' > "$HOME/workspace/artifact-smoke-source/report.t
 TensorBoard 手动发布示例：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange publish /absolute/model/snapshot/tensorboard --task training --run-id training-001 --kind tensorboard --category model_training --experiment nn@modelAAA --name modelAAA
+.venv/bin/python -m src.ops.artifact_exchange publish /absolute/model/snapshot/tensorboard --task training --run-id training-001 --kind tensorboard --category model_training --experiment nn@modelAAA --name modelAAA
 ```
 
 Optuna 改为数据库路径及 `--kind optuna`，会使用 SQLite backup。每个研究目录应在写入器关闭、异步保存完成后发布。
@@ -199,9 +199,9 @@ Optuna 改为数据库路径及 `--kind optuna`，会使用 SQLite backup。每�
 ## 5. Mac 每五分钟接收
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange service plan
-.venv/bin/python -m src.automation.artifact_exchange service install
-.venv/bin/python -m src.automation.artifact_exchange service status
+.venv/bin/python -m src.ops.artifact_exchange service plan
+.venv/bin/python -m src.ops.artifact_exchange service install
+.venv/bin/python -m src.ops.artifact_exchange service status
 ```
 
 LaunchAgent 为 `com.learndl.artifact-exchange`，固定当前解释器、项目和配置的绝对路径；登录执行一次，之后每 300 秒运行，有进程锁防重叠。电脑休眠期间不会主动唤醒，恢复后补收。更换虚拟环境或移动项目后重新 install。
@@ -218,8 +218,8 @@ LaunchAgent 为 `com.learndl.artifact-exchange`，固定当前解释器、项目
 
 ```python
 from pathlib import Path
-from src.automation.artifact_exchange import ArtifactSpec
-from src.automation.artifact_exchange.research import publish_safe
+from src.ops.artifact_exchange import ArtifactSpec
+from src.ops.artifact_exchange.research import publish_safe
 
 # 写盘与 writer.close() 完成之后；全部来源是绝对路径。
 specs = [
@@ -266,8 +266,8 @@ AutoRunTask 的统一收尾顺序为：等待异步保存 → 发布已登记产
 以下为旧版本操作记录。当前版本请使用第 12 节的版本补丁。
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange migrate-results plan
-.venv/bin/python -m src.automation.artifact_exchange migrate-results apply
+.venv/bin/python -m src.ops.artifact_exchange migrate-results plan
+.venv/bin/python -m src.ops.artifact_exchange migrate-results apply
 ```
 
 已有历史文件本次不重迁。新 schema v2 归档目录不允许被历史迁移命令搬走。
@@ -277,7 +277,7 @@ AutoRunTask 的统一收尾顺序为：等待异步保存 → 发布已登记产
 apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和校验和；状态不确定或目标冲突时跳过。仍须避免同时启动写报告的新任务。迁移记录在 state/migrations 下。回滚仅在内容未改变时允许：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange migrate-results rollback
+.venv/bin/python -m src.ops.artifact_exchange migrate-results rollback
 ```
 
 ## 8. 故障恢复与卸载
@@ -290,8 +290,8 @@ apply 检查 lsof 打开的写句柄、最近五分钟写入、前后清单和�
 - `status` 可查看已发布、待发记录和最近接收结果；没有服务器收到远端成功回执的承诺。
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange retry
-.venv/bin/python -m src.automation.artifact_exchange service uninstall
+.venv/bin/python -m src.ops.artifact_exchange retry
+.venv/bin/python -m src.ops.artifact_exchange service uninstall
 ```
 
 卸载接收任务保留数据、配置及回执。停止自动发布将服务器配置 `enabled` 改为 false。删除正式 Syncthing folder 配置前先确认没有未收取包。后续如需重新进行联网稳定性测试，请另建独立测试共享。
@@ -362,13 +362,13 @@ SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通�
 接收器每轮检查已落盘的成功 `daily_update` 邮件，并校验 `trading_ports.YYYYMMDD.csv`
 附件。保留带日期的原文件名。同名附件以邮件创建时间较新的版本为准，内容变化时原子替换，
 已有相同内容时直接登记。交付失败会写入 `receiver.log` 并在下一轮重试，邮件档案继续保留。
-可用 `.venv/bin/python -m src.automation.artifact_exchange receive --once` 立即检查一次。
+可用 `.venv/bin/python -m src.ops.artifact_exchange receive --once` 立即检查一次。
 现有 Mac 接收任务每五分钟加载配置，无需重新安装。移除 `trading_ports_mail_dir` 可停止交付。
 
 ## 10. 0.7.2 目录迁移与历史邮件补投
 
 空环境会以当前代码版本建账并跳过这些历史补丁。迁入旧环境的文件时，先恢复原版本台账。
-如果没有台账，先用 `python -m src.automation.version_patch init --baseline <数据版本>`
+如果没有台账，先用 `python -m src.ops.version_patch init --baseline <数据版本>`
 登记已确认的数据版本，再查看迁移计划。
 
 升级前，在将要运行补丁的 checkout 中用项目解释器查看只读预检：
@@ -376,7 +376,7 @@ SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通�
 ```bash
 PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.2/support/result_layout.py
 PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.2/support/mail_backfill.py
-.venv/bin/python -m src.automation.version_patch plan
+.venv/bin/python -m src.ops.version_patch plan
 ```
 
 先更新接收机，再更新服务器。按 [版本补丁说明](../../scripts/.version_patch/README.md)
@@ -390,7 +390,7 @@ PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.2/support/mail_backfill
 - `0.7.2/002` 在已启用的发布端固定首次执行时刻之前七天的窗口，补投有 SMTP 接受凭据的
   日常数据和模型任务邮件。原始 EML、留档附件和可关联的分卷一并打包。
   接收机跳过发布；服务器不会重发 SMTP 邮件。若报告显示待投递，恢复共享目录后使用
-  `python -m src.automation.artifact_exchange retry`，本机再核对接收档案。
+  `python -m src.ops.artifact_exchange retry`，本机再核对接收档案。
 - 两个补丁在各自的版本补丁尝试目录写入 JSON 报告。历史发送前就移除的附件无法恢复；
   无法确认所属模型的旧数据库保留在独立实验入口。
 
@@ -423,13 +423,13 @@ RL 批次归入 `rl_experiment`，因子序列修复批次归入 `factor_sequenc
 
 ```bash
 PYTHONPATH=. .venv/bin/python scripts/.version_patch/0.7.4/support/results.py
-.venv/bin/python -m src.automation.version_patch plan
-.venv/bin/python -m src.automation.version_patch apply
+.venv/bin/python -m src.ops.version_patch plan
+.venv/bin/python -m src.ops.version_patch apply
 ```
 
 迁移清单逐项记录源路径、目标和内容校验值，并更新接收回执和面板恢复路径。
 出现冲突时先核对两处文件，保留需要的副本，再用
-`python -m src.automation.version_patch retry 0.7.4/001` 继续。升级后重启模型预览、
+`python -m src.ops.version_patch retry 0.7.4/001` 继续。升级后重启模型预览、
 实验、邮件和存储面板。旧 RL 请求、配置、身份文件使用原字节进行校验。
 
 ### 存储洞察日报
@@ -465,7 +465,7 @@ Mac 接收器校验整包后按项目相对路径原子落盘，保留源文件�
 
 先更新接收端，再部署发布端。生产权重只在受信任的 Syncthing 设备间共享。
 需要立即补发当前生产目录时，在生产服务器运行
-`.venv/bin/python -m src.automation.artifact_exchange sync-production`。
+`.venv/bin/python -m src.ops.artifact_exchange sync-production`。
 
 Since v0.7.23 model build packages also accept the five declared files under
 `metadata/` (property.jsonl, schedule_source.json, lifecycle.yaml,
@@ -546,8 +546,8 @@ build 和指纹区分压缩包，保留校验清单。读取目录失败时保�
 从接收端导出实际归档清单，将生成的 JSON 传给发布服务器。清单含构建指纹、相对路径和摘要。
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange.model_reconcile inventory SOURCE_HOST receiver.json
-.venv/bin/python -m src.automation.artifact_exchange.model_reconcile stage receiver.json
+.venv/bin/python -m src.ops.artifact_exchange.model_reconcile inventory SOURCE_HOST receiver.json
+.venv/bin/python -m src.ops.artifact_exchange.model_reconcile stage receiver.json
 ```
 
 第一条在接收端执行，第二条在发布服务器执行。连续维护的 `model_archive_reconcile` 任务据清单冻结
@@ -556,7 +556,7 @@ build 和指纹区分压缩包，保留校验清单。读取目录失败时保�
 `PATH.lc_machine / model_archive_reconcile_v1 / published.json` 传回接收端，等接收任务处理后验证：
 
 ```bash
-.venv/bin/python -m src.automation.artifact_exchange.model_reconcile verify published.json
+.venv/bin/python -m src.ops.artifact_exchange.model_reconcile verify published.json
 ```
 
 核对接收收据、索引中的包及序号和本机文件摘要。源端无可投递文件的构建无补包；后续正常更新覆盖的文件按

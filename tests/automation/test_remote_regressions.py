@@ -5,13 +5,13 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 from tests.automation import test_remote_training as tt, test_remote_operations as ot
-from src.automation.remote_operations.service import (
+from src.ops.remote_operations.service import (
     OperationsClient,
     mailbox_tick,
     accept,
 )
-from src.automation.remote_operations.protocol import new_request
-from src.automation.remote_operations import reports
+from src.ops.remote_operations.protocol import new_request
+from src.ops.remote_operations import reports
 from src.shared.file_ops import atomic_json
 
 
@@ -66,7 +66,7 @@ class RemoteRegressionTest(unittest.TestCase):
         directory = next(t.share.glob("remote_operations/*/requests"))
         for i in range(16):
             atomic_json(directory / f"{i:032x}.json", {})
-        with patch("src.automation.remote_operations.service.logger"):
+        with patch("src.ops.remote_operations.service.logger"):
             for _ in range(3):
                 mailbox_tick(t.linux)
         self.assertIsNotNone(client.status(sent["request_id"]))
@@ -127,7 +127,7 @@ class RemoteRegressionTest(unittest.TestCase):
 
     def test_share_write_failure_preserves_private_gpu_observation(self):
         from tests.infra import test_host_status as hs
-        from src.automation.artifact_exchange.share import ShareRoute
+        from src.ops.artifact_exchange.share import ShareRoute
 
         t = self.fixture(ot.RemoteOperationsTest)
         root = t.share.parent
@@ -150,7 +150,7 @@ class RemoteRegressionTest(unittest.TestCase):
                 ShareRoute, "publish_json", side_effect=PermissionError
             ) as publish,
             patch(
-                "src.automation.scheduling.gpu_accounting.collect_gpu_time"
+                "src.ops.scheduling.gpu_accounting.collect_gpu_time"
             ) as record,
         ):
             hs.host_status.publish_host_status(
@@ -185,7 +185,7 @@ class RemoteRegressionTest(unittest.TestCase):
         client = OperationsClient(t.mac)
         with (
             patch(
-                "src.automation.remote_operations.service.run",
+                "src.ops.remote_operations.service.run",
                 side_effect=TimeoutExpired([], 1),
             ) as ssh,
             patch.object(ot.Config, "load", return_value=t.mac),
@@ -198,7 +198,7 @@ class RemoteRegressionTest(unittest.TestCase):
     def test_publish_after_pause(self):
         import sqlite3
         from contextlib import closing
-        from src.automation.remote_operations.service import receipt_database
+        from src.ops.remote_operations.service import receipt_database
 
         t = self.fixture(ot.RemoteOperationsTest)
         client = OperationsClient(t.mac)

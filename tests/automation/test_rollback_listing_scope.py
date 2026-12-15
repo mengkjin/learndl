@@ -8,8 +8,8 @@ import unittest
 
 import pandas as pd
 
-from src.automation.scheduling.rollback_control import RollbackWindow
-from src.workflows.rollback_sources import _SourceFile, _Table
+from src.ops.scheduling.rollback_control import RollbackWindow
+from src.ops.rollback.sources import _SourceFile, _Table
 
 
 class ListingScopeTest(unittest.TestCase):

@@ -17,7 +17,7 @@ import psutil
 
 from src.api.task_monitor.actions import KillTarget, kill_task, kill_unavailable_reason, prepare_kill
 from src.api.task_monitor.core import TaskSnapshot
-from src.automation.scheduling import runtime
+from src.ops.scheduling import runtime
 
 
 def snapshot(**changes):
@@ -55,8 +55,8 @@ class MonitorActionsTest(unittest.TestCase):
     def test_managed_training_uses_scheduler_group_stop(self):
         identity={'pid':424242,'process_created':99,'cgroup':'/test'}
         task=snapshot(task_id='managed:scheduler:one',managed_kind='scheduler',process_created=99)
-        with patch('src.automation.scheduling.operator_stop.prepare',return_value=identity) as prepare, \
-             patch('src.automation.scheduling.operator_stop.stop',return_value='Stop requested') as stop:
+        with patch('src.ops.scheduling.operator_stop.prepare',return_value=identity) as prepare, \
+             patch('src.ops.scheduling.operator_stop.stop',return_value='Stop requested') as stop:
             self.assertIsNone(kill_unavailable_reason(task))
             target=prepare_kill(task)
             self.assertEqual(target.managed_identity,identity)
@@ -67,7 +67,7 @@ class MonitorActionsTest(unittest.TestCase):
         self.proc.terminate.assert_not_called()
 
     def test_ordinary_stop_refuses_a_scheduler_link(self):
-        with patch('src.automation.scheduling.operator_stop.linked_scheduler_run_id', return_value='run'):
+        with patch('src.ops.scheduling.operator_stop.linked_scheduler_run_id', return_value='run'):
             self.assertEqual(kill_task(self.target).status, 'invalid')
         self.proc.terminate.assert_not_called()
 
@@ -193,7 +193,7 @@ class MonitorActionDatabaseTest(unittest.TestCase):
     def test_success_moves_a_real_record_from_running_to_finished(self):
         import tempfile
         from pathlib import Path
-        from src.tasks.task import TaskDatabase, TaskItem
+        from src.ops.tasks.task import TaskDatabase, TaskItem
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.proj import PATH
 

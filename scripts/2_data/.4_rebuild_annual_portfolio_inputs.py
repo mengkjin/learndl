@@ -12,7 +12,7 @@
 import argparse
 
 from src.proj import Logger
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('rebuild_annual_portfolio_inputs')

@@ -5,7 +5,7 @@ __all__ = [
     'NoticeTests',
 ]
 import unittest
-from src.automation.scheduling.auxiliary import control_notice
+from src.ops.scheduling.auxiliary import control_notice
 
 
 class NoticeTests(unittest.TestCase):

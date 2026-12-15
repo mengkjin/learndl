@@ -1,1 +1,1 @@
-"""Automatic task control; importing this package never starts work."""
+"""Compatibility routes for deployed commands and published migrations."""

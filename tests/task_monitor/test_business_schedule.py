@@ -10,10 +10,10 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from src.api.task_monitor import business_schedule
-from src.automation.paths import config_directory
-from src.automation.scheduling.config import load_config
-from src.automation.scheduling.recovery import record
-from src.automation.scheduling.runtime import RunStore
+from src.ops.paths import config_directory
+from src.ops.scheduling.config import load_config
+from src.ops.scheduling.recovery import record
+from src.ops.scheduling.runtime import RunStore
 
 
 class BusinessScheduleTest(unittest.TestCase):

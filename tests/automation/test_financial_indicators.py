@@ -10,13 +10,13 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from src.automation.maintenance_jobs import financial_indicators as job
-from src.automation.maintenance_work import _continuous
+from src.ops.maintenance_jobs import financial_indicators as job
+from src.ops.maintenance_work import _continuous
 
 
 class FinancialIndicatorsTest(unittest.TestCase):
     def test_factor_inventory_and_stage_contract(self):
-        from src.automation.maintenance_jobs import financial_replay
+        from src.ops.maintenance_jobs import financial_replay
         tasks = {item.identity for item in _continuous()}
         self.assertFalse(tasks & {'financial_indicators_2025', 'financial_pit_920985'})
         inventory = set().union(*financial_replay._groups(False).values())

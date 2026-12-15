@@ -11,7 +11,7 @@ from src.res.factor.core import StockFactor
 from src.res.factor.api import RiskModelUpdater , FactorUpdaterAPI , FactorTestAPI
 from src.res.factor.calculator import StockFactorHierarchy
 
-from src.workflows.update_records import wrap_update
+from src.ops.tasks.update_records import wrap_update
 
 __all__ = [
     'FactorAPI' , 'get_random_factor' , 'get_real_factor' , 'get_factor' , 

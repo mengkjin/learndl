@@ -13,9 +13,9 @@ from functools import cached_property
 
 from src.api.task_monitor import training_titles
 from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
-from src.automation.artifact_exchange.share import RUNTIME_STATE
+from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.shared.resource.host import sample_resources
-from src.automation.paths import ROOT
+from src.ops.paths import ROOT
 from .actions import kill_task, kill_unavailable_reason, prepare_kill
 from .core import TIME_WINDOW_SECONDS, TaskFilters, TaskMonitorRepository
 from .managed import SCHEDULE_LOG_PREFIX_BYTES, schedule_log_links, group_status
@@ -326,7 +326,7 @@ class TaskCenter:
                 if progress and progress.get('status') == 'running':
                     patches.append(dict(progress, name=host['name']))
             result['running_patches'] = patches
-        from src.automation.scheduling.data_maintenance import snapshot
+        from src.ops.scheduling.data_maintenance import snapshot
         maintenance = []
         local_maintenance = snapshot(self.repository.runtime_dir / 'scheduling') if include_local else {}
         if local_maintenance:
@@ -396,7 +396,7 @@ class TaskCenter:
 
     def remote_hosts(self):
         if self.shared_root is None or self.local_host is None:
-            from src.automation.artifact_exchange.core import Config
+            from src.ops.artifact_exchange.core import Config
             try:
                 config = Config.load()
             except (OSError, ValueError, TypeError, KeyError):

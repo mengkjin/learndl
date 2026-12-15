@@ -11,8 +11,8 @@ import psutil
 
 from src.proj import PATH
 from src.proj.util.script.task_journal import save_journal
-from src.tasks.script import ScriptRunner
-from src.tasks.task import TaskDatabase, TaskItem, TaskQueue, TaskSubmissionConflict
+from src.ops.tasks.script import ScriptRunner
+from src.ops.tasks.task import TaskDatabase, TaskItem, TaskQueue, TaskSubmissionConflict
 
 
 class TaskDatabaseStartupTest(unittest.TestCase):
@@ -33,7 +33,7 @@ class TaskLifecycleTest(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(PATH, "runtime", root / "runtime"))
         self.enterContext(patch.object(TaskDatabase, "get_db_path", return_value=root / "tasks.db"))
-        self.enterContext(patch("src.automation.scheduling.runtime.timeout_override", return_value={}))
+        self.enterContext(patch("src.ops.scheduling.runtime.timeout_override", return_value={}))
         self.db = TaskDatabase()
         self.task = TaskItem(str(PATH.scpt / "fixture.py"), create_time=789.0, status="running",
                              pid=891234, start_time=790.0).set_task_db(self.db)
@@ -74,7 +74,7 @@ class TaskLifecycleTest(unittest.TestCase):
 
     def test_active_history_rejection_preserves_queue_and_failed_stop_preserves_record(self):
         with (patch.object(TaskDatabase, "_recorded_process_stopped", return_value=False),
-              patch("src.tasks.task.psutil.Process", side_effect=psutil.AccessDenied(891234))):
+              patch("src.ops.tasks.item.psutil.Process", side_effect=psutil.AccessDenied(891234))):
             queue = TaskQueue("fixture", task_db=self.db)
             self.assertFalse(self.task.kill())
             with self.assertRaisesRegex(ValueError, "still active"):
@@ -87,7 +87,7 @@ class TaskLifecycleTest(unittest.TestCase):
 
     def test_stop_does_not_signal_a_pid_reused_within_a_minute(self):
         with (patch.object(TaskDatabase, "_recorded_process_stopped", return_value=False),
-              patch("src.tasks.task.psutil.Process") as process):
+              patch("src.ops.tasks.item.psutil.Process") as process):
             process.return_value.create_time.return_value = 791.0
             self.assertFalse(self.task.kill())
             process.return_value.terminate.assert_not_called()
@@ -96,7 +96,7 @@ class TaskLifecycleTest(unittest.TestCase):
     def test_pidless_pending_launch_is_not_reported_stopped(self):
         self.db.update_task(self.task.id, status="starting", pid=None, start_time=None)
         self.task.reload()
-        with patch("src.tasks.task.psutil.Process") as process:
+        with patch("src.ops.tasks.item.psutil.Process") as process:
             self.assertFalse(self.task.kill())
             process.assert_not_called()
         self.assertEqual(self.db.check_task_status(self.task.id), "starting")
@@ -154,7 +154,7 @@ class TaskLifecycleTest(unittest.TestCase):
         self.assertEqual(self.db.check_task_status(self.task.id), 'running')
 
     def test_recorder_rejects_missing_task_before_running_the_script(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
 
         recorder = BackendTaskRecorder(task_id='missing.py@123', parse_cli=False)
         recorder.task_db = self.db
@@ -163,7 +163,7 @@ class TaskLifecycleTest(unittest.TestCase):
         self.assertIsNone(self.db.get_task('missing.py@123'))
 
     def test_preview_command_registers_a_new_execution_when_copied(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
 
         runner = ScriptRunner.from_key('1_autorun/3_rollback_update.py')
         argv = shlex.split(runner.preview_cmd(rollback_date=20240102, mode='os'))

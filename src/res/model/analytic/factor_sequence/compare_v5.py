@@ -526,8 +526,8 @@ def main():
     report = compare_v5 if mode == "market" else compare_learning_rate
     report(**args, output=output)
     if publish:
-        from src.automation.artifact_exchange import ArtifactSpec
-        from src.automation.artifact_exchange.research import publish_safe
+        from src.ops.artifact_exchange import ArtifactSpec
+        from src.ops.artifact_exchange.research import publish_safe
 
         publish_safe(
             "factorseq_v5_compare",

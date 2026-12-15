@@ -14,8 +14,8 @@ import subprocess
 import sys
 import time
 
-from src.automation.scheduling import idle_worklist, training_maintenance as maintenance
-from src.automation.scheduling.runtime import RunStore, idle_exit_needs_email
+from src.ops.scheduling import idle_worklist, training_maintenance as maintenance
+from src.ops.scheduling.runtime import RunStore, idle_exit_needs_email
 from src.proj.util.script.fit_lock import FitLock, FitLockNN
 
 
@@ -29,18 +29,18 @@ class TrainingMaintenanceTest(TestCase):
         self.enterContext(patch.object(maintenance, 'installed_config', return_value={}))
         self.enterContext(patch.object(FitLock, 'LOCK_DIR', self.root))
         self.installation = self.enterContext(patch(
-            'src.automation.scheduling.install_request.current', return_value={}))
+            'src.ops.scheduling.install_request.current', return_value={}))
         self.enterContext(patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': '', 'LEARNDL_AUTOFIX_ID': ''}))
 
     def test_paused_training_reopens_the_renumbered_entrypoint(self):
-        from src.automation.scheduling.config import resolve_entrypoint
+        from src.ops.scheduling.config import resolve_entrypoint
         from src.res.model.workflow.execution import ScheduleWorklist
 
         scripts = self.root / 'scripts/4_train'
         scripts.mkdir(parents=True)
         tickets = self.root / 'maintenance-resumes'
         tickets.mkdir()
-        self.enterContext(patch('src.automation.paths.ROOT', self.root))
+        self.enterContext(patch('src.ops.paths.ROOT', self.root))
         self.enterContext(patch('src.res.model.workflow.execution.resolve_entrypoint',
                                 side_effect=lambda name: resolve_entrypoint(name, self.root)))
         self.enterContext(patch.object(sys, 'argv', []))
@@ -77,7 +77,7 @@ class TrainingMaintenanceTest(TestCase):
             'boot_id': 'boot', 'expires_at': time.time() + 60,
             'admission_plan': {'impact': {'mode': 'exclusive'}},
         }
-        with patch('src.automation.scheduling.runtime.boot_id', return_value='boot'):
+        with patch('src.ops.scheduling.runtime.boot_id', return_value='boot'):
             self.assertIsNone(maintenance.maintenance_request('research'))
             request = maintenance.maintenance_request('manual')
             assert request is not None
@@ -121,7 +121,7 @@ class TrainingMaintenanceTest(TestCase):
                     train()
             self.assertFalse((self.root / 'maintenance-resumes').exists())
             sync.reset_mock()
-            with patch('src.automation.artifact_exchange.research.CURRENT_TASK') as current:
+            with patch('src.ops.artifact_exchange.research.CURRENT_TASK') as current:
                 current.get.return_value = SimpleNamespace(email=False, kwargs={'mail_sync': True})
                 pause = train()
         assert isinstance(pause, maintenance.TrainingPaused)
@@ -319,7 +319,7 @@ with guard:
         self.assertEqual(request['id'], ticket['id'])
 
     def test_script_cleanup_does_not_deliver_pause_as_a_result(self):
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
 
         task = AutoRunTask('train_model')
         task.catchers = Mock()
@@ -411,7 +411,7 @@ with guard:
         trainer.record.purge_retrained_model_preds.assert_not_called()
 
     def test_non_production_fit_boundary_resumes_with_test_only(self):
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
 
         base = self.root.resolve() / 'completed-fit'
         conf = base / 'configs'
@@ -453,8 +453,8 @@ with guard:
         for stage in ('setup', 'data', 'fit', 'test', 'summary'):
             getattr(trainer, f'stage_{stage}').side_effect = lambda name=stage: events.append(name)
         trainer.model_phase_log.return_value = nullcontext()
-        with (patch('src.automation.scheduling.training_scheduler.available', return_value=False),
-              patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()),
+        with (patch('src.ops.scheduling.training_scheduler.available', return_value=False),
+              patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext()),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
               patch('src.res.model.runtime.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
               patch.object(maintenance, 'checkpoint', side_effect=lambda _, after_stage: events.append(f'after {after_stage}'))):
@@ -485,8 +485,8 @@ with guard:
         self.assertEqual(AsyncSaver.wait_all('daily-test'), [])
 
     def test_temporary_source_lock_preserves_resume_identity(self):
-        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
-        from src.automation.scheduling.recovery import record
+        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.ops.scheduling.recovery import record
 
         identity = 'b' * 32
         work = 'a' * 32
@@ -501,7 +501,7 @@ with guard:
             model_build='fixed', training_priority='non_production')))
         with (patch.object(maintenance, '_update_ticket_model', return_value=model),
               patch('src.res.model.runtime.model_update.automatic_model_eligible', return_value=True),
-              patch('src.automation.scheduling.model_update_health.read_health', return_value={})):
+              patch('src.ops.scheduling.model_update_health.read_health', return_value={})):
             request = next(maintenance.candidates(self.store))
             self.store.put(request | dict(owner='idle_worklist', phase='running', started_at=time.time() - 120))
             with (patch.object(idle_worklist, 'RunStore', return_value=self.store),

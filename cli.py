@@ -10,10 +10,10 @@ from src.shared.project_root import checkout_python, find_project_root
 
 
 def main() -> None:
-    from src.proj.util.shell import Shell
+    from src.ops.terminal import Shell
 
     root = find_project_root(__file__)
-    argv = [checkout_python(root), '-m', 'src.automation.launcher', 'cli']
+    argv = [checkout_python(root), '-m', 'src.ops.launcher', 'cli']
     command = subprocess.list2cmdline(argv) if os.name == 'nt' else shlex.join(argv)
     Shell.open(command, cwd=str(root), done_action='pause', title='DirectCall',
                as_from_workspace='DirectCall', new_on='tab')

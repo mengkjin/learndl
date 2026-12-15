@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.api.calls import source_code
+from src.api.cli import source_code
 
 
 class DeclarationChecksTest(unittest.TestCase):

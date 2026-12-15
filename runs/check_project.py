@@ -5,7 +5,7 @@ import argparse
 import subprocess
 import sys
 
-from src.api.calls.source_code import CheckCodeIssues
+from src.api.cli.source_code import CheckCodeIssues
 from src.proj import Logger, PATH
 
 __all__ = ['main']

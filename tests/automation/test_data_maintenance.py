@@ -10,8 +10,8 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from src.automation import maintenance_work as work
-from src.automation.scheduling import data_maintenance as control
+from src.ops import maintenance_work as work
+from src.ops.scheduling import data_maintenance as control
 
 
 class DataMaintenanceTest(unittest.TestCase):
@@ -113,16 +113,16 @@ class DataMaintenanceTest(unittest.TestCase):
             self.assertFalse(worker.acquired)
 
     def test_patch_upgrade_and_installation_still_request_a_checkpoint_exit(self):
-        from src.automation.scheduling import channels, install_request, priority
-        from src.automation.scheduling.autofix_store import Store, initialize
-        from src.automation.scheduling.training_maintenance import publish_request
+        from src.ops.scheduling import channels, install_request, priority
+        from src.ops.scheduling.autofix_store import Store, initialize
+        from src.ops.scheduling.training_maintenance import publish_request
 
         directory = self.root.resolve() / 'control'
         initialize(directory, self.root / 'checkout')
         store = Store(directory)
         channels.initialize(store)
         priority.initialize(store)
-        with (patch('src.automation.scheduling.autofix_store.state_dir', return_value=directory),
+        with (patch('src.ops.scheduling.autofix_store.state_dir', return_value=directory),
               patch.object(install_request, 'current', return_value={}) as installation):
             channels.reserve(store, 'git', channels.GROUPS)
             self.assertEqual(control._system_request(), 'Git update')
@@ -191,8 +191,8 @@ class DataMaintenanceTest(unittest.TestCase):
         import numpy as np
         import torch
 
-        from src.automation.maintenance_stages import rebuild_data_block
-        from src.automation.nightly_factor_repair import Repair
+        from src.ops.maintenance_stages import rebuild_data_block
+        from src.ops.nightly_factor_repair import Repair
         from src.data.preprocess import nightly_rebuild as rebuild
         from src.data.util import DataBlock
         from src.proj import Save
@@ -254,7 +254,7 @@ class DataMaintenanceTest(unittest.TestCase):
         import numpy as np
         import torch
 
-        from src.automation.nightly_factor_repair import Repair
+        from src.ops.nightly_factor_repair import Repair
         from src.data.preprocess import nightly_rebuild as rebuild
         from src.data.util import DataBlock
         from src.proj import Save
@@ -308,8 +308,8 @@ class DataMaintenanceTest(unittest.TestCase):
 
         import pandas as pd
 
-        from src.automation import nightly_factor_repair
-        from src.automation.maintenance_jobs import holding
+        from src.ops import nightly_factor_repair
+        from src.ops.maintenance_jobs import holding
         from src.proj import Dates
 
         name = 'holding_top_addnum'

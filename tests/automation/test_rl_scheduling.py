@@ -19,9 +19,9 @@ from unittest.mock import Mock, patch
 import portalocker
 import yaml
 
-from src.automation.scheduling import idle_worklist as idle, rl_experiment as rl, runtime
-from src.automation.scheduling.config import resolve_entrypoint
-from src.automation.scheduling.recovery import evidence, recovery_plan
+from src.ops.scheduling import idle_worklist as idle, rl_experiment as rl, runtime
+from src.ops.scheduling.config import resolve_entrypoint
+from src.ops.scheduling.recovery import evidence, recovery_plan
 from src.proj import PATH
 from src.proj.util.script import FitLock, FitLockNN
 
@@ -74,7 +74,7 @@ class RLSchedulingTest(unittest.TestCase):
 
     def resume_request(self, name='resume-one'):
         import hashlib
-        from src.automation.scheduling.rl_resume import submit
+        from src.ops.scheduling.rl_resume import submit
         run = self.root.resolve()/'results/custom/rl_experimental/old-run'
         run.mkdir(parents=True, exist_ok=True)
         for file in ('config.json', 'identity.json'):
@@ -86,7 +86,7 @@ class RLSchedulingTest(unittest.TestCase):
         return submit(self.root, name, plan), plan
 
     def test_resume_shared_queue_survives_poll_and_is_consumed_once(self):
-        from src.automation.scheduling.rl_resume import submit
+        from src.ops.scheduling.rl_resume import submit
         path, plan = self.resume_request()
         self.assertEqual(submit(self.root, 'resume-one', plan), path)
         with self.assertRaisesRegex(ValueError, 'immutable'):
@@ -106,7 +106,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertEqual(require_rl(self.store)['resume_request_id'], 'resume-two')
 
     def test_resume_execution_keeps_original_output_and_uses_fit_guard(self):
-        from src.automation.scheduling.rl_resume import recheck
+        from src.ops.scheduling.rl_resume import recheck
         path, plan = self.resume_request()
         request = require_rl(self.store) | dict(id='resume-job', owner=idle.OWNER, phase='running')
         self.store.put(request)
@@ -219,7 +219,7 @@ class RLSchedulingTest(unittest.TestCase):
             self.assertNotEqual(require_rl(self.store)['version'], first['version'])
 
     def test_eligible_worklist_precedes_rl_and_rl_precedes_non_production(self):
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
 
         with patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
              patch.object(idle, '_candidate', return_value={'task': 'model', 'version': 'm'}) as model, \
@@ -234,7 +234,7 @@ class RLSchedulingTest(unittest.TestCase):
             self.assertEqual(self.store.owned(idle.OWNER)[-1]['task_kind'], rl.TASK)
 
     def test_worklist_is_visible_while_rl_holds_the_channel(self):
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
 
         running = require_rl(self.store) | dict(id='active-rl', owner=idle.OWNER, phase='running', queued_at=2, started_at=3)
         self.store.put(running)
@@ -247,7 +247,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertEqual(self.store.owned(idle.OWNER)[-1]['task'], 'model')
 
     def test_pause_uses_original_run_and_is_not_a_fresh_git_request(self):
-        from src.automation.scheduling.recovery import record
+        from src.ops.scheduling.recovery import record
 
         first = require_rl(self.store) | dict(id='paused-rl', owner=idle.OWNER, phase='deferred', queued_at=1, started_at=2)
         self.store.put(first)
@@ -259,7 +259,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertEqual(resumed['rl_logical_id'], first['id'])
         self.assertEqual(resumed['rl_paused_parent'], first['id'])
         self.assertEqual(resumed['config'], first['config'])
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
         for mode in ('legacy', 'observe', 'unified'):
             with self.subTest(mode=mode), patch.object(training_scheduler, 'policy', return_value=(mode, False)):
                 idle.dispatch(self.options, self.store)
@@ -298,7 +298,7 @@ class RLSchedulingTest(unittest.TestCase):
         self.store.put(request)
         main = Mock(return_value=SimpleNamespace(success=True, execution_success=False))
         with patch.object(rl, 'fit_guard'), \
-             patch('src.proj.util.cli.script_session.as_script_main'), \
+             patch('src.shared.python_script.as_script_main'), \
              patch('src.shared.dynamic_import.dynamic_modules',
                    return_value=[SimpleNamespace(main=main)]):
             self.assertEqual(rl.execute(request, self.store), 1)
@@ -320,7 +320,7 @@ class RLSchedulingTest(unittest.TestCase):
             load.assert_not_called()
 
     def test_worker_arguments_are_isolated_through_import_and_call(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
         request = require_rl(self.store) | dict(id='argv-test', owner=idle.OWNER, phase='running')
         self.store.put(request)
         worker_args = ['idle_worklist.py', '_child', request['id']]
@@ -393,7 +393,7 @@ class RLSchedulingTest(unittest.TestCase):
         with patch.object(rl, 'git_revision', side_effect=rl.GitProbeUnavailable('timeout')), \
              patch.object(idle, 'worklist_schedules', return_value=({}, {'model': {}}, [])), \
              patch.object(idle, '_candidate', return_value=model), \
-             patch('src.automation.scheduling.factor_sequence.observe', return_value=None):
+             patch('src.ops.scheduling.factor_sequence.observe', return_value=None):
             result = idle.dispatch({'enabled': True}, self.store)
         self.assertEqual(result['queued'], 'model')
         self.assertEqual(self.store.get(queued['id'])['phase'], 'deferred')
@@ -422,8 +422,8 @@ class RLSchedulingTest(unittest.TestCase):
         sender.assert_not_called()
 
     def test_shared_worker_installed_when_only_rl_is_enabled(self):
-        from src.automation.scheduling.config import load_config
-        from src.automation.scheduling.installer import build_plan, validate_unit
+        from src.ops.scheduling.config import load_config
+        from src.ops.scheduling.installer import build_plan, validate_unit
         # The committed installer documents, not the temporary Git fixture.
         root = Path(__file__).resolve().parents[2]
         config = load_config(root / 'configs/automation', 'mengkjin-server')
@@ -448,7 +448,7 @@ class RLSchedulingTest(unittest.TestCase):
         """Actual PPO/report/bundle, synthetic input, isolated task and mail."""
         import inspect
         from src.proj import Proj
-        from src.proj.util.cli.script_session import as_script_main
+        from src.shared.python_script import as_script_main
         from src.shared.dynamic_import import dynamic_modules
         from src.res.rl_experimental.data import make_synthetic_panel
         from src.res.rl_experimental import experiment

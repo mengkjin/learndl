@@ -15,8 +15,8 @@ from src.proj import PATH
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
 from src.api.task_monitor.training_titles import is_schedule_script
-from src.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
-from src.tasks.task import TaskDatabase
+from src.ops.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
+from src.ops.tasks.task import TaskDatabase
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
 TimeWindow: TypeAlias = Literal['history', 'last_day', 'last_week', 'last_month']
@@ -214,7 +214,7 @@ class TaskMonitorRepository:
         self.db_path = Path(db_path) if db_path is not None else TaskDatabase.get_db_path()
         self.runtime_dir = Path(runtime_dir) if runtime_dir is not None else PATH.runtime
         if autofix_path is None and runtime_dir is None:
-            from src.automation.scheduling.autofix_store import state_dir
+            from src.ops.scheduling.autofix_store import state_dir
             autofix_path = state_dir()/'ledger.sqlite'
         self.autofix_path = Path(autofix_path) if autofix_path is not None else None
 

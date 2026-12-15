@@ -10,9 +10,9 @@ import unittest
 from typing import cast
 from unittest.mock import Mock, patch
 
-from src.automation import cli_recovery, patch_diagnostics, patch_services
-from src.automation.scheduling import git_update
-from src.automation.version_patch import AttemptRecord, Patch, _matches_success
+from src.ops import cli_recovery, patch_diagnostics, patch_services
+from src.ops.scheduling import git_update
+from src.ops.version_patch import AttemptRecord, Patch, _matches_success
 from src.shared.file_ops import atomic_json
 
 
@@ -78,8 +78,8 @@ class PatchDiagnosticsTest(unittest.TestCase):
                 patch_diagnostics.check_open_files(self.root)
 
     def test_unrelated_desktop_mount_warnings_do_not_block_experiment_migration(self):
-        from src.automation.artifact_exchange.core import Config
-        from src.automation.version_patch import load_patch_support
+        from src.ops.artifact_exchange.core import Config
+        from src.ops.version_patch import load_patch_support
 
         layout = load_patch_support('0.7.2', 'result_layout')
         source = self.root / 'snapshot/tensorboard'
@@ -116,7 +116,7 @@ class PatchDiagnosticsTest(unittest.TestCase):
                     patch_diagnostics.check_open_files(self.root)
 
     def test_residual_patch_accepts_the_previous_successful_digest(self):
-        from src.automation.version_patch import ROOT, discover
+        from src.ops.version_patch import ROOT, discover
 
         entry = discover(ROOT, '0.7.7')['0.7.3/001']
         prior = '81ba2996a6f47dfe6329a896fed6e5d7bcb2c9274c7816e378461ae6d6fcd5b1'

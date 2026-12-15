@@ -21,10 +21,10 @@ class ImportBoundaryTest(unittest.TestCase):
     def test_type_only_imports_in_a_fresh_process(self):
         self.fresh("""
 import sys
-from src.tasks.contracts import RunStatus
+from src.ops.tasks.contracts import RunStatus
 from src.proj.core.literals import VerbosityLevel
 assert RunStatus is not None and VerbosityLevel is not None
-for name in ('src.proj.env.machine', 'src.tasks.task', 'numpy', 'pandas', 'torch', 'psutil'):
+for name in ('src.proj.env.machine', 'src.ops.tasks.task', 'numpy', 'pandas', 'torch', 'psutil'):
     assert name not in sys.modules, name
 """)
 
@@ -41,9 +41,11 @@ from src.proj import Base
 from src.proj.env.path import PATH as direct_path
 assert Base is import_module('src.proj.bases')
 assert PATH is direct_path
-from src.proj.util.script.param_schema import ScriptParamSchema
-from src.tasks.param_schema import ScriptParamSchema as primary_schema
-assert ScriptParamSchema is primary_schema
+from src.shared.git import git_head
+from src.shared.process import check_status
+assert callable(git_head) and callable(check_status)
+assert 'src.api.cli.ask' not in sys.modules
+assert 'src.ops.terminal.shell' not in sys.modules
 """)
 
     def test_model_endpoint_import_does_not_load_runtime(self):
@@ -122,8 +124,8 @@ class ScriptDefaultTest(unittest.TestCase):
         from unittest.mock import Mock
 
         from src.api.interactive.widgets.param_input import ParamInputsForm
-        from src.tasks import ScriptRunner
-        from src.tasks.param_schema import ScriptParamSchema
+        from src.ops.tasks import ScriptRunner
+        from src.ops.tasks.param_schema import ScriptParamSchema
 
         source = """# parameters:
 #   count:

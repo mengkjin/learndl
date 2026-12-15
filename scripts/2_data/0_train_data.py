@@ -6,7 +6,7 @@
 # email: True
 # mode: shell
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('reconstruct_train_data')
 def main(**kwargs):

@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from src.automation import cli_recovery as recovery
+from src.ops import cli_recovery as recovery
 
 
 class RecoveryTest(unittest.TestCase):
@@ -25,7 +25,7 @@ class RecoveryTest(unittest.TestCase):
                       'root': '/project', 'python': '/venv/python', 'process': {}, 'failures': 0}
         recovery.save(self.path, self.state)
         for name, value in [('sys.platform', 'linux')]:
-            mock = patch('src.automation.cli_recovery.' + name, value)
+            mock = patch('src.ops.cli_recovery.' + name, value)
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -114,7 +114,7 @@ class RecoveryTest(unittest.TestCase):
             self.assertTrue(self.path.with_name('recovery.log').exists())
 
     def test_manual_additional_hub_is_allowed_but_automatic_duplicate_is_not(self):
-        from src.api.calls.launcher import DirectCallHub
+        from src.api.cli.launcher import DirectCallHub
         with patch.object(recovery, 'register', return_value=False), patch.object(recovery, 'stop'), patch.object(DirectCallHub, 'run') as run:
             DirectCallHub.go()
             run.assert_called_once()

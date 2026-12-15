@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any , Literal , TypeAlias
 
 from src.shared.class_property import class_property
-from src.automation.artifact_exchange.production import batched , saved as publish_saved
+from src.ops.artifact_exchange.production import batched , saved as publish_saved
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
 from src.data.loader.trade_data import delisted_price_grace

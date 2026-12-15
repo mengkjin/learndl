@@ -503,8 +503,8 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
 
 def deliver(folder, recipient=None):
     """Normal task publication precedes mail; ZIP always contains the daily CSVs."""
-    from src.automation.artifact_exchange.core import ArtifactSpec
-    from src.automation.artifact_exchange.research import publish_safe, defer_mail
+    from src.ops.artifact_exchange.core import ArtifactSpec
+    from src.ops.artifact_exchange.research import publish_safe, defer_mail
 
     folder = Path(folder)
     report = json.loads((folder / "summary.json").read_text())

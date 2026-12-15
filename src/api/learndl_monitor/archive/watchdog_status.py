@@ -13,10 +13,10 @@ from typing import NotRequired, TypedDict
 
 from yaml import YAMLError
 
-from src.automation import version_patch
-from src.automation.paths import ROOT, config_directory
-from src.automation.scheduling import install_check, install_request, installer
-from src.automation.scheduling.config import load_config
+from src.ops import version_patch
+from src.ops.paths import ROOT, config_directory
+from src.ops.scheduling import install_check, install_request, installer
+from src.ops.scheduling.config import load_config
 
 __all__ = ['WatchdogStatus', 'watchdog_status']
 

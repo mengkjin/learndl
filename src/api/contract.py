@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 
 import yaml
 
+from src.shared.signature import explicit_signature_parameters, filter_kwargs_explicit_only
+
 __all__ = [
     "INTERACTION_HEADER" ,
     "ROLES" , "RISKS" , "PLATFORMS" , "EXECUTION_TIMES" , "MEMORY_USAGE" ,
@@ -146,7 +148,7 @@ class APIEndpoint:
         return self.qualname in ('src.api.pkgs.update.UpdateAPI.rollback', 'src.api.pkgs.data.DataAPI.rollback')
 
     def execute_with_script_tool(self, **kwargs: Any) -> Any:
-        from src.proj.util.script.script_tool import ScriptTool
+        from src.ops.tasks.script_tool import ScriptTool
         tool = ScriptTool(task_name=self.qualname, source_mode='api', interaction=self.schema,
                           own_admission=self.owns_admission)
         return tool(self.func)(**kwargs)
@@ -289,19 +291,6 @@ def _validate_interaction_schema(
     return errs
 
 
-def _explicit_signature_parameters(sig : inspect.Signature) -> dict[str , inspect.Parameter]:
-    """Drop VAR_POSITIONAL and VAR_KEYWORD parameters (``*args`` / ``**kwargs``)."""
-    return {
-        n: p
-        for n , p in sig.parameters.items()
-        if p.kind not in (inspect.Parameter.VAR_POSITIONAL , inspect.Parameter.VAR_KEYWORD)
-    }
-
-def filter_kwargs_explicit_only(sig : inspect.Signature , kwargs : dict[str, Any]) -> dict[str, Any]:
-    """Keep only keys that map to explicit (non var-*) parameters."""
-    explicit = _explicit_signature_parameters(sig)
-    return {k: v for k , v in kwargs.items() if k in explicit}
-
 def _walk_class_attrs(cls : type , prefix : str) -> Iterator[tuple[str , Callable[..., Any]]]:
     for key , value in cls.__dict__.items():
         if key.startswith("_"):
@@ -343,7 +332,7 @@ def _describe_api_callable(obj : Any , require_schema : bool = False) -> dict[st
             raise ValueError(f'no [API Interaction] block on {obj!r}')
     schema = schema or {}
     sig = inspect.signature(obj)
-    explicit = _explicit_signature_parameters(sig)
+    explicit = explicit_signature_parameters(sig)
     oaa : dict[str, Any] = schema.get('override_arg_attr') or {}
     params : list[dict[str, Any]] = []
     for name , p in explicit.items():

@@ -23,7 +23,7 @@
 #       desc : timeout for updating factors in hours
 #       default : 10
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('update_factors' , lock_name = 'update_factors')
 def main(start : int | None = None , end : int | None = None , timeout : float | None = 10 , **kwargs):

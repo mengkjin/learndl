@@ -317,7 +317,7 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
             if automatic:
                 eligible = automatic_model_eligible(model)
                 if eligible is None:
-                    from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
+                    from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
                     raise AutomaticUpdateWaiting(f'Cannot verify completed fit for {name}')
                 if not eligible:
                     # Keep the hourly candidate check alive across a successful formal resume.
@@ -344,8 +344,8 @@ def advance_model_update(plan: ModelUpdate, *, target: int | None = None,
                          automatic: bool = False, test_plot: bool = False,
                          test_only: bool = False) -> dict:
     """Recheck the selected build under its lock, then advance only due work."""
-    from src.automation.scheduling import training_scheduler
-    from src.automation.scheduling.cuda_health import require_training_cuda
+    from src.ops.scheduling import training_scheduler
+    from src.ops.scheduling.cuda_health import require_training_cuda
     from src.proj import MACHINE
     from src.res.model.model_module.application.trainer import ModelTrainer
 

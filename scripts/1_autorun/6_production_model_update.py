@@ -6,7 +6,8 @@
 import os
 
 from src.proj import MACHINE
-from src.proj.util.script import ScriptResult, ScriptTool
+from src.proj.util.script import ScriptResult
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('production_model_update', lock_name='daily_update', email=False)
@@ -14,7 +15,7 @@ def main():
     import psutil
 
     from src.api.pkgs.data import DataAPI
-    from src.automation.scheduling.runtime import RunStore, members
+    from src.ops.scheduling.runtime import RunStore, members
     from src.res.model.model_module.application import ModelTrainer
 
     if not (MACHINE.updatable and MACHINE.cuda_server):

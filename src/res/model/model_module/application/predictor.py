@@ -12,7 +12,7 @@ from functools import cached_property
 from contextlib import ExitStack
 from typing import Any , ClassVar , Self , overload , TypeAlias , cast
 
-from src.automation.artifact_exchange.production import batched
+from src.ops.artifact_exchange.production import batched
 from src.proj import MACHINE , Proj , CALENDAR , Base , Save , Load , Dates
 from src.data.util import DataBlock
 from src.res.model.runtime import PredictorPath , ModelConfig , DataModule , PredictorModel

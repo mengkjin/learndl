@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from src.automation.version_patch import Context
+from src.ops.version_patch import Context
 from src.data.loader.loader import FrameLoader
 from src.data.containers.data_block import DataBlock
 from src.proj import PATH, Save
@@ -150,7 +150,7 @@ class RawCacheMigrationTest(TestCase):
         self.assertFalse(old.exists())
 
     def test_original_success_receipt_remains_valid(self):
-        from src.automation import version_patch
+        from src.ops import version_patch
 
         item = version_patch.discover(PATH.main, '0.7.24')['0.7.24/001']
         self.assertTrue(version_patch._matches_success(item, item.relative_path,

@@ -97,10 +97,10 @@ def start_sampler(directory: Path, process: dict) -> dict:
 def reconstruction(processor):
     """Register before computation, keep complete output on disk even after SIGKILL."""
     from src.proj import Logger
-    from src.tasks.recorder import BackendTaskRecorder
-    from src.tasks.task import TaskDatabase, TaskItem
+    from src.ops.tasks.recorder import BackendTaskRecorder
+    from src.ops.tasks.task import TaskDatabase, TaskItem
     from src.proj import PATH
-    from src.proj.util.cli.session import git_head
+    from src.shared.git import git_head
 
     run_id = uuid.uuid4().hex
     directory = runtime_dir() / run_id
@@ -154,7 +154,7 @@ def maintain(task_db, email_sender, *, directory: Path | None = None, now: float
     delivered = True
     if not directory.exists():
         return True
-    from src.automation.scheduling.runtime import operator_task_stop_ids
+    from src.ops.scheduling.runtime import operator_task_stop_ids
     operator_stops = operator_task_stop_ids()
     for path in directory.glob('*/run.json'):
         folder = path.parent

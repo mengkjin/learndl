@@ -12,12 +12,12 @@ import tempfile
 import yaml
 
 from src.proj import Logger, PATH
-from src.api.calls.research import CarryOutScheduleWorkList
-from src.automation import maintenance_work as maintenance
-from src.automation.scheduling.data_maintenance import TASK
+from src.api.cli.research import CarryOutScheduleWorkList
+from src.ops import maintenance_work as maintenance
+from src.ops.scheduling.data_maintenance import TASK
 from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
 from src.res.model.workflow.worklists import load
-from src.automation.scheduling import idle_worklist as idle
+from src.ops.scheduling import idle_worklist as idle
 from src.res.model.runtime.config.config import ScheduleConfig
 
 __all__ = []
@@ -252,7 +252,7 @@ class WorklistExecutionTest(TestCase):
         self.assertTrue(WorklistState('two').request_path.is_file())
 
     def test_manual_batch_continues_active_item_then_remaining_items(self):
-        from src.automation.scheduling import training_maintenance as maintenance
+        from src.ops.scheduling import training_maintenance as maintenance
 
         self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=None))
         def pause_first(**kwargs):

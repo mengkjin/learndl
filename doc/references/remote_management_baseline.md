@@ -49,12 +49,12 @@
 
 | 所有者与位置解析 | 稳定键与证据 | 恢复时的核对 |
 | --- | --- | --- |
-| [版本补丁](../../src/automation/version_patch.py) 的 `ledger_path`，以及[安装配置](../../src/automation/scheduling/config.py) 的 `runtime_dir` | Git SHA、补丁 ID、`installed.json` 生效代次和进程契约。架构基线 leases/queue/ledger/resume_ticket 为 2/2/1/3 | 配置摘要和数据修订必须对应。恢复旧 ledger 后核查兼容性与已登记补丁，禁止自动重打 |
-| [任务数据库](../../src/tasks/task.py) 的 `TaskDatabase.get_db_path` 与 [RunStore](../../src/automation/scheduling/runtime.py) 的 `runs.sqlite` | Task ID、Run ID、队列关联、原时段、完成与输出日志、`installation_stops` | 按持久证据判终态。核对 WAL 在线快照、未决队列和人工停止 |
-| [持续维护](../../src/automation/maintenance_work.py) 和 [AutoFix](../../src/automation/scheduling/autofix_store.py) | `runtime_dir()/data-maintenance/work.sqlite` 与受保护 `state_dir()` 的 ledger、可移植的身份字段。按任务、阶段、修订、分项回执关联 | 临时冻结或跨库校验修订，保留原进度。恢复端重新核对安装根与主机身份 |
-| [数据回滚](../../src/automation/scheduling/rollback_control.py) 和[事务日志](../../src/workflows/rollback_transaction.py) | 原请求 ID、`data-rollback.json`、冻结 D 与截止日、`rollback-journal` 的写前副本和阶段结果 | 成组校验输入、已提交结果和写前副本。缺项时保留影响范围内的准入保护 |
-| [训练维护](../../src/automation/scheduling/training_maintenance.py) 和 [Worklist](../../src/res/model/workflow/worklist_state.py) | `runtime_dir()/maintenance-resumes` 票据、`WorklistState.request_path`、配置与数据修订、模型 build 和断点摘要 | 检查被引用的节点和断点文件。按原计划优先级和回滚限制核对单次续跑 |
-| [模型工单](../../src/res/model/workflow/model_management/tickets.py) 和[产物交换](../../src/automation/artifact_exchange/core.py) | 私有状态下的工单及执行回执、模型验收清单、包 ID 与发布收据。Mac 私有 `received` 单独对账 | 对照模型身份与内容摘要。排除配对材料，旧授权下的待执行消息只作证据 |
+| [版本补丁](../../src/ops/version_patch.py) 的 `ledger_path`，以及[安装配置](../../src/ops/scheduling/config.py) 的 `runtime_dir` | Git SHA、补丁 ID、`installed.json` 生效代次和进程契约。架构基线 leases/queue/ledger/resume_ticket 为 2/2/1/3 | 配置摘要和数据修订必须对应。恢复旧 ledger 后核查兼容性与已登记补丁，禁止自动重打 |
+| [任务数据库](../../src/ops/tasks/database.py) 的 `TaskDatabase.get_db_path` 与 [RunStore](../../src/ops/scheduling/runtime.py) 的 `runs.sqlite` | Task ID、Run ID、队列关联、原时段、完成与输出日志、`installation_stops` | 按持久证据判终态。核对 WAL 在线快照、未决队列和人工停止 |
+| [持续维护](../../src/ops/maintenance_work.py) 和 [AutoFix](../../src/ops/scheduling/autofix_store.py) | `runtime_dir()/data-maintenance/work.sqlite` 与受保护 `state_dir()` 的 ledger、可移植的身份字段。按任务、阶段、修订、分项回执关联 | 临时冻结或跨库校验修订，保留原进度。恢复端重新核对安装根与主机身份 |
+| [数据回滚](../../src/ops/scheduling/rollback_control.py) 和[事务日志](../../src/ops/rollback/transaction.py) | 原请求 ID、`data-rollback.json`、冻结 D 与截止日、`rollback-journal` 的写前副本和阶段结果 | 成组校验输入、已提交结果和写前副本。缺项时保留影响范围内的准入保护 |
+| [训练维护](../../src/ops/scheduling/training_maintenance.py) 和 [Worklist](../../src/res/model/workflow/worklist_state.py) | `runtime_dir()/maintenance-resumes` 票据、`WorklistState.request_path`、配置与数据修订、模型 build 和断点摘要 | 检查被引用的节点和断点文件。按原计划优先级和回滚限制核对单次续跑 |
+| [模型工单](../../src/res/model/workflow/model_management/tickets.py) 和[产物交换](../../src/ops/artifact_exchange/core.py) | 私有状态下的工单及执行回执、模型验收清单、包 ID 与发布收据。Mac 私有 `received` 单独对账 | 对照模型身份与内容摘要。排除配对材料，旧授权下的待执行消息只作证据 |
 | [百度网盘备份](../../runs/baidu_backup/README.md) | `backup_service.state_dir()` 解析独立 worker 目录。格式 1 的扫描序号和云端清单摘要。将原目录账本续写与运行状态包分开 | 测试原数据与模型恢复点、云端索引及样本批次。新包配对前校验已有依赖和缺口 |
 
 通用请求与回执、研究暂停与让出、GPU 汇总和灾后保护实现时，在各阶段补上自己的所有者、格式、同步边界、稳定键、故障回归及迁移步骤。

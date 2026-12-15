@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from src.proj.env import PATH
 from src.proj.util.catcher import CrashProtectorCatcher, HtmlCatcher, MarkdownCatcher
-from src.proj.util.script.autorun import AutoRunCatchers
+from src.ops.tasks.autorun import AutoRunCatchers
 
 
 class MarkdownCatcherTest(unittest.TestCase):

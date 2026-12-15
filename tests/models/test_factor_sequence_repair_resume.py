@@ -252,7 +252,7 @@ class RecoveryTests(unittest.TestCase):
             "src.data",
             "src.res.factor.calculator",
             "src.res.factor.defs.stock.level0.behavior.behavior_ff3",
-            "src.automation.artifact_exchange.research",
+            "src.ops.artifact_exchange.research",
         ):
             importlib.import_module(module)
 
@@ -421,7 +421,7 @@ class RecoveryTests(unittest.TestCase):
                 )
             )
             stack.enter_context(
-                patch("src.automation.artifact_exchange.research.register")
+                patch("src.ops.artifact_exchange.research.register")
             )
             stack.enter_context(
                 patch(

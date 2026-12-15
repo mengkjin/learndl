@@ -26,7 +26,7 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         config = Mock(queue_of_stages=['data', 'fit'])
         with (patch.object(MACHINE, 'cuda_server', True),
               patch('src.res.model.runtime.hidden_source.check_retired'),
-              patch('src.automation.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
+              patch('src.ops.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
             with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
                 ModelConfig.start_model(config)
             config._prepare_model.assert_not_called()
@@ -36,26 +36,26 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         from src.api.pkgs.data import DataAPI
         from src.proj import MACHINE
 
-        from src.automation.scheduling.config import resolve_entrypoint
+        from src.ops.scheduling.config import resolve_entrypoint
 
         script = resolve_entrypoint('production_model_update')
         main = runpy.run_path(str(script))['main'].__wrapped__
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(MACHINE, 'updatable', True),
               patch.object(DataAPI, 'is_updated', return_value=False),
-              patch('src.automation.scheduling.runtime.RunStore') as store):
+              patch('src.ops.scheduling.runtime.RunStore') as store):
             self.assertEqual(main().outcome, 'deferred')
             store.assert_not_called()
 
     def test_batch_propagates_no_work_success_and_partial_errors(self):
         from src.proj import MACHINE, Proj
         from src.proj.util.script.fit_lock import FitLock
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
         from src.res.model.model_module.application import ModelTrainer
         from src.api.pkgs.model import ModelAPI
 
         requests = [{'name': name, 'base': name} for name in ('one', 'two')]
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
-              patch('src.automation.scheduling.cuda_health._probe', return_value=(True, '')),
+              patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
               patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
               patch('src.res.model.runtime.model_update.scan_model_updates', return_value=[]),
               patch.object(ModelLifecycle, 'repair') as repair,
@@ -379,7 +379,7 @@ class ModelLifecycleTest(unittest.TestCase):
         from unittest.mock import Mock, PropertyMock
 
         import pandas as pd
-        from src.automation.scheduling import training_maintenance as maintenance
+        from src.ops.scheduling import training_maintenance as maintenance
         from src.res.model.runtime.trainer.base_trainer import BaseTrainer
         from src.res.model.runtime.trainer.pred_recorder import PredRecorder
 
@@ -396,7 +396,7 @@ class ModelLifecycleTest(unittest.TestCase):
         trainer.data.d0, trainer.data.d1 = 0, 1
         self.enterContext(patch.object(type(config), 'model_num_list', new_callable=PropertyMock, return_value=[0]))
         self.enterContext(patch('src.res.model.runtime.model_properties.track_phase', return_value=nullcontext()))
-        self.enterContext(patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()))
+        self.enterContext(patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext()))
         training_run = self.enterContext(patch('src.res.model.runtime.training_history.TrainingRun'))
         training_run.return_value.data = {}
         self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))

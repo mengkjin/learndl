@@ -14,7 +14,7 @@ import sqlite3
 from pathlib import Path
 import psutil
 
-from src.automation.scheduling.config import entrypoint_filename_pattern
+from src.ops.scheduling.config import entrypoint_filename_pattern
 
 PHASES = {'queued':'starting', 'starting':'starting', 'running':'running',
           'terminating':'running', 'finalizing':'running', 'complete':'complete',

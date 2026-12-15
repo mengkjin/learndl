@@ -52,7 +52,7 @@ def _replace(origin: ModelPath, fingerprint: str, target: ModelPath, declaration
             validate_build(build)
         sources = resolve_hidden_sources(target, references, phase='replacement', initial=True,
                                          expected_builds=builds)
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         with hold_hidden_sources(target, sources, phase='replacement'), dependency_change(target.base):
             target.base.mkdir(parents=True, exist_ok=False)

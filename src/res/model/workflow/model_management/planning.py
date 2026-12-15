@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import re
 
-from src.automation.artifact_exchange.core import component
+from src.ops.artifact_exchange.core import component
 from src.shared.file_ops import real_tree
 
 __all__ = ['ACTIONS', 'destination', 'renamed_model', 'same_model_type']

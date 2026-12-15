@@ -2,7 +2,7 @@
 Streamlit widget layer for script parameter input.
 
 Provides :class:`WidgetParamInput` (a Streamlit-aware extension of
-:class:`~src.tasks.ScriptParamInput`) and :class:`ParamInputsForm`,
+:class:`~src.ops.tasks.ScriptParamInput`) and :class:`ParamInputsForm`,
 which renders a complete parameter form for a given script and manages the
 option ↔ value transformation pipeline.
 """
@@ -16,9 +16,9 @@ import shlex
 
 from dataclasses import dataclass
 from src.proj import Base , Options  # noqa
-from src.tasks import ScriptRunner , ScriptParamInput , TaskItem
-from src.tasks.param_schema import ScriptParamSchema
-from src.proj.util.shell.util.argparse import unknown_args
+from src.ops.tasks import ScriptRunner , ScriptParamInput , TaskItem
+from src.ops.tasks.param_schema import ScriptParamSchema
+from src.ops.tasks.arguments import unknown_args
 from src.proj.util.script.param_codec import (
     option_to_value as codec_option_to_value,
     remove_extra_prefix,
@@ -227,7 +227,7 @@ class ParamInputsForm:
     cache:
         Session-scoped :class:`ParamCache` used to persist widget state.
     item:
-        Optional previous :class:`~src.tasks.TaskItem` used to
+        Optional previous :class:`~src.ops.tasks.TaskItem` used to
         pre-fill values from its command string.
     """
     def __init__(self , runner_key : str , widgets : list[WidgetParamInput] , cache : ParamCache | None = None, item : TaskItem | None = None) -> None:

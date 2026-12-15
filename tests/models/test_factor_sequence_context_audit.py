@@ -158,12 +158,12 @@ class ContextAuditTests(unittest.TestCase):
                 paired_days(a, b)
 
     def test_empty_delivery_is_not_success(self):
-        from src.automation.artifact_exchange.research import finalize_task_artifacts
+        from src.ops.artifact_exchange.research import finalize_task_artifacts
 
         owner = SimpleNamespace(
             _artifacts=[], _artifact_results=[], _artifact_delivery=None
         )
-        with patch("src.automation.artifact_exchange.research.delivery_log") as log:
+        with patch("src.ops.artifact_exchange.research.delivery_log") as log:
             finalize_task_artifacts(owner)
         self.assertEqual(owner._artifact_delivery_summary["unregistered"], 1)
         self.assertEqual(owner._artifact_delivery_summary["published"], 0)
@@ -189,11 +189,11 @@ class AuditDeliveryTests(unittest.TestCase):
                     return_value=[],
                 ),
                 patch(
-                    "src.automation.artifact_exchange.research.publish_safe",
+                    "src.ops.artifact_exchange.research.publish_safe",
                     return_value=[{"status": "prepared"}],
                 ),
                 patch(
-                    "src.automation.artifact_exchange.research.defer_mail",
+                    "src.ops.artifact_exchange.research.defer_mail",
                     return_value=None,
                 ),
                 patch("src.proj.MACHINE.emailable", True),

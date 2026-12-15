@@ -15,15 +15,15 @@ from typing import Literal, cast
 
 import pandas as pd
 
-from src.automation.maintenance_stages import (
+from src.ops.maintenance_stages import (
     bounds as maintenance_bounds, confirm_stage_group, namespace, progress, receipt_revisions, stage as report_stage,
     stat_receipt_dates,
 )
 from src.proj.log.date_plan import log_date_plan
-from src.automation.maintenance_stages import rebuild_data_block as rebuild_block
+from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.preprocess.nightly_rebuild import retire_60m
 from src.proj import CALENDAR, DB, Logger
-from src.automation.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
+from src.ops.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
 from src.proj.db.basic import dfHandler
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.output_lock import output_lock

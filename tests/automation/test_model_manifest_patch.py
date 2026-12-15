@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import Config, digest
-from src.automation.artifact_exchange.model_builds import INDEX, PENDING
-from src.automation.baidu_backup.capture import capture, fingerprint
-from src.automation.version_patch import Context
+from src.ops.artifact_exchange.core import Config, digest
+from src.ops.artifact_exchange.model_builds import INDEX, PENDING
+from src.ops.baidu_backup.capture import capture, fingerprint
+from src.ops.version_patch import Context
 from src.proj import PATH
 from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import ModelManifest

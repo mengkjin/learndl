@@ -15,7 +15,7 @@ import re
 import shutil
 import numpy as np
 import pandas as pd
-from src.automation.scheduling.config import entrypoint_pattern
+from src.ops.scheduling.config import entrypoint_pattern
 from src.proj import PATH
 from src.data.preprocess.factor_sequence.bundle import file_digest, load, write_json
 

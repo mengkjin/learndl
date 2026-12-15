@@ -16,7 +16,7 @@ __all__ = [
 
 
 def settings(runtime=None):
-    from src.automation.artifact_exchange.core import Config, sandboxed
+    from src.ops.artifact_exchange.core import Config, sandboxed
     config = Config.load()
     if runtime is None:
         from src.proj import PATH
@@ -78,7 +78,7 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
 
 def publish_once() -> int:
     import portalocker
-    from src.automation.paths import ROOT
+    from src.ops.paths import ROOT
     from .core import TaskMonitorRepository
     from .patch_progress import publish
     config, enabled = settings()
@@ -97,7 +97,7 @@ def publish_once() -> int:
             health = json.loads(heartbeat.read_text()) if heartbeat.exists() else {}
             health.update(status='running', last_attempt=time.time())
             atomic_json(heartbeat, health)
-            from src.automation.scheduling.host_status import publish_host_status
+            from src.ops.scheduling.host_status import publish_host_status
 
             business = {}
             try:
@@ -105,10 +105,10 @@ def publish_once() -> int:
                                       cleanup=config.task_log_cleanup)
                 sampled_at = time.time()
                 publish(ROOT, repository.runtime_dir, config)
-                from src.automation.artifact_exchange.share import RUNTIME_STATE
-                from src.automation.scheduling.data_maintenance import snapshot
+                from src.ops.artifact_exchange.share import RUNTIME_STATE
+                from src.ops.scheduling.data_maintenance import snapshot
                 destination = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host)
-                from src.automation.scheduling.model_update_health import FILENAME, read_health
+                from src.ops.scheduling.model_update_health import FILENAME, read_health
 
                 if model_health := read_health(repository.runtime_dir / 'scheduling'):
                     RUNTIME_STATE.publish_json(destination / FILENAME, {'host': config.source_host, **model_health})
@@ -127,8 +127,8 @@ def publish_once() -> int:
                 deadline = time.monotonic() + 20
                 packet = publisher.tick(tasks, limits=limits, hidden=hidden)
                 while any(task['offset'] < task['size'] for task in packet['tasks']):
-                    from src.automation.scheduling.autofix_store import state_dir
-                    from src.automation.scheduling.worker_bootstrap import wait_for_code
+                    from src.ops.scheduling.autofix_store import state_dir
+                    from src.ops.scheduling.worker_bootstrap import wait_for_code
                     if time.monotonic() >= deadline or wait_for_code(state_dir(), 'remote_monitor'):
                         break
                     offsets = [(task['key'], task['generation'], task['offset']) for task in packet['tasks']]
@@ -144,7 +144,7 @@ def publish_once() -> int:
                 atomic_json(heartbeat, health)
             finally:
                 publish_host_status(config, ROOT, repository.runtime_dir, private, business=business or {})
-            from src.automation.remote_operations.service import mailbox_tick
+            from src.ops.remote_operations.service import mailbox_tick
 
             mailbox_tick(config)
     except portalocker.LockException:

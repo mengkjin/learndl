@@ -8,8 +8,8 @@
 - doc: doc/architecture.md
   sources:
     - doc/references/architecture_inventory.tsv
-    - src/tasks/
-    - src/workflows/
+    - src/ops/tasks/
+    - src/ops/rollback/
     - src/api/interactive/
     - src/res/model/runtime/
     - src/res/factor/core/
@@ -17,10 +17,10 @@
 
 - doc: doc/references/remote_management_baseline.md
   sources:
-    - src/tasks/
-    - src/automation/scheduling/
-    - src/automation/baidu_backup/
-    - src/workflows/rollback_transaction.py
+    - src/ops/tasks/
+    - src/ops/scheduling/
+    - src/ops/baidu_backup/
+    - src/ops/rollback/transaction.py
     - configs/automation/process_contracts.json
 
 - doc: doc/overview.md
@@ -28,14 +28,14 @@
     - src/__version__.py
     - cli.py
     - src/api/pkgs/update.py
-    - src/workflows/rollback.py
+    - src/ops/rollback/workflow.py
     - src/proj/env/path.py
 
 - doc: runs/baidu_backup/README.md
   sources:
-    - src/automation/backup_state_export.py
-    - src/automation/baidu_backup/
-    - src/automation/scheduling/backup_service.py
+    - src/ops/backup_state_export.py
+    - src/ops/baidu_backup/
+    - src/ops/scheduling/backup_service.py
     - configs/automation/maintenance.yaml
     - runs/baidu_backup/main.go
 
@@ -43,7 +43,7 @@
   sources:
     - src/shared/project_root.py
     - src/shared/machine_config.py
-    - src/automation/machine_registration.py
+    - src/ops/machine_registration.py
     - src/proj/
     - src/shared/numeric/
     - src/shared/resource/
@@ -51,7 +51,7 @@
 
 - doc: doc/modules/shell_opener.md
   sources:
-    - src/proj/util/shell/
+    - src/ops/terminal/
     - src/api/interactive/ui/quick_calls/
     - configs/preference/shell.yaml
 
@@ -60,8 +60,8 @@
     - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
     - configs/automation/continuous.yaml
-    - src/automation/scheduling/data_maintenance.py
-    - src/automation/nightly_maintenance.py
+    - src/ops/scheduling/data_maintenance.py
+    - src/ops/nightly_maintenance.py
     - src/data/
     - src/api/pkgs/data.py
     - src/res/model/runtime/data/module_data.py
@@ -71,16 +71,16 @@
 
 - doc: doc/modules/factor_engine.md
   sources:
-    - src/automation/nightly_factor_repair.py
-    - src/automation/maintenance_jobs/
+    - src/ops/nightly_factor_repair.py
+    - src/ops/maintenance_jobs/
     - src/data/loader/financial_data.py
     - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
     - src/api/pkgs/factor.py
-    - src/workflows/rollback_stock.py
-    - src/workflows/rollback_market.py
-    - src/workflows/rollback_stats.py
+    - src/ops/rollback/stock.py
+    - src/ops/rollback/market.py
+    - src/ops/rollback/stats.py
     - configs/algo/opt_portfolio/
     - scripts/3_factor/
 
@@ -98,7 +98,7 @@
   sources:
     - src/res/factor/fmp/annual_inputs.py
     - src/api/pkgs/update.py
-    - src/workflows/rollback.py
+    - src/ops/rollback/workflow.py
     - src/res/model/callback/test/detail.py
     - scripts/.version_patch/0.7.30/
 
@@ -156,7 +156,7 @@
     - configs/automation/continuous.yaml
     - scripts/2_data/3_backfill_alpha158.py
     - src/api/pkgs/data.py
-    - src/automation/maintenance_jobs/alpha158.py
+    - src/ops/maintenance_jobs/alpha158.py
     - src/data/preprocess/alpha158.py
     - src/data/update/custom/alpha158.py
     - src/shared/numeric/qlib.py
@@ -194,7 +194,7 @@
 - doc: doc/modules/trading.md
   sources:
     - src/res/trading/
-    - src/automation/artifact_exchange/trading_ports_mail.py
+    - src/ops/artifact_exchange/trading_ports_mail.py
     - src/api/pkgs/trading.py
     - src/api/pkgs/summary.py
     - configs/strategy/trading_port.yaml
@@ -202,20 +202,20 @@
 - doc: doc/modules/api_layer.md
   sources:
     - src/api/pkgs/
-    - src/api/calls/
+    - src/api/cli/
     - src/api/util/
     - cli.py
 
 - doc: doc/modules/interactive_app.md
   sources:
-    - src/automation/scheduling/host_status.py
+    - src/ops/scheduling/host_status.py
     - src/api/interactive/
     - src/api/learndl_monitor/
     - src/api/task_monitor/
-    - src/tasks/
-    - src/api/calls/app.py
-    - src/api/calls/__main__.py
-    - src/automation/launcher.py
+    - src/ops/tasks/
+    - src/api/cli/app.py
+    - src/api/cli/__main__.py
+    - src/ops/launcher.py
     - src/shared/python_script.py
     - scripts/5_test/3_compare_models.py
     - cli.py
@@ -225,19 +225,19 @@
 - doc: configs/automation/README.md
   sources:
     - runs/migrate_training_queue_v3.py
-    - src/automation/scheduling/idle_worklist.py
-    - src/automation/scheduling/research_pause.py
-    - src/automation/scheduling/installer.py
-    - src/automation/maintenance_jobs/financial_replay.py
-    - src/automation/remote_operations/
-    - src/automation/maintenance_stages.py
+    - src/ops/scheduling/idle_worklist.py
+    - src/ops/scheduling/research_pause.py
+    - src/ops/scheduling/installer.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/remote_operations/
+    - src/ops/maintenance_stages.py
     - src/data/preprocess/nightly_rebuild.py
     - configs/automation/process_contracts.json
-    - src/automation/scheduling/maintenance_gate.py
-    - src/automation/scheduling/rollback_control.py
-    - src/automation/scheduling/task_pause.py
-    - src/automation/scheduling/training_maintenance.py
-    - src/workflows/rollback_transaction.py
+    - src/ops/scheduling/maintenance_gate.py
+    - src/ops/scheduling/rollback_control.py
+    - src/ops/scheduling/task_pause.py
+    - src/ops/scheduling/training_maintenance.py
+    - src/ops/rollback/transaction.py
 
 - doc: doc/workflows/daily_update.md
   sources:
@@ -245,21 +245,21 @@
     - scripts/2_data/0_train_data.py
     - scripts/3_factor/.0_update_factors.py
     - src/api/pkgs/update.py
-    - src/workflows/rollback.py
-    - src/workflows/rollback_quotes.py
-    - src/workflows/rollback_labels.py
-    - src/workflows/rollback_listing.py
-    - src/workflows/rollback_risk.py
-    - src/workflows/rollback_market.py
-    - src/workflows/rollback_stock.py
-    - src/workflows/rollback_pooling.py
-    - src/workflows/rollback_stats.py
-    - src/workflows/rollback_sources.py
-    - src/workflows/rollback_affiliated.py
-    - src/workflows/rollback_export.py
-    - src/workflows/rollback_annual.py
-    - src/workflows/rollback_preprocess.py
-    - src/workflows/rollback_transaction.py
+    - src/ops/rollback/workflow.py
+    - src/ops/rollback/quotes.py
+    - src/ops/rollback/labels.py
+    - src/ops/rollback/listing.py
+    - src/ops/rollback/risk.py
+    - src/ops/rollback/market.py
+    - src/ops/rollback/stock.py
+    - src/ops/rollback/pooling.py
+    - src/ops/rollback/stats.py
+    - src/ops/rollback/sources.py
+    - src/ops/rollback/affiliated.py
+    - src/ops/rollback/export.py
+    - src/ops/rollback/annual.py
+    - src/ops/rollback/preprocess.py
+    - src/ops/rollback/transaction.py
     - src/api/pkgs/data.py
     - src/data/update/
     - src/data/util/prices/
@@ -285,12 +285,12 @@
     - src/res/model/runtime/model_update_graph.py
     - src/res/model/runtime/hidden_provenance.py
     - src/res/model/runtime/model_properties.py
-    - src/automation/scheduling/model_update_health.py
-    - src/automation/scheduling/model_dependency_snapshot.py
-    - src/automation/scheduling/model_dependency_changes.py
-    - src/automation/scheduling/model_update_candidates.py
-    - src/automation/scheduling/model_update_work.py
-    - src/automation/scheduling/training_maintenance.py
+    - src/ops/scheduling/model_update_health.py
+    - src/ops/scheduling/model_dependency_snapshot.py
+    - src/ops/scheduling/model_dependency_changes.py
+    - src/ops/scheduling/model_update_candidates.py
+    - src/ops/scheduling/model_update_work.py
+    - src/ops/scheduling/training_maintenance.py
     - scripts/.version_patch/0.7.23/
     - src/res/model/analytic/compare/README.md
     - src/res/rl_experimental/README.md

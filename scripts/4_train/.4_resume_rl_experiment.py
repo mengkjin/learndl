@@ -13,12 +13,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from src.proj import PATH, Proj, Logger
-from src.proj.util.script import ScriptTool, AutoRunTask
+from src.ops.tasks import ScriptTool, AutoRunTask
 
 
 @ScriptTool('resume_rl_experiment')
 def main(request_path: str, **kwargs):
-    from src.automation.scheduling.rl_resume import validate_request, request_dir
+    from src.ops.scheduling.rl_resume import validate_request, request_dir
     from src.res.rl_experimental.recover_results import audit_suite, recover_suite, read_json
     from src.res.rl_experimental.resume import resume_suite
     from src.res.rl_experimental.bundle import bundle_attachments
@@ -47,7 +47,7 @@ def main(request_path: str, **kwargs):
             raise ValueError('Resumed results failed final audit: ' + '; '.join(audit['errors'][:5]))
         if metadata is None:
             raise ValueError('Recovered suite did not produce bundle metadata')
-        from src.automation.artifact_exchange.research import handoff_bundle
+        from src.ops.artifact_exchange.research import handoff_bundle
         handoff_bundle(metadata, run, 'rl')
         for attachment in bundle_attachments(metadata):
             Proj.email_attachments.append(attachment)
@@ -56,7 +56,7 @@ def main(request_path: str, **kwargs):
         attempt.mkdir(parents=True, exist_ok=True)
         save_json(attempt/'final_audit.json', audit_suite(run, project_root=PATH.main))
         Proj.email_attachments.append(attempt/'final_audit.json')
-        from src.automation.artifact_exchange import ArtifactSpec
+        from src.ops.artifact_exchange import ArtifactSpec
         task.register_artifact(ArtifactSpec(attempt/'final_audit.json', category='rl', experiment=run.name, destination='recovery'))
 
 

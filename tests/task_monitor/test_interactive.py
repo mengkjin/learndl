@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 from src.api.task_monitor import diagnostic_sampler as sampler
 from src.api.task_monitor import interactive
-from src.tasks.task import TaskDatabase
+from src.ops.tasks.task import TaskDatabase
 
 
 def require_task(task_id):
@@ -65,7 +65,7 @@ class InteractiveTest(unittest.TestCase):
                 if task is None:
                     raise AssertionError(f'missing task {task_id}')
                 # A subsequent reconstruction starts long after the CLI was born.
-                with patch('src.tasks.task.process.check_status', return_value='running'), patch('src.tasks.task.psutil.Process') as process_class:
+                with patch('src.shared.process.check_status', return_value='running'), patch('src.ops.tasks.item.psutil.Process') as process_class:
                     started = task.start_time
                     if started is None:
                         raise AssertionError('task start time missing')
@@ -172,7 +172,7 @@ class InteractiveTest(unittest.TestCase):
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from src.tasks.task import TaskDatabase
+from src.ops.tasks.task import TaskDatabase
 from src.api.task_monitor import interactive
 TaskDatabase.get_db_path = staticmethod(lambda: Path({str(self.root / 'tasks.db')!r}))
 interactive.runtime_dir = lambda: Path({str(folder)!r})

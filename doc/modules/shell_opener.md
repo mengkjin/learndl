@@ -1,6 +1,6 @@
-# Shell Opener — `src/proj/util/shell/`
+# Shell Opener — `src/ops/terminal/`
 **Purpose:** Cross-platform terminal launcher (`Shell.open`, `Shell.run`) and per-OS opener backends (WezTerm, cmd, cmux, …).
-**Key source paths:** `src/proj/util/shell/`
+**Key source paths:** `src/ops/terminal/`
 **Depends on:** `src/proj/env` (preferences), `src/proj/log`
 
 ---
@@ -8,7 +8,7 @@
 ## Public API
 
 ```python
-from src.proj.util.shell import Shell
+from src.ops.terminal import Shell
 
 Shell.open(cmd, done_action="pause", cwd=..., title=..., new_on="tab")
 Shell.open_py("scripts/0_check/.2_update_context.py", title="Review docs")
@@ -24,7 +24,7 @@ Preferences: `Const.Pref.shell_opener` / `configs/preference/shell.yaml`.
 
 ## Windows WezTerm spawn (2025-06)
 
-**Source:** `src/proj/util/shell/windows/wezterm/open.py`
+**Source:** `src/ops/terminal/windows/wezterm/open.py`
 
 ### Symptom
 
@@ -69,7 +69,7 @@ Helper: `_wezterm_shell_cmdline()` in `windows/wezterm/open.py`.
 | `list2cmdline` on full argv including `inner` | Produces `\"` escapes; WezTerm/cmd reject it |
 | `/k {inner}` with no outer quotes | Parent shell splits on `&` |
 
-### Helpers — `src/proj/util/shell/util/commands.py`
+### Helpers — `src/ops/terminal/util/commands.py`
 
 - `_win_cmd_quote(s)` — always double-quote; internal `"` → `""` (cmd rules).
 - `_win_cmd_token(s)` — quote only when needed (paths without spaces stay bare).

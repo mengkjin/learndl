@@ -19,9 +19,9 @@ from unittest.mock import Mock, patch
 import yaml
 
 from src.res.model.workflow.worklist_state import WorklistState
-from src.automation.scheduling import idle_worklist as idle, recovery, runtime
-from src.automation.scheduling.config import load_config
-from src.automation.scheduling.installer import build_plan, validate_unit
+from src.ops.scheduling import idle_worklist as idle, recovery, runtime
+from src.ops.scheduling.config import load_config
+from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
 from src.res.model.runtime import training_history
 from src.res.model.runtime.config.config import ScheduleConfig
@@ -149,15 +149,15 @@ class RecoveryTest(unittest.TestCase):
             launch.assert_not_called()
 
     def test_cli_installer_apply_uses_unified_installation(self):
-        from src.api.calls.app import ManageTaskSchedules
-        from src.automation.launcher import launch_command
+        from src.api.cli.app import ManageTaskSchedules
+        from src.ops.launcher import launch_command
 
-        with patch('src.api.calls.app.subprocess.run', return_value=SimpleNamespace(returncode=0)) as command:
+        with patch('src.api.cli.app.subprocess.run', return_value=SimpleNamespace(returncode=0)) as command:
             ManageTaskSchedules(action='apply').run()
         command.assert_called_once_with(['bash', str(PATH.runs / 'install_schedules.sh'), 'apply'],
                                         cwd=PATH.main, check=False)
         self.assertEqual(launch_command(PATH.main, 'install-schedules', ['apply'])[1:],
-                         ['-m', 'src.automation.scheduling.installer', 'apply'])
+                         ['-m', 'src.ops.scheduling.installer', 'apply'])
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
         plan = build_plan(config, PATH.main, Path(sys.executable))
         self.assertTrue(plan['config']['watchdog']['jobs']['idle_worklist']['recovery_enabled'])
@@ -225,7 +225,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_outcome_persisted_before_smtp_exception(self):
         from datetime import datetime
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         task = SimpleNamespace(email=True, kwargs={}, execution_status='Error', task_name='schedule',
                                time_str='now', source='py', task_full_name='schedule',
@@ -270,7 +270,7 @@ class RecoveryTest(unittest.TestCase):
     def test_error_mail_includes_recovery_reason_and_deduplicates(self):
         runtime.finish_idle_event(self.store, self.parent_run, 'abnormal exit')
         sender = Mock(return_value=True)
-        with patch('src.tasks.task.TaskDatabase'):
+        with patch('src.ops.tasks.task.TaskDatabase'):
             runtime.deliver_timeout_events(sender, self.store)
             runtime.deliver_timeout_events(sender, self.store)
         sender.assert_called_once()
@@ -283,6 +283,7 @@ class RecoveryTest(unittest.TestCase):
         name = 'learndl-idle-worklist.service'
         unit = plan['units'][name]
         self.assertIn('ExecStopPost=', unit)
+        self.assertIn('src.automation.scheduling.recovery', unit)
         validate_unit(name, unit)
         validate_unit(name, '\n'.join(line for line in unit.splitlines() if not line.startswith('ExecStopPost=')))
         with self.assertRaises(ValueError):

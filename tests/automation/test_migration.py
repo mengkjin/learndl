@@ -15,11 +15,11 @@ import sys
 import tempfile
 import unittest
 
-from src.automation.paths import ROOT, config_directory
-from src.automation.scheduling import channels, priority
-from src.automation.scheduling.autofix_store import Store, initialize, state_dir
-from src.automation.scheduling.config import load_config
-from src.automation.scheduling.installer import build_plan, service, validate_unit
+from src.ops.paths import ROOT, config_directory
+from src.ops.scheduling import channels, priority
+from src.ops.scheduling.autofix_store import Store, initialize, state_dir
+from src.ops.scheduling.config import load_config
+from src.ops.scheduling.installer import build_plan, service, validate_unit
 
 
 class MigrationTest(unittest.TestCase):
@@ -32,8 +32,8 @@ class MigrationTest(unittest.TestCase):
         self.assertFalse(any((ROOT / 'src/api/task_monitor' / 'scheduling').glob('*.py')))
         for name in ('watchdog', 'cli_recovery'):
             self.assertFalse((ROOT / 'src/api/task_monitor' / (name + '.py')).exists())
-        gate = importlib.import_module('src.automation.scheduling.maintenance_gate')
-        self.assertIs(gate, importlib.import_module('src.automation.scheduling.maintenance_gate'))
+        gate = importlib.import_module('src.ops.scheduling.maintenance_gate')
+        self.assertIs(gate, importlib.import_module('src.ops.scheduling.maintenance_gate'))
 
     def test_builtin_alias_and_custom_configuration(self):
         expected = load_config(ROOT/'configs/automation', 'mengkjin-server')
@@ -47,7 +47,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(config_directory(), ROOT/'configs/automation')
 
     def test_control_directory_and_successful_request_survive_rename(self):
-        old = importlib.import_module('src.automation.scheduling.autofix_store')
+        old = importlib.import_module('src.ops.scheduling.autofix_store')
         root = self.base/'project'
         key = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
         self.assertEqual(state_dir(root), Path.home()/'.local/state/learndl'/key/'autofix')
@@ -80,7 +80,7 @@ class MigrationTest(unittest.TestCase):
         plan = build_plan(config, ROOT, Path(sys.executable))
         for name, content in plan['units'].items():
             validate_unit(name, content)
-            validate_unit(name, content.replace('src.automation.', 'src.api.task_monitor.'))
+            validate_unit(name, content.replace('src.ops.', 'src.api.task_monitor.'))
         # Older direct-module startup commands are also valid rollback targets.
         for name, module, args in (
             ('learndl-watchdog.service', 'watchdog', []),
@@ -97,7 +97,7 @@ class MigrationTest(unittest.TestCase):
         root = self.base/'offline-project'
         (root/'configs/automation').mkdir(parents=True)
         (root/'configs/automation/autofix.yaml').write_text('schema_version: 1\nfixes: []\n')
-        for prefix in ('src.automation',):
+        for prefix in ('src.ops',):
             for module in ('scheduling.installer', 'scheduling.autofix', 'cli_recovery'):
                 result = subprocess.run([sys.executable, '-m', prefix+'.'+module, '--help'],
                                         cwd=ROOT, capture_output=True, text=True, timeout=30)
@@ -106,13 +106,13 @@ class MigrationTest(unittest.TestCase):
                                      'plan', '--root', str(root)], cwd=ROOT,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
-        for path in ('src/automation/cli_recovery.py',):
+        for path in ('src/ops/cli_recovery.py',):
             result = subprocess.run([sys.executable, str(ROOT/path), '--help'],
                                     cwd=self.base, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_copied_bootstrap_dispatches_through_canonical_module(self):
-        from src.automation.scheduling import worker_bootstrap
+        from src.ops.scheduling import worker_bootstrap
         root = self.base/'project'
         runtime = self.base/'runtime'
         runtime.mkdir()
@@ -125,7 +125,7 @@ class MigrationTest(unittest.TestCase):
         (directory/'worker-settings.json').write_text(json.dumps({'root': str(root), 'runtime': str(runtime)}))
         # Reproduce the old installed target spelling without invoking production workers.
         (directory/'worker_bootstrap.py').write_text(Path(worker_bootstrap.__file__).read_text())
-        new = root/'src/automation/scheduling'
+        new = root/'src/ops/scheduling'
         new.mkdir(parents=True)
         (root/'src/__init__.py').touch()
         marker = root/'executed'
@@ -136,8 +136,8 @@ class MigrationTest(unittest.TestCase):
 
     def test_offline_import_does_not_initialize_project_or_home(self):
         home = self.base/'untouched-home'
-        code = ('import sys; import src.automation; from src.automation.paths import config_directory; '
-                'from src.automation.scheduling.config import load_config; '
+        code = ('import sys; import src.ops; from src.ops.paths import config_directory; '
+                'from src.ops.scheduling.config import load_config; '
                 'load_config(config_directory(), "mengkjin-server"); assert "src.proj" not in sys.modules')
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True,
                                 env=dict(os.environ, HOME=str(home), PYTHONDONTWRITEBYTECODE='1'), timeout=30)

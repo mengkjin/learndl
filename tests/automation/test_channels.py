@@ -19,9 +19,9 @@ from zoneinfo import ZoneInfo
 
 import portalocker
 
-from src.automation.scheduling import channels, calendar_lanes, priority, maintenance_gate, runner
-from src.automation.scheduling.autofix_store import initialize, Store
-from src.automation.scheduling.runtime import RunStore
+from src.ops.scheduling import channels, calendar_lanes, priority, maintenance_gate, runner
+from src.ops.scheduling.autofix_store import initialize, Store
+from src.ops.scheduling.runtime import RunStore
 
 
 class ChannelsTest(unittest.TestCase):
@@ -45,9 +45,9 @@ class ChannelsTest(unittest.TestCase):
         for module in (channels, priority):
             self.enterContext(patch.object(module, 'installed_config', return_value=self.config))
         self.enterContext(patch.object(calendar_lanes, 'require_installed_config', return_value=self.config))
-        self.enterContext(patch('src.automation.scheduling.install_request.current', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.install_request.reconcile', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.auxiliary.control_error'))
+        self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.auxiliary.control_error'))
         self.enterContext(patch.object(calendar_lanes, 'state_dir', return_value=self.control))
         self.runs = RunStore(self.base/'runs.sqlite')
         self.enterContext(patch.object(calendar_lanes, 'RunStore', return_value=self.runs))
@@ -102,7 +102,7 @@ class ChannelsTest(unittest.TestCase):
         with (patch.object(channels, 'checkout_blocker', side_effect=inspect),
               patch.object(maintenance_gate.time, 'sleep', side_effect=release),
               patch.object(maintenance_gate, '_script_code_lease', return_value=nullcontext()) as lease,
-              patch('src.automation.version_patch.activation', return_value=False)):
+              patch('src.ops.version_patch.activation', return_value=False)):
             with maintenance_gate.permit(directory=self.control, code=True):
                 self.assertEqual(waits, [1, 3])
         self.assertEqual(lease.call_count, 2)
@@ -170,8 +170,8 @@ class ChannelsTest(unittest.TestCase):
 
     def test_git_retries_without_cooldown_and_notice_survives_reopening_store(self):
         start = time.time()
-        with patch('src.automation.scheduling.auxiliary.control_error') as notice, \
-                patch('src.automation.scheduling.maintenance_notice.capture', return_value={}):
+        with patch('src.ops.scheduling.auxiliary.control_error') as notice, \
+                patch('src.ops.scheduling.maintenance_notice.capture', return_value={}):
             channels.reserve(self.store, 'git', channels.GROUPS, start)
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3599))
             notice.assert_not_called()
@@ -196,7 +196,7 @@ class ChannelsTest(unittest.TestCase):
         channels.reserve(self.store, 'git', channels.GROUPS, start)
         state = channels.request(self.store, 'git')
         channels.save_request(self.store, dict(state, notified_at=start - 86400))
-        with patch('src.automation.scheduling.auxiliary.control_error') as notice:
+        with patch('src.ops.scheduling.auxiliary.control_error') as notice:
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3600))
             notice.assert_not_called()
 
@@ -206,7 +206,7 @@ class ChannelsTest(unittest.TestCase):
         state = channels.request(self.store, 'git')
         channels.save_request(self.store, dict(state, phase='cooldown',
                              cooldown_until=start + 4500, notified_at=start + 3600))
-        with patch('src.automation.scheduling.auxiliary.control_error') as notice:
+        with patch('src.ops.scheduling.auxiliary.control_error') as notice:
             self.assertTrue(channels.reserve(self.store, 'git', channels.GROUPS, start + 3601))
             notice.assert_not_called()
         updated = channels.request(self.store, 'git')
@@ -229,7 +229,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(channels.request(self.store, 'autofix:fix')['deadline'], start + 3600)
 
     def test_watchdog_can_reconcile_while_git_drains_but_not_during_checkout(self):
-        from src.automation.scheduling import worker_bootstrap
+        from src.ops.scheduling import worker_bootstrap
         (self.control/'worker-settings.json').write_text(json.dumps({'runtime': str(self.base)}))
         (self.base/'installed.json').write_text(json.dumps(self.config))
         channels.reserve(self.store, 'git', channels.GROUPS)
@@ -239,7 +239,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertTrue(worker_bootstrap.wait_for_code(self.control, 'watchdog'))
 
     def test_verified_install_yields_only_automatic_training_and_has_a_fixed_deadline(self):
-        from src.automation.scheduling import worker_bootstrap as bootstrap
+        from src.ops.scheduling import worker_bootstrap as bootstrap
         with patch.object(channels.time, 'time', return_value=100):
             channels.set_install_git_check(self.store, 'first')
             channels.set_install_git_check(self.store, 'second')
@@ -267,7 +267,7 @@ class ChannelsTest(unittest.TestCase):
             pass
 
     def test_retired_cuda_pause_preserves_queue_and_operator_pause(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
         self.store.enqueue('weekly_update', 100)
         task_pause.control('pause-tasks', self.control)
         marker = self.control / 'cuda-reboot-draining.json'
@@ -277,7 +277,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(task_pause.replay_slots(self.store), {'weekly_update:100'})
 
     def test_operator_pause_blocks_only_new_automatic_admission(self):
-        from src.automation.scheduling.task_pause import control
+        from src.ops.scheduling.task_pause import control
 
         def automatic(kind):
             return maintenance_gate.permit(task_class=kind, directory=self.control,
@@ -300,7 +300,7 @@ class ChannelsTest(unittest.TestCase):
             pass
 
     def test_paused_workers_leave_research_queue_and_git_untouched(self):
-        from src.automation.scheduling import git_update, idle_worklist, task_pause
+        from src.ops.scheduling import git_update, idle_worklist, task_pause
         from src.proj import MACHINE
 
         task_pause.control('pause-tasks', self.control)
@@ -315,7 +315,7 @@ class ChannelsTest(unittest.TestCase):
             update.assert_not_called()
 
     def test_pause_scopes_admit_the_other_group_and_resume_independently(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         def automatic(kind):
             return maintenance_gate.permit(task_class=kind, directory=self.control, blocking=False, automatic=True)
@@ -348,8 +348,8 @@ class ChannelsTest(unittest.TestCase):
             blocked('autofix:fix')
 
     def test_combined_operator_pause_serializes_with_cli_and_keeps_later_deadlines(self):
-        from src.automation.scheduling import task_pause
-        from src.automation.scheduling.pause_state import read_pauses
+        from src.ops.scheduling import task_pause
+        from src.ops.scheduling.pause_state import read_pauses
 
         barrier = Barrier(2)
 
@@ -371,8 +371,8 @@ class ChannelsTest(unittest.TestCase):
         })
 
     def test_combined_pause_cap_leaves_both_active_deadlines_unchanged(self):
-        from src.automation.scheduling import task_pause
-        from src.automation.scheduling.pause_state import read_pauses
+        from src.ops.scheduling import task_pause
+        from src.ops.scheduling.pause_state import read_pauses
 
         with patch.object(task_pause, 'time', return_value=1000) as now:
             task_pause.control('pause-tasks', self.control, scope='system', minutes=240)
@@ -384,7 +384,7 @@ class ChannelsTest(unittest.TestCase):
             self.assertEqual(read_pauses(self.control), before)
 
     def test_legacy_pause_can_resume_one_scope_without_unpausing_the_other(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         marker = self.control / 'automatic-tasks.paused'
         marker.write_text(json.dumps({'started_at': 1000, 'expires_at': 1600}))
@@ -397,15 +397,15 @@ class ChannelsTest(unittest.TestCase):
             self.assertFalse(task_pause.paused(self.control, scope='system'))
 
     def test_system_pause_ignores_waiting_updates_but_keeps_checkout_gate(self):
-        from src.automation.scheduling import data_maintenance, task_pause, training_maintenance
+        from src.ops.scheduling import data_maintenance, task_pause, training_maintenance
 
         channels.reserve(self.store, 'git', channels.GROUPS)
         training_maintenance.publish_request('patch', 'test-version', directory=self.base)
         with (patch.object(task_pause, 'state_dir', return_value=self.control),
               patch.object(data_maintenance, 'runtime_dir', return_value=self.base),
               patch.object(training_maintenance, 'runtime_dir', return_value=self.base),
-              patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control),
-              patch('src.automation.scheduling.install_request.current', return_value={}),
+              patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control),
+              patch('src.ops.scheduling.install_request.current', return_value={}),
               patch('src.proj.util.script.fit_lock.FitLock.production_requested', return_value=False)):
             self.assertEqual(data_maintenance._system_request(), 'patch maintenance')
             self.assertIsNotNone(training_maintenance.maintenance_request('research'))
@@ -417,7 +417,7 @@ class ChannelsTest(unittest.TestCase):
             self.assertEqual(channels.blocker(self.store, 'data'), 'Git checkout requires verification')
 
     def test_operator_pause_preserves_distinct_slots_and_replays_each_once(self):
-        from src.automation.scheduling.task_pause import control
+        from src.ops.scheduling.task_pause import control
 
         task = 'weekly_update'
         self.config['tasks'][task]['overlap'] = 'skip'
@@ -453,7 +453,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(self.store.scheduled(), [])
 
     def test_pause_deadline_survives_reopen_and_caps_the_first_pause(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         control = task_pause.control
         with patch.object(task_pause, 'time', return_value=1000) as clock:
@@ -472,7 +472,7 @@ class ChannelsTest(unittest.TestCase):
             self.assertIn('240 minutes remaining', control('pause-tasks', self.control, minutes=240))
 
     def test_calendar_worker_replays_expired_pause_without_operator(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         task = 'weekly_update'
         self.config['tasks'][task]['overlap'] = 'skip'
@@ -497,7 +497,7 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(self.store.scheduled(), [])
 
     def test_first_slot_at_pause_deadline_uses_overlap_policy(self):
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         task = 'weekly_update'
         self.config['tasks'][task]['overlap'] = 'skip'
@@ -527,7 +527,7 @@ class ChannelsTest(unittest.TestCase):
     def test_legacy_marker_expires_and_resume_race_keeps_calendar_slots(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
-        from src.automation.scheduling import task_pause
+        from src.ops.scheduling import task_pause
 
         marker = self.control / 'automatic-tasks.paused'
         marker.touch()
@@ -581,7 +581,7 @@ class ChannelsTest(unittest.TestCase):
         import sys
         from src.proj import MACHINE
         from src.proj.util.script.script_lock import ScriptLockMultiple
-        from src.automation.scheduling.nightly_window import NightlyWindow
+        from src.ops.scheduling.nightly_window import NightlyWindow
 
         task = 'rcquant_sec_none'  # Installed timer still uses the previous name.
         self.config['tasks'][task] = dict(channel='independent', entrypoint=task, lock_group='rcquant_sec_backfill',
@@ -730,12 +730,12 @@ class ChannelsTest(unittest.TestCase):
                 pass
 
     def test_fetch_up_to_date_does_not_reserve_or_acquire_exclusive(self):
-        from src.automation.scheduling import git_update
+        from src.ops.scheduling import git_update
         def git(root, args, deadline, **kwargs):
             return 'same' if args[0] == 'rev-parse' else ''
         channels.set_install_git_check(self.store, 'installation')
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
-             patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \
+             patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
              patch.object(git_update, '_git', side_effect=git), \
              patch.object(maintenance_gate, 'permit', side_effect=AssertionError('must not reserve')):
@@ -746,14 +746,14 @@ class ChannelsTest(unittest.TestCase):
         self.assertFalse((self.base / 'training-git-request.json').exists())
 
     def test_post_install_dirty_diverged_and_network_error_release_training(self):
-        from src.automation.scheduling import git_update
+        from src.ops.scheduling import git_update
 
         for dirty, failure, status in [('dirty tree', None, 'deferred'),
                                        (None, git_update.GitUpdateError('fetch timeout'), 'error'),
                                        (None, None, 'deferred')]:
             with (self.subTest(dirty=dirty, failure=failure),
                   patch.object(git_update, 'runtime_dir', return_value=self.base),
-                  patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control),
+                  patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control),
                   patch.object(git_update, 'repository_blocker', return_value=dirty),
                   patch.object(git_update, '_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", 'local', 'other'])):
                 channels.set_install_git_check(self.store, 'installation')
@@ -761,8 +761,8 @@ class ChannelsTest(unittest.TestCase):
                 self.assertIsNone(channels.pending_install_git_check(self.control))
 
     def test_available_git_target_waits_for_real_code_reader(self):
-        from src.automation.scheduling import git_update
-        from src.automation.version_patch import VERSION_FILE
+        from src.ops.scheduling import git_update
+        from src.ops.version_patch import VERSION_FILE
         versions = {'old': '0.7.2', 'new': '0.7.3'}
 
         def git(root, args, deadline, **kwargs):
@@ -777,7 +777,7 @@ class ChannelsTest(unittest.TestCase):
                 return f"__version__ = '{versions[ref]}'"
             return 'new'
         with patch.object(git_update, 'runtime_dir', return_value=self.base), \
-             patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \
+             patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
              patch.object(git_update, 'repository_blocker', return_value=None), \
              patch.object(git_update, '_git', side_effect=git), \

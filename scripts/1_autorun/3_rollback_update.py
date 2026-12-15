@@ -19,7 +19,7 @@
 #       required: False
 #       default: ''
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('rollback_update', '@rollback_date', own_admission=True)
 def main(rollback_date: int | None = None, source_bundle: str | None = None, **kwargs):

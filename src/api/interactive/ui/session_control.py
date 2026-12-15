@@ -20,7 +20,7 @@ from typing import Any , ClassVar
 from collections.abc import Callable
 
 from src.proj import PATH , Const , Logger
-from src.tasks import TaskQueue , TaskItem , TaskDatabase , ScriptRunner , PathItem , TaskSubmissionConflict
+from src.ops.tasks import TaskQueue , TaskItem , TaskDatabase , ScriptRunner , PathItem , TaskSubmissionConflict
 from src.api.interactive.widgets import YAMLFileEditorState , action_confirmation , ParamCache
 
 __all__ = ['SC' , 'SessionControl']
@@ -452,7 +452,7 @@ class SessionControl:
         """Stop one execution and retain its queue entry and records."""
         from src.api.task_monitor.actions import kill_task, prepare_kill
         from src.api.task_monitor.core import TaskMonitorRepository
-        from src.automation.scheduling.operator_stop import linked_scheduler_run_id
+        from src.ops.scheduling.operator_stop import linked_scheduler_run_id
 
         managed = None
         if run_id := linked_scheduler_run_id(item.id):

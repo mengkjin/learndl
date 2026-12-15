@@ -92,7 +92,7 @@ def _new_candidate(source, request, target):
     registered = ModelLifecycle.production_names()
     while path.full_name in registered or path.base.exists():
         path.with_new_index(path.model_name_index + 1)
-    from src.automation.scheduling.model_dependency_changes import dependency_change
+    from src.ops.scheduling.model_dependency_changes import dependency_change
 
     with dependency_change(path.base):
         return _prepare_candidate(source, request, target, path)
@@ -150,8 +150,8 @@ def _copy_weights(source, staged, request, target):
 
 
 def execute(request, run, *, expected_candidate=None):
-    from src.automation.artifact_exchange.research import final_model_delivery
-    from src.automation.scheduling.training_maintenance import TrainingPaused
+    from src.ops.artifact_exchange.research import final_model_delivery
+    from src.ops.scheduling.training_maintenance import TrainingPaused
 
     source = ModelLifecycle(Path(request['base']))
     with source.lock():

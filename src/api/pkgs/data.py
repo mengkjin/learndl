@@ -8,8 +8,8 @@ from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater ,
 from src.data.crawler import AnnouncementAgent
 from src.res.factor.api import RiskModelUpdater
 
-from src.workflows.rollback import rollback_update
-from src.workflows.update_records import wrap_update
+from src.ops.rollback.workflow import rollback_update
+from src.ops.tasks.update_records import wrap_update
 
 __all__ = ['DataAPI']
 
@@ -132,7 +132,7 @@ class DataAPI:
         Rebuild long-history training tables (since ~2007) for models that start around 2017.
 
         Args:
-            confirm: Pass-through confirmation flag to ``PreProcessorTask.update`` , if zero, will prompt for confirmation.
+            confirm: Prompt before updating when enabled.
 
         [API Interaction]:
           expose: true
@@ -145,7 +145,12 @@ class DataAPI:
           execution_time: long
           memory_usage: high
         """
-        wrap_update(PreProcessorTask.update , 'reconstruct historical data' , frame = 'fit' , confirm = confirm)
+        if confirm:
+            from src.api.cli.ask import AskFor
+
+            if not AskFor.Confirmation(title='Are you sure to update the preprocessed data?').valid:
+                return
+        wrap_update(PreProcessorTask.update, 'reconstruct historical data', frame='fit', confirm=False)
     
     @classmethod
     def is_updated(cls):

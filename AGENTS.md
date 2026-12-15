@@ -23,11 +23,11 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Define an explicit module-level `__all__` listing the intended public functions, classes, constants, type aliases, and intentional re-exports. Keep it synchronized with API changes; use `__all__ = []` for modules with no public API.
 - Preserve symbols required by existing star-import consumers. Compatibility modules that replace themselves in `sys.modules` must preserve the target module's identity and exports.
 - Follow the existing `CheckCodeIssues` exemptions: `__init__.py` and `__version__.py` are exempt from all three presence checks; `src/shared/numeric/**`, `src/proj/core/literals.py`, and `src/proj/core/alias.py` are additionally exempt from the `__all__` presence check.
-- Verify these declarations using the three presence checks in `src/api/calls/source_code.py` (`CheckCodeIssues`), in addition to Ruff and Pyright. Fix reported omissions in changed modules before completing the work.
+- Verify these declarations using the three presence checks in `src/api/cli/source_code.py` (`CheckCodeIssues`), in addition to Ruff and Pyright. Fix reported omissions in changed modules before completing the work.
 
 ## Path conventions
 - **Never hardcode paths.** Use `PATH.xxx` from `src.proj.env.path`.
-- Resolve machine-specific data locations through the registered machine profile. Register new hosts with `python -m src.automation.launcher register-machine`. Writers create the directories they use.
+- Resolve machine-specific data locations through the registered machine profile. Register new hosts with `python -m src.ops.launcher register-machine`. Writers create the directories they use.
 
 ## Data and factors
 - Correctness first; re-verify when changing data paths or transforms.
@@ -78,7 +78,7 @@ Every numbered pipeline script exposed to the interactive app must have a YAML h
 Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and email.
 
 ## Interactive app
-- Start Streamlit with `python -m src.automation.launcher streamlit` or the terminal menu with `python -m src.automation.launcher cli`.
+- Start Streamlit with `python -m src.ops.launcher streamlit` or the terminal menu with `python -m src.ops.launcher cli`.
 - Both menus use the numbered pipeline script catalog. Files and directories starting with `.` or `_` are hidden. A script with its own argument parser can declare `entrypoint: standalone` and have a dedicated command.
 - `Options.available_xxx()` methods provide dynamic dropdowns from the `options_cache.json`.
 

@@ -28,5 +28,5 @@ learndl_launch() {
         return 1
     }
     cd "$LEARNDL_LAUNCH_ROOT" || return 1
-    exec "$python" -m src.automation.launcher "$@"
+    exec "$python" -m src.ops.launcher "$@"
 }

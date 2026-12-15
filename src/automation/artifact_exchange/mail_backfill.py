@@ -1,13 +1,14 @@
-"""Keep the original 0.7.2 patch import and preflight command working."""
+"""Compatibility import for src.ops.artifact_exchange.mail_backfill."""
 from __future__ import annotations
 
-from src.automation.version_patch import load_patch_support
+from importlib import import_module
+from typing import TYPE_CHECKING
+import sys
 
-__all__ = ['run', 'host_inputs']
+if TYPE_CHECKING:
+    from src.ops.artifact_exchange.mail_backfill import host_inputs as host_inputs
+    from src.ops.artifact_exchange.mail_backfill import run as run
 
-_support = load_patch_support('0.7.2', 'mail_backfill')
-run = _support.run
-host_inputs = _support.host_inputs
+__all__ = []
 
-if __name__ == '__main__':
-    _support.main()
+sys.modules[__name__] = import_module('src.ops.artifact_exchange.mail_backfill')

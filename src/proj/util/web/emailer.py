@@ -337,7 +337,7 @@ class Email(BoundLogger, metaclass=NoInstance):
     def enqueue_once(cls, title: str, body: str, *, delivery_id: str) -> bool:
         """Persist an event in the ordinary outbox, including retries after caller interruption."""
         if not MACHINE.emailable:
-            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
 
             if publisher_wants_mail():
                 cls.retain_notification(cls.message(title, body, local_only=True),
@@ -415,13 +415,13 @@ class Email(BoundLogger, metaclass=NoInstance):
 
     @classmethod
     def retain_notification(cls, message, **options):
-        from src.automation.artifact_exchange.mail_spool import retain
+        from src.ops.artifact_exchange.mail_spool import retain
 
         return retain(PATH.email_outbox, message, **options)
 
     @classmethod
     def record_notification_smtp(cls, notification_id, status):
-        from src.automation.artifact_exchange.mail_spool import record_smtp
+        from src.ops.artifact_exchange.mail_spool import record_smtp
 
         record_smtp(PATH.email_outbox, notification_id, status)
 
@@ -447,7 +447,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         """
         smtp = MACHINE.emailable
         if not smtp:
-            from src.automation.artifact_exchange.mail_spool import publisher_wants_mail
+            from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
 
             if not publisher_wants_mail(mail_sync):
                 return False
@@ -461,7 +461,7 @@ class Email(BoundLogger, metaclass=NoInstance):
         if not smtp:
             return False
         if archive_metadata:
-            from src.automation.artifact_exchange.mail_spool import retained_message
+            from src.ops.artifact_exchange.mail_spool import retained_message
 
             if not notice or (original := retained_message(PATH.email_outbox, notice)) is None:
                 return False

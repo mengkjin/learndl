@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 
 import psutil
 
-from src.automation.artifact_exchange.core import Config
-from src.automation.remote_operations import stop as remote_stop
-from src.automation.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
-from src.automation.remote_operations.service import accept
-from src.automation.scheduling import operator_stop, runtime
+from src.ops.artifact_exchange.core import Config
+from src.ops.remote_operations import stop as remote_stop
+from src.ops.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
+from src.ops.remote_operations.service import accept
+from src.ops.scheduling import operator_stop, runtime
 from src.shared.file_ops import atomic_json
 
 __all__ = ['RemoteStopTest']
@@ -40,7 +40,7 @@ class RemoteStopTest(unittest.TestCase):
                      patch.object(runtime, 'boot_id', return_value='boot'),
                      patch.object(remote_stop, 'boot_id', return_value='boot'),
                      patch.object(remote_stop, 'installed_compatible', return_value=True),
-                     patch('src.automation.scheduling.research_pause.installed_compatible', return_value=True)):
+                     patch('src.ops.scheduling.research_pause.installed_compatible', return_value=True)):
             item.start()
             self.addCleanup(item.stop)
         self.process = subprocess.Popen(['sleep', '45'], start_new_session=True)
@@ -73,7 +73,7 @@ class RemoteStopTest(unittest.TestCase):
               patch.object(remote_stop.os, 'tcgetpgrp', return_value=os.getpgrp()),
               patch('builtins.input', return_value='STOP ' + _RUN[-8:]),
               patch.object(remote_stop, '_reauthenticate') as auth,
-              patch('src.tasks.task.TaskDatabase', return_value=Mock(get_task=Mock(return_value=None)))):
+              patch('src.ops.tasks.task.TaskDatabase', return_value=Mock(get_task=Mock(return_value=None)))):
             result = remote_stop.confirm_interactive(self.config, preview)
             auth.assert_called_once()
             return result

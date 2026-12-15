@@ -10,7 +10,7 @@ import pandas as pd
 
 from src.proj import Dates
 from src.res.factor.calculator import factor_calc, updater
-from src.workflows import update_records
+from src.ops.tasks import update_records
 
 
 class WeightRecalculationTest(unittest.TestCase):

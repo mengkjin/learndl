@@ -71,7 +71,7 @@ def script_pages(*, include_history: bool = False) -> dict[str, dict]:
         return {item.script_key: _get_script_page(item.script_key) for item in SC.path_items
                 if item.is_file and item.level > 0 and item.path.suffix == '.py'}
 
-    from src.tasks.script import iter_runnable_scripts
+    from src.ops.tasks.script import iter_runnable_scripts
 
     return {runner.script_key: _get_script_page(runner.script_key)
             for runner in iter_runnable_scripts(SC.path_items)}

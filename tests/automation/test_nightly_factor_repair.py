@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from src.automation import nightly_factor_repair as nightly
+from src.ops import nightly_factor_repair as nightly
 from src.proj import Dates
 
 

@@ -9,7 +9,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import patch
 
-from src.automation.artifact_exchange import core, production
+from src.ops.artifact_exchange import core, production
 
 
 class ProductionArtifactExchangeTest(unittest.TestCase):

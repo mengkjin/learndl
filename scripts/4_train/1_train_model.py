@@ -24,8 +24,8 @@
 #   path: "configs/{module_name}.yaml"
 #   height : 300 # optional
 
-from src.proj.util.script import ScriptTool
-from src.automation.scheduling.training_maintenance import checkpointed_script
+from src.ops.tasks import ScriptTool
+from src.ops.scheduling.training_maintenance import checkpointed_script
 
 @checkpointed_script('model')
 @ScriptTool('train_model' , '@module_name' , markdown_catcher = True)

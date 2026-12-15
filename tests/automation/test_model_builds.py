@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.automation.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive
-from src.automation.artifact_exchange.model_builds import archived_builds, load, INDEX, PENDING
+from src.ops.artifact_exchange.core import ArtifactSpec, Config, atomic_json, publish_artifacts, receive
+from src.ops.artifact_exchange.model_builds import archived_builds, load, INDEX, PENDING
 from src.res.model.runtime.model_identity import build_identity
 
 MODEL = 'nn@gru@build-test'
@@ -19,7 +19,7 @@ class ModelBuildTest(unittest.TestCase):
         work = TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
-        self.enterContext(patch('src.automation.artifact_exchange.core.ROOT', self.root))
+        self.enterContext(patch('src.ops.artifact_exchange.core.ROOT', self.root))
         share = self.root / 'share'
         (share / '.stfolder').mkdir(parents=True)
         self.pub = Config(True, 'publisher', share, self.root / 'pub', self.root / 'pub-results', source_host='server')
@@ -38,7 +38,7 @@ class ModelBuildTest(unittest.TestCase):
         return self.pub.inbox / record['route'] / record['filename']
 
     def test_model_package_contains_final_lifecycle_acceptance_under_original_run(self):
-        from src.automation.artifact_exchange import research
+        from src.ops.artifact_exchange import research
         from src.proj import PATH
         from src.res.model.runtime.core import ModelPath
 
@@ -69,7 +69,7 @@ class ModelBuildTest(unittest.TestCase):
                 self.assertIn(member, index['files'])
 
     def test_reconcile_missing_archive_member_even_when_publisher_has_digest(self):
-        from src.automation.artifact_exchange import model_reconcile
+        from src.ops.artifact_exchange import model_reconcile
         from src.proj import PATH
 
         logs = self.base / 'logs'
@@ -101,7 +101,7 @@ class ModelBuildTest(unittest.TestCase):
         self.assertEqual(set(index['runs']), {'initial'})
 
     def test_backfill_resumes_by_fingerprint_after_source_moves_to_archive(self):
-        from src.automation.artifact_exchange import model_reconcile
+        from src.ops.artifact_exchange import model_reconcile
         from src.proj import PATH
 
         models = self.root / 'models'
@@ -340,10 +340,10 @@ class ModelBuildTest(unittest.TestCase):
         self.assertTrue(renamed.is_dir())
         self.assertTrue(self.base.is_dir())
 
-        from src.api.calls.files import _manage_model_paths
+        from src.api.cli.files import _manage_model_paths
         from src.res.model.workflow.model_management import operation_history
         with patch('src.api.learndl_monitor.artifact_library.Library', return_value=library), \
-                patch('builtins.input', return_value='y'), patch('src.api.calls.files.Logger.stdout_pairs'):
+                patch('builtins.input', return_value='y'), patch('src.api.cli.files.Logger.stdout_pairs'):
             _manage_model_paths([renamed], 'rename', 'via_cli')
         self.assertFalse(renamed.exists())
         last = operation_history(library.management_context())[-1]
@@ -492,7 +492,7 @@ class ModelBuildTest(unittest.TestCase):
             self.assertEqual(resumed, {'logs/test.md'})
 
     def test_migrated_trash_restores_after_build_adoption_and_replay(self):
-        from src.automation.version_patch import load_patch_support
+        from src.ops.version_patch import load_patch_support
         from src.proj import PATH
 
         self.enterContext(patch('src.res.model.runtime.core.model_path.source_models', return_value=[]))
@@ -572,7 +572,7 @@ class ModelBuildTest(unittest.TestCase):
         summary.write_text('second')
         second = self.publish('second', ['results/summary.txt'], build)
         target = self.rec.results / 'external/models/server' / MODEL / build['name']
-        with patch('src.automation.artifact_exchange.model_builds.replace_file', side_effect=OSError('interrupted')):
+        with patch('src.ops.artifact_exchange.model_builds.replace_file', side_effect=OSError('interrupted')):
             self.assertEqual(receive(self.rec)[0]['status'], 'failed')
         self.assertEqual(load(target / PENDING), second['id'])
         committed = load(target / INDEX)

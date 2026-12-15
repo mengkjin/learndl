@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.automation.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
-from src.automation.artifact_exchange.model_builds import archived_builds
+from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
+from src.ops.artifact_exchange.model_builds import archived_builds
 from src.res.model.workflow.model_management import ModelManagementContext, inventory, manage
 from src.res.model.workflow.model_management.tickets import TicketPeer, TicketStore, service_tick
 from src.shared.file_ops import atomic_json

@@ -44,8 +44,8 @@ def send_training_result(folder, result, recipient=None, fallback_log=None, deli
     from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
     folder = Path(folder)
     destination = Path(delivery_root or folder/'training_mail') / result['name']
-    from src.automation.artifact_exchange.research import publish_safe, notice, delivered
-    from src.automation.artifact_exchange import ArtifactSpec
+    from src.ops.artifact_exchange.research import publish_safe, notice, delivered
+    from src.ops.artifact_exchange import ArtifactSpec
     # Persist a completed per-training summary even when SMTP is disabled.
     transfers = []
 
@@ -56,7 +56,7 @@ def send_training_result(folder, result, recipient=None, fallback_log=None, deli
             snapshot.write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         transfers = (_transfers if _transfers is not None else publish_safe('factor_sequence', str(destination),
             [ArtifactSpec(snapshot, category='factor_sequence', experiment=snapshot.parent.name)], result['status']))
-        from src.automation.artifact_exchange.research import defer_mail
+        from src.ops.artifact_exchange.research import defer_mail
         queued = defer_mail(lambda: send_training_result(folder, dict(result), recipient, fallback_log, delivery_root, _transfers=transfers))
         if queued is not None:
             queued['receipt'] = str(destination/'delivery.json')

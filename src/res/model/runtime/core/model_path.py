@@ -14,7 +14,7 @@ from typing import Any
 
 from src.shared.class_property import class_property
 from src.shared.file_ops import real_tree
-from src.automation.artifact_exchange.production import saved as publish_saved
+from src.ops.artifact_exchange.production import saved as publish_saved
 from src.proj import PATH , DB , CALENDAR , Const , Logger , Base , Save , Load , Dates
 from src.proj.core import as_int_array
 from src.proj.bases import ModuleType
@@ -250,7 +250,7 @@ class ModelPath:
         new_full_name = combine_full_name(**self.full_name_kwargs | {'model_clean_name' : new_clean_name , 'model_name_index' : new_index})
         assert not ModelPath(new_full_name).base.exists() , f'{new_full_name} already exists , cannot rename to it!'
         
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         with dependency_change(self.base, ModelPath(new_full_name).base):
             if (model_config_file := self.conf_file('model')).exists():
@@ -276,7 +276,7 @@ class ModelPath:
         from src.res.model.runtime.model_identity import preserve_build
         from src.res.model.runtime.lifecycle import ModelLifecycle
 
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         with ModelLifecycle(self.base).lock(), dependency_change(self.base):
             if self.is_resumable and not self.is_short_test:
@@ -400,7 +400,7 @@ class ModelPath:
             self.log_operation('move_to_archive')
             target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
             assert not target.exists(), f'{target} already exists'
-            from src.automation.scheduling.model_dependency_changes import dependency_change
+            from src.ops.scheduling.model_dependency_changes import dependency_change
 
             with dependency_change(source):
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -439,7 +439,7 @@ class ModelPath:
         model_path = cls(source.name.split('.')[0])
         model_path = model_path.with_new_index(model_path.find_new_index(folder_not_exist = True))
         target = model_path.base
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         with dependency_change(target):
             target.parent.mkdir(parents=True, exist_ok=True)

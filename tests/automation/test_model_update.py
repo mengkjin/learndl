@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 
-from src.automation.scheduling import model_update_work
+from src.ops.scheduling import model_update_work
 from src.res.model.runtime import model_update
 from src.res.model.runtime.model_properties import Phase, has_completed_fit, write_properties
 from src.shared.model_provenance import metadata_path, read_properties
@@ -86,7 +86,7 @@ class ModelUpdateTest(TestCase):
         for operation, paused in [('schedule', True), ('hidden_source_replacement', False)]:
             write_properties(metadata_path(model.base, 'property.jsonl'), {})
             trainer.config.is_resuming = paused
-            with patch('src.automation.scheduling.training_maintenance.allows_empty_fit_resume', return_value=paused):
+            with patch('src.ops.scheduling.training_maintenance.allows_empty_fit_resume', return_value=paused):
                 fresh = fit('fresh', operation, options={'lifecycle_options': {'step': 2}})
             self.assertEqual(fresh['initial_training']['fit_dates'], trainer.data.model_date_list)
             self.assertTrue(model_update.automatic_model_eligible(model))
@@ -148,7 +148,7 @@ class ModelUpdateTest(TestCase):
             self.assertEqual(read_properties(phase.path)['initial_training']['completed_by'], 'verified')
 
     def test_incomplete_date_blocks_fit_but_untrained_date_is_due(self):
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
         from src.proj import Load
 
         base = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -199,7 +199,7 @@ class ModelUpdateTest(TestCase):
                 self.assertIsNotNone(candidate)
 
     def test_fixed_source_error_exits_without_generic_retry(self):
-        from src.automation.scheduling import recovery
+        from src.ops.scheduling import recovery
         from src.res.model.runtime.hidden_source import HiddenSourceError, HiddenSourceIssue
 
         issue = HiddenSourceIssue('retired', 'boost@lgbm@old', 'original', 'fit',
@@ -216,7 +216,7 @@ class ModelUpdateTest(TestCase):
             self.assertFalse(recovery.recovery_plan(Mock(), row, {})['retry'])
 
     def test_nonproduction_skips_blocked_build_and_admits_another(self):
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
 
         plans = [
             {'model': 'blocked', 'reason': 'retired', 'input_issues': [{'code': 'retired'}],
@@ -232,8 +232,8 @@ class ModelUpdateTest(TestCase):
         self.assertEqual(candidate['task'], 'ready')
 
     def test_rollback_hold_applies_to_rediscovered_builds_and_queued_requests(self):
-        from src.automation.scheduling import recovery, training_maintenance
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling import recovery, training_maintenance
+        from src.ops.scheduling.runtime import RunStore
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -258,7 +258,7 @@ class ModelUpdateTest(TestCase):
                 self.assertIsNotNone(model_update_work.candidate(store, 'unified', selected=due['model']))
 
     def test_worker_reopens_absolute_path_from_test_ticket(self):
-        from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
+        from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
         from src.proj import PATH
         from src.res.model.model_module.application.trainer import ModelTrainer
         from src.res.model.runtime.core import ModelPath
@@ -283,7 +283,7 @@ class ModelUpdateTest(TestCase):
                 go.assert_called_once()
 
     def test_non_production_alignment_never_enables_plots(self):
-        from src.automation.scheduling import training_scheduler
+        from src.ops.scheduling import training_scheduler
         from src.res.model.model_module.application.trainer import ModelTrainer
 
         plan = model_update.ModelUpdate(model='nn@gru@test', build='build', production=False, target=20261204,
@@ -379,7 +379,7 @@ class ModelUpdateTest(TestCase):
         self.assertTrue(production['production'])
 
     def test_automatic_threshold_and_worker_mode(self):
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
 
         def plan(name: str, gap: int, reason='due'):
             return {'model': name, 'build': name, 'target': 20261204, 'missing_nodes': [],
@@ -401,15 +401,15 @@ class ModelUpdateTest(TestCase):
             self.assertEqual(result['training_priority'], 'non_production')
 
     def test_same_gap_retries_after_cooldown_with_a_limit_and_preserves_operator_stop(self):
-        from src.automation.scheduling.runtime import RunStore
-        from src.automation.scheduling.recovery import record
+        from src.ops.scheduling.runtime import RunStore
+        from src.ops.scheduling.recovery import record
 
         plan = {'model': 'six', 'build': 'build', 'target': 20261204, 'missing_nodes': [],
                 'missing_tests': list(range(6)), 'pending_metrics': [], 'gap_sessions': 6, 'reason': 'due'}
         with (TemporaryDirectory() as temporary,
               patch.object(model_update_work, 'enabled', return_value=True),
               patch.object(model_update, 'scan_model_updates', return_value=[plan]),
-              patch('src.automation.scheduling.idle_worklist.settings',
+              patch('src.ops.scheduling.idle_worklist.settings',
                     return_value={'recovery_delay_seconds': 60, 'recovery_max_retries': 1,
                                   'recovery_min_available_memory_percent': 0})):
             store = RunStore(Path(temporary) / 'runs.sqlite')

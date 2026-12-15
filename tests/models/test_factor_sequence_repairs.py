@@ -170,7 +170,7 @@ class RepairTests(unittest.TestCase):
                 patch("src.data.maintenance.factor_sequence.repair.build_repaired_project")
             )
             register = stack.enter_context(
-                patch("src.automation.artifact_exchange.research.register")
+                patch("src.ops.artifact_exchange.research.register")
             )
             folder = run_repair("backfill", run_id="dry", dry_run=True)
             self.assertEqual(

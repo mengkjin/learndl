@@ -116,7 +116,7 @@ def coverage(*ranges):
 
 class Phase:
     def __init__(self, trainer, kind):
-        from src.automation.scheduling.training_maintenance import allows_empty_fit_resume
+        from src.ops.scheduling.training_maintenance import allows_empty_fit_resume
 
         history = trainer.training_run
         self.path = metadata_path(trainer.base_path.base, 'property.jsonl')

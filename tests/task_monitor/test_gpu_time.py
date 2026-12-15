@@ -10,7 +10,7 @@ from typing import Literal
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.automation.scheduling import gpu_accounting as accounting
+from src.ops.scheduling import gpu_accounting as accounting
 from src.shared.resource.gpu_ledger import DAY, HOUR, Ledger, Observation, day_start, integrate
 from src.shared.resource.host import GPUUsage, ResourceSnapshot
 

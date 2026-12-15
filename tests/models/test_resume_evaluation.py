@@ -217,12 +217,12 @@ class ResumeEvaluationTest(TestCase):
             self.assertIsInstance(future.exception(), OSError)
 
         trainer.stage_test = Mock(side_effect=observe_test)
-        with (patch('src.automation.scheduling.training_scheduler.available', return_value=False),
-              patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext()),
+        with (patch('src.ops.scheduling.training_scheduler.available', return_value=False),
+              patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext()),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
               patch('src.res.model.runtime.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
-              patch('src.automation.scheduling.training_maintenance.validate_active_checkpoint', return_value=[]),
-              patch('src.automation.scheduling.training_maintenance.checkpoint')):
+              patch('src.ops.scheduling.training_maintenance.validate_active_checkpoint', return_value=[]),
+              patch('src.ops.scheduling.training_maintenance.checkpoint')):
             trainer.queue_of_stages = ['data', 'fit']
             BaseTrainer.main_process.__wrapped__(trainer)
             trainer.stage_test.assert_not_called()
@@ -294,7 +294,7 @@ class ResumeEvaluationTest(TestCase):
         from src.api.pkgs import model as api
         recent = Mock(valid_value=True)
         with (patch('src.proj.util.filesys.ttl_cache.DiskTTLCache.get', return_value=recent),
-              patch('src.workflows.update_records.wrap_update') as dispatch):
+              patch('src.ops.tasks.update_records.wrap_update') as dispatch):
             api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
             dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume factor testing', models=False,
                                              force_resume=True, test_plot=False, wait_async_save=True)

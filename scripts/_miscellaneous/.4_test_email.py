@@ -7,7 +7,7 @@
 # mode: shell
 
 from src.proj.util.web.emailer import Email
-from src.proj.util.script import ScriptTool 
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('test_email' , lock_timeout = 10)
 def main(**kwargs):

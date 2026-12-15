@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling.config import resolve_entrypoint
+from src.ops.scheduling.config import resolve_entrypoint
 
 ROOT = Path(__file__).resolve().parents[2]
 TRAIN_SCRIPT = resolve_entrypoint('train_model', ROOT)
@@ -88,9 +88,9 @@ class RejectTrainingImports(importlib.abc.MetaPathFinder):
         if fullname.split('.')[0] in {'torch', 'sklearn', 'matplotlib', 'lightgbm', 'catboost', 'xgboost'}:
             raise AssertionError('Premature import: ' + fullname)
 sys.meta_path.insert(0, RejectTrainingImports())
-from src.api.calls.launcher import DirectCallHub
+from src.api.cli.launcher import DirectCallHub
 from src.proj.env.options import OptionsDefinition
-from src.proj.util.script.param_schema import ScriptParamSchema
+from src.ops.tasks.param_schema import ScriptParamSchema
 assert DirectCallHub._source_code_entries()
 assert DirectCallHub._research_entries()
 for _, runner, _ in DirectCallHub._pipeline_script_entries():
@@ -104,7 +104,7 @@ OptionsDefinition.available_linear_schedules()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_source_defaults_match_loaded_pipeline_entries(self):
-        from src.proj.util.script.param_schema import ScriptParamSchema
+        from src.ops.tasks.param_schema import ScriptParamSchema
         # These entrypoints used to eagerly load the entire model/data/factor stack.
         for folder in ('1_autorun', '3_factor', '4_train', '5_test', '6_predict', '7_trading'):
             for path in sorted((ROOT / 'scripts' / folder).glob('*.py')):
@@ -121,7 +121,7 @@ OptionsDefinition.available_linear_schedules()
 
     def test_source_defaults_and_fallback(self):
         from tempfile import TemporaryDirectory
-        from src.proj.util.script.param_schema import ScriptParamSchema
+        from src.ops.tasks.param_schema import ScriptParamSchema
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'script.py'
             path.write_text("def main(a, /, b=-2, *, c=None, d=('x', 3), e): pass\n")
@@ -135,23 +135,23 @@ OptionsDefinition.available_linear_schedules()
                 self.assertIsNone(ScriptParamSchema.from_source(path))
 
     def test_cancel_does_not_load_script(self):
-        from src.proj.util.cli.ask import AskFlag
-        from src.proj.util.cli.script_params import run_script_interactive
+        from src.api.cli.ask import AskFlag
+        from src.api.cli.script_params import run_script_interactive
         runner = SimpleNamespace(script=TRAIN_SCRIPT)
-        with patch('src.tasks.ScriptRunner.from_key', return_value=runner), \
-             patch('src.proj.util.cli.script_params.prompt_script_kwargs', return_value=AskFlag('exit')), \
+        with patch('src.ops.tasks.ScriptRunner.from_key', return_value=runner), \
+             patch('src.api.cli.script_params.prompt_script_kwargs', return_value=AskFlag('exit')), \
              patch('src.shared.dynamic_import.dynamic_modules') as load:
             run_script_interactive(str(TRAIN_SCRIPT.relative_to(ROOT / 'scripts')))
         load.assert_not_called()
 
     def test_confirm_loads_and_calls_script(self):
-        from src.proj.util.cli.ask import AskFlag
-        from src.proj.util.cli.script_params import run_script_interactive
+        from src.api.cli.ask import AskFlag
+        from src.api.cli.script_params import run_script_interactive
         runner = SimpleNamespace(script=TRAIN_SCRIPT)
         main = Mock()
         flag = AskFlag('valid').set_result([{'short_test': True}])
-        with patch('src.tasks.ScriptRunner.from_key', return_value=runner), \
-             patch('src.proj.util.cli.script_params.prompt_script_kwargs', return_value=flag), \
+        with patch('src.ops.tasks.ScriptRunner.from_key', return_value=runner), \
+             patch('src.api.cli.script_params.prompt_script_kwargs', return_value=flag), \
              patch('src.shared.dynamic_import.dynamic_modules', return_value=[SimpleNamespace(main=main)]) as load:
             run_script_interactive(str(TRAIN_SCRIPT.relative_to(ROOT / 'scripts')))
         load.assert_called_once_with(TRAIN_SCRIPT)

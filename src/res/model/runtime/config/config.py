@@ -1311,7 +1311,7 @@ class ModelConfig(BaseModelConfig):
 
         check_retired(self.base_path, phase='setup')
         if 'fit' in self.queue_of_stages and MACHINE.cuda_server:
-            from src.automation.scheduling.cuda_health import require_training_cuda
+            from src.ops.scheduling.cuda_health import require_training_cuda
             require_training_cuda()
         if before_prepare is not None:
             before_prepare(self)
@@ -1324,7 +1324,7 @@ class ModelConfig(BaseModelConfig):
             return self._prepare_model(source)
 
     def _prepare_model(self, source: Path | None):
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
         from src.shared.model_provenance import metadata_path, read_properties
         from src.res.model.runtime.lifecycle import ModelLifecycle
         from src.res.model.runtime.hidden_source import check_retired, hold_hidden_sources, resolve_hidden_sources
@@ -1374,7 +1374,7 @@ class ModelConfig(BaseModelConfig):
             validate_resume(self)
         existed = self.base_path.base.exists()
         reset = hidden is None and "fit" in self.queue_of_stages and not self.is_resuming and existed
-        from src.automation.scheduling.model_dependency_changes import dependency_change
+        from src.ops.scheduling.model_dependency_changes import dependency_change
 
         changing = (not existed or reset or not self.base_path.conf_file('model').is_file()
                     or (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config)

@@ -100,7 +100,7 @@ def main() -> int:
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     sys.path.insert(0, str(REPO))
-    from src.automation.console import logger
+    from src.ops.console import logger
 
     root = args.models_root.expanduser().resolve()
     shared = args.shared_root.expanduser().resolve()

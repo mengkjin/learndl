@@ -5,8 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.api.calls.model_compare import CompareModels, comparison_schema, parse_parameters
-from src.proj.util.cli.ask import AskFlag
+from src.api.cli.model_compare import CompareModels, comparison_schema, parse_parameters
+from src.api.cli.ask import AskFlag
 from src.res.model.analytic.compare import CompareConfig
 
 
@@ -52,18 +52,18 @@ class CompareCliTest(unittest.TestCase):
                     self.assertEqual([m.model for m in models], [root / 'a', root / 'b'])
                     self.assertEqual(kwargs['config'], CompareConfig())
                     return SimpleNamespace(output_paths={})
-                with patch('src.api.calls.model_compare.PATH', SimpleNamespace(model=root)), \
-                     patch('src.api.calls.model_compare.Options.available_models', return_value=['a', 'b', 'missing']), \
-                     patch('src.api.calls.model_compare.comparison_schema', return_value=schema), \
-                     patch('src.api.calls.model_compare.AskFor.Selections', side_effect=select), \
-                     patch('src.api.calls.model_compare.AskFor.ScriptKwargs', side_effect=configure), \
+                with patch('src.api.cli.model_compare.PATH', SimpleNamespace(model=root)), \
+                     patch('src.api.cli.model_compare.Options.available_models', return_value=['a', 'b', 'missing']), \
+                     patch('src.api.cli.model_compare.comparison_schema', return_value=schema), \
+                     patch('src.api.cli.model_compare.AskFor.Selections', side_effect=select), \
+                     patch('src.api.cli.model_compare.AskFor.ScriptKwargs', side_effect=configure), \
                      patch('src.res.model.analytic.compare.compare_models', side_effect=calculate) as compute:
                     CompareModels().run()
                 self.assertEqual(events, ['select', 'select', 'configure'] + ([] if cancel else ['calculate']))
                 self.assertEqual(compute.call_count, 0 if cancel else 1)
 
     def test_dashboard_entries_move_out_of_research_menu(self):
-        from src.api.calls.launcher import DirectCallHub
+        from src.api.cli.launcher import DirectCallHub
         labels = [entry[0] for entry in DirectCallHub._research_entries()]
         for label in ('Compare Models', 'Tensorboard', 'Optuna Dashboard'):
             self.assertNotIn(label, labels)

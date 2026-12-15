@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from src.automation.artifact_exchange.core import Config, received_batches
+from src.ops.artifact_exchange.core import Config, received_batches
 from src.shared.file_ops import atomic_json
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND, is_model_update
 

@@ -14,8 +14,8 @@ import pandas as pd
 from openpyxl import Workbook
 
 from src.api.learndl_monitor.artifact_library import Library
-from src.automation.artifact_exchange.core import Config
-from src.automation.version_patch import Context
+from src.ops.artifact_exchange.core import Config
+from src.ops.version_patch import Context
 from src.shared.model_report import (
     BASIC_REPORT, DETAIL_REPORT, ReportReader, convert_workbook, replace_sheets, write_report,
 )
@@ -150,7 +150,7 @@ class ModelReportBundleTest(TestCase):
 
     def test_followup_reconciles_verified_retest_and_protects_later_changes(self):
         from runpy import run_path
-        from src.automation.artifact_exchange.core import digest
+        from src.ops.artifact_exchange.core import digest
         from src.proj import MACHINE, PATH
 
         script = PATH.main / 'scripts/.version_patch/0.7.28/004_reconcile_retested_reports.py'

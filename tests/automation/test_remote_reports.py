@@ -14,12 +14,12 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.automation.artifact_exchange.core import Config, receive
-from src.automation.remote_operations import report_content, reports
-from src.automation.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
-from src.automation.remote_operations.service import accept, receipt_database
-from src.automation.scheduling import config as scheduling_config
-from src.automation.scheduling.runtime import RunStore
+from src.ops.artifact_exchange.core import Config, receive
+from src.ops.remote_operations import report_content, reports
+from src.ops.remote_operations.protocol import Pairing, ProtocolError, Request, new_request
+from src.ops.remote_operations.service import accept, receipt_database
+from src.ops.scheduling import config as scheduling_config
+from src.ops.scheduling.runtime import RunStore
 from src.proj import PATH
 from src.shared.file_ops import atomic_json
 from src.shared.model_provenance import metadata_path
@@ -161,7 +161,7 @@ class RemoteReportsTest(unittest.TestCase):
 
     def test_report_helper_is_an_ordinary_bounded_auxiliary_service(self):
         import sys
-        from src.automation.scheduling.installer import build_plan, validate_unit
+        from src.ops.scheduling.installer import build_plan, validate_unit
 
         settings = scheduling_config.load_config(PATH.conf / 'automation', 'mengkjin-server')
         settings['watchdog']['jobs']['remote_reports']['interval_seconds'] = 300

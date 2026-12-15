@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
-from src.automation import maintenance_nights as nights, maintenance_stages as stages, maintenance_work as work
-from src.automation.scheduling import data_maintenance as control
+from src.ops import maintenance_nights as nights, maintenance_stages as stages, maintenance_work as work
+from src.ops.scheduling import data_maintenance as control
 
 NIGHT = 'nightly_maintenance'
 BEIJING = ZoneInfo('Asia/Shanghai')
@@ -155,7 +155,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn('example: removed', self.notices(control.TASK)[-1][1])
 
     def test_contraction_reuses_completed_stage_and_partial_item_receipts(self):
-        from src.automation.nightly_factor_repair import Repair
+        from src.ops.nightly_factor_repair import Repair
 
         original = self.job([[20261101, 20261130]])
         stages.reconcile([original], 1, 'first')
@@ -201,7 +201,7 @@ class MaintenanceReportingTest(unittest.TestCase):
             publish.assert_called_once()
 
     def test_contracted_statistics_batch_only_writes_missing_dates(self):
-        from src.automation import nightly_factor_repair as formulas
+        from src.ops import nightly_factor_repair as formulas
         from src.proj import Dates
 
         day1, day2, day3, day4 = (20261109, 20261110, 20261111, 20261112)
@@ -218,8 +218,8 @@ class MaintenanceReportingTest(unittest.TestCase):
             self.assertTrue(current.read('stats', f'example/daily/{day2}-{day3}'))
 
     def test_holding_downstream_revision_runs_with_identical_values(self):
-        from src.automation.maintenance_jobs import holding
-        from src.automation.nightly_factor_repair import Repair
+        from src.ops.maintenance_jobs import holding
+        from src.ops.nightly_factor_repair import Repair
 
         name = 'holding_top_addnum'
         declarations = {
@@ -396,7 +396,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn('4 factor values verified', body)
 
     def test_nightly_result_includes_key_counts_and_html_console(self):
-        from src.automation.maintenance_logs import capture_night
+        from src.ops.maintenance_logs import capture_night
         from src.proj import Logger
         from src.proj.util.catcher import HtmlCatcher
 
@@ -424,7 +424,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn(b'STDERR', report)
 
     def test_interrupted_night_uses_captured_output_and_missed_night_uses_summary(self):
-        from src.automation.maintenance_logs import capture_night
+        from src.ops.maintenance_logs import capture_night
         from src.proj import Logger
 
         slot = stamp('2026-12-05T21:00')
@@ -445,7 +445,7 @@ class MaintenanceReportingTest(unittest.TestCase):
 
     def test_already_archived_notice_keeps_legacy_retry_payload(self):
         from hashlib import sha256
-        from src.automation.artifact_exchange.mail_spool import retain
+        from src.ops.artifact_exchange.mail_spool import retain
         from src.proj.util.web.emailer import Email
 
         key = 'legacy'

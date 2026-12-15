@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import psutil
 
-from src.automation.console import logger
+from src.ops.console import logger
 from .access import GUEST_SERVICES, ROLE_HEADER
 from .services import SERVICES, STATE
 

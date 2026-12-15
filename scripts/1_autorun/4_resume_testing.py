@@ -23,7 +23,7 @@
 #       default: True
 
 from src.proj import CALENDAR
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('resume_testing' , CALENDAR.update_to() , forfeit_if_done = True)
 def main(test_plot: bool = True, wait_async_save: bool = True, forfeit_if_done: bool = True):

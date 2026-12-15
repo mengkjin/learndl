@@ -43,7 +43,7 @@ __all__ = ['Instances', 'main', 'argument', 'KINDS']
 
 def synced_sources(results, *, timestamps=False):
     """List experiment ZIPs from committed batches and model build indexes."""
-    from src.automation.artifact_exchange.core import (
+    from src.ops.artifact_exchange.core import (
         Config, archived_batches, experiment_members, real_tree, received_member,
     )
     result = {'tensorboard': [], 'optuna': []}
@@ -67,7 +67,7 @@ def synced_sources(results, *, timestamps=False):
                     result[kind].append({'path': str(path), 'label': label + ' · ' + name, '_stamp': stamp})
         except (ValueError, KeyError, TypeError, OSError):
             continue
-    from src.automation.artifact_exchange.model_builds import archived_builds
+    from src.ops.artifact_exchange.model_builds import archived_builds
 
     for folder, index in archived_builds(config):
         for row in index['files'].values():
@@ -122,7 +122,7 @@ class Instances:
         return targets
 
     def act(self, data, *, guest=False):
-        from src.automation.patch_services import interface_operation
+        from src.ops.patch_services import interface_operation
 
         with interface_operation(self.state.parent, key='experiments'):
             return self._operate(data, guest=guest)
@@ -291,7 +291,7 @@ class Instances:
             return str(path.relative_to(PATH.optuna) if path.is_relative_to(PATH.optuna)
                        else path.relative_to(PATH.model))
 
-        from src.automation.artifact_exchange.core import Config, archived_batches, experiment_members, real_tree
+        from src.ops.artifact_exchange.core import Config, archived_batches, experiment_members, real_tree
         config = Config.load()
         synchronized = synced_sources(config.results, timestamps=True)
 
@@ -551,7 +551,7 @@ def main():
                 self.reply(*self.archive_warnings())
             elif self.path == '/api/project-status':
                 from src.api.learndl_monitor.archive.version_status import project_status
-                from src.automation.scheduling.config import runtime_dir
+                from src.ops.scheduling.config import runtime_dir
                 from src.proj import MACHINE
 
                 local_server = MACHINE.platform_server
@@ -564,9 +564,9 @@ def main():
                     paired = RemoteAPI.paired_host()
                 self.reply({'hosts': hosts, 'local_server': local_server, 'remote_inspect_host': paired})
             elif path == '/api/gpu-history':
-                from src.automation.artifact_exchange.core import Config
-                from src.automation.scheduling.gpu_accounting import gpu_history
-                from src.automation.scheduling.host_status import host_directory
+                from src.ops.artifact_exchange.core import Config
+                from src.ops.scheduling.gpu_accounting import gpu_history
+                from src.ops.scheduling.host_status import host_directory
 
                 query = parse_qs(url.query)
                 host = query.get('host', [''])[0]
@@ -584,7 +584,7 @@ def main():
                                        guest=is_guest(self.headers), device=device))
             elif self.path == '/api/watchdog-status':
                 from src.api.learndl_monitor.archive.watchdog_status import watchdog_status
-                from src.automation.scheduling.config import runtime_dir
+                from src.ops.scheduling.config import runtime_dir
                 from src.proj import MACHINE
 
                 self.reply(watchdog_status(runtime_dir(), local_server=MACHINE.platform_server))
@@ -680,7 +680,7 @@ def main():
                     if guest:
                         return self.reply({'error': ADMIN_REQUIRED}, 403)
                     from src.api.pkgs import RemoteAPI
-                    from src.automation.remote_operations.protocol import OPERATIONS
+                    from src.ops.remote_operations.protocol import OPERATIONS
 
                     host = data.get('host')
                     if not isinstance(host, str) or not host:

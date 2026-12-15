@@ -8,7 +8,7 @@ import shutil
 import stat
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from src.automation.artifact_exchange.core import digest, safe_path
+from src.ops.artifact_exchange.core import digest, safe_path
 from src.shared.file_ops import fsync_dir, real_tree
 from src.shared.model_provenance import METADATA_PATHS, metadata_path
 

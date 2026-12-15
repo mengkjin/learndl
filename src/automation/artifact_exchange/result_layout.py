@@ -1,12 +1,13 @@
-"""Keep the original 0.7.2 patch import and preflight command working."""
+"""Compatibility import for src.ops.artifact_exchange.result_layout."""
 from __future__ import annotations
 
-from src.automation.version_patch import load_patch_support
+from importlib import import_module
+from typing import TYPE_CHECKING
+import sys
 
-__all__ = ['run']
+if TYPE_CHECKING:
+    from src.ops.artifact_exchange.result_layout import run as run
 
-_support = load_patch_support('0.7.2', 'result_layout')
-run = _support.run
+__all__ = []
 
-if __name__ == '__main__':
-    _support.main()
+sys.modules[__name__] = import_module('src.ops.artifact_exchange.result_layout')

@@ -45,7 +45,7 @@ from typing import Any
 import yaml
 
 from src.proj import Logger
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 ROOT = Path(__file__).resolve().parents[2]      # project root
 INDEX_PATH = ROOT / 'doc' / '_index.yaml'

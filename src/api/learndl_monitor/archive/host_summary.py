@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal, TypedDict
 
-from src.automation.scheduling.host_status import FILENAME, HostStatus, host_directory, read_host_status
+from src.ops.scheduling.host_status import FILENAME, HostStatus, host_directory, read_host_status
 
 __all__ = ['VisibleSummary', 'summary']
 

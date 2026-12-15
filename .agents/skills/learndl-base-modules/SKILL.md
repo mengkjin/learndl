@@ -23,7 +23,7 @@ Use this file as a route map only; behavior and APIs live in source and module d
   takes a path, not an open stream; use output redirection for an existing stream.
 - Keep imports lazy where needed to avoid circular imports or changing bootstrap
   behavior. Automation code that runs before project initialization/code-lock
-  admission uses the standard-library Logger in `src/automation/console.py`.
+  admission uses the standard-library Logger in `src/ops/console.py`.
 - Direct `print` is appropriate only in tests/fixtures intentionally exercising
   third-party stdout/stderr capture. File serialization is not console logging.
 - Before finishing Python changes, inspect direct `print` calls in changed files
@@ -41,8 +41,10 @@ Use this file as a route map only; behavior and APIs live in source and module d
 | Default configs (factor, model, trading, …) | `src/proj/env/constant/conf/` |
 | HTTP, device, email, SQLite, misc | matching modules under `src/proj/util/` |
 | Process pools, proxy/cache callers | `src/proj/util/proxy/` |
-| Script locks, script lifecycle, CLI helpers | `src/proj/util/script/` |
-| Watchdog, scheduling, autofix, installation | `src/automation/`; use `learndl-automation` skill |
+| Script locks and generic script results | `src/proj/util/script/` |
+| Script lifecycle and task records | `src/ops/tasks/` |
+| Terminal launch and CLI widgets | `src/ops/terminal/` and `src/api/cli/` |
+| Watchdog, scheduling, autofix, installation | `src/ops/`; use `learndl-automation` skill |
 | Factor tensors, rolling, neutralize, rank | `src/shared/numeric/tensor.py` |
 | Index align, fillna, `index_merge` | `src/shared/numeric/basic.py` |
 | NumPy/pandas transforms, OLS, cov | `src/shared/numeric/transform.py` |

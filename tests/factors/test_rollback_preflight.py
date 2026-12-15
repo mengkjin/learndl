@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.data.download.tushare.basic import TSBackUpDataTransform
-from src.workflows import rollback
+from src.ops.rollback import workflow as rollback
 
 
 class RollbackPreflightTest(unittest.TestCase):

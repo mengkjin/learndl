@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from src.automation.scheduling import autofix, autofix_sandbox, maintenance_gate
-from src.automation.scheduling.autofix_spec import ManifestError, manifest, validate
-from src.automation.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling import autofix, autofix_sandbox, maintenance_gate
+from src.ops.scheduling.autofix_spec import ManifestError, manifest, validate
+from src.ops.scheduling.autofix_store import Store, initialize
 
 SCRIPT = '''# description: disposable repair
 # autofix: true
@@ -127,7 +127,7 @@ class SpecTests(Fixture):
         path.mkdir(parents=True)
         (path / 'autofix.yaml').write_text('schema_version: 1\nfixes: []\n')
         env = dict(os.environ, HOME=str(self.base / 'empty-home'), PYTHONDONTWRITEBYTECODE='1')
-        code = "import runpy,sys;sys.argv=['autofix','plan','--root',sys.argv[1]];runpy.run_module('src.automation.scheduling.autofix',run_name='__main__')"
+        code = "import runpy,sys;sys.argv=['autofix','plan','--root',sys.argv[1]];runpy.run_module('src.ops.scheduling.autofix',run_name='__main__')"
         result = subprocess.run([sys.executable, '-c', code, str(self.root)], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.base / 'empty-home').exists())
@@ -135,7 +135,7 @@ class SpecTests(Fixture):
 
 class LedgerTests(Fixture):
     def test_legacy_email_policy_change_never_resets_attempt(self):
-        from src.automation.scheduling.autofix_spec import digest
+        from src.ops.scheduling.autofix_spec import digest
         legacy = self.item | {'params': {'start': 20200101, 'email': False}}
         self.register([legacy])
         # Reproduce the raw declaration hash saved by the previous implementation.
@@ -425,7 +425,7 @@ class AdmissionTests(Fixture):
     def test_activation_is_protected_from_project_config_changes(self):
         self.store.set_enabled(True)
         with patch.object(maintenance_gate, 'state_dir', return_value=self.control), \
-             patch('src.automation.scheduling.config.installed_config', return_value=None):
+             patch('src.ops.scheduling.config.installed_config', return_value=None):
             self.assertTrue(maintenance_gate.configured())
             self.store.path.unlink()
             with self.assertRaises(RuntimeError):
@@ -450,7 +450,7 @@ class AdmissionTests(Fixture):
         self.register()
         self.store.claim('fix-001', supervisor_created=0, scope={'cgroup': '/test'})
         with patch.object(autofix.psutil, 'Process', side_effect=autofix.psutil.NoSuchProcess(999)), \
-             patch('src.automation.scheduling.runtime.members', return_value=[object()]):
+             patch('src.ops.scheduling.runtime.members', return_value=[object()]):
             self.assertTrue(autofix.reconcile(self.store))
         self.assertEqual(self.saved()['phase'], 'starting')
         self.assertIsNone(self.store.claim('fix-001'))
@@ -470,7 +470,7 @@ class AdmissionTests(Fixture):
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, process_created=0, cgroup='/test', uid=os.getuid())
         with patch.object(autofix.psutil, 'Process', side_effect=psutil.NoSuchProcess(999999)), \
-             patch('src.automation.scheduling.runtime.members', return_value=[object()]):
+             patch('src.ops.scheduling.runtime.members', return_value=[object()]):
             self.assertTrue(autofix.reconcile(self.store))
         self.assertEqual(self.saved()['phase'], 'starting')
 
@@ -478,8 +478,8 @@ class AdmissionTests(Fixture):
         self.register()
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, process_created=0, effective={'timeout_seconds': 10}, started_at=0)
-        with patch('src.automation.scheduling.runtime.members', return_value=[]), \
-             patch('src.automation.scheduling.runtime.signal_members') as send:
+        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
+             patch('src.ops.scheduling.runtime.signal_members') as send:
             autofix.supervise(self.store, now=20)
             self.assertEqual(self.saved()['term_at'], 20)
             self.assertEqual(send.call_args.args[2], autofix.signal.SIGTERM)
@@ -489,7 +489,7 @@ class AdmissionTests(Fixture):
     def test_other_process_cannot_enter_while_exclusive(self):
         code = '''import sys
 from pathlib import Path
-from src.automation.scheduling.maintenance_gate import permit,MaintenanceBusy
+from src.ops.scheduling.maintenance_gate import permit,MaintenanceBusy
 try:
     with permit(directory=Path(sys.argv[1]),blocking=False): pass
 except MaintenanceBusy: sys.exit(75)
@@ -499,10 +499,10 @@ except MaintenanceBusy: sys.exit(75)
         self.assertEqual(result.returncode, 75, result.stderr)
 
     def test_runner_persists_busy_trigger_once(self):
-        from src.automation.scheduling import runner
+        from src.ops.scheduling import runner
         with patch.object(maintenance_gate, 'permit', side_effect=maintenance_gate.MaintenanceBusy()), \
              patch.object(maintenance_gate, 'configured', return_value=True), \
-             patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \
+             patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(runner.time, 'time', return_value=120), patch.object(runner, '_run') as launch:
             self.assertEqual(runner.run('daily_update'), 0)
             self.assertEqual(runner.run('daily_update'), 0)
@@ -523,7 +523,7 @@ except MaintenanceBusy: sys.exit(75)
 class ScriptContractTests(unittest.TestCase):
     def test_business_exception_is_propagated_after_script_cleanup(self):
         from unittest.mock import MagicMock
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
 
         class Context:
             kwargs = {}
@@ -555,15 +555,15 @@ class ScriptContractTests(unittest.TestCase):
     def test_script_email_option_and_receipt_are_owned_by_script(self):
         from datetime import datetime
         from types import SimpleNamespace
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         task = SimpleNamespace(email=True, kwargs={}, execution_status='Error', task_name='fix',
                                time_str='now', source='autofix', task_full_name='fix',
                                init_time=datetime.now(), end_time=datetime.now(), status='Error',
                                error_message='business error', exit_message='', exit_files=[], _autofix_primary=True)
-        with patch('src.automation.scheduling.runtime.termination_requested', return_value=False), \
-             patch('src.automation.scheduling.recovery.script_result'), \
-             patch('src.automation.scheduling.runtime.record_script_email'), \
+        with patch('src.ops.scheduling.runtime.termination_requested', return_value=False), \
+             patch('src.ops.scheduling.recovery.script_result'), \
+             patch('src.ops.scheduling.runtime.record_script_email'), \
              patch.object(autofix_sandbox, 'script_event') as receipt, \
              patch.object(Email, 'send', return_value=True) as sender:
             AutoRunTask.send_email(cast(AutoRunTask, task))
@@ -578,8 +578,8 @@ class ScriptContractTests(unittest.TestCase):
 class TypedParameterTests(unittest.TestCase):
     def test_manifest_email_overrides_script_default(self):
         from types import SimpleNamespace
-        from src.tasks.recorder import BackendTaskRecorder
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.autorun import AutoRunTask
         for enabled in (True, False):
             with self.subTest(email=enabled), patch.dict(os.environ, LEARNDL_AUTOFIX_ID='fixture'), \
                  patch.object(maintenance_gate, 'sandbox_request', return_value={'params': {'email': enabled}}):
@@ -592,7 +592,7 @@ class TypedParameterTests(unittest.TestCase):
                 self.assertIs(getter(cast(AutoRunTask, task)), True)
 
     def test_autofix_preserves_literal_looking_strings(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
         params = {'label': 'True', 'number': '001', 'empty': '', 'email': False}
         with patch.dict(os.environ, LEARNDL_AUTOFIX_ID='fixture'), \
              patch.object(maintenance_gate, 'sandbox_request', return_value={'params': params}):
@@ -603,7 +603,7 @@ class TypedParameterTests(unittest.TestCase):
 class WorkerDiagnosticsTests(Fixture):
     def test_waiting_reason_is_durable_without_consuming_id(self):
         from contextlib import nullcontext
-        from src.automation.scheduling import runtime, git_update
+        from src.ops.scheduling import runtime, git_update
         self.register()
         with patch.object(maintenance_gate, 'configured', return_value=True), \
              patch.object(maintenance_gate, 'permit', return_value=nullcontext()), \
@@ -627,7 +627,7 @@ class WorkerDiagnosticsTests(Fixture):
 
 class MailboxSafetyTests(Fixture):
     def test_parent_symlink_cannot_redirect_supervisor_write(self):
-        from src.automation.scheduling import autofix_mailbox as mailbox
+        from src.ops.scheduling import autofix_mailbox as mailbox
         outside = self.base / 'outside'
         outside.mkdir()
         (self.root / '.local_resources').symlink_to(outside, target_is_directory=True)
@@ -636,7 +636,7 @@ class MailboxSafetyTests(Fixture):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_event_symlink_is_replaced_not_followed(self):
-        from src.automation.scheduling import autofix_mailbox as mailbox
+        from src.ops.scheduling import autofix_mailbox as mailbox
         channel = self.root / 'channel'
         mailbox.create(channel)
         outside = self.base / 'outside'
@@ -653,8 +653,8 @@ class MailboxSafetyTests(Fixture):
         self.store.claim('fix-001', supervisor_created=0)
         self.store.update('fix-001', pid=999999, effective={'timeout_seconds': 1}, started_at=0,
                           channel=str(self.root / 'missing'), nonce='test')
-        with patch('src.automation.scheduling.runtime.members', return_value=[]), \
-             patch('src.automation.scheduling.runtime.signal_members') as send:
+        with patch('src.ops.scheduling.runtime.members', return_value=[]), \
+             patch('src.ops.scheduling.runtime.signal_members') as send:
             autofix.supervise(self.store, now=2)
             send.assert_called_once()
 

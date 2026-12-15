@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 import torch
 
-from src.automation.maintenance_jobs import financial_600816 as job
-from src.automation.nightly_factor_repair import Repair
+from src.ops.maintenance_jobs import financial_600816 as job
+from src.ops.nightly_factor_repair import Repair
 from src.data.preprocess import nightly_rebuild as rebuild
 from src.data.util import DataBlock
 from src.proj import Save

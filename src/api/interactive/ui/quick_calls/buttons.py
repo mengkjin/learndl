@@ -24,13 +24,13 @@ class Reboot(QuickCallButton):
     def __init__(self , **kwargs):
         super().__init__(**kwargs)
         # dynamic help string based on the current pid and calling process
-        from src.api.calls.app import KillAndRebootApp
+        from src.api.cli.app import KillAndRebootApp
         self.current_pid = os.getpid()
         self.update(help = KillAndRebootApp.get_description(running_pid=self.current_pid))
 
     def script_string(self) -> str:
         return f"""
-            from src.api.calls.app import KillAndRebootApp
+            from src.api.cli.app import KillAndRebootApp
             KillAndRebootApp.go(running_pid={self.current_pid})
         """
 
@@ -45,7 +45,7 @@ class CLILaunch(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.cli import CLILaunch
+            from src.api.cli.cli import CLILaunch
             CLILaunch.go()
         """
 
@@ -59,7 +59,7 @@ class TestCode(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.test import TestCode
+            from src.api.cli.test import TestCode
             TestCode.go()
         """
 
@@ -73,7 +73,7 @@ class CheckCodeIssues(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.source_code import CheckCodeIssues
+            from src.api.cli.source_code import CheckCodeIssues
             CheckCodeIssues.go()
         """
 
@@ -87,7 +87,7 @@ class ProjectAutoFix(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.files import ProjectAutoFix
+            from src.api.cli.files import ProjectAutoFix
             ProjectAutoFix.go()
         """
 
@@ -102,12 +102,12 @@ class CarryOutScheduleWorkList(QuickCallButton):
 
     def __init__(self , **kwargs):
         super().__init__(**kwargs)
-        from src.api.calls.research import CarryOutScheduleWorkList
+        from src.api.cli.research import CarryOutScheduleWorkList
         self.update(help = CarryOutScheduleWorkList.get_description())
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.research import CarryOutScheduleWorkList
+            from src.api.cli.research import CarryOutScheduleWorkList
             CarryOutScheduleWorkList.go()
         """
 
@@ -122,7 +122,7 @@ class ScheduleModel(QuickCallButton):
 
     def script_string(self) -> str:
         return """
-            from src.api.calls.research import ScheduleModel
+            from src.api.cli.research import ScheduleModel
             ScheduleModel.go()
         """
 
@@ -137,7 +137,7 @@ class RebuildPreprocessedData(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.data import ReconstructPreprocessedData
+            from src.api.cli.data import ReconstructPreprocessedData
             ReconstructPreprocessedData.go()
         """
 
@@ -152,7 +152,7 @@ class ModelArchiveOperations(QuickCallButton):
     
     def script_string(self) -> str:
         return """
-            from src.api.calls.files import ModelArchiveOperations
+            from src.api.cli.files import ModelArchiveOperations
             ModelArchiveOperations.go()
         """
 
@@ -167,7 +167,7 @@ class Tensorboard(QuickCallButton):
 
     def script_string(self) -> str:
         return """
-            from src.api.calls.dashboard import Tensorboard
+            from src.api.cli.dashboard import Tensorboard
             Tensorboard.go()
         """
 
@@ -182,6 +182,6 @@ class OptunaDashboard(QuickCallButton):
 
     def script_string(self) -> str:
         return """
-            from src.api.calls.dashboard import OptunaDashboard
+            from src.api.cli.dashboard import OptunaDashboard
             OptunaDashboard.go()
         """

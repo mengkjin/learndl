@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 
-from src.automation.maintenance_jobs.financial_302132 import _publish_value
+from src.ops.maintenance_jobs.financial_302132 import _publish_value
 
 __all__ = ['Financial302132MaintenanceTest']
 

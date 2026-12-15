@@ -8,7 +8,7 @@ import subprocess
 from threading import Lock
 import time
 
-from src.automation.artifact_exchange.share import RUNTIME_STATE
+from src.ops.artifact_exchange.share import RUNTIME_STATE
 from .warning import MonitorWarning, WarningField, WarningSolution
 
 __all__ = ['common_warnings', 'warning_response']
@@ -113,7 +113,7 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
 
     now = time.time() if now is None else now
     result = []
-    from src.automation import upgrade_requests
+    from src.ops import upgrade_requests
 
     progress = patch_progress.snapshot(root, runtime)
     local = _upgrade('local', None, progress, remote=False, now=now)
@@ -182,8 +182,8 @@ def _collect(root, runtime, shared_root=None, source_host=None, *, now=None):
 
 
 def _read():
-    from src.automation.artifact_exchange.core import Config
-    from src.automation.scheduling.config import runtime_dir
+    from src.ops.artifact_exchange.core import Config
+    from src.ops.scheduling.config import runtime_dir
     from .services import ROOT
 
     try:

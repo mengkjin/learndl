@@ -9,11 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, call, patch
 
-from src.api.calls.app import ManageTaskSchedules, WatchdogManager
-from src.api.calls.launcher import DirectCallHub, _TOP_LEVEL_LABELS
-from src.api.calls.source_code import GitClearPull
-from src.api.calls.base import ProcessReload
-from src.proj.util.cli.ask import AskFlag
+from src.api.cli.app import ManageTaskSchedules, WatchdogManager
+from src.api.cli.launcher import DirectCallHub, _TOP_LEVEL_LABELS
+from src.api.cli.source_code import GitClearPull
+from src.api.cli.base import ProcessReload
+from src.api.cli.ask import AskFlag
 
 
 class SchedulingMenuTest(unittest.TestCase):
@@ -23,9 +23,9 @@ class SchedulingMenuTest(unittest.TestCase):
                               ('Cancel Pending Installation', 'cancel'),
                               ('View Installation Status', 'status'), ('Roll Back Last Installation', 'rollback')]:
             with self.subTest(action=action), \
-                 patch('src.proj.util.cli.AskFor.Options',
+                 patch('src.api.cli.AskFor.Options',
                        side_effect=[AskFlag('valid').set_result([label]), AskFlag('exit')]) as prompt, \
-                 patch('src.api.calls.app.ManageTaskSchedules') as schedules:
+                 patch('src.api.cli.app.ManageTaskSchedules') as schedules:
                 WatchdogManager().run()
                 self.assertEqual(prompt.call_args.args[0][:3],
                                  ['Deferred Install / Update', 'Pause Business Tasks', 'Pause System Updates'])
@@ -39,11 +39,11 @@ class SchedulingMenuTest(unittest.TestCase):
         values = [AskFlag('valid').set_result([value])
                   for value in ('240', '241', '0', '-1', '2.5', '', 'text')] + [AskFlag('exit')]
         with (TemporaryDirectory() as directory,
-              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory)),
-              patch('src.proj.util.cli.AskFor.Options', side_effect=selections) as menu,
-              patch('src.proj.util.cli.AskFor.String', side_effect=values),
+              patch('src.ops.scheduling.autofix_store.state_dir', return_value=Path(directory)),
+              patch('src.api.cli.AskFor.Options', side_effect=selections) as menu,
+              patch('src.api.cli.AskFor.String', side_effect=values),
               patch('src.proj.log.Logger.error') as error,
-              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+              patch('src.api.cli.app.ManageTaskSchedules') as schedules):
             WatchdogManager().run()
         self.assertEqual(menu.call_args_list[1].args[0],
                          ['Pause for 10 minutes', 'Pause for 60 minutes', 'Pause for longer', 'Manual Resume'])
@@ -59,9 +59,9 @@ class SchedulingMenuTest(unittest.TestCase):
         choices = ['Pause System Updates', 'Pause for 10 minutes', 'Manual Resume']
         selections = [AskFlag('valid').set_result([choice]) for choice in choices] + [AskFlag('exit')] * 2
         with (TemporaryDirectory() as directory,
-              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory)),
-              patch('src.proj.util.cli.AskFor.Options', side_effect=selections),
-              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+              patch('src.ops.scheduling.autofix_store.state_dir', return_value=Path(directory)),
+              patch('src.api.cli.AskFor.Options', side_effect=selections),
+              patch('src.api.cli.app.ManageTaskSchedules') as schedules):
             WatchdogManager().run()
         self.assertEqual([invocation for invocation in schedules.call_args_list
                           if invocation.kwargs['action'] != 'task-pause-status'],
@@ -71,10 +71,10 @@ class SchedulingMenuTest(unittest.TestCase):
     def test_pausing_without_local_watchdog_returns_to_manager(self):
         selections = [AskFlag('valid').set_result(['Pause Business Tasks']), AskFlag('exit')]
         with (TemporaryDirectory() as directory,
-              patch('src.automation.scheduling.autofix_store.state_dir', return_value=Path(directory) / 'missing'),
-              patch('src.proj.util.cli.AskFor.Options', side_effect=selections) as menu,
+              patch('src.ops.scheduling.autofix_store.state_dir', return_value=Path(directory) / 'missing'),
+              patch('src.api.cli.AskFor.Options', side_effect=selections) as menu,
               patch('src.proj.log.Logger.note') as notice,
-              patch('src.api.calls.app.ManageTaskSchedules') as schedules):
+              patch('src.api.cli.app.ManageTaskSchedules') as schedules):
             WatchdogManager().run()
         self.assertEqual([invocation.kwargs['title'] for invocation in menu.call_args_list],
                          ['Watchdog Manager', 'Watchdog Manager'])
@@ -104,8 +104,8 @@ class SchedulingMenuTest(unittest.TestCase):
             'Train Schedule Model', 'Non-Research Operations', 'Research Operations',
         ))
         with (patch.object(DirectCallHub, '_pick_direct_call', return_value=WatchdogManager),
-              patch('src.proj.util.cli.AskFor.Options') as prompt,
-              patch('src.proj.util.shell.Shell.open') as window):
+              patch('src.api.cli.AskFor.Options') as prompt,
+              patch('src.ops.terminal.Shell.open') as window):
             DirectCallHub()._dispatch_top_level('Non-Research Operations')
             prompt.assert_not_called()
             window.assert_called_once()
@@ -118,17 +118,17 @@ class SchedulingMenuTest(unittest.TestCase):
         with patch.object(ManageTaskSchedules, 'spawn_in_pane') as launch:
             DirectCallHub()._dispatch_top_level('Project Upgrade')
         launch.assert_called_once_with(action='upgrade', done_action='pause_on_error')
-        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
+        with patch('src.api.cli.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
             ManageTaskSchedules(action='upgrade').run()
         self.assertEqual(execute.call_args.args[0][-1], 'upgrade')
-        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=7)):
+        with patch('src.api.cli.app.subprocess.run', return_value=MagicMock(returncode=7)):
             with self.assertRaises(SystemExit) as error:
                 ManageTaskSchedules(action='upgrade').run()
         self.assertEqual(error.exception.code, 7)
 
     def test_remote_upgrade_keeps_ssh_errors_visible(self):
-        with (patch('src.api.calls.launcher.MACHINE.machine_main_path', return_value=Path('/server/learndl')),
-              patch('src.proj.util.shell.Shell.open') as window):
+        with (patch('src.api.cli.launcher.MACHINE.machine_main_path', return_value=Path('/server/learndl')),
+              patch('src.ops.terminal.Shell.open') as window):
             DirectCallHub()._dispatch_top_level('Project Upgrade (Remote)')
         self.assertEqual(window.call_args.args[0][:3], ['ssh', '-t', 'mengkjin-server'])
         self.assertEqual(window.call_args.kwargs['done_action'], 'pause_on_error')
@@ -136,13 +136,13 @@ class SchedulingMenuTest(unittest.TestCase):
     def test_hub_reloads_before_dispatching_selection_after_head_changes(self):
         loop = MagicMock()
         with (
-            patch('src.proj.util.cli.AskFor.LoopTillExit', return_value=iter([loop, loop])),
-            patch('src.proj.util.cli.AskFor.Options', side_effect=[
+            patch('src.api.cli.AskFor.LoopTillExit', return_value=iter([loop, loop])),
+            patch('src.api.cli.AskFor.Options', side_effect=[
                 AskFlag('valid').set_result(['Project Upgrade']),
                 AskFlag('valid').set_result(['Run Pipeline Script']),
             ]),
-            patch('src.automation.cli_recovery.menu_idle', return_value=True),
-            patch('src.proj.util.cli.session.git_head', side_effect=['old', 'old', 'new']),
+            patch('src.ops.cli_recovery.menu_idle', return_value=True),
+            patch('src.api.cli.session.git_head', side_effect=['old', 'old', 'new']),
             patch.object(DirectCallHub, '_dispatch_top_level') as dispatch,
         ):
             with self.assertRaisesRegex(ProcessReload, 'git HEAD changed'):
@@ -150,12 +150,12 @@ class SchedulingMenuTest(unittest.TestCase):
         dispatch.assert_called_once_with('Project Upgrade')
 
     def test_pause_duration_reaches_installer(self):
-        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
+        with patch('src.api.cli.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
             ManageTaskSchedules(action='pause-tasks', minutes=60, scope='system').run()
         self.assertEqual(execute.call_args.args[0][-5:], ['pause-tasks', '--minutes', '60', '--scope', 'system'])
 
     def test_installer_pause_duration_defaults_and_overrides(self):
-        from src.automation.scheduling import installer, task_pause
+        from src.ops.scheduling import installer, task_pause
 
         for options, minutes, scope in [([], 10, 'all'), (['--minutes', '240', '--scope', 'business'], 240, 'business')]:
             with (self.subTest(options=options),
@@ -166,7 +166,7 @@ class SchedulingMenuTest(unittest.TestCase):
                 control.assert_called_once_with('pause-tasks', minutes=minutes, scope=scope)
 
     def test_direct_call_defaults_to_read_only_preview(self):
-        with patch('src.api.calls.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
+        with patch('src.api.cli.app.subprocess.run', return_value=MagicMock(returncode=0)) as execute:
             ManageTaskSchedules().run()
         self.assertEqual(execute.call_args.args[0][-2:], ['plan', '--diff'])
 

@@ -15,11 +15,11 @@ from unittest.mock import Mock, patch
 
 import portalocker
 
-from src.automation.scheduling import (install_impact as impact, install_flow as flow,
+from src.ops.scheduling import (install_impact as impact, install_flow as flow,
     force_install as force, install_request as requests, publication, channels, priority,
     maintenance_gate as gate, recovery)
-from src.automation.scheduling.autofix_store import Store, initialize
-from src.automation.scheduling.runtime import RunStore
+from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling.runtime import RunStore
 
 
 class OnlineInstallTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class OnlineInstallTest(unittest.TestCase):
         for module in (publication, flow, force):
             self.enterContext(patch.object(module, 'state_dir', return_value=self.control))
         self.enterContext(patch.object(flow, 'runtime_dir', return_value=self.directory))
-        self.enterContext(patch('src.automation.scheduling.config.runtime_dir', return_value=self.directory))
+        self.enterContext(patch('src.ops.scheduling.config.runtime_dir', return_value=self.directory))
         self.enterContext(patch.object(requests, 'directory', return_value=self.root / 'requests'))
         self.runs = RunStore(self.directory / 'runs.sqlite')
         self.enterContext(patch.object(force, 'RunStore', return_value=self.runs))
@@ -206,14 +206,14 @@ class OnlineInstallTest(unittest.TestCase):
         self.assertIsNone(row['groups'])
 
     def test_interrupted_publication_blocks_bootstrap_but_keeps_notification_worker(self):
-        from src.automation.scheduling import worker_bootstrap
+        from src.ops.scheduling import worker_bootstrap
         (self.control/'worker-settings.json').write_text(json.dumps({'runtime': str(self.directory)}))
         (self.directory/'transaction.json').write_text(json.dumps({'phase': 'paused'}))
         self.assertTrue(worker_bootstrap.wait_for_code(self.control, 'lane'))
         self.assertFalse(worker_bootstrap.wait_for_code(self.control, 'email_outbox'))
 
     def test_priority_only_orders_ready_same_lock_requests(self):
-        from src.automation.scheduling.calendar_lanes import preferred_request
+        from src.ops.scheduling.calendar_lanes import preferred_request
         self.tasks['urgent'] = dict(self.tasks['daily'], priority=10)
         self.store.enqueue('daily', 10)
         self.store.enqueue('urgent', 11)

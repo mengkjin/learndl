@@ -11,8 +11,8 @@
 #       desc : clear catcher logs that are older than days_ago days
 #       default : 30
 
-from src.proj.util.script import ScriptTool
-from src.api.calls.files import ClearOutdatedCatcherLogs
+from src.ops.tasks import ScriptTool
+from src.api.cli.files import ClearOutdatedCatcherLogs
 
 @ScriptTool('clear_catchers')
 def main(days_ago : int = 30 , **kwargs): 

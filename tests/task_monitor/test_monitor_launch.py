@@ -7,19 +7,19 @@ __all__ = [
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.api.calls.app import LaunchTaskMonitor
-from src.proj.util.shell.linux.wezterm.open import WezTermOpener
+from src.api.cli.app import LaunchTaskMonitor
+from src.ops.terminal.linux.wezterm.open import WezTermOpener
 
 
 class MonitorLaunchTest(unittest.TestCase):
     def test_monitor_requests_tab_without_new_workspace(self):
-        with patch('src.proj.util.shell.Shell.open') as launch:
+        with patch('src.ops.terminal.Shell.open') as launch:
             LaunchTaskMonitor().run()
         self.assertEqual(launch.call_args.kwargs['new_on'], 'tab')
         self.assertNotIn('as_from_workspace', launch.call_args.kwargs)
 
     def test_current_window_reused_when_socket_heuristic_misses(self):
-        module = 'src.proj.util.shell.linux.wezterm.open.'
+        module = 'src.ops.terminal.linux.wezterm.open.'
         opener = WezTermOpener.__new__(WezTermOpener)
         opener._available = True
         result = MagicMock(stdout='[{"pane_id": 13, "window_id": 7}]')
@@ -34,6 +34,6 @@ class MonitorLaunchTest(unittest.TestCase):
         self.assertNotIn('--new-window', argv)
 
     def test_monitor_command_starts_native_service(self):
-        with patch('src.proj.util.shell.Shell.open') as launch:
+        with patch('src.ops.terminal.Shell.open') as launch:
             LaunchTaskMonitor().run()
         self.assertIn('python -m src.api.task_monitor.launch --open', launch.call_args.args[0])

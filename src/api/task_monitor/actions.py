@@ -17,7 +17,7 @@ from typing import Literal
 import psutil
 
 from src.api.task_monitor.core import TaskSnapshot
-from src.tasks.task import TaskDatabase
+from src.ops.tasks.task import TaskDatabase
 
 ALIVE_STATUSES = frozenset({'running', 'sleeping', 'disk-sleep'})
 
@@ -63,7 +63,7 @@ def prepare_kill(task: TaskSnapshot) -> KillTarget:
         raise ValueError(reason)
     assert task.pid is not None
     if task.managed_kind == 'scheduler':
-        from src.automation.scheduling.operator_stop import prepare
+        from src.ops.scheduling.operator_stop import prepare
         created = task.process_created
         if created is None:
             raise ValueError('Missing managed process creation time.')
@@ -79,12 +79,12 @@ def kill_task(target: KillTarget) -> KillResult:
         return KillResult('invalid', 'Invalid target or Monitor process; kill skipped.')
     try:
         if target.managed_identity is not None:
-            from src.automation.scheduling.operator_stop import stop
+            from src.ops.scheduling.operator_stop import stop
             return KillResult('success',stop(target.task_id,target.managed_identity))
         if target.task_id.startswith('managed:'):
             return KillResult('invalid','Managed task requires a confirmed group identity.')
         db = TaskDatabase()
-        from src.automation.scheduling.operator_stop import TaskStopRejected, stop_recorded_task
+        from src.ops.scheduling.operator_stop import TaskStopRejected, stop_recorded_task
 
         try:
             message = stop_recorded_task(db, target.task_id, target.pid, target.process_created)

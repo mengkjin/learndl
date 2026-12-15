@@ -65,9 +65,9 @@ def train(
     recipient=None,
     resume_suite=None,
 ):
-    from src.automation.scheduling.config import resolve_entrypoint
+    from src.ops.scheduling.config import resolve_entrypoint
     from src.proj import PATH, CALENDAR, Save
-    from src.proj.util.cli.script_session import as_script_main
+    from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
     from src.res.model.runtime.schedule_resume import find_schedule_runs
 

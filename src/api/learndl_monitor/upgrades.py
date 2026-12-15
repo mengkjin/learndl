@@ -7,8 +7,8 @@ import sys
 import time
 from typing import NotRequired, TypedDict
 
-from src.automation import upgrade_requests as requests
-from src.automation.scheduling.config import runtime_dir
+from src.ops import upgrade_requests as requests
+from src.ops.scheduling.config import runtime_dir
 
 from .services import ROOT, STATE, SERVICES
 from .checkout import clean_head
@@ -50,7 +50,7 @@ def submit(identifier):
 
 
 def installation_status(directory):
-    from src.automation.scheduling import install_request
+    from src.ops.scheduling import install_request
 
     check = requests.read(directory, 'installation-check.json')
     row = install_request.current()
@@ -70,7 +70,7 @@ def installation_status(directory):
 
 
 def installation_preview():
-    from src.automation.scheduling import install_check
+    from src.ops.scheduling import install_check
 
     if requests.execution_mode() == 'desktop':
         raise ValueError('Scheduling installation is available on a managed host.')
@@ -81,7 +81,7 @@ def installation_preview():
     result = _InstallationPreview(status=installation_status(directory), host=location['host'],
                                   preview=command + 'plan' + args + ' --diff', defer=command + 'defer' + args)
     try:
-        from src.automation.version_patch import code_lease
+        from src.ops.version_patch import code_lease
         with code_lease(directory, shared=True):
             _, plan, _, _, _, changes = install_check.snapshot()
             result.update(changes=changes, differences=plan['differences'], impact=plan['impact'])

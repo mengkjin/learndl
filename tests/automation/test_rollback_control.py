@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src.automation.scheduling import channels, priority, rollback_control, task_pause, training_maintenance
-from src.automation.scheduling.autofix_store import Store, initialize
-from src.automation.scheduling.maintenance_gate import MaintenanceBusy, permit
+from src.ops.scheduling import channels, priority, rollback_control, task_pause, training_maintenance
+from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling.maintenance_gate import MaintenanceBusy, permit
 
 
 class RollbackControlTest(unittest.TestCase):
@@ -23,11 +23,11 @@ class RollbackControlTest(unittest.TestCase):
         self.window = rollback_control.RollbackWindow(20261211, 20261214, 20261215, 20261116)
         self.config = {'scheduler_version': 3, 'rollback_admission': 1}
         for name in ('channels', 'config', 'priority'):
-            self.enterContext(patch(f'src.automation.scheduling.{name}.installed_config', return_value=self.config))
-        self.enterContext(patch('src.automation.scheduling.install_flow.check_business_tasks'))
-        self.enterContext(patch('src.automation.scheduling.install_request.reconcile', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.install_request.current', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate._script_code_lease',
+            self.enterContext(patch(f'src.ops.scheduling.{name}.installed_config', return_value=self.config))
+        self.enterContext(patch('src.ops.scheduling.install_flow.check_business_tasks'))
+        self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate._script_code_lease',
                                 side_effect=nullcontext))
         self.enterContext(patch.object(rollback_control, 'state_dir', return_value=self.control))
 
@@ -109,15 +109,15 @@ import os
 from pathlib import Path
 import sys
 from unittest.mock import patch
-from src.automation.scheduling.rollback_control import RollbackWindow, rollback_admission
+from src.ops.scheduling.rollback_control import RollbackWindow, rollback_admission
 config = {'scheduler_version': 3, 'rollback_admission': 1}
-with (patch('src.automation.scheduling.channels.installed_config', return_value=config),
-      patch('src.automation.scheduling.config.installed_config', return_value=config),
-      patch('src.automation.scheduling.priority.installed_config', return_value=config),
-      patch('src.automation.scheduling.install_request.reconcile', return_value={}),
-      patch('src.automation.scheduling.install_flow.check_business_tasks'),
-      patch('src.automation.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext)):
-    with patch('src.automation.scheduling.rollback_control.state_dir', return_value=Path(sys.argv[1])), \
+with (patch('src.ops.scheduling.channels.installed_config', return_value=config),
+      patch('src.ops.scheduling.config.installed_config', return_value=config),
+      patch('src.ops.scheduling.priority.installed_config', return_value=config),
+      patch('src.ops.scheduling.install_request.reconcile', return_value={}),
+      patch('src.ops.scheduling.install_flow.check_business_tasks'),
+      patch('src.ops.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext)):
+    with patch('src.ops.scheduling.rollback_control.state_dir', return_value=Path(sys.argv[1])), \
          rollback_admission(RollbackWindow(20261211, 20261214, 20261215, 20261116), directory=Path(sys.argv[1])):
         os._exit(73)
 """

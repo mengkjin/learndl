@@ -243,7 +243,7 @@ class GuestAccessTest(unittest.TestCase):
 
     def test_watchdog_pause_requires_local_server_admin_for_changes(self):
         from src.api.learndl_monitor.archive import watchdog_pause
-        from src.automation.scheduling.autofix_store import initialize
+        from src.ops.scheduling.autofix_store import initialize
         from src.proj import MACHINE
 
         control = self.state.resolve() / 'control'

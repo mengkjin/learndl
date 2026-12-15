@@ -9,8 +9,8 @@ from zipfile import BadZipFile
 import portalocker
 import yaml
 
-from src.automation.artifact_exchange.core import component
-from src.automation.artifact_exchange.model_builds import load
+from src.ops.artifact_exchange.core import component
+from src.ops.artifact_exchange.model_builds import load
 from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 from src.shared.model_provenance import metadata_path, read_properties
 
@@ -159,7 +159,7 @@ def apply_ticket(context: ModelManagementContext, request: dict, state: Path) ->
     identity = {key: request[key] for key in ('host', 'build', 'fingerprint')}
     discard = real_tree(source.with_name('.ticket-' + ticket_id))
     stage = real_tree(target.with_name('.ticket-' + ticket_id))
-    from src.automation.scheduling.model_dependency_changes import dependency_change
+    from src.ops.scheduling.model_dependency_changes import dependency_change
 
     marker = '.model-ticket'
     with ExitStack() as locks:

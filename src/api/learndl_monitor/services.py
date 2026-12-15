@@ -422,7 +422,7 @@ class Manager:
         def work():
             admitted = False
             try:
-                from src.automation.patch_services import interface_operation
+                from src.ops.patch_services import interface_operation
 
                 with interface_operation(STATE, key=key):
                     admitted = True

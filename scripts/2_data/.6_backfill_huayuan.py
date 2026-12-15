@@ -50,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 KEYS = ('huayuan.cmm', 'huayuan.scores_v5')
 DEFAULT_KEYS = ','.join(KEYS)

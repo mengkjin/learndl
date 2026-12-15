@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
-from src.automation.scheduling import factor_sequence as queue
+from src.ops.scheduling import factor_sequence as queue
 
 
 class FactorSequenceRequestTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class FactorSequenceRequestTests(unittest.TestCase):
             argv = sys.argv
             with (
                 patch("src.proj.PATH.rslt_custom", root),
-                patch("src.automation.scheduling.recovery.record") as handoff,
+                patch("src.ops.scheduling.recovery.record") as handoff,
                 patch("src.proj.util.script.FitLock.is_held", return_value=False),
                 patch("src.proj.util.script.FitLock.guard") as guard,
                 patch(
@@ -67,7 +67,7 @@ class FactorSequenceRequestTests(unittest.TestCase):
                     return_value=[module],
                 ),
                 patch(
-                    "src.automation.scheduling.runtime.record_script_email"
+                    "src.ops.scheduling.runtime.record_script_email"
                 ) as receipt,
             ):
                 with self.assertRaisesRegex(RuntimeError, "test failure"):
@@ -83,7 +83,7 @@ class FactorSequenceRequestTests(unittest.TestCase):
             patch("src.proj.util.script.FitLock.is_held", return_value=False),
             patch("src.proj.util.script.FitLock.guard"),
             patch("src.shared.dynamic_import.dynamic_modules", side_effect=ImportError('broken script')),
-            patch("src.automation.scheduling.recovery.record") as handoff,
+            patch("src.ops.scheduling.recovery.record") as handoff,
         ):
             with self.assertRaises(ImportError):
                 queue.execute({'request_id': 'test', 'id': 'managed_test'}, Mock())

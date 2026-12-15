@@ -10,7 +10,7 @@ from src.proj import MACHINE , Logger , CALENDAR , DB , Options
 from src.proj.util.web.emailer import Email
 from src.proj.util.script import TaskRecorder
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
-from src.workflows.update_records import wrap_update
+from src.ops.tasks.update_records import wrap_update
 
 __all__ = ['NotificationAPI']
 

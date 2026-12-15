@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
-from src.automation.scheduling import factor_sequence_restart as restart
-from src.automation.scheduling import factor_sequence as queue
+from src.ops.scheduling import factor_sequence_restart as restart
+from src.ops.scheduling import factor_sequence as queue
 
 
 class RestartTests(unittest.TestCase):
@@ -105,11 +105,11 @@ class RestartTests(unittest.TestCase):
                     "src.proj.util.script.FitLockNN.guard", return_value=nullcontext()
                 ),
                 patch(
-                    "src.automation.scheduling.factor_sequence_progress.collect",
+                    "src.ops.scheduling.factor_sequence_progress.collect",
                     return_value={"scheduler": []},
                 ),
                 patch(
-                    "src.automation.scheduling.factor_sequence_recovery.original_inactive",
+                    "src.ops.scheduling.factor_sequence_recovery.original_inactive",
                     return_value=False,
                 ),
                 patch("src.proj.util.web.task_mail.TaskResultMail"),
@@ -135,17 +135,17 @@ class RestartTests(unittest.TestCase):
                     ),
                 )
             with patch(
-                "src.automation.scheduling.runtime.members", return_value=[Mock()]
+                "src.ops.scheduling.runtime.members", return_value=[Mock()]
             ):
                 with self.assertRaisesRegex(RuntimeError, "still has members"):
                     restart.check_managed_scopes("old", tmp)
-            with patch("src.automation.scheduling.runtime.members", return_value=[]):
+            with patch("src.ops.scheduling.runtime.members", return_value=[]):
                 restart.check_managed_scopes("old", tmp)
 
     def test_historical_shared_service_uses_original_session(self):
         import sqlite3
         import psutil
-        from src.automation.scheduling import runtime
+        from src.ops.scheduling import runtime
 
         with TemporaryDirectory() as tmp:
             row = dict(
@@ -193,7 +193,7 @@ class RestartTests(unittest.TestCase):
                 conn.execute("CREATE TABLE runs(data TEXT)")
                 conn.execute("INSERT INTO runs VALUES (?)", (json.dumps(row),))
             with patch(
-                "src.automation.scheduling.runtime.members", return_value=[]
+                "src.ops.scheduling.runtime.members", return_value=[]
             ) as members:
                 restart.check_managed_scopes("old", tmp)
             members.assert_called_once_with(row)
@@ -231,11 +231,11 @@ class RestartTests(unittest.TestCase):
                     "src.proj.util.script.FitLockNN.guard", return_value=nullcontext()
                 ),
                 patch(
-                    "src.automation.scheduling.factor_sequence_progress.collect",
+                    "src.ops.scheduling.factor_sequence_progress.collect",
                     return_value={"scheduler": []},
                 ),
                 patch(
-                    "src.automation.scheduling.factor_sequence_recovery.original_inactive",
+                    "src.ops.scheduling.factor_sequence_recovery.original_inactive",
                     return_value=True,
                 ),
                 patch.object(restart, "check_managed_scopes"),

@@ -28,7 +28,7 @@ from collections.abc import Iterable
 import pandas as pd
 
 from src.proj import Logger , DB , PATH
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('temporary_fix')
 def main(dry_run: bool = True, min_bytes: int = 1024, **kwargs):

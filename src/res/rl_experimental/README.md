@@ -292,7 +292,7 @@ MPLCONFIGDIR=/tmp/learndl-mpl .venv/bin/python -m unittest discover -s tests/rl_
 ```bash
 python scripts/4_train/.3_train_rl_experiment.py --config_path configs/strategy/rl_experiment.yaml
 python scripts/4_train/.3_train_rl_experiment.py --config_path src/res/rl_experimental/example_server_experiment.json
-python -m src.automation.scheduling.idle_worklist rl-status
+python -m src.ops.scheduling.idle_worklist rl-status
 ```
 
 自动模式仅响应已提交并同步到服务器的 YAML 修改。修改 `rerun_mark` 可重跑；失败
@@ -393,5 +393,5 @@ Python 源码到 `recovery/resume-*/source/`，在独立 worker 进程中使用�
 
 同一显式请求 ID 只尝试一次；成功或失败都不自动重跑，也不修改旧运行账本。
 新请求与原 YAML `rerun_mark` 独立，不触发另一次完整季度实验。失败后应先处理诊断，
-再发布新 autofix ID。查看状态仍使用 `python -m src.automation.scheduling.idle_worklist rl-status`。
+再发布新 autofix ID。查看状态仍使用 `python -m src.ops.scheduling.idle_worklist rl-status`。
 仅邮件失败应使用 `task_mail` 补发，不需要请求训练恢复。

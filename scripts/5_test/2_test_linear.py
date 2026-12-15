@@ -27,7 +27,7 @@
 #   height: 300
 
 from src.proj.env.schedules import is_linear_schedule
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('test_linear', '@schedule_name', lock_num=0)

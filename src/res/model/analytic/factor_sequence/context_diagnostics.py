@@ -173,7 +173,7 @@ def film_probe(model, streams, labels=None, event_indices=()):
 
 
 def inspect_delivery(roots):
-    from src.automation.artifact_exchange.core import Config
+    from src.ops.artifact_exchange.core import Config
 
     c = Config.load()
     records = []

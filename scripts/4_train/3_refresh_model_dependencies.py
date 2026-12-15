@@ -4,7 +4,8 @@
 # email: False
 # mode: shell
 
-from src.proj.util.script import ScriptResult, ScriptTool
+from src.proj.util.script import ScriptResult
+from src.ops.tasks import ScriptTool
 
 
 @ScriptTool('refresh_model_dependencies', email=False)

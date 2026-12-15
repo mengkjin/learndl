@@ -462,10 +462,8 @@ class PreProcessor(Base.BoundLogger, metaclass=PreProcessorMeta):
         if reconstruct:
             self.logger.critical('Reconstructing the preprocessed data...')
             if confirm:
-                from src.proj.util.cli import AskFor
-                flag = AskFor.Confirmation(title = 'Are you sure to reconstruct the preprocessed data?')
-                if not flag.valid:
-                    return Base.UpdateFlag.FAILED
+                self.logger.warning('Preprocessing reconstruction requires confirmation at the entry point.')
+                return Base.UpdateFlag.FAILED
             force_build = True
 
         with DataBlock.preprocess_lock(self.key, self.frame):

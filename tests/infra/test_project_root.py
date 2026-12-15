@@ -29,7 +29,7 @@ class ProjectRootTest(unittest.TestCase):
                 self.assertFalse((root / '.secret').exists())
 
     def test_machine_and_automation_use_the_current_checkout(self) -> None:
-        from src.automation.paths import project_root
+        from src.ops.paths import project_root
         from src.proj.env.machine import get_project_root
 
         expected = Path(__file__).resolve().parents[2]

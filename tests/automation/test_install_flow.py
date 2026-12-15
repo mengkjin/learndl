@@ -17,12 +17,12 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling import channels
-from src.automation.scheduling import install_flow as flow
-from src.automation.scheduling import install_request as requests
-from src.automation.scheduling import install_privileged as privileged
-from src.automation.scheduling import maintenance_gate as gate
-from src.automation.scheduling.autofix_store import initialize, Store
+from src.ops.scheduling import channels
+from src.ops.scheduling import install_flow as flow
+from src.ops.scheduling import install_request as requests
+from src.ops.scheduling import install_privileged as privileged
+from src.ops.scheduling import maintenance_gate as gate
+from src.ops.scheduling.autofix_store import initialize, Store
 
 
 class InstallationTest(unittest.TestCase):
@@ -129,8 +129,8 @@ class InstallationTest(unittest.TestCase):
             flow.run_interactive(deferred=True, host='test')
 
     def test_idle_modes_use_same_transaction_no_background(self):
-        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
-        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value={
+        from src.ops.scheduling.worker_bootstrap import pending_install_git_check
+        self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value={
             'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}))
         for deferred in (False, True):
             with self.subTest(deferred=deferred):
@@ -149,9 +149,9 @@ class InstallationTest(unittest.TestCase):
         transaction.assert_not_called()
 
     def test_install_disabling_git_releases_previous_handoff(self):
-        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
+        from src.ops.scheduling.worker_bootstrap import pending_install_git_check
         channels.set_install_git_check(Store(self.control), 'previous-install')
-        with patch('src.automation.scheduling.config.installed_config', return_value={
+        with patch('src.ops.scheduling.config.installed_config', return_value={
                 'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': False}}}}):
             flow.finish_verified(self.row, {})
         self.assertIsNone(pending_install_git_check(self.control))
@@ -217,8 +217,8 @@ class InstallationTest(unittest.TestCase):
         self.assertEqual((self.root / 'learndl-watchdog.timer').read_text(), 'approved')
 
     def test_background_worker_uses_frozen_plan_then_finishes(self):
-        from src.automation.scheduling.worker_bootstrap import pending_install_git_check
-        self.enterContext(patch('src.automation.scheduling.config.installed_config', return_value={
+        from src.ops.scheduling.worker_bootstrap import pending_install_git_check
+        self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value={
             'scheduler_version': 3, 'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}))
         bundle = self.root / 'bundle'
         bundle.mkdir()
@@ -295,7 +295,7 @@ class InstallationTest(unittest.TestCase):
         transaction.assert_not_called()
 
     def test_real_generated_plan_passes_privileged_registration(self):
-        from src.automation.scheduling.config import load_config
+        from src.ops.scheduling.config import load_config
         from src.proj import PATH
         config = load_config(PATH.main / 'configs/automation', 'mengkjin-server')
         plan = flow.install.build_plan(config, PATH.main, Path(sys.executable))
@@ -359,8 +359,8 @@ class InstallationTest(unittest.TestCase):
         from src.proj import PATH
         proc = Mock(pid=123, info={'cmdline': [str(PATH.main / flow.ENTRYPOINTS['daily_update'])]})
         proc.create_time.return_value = 10
-        with patch('src.automation.scheduling.autofix.recorded_task_blocker', return_value=None), \
-             patch('src.automation.scheduling.git_update.training_blocker', return_value=None), \
+        with patch('src.ops.scheduling.autofix.recorded_task_blocker', return_value=None), \
+             patch('src.ops.scheduling.git_update.training_blocker', return_value=None), \
              patch.object(flow.psutil, 'process_iter', return_value=[proc]):
             with self.assertRaises(gate.MaintenanceBusy):
                 flow.check_business_tasks({})
@@ -372,10 +372,10 @@ class InstallationTest(unittest.TestCase):
                 flow.check_business_tasks({})
 
     def test_calendar_keeps_running_while_installation_waits(self):
-        from src.automation.scheduling import runner
-        from src.automation.scheduling.runtime import CalendarExit
+        from src.ops.scheduling import runner
+        from src.ops.scheduling.runtime import CalendarExit
         requests.save(self.row)
-        with patch('src.automation.scheduling.autofix_store.state_dir', return_value=self.control), \
+        with patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control), \
              patch.object(runner, 'runtime_dir', return_value=self.root), \
              patch.object(runner.version_patch, 'admission_reason', return_value=None), \
              patch.object(gate, 'state_dir', return_value=self.control), \

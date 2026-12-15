@@ -35,7 +35,7 @@ def validate_resume(config) -> None:
         raise FileNotFoundError(f'Cannot resume: model configuration is missing: {base.conf_file("model")}')
     paths = resume_weight_paths(base.archive(), config)
     if not paths:
-        from src.automation.scheduling.training_maintenance import allows_empty_fit_resume
+        from src.ops.scheduling.training_maintenance import allows_empty_fit_resume
 
         if allows_empty_fit_resume():
             return

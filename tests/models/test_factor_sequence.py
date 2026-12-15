@@ -502,11 +502,11 @@ class ModelTests(unittest.TestCase):
 class ServerSuiteTests(unittest.TestCase):
     def test_cli_discovery_and_callable_entrypoint(self):
         import sys
-        from src.tasks.script import ScriptRunner, iter_runnable_scripts
-        from src.api.calls.script import RunPipelineScript
-        from src.proj.util.script.param_schema import ScriptParamSchema
+        from src.ops.tasks.script import ScriptRunner, iter_runnable_scripts
+        from src.api.cli.script import RunPipelineScript
+        from src.ops.tasks.param_schema import ScriptParamSchema
 
-        from src.automation.scheduling.config import resolve_entrypoint
+        from src.ops.scheduling.config import resolve_entrypoint
 
         script = resolve_entrypoint('factor_sequence_verify')
         key = f'{script.parent.name}/{script.name}'

@@ -12,7 +12,7 @@
 #       required : True
 #       default : False
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('backtest_rebuild_all')
 def main(confirm : bool | None = None , **kwargs):

@@ -9,8 +9,8 @@ import time
 from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from src.automation.scheduling.config import schedule_slots
-from src.automation.scheduling import data_maintenance
+from src.ops.scheduling.config import schedule_slots
+from src.ops.scheduling import data_maintenance
 from .managed import rows
 
 __all__ = ['FILENAME', 'snapshot']
@@ -138,8 +138,8 @@ def _planned_training(occupied: set[str]) -> list[str]:
 
 
 def _control_state(now: float) -> tuple[float | None, set[str]]:
-    from src.automation.scheduling.autofix_store import state_dir
-    from src.automation.scheduling.pause_state import read_pauses
+    from src.ops.scheduling.autofix_store import state_dir
+    from src.ops.scheduling.pause_state import read_pauses
 
     try:
         directory = state_dir()

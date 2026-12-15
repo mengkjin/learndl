@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import psutil
 
-from src.automation.scheduling import idle_worklist, research_pause, training_scheduler
-from src.automation.scheduling.runtime import RunStore
+from src.ops.scheduling import idle_worklist, research_pause, training_scheduler
+from src.ops.scheduling.runtime import RunStore
 
 __all__ = ['ResearchPauseTest']
 
@@ -20,7 +20,7 @@ class ResearchPauseTest(unittest.TestCase):
     def test_checkpoint_cannot_lose_failed_write(self):
         from concurrent.futures import Future
         from unittest.mock import Mock
-        from src.automation.scheduling import training_maintenance as tm
+        from src.ops.scheduling import training_maintenance as tm
         from src.proj.db.io.async_saver import AsyncSaver
 
         trainer = Mock(queue_of_stages=["test"])
@@ -32,24 +32,24 @@ class ResearchPauseTest(unittest.TestCase):
         failure.set_exception(OSError("prediction write failed"))
         with (
             patch(
-                "src.automation.scheduling.model_update_health.read_health",
+                "src.ops.scheduling.model_update_health.read_health",
                 return_value={},
             ),
             patch(
-                "src.automation.scheduling.model_update_health.production_checkpoint"
+                "src.ops.scheduling.model_update_health.production_checkpoint"
             ),
             patch.object(tm, "checkpoint_group", return_value="research"),
             patch.object(tm, "maintenance_request", return_value=None),
             patch(
-                "src.automation.scheduling.training_scheduler.pause_request",
+                "src.ops.scheduling.training_scheduler.pause_request",
                 return_value=None,
             ),
             patch(
-                "src.automation.scheduling.research_pause.checkpoint_request",
+                "src.ops.scheduling.research_pause.checkpoint_request",
                 return_value={"kind": "research_pause", "id": "p"},
             ),
             patch(
-                "src.automation.scheduling.research_pause.mark_saving",
+                "src.ops.scheduling.research_pause.mark_saving",
                 return_value=True,
             ),
             self.assertRaisesRegex(OSError, "prediction write failed"),

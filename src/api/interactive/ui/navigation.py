@@ -120,7 +120,7 @@ def script_links() -> None:
         show_dir: If ``True``, insert a group sub-header whenever the script
             group changes.
     """
-    from src.tasks import ScriptRunner
+    from src.ops.tasks import ScriptRunner
     with st.container(key = "sidebar-script-links"):
         group = ''
         for name , page in SC.script_pages.items():

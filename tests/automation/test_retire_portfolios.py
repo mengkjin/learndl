@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.automation.version_patch import load_patch_support
+from src.ops.version_patch import load_patch_support
 
 repair = load_patch_support('0.7.28', 'retire_portfolios')
 

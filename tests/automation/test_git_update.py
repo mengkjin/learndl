@@ -24,8 +24,8 @@ from unittest.mock import Mock, patch
 import portalocker
 import psutil
 
-from src.automation.scheduling import git_update as updater
-from src.automation.watchdog import JobResult, WatchdogJob, run_watchdog
+from src.ops.scheduling import git_update as updater
+from src.ops.watchdog import JobResult, WatchdogJob, run_watchdog
 from src.proj import PATH
 from src.proj.util.script import FitLock
 
@@ -83,10 +83,10 @@ class GitUpdateTest(unittest.TestCase):
 
     def test_git_notice_reads_installation_decision_from_new_checkout(self):
         self.commit('configs/automation/README.md', 'Updated documentation')
-        self.commit('src/automation/maintenance_logs.py', '# New HTML attachment renderer')
-        for part in ('src', 'src/automation', 'src/automation/scheduling'):
+        self.commit('src/ops/maintenance_logs.py', '# New HTML attachment renderer')
+        for part in ('src', 'src/automation', 'src/ops/scheduling'):
             self.commit(part + '/__init__.py', '')
-        self.commit('src/automation/scheduling/install_check.py',
+        self.commit('src/ops/scheduling/install_check.py',
                     'import sys\nassert sys.argv[1:] == ["--summary"]\nsys.stdout.write("Watchdog installation: current")')
         updated = self.update()
         self.assertEqual(updated['follow_up'], ['Watchdog installation: current'])
@@ -114,7 +114,7 @@ class GitUpdateTest(unittest.TestCase):
         self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), before)
 
     def test_manual_upgrade_checks_advertisement_then_cleans_only_for_pinned_head(self):
-        from src.api.calls import source_code
+        from src.api.cli import source_code
 
         paths = SimpleNamespace(**{name: self.checkout / name for name in ('srcs', 'scpt', 'conf', 'resource')})
         with chdir(self.checkout), patch.object(source_code, 'PATH', paths), \
@@ -147,8 +147,8 @@ class GitUpdateTest(unittest.TestCase):
             self.assertIsNone(pull.incoming_head())
 
     def test_post_install_fast_forward_is_verified_before_training_admission(self):
-        from src.automation.scheduling import channels, maintenance_gate, priority
-        from src.automation.scheduling.autofix_store import initialize, Store
+        from src.ops.scheduling import channels, maintenance_gate, priority
+        from src.ops.scheduling.autofix_store import initialize, Store
 
         control = (self.root / 'control').resolve()
         initialize(control, self.checkout.resolve())
@@ -157,7 +157,7 @@ class GitUpdateTest(unittest.TestCase):
         channels.initialize(store)
         for module in (channels, priority):
             self.enterContext(patch.object(module, 'installed_config', return_value={'scheduler_version': 3}))
-        self.enterContext(patch('src.automation.scheduling.autofix_store.state_dir', return_value=control))
+        self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=control))
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
         channels.set_install_git_check(store, 'install-1')
 
@@ -177,11 +177,11 @@ class GitUpdateTest(unittest.TestCase):
             self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.after)
 
     def test_ordinary_git_only_drains_continuous_maintenance_after_other_leases_end(self):
-        from src.automation import maintenance_work, version_patch
-        from src.automation.scheduling import channels, data_maintenance, git_handoff, maintenance_gate, priority, runner
-        from src.automation.scheduling import config as schedule_config, runtime as runtime_state
-        from src.automation.scheduling.autofix_store import Store, initialize
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops import maintenance_work, version_patch
+        from src.ops.scheduling import channels, data_maintenance, git_handoff, maintenance_gate, priority, runner
+        from src.ops.scheduling import config as schedule_config, runtime as runtime_state
+        from src.ops.scheduling.autofix_store import Store, initialize
+        from src.ops.scheduling.runtime import RunStore
 
         control = self.root.resolve() / 'control'
         runtime = self.root.resolve() / 'runtime'
@@ -195,13 +195,13 @@ class GitUpdateTest(unittest.TestCase):
             self.enterContext(patch.object(module, 'installed_config', return_value=config))
         for module in (updater, schedule_config, data_maintenance, runtime_state):
             self.enterContext(patch.object(module, 'runtime_dir', return_value=runtime))
-        self.enterContext(patch('src.automation.scheduling.autofix_store.state_dir', return_value=control))
+        self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=control))
         self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=control))
-        self.enterContext(patch('src.automation.scheduling.install_request.current', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.install_request.reconcile', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
         self.enterContext(patch.object(version_patch, 'admission_reason', return_value=None))
         self.enterContext(patch.object(version_patch, 'needs_migration', return_value=False))
-        self.enterContext(patch('src.automation.patch_services.PatchServices.reconcile_needed', return_value=False))
+        self.enterContext(patch('src.ops.patch_services.PatchServices.reconcile_needed', return_value=False))
         apply_patches = self.enterContext(patch.object(version_patch, 'apply_pending', return_value={'status': 'ready'}))
         self.enterContext(patch.object(data_maintenance, '_yield_reason', return_value=None))
         self.enterContext(patch.object(git_handoff, '_HANDOFF_SECONDS', 5.))
@@ -493,7 +493,7 @@ class GitUpdateTest(unittest.TestCase):
 
     def test_operation_marker_notice_waits_deduplicates_and_resets(self):
         import time
-        from src.automation.scheduling import git_block_notice as notices
+        from src.ops.scheduling import git_block_notice as notices
         lock = self.checkout / '.git' / 'index.lock'
         lock.touch()
         sender = Mock(side_effect=[False, True, True])
@@ -569,7 +569,7 @@ class GitUpdateTest(unittest.TestCase):
 
 class TrainingActivityTest(unittest.TestCase):
     def test_handoff_accepts_duplicate_linux_reader_records_for_the_same_process(self):
-        from src.automation.scheduling import git_handoff
+        from src.ops.scheduling import git_handoff
 
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -593,7 +593,7 @@ class TrainingActivityTest(unittest.TestCase):
                 self.assertIsNone(git_handoff._lease_owners(base, base, 102))
 
     def test_git_does_not_retry_acquiring_leases_after_handoff_deadline(self):
-        from src.automation.scheduling import git_handoff, maintenance_gate
+        from src.ops.scheduling import git_handoff, maintenance_gate
 
         busy = maintenance_gate.MaintenanceLockBusy('occupied')
         clock = SimpleNamespace(monotonic=Mock(side_effect=(0., 0., 1.)), sleep=Mock())
@@ -637,10 +637,10 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
             order = []
             jobs = [WatchdogJob('git_auto_update', 300, lambda _: (order.append('git') or JobResult(stats={'status': 'error', 'reason': 'offline'}))),
                     WatchdogJob('maintenance', 60, lambda _: (order.append('maintenance') or JobResult()))]
-            with patch('src.automation.scheduling.config.installed_config', return_value=None), \
+            with patch('src.ops.scheduling.config.installed_config', return_value=None), \
                  patch.object(updater, 'runtime_dir', return_value=root), \
-                 patch('src.automation.watchdog._deliver_alerts', side_effect=lambda **_: (order.append('alerts') or True)), \
-                 patch('src.automation.scheduling.runtime.deliver_timeout_events', side_effect=lambda _: (order.append('mail') or True)):
+                 patch('src.ops.watchdog._deliver_alerts', side_effect=lambda **_: (order.append('alerts') or True)), \
+                 patch('src.ops.scheduling.runtime.deliver_timeout_events', side_effect=lambda _: (order.append('mail') or True)):
                 args: dict[str, Any] = dict(task_db=Mock(), cache=Mock(), units=[], state_path=root / 'state.json', email_sender=Mock(), jobs=jobs)
                 self.assertFalse(run_watchdog(**args, now=1000))
                 self.assertEqual(order, ['maintenance', 'alerts', 'mail', 'git'])
@@ -658,9 +658,9 @@ class WatchdogUpdateOrderTest(unittest.TestCase):
                 return JobResult(stats=cast(dict[str, object], result))
             job = WatchdogJob('git_auto_update', 300, update)
             with patch.object(updater, 'runtime_dir', return_value=root), \
-                 patch('src.automation.scheduling.config.installed_config', return_value=None), \
-                 patch('src.automation.watchdog._deliver_alerts', return_value=True), \
-                 patch('src.automation.scheduling.runtime.deliver_timeout_events', return_value=True):
+                 patch('src.ops.scheduling.config.installed_config', return_value=None), \
+                 patch('src.ops.watchdog._deliver_alerts', return_value=True), \
+                 patch('src.ops.scheduling.runtime.deliver_timeout_events', return_value=True):
                 send = Mock(side_effect=[False, True])
                 args: dict[str, Any] = dict(task_db=Mock(), cache=Mock(), units=[], state_path=root / 'state.json', email_sender=send, jobs=[job])
                 self.assertFalse(run_watchdog(**args, now=1000))

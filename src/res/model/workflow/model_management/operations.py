@@ -8,9 +8,9 @@ from uuid import uuid4
 
 import portalocker
 
-from src.automation.artifact_exchange.archive_paths import update_state
-from src.automation.artifact_exchange.core import locked
-from src.automation.artifact_exchange.model_builds import PENDING, load
+from src.ops.artifact_exchange.archive_paths import update_state
+from src.ops.artifact_exchange.core import locked
+from src.ops.artifact_exchange.model_builds import PENDING, load
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree
 from src.shared.model_provenance import metadata_path, model_id, read_properties
 
@@ -52,7 +52,7 @@ def _hidden(context, row, name, target, hidden):
 def _finish(context, journal, operation):
     row, source, target, name, action = (operation[k] for k in ('row', 'source', 'target', 'name', 'action'))
     source, target = real_tree(source), real_tree(target)
-    from src.automation.scheduling.model_dependency_changes import dependency_change
+    from src.ops.scheduling.model_dependency_changes import dependency_change
 
     with dependency_change(source, target):
         _apply_move(context, journal, operation, row, source, target, name, action)

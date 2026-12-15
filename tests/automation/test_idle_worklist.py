@@ -22,10 +22,10 @@ from unittest.mock import Mock, patch
 import portalocker
 
 from src.res.model.workflow.worklist_state import WorklistState
-from src.automation.scheduling import idle_worklist as idle
-from src.automation.scheduling import runtime
-from src.automation.scheduling.config import load_config
-from src.automation.scheduling.installer import build_plan, validate_unit
+from src.ops.scheduling import idle_worklist as idle
+from src.ops.scheduling import runtime
+from src.ops.scheduling.config import load_config
+from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
 from src.proj.util.script import FitLock, FitLockNN
 from src.res.model.runtime import training_history
@@ -76,7 +76,7 @@ class IdleTest(unittest.TestCase):
         store.put.assert_called_once_with(records[0])
 
     def test_discover_upgrade_while_worklist_runs_and_deduct_only_its_gpu_memory(self):
-        from src.automation.scheduling import model_lifecycle, training_scheduler
+        from src.ops.scheduling import model_lifecycle, training_scheduler
 
         self.store.put({'id': 'busy', 'owner': idle.OWNER, 'phase': 'running'})
         promotion = {'task': 'promotion:research', 'version': 'new'}
@@ -95,7 +95,7 @@ class IdleTest(unittest.TestCase):
             self.assertAlmostEqual(idle.gpu_memory_percent(releasing={123}), 16.)
 
     def test_promotion_in_idle_lane_precedes_worklist_and_reports_accepted_identity(self):
-        from src.automation.scheduling import model_lifecycle
+        from src.ops.scheduling import model_lifecycle
         from src.proj import Const
         from src.res.model.runtime import lifecycle_promotion
         from unittest.mock import PropertyMock
@@ -116,7 +116,7 @@ class IdleTest(unittest.TestCase):
             runtime.finish_idle_event(self.store, request, 'Process finished.')
             runtime.finish_idle_event(self.store, request, 'Duplicate finish.')
             sender = Mock(return_value=True)
-            with patch('src.tasks.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
+            with patch('src.ops.tasks.task.TaskDatabase'), patch.object(idle, 'settings', return_value={}):
                 self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
             sender.assert_called_once()
             self.assertIn('Model Lifecycle', sender.call_args.args[0])
@@ -134,7 +134,7 @@ class IdleTest(unittest.TestCase):
         self.assertEqual(result['missing_schedules'], ['mincr', 'missing'])
         self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
         sender = Mock(return_value=True)
-        with patch('src.tasks.task.TaskDatabase') as database:
+        with patch('src.ops.tasks.task.TaskDatabase') as database:
             self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
             database.assert_not_called()
         sender.assert_called_once()
@@ -291,7 +291,7 @@ class IdleTest(unittest.TestCase):
         self.store.put(request)
         self.store.event(request, 'started', 'Automatic schedule process started.')
         sender = Mock(return_value=True)
-        with patch('src.tasks.task.TaskDatabase'):
+        with patch('src.ops.tasks.task.TaskDatabase'):
             self.assertTrue(runtime.deliver_timeout_events(sender, self.store))
         self.assertIn('Rerun mark: 1', sender.call_args.args[1])
 
@@ -431,7 +431,7 @@ class IdleTest(unittest.TestCase):
             self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
 
     def test_model_discovery_leaves_queue_free_for_new_idle_work(self):
-        from src.automation.scheduling import model_update_work, training_maintenance, training_scheduler
+        from src.ops.scheduling import model_update_work, training_maintenance, training_scheduler
 
         def discover(store, mode):
             with idle.queue_lock():
@@ -454,10 +454,10 @@ class IdleTest(unittest.TestCase):
         self.assertEqual([run['task'] for run in self.store.owned(idle.OWNER)], ['first'])
 
     def test_worker_priority_refusal_does_not_claim_starting(self):
-        from src.automation.scheduling.maintenance_gate import MaintenanceBusy
+        from src.ops.scheduling.maintenance_gate import MaintenanceBusy
         idle.dispatch(self.options, self.store)
         with patch.object(idle, 'settings', return_value=self.options), patch.object(idle, '_launch') as launch, \
-             patch('src.automation.scheduling.maintenance_gate.permit', side_effect=MaintenanceBusy('autofix waiting: repair')):
+             patch('src.ops.scheduling.maintenance_gate.permit', side_effect=MaintenanceBusy('autofix waiting: repair')):
             self.assertEqual(idle.worker(), 0)
             launch.assert_not_called()
         request = self.store.owned(idle.OWNER)[0]
@@ -479,7 +479,7 @@ class IdleTest(unittest.TestCase):
         runtime.inspect_timeouts(self.store)
         self.assertEqual(self.store.get(request['id'])['phase'], 'complete')
         self.assertIn('fit done', Path(request['log_path']).read_text())
-        with patch('src.tasks.task.TaskDatabase'):
+        with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=False)
             self.assertFalse(runtime.deliver_timeout_events(send, self.store))
             send.return_value = True
@@ -507,15 +507,15 @@ class IdleTest(unittest.TestCase):
         try:
             with (patch.object(idle, 'candidate', return_value=request),
                   patch.object(idle, 'settings', return_value=self.options),
-                  patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()),
+                  patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()),
                   patch.object(idle.subprocess, 'Popen', side_effect=start_child),
                   self.assertRaises(SystemExit)):
                 idle.worker()
             self.assertEqual(len(children), 1)
             self.assertIsNone(children[0].poll())
-            with (patch('src.automation.scheduling.config.runtime_dir', return_value=self.root),
-                  patch('src.automation.scheduling.maintenance_gate.permit', return_value=nullcontext()),
-                  patch('src.automation.scheduling.git_update.training_blocker') as probe):
+            with (patch('src.ops.scheduling.config.runtime_dir', return_value=self.root),
+                  patch('src.ops.scheduling.maintenance_gate.permit', return_value=nullcontext()),
+                  patch('src.ops.scheduling.git_update.training_blocker') as probe):
                 for args in (['apply'], ['retry', '0.7.2/001']):
                     with self.subTest(args=args), patch.object(sys, 'argv', ['version_patch', *args]):
                         self.assertEqual(idle.version_patch.main(), 1)
@@ -528,7 +528,7 @@ class IdleTest(unittest.TestCase):
 
     def test_script_mail_receipts_and_watchdog_fallback(self):
         from datetime import datetime
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         for status, delivered, code, expected in [
             ('Success', True, 0, False), ('Success', False, 0, False),
@@ -550,14 +550,14 @@ class IdleTest(unittest.TestCase):
                 self.assertEqual(runtime.idle_exit_needs_email(self.store, run), expected)
                 runtime.finish_idle_event(self.store, run, 'exit')
                 send = Mock(return_value=True)
-                with patch('src.tasks.task.TaskDatabase'):
+                with patch('src.ops.tasks.task.TaskDatabase'):
                     runtime.deliver_timeout_events(send, self.store)
                     runtime.finish_idle_event(self.store, run, 'exit again')
                     runtime.deliver_timeout_events(send, self.store)
                 self.assertEqual(send.call_count, int(expected))
 
     def test_smtp_exception_leaves_error_for_watchdog_and_timeout_bypasses_receipt(self):
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.web.emailer import Email
         from datetime import datetime
         run = dict(id='mail-failed', owner=idle.OWNER, task='first', phase='error', pid=os.getpid(),
@@ -589,7 +589,7 @@ class IdleTest(unittest.TestCase):
             if phase == 'error':
                 with patch.dict(os.environ, {'LEARNDL_MANAGED_RUN': run['id']}):
                     runtime.record_script_email(success=False)
-        with patch('src.tasks.task.TaskDatabase'):
+        with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=True)
             self.assertTrue(runtime.deliver_timeout_events(send, self.store))
             send.assert_not_called()
@@ -600,7 +600,7 @@ class IdleTest(unittest.TestCase):
         run = dict(id='legacy', owner=idle.OWNER, task='first', phase='running', pid=100,
                    returncode=0, started_at=10, timeout_seconds=None)
         self.store.put(run)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
+        with patch.object(runtime, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=100)
             send = Mock(side_effect=[True, False, True])  # Start succeeds, result retries.
             self.assertFalse(runtime.deliver_timeout_events(send, self.store))
@@ -629,7 +629,7 @@ class IdleTest(unittest.TestCase):
         self.store.event(run, 'finished', 'legacy result')
         with self.store.connect() as connection:
             connection.execute('UPDATE events SET sent=-1')
-        with patch('src.tasks.task.TaskDatabase'):
+        with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=True)
             for _ in range(2):
                 runtime.inspect_timeouts(self.store, now=100)
@@ -653,7 +653,7 @@ class IdleTest(unittest.TestCase):
             os.utime(output, (44201, 44201))
             runtime.inspect_timeouts(self.store, now=44230)
             self.assertEqual(send.call_args.args[-1], signal.SIGKILL)
-        with patch.object(runtime, 'members', return_value=[]), patch('src.tasks.task.TaskDatabase'):
+        with patch.object(runtime, 'members', return_value=[]), patch('src.ops.tasks.task.TaskDatabase'):
             runtime.inspect_timeouts(self.store, now=44231)
         self.assertEqual(self.store.get('run')['phase'], 'killed')
 

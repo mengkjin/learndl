@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.automation import nightly_factor_repair as formula
-from src.automation.maintenance_jobs import financial_filings as source, financial_replay as job
-from src.automation.maintenance_work import _continuous, _remaining
+from src.ops import nightly_factor_repair as formula
+from src.ops.maintenance_jobs import financial_filings as source, financial_replay as job
+from src.ops.maintenance_work import _continuous, _remaining
 from src.proj import Dates
 
 __all__ = []
@@ -22,7 +22,7 @@ __all__ = []
 
 class ReplayTest(unittest.TestCase):
     def test_rebuild_preserves_checkpoint_identity(self):
-        from src.automation.scheduling.data_maintenance import Checkpoint
+        from src.ops.scheduling.data_maintenance import Checkpoint
         from src.data.preprocess import nightly_rebuild
 
         guard = Mock(spec=Checkpoint, side_effect=InterruptedError)

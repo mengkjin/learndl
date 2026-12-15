@@ -25,7 +25,7 @@ class RemotePublicationTest(unittest.TestCase):
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.api.task_monitor.remote import collect
         from src.api.task_monitor.web_api import TaskCenter
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
         from tests.task_monitor.test_core import _create_database
 
         runtime = self.root / 'runtime'
@@ -135,7 +135,7 @@ class RemotePublicationTest(unittest.TestCase):
     def test_published_queue_entries_disappear_when_linked_or_deferred(self):
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.api.task_monitor.remote import collect
-        from src.automation.scheduling.runtime import RunStore
+        from src.ops.scheduling.runtime import RunStore
 
         runtime = self.root / 'runtime'
         store = RunStore(runtime / 'scheduling' / 'runs.sqlite')
@@ -382,7 +382,7 @@ class RemotePublicationTest(unittest.TestCase):
 
     def test_worker_drains_restart_backlog_without_waiting_for_next_timer(self):
         from types import SimpleNamespace
-        from src.automation.artifact_exchange.core import Config
+        from src.ops.artifact_exchange.core import Config
         from src.api.task_monitor.remote import publish_once, ROUND_BYTES
         self.log.write_bytes(b'first')
         self.tick()
@@ -394,7 +394,7 @@ class RemotePublicationTest(unittest.TestCase):
         with patch('src.api.task_monitor.remote.settings', return_value=(config, True)), \
              patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=repository), \
              patch('src.api.task_monitor.remote.collect', return_value=[self.task]), \
-             patch('src.automation.scheduling.worker_bootstrap.wait_for_code', return_value=False):
+             patch('src.ops.scheduling.worker_bootstrap.wait_for_code', return_value=False):
             self.assertEqual(publish_once(), 0)
         state = json.loads((self.publisher.private / 'state.json').read_text())
         record = state['tasks'][task_key('run-1')]

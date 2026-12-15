@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.proj import PATH
-from src.tasks.task import TaskDatabase, TaskItem
-from src.automation.scheduling.runtime import RunStore
+from src.ops.tasks.task import TaskDatabase, TaskItem
+from src.ops.scheduling.runtime import RunStore
 from src.proj.util.script.task_journal import journal_path, read_journal, save_journal
 
 __all__ = ['CompletionJournalTest']
@@ -22,7 +22,7 @@ class CompletionJournalTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(PATH, 'runtime', self.root / 'runtime'))
         self.enterContext(patch.object(TaskDatabase, 'get_db_path', return_value=self.root / 'tasks.db'))
-        self.enterContext(patch('src.automation.scheduling.runtime.runtime_dir', return_value=self.root))
+        self.enterContext(patch('src.ops.scheduling.runtime.runtime_dir', return_value=self.root))
         self.db = TaskDatabase()
         self.task = TaskItem(str(PATH.scpt / 'train.py'), cmd='python train.py', create_time=123,
                              status='running', pid=999999, start_time=123)
@@ -36,8 +36,8 @@ class CompletionJournalTest(unittest.TestCase):
         return task
 
     def test_completed_daily_skip_survives_repeated_forced_successes(self):
-        from src.tasks.recorder import BackendTaskRecorder
-        from src.proj.util.script.autorun import AutoRunTask
+        from src.ops.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj.util.script.task_record import TaskRecorder
         self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
         ledger = TaskRecorder('autorun', 'daily_update', '20261129')
@@ -79,10 +79,11 @@ class CompletionJournalTest(unittest.TestCase):
 
     def test_managed_script_result_is_available_before_archive_and_survives_archive_failure(self):
         import os
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
         from src.api.task_monitor.core import TaskMonitorRepository
-        from src.automation.scheduling import recovery, runtime
-        from src.proj.util.script import AutoRunTask, ScriptResult, TaskRecorder
+        from src.ops.scheduling import recovery, runtime
+        from src.proj.util.script import ScriptResult, TaskRecorder
+        from src.ops.tasks import AutoRunTask
 
         self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
         store = RunStore(self.root / 'scheduling' / 'runs.sqlite')
@@ -124,9 +125,10 @@ class CompletionJournalTest(unittest.TestCase):
         self.assertEqual(detail.exit_message, reason)
 
     def test_deferred_is_paused_and_disabled_skip_is_quiet(self):
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
         from src.proj import Logger
-        from src.proj.util.script import AutoRunTask, ScriptResult, TaskRecorder
+        from src.proj.util.script import ScriptResult, TaskRecorder
+        from src.ops.tasks import AutoRunTask
 
         self.enterContext(patch.object(TaskRecorder, 'get_db_path', return_value=self.root / 'autorun.db'))
         job = AutoRunTask('result', email=False)
@@ -224,7 +226,7 @@ class CompletionJournalTest(unittest.TestCase):
 
     def test_catcher_registers_html_before_crash_cleanup(self):
         from src.proj.util.catcher import HtmlCatcher
-        from src.proj.util.script.autorun import AutoRunCatchers
+        from src.ops.tasks.autorun import AutoRunCatchers
 
         html = self.root / 'report.html'
         html.write_text('complete log')

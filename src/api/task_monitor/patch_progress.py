@@ -11,10 +11,10 @@ from typing import Required, TypedDict
 
 import portalocker
 
-from src.automation import version_patch
-from src.automation.artifact_exchange.share import RUNTIME_STATE
-from src.automation.console import logger
-from src.automation.scheduling import remote_upgrade
+from src.ops import version_patch
+from src.ops.artifact_exchange.share import RUNTIME_STATE
+from src.ops.console import logger
+from src.ops.scheduling import remote_upgrade
 
 __all__ = ['FILENAME', 'PatchSummary', 'PendingPatch', 'GitSnapshot', 'snapshot',
            'project_snapshot', 'publish', 'publisher']

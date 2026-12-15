@@ -98,7 +98,7 @@ def main() -> None:
         Logger.stdout(json.dumps(run_walk_forward(args.config, dry_run=args.dry_run, stage=args.stage), indent=2), vb_level=0)
         return
     if args.command == "run-top50":
-        from src.automation.scheduling.rl_experiment import read_config
+        from src.ops.scheduling.rl_experiment import read_config
         from .top50_study import run_top50
 
         config = read_config(args.config)

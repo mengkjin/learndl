@@ -21,7 +21,7 @@ Machine configuration and the automation path module locate their checkout using
 The infrastructure reads the machine profile from the checkout's `.secret/machines.yaml` or `.secret/machines.json`. Existing profiles resolve through the local machine ID binding or a declared short hostname. Reading the profile leaves the files untouched. On an unknown host, register explicitly from the checkout.
 
 ```bash
-python -m src.automation.launcher register-machine --name local-dev
+python -m src.ops.launcher register-machine --name local-dev
 ```
 
 Supply `--production-root "/path/to/production checkout"` to choose the storage root. It defaults to the registering checkout. Use `--python` to register the interpreter fallback for a checkout without `.venv`. Registration saves a host-specific launcher receipt that system Python can read before the project dependencies load. Binding an existing profile by `--name` preserves its settings. New profiles start with live updating, email and GPU-server settings disabled unless enabled explicitly. The registry can also supply a shared folder, license path and nickname.

@@ -11,7 +11,7 @@
 #       desc : factor names by ","
 #       required : True
 
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('recalc_one' , lock_name = 'update_factors')
 def main(factor_names : str | None = None , **kwargs):

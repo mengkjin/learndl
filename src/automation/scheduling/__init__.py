@@ -1,1 +1,1 @@
-"""Declarative schedules, installation and supervised task execution."""
+"""Compatibility routes for deployed modules."""

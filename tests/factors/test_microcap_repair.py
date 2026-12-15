@@ -89,7 +89,7 @@ class MicrocapRepairTest(unittest.TestCase):
                         "_load_index_logret",
                         return_value=pd.Series([0.0, 0.0], index=[20261117, 20261118]),
                     ),
-                    patch("src.automation.artifact_exchange.research.register"),
+                    patch("src.ops.artifact_exchange.research.register"),
                 ):
                     factory.START_DATE = 20100101
                     report = repair.rebuild_microcap(20261117, 20261118, validate_only)
@@ -241,7 +241,7 @@ class MicrocapRepairTest(unittest.TestCase):
             with (patch.object(repair, "PATH", SimpleNamespace(rslt_custom=root)),
                   patch.object(repair.CALENDAR, "updated", return_value=np.int64(20261118)),
                   patch.object(repair.DB, "path", side_effect=ValueError("original price failure")),
-                  patch("src.automation.artifact_exchange.research.register") as register):
+                  patch("src.ops.artifact_exchange.research.register") as register):
                 with self.assertRaisesRegex(ValueError, "original price failure"):
                     repair.rebuild_microcap(np.int64(20100101))
             summaries = list(root.rglob("summary.json"))

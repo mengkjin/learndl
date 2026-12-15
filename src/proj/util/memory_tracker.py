@@ -252,8 +252,10 @@ def _summarize_report(report_path: Path) -> str:
 
 def _current_task_wants_email() -> bool:
     try:
-        from src.proj.util.script.autorun import AutoRunTask
-        return bool(AutoRunTask._instances and AutoRunTask._instances[-1].email)
+        module = sys.modules.get('src.ops.tasks.autorun')
+        autorun = getattr(module, 'AutoRunTask', None)
+        instances = getattr(autorun, '_instances', ())
+        return bool(instances and instances[-1].email)
     except Exception:
         return False
 

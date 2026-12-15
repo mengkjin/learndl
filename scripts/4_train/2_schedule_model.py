@@ -50,8 +50,8 @@
 
 from pathlib import Path
 
-from src.proj.util.script import ScriptTool
-from src.automation.scheduling.training_maintenance import checkpointed_script
+from src.ops.tasks import ScriptTool
+from src.ops.scheduling.training_maintenance import checkpointed_script
 
 @checkpointed_script('schedule')
 @ScriptTool('train_schedule_model' , '@schedule_name' , lock_num = 2 , markdown_catcher = True)

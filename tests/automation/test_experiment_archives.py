@@ -51,7 +51,7 @@ class ExperimentArchivesTest(unittest.TestCase):
 
     def test_downloads_are_categorized(self):
         from src.api.pkgs import dashboard
-        from src.automation.artifact_exchange.core import Config
+        from src.ops.artifact_exchange.core import Config
 
         for kind in ['tensorboard', 'optuna']:
             folder = self.root / 'results/custom/legacy/model_experiments' / kind

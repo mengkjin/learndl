@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling import runtime, recovery
+from src.ops.scheduling import runtime, recovery
 
 
 class ResearchNotificationsTest(unittest.TestCase):
@@ -15,8 +15,8 @@ class ResearchNotificationsTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.store = runtime.RunStore(Path(temp.name) / 'runs.sqlite')
-        self.enterContext(patch('src.tasks.task.TaskDatabase'))
-        self.enterContext(patch('src.automation.scheduling.idle_worklist.settings', return_value={}))
+        self.enterContext(patch('src.ops.tasks.task.TaskDatabase'))
+        self.enterContext(patch('src.ops.scheduling.idle_worklist.settings', return_value={}))
 
     def run_record(self, kind):
         return dict(id=kind, task=kind, task_kind=kind, owner='idle_worklist',

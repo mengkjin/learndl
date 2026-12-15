@@ -9,11 +9,11 @@ import time
 
 import portalocker
 
-from src.automation import upgrade_requests as requests, version_patch as version
-from src.automation.scheduling.git_block_notice import MARKERS
-from src.automation.scheduling.git_update import GitUpdateError, _git, training_blocker
-from src.automation.scheduling.maintenance_gate import MaintenanceBusy, permit
-from src.automation.scheduling.process_contracts import check_transition
+from src.ops import upgrade_requests as requests, version_patch as version
+from src.ops.scheduling.git_block_notice import MARKERS
+from src.ops.scheduling.git_update import GitUpdateError, _git, training_blocker
+from src.ops.scheduling.maintenance_gate import MaintenanceBusy, permit
+from src.ops.scheduling.process_contracts import check_transition
 from src.shared.file_ops import atomic_json
 
 from .checkout import clean_head
@@ -182,7 +182,7 @@ def _tick(root: Path, directory: Path, state: Path, head: str) -> None:
 
 
 if __name__ == '__main__':
-    from src.automation.scheduling.config import runtime_dir
+    from src.ops.scheduling.config import runtime_dir
     from .services import ROOT, STATE
 
     if sys.argv[1] == '--manual':

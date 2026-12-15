@@ -11,15 +11,15 @@ import sys
 
 import portalocker
 
-from src.automation.console import logger
-from src.automation.paths import ROOT
-from src.automation.scheduling import channels, install_request, priority, training_scheduler
-from src.automation.scheduling.autofix_store import Store, state_dir
-from src.automation.scheduling.config import runtime_dir
-from src.automation.scheduling.git_update import training_blocker
-from src.automation.scheduling.idle_worklist import queue_lock
-from src.automation.scheduling.maintenance_gate import permit
-from src.automation.version_patch import code_lease
+from src.ops.console import logger
+from src.ops.paths import ROOT
+from src.ops.scheduling import channels, install_request, priority, training_scheduler
+from src.ops.scheduling.autofix_store import Store, state_dir
+from src.ops.scheduling.config import runtime_dir
+from src.ops.scheduling.git_update import training_blocker
+from src.ops.scheduling.idle_worklist import queue_lock
+from src.ops.scheduling.maintenance_gate import permit
+from src.ops.version_patch import code_lease
 
 
 def git(*args: str) -> str:
@@ -56,7 +56,7 @@ def main(target: str) -> int:
                 if git('rev-parse', 'HEAD') != target:
                     raise RuntimeError('Unexpected checkout after fast-forward')
         logger.info('Queue/ticket migration completed at %s. Checking installed resources.', target)
-        return subprocess.run([sys.executable, '-m', 'src.automation.scheduling.installer', 'defer',
+        return subprocess.run([sys.executable, '-m', 'src.ops.scheduling.installer', 'defer',
                                '--host', socket.gethostname().split('.')[0], '--approved-head', target]).returncode
 
 

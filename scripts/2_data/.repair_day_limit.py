@@ -29,7 +29,7 @@ import pandas as pd
 
 from src.proj import DB, PATH, Proj, Logger
 from src.proj.db.io.dataframe import dfIOHandler
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 
 def clean_day_limit(frame: pd.DataFrame, date: int) -> pd.DataFrame:

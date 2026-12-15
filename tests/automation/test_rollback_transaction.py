@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling import channels, priority, rollback_control
-from src.automation.scheduling.autofix_store import Store, initialize
-from src.workflows.rollback_transaction import RollbackStage, execute_rollback
+from src.ops.scheduling import channels, priority, rollback_control
+from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.rollback.transaction import RollbackStage, execute_rollback
 
 
 class RollbackTransactionTest(unittest.TestCase):
@@ -26,14 +26,14 @@ class RollbackTransactionTest(unittest.TestCase):
         self.window = rollback_control.RollbackWindow(20261211, 20261214, 20261215, 20261116)
         cfg = {'scheduler_version': 3, 'rollback_admission': 1}
         for name in ('channels', 'config', 'priority'):
-            self.enterContext(patch(f'src.automation.scheduling.{name}.installed_config', return_value=cfg))
-        self.enterContext(patch('src.automation.scheduling.install_flow.check_business_tasks'))
-        self.enterContext(patch('src.automation.scheduling.install_request.reconcile', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.install_request.current', return_value={}))
-        self.enterContext(patch('src.automation.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext))
+            self.enterContext(patch(f'src.ops.scheduling.{name}.installed_config', return_value=cfg))
+        self.enterContext(patch('src.ops.scheduling.install_flow.check_business_tasks'))
+        self.enterContext(patch('src.ops.scheduling.install_request.reconcile', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.install_request.current', return_value={}))
+        self.enterContext(patch('src.ops.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext))
         self.runtime = temp / 'runtime'
         self.enterContext(patch.object(rollback_control, 'state_dir', return_value=self.control))
-        self.enterContext(patch('src.automation.scheduling.training_maintenance.runtime_dir', return_value=self.runtime))
+        self.enterContext(patch('src.ops.scheduling.training_maintenance.runtime_dir', return_value=self.runtime))
 
     def execute(self, stages, *, verify=None):
         execute_rollback(directory=self.control, root=self.root, window=self.window, stages=stages,
@@ -77,8 +77,8 @@ import os
 from pathlib import Path
 import sys
 from unittest.mock import patch
-from src.automation.scheduling.rollback_control import RollbackWindow
-from src.workflows.rollback_transaction import RollbackStage, execute_rollback
+from src.ops.scheduling.rollback_control import RollbackWindow
+from src.ops.rollback.transaction import RollbackStage, execute_rollback
 control, root, runtime = map(Path, sys.argv[1:])
 old, new = root / 'old', root / 'new'
 def crash():
@@ -86,14 +86,14 @@ def crash():
     new.write_text('partially created')
     os._exit(73)
 config = {'scheduler_version': 3, 'rollback_admission': 1}
-with (patch('src.automation.scheduling.channels.installed_config', return_value=config),
-      patch('src.automation.scheduling.config.installed_config', return_value=config),
-      patch('src.automation.scheduling.priority.installed_config', return_value=config),
-      patch('src.automation.scheduling.install_request.reconcile', return_value={}),
-      patch('src.automation.scheduling.install_flow.check_business_tasks'),
-      patch('src.automation.scheduling.training_maintenance.runtime_dir', return_value=runtime),
-      patch('src.automation.scheduling.rollback_control.state_dir', return_value=control),
-      patch('src.automation.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext)):
+with (patch('src.ops.scheduling.channels.installed_config', return_value=config),
+      patch('src.ops.scheduling.config.installed_config', return_value=config),
+      patch('src.ops.scheduling.priority.installed_config', return_value=config),
+      patch('src.ops.scheduling.install_request.reconcile', return_value={}),
+      patch('src.ops.scheduling.install_flow.check_business_tasks'),
+      patch('src.ops.scheduling.training_maintenance.runtime_dir', return_value=runtime),
+      patch('src.ops.scheduling.rollback_control.state_dir', return_value=control),
+      patch('src.ops.scheduling.maintenance_gate._script_code_lease', side_effect=nullcontext)):
     execute_rollback(directory=control, root=root, window=RollbackWindow(20261211, 20261214, 20261215, 20261116),
                      stages=(RollbackStage('output', (old, new), crash, lambda: None),), verify=lambda: None)
 """
@@ -136,8 +136,8 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.data.util.prices.listing import update_listing_prices
         from src.proj import CALENDAR, DB, PATH
         from src.proj.db.interface.db_path import DBPath
-        from src.workflows.rollback_quotes import quote_stage
-        from src.workflows.rollback_listing import listing_price_stage
+        from src.ops.rollback.quotes import quote_stage
+        from src.ops.rollback.listing import listing_price_stage
 
         def frame(ids, values):
             return pd.DataFrame({'secid': ids, 'adjfactor': 1.0, 'preclose': values,
@@ -210,7 +210,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.data.util.prices.adjusted import PRICE_COLS
         from src.proj import CALENDAR, DB, PATH
         from src.proj.db.interface.db_path import DBPath
-        from src.workflows.rollback_labels import label_stage
+        from src.ops.rollback.labels import label_stage
 
         self.enterContext(patch.object(INFO, 'mask_list_dt', side_effect=lambda frame: frame))
         self.addCleanup(DBPath.instance_cache.clear)
@@ -286,7 +286,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.proj import CALENDAR, DB, PATH
         from src.proj.db.interface.db_path import DBPath
         from src.res.factor.defs.market.level0.market.event import platform_breakout
-        from src.workflows.rollback_market import market_factor_stage
+        from src.ops.rollback.market import market_factor_stage
 
         days = CALENDAR.range(int(CALENDAR.td(self.window.trusted, -10)),
                               int(CALENDAR.td(self.window.cutoff, 1)), 'td', until_today=False)
@@ -325,7 +325,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
             pd.testing.assert_frame_equal(saved.loc[~within], before.loc[~within])
 
     def test_completed_rollback_holds_overlapping_training_checkpoints_before_releasing_queue(self):
-        from src.automation.scheduling.training_maintenance import candidates, execute
+        from src.ops.scheduling.training_maintenance import candidates, execute
         from src.res.model.workflow.worklist_state import AutomaticDeferred
 
         folder = self.runtime / 'maintenance-resumes'
@@ -368,7 +368,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.proj.db.interface.db_path import DBPath
         from src.res.factor.calculator import StockFactorUpdater
         from src.res.factor.defs.stock.level0.behavior.liquidity_cap import lncap
-        from src.workflows.rollback_stock import stock_factor_stage
+        from src.ops.rollback.stock import stock_factor_stage
 
         days = [self.window.trusted, self.window.source_start, self.window.cutoff]
         self.assertEqual(int(CALENDAR.td(days[0], 1)), days[1])
@@ -420,7 +420,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.res.factor.core import StockFactor
         from src.res.factor.defs.stock.level0.behavior.liquidity_cap import lncap
         from src.shared.numeric.factor_groups import GROUPING_VERSION
-        from src.workflows.rollback_stats import factor_stats_stage
+        from src.ops.rollback.stats import factor_stats_stage
 
         calc = lncap()
         ids = np.arange(1, 31)
@@ -487,10 +487,10 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.proj import CALENDAR, Const, DB, PATH
         from src.proj.db.interface.db_path import DBPath
         from src.res.factor.risk import TuShareCNE5_Calculator
-        from src.workflows.rollback_risk import risk_model_stage
-        from src.workflows.rollback_labels import label_stage
-        from src.workflows.rollback_listing import listing_price_stage
-        from src.workflows.rollback_quotes import quote_stage
+        from src.ops.rollback.risk import risk_model_stage
+        from src.ops.rollback.labels import label_stage
+        from src.ops.rollback.listing import listing_price_stage
+        from src.ops.rollback.quotes import quote_stage
 
         ids = pd.Index(np.arange(1, 151), name='secid')
         names = Const.Factor.RISK.common
@@ -602,7 +602,7 @@ with (patch('src.automation.scheduling.channels.installed_config', return_value=
         from src.proj.db.interface.db_path import DBPath
         from src.res.factor.calculator import PoolingFactorUpdater
         from src.res.factor.defs.pooling.level0.weighted.event_momentum import event_factor_momentum
-        from src.workflows.rollback_pooling import pooling_factor_stage
+        from src.ops.rollback.pooling import pooling_factor_stage
 
         days = [self.window.trusted, self.window.source_start, self.window.cutoff]
         next_day = int(CALENDAR.td(days[-1], 1))

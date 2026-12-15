@@ -13,7 +13,7 @@ use `Logger.stdout` or an existing Logger for script status and diagnostics, nev
 direct `print`. Preserve machine-readable CLI results and lightweight bootstrap imports.
 
 Read [operator and API examples](../../../runs/artifact_exchange/README.md) before adding a producer.
-Implementation: `src/automation/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
+Implementation: `src/ops/artifact_exchange/`; panel discovery: `src/api/learndl_monitor/experiments.py`.
 
 ## Producer contract
 

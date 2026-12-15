@@ -11,8 +11,8 @@ from typing import TypedDict
 import unittest
 from unittest.mock import Mock, patch
 
-from src.automation.scheduling import install_check as check, retiming_privileged as privileged
-from src.automation.scheduling import git_update
+from src.ops.scheduling import install_check as check, retiming_privileged as privileged
+from src.ops.scheduling import git_update
 
 TIMER = ('[Unit]\nDescription=Daily\n[Timer]\nOnCalendar=Mon *-*-* 12:00:00 UTC\n'
          'AccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n')
@@ -73,9 +73,9 @@ class InstallationCheckTest(unittest.TestCase):
         self.assertFalse(check.authorized(self.data, self.grant))
 
     def test_mixed_framework_changes_and_actual_file_drift_require_approval(self):
-        self.changes['src/automation/scheduling/worker_bootstrap.py'] = 'changed'
+        self.changes['src/ops/scheduling/worker_bootstrap.py'] = 'changed'
         self.assertFalse(check.authorized(self.data, self.grant))
-        self.changes.pop('src/automation/scheduling/worker_bootstrap.py')
+        self.changes.pop('src/ops/scheduling/worker_bootstrap.py')
         self.data[-2][NAME] = 'external edits'
         self.assertFalse(check.authorized(self.data, self.grant))
 
@@ -139,7 +139,7 @@ class InstallationCheckTest(unittest.TestCase):
             self.assertFalse(check.RETIMING.get())
 
     def test_safe_idle_parameters_auto_publish_only_without_other_changes(self):
-        from src.automation.scheduling.install_impact import generation
+        from src.ops.scheduling.install_impact import generation
 
         old = {**self.old, 'watchdog': {'jobs': {'idle_worklist': {'max_gpu_memory_percent': 20}}}}
         new = copy.deepcopy(old)
@@ -170,7 +170,7 @@ class InstallationCheckTest(unittest.TestCase):
         self.assertFalse(check.online_parameters(data))
 
     def test_corrupt_existing_generation_preserves_active_pointer_and_records_failure(self):
-        from src.automation.scheduling.install_impact import generation, publish
+        from src.ops.scheduling.install_impact import generation, publish
 
         previous = publish(self.directory, self.old)
         snapshot = self.directory / 'generations' / (generation(self.new) + '.json')
@@ -185,23 +185,23 @@ class InstallationCheckTest(unittest.TestCase):
 
     def test_checkout_launches_local_verification_in_a_new_interpreter(self):
         import sys
-        with (patch('src.automation.scheduling.channels.enabled', return_value=True),
-              patch('src.automation.scheduling.config.installed_config', return_value={
+        with (patch('src.ops.scheduling.channels.enabled', return_value=True),
+              patch('src.ops.scheduling.config.installed_config', return_value={
                   'watchdog': {'jobs': {'git_auto_update': {'enabled': True}}}}),
               patch.object(check, 'check'),
               patch.object(git_update, 'check_and_update', return_value={'status': 'updated', 'checkout_attempted': True}),
               patch.object(git_update.subprocess, 'run') as launch):
             launch.return_value.returncode = 0
             self.assertEqual(git_update.main(), 0)
-            launch.assert_called_once_with([sys.executable, '-m', 'src.automation.scheduling.git_update',
+            launch.assert_called_once_with([sys.executable, '-m', 'src.ops.scheduling.git_update',
                                            '--verify-checkout'], close_fds=True)
 
     def test_fresh_git_worker_checks_installation_even_when_fetch_is_disabled(self):
         order = []
         for enabled in (False, True):
             with self.subTest(enabled=enabled), \
-                 patch('src.automation.scheduling.channels.enabled', return_value=True), \
-                 patch('src.automation.scheduling.config.installed_config', return_value={
+                 patch('src.ops.scheduling.channels.enabled', return_value=True), \
+                 patch('src.ops.scheduling.config.installed_config', return_value={
                      'watchdog': {'jobs': {'git_auto_update': {'enabled': enabled}}}}), \
                  patch.object(check, 'check', side_effect=lambda: order.append('check')), \
                  patch.object(git_update, 'check_and_update', side_effect=lambda options: (
@@ -213,9 +213,9 @@ class InstallationCheckTest(unittest.TestCase):
 class InstallationSnapshotTest(unittest.TestCase):
     def test_december_7_notice_sources_are_current_but_real_installation_drift_requires_authorization(self):
         import sys
-        from src.automation.scheduling import backup_service, installer
-        from src.automation.scheduling.config import load_config
-        from src.automation.scheduling.install_impact import PROTOCOL
+        from src.ops.scheduling import backup_service, installer
+        from src.ops.scheduling.config import load_config
+        from src.ops.scheduling.install_impact import PROTOCOL
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             units, controls = directory / 'units', directory / 'controls'
@@ -231,7 +231,7 @@ class InstallationSnapshotTest(unittest.TestCase):
                   patch.object(installer, 'desktop_path', return_value=directory / 'desktop'),
                   patch.object(installer, 'command', return_value='UTC'),
                   patch.object(installer, 'timer_state', return_value=dict(ActiveState='active', UnitFileState='enabled')),
-                  patch('src.automation.scheduling.autofix_store.state_dir', return_value=controls),
+                  patch('src.ops.scheduling.autofix_store.state_dir', return_value=controls),
                   patch.object(check, 'installed_config', side_effect=lambda: json.loads((directory / 'installed.json').read_text()))):
                 plan = installer.build_plan(load_config(config_dir, location['host']), check.ROOT, Path(sys.executable))
                 for name, content in plan['units'].items():
@@ -241,10 +241,10 @@ class InstallationSnapshotTest(unittest.TestCase):
                 (directory / 'installed.json').write_text(json.dumps(plan['config']))
                 # Installed SHA-256 values in the December 7 authorization notice at e212eeec.
                 legacy_sources = {
-                    'src/automation/maintenance_logs.py': '12559c176e9cccb4dc36d44bf98e8a2bea17deb84c19b6052a5a177d219561e8',
-                    'src/automation/maintenance_stages.py': '22dfc0fa2147f9f06e33860f69597cb9742859bb53f98a3f77a06b821eca2adc',
-                    'src/automation/maintenance_work.py': '94c49088bd362d2d38c8c4b9ab396a35270aa57f85f9739671c51230fa0fb403',
-                    'src/automation/scheduling/data_maintenance.py': '3c5c6322a4a3cbdc81294e32275671204f068c7cd5360e989af2d5500f594d7c',
+                    'src/ops/maintenance_logs.py': '12559c176e9cccb4dc36d44bf98e8a2bea17deb84c19b6052a5a177d219561e8',
+                    'src/ops/maintenance_stages.py': '22dfc0fa2147f9f06e33860f69597cb9742859bb53f98a3f77a06b821eca2adc',
+                    'src/ops/maintenance_work.py': '94c49088bd362d2d38c8c4b9ab396a35270aa57f85f9739671c51230fa0fb403',
+                    'src/ops/scheduling/data_maintenance.py': '3c5c6322a4a3cbdc81294e32275671204f068c7cd5360e989af2d5500f594d7c',
                 }
                 (directory / 'manifest.json').write_text(json.dumps(dict(
                     units=plan['units'], sources=legacy_sources, cron='legacy user-owned entries',

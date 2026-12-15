@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 from pathlib import Path
-from src.automation.scheduling.config import resolve_entrypoint
+from src.ops.scheduling.config import resolve_entrypoint
 from src.proj import MACHINE, Logger
-from src.proj.util.cli.script_session import as_script_main
+from src.shared.python_script import as_script_main
 from .worklists import load as load_worklists, reference_for
 
 __all__ = ['ScheduleWorklist']
@@ -102,7 +102,7 @@ class ScheduleWorklist:
             Logger.note(f'Schedule [{schedule_name}] finished; GPU memory released')
 
     def run(self) -> Any:
-        from src.automation.scheduling.training_maintenance import TrainingPaused, enqueue
+        from src.ops.scheduling.training_maintenance import TrainingPaused, enqueue
 
         try:
             return self._run()
@@ -116,7 +116,7 @@ class ScheduleWorklist:
         from src.proj.util.script.result import TrainingCudaUnavailable
         from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
         from src.res.model.runtime.training_history import collect_training_runs
-        from src.automation.scheduling.training_maintenance import TrainingPaused, continuation, worklist_entry
+        from src.ops.scheduling.training_maintenance import TrainingPaused, continuation, worklist_entry
 
         automatic = bool(self.kwargs.get('automatic'))
         ticket = self.kwargs.get('maintenance_ticket')
@@ -204,7 +204,7 @@ class ScheduleWorklist:
                             raise AutomaticDeferred('Waiting for maintenance continuation')
                         continue
                     if automatic and self.kwargs.get('expected_version'):
-                        from src.automation.scheduling.idle_worklist import version
+                        from src.ops.scheduling.idle_worklist import version
                         if version(revisions) != self.kwargs['expected_version']:
                             raise AutomaticDeferred('Configuration changed before training')
                     effective_force = force and not (automatic and previous and previous.get('status') == 'success' and previous.get('revisions') == revisions)
@@ -218,8 +218,8 @@ class ScheduleWorklist:
                     if resume_ticket:
                         effective_resume, reason = True, 'maintenance continuation'
                     if automatic and (recovery_run_id := self.kwargs.get('recovery_run_id')):
-                        from src.automation.scheduling.recovery import validate_recovery_request
-                        from src.automation.scheduling.runtime import RunStore
+                        from src.ops.scheduling.recovery import validate_recovery_request
+                        from src.ops.scheduling.runtime import RunStore
                         store = RunStore()
                         validate_recovery_request(store, store.get(recovery_run_id), schedule_name,
                                                  self.kwargs['expected_version'])
@@ -232,7 +232,7 @@ class ScheduleWorklist:
                     def record_progress(run):
                         import os
                         if automatic and (managed_id := os.environ.get('LEARNDL_MANAGED_RUN')):
-                            from src.automation.scheduling.recovery import child_progress
+                            from src.ops.scheduling.recovery import child_progress
                             child_progress(managed_id, run)
                         # Persist the chosen directory before training, including hard-kill recovery.
                         if run['run_id'] not in details['training_run_ids']:

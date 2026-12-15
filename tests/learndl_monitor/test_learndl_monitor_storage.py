@@ -44,7 +44,7 @@ class StorageServiceTest(unittest.TestCase):
             root = Path(temporary).resolve()
             (root / 'sample.txt').write_text('test')
             _, report = generate_report(root, root / 'snapshot.html')
-            from src.automation.artifact_exchange.storage_insights import daily_storage_reports, embed_metadata, metadata
+            from src.ops.artifact_exchange.storage_insights import daily_storage_reports, embed_metadata, metadata
             remote = root / 'share/persistent/storage_insights/server/latest.html'
             remote.parent.mkdir(parents=True)
             remote.write_text(embed_metadata(report.read_text(), dict(
@@ -78,9 +78,9 @@ class StorageServiceTest(unittest.TestCase):
                 servers.append(server)
                 return server
 
-            with patch('src.api.calls.computer.ProjectStorageReport.run', report_run), \
-                    patch('src.automation.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
-                    patch('src.automation.artifact_exchange.storage_insights.publish_daily_safe') as publisher, \
+            with patch('src.api.cli.computer.ProjectStorageReport.run', report_run), \
+                    patch('src.ops.artifact_exchange.core.Config.load', return_value=SimpleNamespace(shared_root=root / 'share', source_host='laptop', enabled=False, role='receiver')), \
+                    patch('src.ops.artifact_exchange.storage_insights.publish_daily_safe') as publisher, \
                     patch('src.proj.PATH', SimpleNamespace(production=root)), \
                     patch('src.proj.MACHINE.emailable', True), \
                     patch('src.proj.util.web.emailer.Email.send', return_value=True) as email, \

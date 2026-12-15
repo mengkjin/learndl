@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.automation.machine_registration import register_machine
+from src.ops.machine_registration import register_machine
 from src.shared.machine_config import resolve_machine_profile
 from src.shared.project_root import checkout_python
 
@@ -25,7 +25,7 @@ class MachineRegistrationTest(unittest.TestCase):
         ):
             root = Path(directory)
             secret = root / '.secret'
-            with self.assertRaisesRegex(RuntimeError, 'src.automation.machine_registration'):
+            with self.assertRaisesRegex(RuntimeError, 'src.ops.machine_registration'):
                 resolve_machine_profile(secret)
             self.assertFalse(secret.exists())
             secret.mkdir()
@@ -41,7 +41,7 @@ class MachineRegistrationTest(unittest.TestCase):
     def test_explicit_binding_preserves_existing_configured_profile(self):
         with TemporaryDirectory() as directory, patch(
             'src.shared.machine_config.machine_identity', return_value=IDENTITY,
-        ), patch('src.automation.machine_registration.machine_identity', return_value=IDENTITY):
+        ), patch('src.ops.machine_registration.machine_identity', return_value=IDENTITY):
             root = Path(directory)
             production = root / 'production data'
             created = register_machine(root, name='research-node', production_root=production, updatable=True)
@@ -57,7 +57,7 @@ class MachineRegistrationTest(unittest.TestCase):
     def test_registration_supplies_the_interpreter_when_checkout_has_no_environment(self):
         with TemporaryDirectory() as directory, patch(
             'src.shared.machine_config.machine_identity', return_value=IDENTITY,
-        ), patch('src.automation.machine_registration.machine_identity', return_value=IDENTITY):
+        ), patch('src.ops.machine_registration.machine_identity', return_value=IDENTITY):
             root = Path(directory)
             python = Path(sys.executable)
             register_machine(root, name='research-node', python=python)
@@ -88,7 +88,7 @@ assert checkout_python(root) == sys.argv[2]
             shutil.copy2(ROOT / 'pyproject.toml', checkout)
             shutil.copytree(ROOT / 'configs', checkout / 'configs')
             shutil.copytree(ROOT / '.resources' / 'default_data', checkout / '.resources' / 'default_data')
-            command = [sys.executable, '-m', 'src.automation.launcher', 'register-machine',
+            command = [sys.executable, '-m', 'src.ops.launcher', 'register-machine',
                        '--name', 'test-blank', '--production-root', str(production)]
             register = subprocess.run(command, cwd=checkout, capture_output=True, text=True, timeout=30)
             self.assertEqual(register.returncode, 0, register.stderr + register.stdout)
@@ -116,7 +116,7 @@ LOG_FILE.write('written after import')
 assert LOG_FILE.log_file.is_file()
 assert not PATH.local.exists()
 
-from src.api.calls.files import ModelArchiveOperations
+from src.api.cli.files import ModelArchiveOperations
 
 assert ModelArchiveOperations._iter_current_models(print_paths=False) == []
 assert not PATH.model.exists()

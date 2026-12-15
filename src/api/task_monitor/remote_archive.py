@@ -14,8 +14,8 @@ from pathlib import Path
 from time import time
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from src.automation.artifact_exchange.core import Config, component
-from src.automation.artifact_exchange.share import TASK_LOGS
+from src.ops.artifact_exchange.core import Config, component
+from src.ops.artifact_exchange.share import TASK_LOGS
 from src.shared.file_ops import fsync_dir, real_tree
 from .remote_reader import RemoteCache, volume_segments
 from .remote_transport import handoff_path, task_key

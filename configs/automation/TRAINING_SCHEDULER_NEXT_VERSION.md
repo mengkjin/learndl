@@ -62,10 +62,10 @@ Operations → Training Scheduler Mode** in the CLI Hub. The same controls are
 available from the checkout.
 
 ```bash
-.venv/bin/python -m src.automation.scheduling.training_scheduler status
-.venv/bin/python -m src.automation.scheduling.training_scheduler mode observe
-.venv/bin/python -m src.automation.scheduling.training_scheduler mode unified
-.venv/bin/python -m src.automation.scheduling.training_scheduler mode legacy
+.venv/bin/python -m src.ops.scheduling.training_scheduler status
+.venv/bin/python -m src.ops.scheduling.training_scheduler mode observe
+.venv/bin/python -m src.ops.scheduling.training_scheduler mode unified
+.venv/bin/python -m src.ops.scheduling.training_scheduler mode legacy
 ```
 
 New installations start in `legacy`. The runtime status shows the active and

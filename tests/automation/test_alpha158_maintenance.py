@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.automation import maintenance_stages as stages, maintenance_work as work
-from src.automation.maintenance_jobs import alpha158 as job
-from src.automation.scheduling import data_maintenance as control
+from src.ops import maintenance_stages as stages, maintenance_work as work
+from src.ops.maintenance_jobs import alpha158 as job
+from src.ops.scheduling import data_maintenance as control
 
 __all__ = ['Alpha158MaintenanceTest']
 
@@ -50,7 +50,10 @@ class Alpha158MaintenanceTest(unittest.TestCase):
     def test_registration_and_upgrade_resume_on_frozen_calendar(self):
         task = next(item for item in work._continuous() if item.identity == 'alpha158_backfill')
         self.assertEqual(task.revision, job._REVISION)
-        self.assertEqual(task.handler, f'{job.__name__}:run')
+        from importlib import import_module
+
+        module, action = task.handler.split(':')
+        self.assertIs(getattr(import_module(module), action), job.run)
         self.assertEqual(task.stages, {'values': {'revision': 'v1', 'after': []}})
         stages.reconcile([task], 1, 'initial')
         reports = stages.StageReports()

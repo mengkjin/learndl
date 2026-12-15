@@ -16,7 +16,7 @@ learndl connects Chinese A-share market data, factor research, model training, p
 | --- | --- |
 | `src/proj/`, `src/shared/` | Project infrastructure and shared numerics and resources |
 | `src/data/`, `src/res/` | Data, factor research, models and portfolios |
-| `src/api/`, `src/automation/` | Application interfaces, monitoring, scheduling and maintenance |
+| `src/api/`, `src/ops/` | Application interfaces, monitoring, scheduling and maintenance |
 | `scripts/` | Numbered pipeline and maintenance entry points, including explicit hidden scripts |
 | `runs/` | Shell launchers, service installation and operational documentation |
 | `configs/algo/`, `configs/model/` | Per-algorithm and training framework settings |

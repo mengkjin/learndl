@@ -9,7 +9,7 @@
 # mode: shell
 
 from src.proj import CALENDAR
-from src.proj.util.script import ScriptTool
+from src.ops.tasks import ScriptTool
 
 @ScriptTool('weekly_update' , CALENDAR.update_to() , forfeit_if_done = True)
 def main(**kwargs):

@@ -348,7 +348,7 @@ class MonitorTests(unittest.TestCase):
         manager.restart_status.return_value = None
         manager.snapshots.return_value = [{'id': 'tasks', 'state': 'running', 'pid': 11, 'created': 10}]
         worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
-        with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
+        with (patch('src.ops.scheduling.config.runtime_dir', return_value=state),
               patch.object(auto_restart, 'service_code_changes', return_value=['changed.py']),
               portalocker.Lock(state / 'git-worker.lock', timeout=0)):
             worker.restart('head')
@@ -363,7 +363,7 @@ class MonitorTests(unittest.TestCase):
             'services': {'tasks': {'id': 'tasks', 'pid': 11, 'created': 10, 'state': 'failed'}},
         }
         worker = auto_restart._AutoRestart(manager, threading.Event(), threading.Lock())
-        with (patch('src.automation.scheduling.config.runtime_dir', return_value=state),
+        with (patch('src.ops.scheduling.config.runtime_dir', return_value=state),
               patch.object(auto_restart, 'STATE', state), patch.object(auto_restart, 'ROOT', state),
               patch.object(auto_restart, '_clean_head', return_value='head'),
               patch.object(auto_restart, 'service_code_changes', return_value=['changed.py'])):

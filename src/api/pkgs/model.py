@@ -23,7 +23,7 @@ __getattr__, __dir__, _legacy_exports = lazy_exports(
         'src.data': ('PreProcessorTask',),
         'src.proj': ('PATH', 'Logger', 'Proj'),
         'src.proj.util.filesys.ttl_cache': ('DiskTTLCache',),
-        'src.workflows.update_records': ('wrap_update',),
+        'src.ops.tasks.update_records': ('wrap_update',),
     },
 )
 
@@ -70,7 +70,7 @@ class ModelAPI:
           memory_usage: medium
         """
         from src.res.model.model_module.application import ArchivedPredictorModel, ModelPortfolioBuilder
-        from src.workflows.update_records import wrap_update
+        from src.ops.tasks.update_records import wrap_update
 
         wrap_update(cls.prepare_predict_data , 'prepare predict data')
         wrap_update(ArchivedPredictorModel.update , 'update predictors')
@@ -105,7 +105,7 @@ class ModelAPI:
         """Rebuild the local model dependency graph after an out-of-band change."""
         from src.proj import Logger
 
-        from src.automation.scheduling.model_update_health import refresh_dependencies
+        from src.ops.scheduling.model_update_health import refresh_dependencies
 
         graph = refresh_dependencies()
         if graph is None:
@@ -143,7 +143,7 @@ class ModelAPI:
         from src.res.model.model_module.application import ModelTrainer
         from src.proj import Logger, Proj
         from src.proj.util.filesys.ttl_cache import DiskTTLCache
-        from src.workflows.update_records import wrap_update
+        from src.ops.tasks.update_records import wrap_update
 
         if daily_update_component:
             record_entry = DiskTTLCache.get('daily_update', 'resume_testing')
@@ -173,7 +173,7 @@ class ModelAPI:
           memory_usage: medium
         """
         from src.res.model.model_module.application import ArchivedPredictorModel
-        from src.workflows.update_records import wrap_update
+        from src.ops.tasks.update_records import wrap_update
 
         wrap_update(cls.prepare_predict_data , 'prepare predict data')
         wrap_update(ArchivedPredictorModel.update , 'update predictors')
@@ -198,7 +198,7 @@ class ModelAPI:
           memory_usage: medium
         """
         from src.res.model.model_module.application import ArchivedPredictorModel
-        from src.workflows.update_records import wrap_update
+        from src.ops.tasks.update_records import wrap_update
 
         wrap_update(ArchivedPredictorModel.recalculate , 'recalculate all predictors' , start = start , end = end)
     
@@ -294,7 +294,12 @@ class ModelAPI:
         """
         from src.data import PreProcessorTask
 
-        PreProcessorTask.reconstruct(frame='fit' , confirm=confirm)
+        if confirm:
+            from src.api.cli.ask import AskFor
+
+            if not AskFor.Confirmation(title='Are you sure to update the preprocessed data?').valid:
+                return
+        PreProcessorTask.reconstruct(frame='fit', confirm=False)
 
     @classmethod
     def train_model(cls , module : str | None = None , short_test : bool | None = None , 
@@ -431,6 +436,9 @@ class ModelAPI:
         from src.proj import Proj
 
         assert schedule_name is not None , 'schedule_name is required'
+        from src.api.cli.resume import select_resume_directory
+
+        kwargs.setdefault('resume_selector', select_resume_directory)
         with Proj.vb.temporary_vb('max' if short_test else None):
             return ModelTrainer.schedule(schedule_name , short_test , start = start , end = end , resume = resume , **kwargs)
     

@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.api.task_monitor.model_update_history import mail_classification
-from src.automation.scheduling import model_update_notifications as notice
-from src.automation.scheduling.runtime import RunStore, deliver_timeout_events
+from src.ops.scheduling import model_update_notifications as notice
+from src.ops.scheduling.runtime import RunStore, deliver_timeout_events
 from src.shared.model_update_activity import MODEL_UPDATE
 
 
@@ -119,7 +119,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
     def test_short_test_eligibility_cancels_queued_work_and_old_continuation(self):
         import json
 
-        from src.automation.scheduling import idle_worklist, training_maintenance
+        from src.ops.scheduling import idle_worklist, training_maintenance
         from src.proj import PATH
         from src.res.model.runtime import model_update
 

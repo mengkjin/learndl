@@ -9,7 +9,7 @@
 
    ```bash
    cd ~/workspace/learndl
-   backup_dir=$( .venv/bin/python -c 'from src.automation.scheduling.backup_service import state_dir; import sys; sys.stdout.write(str(state_dir()))' )
+   backup_dir=$( .venv/bin/python -c 'from src.ops.scheduling.backup_service import state_dir; import sys; sys.stdout.write(str(state_dir()))' )
    (
      set -e
      cd runs/baidu_backup
@@ -65,7 +65,7 @@
 
 ```bash
 backup state-point --sample --at 42
-.venv/bin/python -m src.automation.launcher backup-state \
+.venv/bin/python -m src.ops.launcher backup-state \
   --base-sequence 42 --base-id <批次ID> --base-sha256 <清单SHA256> \
   --recovery-public <恢复公钥文件> --signing-private <签名私钥文件>
 backup state-publish --sample --at 42 --base-id <批次ID> --base-sha256 <清单SHA256> \
@@ -92,7 +92,7 @@ backup state-recover --sample --at 42 --state-sha256 <状态包SHA256> \
 使用已验收模型和已归档的一个交易日预测作基准。在隔离候选中用相同输入、模型权重和预测列复算，并保存两份 CSV 或 Parquet。表包含 `date`、`secid` 与预测值。复算前登记绝对和相对容差。
 
 ```bash
-.venv/bin/python -m src.automation.launcher backup-prediction-check \
+.venv/bin/python -m src.ops.launcher backup-prediction-check \
   --reference <基准预测> --recovered <隔离复算结果> --date <YYYYMMDD> \
   --column value --absolute <绝对容差> --relative <相对容差> --report <新报告.json>
 ```

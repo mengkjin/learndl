@@ -48,7 +48,7 @@ src/api/
 | Use case | Import |
 |----------|--------|
 | Pipeline scripts & notebooks | `from src.api.pkgs import DataAPI, ModelAPI, …` |
-| One-off CLI / UI quick actions | `from src.api.calls.files import ArchiveCurrentModel` |
+| One-off CLI / UI quick actions | `from src.api.cli.files import ArchiveCurrentModel` |
 | Launch Streamlit from shell | `uv run --frozen streamlit run src/api/interactive/launch.py` |
 | API console / endpoint adapter | `from src.api.util import APIEndpoint` |
 
@@ -84,7 +84,7 @@ Subclass `DirectCall` (`util/direct_call.py`) for imperative, often interactive
 operations launched from the UI quick-call buttons or `DirectCall.go()`:
 
 ```python
-from src.api.calls.app import LaunchApp
+from src.api.cli.app import LaunchApp
 LaunchApp.go()   # opens Streamlit via Shell.open
 ```
 
@@ -132,9 +132,9 @@ Reusable Streamlit primitives shared by the interactive app and endpoint forms:
 
 | Command | Target |
 |---------|--------|
-| `python -m src.automation.launcher cli` | Terminal menu via `DirectCallHub` |
-| `python -m src.automation.launcher streamlit` | Streamlit pipeline manager |
-| `python -m src.automation.launcher compare-models --help` | Standalone model comparison |
+| `python -m src.ops.launcher cli` | Terminal menu via `DirectCallHub` |
+| `python -m src.ops.launcher streamlit` | Streamlit pipeline manager |
+| `python -m src.ops.launcher compare-models --help` | Standalone model comparison |
 | `scripts/.core/0.run_api_endpoint.py` | In-process / queued execution of `APIEndpoint` callables |
 
 ---

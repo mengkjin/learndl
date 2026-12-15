@@ -54,7 +54,7 @@ class PreProcessorTask(Base.BasicUpdater):
         frame : Base.lit.DataBlockTimeFrame
             Use ``'predict'`` mode; otherwise use ``'fit'`` mode.
         confirm : bool
-            If True, will prompt for confirmation.
+            If True, require the caller to obtain confirmation before running.
         parser : argparse.ArgumentParser | None
             Pre-built parser (used when called from a parent script).
         data_types : list[str] | None
@@ -63,10 +63,8 @@ class PreProcessorTask(Base.BasicUpdater):
             If True, skip the "already updated" check.
         """
         if confirm: 
-            from src.proj.util.cli import AskFor
-            flag = AskFor.Confirmation(title = 'Are you sure to update the preprocessed data?')
-            if not flag.valid:
-                return Base.UpdateFlag.FAILED
+            cls.logger.warning('Preprocessing update requires confirmation at the entry point.')
+            return Base.UpdateFlag.FAILED
         
         if data_types is None:
             data_types = DATASET_PREDICT if frame == 'predict' else DATASET_FIT
@@ -96,7 +94,7 @@ class PreProcessorTask(Base.BasicUpdater):
             frame : Base.lit.DataBlockTimeFrame
                 Use ``'predict'`` mode; otherwise use ``'fit'`` mode.
             confirm : bool
-                If True, will prompt for confirmation.
+                If True, require the caller to obtain confirmation before running.
             data_types : list[str] | None
                 Explicit list of processor keys to update.  Defaults to enabled keys.
             indent : int
@@ -128,10 +126,10 @@ class PreProcessorTask(Base.BasicUpdater):
             frame : Base.lit.DataBlockTimeFrame
                 Use ``'predict'`` mode; otherwise use ``'fit'`` mode.
             confirm : bool
-                If True, will prompt for confirmation.
+                If True, require the caller to obtain confirmation before running.
             data_types : list[str] | None
                 Explicit list of processor keys to update.  Defaults to enabled keys.
         """
         return cls.recalculate(
-            frame = frame , confirm = confirm , data_types = data_types , 
+            start=20001001, end=20991231, frame=frame, confirm=confirm, data_types=data_types,
             indent = indent , vb_level = vb_level , force_update = force_update , **kwargs)

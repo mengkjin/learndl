@@ -24,7 +24,7 @@ class ResumePDFOptionsTest(TestCase):
 
     def test_script_accepts_interactive_metadata_and_both_option_spellings(self):
         from runpy import run_path
-        from src.tasks.recorder import BackendTaskRecorder
+        from src.ops.tasks.recorder import BackendTaskRecorder
 
         script = Path(__file__).resolve().parents[2] / 'scripts/1_autorun/4_resume_testing.py'
         for args in (['--test_plot', 'False', '--wait_async_save', 'False'],
@@ -35,7 +35,7 @@ class ResumePDFOptionsTest(TestCase):
                     captured.update(BackendTaskRecorder.parse_kwargs(options))
                 return record
             with (patch('sys.argv', [str(script), '--source', 'app', '--task_id', 'request-1', *args]),
-                  patch('src.proj.util.script.ScriptTool', return_value=decorate)):
+                  patch('src.ops.tasks.ScriptTool', return_value=decorate)):
                 run_path(str(script), run_name='__main__')
             self.assertIs(captured['test_plot'], False)
             self.assertIs(captured['wait_async_save'], False)
