@@ -21,7 +21,11 @@ class FinancialIndicatorsTest(unittest.TestCase):
         self.assertFalse(tasks & {'financial_indicators_2025', 'financial_pit_920985'})
         inventory = set().union(*financial_replay._groups(False).values())
         self.assertTrue({'liab_equ', 'liab_ta', 'ta_equ'} <= inventory)
-        self.assertTrue(set().union(*job._INPUTS.values()) <= inventory)
+        fcfe_inventory = set(financial_replay._groups(True)['values'])
+        self.assertEqual(fcfe_inventory, set(job._INPUTS['fcfe']))
+        self.assertTrue(fcfe_inventory.isdisjoint(inventory))
+        indicators = set().union(*(names for field, names in job._INPUTS.items() if field != 'fcfe'))
+        self.assertLessEqual(indicators, inventory)
 
     def test_frozen_scope_uses_only_disputes_at_the_highest_flag(self):
         raw = pd.DataFrame(dict(secid=[920985, 920985, 920030, 920030, 1, 1], ann_date=20250425,
