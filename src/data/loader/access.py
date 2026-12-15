@@ -72,7 +72,7 @@ class DateDataAccess(Base.BoundLogger , metaclass=Base.SingletonABC):
         """
 
     def db_loads_callback(self , df : pd.DataFrame , db_src : str , db_key : str):
-        """when DB.loads is called with fill_datavendor=True , this function will be called to add the data to the collection"""
+        """Populate collections from an already loaded data frame."""
 
     def clear_all(self):
         """clear all the data in the collection"""

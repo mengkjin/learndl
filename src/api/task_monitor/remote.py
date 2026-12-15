@@ -88,8 +88,6 @@ def publish_once() -> int:
     private.mkdir(parents=True, exist_ok=True)
     try:
         with portalocker.Lock(str(private / 'publish.lock'), timeout=0):
-            publisher = Publisher(config.shared_root, config.state, config.source_host,
-                                  cleanup=config.task_log_cleanup)
             state_path = private / 'state.json'
             state = json.loads(state_path.read_text()) if state_path.exists() else {'tasks': {}}
             pending_ids = {json.loads(path.read_text())['task_id'] for path in (private / 'pending').glob('*.json')}
@@ -99,7 +97,12 @@ def publish_once() -> int:
             health = json.loads(heartbeat.read_text()) if heartbeat.exists() else {}
             health.update(status='running', last_attempt=time.time())
             atomic_json(heartbeat, health)
+            from src.automation.scheduling.host_status import publish_host_status
+
+            business = {}
             try:
+                publisher = Publisher(config.shared_root, config.state, config.source_host,
+                                      cleanup=config.task_log_cleanup)
                 sampled_at = time.time()
                 publish(ROOT, repository.runtime_dir, config)
                 from src.automation.artifact_exchange.share import RUNTIME_STATE
@@ -136,12 +139,11 @@ def publish_once() -> int:
                 health.update(status='error', error=f'{type(exc).__name__}: {exc}', finished_at=time.time())
                 atomic_json(heartbeat, health)
                 raise
-            health.update(status='complete', error=None, last_success_at=packet['sampled_at'], finished_at=time.time())
-            atomic_json(heartbeat, health)
-            # Sample after the established publication so GPU probe failures do not delay its heartbeat.
-            from src.automation.scheduling.host_status import publish_host_status
-
-            publish_host_status(config, ROOT, repository.runtime_dir, private, business=business or {})
+            else:
+                health.update(status='complete', error=None, last_success_at=packet['sampled_at'], finished_at=time.time())
+                atomic_json(heartbeat, health)
+            finally:
+                publish_host_status(config, ROOT, repository.runtime_dir, private, business=business or {})
             from src.automation.remote_operations.service import mailbox_tick
 
             mailbox_tick(config)

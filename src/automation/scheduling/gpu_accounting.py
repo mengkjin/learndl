@@ -175,7 +175,7 @@ def _publish(ledger: Ledger, folder: Path, host: str, at: int, error: str) -> No
                                                       'rows': rows, 'trace': trace, 'error': error})
 
 
-def collect_gpu_time(resource: ResourceSnapshot, runtime: Path, folder: Path, host: str, *,
+def collect_gpu_time(resource: ResourceSnapshot, runtime: Path, folder: Path | None, host: str, *,
                      evidence: object = None) -> bool:
     """Use existing metrics once, and up to one device-wide process query."""
     try:
@@ -217,7 +217,8 @@ def collect_gpu_time(resource: ResourceSnapshot, runtime: Path, folder: Path, ho
         ledger = Ledger(storage / 'ledger.sqlite', source_host=host)
         ledger.record(draws, at=at, monotonic=tick, boot=boot,
                       absent_reason=resource.gpu_error or 'device_missing')
-        _publish(ledger, folder, host, at, resource.gpu_error or ('' if cards else 'device_missing'))
+        if folder is not None:
+            _publish(ledger, folder, host, at, resource.gpu_error or ('' if cards else 'device_missing'))
         return True
     except (OSError, ValueError, sqlite3.Error, RuntimeError, psutil.Error) as exc:
         # Remote publisher workers are short-lived. Use the sampling clock for a

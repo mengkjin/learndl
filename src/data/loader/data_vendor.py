@@ -19,11 +19,10 @@ import polars as pl
 from functools import cached_property
 from typing import Literal , TypeAlias
 
-from src.proj import CALENDAR , Proj , DB , Const , Base , Dates , PATH
+from src.proj import CALENDAR , Proj , DB , Const , Base , Dates
 from src.data.util import DataBlock , INFO
 
-from .financial_data import BS , IS , CF , INDI , FINA , FDataAccess , FinData , DiffMethod, financial_change
-from .financial_supplements import FinancialSupplements
+from .financial_data import BS , IS , CF , INDI , FINA , FinData , DiffMethod, financial_change
 from .analyst import ANALYST
 from .min_kline import MKLINE
 from .model_data import RISK
@@ -76,13 +75,8 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
     CUSTOM_DATA = {}
     
     def __init__(self , * , indent: int = 1 , vb_level: int = 2 , **kwargs):
-        """Initialise per-date caches and load reviewed financial filings."""
+        """Initialise per-date caches."""
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
-        FDataAccess.supplements = FinancialSupplements(
-            PATH.resource / 'default_data' / 'supplement' / 'financial',
-            {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (self.BS, self.IS, self.CF, self.INDI)},
-            issuers=PATH.resource / 'default_data' / 'mapping' / 'financial' / 'issuer_history.csv',
-        )
         # Protects ``day_secids`` and lazy ``_block_*`` attrs (parallel factor updates).
         self._lock = threading.Lock()
         self.initiated = False
@@ -163,7 +157,7 @@ class DataVendor(Base.BoundLogger , metaclass=Base.Singleton):
             return self.day_secids[date]
 
     def db_loads_callback(self , df : pd.DataFrame | pl.DataFrame , db_src : str , db_key : str) -> None:
-        """Receive bulk-loaded trade data from ``DB.loads`` and forward it to ``TRADE``'s cache."""
+        """Receive bulk-loaded trade data and forward it to ``TRADE``'s cache."""
         if not db_src == 'trade' or len(df) == 0:
             return
         for data_type , data_key  in self.TRADE.DB_KEYS.items():

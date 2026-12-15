@@ -1,6 +1,7 @@
 /* Explicit remote research actions using the existing paired transport. */
 function mountRemoteResearch(section, {api, language}) {
   let host, plans = [], after, busy = false, last, training, error, result, pendingTraining;
+  let retryChannels;
   let pause, preview, reportRequest, localReport, modelDeliveries = [];
   const title = section.querySelector('h2');
   const content = section.lastElementChild;
@@ -31,7 +32,7 @@ function mountRemoteResearch(section, {api, language}) {
       for (const plan of value.plans) if (!plans.some(row => row.plan === plan.plan)) plans.push(plan);
       after = value.next;
     }
-    if (pendingTraining === receipt.id && receipt.state === 'rejected') {
+    if (pendingTraining === receipt.id && ['succeeded','rejected','unavailable'].includes(receipt.state)) {
       pendingTraining = null;
       remember();
     }
@@ -53,21 +54,28 @@ function mountRemoteResearch(section, {api, language}) {
     error = '';
     render();
     try {
+      if (payload.request_id) {
+        last = payload.request_id;
+        remember();
+      }
       const reply = await api('remote-research', {host:target, ...payload});
       if (host !== target) return;
       if (reply.request_id) {
         last = reply.request_id;
         if (payload.operation === 'training.submit') pendingTraining = reply.status === 'denied' ? null : reply.request_id;
-        if (reply.status === 'denied' && reply.request_id === pendingTraining) pendingTraining = null;
+        if (['denied','expired'].includes(reply.status) && reply.request_id === pendingTraining) pendingTraining = null;
         remember();
       }
-      if (!reply.receipt) result = {code:reply.status || 'pending', request_id:last};
+      if (!reply.receipt) result = {code:reply.status || 'pending', request_id:last,
+        reason:reply.reason === 'syncthing_unavailable' ?
+          t('同步目录不可用，请查询原单或通过 SSH 补投。','Syncthing unavailable. Check the original request or retry over SSH.') : reply.reason};
       if (reply.request_id && ['analysis.ic','diagnostic.collect'].includes(payload.operation)) {
         reportRequest = reply.request_id;
         remember();
       }
       localReport = reply.local_report;
       modelDeliveries = reply.training_deliveries || [];
+      retryChannels = reply.retry_channels;
       showReceipt(reply.receipt);
     } catch (failure) {
       if (host === target) error = failure.message;
@@ -97,8 +105,12 @@ function mountRemoteResearch(section, {api, language}) {
     }
     if (last) {
       form.append(button(t('查原回执','Check original receipt'), () => action({request_id:last})));
-      if (!result || ['uncertain','pending'].includes(result.code)) {
+      if ((!result || ['uncertain','pending'].includes(result.code)) && retryChannels?.length !== 0) {
         form.append(button(t('补投同一请求','Retry original request'), () => action({request_id:last,resend:true})));
+        for (const channel of retryChannels || []) {
+          form.append(button(channel === 'ssh' ? t('通过 SSH 补投','Retry over SSH') :
+            t('通过 Syncthing 补投','Retry over Syncthing'), () => action({request_id:last,resend:true,channel})));
+        }
       }
     }
     if (training) form.append(button(t('查询训练进度','Check training progress'),
@@ -191,6 +203,7 @@ function mountRemoteResearch(section, {api, language}) {
     host = value;
     section.hidden = !host;
     plans = []; after = null; result = null; error = ''; pause = null; preview = null; localReport = null; modelDeliveries = [];
+    retryChannels = undefined;
     last = null; training = null; pendingTraining = null; reportRequest = null;
     if (host) {
       try {

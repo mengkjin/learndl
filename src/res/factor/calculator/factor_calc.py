@@ -3,6 +3,8 @@ Base factor calculator class for the project
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .validation import validate_cross_section, validate_factor_dates, validate_pooling_weights
 import numpy as np
 import pandas as pd
@@ -17,6 +19,7 @@ from pathlib import Path
 from typing import Any  , Literal , TypeAlias
 from collections.abc import Callable, Generator, Sequence
 
+from src.shared.class_property import class_property
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.proj.db.io.output_lock import output_lock
 from src.proj.util.functional.parallel import parallel
@@ -133,7 +136,6 @@ class _FactorDBKey:
 
 class _FactorCalendar:
     """calendar of factor"""
-    _dates = CALENDAR.range(Const.Factor.UPDATE.init_date , None , 'td')
 
     def __init__(self , method : FactorCalendarType = 'calendar'):
         self.method = method
@@ -145,7 +147,7 @@ class _FactorCalendar:
         update_step = getattr(owner, 'update_step') if self.method == 'update' else 1
         
         assert update_step > 0 , f'update_step should be greater than 0 for {owner.__qualname__} , but got {update_step}'
-        dates = Dates(self._dates[::update_step])
+        dates = Dates(CALENDAR.range(Const.Factor.UPDATE.init_date, None, 'td', step=update_step))
         dates = dates.slice(init_date , final_date)
         if self.method == 'update':
             dates = dates.intersect(Dates(Const.Factor.UPDATE.start , Const.Factor.UPDATE.end))
@@ -276,7 +278,12 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     """base class of factor calculator"""
     init_date   : int = -1
     final_date  : int = 99991231
-    update_step : int = Const.Factor.UPDATE.step
+    if TYPE_CHECKING:
+        update_step: int
+    else:
+        @class_property
+        def update_step() -> int:
+            return Const.Factor.UPDATE.step
     category1   : Base.lit.FactorCategory1 | Any = None
     description : str = ''
     updatable = True

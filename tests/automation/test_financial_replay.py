@@ -21,6 +21,18 @@ __all__ = []
 
 
 class ReplayTest(unittest.TestCase):
+    def test_rebuild_preserves_checkpoint_identity(self):
+        from src.automation.scheduling.data_maintenance import Checkpoint
+        from src.data.preprocess import nightly_rebuild
+
+        guard = Mock(spec=Checkpoint, side_effect=InterruptedError)
+        ledger = SimpleNamespace(guard=guard, prefix='test')
+        with (patch.object(nightly_rebuild.PrePros, 'get_processor', return_value=object()),
+              self.assertRaises(InterruptedError)):
+            job.rebuild_block(ledger, 'test', 'fit', 'quality', repair_dates={20250829})
+        guard.assert_called_once()
+        self.assertEqual(guard.call_args.kwargs, {'item': 'fit/quality/check_existing'})
+
     def setUp(self):
         self.db = self.enterContext(closing(sqlite3.connect(':memory:')))
         self.guard = Mock()

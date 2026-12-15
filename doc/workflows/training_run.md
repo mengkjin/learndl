@@ -12,6 +12,8 @@ On a configured CUDA server, fit stages check CUDA in a fresh process before pre
 
 The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)` in `src.api.pkgs`. Follow `configs/strategy/MODEL_LIFECYCLE.md` for resume, exploratory modes and promotion, and `configs/automation/README.md` for scheduled worklists. Resume requires selecting the intended existing build and compatible configuration.
 
+Automatic research resume skips registered production directories. Signed remote requests recheck the selected build before preparing model files, including test-only runs. See [remote training](../../configs/automation/README.md#一次性远程研究训练).
+
 Use `resume: true` with `resume_build` in a worklist to select an exact saved model, build name and fingerprint. If a transfer chain would overwrite a completed node, the run stops before modifying the node manifest. Use `after` to evaluate a dependent model only after its prerequisite succeeds at the current revision.
 
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.

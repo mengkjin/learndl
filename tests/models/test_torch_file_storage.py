@@ -54,8 +54,10 @@ from src.proj import PATH
 from src.res.model.runtime.storage.torch_file import TorchFileStorage
 
 PATH.minibatch = Path(sys.argv[1])
+(PATH.minibatch / 'imported').touch()
 storage = TorchFileStorage()
 storage.real_path('train.0').write_bytes(b'partial data')
+(PATH.minibatch / 'written').touch()
 sys.stdin.read()
 """
         with tempfile.TemporaryDirectory() as root, patch.object(PATH, 'minibatch', Path(root)):
@@ -66,15 +68,20 @@ sys.stdin.read()
             legacy_path.touch()
             child = subprocess.Popen([sys.executable, '-c', script, root], stdin=subprocess.PIPE)
             try:
-                deadline = time.monotonic() + 20
-                paths = []
-                while time.monotonic() < deadline and child.poll() is None:
-                    paths = [path for path in (Path(root) / 'runs').glob('batch-*/train.0.pt')
-                             if path != live_path]
-                    if paths:
-                        break
-                    time.sleep(.05)
+                # Cold torch imports can exceed the cache creation budget on busy hosts.
+                for stage, timeout in (('imported', 120), ('written', 20)):
+                    marker = Path(root) / stage
+                    deadline = time.monotonic() + timeout
+                    while not marker.exists():
+                        self.assertIsNone(child.poll(), f'Child exited before {stage}')
+                        if time.monotonic() >= deadline:
+                            self.fail(f'Timed out waiting for child stage {stage}')
+                        time.sleep(.05)
+                paths = [path for path in (Path(root) / 'runs').glob('batch-*/train.0.pt')
+                         if path != live_path]
                 self.assertEqual(len(paths), 1)
+                self.assertEqual(paths[0].read_bytes(), b'partial data')
+                self.assertIsNone(child.poll())
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -93,10 +100,11 @@ sys.stdin.read()
         with (tempfile.TemporaryDirectory() as root, patch.object(PATH, 'minibatch', Path(root)),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
               patch('src.automation.artifact_exchange.research.model_run', return_value=nullcontext())):
-            config = SimpleNamespace(mem_storage=False, model_name='test')
+            config = SimpleNamespace(mem_storage=False, model_name='test', input_hidden_types=[])
             data = DataModule(config)  # type: ignore[arg-type]
             trainer = Mock(data=data, config=config, base_path=SimpleNamespace(base=Path(root) / 'model'),
-                           queue_of_stages=['fit', 'test'])
+                           queue_of_stages=['fit', 'test'], _resume_build=None, deferred_saves=None,
+                           callback=SimpleNamespace(callbacks=[]), record=SimpleNamespace(retrained_models=[]))
             trainer.model_phase_log.side_effect = lambda _: nullcontext()
             directory = data.storage.real_path('train.0').parent
 

@@ -24,7 +24,8 @@ __all__ = ["MarketDailyRiskUpdater"]
 class MarketDailyRiskUpdater(BasicCustomUpdater):
     """Registered updater for market-level daily risk features."""
 
-    START_DATE = max(20100101, DB.min_date("trade", "5min", use_alt=True))
+    START_DATE = 20100101
+    SOURCE_DATE_FLOOR = ('trade', '5min')
     DB_SRC = "market_daily"
     DB_KEY = "risk"
 

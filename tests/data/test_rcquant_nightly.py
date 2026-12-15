@@ -749,7 +749,7 @@ class NightlyTest(unittest.TestCase):
             calculate.assert_not_called()
         for frame in ('fit', 'predict'):
             for block in ('minc', 'mincr'):
-                blocks.assert_any_call(self.job, rev, frame, block)
+                blocks.assert_any_call(self.job, rev, frame, block, repair_bounds=None)
 
     def test_nightly_quota_and_cutoff_use_timestamped_stderr(self):
         first = Mock(return_value=('quota deferred', 'RcQuant quota exceeded earlier today'))

@@ -8,6 +8,7 @@ from contextlib import ExitStack
 import pandas as pd
 from src.data.util.prices import adjusted as prices
 from src.proj import Dates
+from tests.calendar_fixture import historical_calendar
 
 
 class PriceChainTest(unittest.TestCase):
@@ -111,6 +112,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(),original)
 
     def test_gap_is_not_treated_as_a_holiday_or_new_seed(self):
+        self.enterContext(historical_calendar())
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
         self.raw(20050104)
@@ -186,6 +188,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertEqual(output.read_bytes(), original)
 
     def test_query_does_not_scan_behind_existing_predecessor(self):
+        self.enterContext(historical_calendar())
         self.raw(20041230, (1, 2), (10., 20.))
         self.raw(20041231)
         self.raw(20050104)
@@ -200,6 +203,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertEqual(result.loc[2, 'close'], 20.)
 
     def test_missing_ancestor_behind_existing_predecessor_is_not_scanned(self):
+        self.enterContext(historical_calendar())
         self.raw(20041230, (1, 2), (10., 20.))
         self.raw(20041231)
         self.raw(20050104)

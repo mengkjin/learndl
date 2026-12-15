@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import time
@@ -22,6 +23,22 @@ __all__ = []
 
 
 class StorageServiceTest(unittest.TestCase):
+    def test_failed_publication_keeps_previous_private_record(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'storage.json'
+            storage._publish_record(path, 'http://localhost/old')
+            old = path.read_bytes()
+            self.assertEqual(json.loads(old)['url'], 'http://localhost/old')
+            if os.name != 'nt':
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with patch.object(Path, 'replace', side_effect=OSError('publish failed')):
+                with self.assertRaisesRegex(OSError, 'publish failed'):
+                    storage._publish_record(path, 'http://localhost/new')
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            storage._publish_record(path, 'http://localhost/new')
+            self.assertEqual(json.loads(path.read_bytes())['control'], 'http://localhost/new/scan')
+
     def test_progress_snapshot_email_and_overlap(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

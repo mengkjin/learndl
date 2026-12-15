@@ -22,7 +22,7 @@ from src.proj.util.cli.session import (
 from src.proj.util.cli.help_context import AskHelpContext, print_ask_help, set_ask_help_context
 from src.proj.util.cli.script_params import prompt_script_kwargs, run_script_interactive
 from src.proj.util.cli.script_session import as_script_main
-from src.proj.util.script.param_schema import ScriptParamSchema
+from src.tasks.param_schema import ScriptParamSchema
 
 __all__ = [
     'AskFor',

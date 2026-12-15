@@ -156,7 +156,7 @@ def candidate(store: RunStore, *, only: str | None = None, options: dict | None 
 
 
 def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | None = None,
-               options: dict | None = None) -> dict | None:
+               options: dict | None = None, queued_id: str | None = None) -> dict | None:
     from src.res.model.workflow.worklist_state import WorklistState
     from src.res.model.workflow.worklists import reference_for
     from .recovery import recovery_plan, record
@@ -178,7 +178,7 @@ def _candidate(store: RunStore, worklist: dict, schedules: dict, *, only: str | 
             continue
         key = version(revisions)
         latest = next((run for run in reversed(attempts) if run['task'] == name and run['version'] == key
-                       and run['phase'] != 'deferred'), None)
+                       and run['phase'] != 'deferred' and run.get('id') != queued_id), None)
         if latest and latest.get('suppress_auto_recovery') and not latest.get('retry_allowed'):
             continue
         recovery = {}
@@ -238,6 +238,12 @@ def dispatch(options: dict, store: RunStore | None = None) -> dict:
         return {'idle_worklist': str(exc)}
 
 
+def _gpu_waiting(request: dict) -> dict:
+    return {'gpu_waiting': {'queued_id': request['id'], 'version': request['version'],
+                            'cuda_visible': os.environ.get('CUDA_VISIBLE_DEVICES', '0').split(',')[0].strip(),
+                            'checked_at': time.time()}}
+
+
 def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = None,
               blocked_resumes: frozenset[str] = frozenset(), admit_update_resumes: bool = True) -> dict:
     from . import model_lifecycle
@@ -252,7 +258,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         _defer_retired_requests(store)
         research_paused = research_pause.active() is not None
         observed_rl = None if research_paused else rl.observe(store, throttle=True)
-        resumed_rl = rl.paused_candidate(store) if not research_paused and mode == 'unified' and rl.settings().get('enabled') else None
+        resumed_rl = rl.paused_candidate(store) if not research_paused and rl.settings().get('enabled') else None
         rl_request = resumed_rl or observed_rl
         # Superseded queues are deferrals, not attempted training. Running jobs
         # keep their exact snapshot even if the configuration changes.
@@ -276,6 +282,15 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
             scheduler.automatic_kind(run) in ('rl', 'non_production') and run['phase'] != 'queued' for run in active))
         if active and not yielding:
             rl.waiting(store, 'another idle training is queued or active')
+            queued = active[0]
+            if (len(active) == 1 and not blocker and not research_paused and queued['phase'] == 'queued'
+                    and not queued.get('task_kind') and not queued.get('blocked_by')
+                    and not queued.get('suppress_auto_recovery') and queued.get('task') in schedules
+                    and not idle_reason(options)):
+                eligible = _candidate(store, worklist, schedules, only=queued['task'], options=options,
+                                      queued_id=queued['id'])
+                if eligible and eligible['version'] == queued['version']:
+                    diagnostics.update(_gpu_waiting(queued))
             return {'idle_worklist': 'queued or active', **diagnostics}
         if blocker:
             reason = f'waiting for {blocker["kind"]}'
@@ -307,9 +322,7 @@ def _dispatch(options: dict, store: RunStore, *, non_production: dict | None = N
         _queue(request, store, options)
         waiting_gpu = {}
         if request is model_request and not yielding:
-            waiting_gpu = {'gpu_waiting': {'queued_id': request['id'], 'version': request['version'],
-                           'cuda_visible': os.environ.get('CUDA_VISIBLE_DEVICES', '0').split(',')[0].strip(),
-                           'checked_at': time.time()}}
+            waiting_gpu = _gpu_waiting(request)
         return {'queued': request['task'], 'version': request['version'], **diagnostics, **waiting_gpu}
 
 
@@ -512,7 +525,7 @@ def worker() -> int:
                 elif request.get('task_kind') == 'rl_experiment':
                     from . import rl_experiment as rl
                     next_candidate = (rl.paused_candidate(store) if request.get('rl_paused_parent')
-                                      and mode == 'unified' and rl.settings().get('enabled') else rl.observe(store))
+                                      and rl.settings().get('enabled') else rl.observe(store))
                 else:
                     next_candidate = candidate(store, options=options) if options.get('enabled') else None
                 if (others or idle_reason(options, continuation=request.get('task_kind') == maintenance.TASK)

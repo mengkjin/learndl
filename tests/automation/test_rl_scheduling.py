@@ -259,6 +259,13 @@ class RLSchedulingTest(unittest.TestCase):
         self.assertEqual(resumed['rl_logical_id'], first['id'])
         self.assertEqual(resumed['rl_paused_parent'], first['id'])
         self.assertEqual(resumed['config'], first['config'])
+        from src.automation.scheduling import training_scheduler
+        for mode in ('legacy', 'observe', 'unified'):
+            with self.subTest(mode=mode), patch.object(training_scheduler, 'policy', return_value=(mode, False)):
+                idle.dispatch(self.options, self.store)
+                queued = self.store.owned(idle.OWNER)[-1]
+                self.assertEqual(queued['rl_paused_parent'], first['id'])
+                self.store.put(queued | {'phase': 'deferred'})
         self.store.put(resumed | dict(id='resumed-rl', owner=idle.OWNER, phase='complete', queued_at=3, started_at=4))
         self.assertIsNone(rl.paused_candidate(self.store))
 

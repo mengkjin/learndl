@@ -119,7 +119,7 @@ class TradeDataAccess(DateDataAccess):
         return dates.max if dates else -1
 
     def db_loads_callback(self , df : pd.DataFrame , db_src : str , db_key : str):
-        """when DB.loads is called with fill_datavendor=True , this function will be called to add the data to the collection"""
+        """Populate collections from an already loaded data frame."""
         if df.empty or db_src != self.DB_SRC:
             return
         for data_type , data_key  in self.DB_KEYS.items():

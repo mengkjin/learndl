@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from src.proj import Const , Base
-from src.res.factor.core import Portfolio
+from ..classes import Portfolio
 from src.res.factor.core.stats import eval_cum_ret , eval_drawdown , eval_uncovered_max_drawdown
 
 from .portfolio_accountant import PortfolioAccount , AccountInputType

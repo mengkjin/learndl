@@ -3,7 +3,8 @@ Application functions for the data module , includes:
 - get a sample of realistic / random batch_input
 """
 from __future__ import annotations
-from src.res.model.runtime import ModelConfig , BatchInput
+from ..config.config import ModelConfig
+from ..core.batch import BatchInput
 from .data_module import DataModule
 
 __all__ = ['get_realistic_batch_data' , 'get_random_batch_data']

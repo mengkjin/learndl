@@ -76,7 +76,7 @@ def _read_filings(path: Path) -> Iterator[tuple[_FilingScope, dict[str, object]]
 
 
 class FinancialSupplements:
-    """Index reviewed filings and field corrections at startup."""
+    """Index reviewed filings and field corrections."""
 
     def __init__(self, root: Path, announcement_fields: dict[str, str], *, issuers: Path | None = None):
         self._aliases: list[tuple[int, int, int]] = []

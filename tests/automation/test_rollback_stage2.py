@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+from shutil import copyfile
 from typing import Literal
 import subprocess
 import sys
@@ -180,7 +181,11 @@ def _setup(base: Path) -> None:
     store = Store(directory)
     priority.initialize(store)
     channels.initialize(store)
+    calendar_source = DB.path('information', 'calendar')
     with _environment(base):
+        calendar = DB.path('information', 'calendar')
+        calendar.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(calendar_source, calendar)
         for day, close in zip(_DAYS, (10., 11., 14.), strict=True):
             for table in _DAILY:
                 source, key = table.split('/')

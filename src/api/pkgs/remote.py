@@ -57,16 +57,17 @@ class RemoteAPI:
         if expected_host != client.peer.server:
             raise ProtocolError('Remote target does not match the pairing')
         receipt = client.status(request_id)
-        return {'receipt': receipt, 'local_report': client.report_from_receipt(receipt),
+        return {'receipt': receipt, 'retry_channels': () if receipt else client.retry_channels(request_id),
+                'local_report': client.report_from_receipt(receipt),
                 'training_deliveries': client.training_deliveries(receipt)}
 
     @classmethod
-    def resend(cls, request_id: str, *, expected_host: str, prefer_ssh: bool = False) -> Delivery:
+    def resend(cls, request_id: str, *, expected_host: str, prefer_ssh: bool | None = None) -> Delivery:
         """Retry the original envelope only, retaining explicit server denials."""
         client = OperationsClient(Config.load())
         if expected_host != client.peer.server:
             raise ProtocolError('Remote target does not match the pairing')
-        return client.deliver(request_id, prefer_ssh=prefer_ssh)
+        return client.deliver(request_id, prefer_ssh=prefer_ssh, require_channel=prefer_ssh is not None)
 
     @classmethod
     def status(cls, request_id: str, *, expected_host: str | None = None) -> Receipt | None:

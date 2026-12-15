@@ -17,6 +17,7 @@ import shlex
 from dataclasses import dataclass
 from src.proj import Base , Options  # noqa
 from src.tasks import ScriptRunner , ScriptParamInput , TaskItem
+from src.tasks.param_schema import ScriptParamSchema
 from src.proj.util.shell.util.argparse import unknown_args
 from src.proj.util.script.param_codec import (
     option_to_value as codec_option_to_value,
@@ -240,7 +241,14 @@ class ParamInputsForm:
     @classmethod
     def from_runner(cls , runner : ScriptRunner , cache : ParamCache | None = None, item : TaskItem | None = None) -> ParamInputsForm:
         """Create a :class:`ParamInputsForm` from a :class:`ScriptRunner`."""
-        widgets = [WidgetParamInput.from_script_param_input(runner.script_key, p) for p in runner.header.get_param_inputs()]
+        schema = ScriptParamSchema.from_source(runner.script)
+        if schema is None:
+            schema = ScriptParamSchema.from_script(runner.script)
+        widgets = []
+        for param in schema.params:
+            widget = WidgetParamInput.from_script_param_input(runner.script_key, param)
+            widget.default = schema.effective_default(param)
+            widgets.append(widget)
         return cls(runner.script_key, widgets, cache, item)
 
     @classmethod

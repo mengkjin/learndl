@@ -2,6 +2,8 @@
 Basic portfolio utilities for Factor Model Portfolio
 """
 from __future__ import annotations
+
+import enum
 import pandas as pd
 import numpy as np
 
@@ -17,6 +19,10 @@ from src.res.factor.core import (
 
 __all__ = ['BasicCreatorConfig' , 'BasicPortfolioCreator']
 
+class _DefaultValue(enum.Enum):
+    CONFIG = enum.auto()
+
+
 class BasicCreatorConfig:
     """
     Config for Generator of Basic Portfolio
@@ -27,23 +33,26 @@ class BasicCreatorConfig:
         self , 
         sorter : Base.alias.NamesType = None , 
         screener : Base.alias.NamesType = None , 
-        n_best : int = Const.Factor.FMP.creator['generator']['n_best'] , 
-        turn_control : float = Const.Factor.FMP.creator['generator']['turn_control'] , 
-        buffer_zone : float = Const.Factor.FMP.creator['generator']['buffer_zone'] , 
-        no_zone : float = Const.Factor.FMP.creator['generator']['no_zone'] , 
-        indus_control : float = Const.Factor.FMP.creator['generator']['indus_control'] , 
-        screen_ratio : float = Const.Factor.FMP.creator['generator']['screen_ratio'] , 
+        n_best : int | _DefaultValue = _DefaultValue.CONFIG ,
+        turn_control : float | _DefaultValue = _DefaultValue.CONFIG ,
+        buffer_zone : float | _DefaultValue = _DefaultValue.CONFIG ,
+        no_zone : float | _DefaultValue = _DefaultValue.CONFIG ,
+        indus_control : float | _DefaultValue = _DefaultValue.CONFIG ,
+        screen_ratio : float | _DefaultValue = _DefaultValue.CONFIG ,
         **kwargs
     ):
-        self.n_best = n_best
-        self.turn_control = turn_control
-        self.buffer_zone = buffer_zone
-        self.no_zone = no_zone
-        self.indus_control = indus_control
+        defaults = Const.Factor.FMP.creator['generator'] if _DefaultValue.CONFIG in (
+            n_best, turn_control, buffer_zone, no_zone, indus_control, screen_ratio,
+        ) else {}
+        self.n_best = defaults['n_best'] if n_best is _DefaultValue.CONFIG else n_best
+        self.turn_control = defaults['turn_control'] if turn_control is _DefaultValue.CONFIG else turn_control
+        self.buffer_zone = defaults['buffer_zone'] if buffer_zone is _DefaultValue.CONFIG else buffer_zone
+        self.no_zone = defaults['no_zone'] if no_zone is _DefaultValue.CONFIG else no_zone
+        self.indus_control = defaults['indus_control'] if indus_control is _DefaultValue.CONFIG else indus_control
         self.kwargs = kwargs
         self.sorter : list[str] = Base.ensure_name_list(sorter , []) or ['self']
         self.screener : list[str] = Base.ensure_name_list(screener , [])
-        self.screen_ratio : float = screen_ratio
+        self.screen_ratio : float = defaults['screen_ratio'] if screen_ratio is _DefaultValue.CONFIG else screen_ratio
         assert 'self' in (self.sorter + self.screener) , f'sorter or screener must contain "self" , but got {sorter} and {screener}'
         
     def __repr__(self):

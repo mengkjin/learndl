@@ -11,8 +11,7 @@ __all__ = [
     'run',
 ]
 
-from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 import os
@@ -24,6 +23,7 @@ import portalocker
 import yaml
 
 from src.automation.scheduling.nightly_window import load_window, manual_nightly_slot
+from src.proj.log.date_plan import log_date_plan as log_date_plan
 from src.proj import Logger, MACHINE, PATH
 
 def _disk_reserve_gib() -> int:
@@ -34,23 +34,6 @@ def _disk_reserve_gib() -> int:
 
 
 disk_reserve_gib = _disk_reserve_gib
-
-
-def log_date_plan(label: str, dates_by_name: Mapping[str, Sequence[int]], *, unit: str = 'trading days') -> None:
-    """Log targets together when their date ranges and counts match."""
-    ranges: dict[tuple[int, int, int], list[str]] = defaultdict(list)
-    complete = []
-    for name, days in sorted(dates_by_name.items()):
-        if len(days):
-            ranges[min(days), max(days), len(days)].append(name)
-        else:
-            complete.append(name)
-    for (first, last, count), names in sorted(ranges.items()):
-        Logger.info(f'{label} | {first}–{last}, {count} {unit} | {", ".join(names)}', vb_level=0)
-    if complete:
-        Logger.info(f'{label} | no pending dates | {", ".join(complete)}', vb_level=0)
-    elif not ranges:
-        Logger.info(f'{label} | no targets', vb_level=0)
 
 
 def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str]:

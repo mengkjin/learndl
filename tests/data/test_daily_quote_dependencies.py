@@ -11,6 +11,7 @@ import pandas as pd
 from src.data.util.prices import adjusted as adjprice
 from src.data.update.custom import custom_index
 from src.proj import Dates
+from tests.calendar_fixture import historical_calendar
 
 __all__ = ['DailyQuoteDependenciesTest']
 
@@ -26,6 +27,7 @@ class DailyQuoteDependenciesTest(unittest.TestCase):
         self.assertFalse(portfolio.emtpy)
 
     def test_first_microcap_return_has_previous_close_holdings(self):
+        self.enterContext(historical_calendar())
         from src.data.maintenance.repair_microcap import checked_return
 
         day = pd.DataFrame({'secid': [1, 2], 'close': [10.0, 20.0], 'adjfactor': [1.0, 1.0]})

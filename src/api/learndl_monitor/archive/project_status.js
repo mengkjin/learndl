@@ -370,6 +370,8 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
         field(tr('运行状态包','Runtime state package'),
           '#' + status.backup.state_base_sequence + ' · ' + date(status.backup.state_published_at));
       }
+      if (status.backup.state_error) field(tr('状态包检查','State package check'),
+        tr('本轮失败，等待重试','Last attempt failed. Retry pending.'));
       field(tr('最近恢复演练','Last restore drill'), date(status.backup.recovery_verified_at));
       if (status.rollback.state === 'protected' || status.rollback.state === 'needs_review') {
         field(tr('数据回滚','Data rollback'), status.rollback.state === 'protected'

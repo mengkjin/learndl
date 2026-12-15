@@ -6,7 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from copy import deepcopy
 
-from src.proj import Logger , PATH
+from src.proj.env.path import PATH
+from src.proj.log import Logger
 from src.proj.core.literals import VerbosityLevel
 __all__ = ['FlattenDict']
 

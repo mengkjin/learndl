@@ -37,7 +37,7 @@ class RunPipelineScript(DirectCall):
         from src.automation.scheduling.data_maintenance import priority_scope
         from src.proj.util.cli import AskFor
         from src.proj.util.cli.script_session import as_script_main
-        from src.proj.util.script.param_schema import ScriptParamSchema
+        from src.tasks.param_schema import ScriptParamSchema
 
         fixed_key = self.script_key
         runners = iter_runnable_scripts()

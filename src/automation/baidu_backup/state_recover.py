@@ -5,7 +5,6 @@ from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict
 from hashlib import sha256
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -13,14 +12,13 @@ import re
 import sqlite3
 from tempfile import TemporaryDirectory
 from time import time
-from zipfile import ZipFile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from .remote import Baidu, RemoteError, atomic_json, sync_dir
 from .restore import catalog, restore
-from .state_bundle import BasePoint, inspect_state
+from .state_bundle import BasePoint, read_state
 from .state_crypto import MAX_SEALED_BYTES, open_state
 from .state_publish import state_receipts, verify_base
 
@@ -85,7 +83,7 @@ def recover_state(
     base = BasePoint(**found['base'])
     verify_base(cloud, base)
     payload = open_state(_read_state(cloud, found), recipient, signer, binding=base.binding())
-    manifest = inspect_state(payload)
+    manifest, contents = read_state(payload)
     if manifest['base'] != asdict(base) or manifest.get('host') != source_host:
         raise ValueError('Runtime state package does not belong to the selected host and backup point')
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -96,14 +94,13 @@ def recover_state(
         evidence = ready / 'evidence'
         evidence.mkdir()
         keys = sorted(manifest['files'])
-        with ZipFile(BytesIO(payload)) as archive:
-            for key in keys:
-                destination = evidence / key
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with destination.open('xb') as stream:
-                    stream.write(archive.read(key))
-                    stream.flush()
-                    os.fsync(stream.fileno())
+        for key in keys:
+            destination = evidence / key
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open('xb') as stream:
+                stream.write(contents[key])
+                stream.flush()
+                os.fsync(stream.fileno())
         verified_base_files = None
         base_gaps = None
         if restore_base:

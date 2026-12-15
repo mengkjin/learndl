@@ -11,7 +11,7 @@ from typing import TypedDict
 import numpy as np
 import pandas as pd
 
-from src.automation.nightly_maintenance import log_date_plan
+from src.proj.log.date_plan import log_date_plan
 from src.proj import CALENDAR, DB, Dates, Logger, MACHINE, PATH
 from src.shared.file_ops import atomic_json
 

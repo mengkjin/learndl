@@ -9,7 +9,6 @@ from typing import Any , TypeAlias , Mapping
 
 from src.proj import PATH , Base
 from src.proj.bases import ModuleType
-from src.res.factor.calculator.factor_calc import FactorCalculator
 from src.res.algo import AlgoModule
 
 __all__ = [
@@ -175,7 +174,11 @@ def model_module_type(module_name : str) -> ModuleType:
 
 def check_null_module_type(module_name : str) -> ModuleType:
     """detect module type from module_name if it is not a valid nn / boost type. If one is both, return factor first"""
-    if module_name == 'factor' or module_name.startswith('factor@') or module_name in FactorCalculator.all_factors():
+    if module_name == 'factor' or module_name.startswith('factor@'):
+        return ModuleType.FACTOR
+    from src.res.factor.calculator.factor_calc import FactorCalculator
+
+    if module_name in FactorCalculator.all_factors():
         return ModuleType.FACTOR
     else:
         return ModuleType.INVALID

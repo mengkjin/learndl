@@ -99,6 +99,7 @@ class PriceRepairPipelineTest(unittest.TestCase):
         fake.logger.success.assert_not_called()
 
     def test_pipeline_order_and_failure_stops_downstream(self):
+        self.enterContext(patch.object(repair.CALENDAR, 'updated', return_value=20050104))
         events = []
         with (patch.object(repair, 'repair_price_inputs', side_effect=lambda **kw: events.append('prices')),
               patch.object(repair.DATAVENDOR, 'clear_all', side_effect=lambda: events.append('clear')),

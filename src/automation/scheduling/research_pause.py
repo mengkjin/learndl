@@ -103,14 +103,13 @@ def blocks_run(run: dict) -> bool:
 
 
 def _target(run: dict) -> _Target:
-    supported = (
-        run.get('research_pause_contract') == 1 and
-        run.get('task_kind') in (None, 'rl_experiment', 'non_production_model_update', 'maintenance_resume')
-    )
+    checkpointable = run.get('task_kind') in (None, 'rl_experiment', 'non_production_model_update', 'maintenance_resume')
+    supported = checkpointable and run.get('research_pause_contract') == 1
     pid, created = run.get('pid'), run.get('process_created')
+    starting = checkpointable and run.get('phase') == 'starting' and pid is None and created is None
     return {'run_id': run['id'], 'pid': pid if type(pid) is int else None,
             'created': created if type(created) in (int, float) else None,
-            'boot': run.get('boot_id'), 'stage': 'waiting_checkpoint' if supported and pid and created else 'unsupported'}
+            'boot': run.get('boot_id'), 'stage': 'waiting_checkpoint' if starting or (supported and pid and created) else 'unsupported'}
 
 
 def is_research_run(run: dict) -> bool:
@@ -162,6 +161,15 @@ def _matching(current: ResearchPause | None, request: dict | None = None) -> _Ta
         return None
     managed = os.environ.get('LEARNDL_MANAGED_RUN', '')
     target = current['targets'].get(managed)
+    if target and target['stage'] == 'waiting_checkpoint' and target['pid'] is None:
+        # Only a target frozen during startup may bind once. mark_saving rechecks
+        # the same generation under the pause lock and persists this identity.
+        row = RunStore().get(managed)
+        if (row.get('phase') != 'running' or row.get('id') != managed or not is_research_run(row)
+                or (target['boot'] and target['boot'] != row.get('boot_id'))):
+            return None
+        target = _target(row)
+        current['targets'][managed] = target
     if (target is None or target['stage'] not in ('waiting_checkpoint', 'saving', 'save_failed')
             or target['pid'] != os.getpid() or target['boot'] != boot_id() or target['created'] is None):
         return None

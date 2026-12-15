@@ -106,6 +106,8 @@ class _SourceFile:
                 if date_column in frame and not pd.to_numeric(frame[date_column], errors='raise').eq(date).all():
                     raise ValueError(f'{self.table} has rows outside partition {date}')
         if column is None:
+            if self.table == 'information/description':
+                self._check_listing_dates(frame, window)
             return frame
         if column not in frame:
             raise ValueError(f'{self.table} requires its {column} observation axis for rollback')
@@ -125,6 +127,26 @@ class _SourceFile:
         return result
 
 
+    def _check_listing_dates(self, frame: pd.DataFrame, window: RollbackWindow) -> None:
+        """Reject changes that need a wider historical rebuild before publishing any source."""
+        keys = ['secid', 'list_dt', 'delist_dt']
+        if not self.target.is_file():
+            raise ValueError('Listing metadata needs an existing description baseline for rollback')
+        old = pd.read_feather(self.target)
+        if any(not set(keys).issubset(table.columns) or table['secid'].isna().any()
+               or not table['secid'].is_unique for table in (old, frame)):
+            raise ValueError('Invalid description identity or listing dates for rollback')
+        before, after = (table.set_index('secid').sort_index() for table in (old, frame))
+        if not before.index.equals(after.index):
+            raise ValueError('Description adds or removes securities; use a separate historical rebuild')
+        for field in keys[1:]:
+            original, corrected = (pd.to_numeric(table[field], errors='raise') for table in (before, after))
+            changed = original.ne(corrected).fillna(True)
+            if not (original[changed].between(window.source_start, window.cutoff).fillna(False).all()
+                    and corrected[changed].between(window.source_start, window.cutoff).fillna(False).all()):
+                raise ValueError(f'Description changes {field} outside the rollback window')
+
+
 @dataclass(frozen=True)
 class FrozenSources:
     """One source revision, shared by preflight, publication and crash recovery."""
@@ -136,6 +158,12 @@ class FrozenSources:
     def quotes(self) -> Mapping[int, pd.DataFrame]:
         return {item.date: item.load() for item in self.files
                 if item.table == 'trade/day' and item.date is not None}
+
+    def verify_listing_scope(self) -> None:
+        """Recheck the current baseline after acquiring the rollback writer lease."""
+        for item in self.files:
+            if item.table == 'information/description':
+                item.replacement(self.window)
 
     def stage(self) -> RollbackStage:
         files = tuple(item for item in self.files if item.table != 'trade/day')

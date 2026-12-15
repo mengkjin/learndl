@@ -196,7 +196,7 @@ class ContextualSequenceTests(unittest.TestCase):
         assert entropy is not None
         self.assertGreater(entropy, 0)
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             report = root / "results/factor_context_v4/daily_context.csv"
             report.parent.mkdir(parents=True)
             report.write_text("date,ready_factors\n20170103,3\n")

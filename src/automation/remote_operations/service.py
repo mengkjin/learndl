@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 from pathlib import Path
 import sqlite3
@@ -30,8 +30,10 @@ class Delivery(TypedDict):
     request_id: str
     host: str
     channel: Literal['ssh', 'ticket']
-    status: Literal['pending', 'uncertain', 'denied', 'received']
+    status: Literal['pending', 'uncertain', 'denied', 'received', 'expired']
     receipt: Receipt | None
+    retry_channels: tuple[str, ...]
+    reason: NotRequired[str]
     local_report: NotRequired[dict | None]
     training_deliveries: NotRequired[list[dict[str, object]]]
 
@@ -58,7 +60,7 @@ def _inspect(config: Config, now: float) -> tuple[Literal['succeeded', 'unavaila
 
 
 def accept(config: Config, envelope: Mapping[str, object], *, now: float | None = None,
-           route: Literal['ssh', 'ticket'] = 'ssh') -> dict[str, object]:
+           route: Literal['ssh', 'ticket'] = 'ssh', guard_checkout: bool = False) -> dict[str, object]:
     """Authenticate and deduplicate before taking any operation-specific action."""
     if config.role != 'publisher':
         raise ProtocolError('Remote requests require the publisher role')
@@ -72,7 +74,16 @@ def accept(config: Config, envelope: Mapping[str, object], *, now: float | None 
     if not database.is_file() and not within_receipt_window(request, current):
         raise ProtocolError('Request expired or clock unsupported')
     database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with closing(sqlite3.connect(database, timeout=2)) as connection, connection:
+    lease_directory: Path | None = None
+    if guard_checkout and request['operation'] in (
+        'training.submit', 'research.pause', 'research.resume', 'stop.preview', 'analysis.ic', 'diagnostic.collect',
+    ):
+        from src.automation.scheduling.config import runtime_dir
+
+        lease_directory = runtime_dir()
+        lease_directory.mkdir(parents=True, exist_ok=True)
+    from src.automation.version_patch import code_lease
+    with (code_lease(lease_directory, shared=True) if lease_directory is not None else nullcontext()), closing(sqlite3.connect(database, timeout=2)) as connection, connection:
         connection.execute('''CREATE TABLE IF NOT EXISTS remote_receipt (
             actor TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, receipt TEXT NOT NULL,
             PRIMARY KEY (actor, request_id)
@@ -170,7 +181,16 @@ def _mailbox_peer(config: Config, peer: Pairing) -> int:
     incoming = shares / 'requests'
     receipts = shares / 'receipts'
     handled = 0
-    for file in sorted(incoming.glob('*.json')):
+    cursor = _root(config) / channel_key(peer) / 'inbox_cursor.json'
+    try:
+        after = json.loads(cursor.read_text())['after']
+    except (OSError, ValueError, KeyError, TypeError):
+        after = ''
+    if not isinstance(after, str):
+        after = ''
+    # Rotate the starting position even when every attempted file was invalid.
+    last = None
+    for file in sorted(incoming.glob('*.json'), key=lambda p: (p.name <= after, p.name)):
         if handled >= 16:
             break
         try:
@@ -179,6 +199,7 @@ def _mailbox_peer(config: Config, peer: Pairing) -> int:
             if receipt_path.is_file():
                 continue
             handled += 1
+            last = file.name
             envelope = read_message(file)
             request = verify_request(peer, envelope)
             if request['id'] != request_id:
@@ -192,6 +213,8 @@ def _mailbox_peer(config: Config, peer: Pairing) -> int:
             RUNTIME_STATE.publish_bytes(receipt_path, canonical(receipt))
         except (OSError, ValueError, sqlite3.Error):
             logger.warning('Remote operations inbox entry could not be processed')
+    if last is not None:
+        atomic_json(cursor, {'after': last})
     return handled
 
 
@@ -227,10 +250,11 @@ class OperationsClient:
         return receipt
 
     def _delivery(self, request_id: str, channel: Literal['ssh', 'ticket'],
-                  status: Literal['pending', 'uncertain', 'denied', 'received'],
+                  status: Literal['pending', 'uncertain', 'denied', 'received', 'expired'],
                   receipt: Receipt | None = None) -> Delivery:
         delivery: Delivery = {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
-                              'status': status, 'receipt': receipt}
+                              'status': status, 'receipt': receipt,
+                              'retry_channels': self.retry_channels(request_id) if status in ('pending', 'uncertain') else ()}
         if receipt and receipt['result'].get('code') == 'report_status':
             delivery['local_report'] = self.report_from_receipt(receipt)
         if receipt and receipt['result'].get('code') == 'training_status':
@@ -277,21 +301,52 @@ class OperationsClient:
         except FileNotFoundError:
             return None
 
-    def deliver(self, request_id: str, *, prefer_ssh: bool = True) -> Delivery:
+    def retry_channels(self, request_id: str) -> tuple[str, ...]:
+        request, _ = self._saved(request_id)
+        if self._local('denied', request_id).is_file() or not within_receipt_window(request, time()):
+            return ()
+        return (('ssh',) if self.peer.ssh_alias else ()) + (
+            ('ticket',) if OPERATIONS[request['operation']].backup_channel else ())
+
+    def deliver(self, request_id: str, *, prefer_ssh: bool | None = True,
+                require_channel: bool = False) -> Delivery:
         request, envelope = self._saved(request_id)
+        route = self._local('transport', request_id)
+        try:
+            original_channel = json.loads(route.read_text())['channel']
+        except FileNotFoundError:
+            original_channel = None
+        if prefer_ssh is None:
+            prefer_ssh = original_channel != 'ticket'
         channel: Literal['ssh', 'ticket'] = 'ssh' if prefer_ssh and self.peer.ssh_alias else 'ticket'
         denial = self._local('denied', request_id)
         if denial.is_file():
             return self._delivery(request_id, channel, 'denied')
-        if prior := self.status(request_id):
+        try:
+            prior = self.status(request_id)
+        except OSError:
+            if channel != 'ssh':
+                raise
+            prior = None
+        if prior:
             return self._delivery(request_id, channel, 'received', prior)
+        if not within_receipt_window(request, time()):
+            return self._delivery(request_id, channel, 'expired')
+        if require_channel and prefer_ssh and channel != 'ssh':
+            raise ValueError('SSH is unavailable for this pairing')
+        if original_channel is None:
+            atomic_json(route, {'channel': channel})
         if channel == 'ssh' and (alias := self.peer.ssh_alias):
             try:
                 result = run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                               '-o', 'ConnectTimeout=4', alias, 'learndl-remote-operations'],
                              input=canonical(envelope), capture_output=True, timeout=_TRANSPORT_TIMEOUT, check=False)
             except FileNotFoundError:
+                if require_channel:
+                    return self._delivery(request_id, channel, 'uncertain')
                 channel = 'ticket'
+                if original_channel is None:
+                    atomic_json(route, {'channel': channel})
             except (TimeoutExpired, OSError):
                 return self._delivery(request_id, channel, 'uncertain')
             else:
@@ -307,7 +362,12 @@ class OperationsClient:
                 return self._delivery(request_id, channel, 'received', receipt)
         if not OPERATIONS[request['operation']].backup_channel:
             return self._delivery(request_id, 'ticket', 'denied')
-        RUNTIME_STATE.require_share(self.config.shared_root)
-        target = _mailbox(self.config, self.peer) / 'requests' / (request_id + '.json')
-        RUNTIME_STATE.publish_bytes(target, canonical(envelope))
+        try:
+            RUNTIME_STATE.require_share(self.config.shared_root)
+            target = _mailbox(self.config, self.peer) / 'requests' / (request_id + '.json')
+            RUNTIME_STATE.publish_bytes(target, canonical(envelope))
+        except (OSError, ValueError):
+            delivery = self._delivery(request_id, 'ticket', 'uncertain')
+            delivery['reason'] = 'syncthing_unavailable'
+            return delivery
         return self._delivery(request_id, 'ticket', 'pending')

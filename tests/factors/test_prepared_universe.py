@@ -188,7 +188,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             run.return_value.get_rslts.return_value = {}
             run.return_value.get_figs.return_value = {}
             DetailedAlphaAnalysis.fmp_test(cast(DetailedAlphaAnalysis, cb))
-            universe.return_value.get.assert_called_once_with(factor.date)
+            universe.return_value.get.assert_called_once_with(factor.date, write_cache=False)
             self.assertEqual(run.call_count, 4)
             supplied = [
                 call.kwargs["universe_portfolio"] for call in run.call_args_list

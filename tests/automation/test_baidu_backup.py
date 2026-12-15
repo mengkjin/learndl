@@ -140,6 +140,29 @@ class BackupTest(unittest.TestCase):
             finally:
                 worker.db.close()
 
+    def test_rollback_invalidates_unfinished_inventory_before_pack(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            config = {key: str(root / key) for key in ('state', 'runtime', 'models', 'data')}
+            for path in config.values():
+                Path(path).mkdir()
+            cloud = Cloud()
+            worker = Worker(dict(config, reserve_bytes=0), cloud)
+            self.addCleanup(worker.db.close)
+            path = root / 'data' / 'daily.20261204.txt'
+            path.write_bytes(b'before')
+            worker.tick()
+            scan = worker.get('scan')
+            path.write_bytes(b'after rollback')
+            worker.config['rollback_generation'] = 'changed'
+            worker.tick()
+            self.assertNotEqual(worker.get('scan'), scan)
+            self.assertIsNone(worker.get('runtime_base_point'))
+            for _ in range(8):
+                worker.tick()
+            restore(cloud, catalog(cloud)['files'], root / 'recovered')
+            self.assertEqual((root / 'recovered' / 'data' / path.name).read_bytes(), b'after rollback')
+
     def test_replaced_file_is_rejected_during_capture(self):
         with TemporaryDirectory() as directory:
             base = Path(directory).resolve()

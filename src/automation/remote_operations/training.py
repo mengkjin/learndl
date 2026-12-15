@@ -81,7 +81,8 @@ def _plan(plan: str, role: str, worklist: dict, policy: dict) -> tuple[str, str,
         raise ValueError('Remote training cannot force a reset or select an old build')
     with Proj.silence:
         config = ModelConfig(schedule_name=reference, stage=options.get('stage', 0),
-                             start=options.get('start'), end=options.get('end'), resume=0, selection=0)
+                             start=options.get('start'), end=options.get('end'), short_test=options.get('short_test'),
+                             resume=0, selection=0)
     manager = ModelLifecycle(config.base_path.base)
     lifecycle = options.get('lifecycle')
     if manager.is_registered() or isinstance(lifecycle, dict) and lifecycle.get('stage') == 'production':
@@ -143,7 +144,7 @@ def validate_marker(marker: dict, worklist: dict) -> None:
         raise ValueError('Training request configuration changed')
 
 
-def _deliveries(config: Config, model_path: object, runs: list[str]) -> list[dict[str, object]]:
+def _deliveries(config: Config, model_path: object, runs: list[str]) -> list[dict[str, object]] | None:
     """Locate the exact original model-training publication ledgers."""
     from src.proj import PATH
     from src.res.model.runtime.core.model_path import ModelPath
@@ -170,7 +171,7 @@ def _deliveries(config: Config, model_path: object, runs: list[str]) -> list[dic
                 results.append({'artifact_id': record['id'], 'run_id': run, 'build': build['name']})
         return results
     except (OSError, ValueError, KeyError, TypeError, AssertionError):
-        return []
+        return None
 
 
 def _status(config: Config, peer: Pairing, request: Request, database: sqlite3.Connection) -> _Result:
@@ -185,14 +186,22 @@ def _status(config: Config, peer: Pairing, request: Request, database: sqlite3.C
     state = WorklistState(result['reference'])
     prior = state.read() or {}
     mark = prior.get('revisions', {}).get('training_request', {})
+    if mark.get('id') == target and 'remote' in mark and prior.get('status') in ('running', 'paused', 'failed'):
+        try:
+            with state.lock():
+                prior = state.read() or {}
+                if prior.get('revisions', {}).get('training_request') == mark:
+                    state.settle_remote_stop(mark, prior)
+                    prior = state.read() or {}
+        except portalocker.LockException:
+            pass
     phase = 'waiting'
     reason = None
     runs = []
-    outcome = prior if mark.get('id') == target else {}
-    if not outcome:
-        history = real_tree(state.root / 'remote_outcomes' / (str(target) + '.json'))
-        if history.is_file():
-            outcome = json.loads(history.read_text())
+    history = real_tree(state.root / 'remote_outcomes' / (str(target) + '.json'))
+    outcome = json.loads(history.read_text()) if history.is_file() else {}
+    if outcome.get('status') not in ('success', 'stopped') and prior.get('revisions', {}).get('training_request', {}).get('id') == target:
+        outcome = prior
     if outcome:
         phase = outcome.get('status', 'waiting')
         runs = [run for run in outcome.get('training_run_ids', []) if isinstance(run, str)][:16]
@@ -212,9 +221,12 @@ def _status(config: Config, peer: Pairing, request: Request, database: sqlite3.C
                           WorklistState.wait_reason(worklist, state.schedule_name, training_options(registered)))
             except (OSError, ValueError):
                 phase = 'configuration_changed'
+    deliveries = _deliveries(config, outcome.get('model_path'), runs)
+    if deliveries is None:
+        reason = 'Original model identity is unavailable; check published delivery receipts by run ID'
     return 'succeeded', {'code': 'training_status', 'request_id': target, 'phase': phase,
                          'reason': None if reason is None else reason[:160], 'training_runs': runs,
-                         'published_artifacts': _deliveries(config, outcome.get('model_path'), runs)}
+                         'published_artifacts': deliveries or []}
 
 
 def handle(config: Config, peer: Pairing, request: Request, now: float, database: sqlite3.Connection) -> _Result:

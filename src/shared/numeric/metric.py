@@ -4,7 +4,7 @@ import torch
 import numpy as np
 from scipy import stats
 
-from .basic import DIV_TOL
+from .constants import DIV_TOL
 from .tensor import rank_pct , rank , rank_scatter
 
 def rank_weight(x : torch.Tensor , dim = None):

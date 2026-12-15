@@ -103,9 +103,11 @@ def loads(
     start : int | None = None , end : int | None = None , *,
     key_column = 'date' , override_existing_key = False , use_alt = False , closest = False ,
     accelerator : PandasAccelerator | None = 'thread' , 
-    fill_datavendor = False , indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
 ) -> pd.DataFrame:
     """load multiple dates from database"""
+    if 'fill_datavendor' in kwargs:
+        raise TypeError('fill_datavendor was removed. Omit it for table reads or use DataBlock.load_from_db to fill the trade cache.')
     assert DBPath.ByDate(db_src) , f'{db_src}.{db_key} is a name database, use load instead'
     db_path = DBPath(db_src , db_key)
     paths = db_path.get_paths(dates , start , end , use_alt = use_alt , closest = closest)
@@ -114,9 +116,6 @@ def loads(
     df = load_df(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator,
                  read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
     df = dfHandler.load_process_pandas(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
-    if fill_datavendor:
-        from src.data.loader import DATAVENDOR
-        DATAVENDOR.db_loads_callback(df, db_path.src, db_key)
     return df
 
 def loads_pl(
@@ -124,9 +123,11 @@ def loads_pl(
     start : int | None = None , end : int | None = None , *,
     key_column : str | None = 'date' , override_existing_key = False , use_alt = False , closest = False ,
     accelerator : PolarsAccelerator | None = 'thread' , 
-    fill_datavendor = False , indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
 ) -> pl.DataFrame:
     """load multiple dates from database but use polars to load"""
+    if 'fill_datavendor' in kwargs:
+        raise TypeError('fill_datavendor was removed. Omit it for table reads or use DataBlock.load_from_db to fill the trade cache.')
     assert DBPath.ByDate(db_src) , f'{db_src}.{db_key} is a name database, use load_pl instead'
     import polars as pl
     db_path = DBPath(db_src , db_key)
@@ -135,7 +136,4 @@ def loads_pl(
         return pl.DataFrame()
     df = load_df_pl(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator)
     df = dfHandler.load_process_polars(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
-    if fill_datavendor:
-        from src.data.loader import DATAVENDOR
-        DATAVENDOR.db_loads_callback(df, db_path.src, db_key)
     return df

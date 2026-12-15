@@ -7,7 +7,7 @@ import torch , sys
 import numpy as np
 from typing import Any , Literal , overload , TypeVar , TypeAlias , cast
 
-DIV_TOL = 1e-6
+from .constants import DIV_TOL as DIV_TOL
 
 T = TypeVar('T')
 
@@ -755,4 +755,3 @@ def _intersect_pos_lists(
         target_pos.append(tarpos)
         source_pos.append(srcpos)
     return target_pos , source_pos
-

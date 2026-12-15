@@ -210,7 +210,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
         units[name + '.service'] = protected_service(root, python, job).replace('TimeoutStartSec=infinity', f'TimeoutStartSec={limit}s')
         if job == 'remote_reports':
             units[name + '.service'] += 'Nice=10\nMemoryMax=1G\nEnvironment=OMP_NUM_THREADS=1\n'
-        interval = config['watchdog']['jobs'][job]['interval_seconds'] if job == 'remote_monitor' else 60
+        interval = config['watchdog']['jobs'][job]['interval_seconds'] if job in ('remote_monitor', 'remote_reports') else 60
         units[name + '.timer'] = ('[Unit]\nDescription=Learndl auxiliary worker\n[Timer]\n'
             f'OnBootSec=90s\nOnUnitInactiveSec={interval}s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     if jobs.get('continuous_maintenance', {}).get('enabled'):

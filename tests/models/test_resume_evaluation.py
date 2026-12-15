@@ -293,7 +293,8 @@ class ResumeEvaluationTest(TestCase):
     def test_daily_force_check_resumes_only_factor_tests_after_earlier_run(self):
         from src.api.pkgs import model as api
         recent = Mock(valid_value=True)
-        with patch.object(api.DiskTTLCache, 'get', return_value=recent), patch.object(api, 'wrap_update') as dispatch:
+        with (patch('src.proj.util.filesys.ttl_cache.DiskTTLCache.get', return_value=recent),
+              patch('src.workflows.update_records.wrap_update') as dispatch):
             api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
             dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume factor testing', models=False,
                                              force_resume=True, test_plot=False, wait_async_save=True)

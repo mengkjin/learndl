@@ -8,7 +8,8 @@ import warnings
 from typing import Any , Literal , TypeAlias
 from scipy.linalg import lstsq
 
-from .basic import alert_message , DIV_TOL
+from .basic import alert_message
+from .constants import DIV_TOL
 
 warnings.filterwarnings('ignore' , category=RuntimeWarning , message='Mean of empty slice')
 

@@ -593,8 +593,10 @@ class SessionControl:
         # st.session_state['script-task-selector-placeholder'].write('')
     
     @staticmethod
-    def wait_until_completion(item : TaskItem , starting_timeout : int = Const.Pref.interactive.get('task_starting_timeout' , 20)):
+    def wait_until_completion(item : TaskItem , starting_timeout: int | None = None):
         """wait for complete"""
+        if starting_timeout is None:
+            starting_timeout = int(Const.Pref.interactive.get('task_starting_timeout', 20))
         return item.wait_until_completion(starting_timeout)
 
     def task_queue_backend_refresh(self) -> None:

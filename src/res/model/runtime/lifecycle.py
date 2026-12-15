@@ -128,6 +128,11 @@ class ModelLifecycle:
     @classmethod
     def validate_entry(cls, config) -> None:
         manager = cls(config.base_path.base)
+        from src.automation.scheduling.training_maintenance import remote_worklist_active
+
+        if remote_worklist_active() and (manager.is_registered() or manager.state.get('origin')
+                                         or manager.state.get('promotion_version')):
+            raise ValueError('Remote research cannot use a production model or promotion candidate')
         if config.lifecycle_promotion:
             state = manager.state
             if not (config.lifecycle_repair and config.is_resuming and not manager.is_registered()

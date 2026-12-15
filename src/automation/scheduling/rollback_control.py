@@ -147,5 +147,8 @@ def rollback_admission(
                 except (ValueError, FileNotFoundError):
                     release()
                     raise
+            # Installed backup scans can span many ticks. Invalidate a partial inventory
+            # before any writes, even if the worker never sees the active marker.
+            atomic_json(control / 'backup-generation.json', {'rollback': pending.id})
             yield pending
             release()

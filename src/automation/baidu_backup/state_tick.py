@@ -6,6 +6,7 @@ import fcntl
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from time import time
@@ -100,11 +101,21 @@ def state_tick(config: dict, cloud: Baidu, point: BasePoint | None) -> None:
                 present = [state / name for name in ('state-recovery.pub', 'state-signing.pub', 'state-signing.key')]
                 if not all(path.is_file() and not path.is_symlink() for path in present):
                     return
+                _require_space(config, state, 3 * MAX_SEALED_BYTES)
                 identity = _capture(config, state, point)
                 atomic_json(queue, {'base': asdict(point), 'sha256': identity})
+            sealed = state / 'sealed-runtime-state' / (identity + '.state')
+            if sealed.is_file():
+                _require_space(config, state, sealed.stat().st_size)
             receipt = publish_retained_state(cloud, state, point, identity)
             atomic_json(status, {'base_sequence': point.sequence, 'sha256': receipt['sha256'], 'published_at': time()})
             queue.unlink(missing_ok=True)
+            sealed.unlink(missing_ok=True)
             error.unlink(missing_ok=True)
         except (OSError, ValueError, RemoteError, subprocess.SubprocessError) as exc:
             atomic_json(error, {'category': type(exc).__name__, 'retry_at': now + _RETRY})
+
+
+def _require_space(config: dict, state: Path, needed: int) -> None:
+    if shutil.disk_usage(state).free < config.get('reserve_bytes', 0) + needed:
+        raise OSError('Backup state package would exceed the production disk reserve')

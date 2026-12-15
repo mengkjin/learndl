@@ -22,7 +22,7 @@ class ScheduleModel(DirectCall):
     def run(self) -> None:
         from src.proj import Options
         from src.proj.util.cli import AskFor
-        from src.proj.util.script.param_schema import ScriptParamSchema
+        from src.tasks.param_schema import ScriptParamSchema
 
         schedules = Options.available_schedules(refresh = True)
         if not schedules:

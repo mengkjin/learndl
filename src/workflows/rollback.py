@@ -169,6 +169,7 @@ def rollback_update(rollback_date: int, *, source_bundle: str | None = None) -> 
         stages, external_outputs = _stages(window, frozen)
 
         def verify_plan() -> None:
+            frozen.verify_listing_scope()
             current, external = _stages(window, frozen)
             if external != external_outputs or current != stages:
                 raise ValueError('The rollback inventory changed while waiting for active work to drain')

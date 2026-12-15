@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import sys
+from typing import Any
+
 from src.proj.core import SingletonMeta
 
 __all__ = ['InstanceCollection']
+
+def _loaded_instance(module_name: str, class_name: str, slot: str) -> Any:
+    module = sys.modules.get(module_name)
+    cls = vars(module).get(class_name) if module is not None else None
+    return getattr(cls, slot, None)
+
 
 class _Trainer:
     """Descriptor returning ``BaseTrainer._instance``."""
@@ -36,7 +45,9 @@ class InstanceCollection(metaclass=SingletonMeta):
     factor = _Factor()
 
     def __repr__(self):
-        return f'InstanceCollection(trainer={self.trainer} , account={self.account} , factor={self.factor})'
+        active = self.status()
+        return (f"InstanceCollection(trainer={active.get('trainer')} , "
+                f"account={active.get('account')} , factor={active.get('factor')})")
 
     def info(self) -> list[str]:
         """One-line summary of which named slots are populated."""
@@ -46,9 +57,17 @@ class InstanceCollection(metaclass=SingletonMeta):
 
     def status(self) -> dict:
         """Map slot name to object for non-empty trainer / account / factor."""
-        status = {}
-        for name in ['trainer' , 'account' , 'factor']:
-            obj = getattr(self , name)
-            if obj is not None:
-                status[name] = obj
-        return status
+        trainer = _loaded_instance(
+            'src.res.model.model_module.application.trainer', 'ModelTrainer', '_trainer',
+        ) or _loaded_instance(
+            'src.res.model.runtime.trainer.base_trainer', 'BaseTrainer', '_trainer',
+        )
+        account = _loaded_instance(
+            'src.res.factor.core.agency.portfolio_accountant', 'PortfolioAccount', '_account',
+        )
+        factor = _loaded_instance(
+            'src.res.factor.core.classes.stock_factor', 'StockFactor', '_factor',
+        )
+        return {name: obj for name, obj in (
+            ('trainer', trainer), ('account', account), ('factor', factor),
+        ) if obj is not None}

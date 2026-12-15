@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from src.automation.artifact_exchange.core import Config
-from src.automation.remote_operations.protocol import Pairing, ProtocolError, read_message
+from src.automation.remote_operations.protocol import Pairing, canonical, ProtocolError, read_message
 from src.automation.remote_operations.service import OperationsClient, accept, mailbox_tick, receipt_database
 from src.automation.scheduling.host_status import FILENAME, host_directory
 from src.shared.file_ops import atomic_json
@@ -60,6 +60,37 @@ class RemoteOperationsTest(unittest.TestCase):
         assert receipt is not None
         self.assertEqual(receipt, request_record[0]['payload'])
         self.assertEqual(receipt['state'], 'succeeded')
+
+    def test_retry_uses_original_ssh_without_syncthing(self):
+        client = OperationsClient(self.mac)
+        attempts = []
+        def ssh(*args, **kwargs):
+            attempts.append(kwargs['input'])
+            if len(attempts) == 1:
+                raise TimeoutExpired(args[0], 8)
+            from subprocess import CompletedProcess
+            return CompletedProcess(args[0], 0, canonical(accept(self.linux, json.loads(attempts[-1]))))
+
+        with patch('src.automation.remote_operations.service.run', side_effect=ssh):
+            first = client.submit('host.inspect')
+            (self.share / '.stfolder').rename(self.share / '.offline')
+            second = OperationsClient(self.mac).deliver(first['request_id'], prefer_ssh=None)
+        self.assertEqual(first['status'], 'uncertain')
+        self.assertEqual(second['status'], 'received')
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(second['channel'], 'ssh')
+
+    def test_unavailable_syncthing_keeps_original_envelope_for_retry(self):
+        client = OperationsClient(self.mac)
+        (self.share / '.stfolder').rename(self.share / '.offline')
+        pending = client.submit('host.inspect', prefer_ssh=False)
+        self.assertEqual(pending['status'], 'uncertain')
+        self.assertEqual(pending.get('reason'), 'syncthing_unavailable')
+        (self.share / '.offline').rename(self.share / '.stfolder')
+        resent = client.deliver(pending['request_id'], prefer_ssh=None)
+        self.assertEqual(resent['request_id'], pending['request_id'])
+        self.assertEqual(resent['channel'], 'ticket')
+        self.assertEqual(resent['status'], 'pending')
 
     def test_dual_registration_deduplicates_concurrent_transports(self):
         client = OperationsClient(self.mac)

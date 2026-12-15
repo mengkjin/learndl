@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from src.proj import Const , Base
 from src.proj.bases import TestType
-from src.res.factor.fmp.generator.basic import BasicCreatorConfig , BasicPortfolioCreator
+from src.res.factor.fmp.generator.basic import BasicCreatorConfig, BasicPortfolioCreator, _DefaultValue
 
 test_type = TestType.REINFORCE
 
@@ -25,11 +25,12 @@ class ReinforcePortfolioCreatorConfig(BasicCreatorConfig):
 
     def __init__(
         self , 
-        screener : Base.alias.NamesType = Const.Factor.FMP.creator[test_type.value]['screener'] , 
+        screener : Base.alias.NamesType | _DefaultValue = _DefaultValue.CONFIG ,
         sorter : Base.SELF = 'self' ,
         **kwargs
     ):
-        super().__init__(screener = screener , sorter = 'self' , **kwargs)
+        resolved = Const.Factor.FMP.creator[test_type.value]['screener'] if isinstance(screener, _DefaultValue) else screener
+        super().__init__(screener = resolved , sorter = 'self' , **kwargs)
     
 class ReinforcePortfolioCreator(BasicPortfolioCreator):
     def setup(self , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 3 , **kwargs):

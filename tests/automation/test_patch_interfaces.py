@@ -55,8 +55,9 @@ class PatchDiagnosticsTest(unittest.TestCase):
             self.assertEqual(delivery.kwargs['attachments'], [str(self.log)])
             from src.proj.util.web.emailer import Email
 
-            message = Email.message(*delivery.args, attachments=delivery.kwargs['attachments'],
-                                    recipient='test@example.invalid')
+            with patch.object(Email, 'sender', 'sender@example.invalid'):
+                message = Email.message(*delivery.args, attachments=delivery.kwargs['attachments'],
+                                        recipient='test@example.invalid')
             attachments = [part for part in message.walk() if part.get_filename()]
             self.assertEqual([part.get_filename() for part in attachments], ['patch.log'])
             self.assertEqual(attachments[0].get_payload(decode=True), self.log.read_bytes())

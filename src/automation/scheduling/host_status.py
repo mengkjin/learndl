@@ -149,10 +149,12 @@ def decode_status(data: Mapping[str, object], *, host: str, now: float) -> HostS
                      'derived_start': _integer(rollback.get('derived_start'))},
         'backup': {'phase': _enum(backup.get('phase'), _BACKUP_PHASES),
                    'checked_at': _number(backup.get('checked_at')),
-                   'last_commit': _integer(backup.get('last_commit')), 'gaps': _integer(backup.get('gaps')),
+                   'last_commit': _integer(_mapping(backup.get('last_commit')).get('seq')
+                                           if isinstance(backup.get('last_commit'), dict) else backup.get('last_commit')), 'gaps': _integer(backup.get('gaps')),
                    'error': backup.get('error') is True,
                    'state_base_sequence': _integer(backup.get('state_base_sequence')),
                    'state_published_at': _number(backup.get('state_published_at')),
+                   'state_error': backup.get('state_error') is True,
                    'recovery_verified_at': _number(backup.get('recovery_verified_at'))},
         'resources': {'sampled_at': _number(resources.get('sampled_at')),
                       'cpu_percent': _number(resources.get('cpu_percent'), maximum=100),
@@ -217,7 +219,8 @@ def _backup(runtime: Path) -> dict[str, object]:
         return {'phase': 'awaiting_first_tick'}
     uploaded = _read(directory / 'runtime-state-status.json')
     return {**previous, 'error': bool(previous.get('error')), 'state_base_sequence': uploaded.get('base_sequence'),
-            'state_published_at': uploaded.get('published_at')}
+            'state_published_at': uploaded.get('published_at'),
+            'state_error': bool(_read(directory / 'runtime-state-error.json'))}
 
 
 def publish_host_status(config: Config, root: Path, runtime: Path, private: Path, *,
@@ -232,8 +235,12 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         return
     try:
         atomic_json(attempt, {'sampled_at': now})
-        folder = host_directory(config.shared_root, config.source_host)
-        patch = _read(folder / 'version-patch.json')
+        try:
+            folder = host_directory(config.shared_root, config.source_host)
+        except (OSError, ValueError) as exc:
+            logger.warning('Host status destination unavailable: %s', type(exc).__name__)
+            folder = None
+        patch = _read(folder / 'version-patch.json') if folder is not None else {}
         checkout = _mapping(patch.get('git'))
         upstream = _mapping(patch.get('upstream'))
         status = _read(runtime / 'scheduling' / 'installation-check.json')
@@ -270,8 +277,6 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
         except (OSError, ValueError, psutil.Error):
             raw['resources'] = {'gpu_state': 'unavailable'}
         summary = decode_status(raw, host=config.source_host, now=time.time())
-        if summary is not None:
-            RUNTIME_STATE.publish_json(folder / FILENAME, dict(summary))
         if resource is not None:
             from .gpu_accounting import collect_gpu_time
 
@@ -281,7 +286,10 @@ def publish_host_status(config: Config, root: Path, runtime: Path, private: Path
                 job = _mapping(_mapping(watchdog.get('jobs')).get('idle_worklist'))
                 if not job.get('last_error'):
                     evidence = _mapping(job.get('stats')).get('gpu_waiting')
-            collect_gpu_time(resource, runtime, folder / 'gpu-time', config.source_host, evidence=evidence)
+            collect_gpu_time(resource, runtime, folder / 'gpu-time' if folder is not None else None,
+                             config.source_host, evidence=evidence)
+        if summary is not None and folder is not None:
+            RUNTIME_STATE.publish_json(folder / FILENAME, dict(summary))
     except (OSError, ValueError, psutil.Error) as exc:
         logger.warning('Could not publish host status: %s', type(exc).__name__)
 

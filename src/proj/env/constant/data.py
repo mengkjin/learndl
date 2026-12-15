@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import cached_property
 from typing import Any
 
-from src.proj.env import MACHINE
+from src.proj.env.machine import MACHINE
 from src.proj.core import SingletonMeta , lit
 
 __all__ = ['DataConstants']

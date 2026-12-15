@@ -60,7 +60,8 @@ def _run(config: dict, cloud: Baidu) -> int:
                 status['credential_expires_soon'] = (datetime.fromisoformat(expires) -
                                                      datetime.now(timezone.utc)).total_seconds() < 86400
             atomic_json(status_path, worker.status() | {'remote': status, 'checked_at': time.time()} | error)
-            base_point = worker.get('runtime_base_point')
+            base_point = (worker.get('runtime_base_point') if worker.get('rollback_generation')
+                          == config.get('rollback_generation') else None)
     if not config.get('only') and (state / 'state-enabled').is_file():
         from .state_bundle import BasePoint
         from .state_tick import state_tick
@@ -201,7 +202,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'authorize':
         cloud.authorize()
     elif args.command == 'tick':
-        return _run(config, cloud)
+        if not (control := config.get('pause_control')):
+            return _run(config, cloud)
+        directory = Path(control)
+        # Same flock as rollback_admission, including the gap between check and commit.
+        with (directory / 'data-rollback.lock').open('a') as lease:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0
+            try:
+                (directory / 'data-rollback.json').lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                return 0
+            try:
+                generation = json.loads((directory / 'backup-generation.json').read_text())['rollback']
+            except FileNotFoundError:
+                generation = None
+            return _run(config | {'rollback_generation': generation}, cloud)
     elif args.command == 'preflight':
         _emit({'credential': cloud.rpc('credential'), 'quota': cloud.rpc('quota'),
                'target': target, 'entries': sum(1 for _ in cloud.items(target))}, sys.stdout)

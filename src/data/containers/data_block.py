@@ -104,6 +104,16 @@ def save_dict(data : dict , file_path : Base.strPath) -> None:
     else:
         raise Exception(file_path)
 
+
+def _fill_trade_cache(df: pd.DataFrame | pl.DataFrame, db_src: str, db_key: str) -> None:
+    """Reuse bulk-loaded quotes in the process-local trading cache."""
+    source = canonical_db_source(db_src)
+    if source == 'trade' and len(df):
+        from src.data.loader.data_vendor import DATAVENDOR
+
+        DATAVENDOR.db_loads_callback(df, source, db_key)
+
+
 def load_dict(file_path : Base.strPath , keys = None) -> dict[str,Any]:
     """
     Load a dictionary from disk.
@@ -1347,7 +1357,8 @@ class DataBlock:
     ) -> DataBlock:
         """Load the data block from the database using pandas dataframe , usually slower than polars"""
         dates = Dates(dates , start , end)
-        df = DB.loads(db_src , db_key , dates = dates , use_alt=use_alt , fill_datavendor=True , vb_level=vb_level)
+        df = DB.loads(db_src , db_key , dates = dates , use_alt=use_alt , vb_level=vb_level)
+        _fill_trade_cache(df, db_src, db_key)
         block = cls.from_pandas(df) if len(df) > 0 else cls()
         if feature is None:
             block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)
@@ -1360,7 +1371,8 @@ class DataBlock:
     ) -> DataBlock:
         """Load the data block from the database using polars dataframe , usually faster than pandas"""
         dates = Dates(dates , start , end)
-        df = DB.loads_pl(db_src , db_key , dates = dates , use_alt=use_alt , fill_datavendor=True , vb_level=vb_level)
+        df = DB.loads_pl(db_src , db_key , dates = dates , use_alt=use_alt , vb_level=vb_level)
+        _fill_trade_cache(df, db_src, db_key)
         block = cls.from_polars(df) if df.height > 0 else cls()
         if feature is None:
             block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)

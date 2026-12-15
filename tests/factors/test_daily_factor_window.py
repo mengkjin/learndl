@@ -35,7 +35,7 @@ class DailyFactorWindowTest(unittest.TestCase):
         import src.api.pkgs.model as api
 
         with (
-            patch.object(api, 'wrap_update', side_effect=lambda fn, title: fn()),
+            patch('src.workflows.update_records.wrap_update', side_effect=lambda fn, title: fn()),
             patch.object(api.ModelAPI, 'prepare_predict_data') as prepare,
             patch.object(api.ArchivedPredictorModel, 'update') as predict,
             patch.object(api.ModelPortfolioBuilder, 'update') as portfolio,

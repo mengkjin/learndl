@@ -16,7 +16,7 @@ from src.proj.util.script.param_codec import (
     resolve_options,
     resolve_param_type,
 )
-from src.proj.util.script.param_schema import ScriptParamSchema
+from src.tasks.param_schema import ScriptParamSchema
 
 __all__ = ['prompt_script_kwargs', 'run_script_interactive']
 
@@ -45,7 +45,7 @@ def _print_param_summary(
 def _is_missing_required_default(param: Any, schema: ScriptParamSchema) -> bool:
     if not param.required:
         return False
-    return default_value(param, schema.sig_default(param.name)) in (None, '')
+    return schema.effective_default(param) in (None, '')
 
 
 def _build_default_kwargs(
@@ -57,7 +57,7 @@ def _build_default_kwargs(
     for param in schema.params:
         if param.name in kwargs:
             continue
-        value = default_value(param, schema.sig_default(param.name))
+        value = schema.effective_default(param)
         if param.required and value in (None, ''):
             raise ValueError(f'Required parameter [{param.name}] has no default')
         kwargs[param.name] = value

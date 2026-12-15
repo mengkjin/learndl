@@ -24,7 +24,8 @@ __all__ = ['WeekRankLoserUpdater']
 
 class WeekRankLoserUpdater(BasicCustomUpdater):
     """Registered updater for the weekly-rank loser stock screener."""
-    START_DATE = max(20100101 , DB.min_date('trade' , 'day' , use_alt=True))
+    START_DATE = 20100101
+    SOURCE_DATE_FLOOR = ('trade', 'day')
     DB_SRC = 'exposure'
     DB_KEY = 'week_rank_loser'
 
@@ -32,7 +33,8 @@ class WeekRankLoserUpdater(BasicCustomUpdater):
     def proceed_update(cls , start : int | None = None , end : int | None = None , overwrite : bool = False , **kwargs) -> Base.UpdateFlag:
         """Update loser flags for all missing dates."""
 
-        start = max(start or cls.START_DATE , cls.START_DATE)
+        lower_bound = cls.effective_start_date()
+        start = max(start or lower_bound, lower_bound)
         end = end or CALENDAR.updated()
         stored_dates = Dates() if overwrite else DB.dates(cls.DB_SRC , cls.DB_KEY)
         target_dates = Dates(start , end).diff(stored_dates)

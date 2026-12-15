@@ -18,7 +18,6 @@ __all__ = ['StockFactorHierarchy']
 
 class StockFactorHierarchy(Base.BoundLogger):
     """hierarchy of factor classes"""
-    assert PATH.fac_def.exists() , f'{PATH.fac_def} does not exist'
     _instance = None
     pool = FactorCalculator.registry
 
@@ -37,6 +36,7 @@ class StockFactorHierarchy(Base.BoundLogger):
     @classmethod
     def initialize(cls) -> None:
         """initialize the hierarchy of factor classes"""
+        assert PATH.fac_def.exists(), f'{PATH.fac_def} does not exist'
         FactorCalculator.import_definitions()
         cls.hier : dict[str , list[type[FactorCalculator]]] = {}
         for obj in cls.pool.values():
@@ -255,5 +255,3 @@ class StockFactorHierarchy(Base.BoundLogger):
             else:
                 self.logger.stdout(f'abnormal factor diffs: {abnormal_diffs}')
         return factor_values
-
-    

@@ -73,8 +73,12 @@ def reference_for(worklist, name):
 
     stem = schedule_stem(name)
     source = worklist['_sources'].get(stem)
-    request = WorklistState(stem).request_path
-    requested = json.loads(request.read_text()).get('schedule_name') if request.is_file() else None
+    state = WorklistState(stem)
+    request = state.request_path
+    marker = json.loads(request.read_text()) if request.is_file() else {}
+    if source and 'remote' in marker and state.remote_request_ended(marker):
+        marker = {}
+    requested = marker.get('schedule_name')
     reference = source['reference'] if source else requested or name
     for explicit in (name, requested):
         if explicit and '/' in explicit and explicit != reference:

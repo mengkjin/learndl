@@ -10,7 +10,8 @@ from typing import Literal , TypeAlias
 from src.proj import Proj , Base
 
 from src.res.gp.func import factor_func as FF
-from src.res.gp.util import EliteGroup , GeneticProgramming
+from .elite import EliteGroup
+from .gp import GeneticProgramming
 
 __all__ = ['gpGenerator']
 

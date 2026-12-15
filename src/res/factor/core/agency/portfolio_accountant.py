@@ -17,7 +17,7 @@ from src.proj import CALENDAR , DB , Const , Base , Save , Load , Dates , Logger
 from src.proj.util.functional.parallel import parallel
 from src.data import DATAVENDOR
 
-from src.res.factor.core import Portfolio , Benchmark , RISK_MODEL , Port
+from ..classes import Portfolio , Benchmark , RISK_MODEL , Port
 from src.res.factor.core.stats import eval_drawdown
 from src.res.factor.core.stats.aggregate import eval_period_ret
 

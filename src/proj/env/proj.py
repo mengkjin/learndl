@@ -59,5 +59,6 @@ class Proj(metaclass=ProjMeta):
     @classmethod
     def print_disk_info(cls):
         """Show disk space info in the best way."""
-        from src.api.calls.computer import PrintDiskSpaceInfo
-        PrintDiskSpaceInfo.go()
+        from src.proj.util.functional.disk import print_disk_space
+
+        print_disk_space()

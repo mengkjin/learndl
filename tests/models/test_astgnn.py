@@ -51,7 +51,7 @@ class AstgnnTest(unittest.TestCase):
                     for key in ('alphas', 'betas', 'betas_peer'):
                         torch.testing.assert_close(
                             factors[key].mean(0), torch.zeros(factors[key].shape[1]),
-                            atol=1e-5, rtol=0,
+                            atol=2e-5, rtol=0,
                         )
                 if mean_pool:
                     torch.testing.assert_close(

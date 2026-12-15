@@ -696,8 +696,11 @@ def main():
                     identity = data.get('request_id')
                     if isinstance(identity, str) and set(data) == {'host', 'request_id'}:
                         return self.reply(RemoteAPI.result(identity, expected_host=host))
-                    if isinstance(identity, str) and set(data) == {'host', 'request_id', 'resend'} and data['resend'] is True:
-                        return self.reply(RemoteAPI.resend(identity, expected_host=host))
+                    if (isinstance(identity, str) and set(data) - {'channel'} == {'host', 'request_id', 'resend'}
+                            and data['resend'] is True and data.get('channel') in (None, 'ssh', 'ticket')):
+                        channel = data.get('channel')
+                        return self.reply(RemoteAPI.resend(
+                            identity, expected_host=host, prefer_ssh=None if channel is None else channel == 'ssh'))
                     raise ValueError('Invalid remote research request')
                 if self.path == '/api/watchdog-pause':
                     from src.api.learndl_monitor.archive.watchdog_pause import change_pause

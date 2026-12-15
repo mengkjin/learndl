@@ -23,7 +23,7 @@ class UniverseListingTest(unittest.TestCase):
         with (patch.object(univ.DATAVENDOR.INFO, 'get_desc', return_value=desc) as get_desc,
               patch.object(univ.DATAVENDOR.TRADE, 'closest_date', return_value=date),
               patch.object(univ.DATAVENDOR.TRADE, 'get_val', return_value=values),
-              patch.object(univ.UniverseExclusions, 'append_exclusions', side_effect=lambda df, d: df),
+              patch.object(univ.UniverseExclusions, 'append_exclusions', side_effect=lambda df, d, *, write_cache: df),
               patch.object(univ.Save, 'df'), patch.object(univ.DB, 'path')):
             for name, expected in [('all', [2, 3]), ('top1', [2])]:
                 actual = univ.Universe(name).get_universe_df(date, rebuild=True)

@@ -1,0 +1,124 @@
+"""Offline checks for the explicit drained v2 to v3 checkout transition."""
+from __future__ import annotations
+
+from contextlib import closing, nullcontext
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from runs import migrate_training_queue_v3 as migration
+
+
+class UpgradeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.directory = self.root / 'scheduling'
+        self.directory.mkdir()
+        self.enterContext(patch.object(migration, 'state_dir', return_value=self.root / 'control'))
+        self.enterContext(patch.object(migration, 'runtime_dir', return_value=self.directory))
+        self.enterContext(patch.object(migration, 'permit', return_value=nullcontext()))
+        self.enterContext(patch.object(migration, 'code_lease', return_value=nullcontext()))
+        self.enterContext(patch.object(migration, 'queue_lock', return_value=nullcontext()))
+        self.enterContext(patch.object(migration.install_request, 'reconcile', return_value={}))
+        self.enterContext(patch.object(migration.priority, 'enabled', return_value=False))
+        self.enterContext(patch.object(migration, 'training_blocker', return_value=None))
+        self.store = Mock()
+        self.store.owned.return_value = []
+        self.enterContext(patch.object(migration, 'RunStore', return_value=self.store))
+        self.state = dict(mode='legacy', target='legacy', requests={})
+        self.enterContext(patch.object(migration.training_scheduler, 'status', return_value=self.state))
+
+    def test_busy_and_outstanding_ticket_block_even_with_no_candidates(self):
+        self.state['requests'] = {'live': {}}
+        with self.assertRaisesRegex(RuntimeError, 'drained'):
+            migration._drained(self.directory)
+        self.state['requests'] = {}
+        folder = self.directory / 'maintenance-resumes'
+        folder.mkdir()
+        (folder / 'old.json').write_text('{"id": "old"}')
+        self.store.get.return_value = {}
+        with self.assertRaisesRegex(RuntimeError, 'ticket'):
+            migration._drained(self.directory)
+        self.store.get.return_value = {'phase': 'complete'}
+        migration._drained(self.directory)
+
+    def test_retry_uses_the_latest_attempt_for_the_same_ticket(self):
+        folder = self.directory / 'maintenance-resumes'
+        folder.mkdir()
+        (folder / 'old.json').write_text('{"id":"old","training_priority":"idle"}')
+        self.store.get.return_value = {'phase': 'error'}
+        attempts = [{'resume_ticket_id': 'old', 'phase': 'complete'}]
+        self.store.owned.return_value = attempts
+        migration._drained(self.directory)
+        attempts.append({'resume_ticket_id': 'old', 'phase': 'deferred'})
+        with self.assertRaisesRegex(RuntimeError, 'ticket'):
+            migration._drained(self.directory)
+
+    def test_repeated_pause_chain_and_unpublished_ticket_drain(self):
+        folder = self.directory / 'maintenance-resumes'
+        folder.mkdir()
+        rows = {
+            'original': {'id': 'original', 'phase': 'deferred', 'returncode': 75},
+            'successor': {'id': 'successor', 'phase': 'complete'},
+        }
+        for name, parent, ready in (('original', None, True), ('successor', 'original', True),
+                                    ('unpublished', None, False)):
+            (folder / f'{name}.json').write_text(json.dumps(dict(id=name, managed_parent=parent, ready=ready)))
+        self.store.get.side_effect = lambda name: rows.get(name, {})
+        with patch.object(migration, 'evidence', return_value={'script_outcome': 'maintenance_paused'}):
+            migration._drained(self.directory)
+            rows['successor']['phase'] = 'error'
+            with self.assertRaisesRegex(RuntimeError, 'no verified terminal outcome'):
+                migration._drained(self.directory)
+        self.assertTrue((folder / 'unpublished.json').is_file())
+
+    def test_retry_before_checkout_refreshes_snapshot(self):
+        with patch.object(migration, 'git', return_value=json.dumps(migration._BEFORE)):
+            original = migration._snapshot(self.directory, 'a'*40, 'b'*40)
+            with closing(sqlite3.connect(self.directory / 'runs.sqlite')) as db, db:
+                db.execute('CREATE TABLE receipts(id TEXT)')
+                db.execute("INSERT INTO receipts VALUES ('after-interruption')")
+            refreshed = migration._snapshot(self.directory, 'a'*40, 'b'*40)
+        self.assertEqual(original, refreshed)
+        with closing(sqlite3.connect(refreshed / 'scheduling-runs.sqlite')) as db:
+            self.assertEqual(db.execute('SELECT * FROM receipts').fetchall(), [('after-interruption',)])
+        self.assertEqual(len(list(refreshed.parent.glob('*.previous-*'))), 1)
+
+    def test_pinned_transition_and_retry_after_install_failure(self):
+        old, new = 'a'*40, 'b'*40
+        head = [old]
+        commands = []
+        def git(*args):
+            if args[0] == 'rev-parse':
+                return new if args[1] == '@{u}' else head[0]
+            if args[0] == 'show':
+                return json.dumps(migration._AFTER if args[1].startswith(new) else migration._BEFORE)
+            return head[0] if args[0] == 'merge-base' else ''
+
+        def run(args, **kwargs):
+            commands.append(args)
+            if args[0] == 'git':
+                self.assertEqual(args[-5:], ['merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', new])
+                head[0] = new
+            return Mock(returncode=1 if len(commands) == 2 else 0)
+
+        with closing(sqlite3.connect(self.directory / 'runs.sqlite')) as db:
+            db.execute('CREATE TABLE receipts(id TEXT)')
+            db.execute("INSERT INTO receipts VALUES ('prior')")
+            db.commit()
+        with (patch.object(migration.sys, 'platform', 'linux'), patch.object(migration, 'git', side_effect=git),
+              patch.object(migration.subprocess, 'run', side_effect=run)):
+            with self.assertRaisesRegex(ValueError, 'upstream'):
+                migration.main('c'*40)
+            self.assertEqual(migration.main(new), 1)
+            self.assertEqual(migration.main(new), 0)
+            self.assertEqual(len(commands), 3)
+            saved = self.directory / 'contract-migrations' / new / 'scheduling-runs.sqlite'
+            with closing(sqlite3.connect(saved)) as db:
+                self.assertEqual(db.execute('SELECT * FROM receipts').fetchall(), [('prior',)])
+            saved.write_bytes(b'corrupt')
+            with self.assertRaisesRegex(ValueError, 'snapshot'):
+                migration.main(new)

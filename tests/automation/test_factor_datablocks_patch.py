@@ -32,6 +32,8 @@ class FactorDataBlocksPatchTest(TestCase):
         self.ctx = SimpleNamespace(root=root, backup_dir=root / 'backup')
         self.ctx.backup_dir.mkdir()
         self.enterContext(patch.object(PATH, 'export', root / 'Export'))
+        self.enterContext(patch.object(PATH, 'factor', PATH.export / PATH.factor.name))
+        PATH.factor.mkdir(parents=True)
         self.enterContext(patch.object(PATH, 'datablock', root / 'DataBlock'))
         self.enterContext(patch.object(CALENDAR, 'updated', return_value=20260415))
         self.enterContext(patch.object(CALENDAR, 'update_to', return_value=20260415))
@@ -121,6 +123,8 @@ class StoredStockFactorPatchTest(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(PATH, 'export', self.root / 'Export'))
+        self.enterContext(patch.object(PATH, 'factor', PATH.export / PATH.factor.name))
+        PATH.factor.mkdir(parents=True)
         self.enterContext(patch.object(PATH, 'datablock', self.root / 'DataBlock'))
         self.calc = FactorCalculator.get('turn_1m')
 

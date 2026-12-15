@@ -119,6 +119,9 @@ class Worker:
     def start(self, kind: str, slot: str) -> None:
         with self.db:
             self.set('scan', uuid4().hex)
+            if self.get('rollback_generation') != self.config.get('rollback_generation'):
+                self.set('runtime_base_point', None)
+            self.set('rollback_generation', self.config.get('rollback_generation'))
             self.set('kind', kind)
             self.set('slot', slot)
             self.set('phase', 'scan')
@@ -569,6 +572,10 @@ class Worker:
             if self.get('seq', 0) == 0 and next(self.cloud.items(self.cloud.root + '/commits'), None):
                 raise RemoteError('Existing cloud history requires the original catalog or a new target')
             self.start('baseline', slot)
+        elif self.get('rollback_generation') != self.config.get('rollback_generation'):
+            # Sealed transactions above finish under their original identities. Never
+            # use an inventory spanning a rollback to finalize a new recovery point.
+            self.start('catchup', slot)
         elif phase == 'catchup':
             self.start('catchup', slot)
         elif phase == 'idle':

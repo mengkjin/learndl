@@ -25,8 +25,9 @@ from contextvars import ContextVar
 from functools import lru_cache
 from collections.abc import Callable
 
-from typing import Any , ClassVar , Literal , TypeAlias , get_args
-from src.proj import CALENDAR , DB, Logger
+from typing import Any , Literal , TypeAlias , get_args
+from src.shared.class_property import class_property
+from src.proj import CALENDAR, DB, Logger, PATH
 from src.data.util import INFO
 
 from .access import DateDataAccess
@@ -262,7 +263,9 @@ class FDataAccess(DateDataAccess):
     DEFAULT_QTR_METHOD : QtrMethod = 'diff'
     DEFAULT_QOQ_METHOD : QoQMethod = 'qtr'
     DEFAULT_YOY_METHOD : YoyMethod = 'ttm'
-    supplements: ClassVar[FinancialSupplements | None] = None
+    @class_property
+    def supplements() -> FinancialSupplements | None:
+        return _reviewed_filings()
 
     def data_loader(self , date , data_type):
         """Load a single-date slice for ``data_type`` without NA column checking."""
@@ -1028,3 +1031,14 @@ class FinData:
         if new_name is not None: 
             val.columns = [new_name]
         return val
+
+
+@lru_cache(maxsize=1)
+def _reviewed_filings() -> FinancialSupplements:
+    """Load reviewed filings when a financial query first needs them."""
+    default_data = PATH.resource / 'default_data'
+    return FinancialSupplements(
+        default_data / 'supplement' / 'financial',
+        {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (BS, IS, CF, INDI)},
+        issuers=default_data / 'mapping' / 'financial' / 'issuer_history.csv',
+    )

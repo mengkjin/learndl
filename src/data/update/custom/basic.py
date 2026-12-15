@@ -15,6 +15,7 @@ from typing import Any
 from collections.abc import Iterator
 
 from src.proj import PATH , Base , CALENDAR
+from src.proj.db.interface.db_path import DBPath
 
 __all__ = ['BasicCustomUpdater']
 
@@ -44,6 +45,7 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
     """
     _imported : bool = False
     START_DATE : int = 20170101
+    SOURCE_DATE_FLOOR: tuple[str, str] | None = None
     UPDATE_ORDER : int = 0
     DEPENDS_ON : tuple[str, ...] = ()
 
@@ -87,11 +89,18 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
         cls._imported = True
 
     @classmethod
+    def effective_start_date(cls) -> int:
+        """Resolve the configured lower bound against current source availability."""
+        if cls.SOURCE_DATE_FLOOR is None:
+            return cls.START_DATE
+        return max(cls.START_DATE, DBPath(*cls.SOURCE_DATE_FLOOR).min_date(use_alt=True, cache=False))
+
+    @classmethod
     def parse_update_input(cls , update_type : Base.UpdateType , rollback_date : int | None = None , 
         start : int | None = None , end : int | None = None , **kwargs) -> dict[str , Any]:
         """Clamp ``[start, end]`` with ``CALENDAR.update_schedule`` (testing vs production)."""
         if update_type == Base.UpdateType.UPDATE:
-            start , end = CALENDAR.update_schedule(cls.START_DATE)
+            start , end = CALENDAR.update_schedule(cls.effective_start_date())
             overwrite = False
         elif update_type == Base.UpdateType.ROLLBACK:
             assert rollback_date is not None , 'rollback_date is required for rollback'
@@ -100,7 +109,7 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
         elif update_type == Base.UpdateType.RECALC:
             cls.logger.warning(f'Recalculate all {cls.__name__} is supported , but beware of the performance for {cls.__class__.__name__}!')
             assert start is not None and end is not None , 'start and end are required for recalculate'
-            start , end = CALENDAR.update_schedule(max(start , cls.START_DATE) , end)
+            start , end = CALENDAR.update_schedule(max(start , cls.effective_start_date()) , end)
             overwrite = True
         return {
             'start' : start , 

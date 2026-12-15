@@ -160,7 +160,8 @@ def automatic_schedule_config(config_kwargs: dict, model_kwargs: dict):
                     f'candidates={[str(p.base) for p in candidates]}')
         for path in candidates:
             from .lifecycle import ModelLifecycle
-            if ModelLifecycle(path.base).state.get('origin'):
+            manager = ModelLifecycle(path.base)
+            if manager.state.get('origin') or manager.is_registered():
                 continue  # Isolated production candidates are not exploration resumes.
             try:
                 before = snapshot(path)

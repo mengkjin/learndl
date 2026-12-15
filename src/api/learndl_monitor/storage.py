@@ -9,6 +9,7 @@ import sqlite3
 import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from tempfile import TemporaryDirectory
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -51,6 +52,17 @@ def report_warnings(report):
         fields=[WarningField(('新版报告完成时间', 'New report finished'), report.get('finished'))],
     ).payload()
     return warnings
+
+
+def _publish_record(path: Path, address: str) -> None:
+    """Expose the service URL only after the complete private record is ready."""
+    payload = {'pid': os.getpid(), 'created': psutil.Process().create_time(),
+               'url': address, 'control': address + '/scan'}
+    with TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / path.name
+        pending.write_text(json.dumps(payload), encoding='utf-8')
+        pending.chmod(0o600)
+        pending.replace(path)
 
 
 def main():
@@ -332,9 +344,7 @@ def main():
     capture_project_code()
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as service:
         address = f'{origin}/{token}'
-        record = STATE / 'storage.json'
-        record.write_text(json.dumps({'pid': os.getpid(), 'created': psutil.Process().create_time(), 'url': address, 'control': address + '/scan'}))
-        record.chmod(0o600)
+        _publish_record(STATE / 'storage.json', address)
         service.serve_forever()
 
 

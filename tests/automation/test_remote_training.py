@@ -61,6 +61,81 @@ class RemoteTrainingTest(unittest.TestCase):
         signed = self.peer.sign('request', request)
         return request, signed, accept(self.config, signed)
 
+    def test_settled_operator_stop_releases_request(self):
+        from src.automation.scheduling import config, idle_worklist, operator_stop, runtime
+
+        request, _, reply = self.submit()
+        self.assertEqual(_payload(reply)["state"], "succeeded")
+        state = WorklistState(_REFERENCE)
+        rev = state.revisions(_REFERENCE, worklist=self.worklist)
+        state.save(status="running", revisions=rev)
+        root = self.config.state / "scheduling"
+        store = runtime.RunStore(root / "runs.sqlite")
+        run_id = "e" * 32
+        store.put(
+            dict(
+                id=run_id,
+                owner="idle_worklist",
+                phase="running",
+                task=state.schedule_name,
+                pid=23,
+                process_created=15,
+                started_at=16,
+                version=idle_worklist.version(rev),
+                revisions=rev,
+            )
+        )
+        label = "managed:scheduler:" + run_id
+        with (
+            patch.object(operator_stop, "runtime_dir", return_value=root),
+            patch.object(runtime, "runtime_dir", return_value=root),
+            patch.object(config, "runtime_dir", return_value=root),
+            patch.object(operator_stop, "members", return_value=[object()]),
+            patch.object(operator_stop, "signal_members"),
+        ):
+            binding = operator_stop.prepare(label, 23, 15)
+            operator_stop.stop(label, binding, confirmation="f" * 32)
+            store.put(
+                dict(store.get(run_id), phase="killed", finished_at=20, exited_at=20)
+            )
+            self.assertTrue(store.get(run_id)["suppress_auto_recovery"])
+            newer, _, result = self.submit()
+            self.assertNotEqual(newer["id"], request["id"])
+            self.assertEqual(
+                _payload(result)["result"]["code"], "training_registered"
+            )
+
+    def test_ssh_accept_respects_exclusive_checkout(self):
+        import fcntl
+        import io
+        from types import SimpleNamespace
+        from src.automation.remote_operations import __main__ as cli
+        from src.automation.remote_operations.protocol import canonical
+        from src.automation.scheduling import config
+
+        _, fp, _, _ = _plan(_PLAN, "codex", self.worklist, self.plans)
+        request = new_request(
+            self.peer, "training.submit", parameters={"plan": _PLAN, "fingerprint": fp}
+        )
+        message = canonical(self.peer.sign("request", request))
+        root = self.config.state / "scheduling"
+        root.mkdir()
+        output = io.BytesIO()
+        with (
+            patch.object(config, "runtime_dir", return_value=root),
+            patch.object(PATH, "runtime", self.config.state),
+            patch.object(cli.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(message))),
+            patch.object(cli.sys, "stdout", SimpleNamespace(buffer=output)),
+            (root / "git_update.lock").open("a") as writer,
+        ):
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cli.main(["accept"])
+        self.assertFalse(
+            WorklistState(_REFERENCE).request_path.exists(),
+            output.getvalue()
+            and json.loads(output.getvalue())["payload"]["result"]["code"],
+        )
+
     def test_same_request_after_receipt_loss_and_newer_request(self):
         first, signed, response = self.submit()
         self.assertEqual(_payload(response)['result']['code'], 'training_registered')

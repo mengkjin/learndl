@@ -164,7 +164,9 @@ class RemoteReportsTest(unittest.TestCase):
         from src.automation.scheduling.installer import build_plan, validate_unit
 
         settings = scheduling_config.load_config(PATH.conf / 'automation', 'mengkjin-server')
+        settings['watchdog']['jobs']['remote_reports']['interval_seconds'] = 300
         plan = build_plan(settings, PATH.main, Path(sys.executable), inspect=False)
+        self.assertIn('OnUnitInactiveSec=300s', plan['units']['learndl-aux-remote-reports.timer'])
         unit = 'learndl-aux-remote-reports.service'
         service = plan['units'][unit]
         validate_unit(unit, service)

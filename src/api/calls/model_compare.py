@@ -15,7 +15,7 @@ __all__ = ['CompareModels']
 def comparison_schema():
     """Reuse the standard CLI defaults/customize flow with comparison defaults."""
     from src.tasks import ScriptParamInput
-    from src.proj.util.script.param_schema import ScriptParamSchema
+    from src.tasks.param_schema import ScriptParamSchema
     from src.res.model.analytic.compare import CompareConfig
 
     defaults = asdict(CompareConfig())

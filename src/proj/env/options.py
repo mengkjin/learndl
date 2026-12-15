@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 from src.shared.model_provenance import metadata_path
-from src.proj.env import PATH
+from .path import PATH
 from .schedules import is_linear_schedule
 
 __all__ = ['OptionsDefinition' , 'OptionsCache' , 'Options']

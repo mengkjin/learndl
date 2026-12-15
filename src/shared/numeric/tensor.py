@@ -16,7 +16,8 @@ from torch import Tensor , nan
 from typing import Literal , TypeAlias
 from collections.abc import Callable
 
-from .basic import alert_message , DIV_TOL , allna
+from .basic import alert_message , allna
+from .constants import DIV_TOL
 
 lit1 : TypeAlias = Literal[1]
 lit12 : TypeAlias = Literal[1,2]

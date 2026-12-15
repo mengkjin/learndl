@@ -183,7 +183,8 @@ class FundPortfolioPageCapTest(unittest.TestCase):
             'end_date': [20260630] ,
         })
         inst.iterate_fetch = Mock(side_effect = [IterateFetchPageLimit('got more than 500 dfs') , done])
-        out = inst.get_data(20260630)
+        with patch.object(FundPortfolioFetcher, 'api', Mock()):
+            out = inst.get_data(20260630)
         self.assertEqual(inst.iterate_fetch.call_count , 2)
         self.assertIn('secid' , out.columns)
         self.assertFalse(out.empty)

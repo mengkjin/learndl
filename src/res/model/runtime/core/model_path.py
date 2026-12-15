@@ -12,6 +12,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from src.shared.class_property import class_property
 from src.shared.file_ops import real_tree
 from src.automation.artifact_exchange.production import saved as publish_saved
 from src.proj import PATH , DB , CALENDAR , Const , Logger , Base , Save , Load , Dates
@@ -471,7 +472,9 @@ class PredictorPath(ModelPath , Base.BoundLogger):
     """
     START_DATE = 20170101
     FMP_STEP = 5
-    MODEL_DICT : dict[str,dict[str,Any]] = Const.Model.strategies['prediction']
+    @class_property
+    def MODEL_DICT() -> dict[str, dict[str, Any]]:
+        return Const.Model.strategies['prediction']
 
     def __init__(
         self, model_input : str | Base.strPath | ModelPath | None , 

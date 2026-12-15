@@ -6,8 +6,9 @@ import pandas as pd
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any , ClassVar , Literal , TypeAlias
+from typing import Any , Literal , TypeAlias
 
+from src.shared.class_property import class_property
 from src.automation.artifact_exchange.production import batched , saved as publish_saved
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
@@ -347,7 +348,9 @@ class TrackingPort(TradingPort):
     """
     Tracking port class for the project. It is a live portfolio tracked in production (daily rebalance suggestions).
     """
-    candidate_ports : ClassVar[dict[str , dict]] = Const.TradingPort.tracking_ports
+    @class_property
+    def candidate_ports() -> dict[str, dict]:
+        return Const.TradingPort.tracking_ports
     @classmethod
     def load(cls , name : str , * , vb_level : Base.lit.VerbosityLevel | None = None , indent : int | None = None) -> TrackingPort:
         """
@@ -429,7 +432,9 @@ class BacktestPort(TradingPort):
     """
     Backtest port class for the project. It is a portfolio built from historical data (daily rebalance suggestions).
     """
-    candidate_ports : ClassVar[dict[str , dict]] = Const.TradingPort.backtest_ports
+    @class_property
+    def candidate_ports() -> dict[str, dict]:
+        return Const.TradingPort.backtest_ports
     @classmethod
     def load(cls , name : str , * , vb_level : Base.lit.VerbosityLevel | None = None , indent : int | None = None) -> BacktestPort:
         if name in cls.candidate_ports:

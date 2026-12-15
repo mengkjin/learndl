@@ -18,9 +18,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from .state_crypto import MAX_STATE_BYTES
 
-__all__ = ['BasePoint', 'StateSource', 'capture_state', 'inspect_state']
+__all__ = ['BasePoint', 'StateSource', 'capture_state', 'inspect_state', 'read_state']
 
 _MAX_ENTRIES = 512
+_SHARD_SIZE = 256
+_MAX_FILES = _MAX_ENTRIES * _SHARD_SIZE
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 _ID = re.compile(r'[0-9a-f]{32}')
 _COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
@@ -120,7 +122,7 @@ def capture_state(
 ) -> bytes:
     """Freeze an allowlisted collection with a short before/after consistency check."""
     if (not _COMPONENT.fullmatch(host) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', git_revision)
-            or not 0 < len(sources) <= _MAX_ENTRIES):
+            or not 0 < len(sources) <= _MAX_FILES):
         raise ValueError('Invalid host, checkout or state inventory')
     by_key = {_key(source.key): source for source in sources}
     if len(by_key) != len(sources):
@@ -129,12 +131,14 @@ def capture_state(
     coverage: dict[str, str] = {}
     signatures: dict[str, tuple[int, int, int, int, int] | None] = {}
     wal_signatures: dict[Path, tuple[int, int, int, int, int] | None] = {}
-    budget = MAX_STATE_BYTES - 256 * 1024
+    budget = MAX_STATE_BYTES
+    packed = len(sources) > _MAX_ENTRIES
+    shard = bytearray()
     output = BytesIO()
     started = time_ns()
     deadline = monotonic() + 12
     with TemporaryDirectory(prefix='state-capture-', dir=staging) as folder, ZipFile(output, 'w', ZIP_DEFLATED) as archive:
-        for key, source in by_key.items():
+        for key, source in sorted(by_key.items()):
             if monotonic() >= deadline:
                 raise TimeoutError('State capture exceeded its time budget')
             path = source.path.absolute()
@@ -160,7 +164,13 @@ def capture_state(
             else:
                 raise ValueError('Unknown state source type')
             budget -= len(raw)
-            archive.writestr(key, raw)
+            if packed:
+                shard.extend(raw)
+                if (len(files) + 1) % _SHARD_SIZE == 0:
+                    archive.writestr(_shard(len(files)), bytes(shard))
+                    shard.clear()
+            else:
+                archive.writestr(key, raw)
             files[key] = {'kind': source.kind, 'sha256': sha256(raw).hexdigest(), 'size': len(raw)}
             if source.scrub_columns:
                 files[key]['scrubbed_columns'] = [f'{table}.{column}' for table, column in source.scrub_columns]
@@ -175,9 +185,14 @@ def capture_state(
             raise ValueError('SQLite state changed before archive commit')
         if not files:
             raise ValueError('No eligible runtime state was captured')
-        summary = {'format': 1, 'host': host, 'git_revision': git_revision, 'base': asdict(base),
+        if packed and len(files) % _SHARD_SIZE:
+            archive.writestr(_shard(len(files)), bytes(shard))
+        summary = {'format': 2 if packed else 1, 'host': host, 'git_revision': git_revision, 'base': asdict(base),
                    'started_ns': started, 'finished_ns': time_ns(), 'files': files, 'coverage': coverage}
-        archive.writestr('manifest.json', json.dumps(summary, sort_keys=True, separators=(',', ':')))
+        encoded = json.dumps(summary, sort_keys=True, separators=(',', ':')).encode()
+        if len(encoded) > budget:
+            raise ValueError('State archive exceeds its byte budget')
+        archive.writestr('manifest.json', encoded)
     if output.tell() > MAX_STATE_BYTES:
         raise ValueError('State archive exceeds its byte budget')
     return output.getvalue()
@@ -190,8 +205,17 @@ def _wal(path: Path) -> tuple[int, int, int, int, int] | None:
         return None
 
 
+def _shard(index: int) -> str:
+    return f'shards/{index // _SHARD_SIZE:04d}.bin'
+
+
 def inspect_state(payload: bytes) -> dict:
-    """Validate the decoded bundle without extracting it into a user's directory."""
+    """Check all files, including historical unsharded archives."""
+    return read_state(payload)[0]
+
+
+def read_state(payload: bytes) -> tuple[dict, dict[str, bytes]]:
+    """Verify every logical member before exposing any bytes for restoration."""
     if not payload or len(payload) > MAX_STATE_BYTES:
         raise ValueError('Invalid state archive size')
     with ZipFile(BytesIO(payload), 'r') as archive:
@@ -200,13 +224,32 @@ def inspect_state(payload: bytes) -> dict:
                 or sum(info.file_size for info in archive.infolist()) > MAX_STATE_BYTES):
             raise ValueError('Invalid state archive inventory')
         manifest = json.loads(archive.read('manifest.json'))
-        if type(manifest.get('format')) is not int or manifest['format'] != 1:
+        if type(manifest.get('format')) is not int or manifest['format'] not in (1, 2):
             raise ValueError('Unknown state manifest version')
         BasePoint(**manifest['base'])
-        if set(manifest['files']) != set(names) - {'manifest.json'}:
+        files = manifest['files']
+        if not isinstance(files, dict) or not 0 < len(files) <= _MAX_FILES:
+            raise ValueError('Invalid logical inventory')
+        packed = manifest['format'] == 2
+        expected = {_shard(i) for i in range(len(files))} if packed else set(files)
+        if expected != set(names) - {'manifest.json'}:
             raise ValueError('State archive members differ from the manifest')
-        for key, entry in manifest['files'].items():
-            raw = archive.read(_key(key))
+        result: dict[str, bytes] = {}
+        stream = BytesIO()
+        for index, key in enumerate(sorted(files)):
+            entry = files[_key(key)]
+            size = entry['size']
+            if type(size) is not int or not 0 <= size <= MAX_STATE_BYTES:
+                raise ValueError('Invalid logical member length')
+            if packed:
+                if index % _SHARD_SIZE == 0:
+                    stream = BytesIO(archive.read(_shard(index)))
+                raw = stream.read(size)
+                if ((index + 1) % _SHARD_SIZE == 0 or index + 1 == len(files)) and stream.read(1):
+                    raise ValueError('Unclaimed state shard data')
+            else:
+                raw = archive.read(key)
             if entry['kind'] not in ('sqlite', 'document') or len(raw) != entry['size'] or sha256(raw).hexdigest() != entry['sha256']:
                 raise ValueError('State archive member checksum mismatch')
-    return manifest
+            result[key] = raw
+    return manifest, result

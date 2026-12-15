@@ -169,15 +169,25 @@ class WorklistState:
     def request_path(self) -> Path:
         return self.root / 'requests' / self.path.name
 
+    def remote_request_ended(self, marker: dict) -> bool:
+        from src.automation.remote_operations.protocol import identifier
+
+        identity = identifier(marker['id'])
+        outcome = self.root / 'remote_outcomes' / f'{identity}.json'
+        if outcome.is_file() and json.loads(outcome.read_text()).get('status') in ('success', 'stopped'):
+            return True
+        # Also handle older worklists and an interrupted outcome publication.
+        state = self.read() or {}
+        completed = state.get('revisions', {}).get('training_request', {})
+        return state.get('status') in ('success', 'stopped') and completed.get('id') == identity
+
     def pending_remote_request(self) -> dict:
         if not self.request_path.is_file():
             return {}
         marker = json.loads(self.request_path.read_text())
         if 'remote' not in marker:
             return {}
-        state = self.read() or {}
-        completed = state.get('revisions', {}).get('training_request', {})
-        return {} if state.get('status') == 'success' and completed.get('id') == marker['id'] else marker
+        return {} if self.remote_request_ended(marker) else marker
 
     def request_training(self, request_id: str, *, allow_unlisted: bool = False, remote: dict | None = None):
         """Request this schedule after maintenance; the idle worker owns GPU execution.
@@ -248,7 +258,11 @@ class WorklistState:
         if previous and previous.get('id') != identity:
             state = self.read() or {}
             same_run = state.get('revisions', {}).get('training_request', {}).get('id') == previous.get('id')
-            completed = same_run and state.get('status') == 'success'
+            if 'remote' in previous:
+                self.settle_remote_stop(previous, state)
+                completed = self.remote_request_ended(previous)
+            else:
+                completed = same_run and state.get('status') == 'success'
             retired = False
             if not completed and 'remote' in previous and not (same_run and state.get('status') in ('running', 'paused')):
                 try:
@@ -258,6 +272,21 @@ class WorklistState:
             if not completed and not retired:
                 raise ValueError('A pending worklist request already owns this schedule')
         write_json(intent, {'request': request, 'replaces': previous.get('id')})
+
+    def settle_remote_stop(self, marker: dict, record: dict) -> None:
+        """Project a settled operator stop for the exact durable request under the worklist lock."""
+        if self.remote_request_ended(marker):
+            return
+        from src.automation.scheduling.runtime import RunStore
+
+        if record.get('revisions', {}).get('training_request') != marker:
+            return
+        runs = RunStore().owned('idle_worklist')
+        latest = next((run for run in reversed(runs)
+                       if run.get('revisions', {}).get('training_request') == marker), None)
+        if (latest and latest.get('phase') in ('killed', 'cancelled') and latest.get('finished_at')
+                and latest.get('operator_stop') and latest.get('suppress_auto_recovery')):
+            self.save(**({key: value for key, value in record.items() if key != 'updated_at'} | {'status': 'stopped'}))
 
     @classmethod
     def requested_schedules(cls) -> list[str]:
@@ -273,6 +302,8 @@ class WorklistState:
             request = json.loads(path.read_text())
             name = request.get('schedule_name')
             if isinstance(name, str) and name and cls(name).request_path == path and request.get('id'):
+                if 'remote' in request and cls(name).remote_request_ended(request):
+                    continue
                 previous = cls(name).read() or {}
                 completed_request = previous.get('revisions', {}).get('training_request', {})
                 if previous.get('status') == 'success' and completed_request.get('id') == request['id']:
@@ -302,7 +333,15 @@ class WorklistState:
         request_path = WorklistState(schedule_name).request_path
         if request_path.exists():
             marker = json.loads(request_path.read_text())
-            if 'remote' in marker and WorklistState(name).pending_remote_request():
+            if 'remote' in marker:
+                state = WorklistState(name)
+                if state.remote_request_ended(marker):
+                    # Keep the exact completed version stable, but never attach its
+                    # request ID to a later Git revision or reset.
+                    prior = state.read() or {}
+                    if prior.get('revisions') == {**revisions, 'training_request': marker}:
+                        revisions['training_request'] = marker
+                    return revisions
                 from src.automation.remote_operations.training import validate_marker
 
                 try:
@@ -325,6 +364,9 @@ class WorklistState:
     @staticmethod
     def decision(previous, revisions, *, force: bool, resume: bool):
         """Return run/skip reason and effective resume; no time-based policy."""
+        if (previous and previous.get('status') == 'stopped'
+                and previous.get('revisions') == revisions and 'remote' in revisions.get('training_request', {})):
+            return 'completed', resume
         if force:
             return 'forced', resume
         if not previous or previous['status'] != 'success':
@@ -335,12 +377,21 @@ class WorklistState:
 
     def save(self, **data):
         record = {'schema_version': 1, 'schedule_name': self.schedule_name, 'updated_at': now(), **data}
-        write_json(self.path, record)
         marker = data.get('revisions', {}).get('training_request', {})
+        previous = self.read() or {}
+        prior = previous.get('revisions', {}).get('training_request', {})
+        if previous.get('status') == 'success' and 'remote' in prior and prior != marker:
+            self._save_outcome(prior, previous)
+        write_json(self.path, record)
         if 'remote' in marker:
-            from src.automation.remote_operations.protocol import identifier
+            self._save_outcome(marker, record)
 
-            identity = identifier(marker['id'])
-            file = self.root / 'remote_outcomes' / f'{identity}.json'
-            write_json(file, {key: record[key] for key in ('status', 'model_path', 'training_run_ids', 'updated_at')
-                              if key in record})
+    def _save_outcome(self, marker: dict, record: dict) -> None:
+        from src.automation.remote_operations.protocol import identifier
+
+        identity = identifier(marker['id'])
+        file = self.root / 'remote_outcomes' / f'{identity}.json'
+        if file.is_file() and json.loads(file.read_text()).get('status') in ('success', 'stopped'):
+            return
+        write_json(file, {key: record[key] for key in ('status', 'model_path', 'training_run_ids', 'updated_at')
+                          if key in record})

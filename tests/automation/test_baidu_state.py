@@ -126,6 +126,7 @@ class StateBundleTest(unittest.TestCase):
 
 
     def test_app_export_uses_owned_receipt_ledger_and_leaves_peer_secret_out(self):
+        import json
         from subprocess import CompletedProcess
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -148,6 +149,18 @@ class StateBundleTest(unittest.TestCase):
                 active.execute("INSERT INTO evidence VALUES ('request-a')")
                 active.commit()
             (config.state / 'remote_operations_peer.json').write_text('isolated-marker-credential')
+            receipt = config.state / 'outbox' / ('1' * 64) / 'delivery.json'
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({'id': '2' * 32, 'status': 'published', 'sha256': '3' * 64,
+                                           'manifest': {'run_id': '4' * 32},
+                                           'sources': ['isolated-private-path']}))
+            worklist = root / 'machine' / 'schedule_worklist'
+            worklist.mkdir(parents=True)
+            (worklist / ('5' * 64 + '.json')).write_text(json.dumps({
+                'schedule_name': 'ordinary', 'status': 'success', 'training_run_ids': ['4' * 32],
+                'revisions': {'training_request': {'id': 'ordinary-request'},
+                              'schedule': {'sha256': '6' * 64, 'content': 'isolated-private-config'}},
+            }))
             public_path, private_path = root / 'recovery-public.pem', root / 'signing-private.pem'
             recovery, signer = X25519PrivateKey.generate(), Ed25519PrivateKey.generate()
             public_path.write_bytes(recovery.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
@@ -166,7 +179,14 @@ class StateBundleTest(unittest.TestCase):
             output, = backup.glob('sealed-runtime-state/*.state')
             payload = open_state(output.read_bytes(), recovery, signer.public_key(), binding=point.binding())
             with ZipFile(BytesIO(payload)) as archive:
-                self.assertEqual(set(archive.namelist()), {'remote/receipts.sqlite', 'manifest.json'})
+                self.assertEqual(set(archive.namelist()), {'remote/receipts.sqlite', 'manifest.json',
+                    'artifacts/deliveries.json', 'training/remote-request-history.json'})
+                deliveries = archive.read('artifacts/deliveries.json')
+                self.assertEqual(json.loads(deliveries)['deliveries'][0]['artifact_id'], '2' * 32)
+                self.assertNotIn(b'isolated-private-path', deliveries)
+                history = archive.read('training/remote-request-history.json')
+                self.assertEqual(json.loads(history)['worklist']['5' * 64]['request_id'], 'ordinary-request')
+                self.assertNotIn(b'isolated-private-config', history)
             self.assertEqual(inspect_state(payload)['host'], 'lab')
 
     def test_task_db_snapshot_clears_sensitive_columns_and_leaves_live_db_unchanged(self):
@@ -237,6 +257,9 @@ class StateBundleTest(unittest.TestCase):
             cloud = Cloud()
             point = BasePoint(5, '1' * 32, '2' * 64)
             identity = 'f' * 64
+            sealed = root / 'sealed-runtime-state' / (identity + '.state')
+            sealed.parent.mkdir()
+            sealed.write_bytes(b'fixture')
             for key in ('state-recovery.pub', 'state-signing.pub', 'state-signing.key'):
                 (root / key).touch()
             with (patch('src.automation.baidu_backup.state_tick._capture', return_value=identity) as capture,
@@ -248,6 +271,7 @@ class StateBundleTest(unittest.TestCase):
                 (root / 'state-enabled').touch()
                 state_tick(config, cloud, point)
                 self.assertTrue((root / 'runtime-state-pending.json').is_file())
+                self.assertTrue(sealed.is_file())
                 clock.return_value = 1200.0
                 state_tick(config, cloud, point)
                 self.assertEqual(publish.call_count, 1)
@@ -257,6 +281,7 @@ class StateBundleTest(unittest.TestCase):
                 self.assertEqual([call.args[-1] for call in publish.call_args_list], [identity, identity])
                 capture.assert_called_once_with(config, root, point)
                 self.assertFalse((root / 'runtime-state-pending.json').exists())
+                self.assertFalse(sealed.exists())
                 clock.return_value = 2400.0
                 state_tick(config, cloud, point)
                 self.assertEqual(capture.call_count, 1)

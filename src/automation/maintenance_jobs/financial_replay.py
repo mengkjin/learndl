@@ -15,7 +15,7 @@ from src.automation.nightly_maintenance import disk_reserve_gib
 from src.automation.scheduling.data_maintenance import show_progress
 from src.data.download.tushare.basic.financial import fcfe_ready
 from src.data.loader import DATAVENDOR, financial_observation_cache
-from src.data.preprocess.nightly_rebuild import rebuild_block
+from src.automation.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH

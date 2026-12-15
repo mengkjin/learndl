@@ -17,6 +17,47 @@ __all__ = ['ResearchPauseTest']
 
 
 class ResearchPauseTest(unittest.TestCase):
+    def test_checkpoint_cannot_lose_failed_write(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        from src.automation.scheduling import training_maintenance as tm
+        from src.proj.db.io.async_saver import AsyncSaver
+
+        trainer = Mock(queue_of_stages=["test"])
+        trainer.record.retrained_models = []
+        trainer.record.test_predictions_purged = False
+        trainer.config.module_type = "nn"
+        trainer.config.is_null_model = False
+        failure = Future()
+        failure.set_exception(OSError("prediction write failed"))
+        with (
+            patch(
+                "src.automation.scheduling.model_update_health.read_health",
+                return_value={},
+            ),
+            patch(
+                "src.automation.scheduling.model_update_health.production_checkpoint"
+            ),
+            patch.object(tm, "checkpoint_group", return_value="research"),
+            patch.object(tm, "maintenance_request", return_value=None),
+            patch(
+                "src.automation.scheduling.training_scheduler.pause_request",
+                return_value=None,
+            ),
+            patch(
+                "src.automation.scheduling.research_pause.checkpoint_request",
+                return_value={"kind": "research_pause", "id": "p"},
+            ),
+            patch(
+                "src.automation.scheduling.research_pause.mark_saving",
+                return_value=True,
+            ),
+            self.assertRaisesRegex(OSError, "prediction write failed"),
+            tm.model_update_entry(),
+        ):
+            AsyncSaver._register_future(failure, "prediction")
+            tm.checkpoint(trainer, testing=True)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

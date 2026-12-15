@@ -129,7 +129,10 @@ class PackageTest(unittest.TestCase):
         for name, raw in files.items():
             (destination/name).write_bytes(raw)
         first = next(destination.glob('*.7z.001'))
-        subprocess.run([shutil.which('7zz') or shutil.which('7z'), 'x', str(first), f'-o{destination}/out'],
+        executable = shutil.which('7zz') or shutil.which('7z')
+        if executable is None:
+            self.fail('7-Zip executable disappeared during the round trip')
+        subprocess.run([executable, 'x', str(first), f'-o{destination}/out'],
                        check=True, capture_output=True)
         actual = (destination/'out/中文报告.pdf').read_bytes()
         self.assertEqual(actual, data)
@@ -211,7 +214,7 @@ class QueueTest(unittest.TestCase):
         other = message_from_bytes(package.wire(message(attachments=[(long_name+'.changed', b'{}')])))
         self.assertTrue(Email.send_with_smtplib(first, delivery_id='name-protection'))
         self.assertFalse(Email.send_with_smtplib(other, delivery_id='name-protection'))
-        self.assertIn('headers', str(Email.logger.error.call_args))
+        self.assertIn('headers', str(self.logger.error.call_args))
         self.assertEqual(self.deliver.call_count, 1)
 
     def test_task_result_mail_through_external_receipt(self):
@@ -258,7 +261,7 @@ class QueueTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.enterContext(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.root)))
         self.enterContext(patch.object(emailer, 'MACHINE', SimpleNamespace(emailable=True)))
-        self.enterContext(patch.object(Email, 'logger', Mock()))
+        self.logger = self.enterContext(patch.object(Email, 'logger', Mock()))
         self.enterContext(patch.object(Email, 'sender', 'server@example.test'))
         self.enterContext(patch.object(Email, 'max_message_bytes', 50000))
         self.deliver = self.enterContext(patch.object(Email, '_deliver'))
@@ -303,7 +306,7 @@ class QueueTest(unittest.TestCase):
         def deliver(msg, **kwargs):
             if str(msg['Subject']) == 'bad':
                 error = smtplib.SMTPServerDisconnected('disconnected during DATA')
-                error.mail_stage = 'submit'
+                setattr(error, 'mail_stage', 'submit')
                 raise error
         self.deliver.side_effect = deliver
         stats = Email.retry_pending()
@@ -374,7 +377,7 @@ class QueueTest(unittest.TestCase):
         queue = Email._queue()
         queue.notice('bad', subject='bad', size=100, status='isolated', error='bad attachment')
         error = smtplib.SMTPDataError(451, b'notice failed')
-        error.mail_stage = 'submit'
+        setattr(error, 'mail_stage', 'submit')
         self.deliver.side_effect = error
         Email.retry_pending()
         self.assertEqual(len(read_json(self.root/'.notices.json')), 1)
@@ -418,7 +421,7 @@ class QueueTest(unittest.TestCase):
     def test_auth_failure_cools_without_consuming_single_mail_attempts(self):
         folder = self.enqueue(message())
         error = smtplib.SMTPAuthenticationError(535, b'authentication failed')
-        error.mail_stage = 'auth'
+        setattr(error, 'mail_stage', 'auth')
         self.deliver.side_effect = error
         result = Email.retry_pending()
         self.assertEqual(result['status'], 'cooldown')
@@ -455,7 +458,7 @@ class QueueTest(unittest.TestCase):
             counter[0] += 1
             if counter[0] == 2:
                 error = smtplib.SMTPServerDisconnected('warning interrupted')
-                error.mail_stage = 'submit'
+                setattr(error, 'mail_stage', 'submit')
                 raise error
         self.deliver.side_effect = deliver
         Email.retry_pending()
@@ -518,6 +521,11 @@ with patch.object(emailer,'PATH',SimpleNamespace(email_outbox=Path(sys.argv[1]))
 
 
 class SMTPTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(Email, 'sender', 'sender@example.invalid'))
+        self.enterContext(patch.object(Email, 'password', 'dummy'))
+        self.enterContext(patch.object(Email, 'smtp_server', 'smtp.example.invalid'))
+
     def test_wire_size_and_submission_error_stage(self):
         msg = message(attachments=[('file.txt', b'abc')])
         server = Mock()
@@ -527,7 +535,7 @@ class SMTPTest(unittest.TestCase):
         with patch.object(Email, 'smtp_port', 465), patch.object(emailer.smtplib, 'SMTP_SSL', return_value=server):
             with self.assertRaises(smtplib.SMTPServerDisconnected) as caught:
                 Email._deliver(msg)
-        self.assertEqual(caught.exception.mail_stage, 'submit')
+        self.assertEqual(getattr(caught.exception, 'mail_stage'), 'submit')
         self.assertEqual(server.sendmail.call_args.args[2], package.wire(msg))
 
     def test_overlimit_never_connects_and_authentication_is_distinct(self):
@@ -541,7 +549,7 @@ class SMTPTest(unittest.TestCase):
         with patch.object(Email, 'smtp_port', 465), patch.object(emailer.smtplib, 'SMTP_SSL', return_value=server):
             with self.assertRaises(smtplib.SMTPAuthenticationError) as caught:
                 Email._deliver(message())
-        self.assertEqual(caught.exception.mail_stage, 'auth')
+        self.assertEqual(getattr(caught.exception, 'mail_stage'), 'auth')
 
 
 if __name__ == '__main__':

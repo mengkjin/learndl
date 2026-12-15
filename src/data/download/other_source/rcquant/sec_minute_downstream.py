@@ -19,7 +19,7 @@ from src.automation.maintenance_stages import (
     bounds as maintenance_bounds, confirm_stage_group, namespace, progress, receipt_revisions, stage as report_stage,
     stat_receipt_dates,
 )
-from src.automation.nightly_maintenance import log_date_plan
+from src.proj.log.date_plan import log_date_plan
 from src.automation.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.preprocess.nightly_rebuild import retire_60m
 from src.proj import CALENDAR, DB, Logger

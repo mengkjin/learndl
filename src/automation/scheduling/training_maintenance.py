@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'TASK', 'ENTRIES', 'TrainingPaused', 'available', 'publish_request', 'maintenance_request',
-    'worklist_entry', 'continuation', 'checkpointed_script', 'checkpoint_group', 'checkpoint',
+    'worklist_entry', 'remote_worklist_active', 'continuation', 'checkpointed_script', 'checkpoint_group', 'checkpoint',
     'enqueue', 'candidate', 'cancel', 'record_pause', 'configure_resume', 'validate_checkpoint', 'model_update_entry',
     'allows_empty_fit_resume',
     'validate_active_checkpoint', 'previous_training_run', 'validate_remaining_nodes', 'execute',
@@ -101,6 +101,13 @@ def worklist_entry(details):
         yield
     finally:
         _worklist.reset(token)
+
+
+def remote_worklist_active() -> bool:
+    """Include recovery of a signed request after a scheduler restart."""
+    details = _worklist.get() or (_resume.get() or {}).get('worklist') or {}
+    marker = details.get('revisions', {}).get('training_request', {})
+    return 'remote' in marker
 
 
 @contextmanager
@@ -207,11 +214,10 @@ def checkpoint(trainer, *, testing: bool = False,
     try:
         Save.async_wait_all(raise_first_error=True, caller_name='maintenance checkpoint')
     except Exception:
-        if not research:
-            raise
-        research_pause.mark_saving(request, 'save_failed')
-        trainer.logger.warning('Research checkpoint save failed; keeping the running task')
-        return
+        # Waiting consumes the failed Future. A later flush cannot rediscover it.
+        if research:
+            research_pause.mark_saving(request, 'save_failed')
+        raise
     manager = ModelLifecycle(config.base_path.base)
     prior = _resume.get() or {}
     early = after_stage in ('setup', 'data')

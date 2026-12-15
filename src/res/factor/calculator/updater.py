@@ -27,8 +27,10 @@ from .update_jobs import (
 
 __all__ = ['StockFactorUpdater' , 'MarketFactorUpdater' , 'AffiliateFactorUpdater' , 'PoolingFactorUpdater' , 'FactorStatsUpdater']
 
-MAX_PROCESS_NUM : int = Const.Factor.UPDATE.get(f'update_groups_multiprocessing/max_workers')
-MIN_PROCESS_NUM : int = Const.Factor.UPDATE.get(f'update_groups_multiprocessing/min_workers')
+def _worker_limit(multiple_dates: bool) -> int:
+    limit_key = 'max_workers' if multiple_dates else 'min_workers'
+    return int(Const.Factor.UPDATE.get(f'update_groups_multiprocessing/{limit_key}'))
+
 
 class BaseFactorUpdater(Base.BasicUpdater , metaclass=Base.Singleton):
     """manager of factor update jobs"""
@@ -302,7 +304,7 @@ class StockFactorUpdater(BaseFactorUpdater):
         days = {date: group_factor_families(by_date[date], lambda job: job.factor_name) for date in sorted(by_date)}
         multiple_dates = len(days) > 1
         unit_count = len(days) if multiple_dates else len(next(iter(days.values())))
-        limit = min(unit_count, max(1, MAX_PROCESS_NUM if multiple_dates else MIN_PROCESS_NUM))
+        limit = min(unit_count, max(1, _worker_limit(multiple_dates)))
         use_processes = self.groups_multiprocessing and parallel_method('process', limit) == 2
         chunk_count = limit if use_processes else 1
 

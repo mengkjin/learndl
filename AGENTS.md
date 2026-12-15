@@ -11,7 +11,7 @@
 项目技能统一维护在 `.agents/skills/`。通过 `src.api.pkgs` 的 DataAPI、FactorAPI、ModelAPI 和 TradingAPI 使用相应业务接口。模型、因子和组合参数由 `configs/` 管理。
 
 目录职责、依赖方向及历史路径兼容约定见 [项目目录与依赖边界](doc/architecture.md)。
-新调用方使用目标模块。旧路径转发模块用于保留已发布调用方的兼容性。
+新调用方使用目标模块或领域公共入口。包内优先引用定义模块。旧路径转发模块用于保留已发布调用方的兼容性。对有实测启动收益的公共入口使用 `src.shared.lazy_exports`。
 
 ## Logging
 Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directly.
@@ -43,6 +43,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 - Register local historical repairs in `configs/automation/continuous.yaml`. Keep the task ID, stage IDs and explicit data revision stable across code-only updates. Freeze the repair scope, persist item receipts and mark finished stages.
 - Call continuous-maintenance checkpoints outside writer locks. A checkpoint may wait in the same process for daily, weekly or nightly work, or unwind for a code update, version patch or Watchdog installation. See the [maintenance runbook](configs/automation/README.md#continuous-data-maintenance).
+- Route DataBlock repairs through `maintenance_stages.rebuild_data_block` so task identity and shard progress reach Task Center.
 - Report durable stage completion with `maintenance_stages.stage`; use `progress` for cumulative persisted work in long stages. Keep report identities stable when extending a historical date range.
 
 ## Model training

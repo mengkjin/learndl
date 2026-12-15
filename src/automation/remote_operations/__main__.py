@@ -37,7 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     status.add_argument('request_id')
     resend = modes.add_parser('resend')
     resend.add_argument('request_id')
-    resend.add_argument('--ticket', action='store_true')
+    channel = resend.add_mutually_exclusive_group()
+    channel.add_argument('--ticket', action='store_true')
+    channel.add_argument('--ssh', action='store_true')
     args = parser.parse_args(argv)
     try:
         if args.mode == 'list':
@@ -60,7 +62,13 @@ def main(argv: list[str] | None = None) -> int:
             return outcome.returncode if outcome.returncode >= 0 else 128 - outcome.returncode
         config = Config.load()
         if args.mode == 'accept':
-            reply = accept(config, load_json(sys.stdin.buffer.read(LIMIT + 1)))
+            from src.automation.version_patch import CodeBusy
+
+            try:
+                reply = accept(config, load_json(sys.stdin.buffer.read(LIMIT + 1)), guard_checkout=True)
+            except CodeBusy:
+                logger.error('Checkout is busy. Retry the same remote request.')
+                return 1
         elif args.mode == 'stop-confirm':
             from .stop import confirm_interactive
 
@@ -77,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     reply = client.submit(args.operation, parameters=args.parameters, prefer_ssh=not args.ticket)
             elif args.mode == 'resend':
-                reply = client.deliver(args.request_id, prefer_ssh=not args.ticket)
+                reply = client.deliver(args.request_id, prefer_ssh=False if args.ticket else True if args.ssh else None,
+                                       require_channel=args.ticket or args.ssh)
             else:
                 receipt = client.status(args.request_id)
                 reply = ({'receipt': receipt, 'local_report': client.report_from_receipt(receipt)}

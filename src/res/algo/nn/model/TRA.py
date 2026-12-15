@@ -90,20 +90,12 @@ class block_tra(nn.Module):
                 Logger.stdout(preds , x)
                 Logger.stdout(probs)
                 Logger.stdout(latent_representation , temporal_pred_error)
-                import src.api as api
-                setattr(api , 'net' , self)
-                setattr(api , 'x' , x)
-                setattr(api , 'hist_loss' , hist_loss)
 
                 raise ValueError
 
             probs = nn.functional.gumbel_softmax(probs, dim=-1, tau=self.tau, hard=False)
             if probs.isnan().any():
                 Logger.stdout(probs)
-                import src.api as api
-                setattr(api , 'net' , self)
-                setattr(api , 'x' , x)
-                setattr(api , 'hist_loss' , hist_loss)
                 raise ValueError
             
             # get final prediction in either train (weighted sum) or eval (max probability)
@@ -158,8 +150,6 @@ class block_tra(nn.Module):
             Logger.stdout(lamb , self.gamma , self.rho , self.global_steps)
             Logger.stdout(self.probs.isnan().any())
             Logger.stdout((self.probs + 1e-4).log().isnan().any())
-            import src.api as api
-            setattr(api , 'net' , self)
             raise ValueError
         return loss
 

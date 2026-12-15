@@ -76,6 +76,8 @@ windows. Both channels attach an offline HTML report to the archived MIME;
 retry delivery from that original MIME. Refer to configs/automation/README.md
 for registration and rollout.
 
+Use `maintenance_stages.rebuild_data_block` for DataBlock repair stages so that work items and shard counts reach the same reporter.
+
 Use `checkpoint_item` to identify the next safe work item and `show_progress`
 for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
@@ -146,6 +148,8 @@ Keep compatible worker contract versions stable in `configs/automation/process_c
 Change the affected version when breaking compatibility and provide a migration
 for in-flight requests and persisted state. Managed Git upgrades check the two
 pinned revisions before switching files.
+
+For the v0.7.33 queue 2 to 3 transition, use the [drained migration procedure](../../../configs/automation/README.md#从-v0733-迁移到远程科研契约) and preserve the older migration for historical deployments.
 
 Use the shared installation diff in `install_state.py` for preview, application
 and post-apply verification. Report required actions and whether the affected

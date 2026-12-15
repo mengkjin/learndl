@@ -71,7 +71,8 @@ Use this file as a route map only; behavior and APIs live in source and module d
 `shared` is project-independent. Its package initializers stay lightweight; import individual numerical modules to opt into their dependencies.
 
 - **`tensor.py`**: largest module; `TsRoller`, `process_factor`, `neutralize_*`, `rank`, `corrwith`, `ts_*`.
-- **`basic.py`**: `DIV_TOL`, `allna`, index/`intersect_*` helpers.
+- **`constants.py`**: `DIV_TOL` without importing NumPy or Torch.
+- **`basic.py`**: `allna`, index/`intersect_*` helpers. The old `DIV_TOL` export remains available.
 - **`transform.py`**: NumPy/pandas/statsmodels-oriented.
 - **`metric.py`**: torch-oriented metrics, `ic` / `rankic` variants.
 - **`linalg.py`**: `symmetric_orth` (torch and numpy).

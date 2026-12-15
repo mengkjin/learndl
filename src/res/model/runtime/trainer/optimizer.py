@@ -12,7 +12,10 @@ from typing import Any
 from src.res.algo.nn.optimizer import sam
 
 from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.metric.stage_metrics import BatchMetrics
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.res.model.runtime.metric.stage_metrics import BatchMetrics
 
 __all__ = ['Optimizer']
 
@@ -132,9 +135,7 @@ class Optimizer:
                 nan_grads = True
                 break
         if nan_grads:
-            import src.api as api
             from src.proj import Logger
-            setattr(api , 'mod', self.trainer)
             Logger.stdout('total loss has nan gradients: ' , metric.total_loss)
 
             for key , loss in metric.losses.items():

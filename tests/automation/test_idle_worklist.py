@@ -258,8 +258,14 @@ class IdleTest(unittest.TestCase):
         sender.assert_called_once()
 
     def test_one_queued_task_no_duplicate_and_force_once(self):
-        self.assertEqual(idle.dispatch(self.options, self.store)['queued'], 'first')
-        self.assertIn('idle_worklist', idle.dispatch(self.options, self.store))
+        first = idle.dispatch(self.options, self.store)
+        self.assertEqual(first['queued'], 'first')
+        later = idle.dispatch(self.options, self.store)
+        self.assertIn('idle_worklist', later)
+        self.assertEqual(first['gpu_waiting']['queued_id'], later['gpu_waiting']['queued_id'])
+        self.assertGreaterEqual(later['gpu_waiting']['checked_at'], first['gpu_waiting']['checked_at'])
+        with patch.object(idle, 'idle_reason', return_value='production demand'):
+            self.assertNotIn('gpu_waiting', idle.dispatch(self.options, self.store))
         self.assertEqual(len(self.store.owned(idle.OWNER)), 1)
         request = self.store.owned(idle.OWNER)[0]
         self.assertEqual(request['rerun_mark'], 'none')

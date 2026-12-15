@@ -21,6 +21,7 @@ class InvalidAttachmentTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(emailer, 'PATH', SimpleNamespace(email_outbox=self.root / 'outbox')))
         self.enterContext(patch.object(emailer, 'MACHINE', SimpleNamespace(emailable=True)))
+        self.enterContext(patch.object(Email, 'sender', 'sender@example.invalid'))
         self.logger = self.enterContext(patch.object(Email, 'logger', Mock()))
         self.deliver = self.enterContext(patch.object(Email, '_deliver'))
 

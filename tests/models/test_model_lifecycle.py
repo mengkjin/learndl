@@ -12,6 +12,7 @@ import torch
 import numpy as np
 
 from src.proj import PATH
+from tests.calendar_fixture import historical_calendar
 from src.res.model.runtime.config import ModelConfig
 from src.res.model.runtime.core import ModelPath
 from src.shared.model_manifest import ModelManifest
@@ -201,6 +202,7 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertFalse(config.base_path.exists(0, 20200102, 'best'))
 
     def test_new_calendar_node_uses_identical_historical_train_and_valid_batches(self):
+        self.enterContext(historical_calendar())
         from src.data.util import DataBlock
         from src.data.preprocess import PreProHistNorm
         from src.proj import CALENDAR
@@ -596,6 +598,7 @@ class ModelLifecycleTest(unittest.TestCase):
         self.assertEqual(automatic['end'], 20261202)
 
     def test_november_daily_update_resumes_only_due_node_with_stale_fit_dump(self):
+        self.enterContext(historical_calendar())
         from src.proj import CALENDAR
         from src.res.model.runtime.data.module_data import ModuleData
 
@@ -761,6 +764,7 @@ class ModelLifecycleTest(unittest.TestCase):
             self.assertEqual(ModelLifecycle.approved_path(candidate, registered=True).base, candidate.base)
 
     def test_daily_plan_stops_after_acceptance_and_exports_registered_model(self):
+        self.enterContext(patch('src.proj.CALENDAR.updated', return_value=20200131))
         config = self.config(override={'model.beg_date': 20200102, 'model.end_date': 20200103})
         manager = ModelLifecycle(config.base_path.base)
         registration = {'base': str(manager.base), 'name': config.base_path.full_name, 'stage': 'production'}
@@ -820,7 +824,8 @@ class ModelLifecycleTest(unittest.TestCase):
         _write(active.snapshot('evaluation_manifest.json'), {'request': request, 'artifacts': records.artifact_digest()})
         manager.save(legacy=False, stage='production', approved_model=active.full_name,
                      accepted_request=request['version'])
-        repaired, = ModelLifecycle.inspect_registered()
+        with patch('src.proj.CALENDAR.updated', return_value=cutoff):
+            repaired, = ModelLifecycle.inspect_registered()
         self.assertEqual(repaired['nodes'], request['nodes'])
         self.assertNotEqual(repaired['version'], request['version'])
 

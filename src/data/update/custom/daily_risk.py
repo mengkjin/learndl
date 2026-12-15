@@ -30,14 +30,16 @@ __all__ = ['DailyRiskUpdater']
 
 class DailyRiskUpdater(BasicCustomUpdater):
     """Registered updater for per-stock daily microstructure risk features."""
-    START_DATE = max(20100101 , DB.min_date('trade' , '5min' , use_alt=True))
+    START_DATE = 20100101
+    SOURCE_DATE_FLOOR = ('trade', '5min')
     DB_SRC = 'exposure'
     DB_KEY = 'daily_risk'
 
     @classmethod
     def proceed_update(cls , start : int | None = None , end : int | None = None , overwrite : bool = False , **kwargs) -> Base.UpdateFlag:
         """Update daily risk features for all missing dates up to update_to."""
-        start = max(start or cls.START_DATE , cls.START_DATE)
+        lower_bound = cls.effective_start_date()
+        start = max(start or lower_bound, lower_bound)
         end = end or min(CALENDAR.updated() , DB.max_date('trade' , '5min' , use_alt=True))
         stored_dates = Dates() if overwrite else DB.dates(cls.DB_SRC , cls.DB_KEY)
         target_dates = Dates(start , end).diff(stored_dates)

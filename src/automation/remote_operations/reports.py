@@ -100,6 +100,8 @@ def _cached(row: sqlite3.Row, path: Path) -> dict | None:
     if (not isinstance(package, dict) or package.get('id') != row['id'] or package.get('host') != row['host']
             or package.get('digest') != row['digest'] or not isinstance(package.get('content'), dict)):
         raise ValueError('Frozen report does not match its request')
+    if not isinstance(package['content'].get('code'), str):
+        raise ValueError('Frozen report has no result code')
     return package['content']
 
 
@@ -163,8 +165,12 @@ def _work_one(config: Config, db: sqlite3.Connection, row: sqlite3.Row) -> None:
     if not _actor(config, row):
         _record(db, row, 'rejected', code='pairing_retired')
         return
-    path = _file(row['id'])
-    content = _cached(row, path)
+    try:
+        path = _file(row['id'])
+        content = _cached(row, path)
+    except (OSError, ValueError, RecursionError):
+        _record(db, row, 'needs_review', code='invalid_frozen_report')
+        return
     if content is None:
         if row['phase'] != 'queued':
             _record(db, row, 'needs_review', code='completed_report_missing')
@@ -178,7 +184,11 @@ def _work_one(config: Config, db: sqlite3.Connection, row: sqlite3.Row) -> None:
             code = None if result.returncode == 0 else 'report_worker_failed'
         except subprocess.TimeoutExpired:
             code = 'report_budget_exceeded'
-        content = _cached(row, path)
+        try:
+            content = _cached(row, path)
+        except (OSError, ValueError, RecursionError):
+            _record(db, row, 'needs_review', code='invalid_frozen_report')
+            return
         if content is None:
             _record(db, row, 'needs_review', code=code or 'completed_report_missing')
             return
@@ -208,7 +218,12 @@ def worker(config: Config | None = None) -> int:
         with portalocker.Lock(str(database.with_name('reports-worker.lock')), timeout=0), closing(_records(config)) as db:
             row = db.execute("""SELECT * FROM remote_report
                 WHERE phase IN ('queued','running','prepared') AND (phase!='prepared' OR updated<=?)
-                ORDER BY phase='prepared', kind!='diagnostic.collect', created,id LIMIT 1""", (time() - 55,)).fetchone()
+                ORDER BY CASE WHEN phase='prepared' THEN updated ELSE created END, id LIMIT 1""", (time() - 55,)).fetchone()
+            if row is not None and row['phase'] == 'queued' and row['kind'] == 'analysis.ic' and not _allowed_to_compute(row):
+                row = db.execute("""SELECT * FROM remote_report
+                    WHERE phase='running' OR (phase='prepared' AND updated<=?)
+                       OR (phase='queued' AND kind='diagnostic.collect')
+                    ORDER BY CASE WHEN phase='prepared' THEN updated ELSE created END, id LIMIT 1""", (time() - 55,)).fetchone()
             if row is not None:
                 _work_one(config, db, row)
     except portalocker.LockException:

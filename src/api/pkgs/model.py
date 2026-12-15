@@ -4,15 +4,28 @@ API for model operations of this project.
 
 from __future__ import annotations
 
-from src.res.model.runtime import ModelPath
-from src.res.model.model_module.application import (
-  ModelTrainer , ModelTestor , ArchivedPredictorModel , ModelPortfolioBuilder)
-from src.proj import PATH , Logger , Proj
-from src.proj.util.filesys.ttl_cache import DiskTTLCache
-from src.proj.util.script.result import ScriptResult
-from src.data import PreProcessorTask
+from typing import TYPE_CHECKING
 
-from src.workflows.update_records import wrap_update
+from src.shared.lazy_exports import lazy_exports
+from src.proj.util.script.result import ScriptResult
+
+if TYPE_CHECKING:
+    from src.res.model.model_module.application import ModelTrainer as ModelTrainer
+
+# Some scripts historically imported the implementation classes through this module.
+__getattr__, __dir__, _legacy_exports = lazy_exports(
+    globals(),
+    {
+        'src.res.model.model_module.application': (
+            'ModelTrainer', 'ModelTestor', 'ArchivedPredictorModel', 'ModelPortfolioBuilder',
+        ),
+        'src.res.model.runtime': ('ModelPath',),
+        'src.data': ('PreProcessorTask',),
+        'src.proj': ('PATH', 'Logger', 'Proj'),
+        'src.proj.util.filesys.ttl_cache': ('DiskTTLCache',),
+        'src.workflows.update_records': ('wrap_update',),
+    },
+)
 
 __all__ = ['ModelAPI']
 class ModelAPI:
@@ -28,6 +41,8 @@ class ModelAPI:
     def advance_model_updates(cls, models: list[str], *, target: int | None = None,
                               test_plot: bool = False):
         """Advance selected models; only production updates honor the plotting option."""
+        from src.proj import Logger
+
         from src.res.model.runtime.model_update import advance_model_update, scan_model_updates
 
         results = []
@@ -54,6 +69,9 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ArchivedPredictorModel, ModelPortfolioBuilder
+        from src.workflows.update_records import wrap_update
+
         wrap_update(cls.prepare_predict_data , 'prepare predict data')
         wrap_update(ArchivedPredictorModel.update , 'update predictors')
         wrap_update(ModelPortfolioBuilder.update , 'update predictor portfolios')
@@ -78,13 +96,16 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.update_models(force_update=force_update)
 
     @classmethod
     def refresh_model_dependencies(cls):
         """Rebuild the local model dependency graph after an out-of-band change."""
-        from src.automation.scheduling.model_update_health import refresh_dependencies
         from src.proj import Logger
+
+        from src.automation.scheduling.model_update_health import refresh_dependencies
 
         graph = refresh_dependencies()
         if graph is None:
@@ -119,6 +140,11 @@ class ModelAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ModelTrainer
+        from src.proj import Logger, Proj
+        from src.proj.util.filesys.ttl_cache import DiskTTLCache
+        from src.workflows.update_records import wrap_update
+
         if daily_update_component:
             record_entry = DiskTTLCache.get('daily_update', 'resume_testing')
             if record_entry.valid_value and not (force_resume or test_plot):
@@ -146,6 +172,9 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ArchivedPredictorModel
+        from src.workflows.update_records import wrap_update
+
         wrap_update(cls.prepare_predict_data , 'prepare predict data')
         wrap_update(ArchivedPredictorModel.update , 'update predictors')
 
@@ -168,6 +197,9 @@ class ModelAPI:
           execution_time: long
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ArchivedPredictorModel
+        from src.workflows.update_records import wrap_update
+
         wrap_update(ArchivedPredictorModel.recalculate , 'recalculate all predictors' , start = start , end = end)
     
     @classmethod
@@ -189,6 +221,8 @@ class ModelAPI:
           execution_time: immediate
           memory_usage: low
         """
+        from src.res.model.model_module.application import ModelTestor
+
         return ModelTestor(module , data_types).try_forward()
     
     @classmethod
@@ -198,6 +232,8 @@ class ModelAPI:
         resume:    [-1,choose] , [0,no]       , [1,yes]
         selection: [-1,choose] , [0,raw model name if resuming, create a new model name dir otherwise]  , [1,2,3,...: choose by number, start from 1]
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.initialize(stage = stage , resume = resume , selection = selection)
     
     @classmethod
@@ -215,6 +251,8 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.data import PreProcessorTask
+
         PreProcessorTask.update(frame='predict' , confirm = False)
 
     @classmethod
@@ -232,6 +270,8 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.data import PreProcessorTask
+
         PreProcessorTask.update(frame='fit' , confirm = False)
 
     @classmethod
@@ -252,6 +292,8 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.data import PreProcessorTask
+
         PreProcessorTask.reconstruct(frame='fit' , confirm=confirm)
 
     @classmethod
@@ -277,6 +319,9 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.res.model.model_module.application import ModelTrainer
+        from src.proj import Proj
+
         with Proj.vb.temporary_vb('max' if short_test else None):
             trainer = ModelTrainer.train(module , short_test , start = start , end = end , 
                                          stage = 0 , resume = 0 , selection = 0 , **kwargs)
@@ -300,6 +345,8 @@ class ModelAPI:
           execution_time: long
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.resume_train(model_name = model_name)
     
     @classmethod
@@ -325,6 +372,8 @@ class ModelAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.test(model_name , resume = int(resume) , start = start , end = end , **kwargs)
 
     @classmethod
@@ -350,6 +399,8 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.test_factor(factor_name , resume = resume , start = start , end = end , **kwargs)
 
     @classmethod
@@ -376,6 +427,9 @@ class ModelAPI:
           execution_time: long
           memory_usage: medium
         """
+        from src.res.model.model_module.application import ModelTrainer
+        from src.proj import Proj
+
         assert schedule_name is not None , 'schedule_name is required'
         with Proj.vb.temporary_vb('max' if short_test else None):
             return ModelTrainer.schedule(schedule_name , short_test , start = start , end = end , resume = resume , **kwargs)
@@ -396,6 +450,9 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.model.runtime import ModelPath
+        from src.proj import PATH
+
         for path in PATH.model_st.glob('*'):
             model_path = ModelPath(path)
             model_path.clear_model_path()
@@ -420,6 +477,8 @@ class ModelAPI:
           execution_time: immediate
           memory_usage: low
         """
+        from src.res.model.model_module.application import ModelTrainer
+
         return ModelTrainer.available_models(include_short_test = include_short_test , include_factors = include_factors)
 
     @classmethod
@@ -442,5 +501,7 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.model.runtime import ModelPath
+
         model_path = ModelPath(old_full_name)
         return model_path.rename(new_clean_name)

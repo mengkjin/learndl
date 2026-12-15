@@ -1242,7 +1242,7 @@ its migration manifest together in the same commit.
 .venv/bin/python -m src.automation.launcher remote-operations resend <请求ID> --ticket
 ```
 
-当发送后失联，先查原请求。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
+当发送后失联，先查原请求。补投默认沿用原通道。允许切换时，在远程科研中选择 SSH 或 Syncthing，也可用 resend 的 --ssh 或 --ticket。两个通道继续使用原请求 ID 和原签名。明确拒绝或过期时不再投递。依赖检出版本的 SSH 写操作遇到自动更新的写租约时可稍后补投。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
 
 ### Task Center 的远程任务同步
 
@@ -1484,11 +1484,34 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 从契约 2 回退到契约 1 前，先停用新 job 并让所有 `non_production_model_update` 队列和对应恢复
 票据完成或通过现有管理入口明确取消。核对状态里没有这类在途工作后再排空并回退。保留运行账本。
 
+### 从 v0.7.33 迁移到远程科研契约
+
+适用范围为 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
+
+1. 在 Linux 服务器维护窗口，先停止提交新任务。让排队任务和恢复票据执行完毕，或通过原管理入口确认取消。检查 `training_scheduler status`、任务中心及 `bash runs/install_schedules.sh pending`，确保无运行中的训练、安装及恢复操作，训练模式已稳定。暂停业务准入，等待正在执行的备份轮次退出。保留原租约文件，勿复制或删除正在持有的锁。
+2. 核对工作区干净、部署分支及其上游正确。在旧项目根目录使用服务账号获取已审核的目标提交。逐一核对两个版本的契约、目标 SHA 及安装计划。以下命令在本机临时文件中提取迁移器，使用旧环境的准入、代码写锁和训练队列锁。仅允许干净快进。
+
+```bash
+git fetch
+target=$(git rev-parse '@{u}')
+git show HEAD:configs/automation/process_contracts.json
+git show "$target:configs/automation/process_contracts.json"
+migration=$(mktemp)
+git show "$target:runs/migrate_training_queue_v3.py" > "$migration" &&
+  PYTHONPATH=. .venv/bin/python "$migration" "$target"
+```
+
+3. 切换前在调度运行目录的 `contract-migrations/<目标 SHA>/` 保存原 HEAD、契约、已有安装和队列配置、SQLite 一致性快照、恢复票据与校验清单。原账本与已完成历史原位保留。遇忙时继续排空，切勿删票据。旧训练反复暂停时，迁移器核对暂停回执和已结算的后继票据。确认未入队且调度器不会消费的票据随快照保留。其他未结算票据报出 ID，需人工核对。快进前中断时，下次重新生成快照并保留上一次快照。快进成功而登记安装中断时，核对 HEAD 和上游均为原目标，再用同一脚本重试。已有快照的校验不通过时先人工核对。
+4. 迁移器只登记延时安装。核对 `bash runs/install_schedules.sh pending`、`bash runs/install_schedules.sh status` 和 `bash runs/install_schedules.sh plan --diff`。确认安装差异消失，旧进程退出，安装清单与新契约一致，并确认原调度模式、已完成任务和账本可读后，才恢复业务准入。未部署新版的主机保持远程训练关闭。
+5. 回退时关闭新操作，保持业务暂停并再次排空，单独保存升级后的新增回执。先在隔离目录验证快照校验值及 SQLite 完整性。按快照记录的原 HEAD 和相应安装快照成对切回，核实旧版可读取的状态后再恢复。若新进程已写入旧版不兼容的票据，先完成或处置这些票据，禁止直接覆盖在线账本。回退不重放已完成的远程请求。
+
 ### 一次性远程研究训练
 
 将已部署计划登记在 `configs/automation/remote_training.yaml`。键使用 `current/gru/gru_day_new` 这类含来源的完整引用。每项声明 `roles`、`data_revision`，并选择 `worklist: true` 或显式的 `prerequisites`。独立计划没有依赖时填写 `prerequisites: {}`。随重算或输入修订更新数据修订号。生产训练、临时参数覆盖和强制重置继续使用原入口。
 
 在 Project Console 的服务器概览选择已配对的主机，打开 **远程科研**，读取获准计划后登记一次训练。也可通过 `remote-operations submit training.catalog` 取指纹，再调用 `remote-operations submit training.submit --parameters '{"plan":"<来源和计划>","fingerprint":"<目录中的指纹>"}'`。断线后用原请求 ID 查询或补投。登记回执表示进入闲时调度，训练进度由 `training.status` 提供。该入口使用服务器普通研究队列及既有回滚、锁和依赖检查。
+
+自动续跑跳过已登记的生产目录。远程任务在实际构建准备阶段再次核对生命周期，覆盖仅测试的 stage 2。成功的远程请求保留独立回执。同一版本不重复执行，Git 更新或重置触发的新任务使用自己的记录。收到 `unavailable` 后可以重新登记，结果未知时先用原 ID 查询。人工终止已结算后，查询或重新登记会记录原请求已停止，新请求使用新 ID。
 
 ### 研究暂停与安全让出
 
@@ -1498,9 +1521,11 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 启用前确认 Linux 调度进程均已切换到 queue 契约 3 和 resume_ticket 契约 4。低版本进程无法理解独立研究暂停。使用现有安装和版本状态入口排空、安装和核对，避免混跑。回退先关闭远程新操作，核对当前暂停与在途检查点，解除或等暂停到期后再降级。保留原队列和续跑票据，禁止删除回滚保护记录。
 
+启动中的研究任务在首次检查点核验受管 ID、启动代次、PID 和进程创建时间。业务异步写入失败会使任务报错。可恢复的受管 RL 实验在 legacy、observe 和 unified 三种模式下都按原逻辑任务恢复，沿用已有优先级。
+
 ### 远程人工终止受管研究
 
-在 **远程科研** 输入任务中心给出的受管 Run ID，生成在线终止预览。预览绑定启动代次、受管 Run、PID 创建时间、进程组、来源身份与本次动作，默认最多有效 120 秒。普通配对入口只允许预览和查询。SSH 中断后查询原预览状态。
+在 **远程科研** 输入任务中心给出的受管 Run ID，生成在线终止预览。预览绑定启动代次、受管 Run、PID 创建时间、进程组、来源身份与本次动作，默认最多有效 120 秒。普通配对入口只允许预览和查询。SSH 中断后查询原预览状态。补投预览沿用原请求 ID 和 SSH 通道，确认终止仍需在服务器交互执行。
 
 实际确认在服务器交互终端，以运行监督器的账号执行：
 
@@ -1516,4 +1541,4 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 诊断只接收该服务器已知的受管 Run ID。结果包括当前主机资源、Git 与准入摘要、运行终态以及限长日志中的白名单事件码。原始日志、任意文件、凭据和环境变量不进入分享目录。
 
-安装计划新增运行于普通服务账号的远程报告助手，每次最多执行一个短任务。登记、业务完成、已发布和 Mac 已接收有独立状态。报告保存后，传输失败会重试原包。控制台在拿到本机持久接收回执后显示报告。回退前先停止接受新请求，保留报告队列、冻结结果和待发包以供核对。
+远程报告助手按 `watchdog.jobs.remote_reports.interval_seconds` 生成定时器。业务暂停时可继续发布已准备的报告，冻结文件损坏的请求标记为 `needs_review`，保留原件供核对。报告助手使用普通服务账号，每次最多执行一个短任务。登记、业务完成、已发布和 Mac 已接收有独立状态。报告保存后，传输失败会重试原包。控制台在拿到本机持久接收回执后显示报告。回退前先停止接受新请求，保留报告队列、冻结结果和待发包以供核对。

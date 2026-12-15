@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from src.proj import Const , Base
 from src.res.factor.analytic.test_basics import TestType
-from src.res.factor.fmp.generator.basic import BasicCreatorConfig , BasicPortfolioCreator
+from src.res.factor.fmp.generator.basic import BasicCreatorConfig, BasicPortfolioCreator, _DefaultValue
 
 test_type = TestType.SCREEN
 
@@ -24,11 +24,12 @@ class ScreeningPortfolioCreatorConfig(BasicCreatorConfig):
 
     def __init__(
         self , 
-        sorter : Base.alias.NamesType = Const.Factor.FMP.creator[test_type.value]['sorter'] , 
+        sorter : Base.alias.NamesType | _DefaultValue = _DefaultValue.CONFIG ,
         screener : Base.SELF = 'self' ,
         **kwargs
     ):
-        super().__init__(sorter = sorter , screener = 'self' , **kwargs)
+        resolved = Const.Factor.FMP.creator[test_type.value]['sorter'] if isinstance(sorter, _DefaultValue) else sorter
+        super().__init__(sorter = resolved , screener = 'self' , **kwargs)
     
 class ScreeningPortfolioCreator(BasicPortfolioCreator):
     def setup(self , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 'max' , **kwargs):

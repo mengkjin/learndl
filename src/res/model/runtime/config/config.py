@@ -13,15 +13,17 @@ import numpy as np
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
-from typing import Any , Literal , cast , TypeAlias , get_args
+from typing import Any , Literal , cast , TypeAlias , get_args, TYPE_CHECKING
 
+from src.shared.class_property import class_property
 from src.proj import PATH, MACHINE, Const, Proj , Base
 from src.proj.env.schedules import find_schedule_path, schedule_matches, schedule_stem
 from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
-from src.res.factor.calculator import StockFactorHierarchy, FactorCalculator
+if TYPE_CHECKING:
+    from src.res.factor.calculator import FactorCalculator
 
 from src.res.model.runtime.config.phases import PhaseOptions, limit_phase_budget, uses_global2top, validate_phase_plan
 from src.res.model.runtime.config.status_logger import rename_status_callback
@@ -135,10 +137,21 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
         path = cls.find_path(None, model_name)
         return True if path else False
 
+@cache
+def _default_parameters(path: Path) -> Base.FlattenDict:
+    """Parse each default config when first needed by a model."""
+    return get_config_dict(path)
+
+
 class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
     CONFIG_LIST = ["env", "model", "input", "train", "callbacks", "conditional"]
-    REQUIRED_CONFIG_PARAM = get_config_dict(PATH.conf.joinpath("model", "default", "required.yaml"))
-    OPTIONAL_CONFIG_PARAM = get_config_dict(PATH.conf.joinpath("model", "default", "optional.yaml"))
+    @class_property
+    def REQUIRED_CONFIG_PARAM() -> Base.FlattenDict:
+        return _default_parameters(PATH.conf / 'model' / 'default' / 'required.yaml')
+
+    @class_property
+    def OPTIONAL_CONFIG_PARAM() -> Base.FlattenDict:
+        return _default_parameters(PATH.conf / 'model' / 'default' / 'optional.yaml')
 
     def __init__(
         self, base_path: ModelPath | Base.strPath | None = None, *,
@@ -993,6 +1006,8 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         assert self.module_type == "factor", (
             f"{self.module_type} is not a factor module"
         )
+        from src.res.factor.calculator import StockFactorHierarchy
+
         return StockFactorHierarchy.get_factor(self.input_factor_names[0])
 
     @property

@@ -17,9 +17,28 @@ from src.shared.resource.host import GPUUsage, ResourceSnapshot
 
 
 class HostStatusTest(unittest.TestCase):
+    def test_tick_failure_does_not_interrupt_accounting(self):
+        from types import SimpleNamespace
+        from src.api.task_monitor import remote
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        config = Config(enabled=True, role='publisher', state=root / 'private',
+                        shared_root=root / 'share', source_host='fixture')
+        with (patch.object(remote, 'settings', return_value=(config, True)),
+              patch('src.api.task_monitor.core.TaskMonitorRepository', return_value=SimpleNamespace(runtime_dir=root)),
+              patch('src.api.task_monitor.patch_progress.publish', side_effect=OSError('share full')),
+              patch.object(host_status, 'state_dir', return_value=root / 'control'),
+              patch('psutil.boot_time', return_value=10),
+              patch.object(host_status, 'sample_resources', return_value=ResourceSnapshot(
+                  100.2, None, 0.0, None, (), ())),
+              patch('src.automation.scheduling.gpu_accounting.collect_gpu_time') as accounting):
+            with self.assertRaisesRegex(OSError, 'share full'):
+                remote.publish_once()
+        accounting.assert_called_once()
+
     def test_publish_is_bounded_and_preserves_real_zero_and_independent_input_times(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             config = Config(shared_root=root / 'share', source_host='server')
             runtime, private = root / 'runtime', root / 'private'
             path = host_status.host_directory(config.shared_root, config.source_host)
@@ -60,7 +79,7 @@ class HostStatusTest(unittest.TestCase):
 
     def test_old_corrupt_restarted_and_expiring_snapshots_for_both_roles(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             host = 'server'
             path = host_status.host_directory(root, host) / host_status.FILENAME
             fields = {'schema': 1, 'source_host': host, 'sampled_at': 100, 'generation': 50,
@@ -92,7 +111,7 @@ class HostStatusTest(unittest.TestCase):
 
     def test_project_console_combines_two_servers_without_mixing_host_data(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             config = Config(shared_root=root / 'share', source_host='mac')
             for host, revision in (('linux-one', 'a' * 40), ('linux-two', 'b' * 40)):
                 folder = host_status.host_directory(config.shared_root, host)

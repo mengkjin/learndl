@@ -38,7 +38,7 @@ import polars as pl
 
 from src.proj.db.io.output_lock import output_lock
 from src.proj import DB , Dates , CALENDAR , Base
-from src.shared.numeric.basic import DIV_TOL
+from src.shared.numeric.constants import DIV_TOL
 from src.data.util.minchars_stock import stock_rows
 
 N_SESS = 8
