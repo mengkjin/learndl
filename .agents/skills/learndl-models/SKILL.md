@@ -17,6 +17,8 @@ never direct `print`. Preserve flushing and supervised progress visibility.
 
 ## Objective
 
+Use the build's formal fit evidence when checking automatic update eligibility. Verify the original node and member coverage for a resumed fit. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
+
 Build correct models that can train within the available memory budget while preserving the intended modeling semantics and existing-weight compatibility where required.
 
 For an OOM task, success means the affected training workload completes the previously failing operation and the relevant training path within the available GPU memory. Enabling `ActivationCheckpointing` is one possible recovery mechanism, not the objective or proof of success. Distinguish implementation completion, recovery activation, measured memory improvement and successful workload execution. If CUDA or production data is unavailable, report the remaining acceptance work explicitly.

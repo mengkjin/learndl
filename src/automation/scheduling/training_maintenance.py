@@ -328,7 +328,10 @@ def candidates(store):
             if read_health().get('cycle'):
                 continue
             model = _update_ticket_model(ticket)
-            if not automatic_model_eligible(model):
+            eligible = automatic_model_eligible(model)
+            if eligible is None:
+                continue
+            if not eligible:
                 # A previously queued retry can have a different managed ID from its ticket.
                 if attempts is None:
                     attempts = store.owned(OWNER)

@@ -37,6 +37,8 @@ configuration files and retain their existing locations.
 
 ## Preserve operational identities
 
+For a failed worklist fit, verify the configuration revision and retry eligibility after the fix. Reset only the affected schedules. Non-production updates require a completed fit on the selected build. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
+
 - Daily/weekly/RCQuant lanes are independent; automatic research is single-lane
   across its full process lifecycle. Consult `channels.py` for maintenance scope.
 - Waiting Git, installation and blocking-autofix requests are passive; never

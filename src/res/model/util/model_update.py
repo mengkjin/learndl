@@ -13,6 +13,7 @@ from src.proj import CALENDAR, Const, Logger
 from src.res.model.util.config import ModelConfig
 from src.res.model.util.core import ModelPath
 from src.res.model.util.lifecycle import ModelLifecycle
+from src.res.model.util.model_properties import has_completed_fit
 from src.res.model.util.prediction_scores import evaluation_score_names
 from src.res.model.util.hidden_provenance import checkpoint
 from src.res.model.util.hidden_source import HiddenSourceError, HiddenSourceIssue, resolve_hidden_sources
@@ -20,7 +21,8 @@ from src.res.model.util.resume_validation import resume_weight_paths
 from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
-__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible', 'model_update_session']
+__all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible',
+           'automatic_model_policy', 'model_update_session']
 
 
 class ModelUpdate(TypedDict):
@@ -266,11 +268,23 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     return result
 
 
-def automatic_model_eligible(model: ModelPath) -> bool:
+def automatic_model_policy(model: ModelPath) -> bool:
+    """Structural dependency discovery also runs before the first fit finishes."""
     policy = Const.Model.non_production_updates
     return (model.module_type in ('nn', 'boost')
             and (not model.is_short_test or bool(policy.get('include_short_test', False)))
             and model.full_name not in policy.get('exclude', ()))
+
+
+def automatic_model_eligible(model: ModelPath) -> bool | None:
+    """None defers the decision without retiring a queued request or resume ticket."""
+    if not automatic_model_policy(model):
+        return False
+    try:
+        return has_completed_fit(read_properties(metadata_path(model.base, 'property.jsonl')))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        Logger.warning(f'Cannot verify completed fit for {model.full_name}: {exc}')
+        return None
 
 
 def scan_model_updates(models: Iterable[str] | None = None, *, target: int | None = None,
@@ -298,8 +312,19 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
         try:
             model = ModelPath(name)
             production = model.base in registered
-            if automatic and (production or not automatic_model_eligible(model)):
+            if automatic and (production or not automatic_model_policy(model)):
                 continue
+            if automatic:
+                eligible = automatic_model_eligible(model)
+                if eligible is None:
+                    from src.automation.scheduling.model_update_health import AutomaticUpdateWaiting
+                    raise AutomaticUpdateWaiting(f'Cannot verify completed fit for {name}')
+                if not eligible:
+                    # Keep the hourly candidate check alive across a successful formal resume.
+                    results.append(ModelUpdate(model=model.full_name, build='', production=False, target=previous,
+                                               limiting_dates={}, ready_through=0, missing_nodes=[], missing_tests=[],
+                                               pending_metrics=[], gap_sessions=0, reason='no completed training'))
+                    continue
             if model.module_type not in ('nn', 'boost') or not model.conf_file('model').is_file():
                 if models is not None or (production_only and model.requires_fit):
                     raise ValueError('No saved NN or boost model configuration')

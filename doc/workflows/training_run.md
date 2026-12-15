@@ -229,6 +229,20 @@ ticket to pack, restore, rename or renumber a server build. A compact archive re
 weights and reports, while resumed evaluation may need to rebuild intermediate data.
 See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
+## 非生产模型的首次训练与更新
+
+首次 fit 由训练任务负责。Watchdog 自动追赶只接收已有成功 fit 凭据的构建。训练中途落盘的权重只证明部分节点完成。即使一次增量更新补齐当前日期的所有缺口，原 worklist 的失败记录仍需独立处理。
+
+训练器在构建的 `property.jsonl` 中保留 `initial_training` 和最近一次完整重训 `latest_full_training` 的结果。正式续训成功并覆盖原节点日期和成员后，`initial_training.completed_by` 记录完成该次恢复的运行 ID，后续增量更新可以继续刷新 `resume_training`。维护恰好在最后一个节点后暂停时，正式续训核验已有节点并完成 fit 收尾也可取得凭据。
+
+旧构建沿用可核实的首次训练或完整重训记录。对缺少操作类型的历史续训，按运行 ID 核对本机 `training_history` 中成功的正式 schedule 续训，要求与首次训练的模型和算法配置、起止日、覆盖参数、训练模式和生命周期选项一致。若首次记录本身是续训，须用正式训练入口按保存的配置完整续训，避免把局部更新范围当成训练目标。
+
+只有估算时间或缺少完成证据时，自动更新跳过该构建，候选缓存按小时复查。读取证据发生异常时延后检查，保留维护续跑票据。恢复后分别核查 fit、测试和 worklist 的结果。
+
+修复训练脚本错误后，如果配置版本相同，逐项核对失败任务并用
+`.venv/bin/python -m src.automation.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复调度资格。
+重置保留历史，下一次执行沿用该项的 `resume` 设置。参见[空闲训练调度](../../configs/automation/README.md#idle-worklist-training)。
+
 ## 将已有模型对齐到同一交易日
 
 通过 `ModelAPI.scan_model_updates(models, target=20261231)` 检查选中 NN 或 boost 模型的训练和测试

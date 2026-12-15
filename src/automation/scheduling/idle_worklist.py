@@ -214,7 +214,11 @@ def _defer_retired_requests(store: RunStore) -> None:
             from src.res.model.util.core import ModelPath
             from src.res.model.util.model_update import automatic_model_eligible
 
-            if not automatic_model_eligible(ModelPath(run['task'])):
+            eligible = automatic_model_eligible(ModelPath(run['task']))
+            if eligible is None:
+                store.put(run | {'phase': 'deferred', 'finished_at': time.time(),
+                                 'blocked_by': 'Cannot verify completed fit'})
+            elif not eligible:
                 run.update(phase='cancelled', result_reason='Automatic update eligibility changed',
                            suppress_auto_recovery=True, finished_at=time.time())
                 store.put(run)
