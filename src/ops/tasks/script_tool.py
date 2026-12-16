@@ -1,9 +1,10 @@
-"""Decorator to expose callables as named Streamlit tasks with locking and default kwargs."""
+"""Decorator to expose callables as named pipeline tasks with locking and default kwargs."""
 from __future__ import annotations
 import inspect , os , sys
 from pathlib import Path
 
-from functools import wraps , cached_property
+from functools import wraps
+from contextvars import ContextVar
 from typing import Any , Literal , TypeAlias
 from collections.abc import Callable
 
@@ -57,17 +58,17 @@ def _resolve_script_header_path(depth: int = 2) -> Path | None:
 
 class ScriptTool:
     """
-    Tool to wrap script to be used as a task in streamlit project
+    Tool to wrap script to be used as a task by a pipeline entry point
     example:
-        @ScriptTool('test_streamlit')
-        def test_streamlit(port_name : str , **kwargs):
+        @ScriptTool('example_task')
+        def example_task(port_name : str , **kwargs):
             Logger.stdout(port_name)
 
         # equivalent to:
         @BackendTaskRecorder(txt = 'Bye, World!' , email = 0)
-        @ScriptLockMultiple('test_streamlit' , lock_num = 2 , timeout = 2)
-        @AutoRunTask('test_streamlit' , '@port_name')
-        def test_streamlit(port_name : str , **kwargs):
+        @ScriptLockMultiple('example_task' , lock_num = 2 , timeout = 2)
+        @AutoRunTask('example_task' , '@port_name')
+        def example_task(port_name : str , **kwargs):
             Logger.stdout(port_name)
     """
     def __init__(
@@ -93,6 +94,7 @@ class ScriptTool:
         self.interaction = interaction
         self._email = kwargs.pop('email', None)
         self._recorder_kwargs = kwargs
+        self._execution_id: ContextVar[str] = ContextVar('script_tool_execution_id', default='')
         self._forfeit_if_done = forfeit_if_done
         self._markdown_catcher = markdown_catcher
         self._verbosity = verbosity
@@ -110,26 +112,23 @@ class ScriptTool:
 
         os.chdir(str(PATH.main))
 
-    @cached_property
-    def backend_recorder(self):
-        """Get the backend recorder"""
+    def _new_backend_recorder(self):
         from src.ops.tasks import BackendTaskRecorder
-        backend_recorder = BackendTaskRecorder(**self._recorder_kwargs).resolve_task_id()
-        return backend_recorder
 
-    @cached_property
+        return BackendTaskRecorder(**self._recorder_kwargs)
+
+    @property
     def script_lock(self):
-        """Get the script lock"""
+        """Create a lock context that owns only this invocation’s handles."""
         from src.proj.util.script.script_lock import ScriptLockMultiple
         return ScriptLockMultiple(self.lock_name or self.task_name , self._lock_num , self._lock_timeout)
 
-    @cached_property
-    def autorun_task(self):
-        """Get the autorun task"""
+    def _new_autorun_task(self, task_id: str):
         from src.ops.tasks.autorun import AutoRunTask
+
         return AutoRunTask(
-            self.task_name , self.task_key , self._forfeit_if_done , self._verbosity ,
-            task_id = self.backend_recorder.task_id , markdown_catcher = self._markdown_catcher,
+            self.task_name, self.task_key, self._forfeit_if_done, self._verbosity,
+            task_id=task_id, markdown_catcher=self._markdown_catcher,
         )
 
     def __call__(self , func : Callable):
@@ -166,13 +165,24 @@ class ScriptTool:
             options['mail_sync'] = archive
             if email is not None:
                 options['email'] = email
-            self.autorun_task.kwargs = options | kwargs
+            recorder = self._new_backend_recorder()
+            received = recorder.effective_kwargs(kwargs)
+            bound = sig.bind(*args, **filter_kwargs_explicit_only(sig, received))
+            bound.apply_defaults()
+            # ScriptRunner collects only explicit parameters. bind() also inserts
+            # empty variadic containers, which are not part of the business input.
+            recorder.resolve_task_id(filter_kwargs_explicit_only(sig, bound.arguments))
+            autorun = self._new_autorun_task(recorder.task_id)
+            autorun.kwargs = options | kwargs
             from src.ops.scheduling.runner import inherited_lock
-            task_func = self.autorun_task(inner)
+            task_func = autorun(inner)
             if not inherited_lock(self.lock_name or self.task_name):
                 task_func = self.script_lock(task_func)
-            new_func = self.backend_recorder(task_func)
-            return new_func(*args , **kwargs)
+            token = self._execution_id.set(recorder.task_id)
+            try:
+                return recorder(task_func)(*args, **kwargs)
+            finally:
+                self._execution_id.reset(token)
 
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -194,5 +204,6 @@ class ScriptTool:
         return f'ScriptTool(task_name={self.task_name},task_key={self.task_key},lock_name={self.lock_name})'
 
     @property
-    def task_id(self):
-        return self.backend_recorder.task_id
+    def task_id(self) -> str:
+        """Return this invocation's task ID while it is running."""
+        return self._execution_id.get()

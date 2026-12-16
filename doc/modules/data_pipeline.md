@@ -81,11 +81,13 @@ model blocks use input keys independent of these database source names.
 
 ```
 src/data/
-├── util/              # Shared containers and helpers
-│   ├── classes/
-│   │   ├── data_block.py       # DataBlock, DataBlockNorm
-│   │   ├── datacache.py        # DataCache (disk-backed torch cache)
-│   │   ├── nd.py               # NdData (n-dim array + coordinates)
+├── containers/
+│   ├── data_block.py           # DataBlock, axis alignment and preprocessing locks
+│   ├── block_array.py          # Frame conversion and feature-aware filling
+│   ├── block_storage.py        # Dump formats, raw-cache reads and writes
+│   ├── datacache.py            # DataCache (disk-backed torch cache)
+│   └── nd.py                   # NdData (n-dim array + coordinates)
+├── util/              # Data transformation helpers
 │   ├── df_collection.py        # DFCollection, PLDFCollection
 │   ├── stock_info.py           # InfoDataAccess → INFO singleton
 │   └── transform.py            # secid_adjust, trade_min_*, adjust_precision
@@ -125,7 +127,7 @@ src/data/
 **4D tensor:** `(N_secid, N_date, N_inday, N_feature)`
 
 ```python
-from src.data.util import DataBlock
+from src.data.containers import DataBlock
 
 # Construction
 block = DataBlock(values, secid, date, feature)          # direct
@@ -549,7 +551,7 @@ This means adding a short-history block will trim dates from all other blocks. B
 `DataBlock.blocks_ffill(blocks, fillna='guess')` forward-fills factor blocks (non-OHLCV, non-y) by default. Return blocks (`y`) and intraday blocks are not filled.
 
 ### `FREQUENT_DBS` caching
-`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). A first read can seed the cache even when it requests one date or a subset of columns. The dump keeps all source columns. Reads of 500+ dates reuse the dump, fetch missing dates and include newly encountered columns before selecting the caller's requested features.
+`DataBlock.load_raw()` maintains a local `.mmap` dump for `FREQUENT_DBS` (trade.day, trade.day_val, models.tushare_cne5_exp). A first read can seed the cache even when it requests one date or a subset of columns. The dump keeps all source columns. A reconstruction in the `raw_sources_only()` context reads the source tables directly and leaves the raw dump untouched. Reads of 500+ dates reuse the dump, fetch missing dates and include newly encountered columns before selecting the caller's requested features.
 
 
 ## Ownership and price publication (2026-11)

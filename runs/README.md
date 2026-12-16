@@ -82,11 +82,13 @@ runs/
 
 ## 启动入口
 
-macOS 和 Linux 使用 `bash runs/launch.sh` 启动 Streamlit，Windows 使用 `runs/launch.bat`。从项目根目录也可以运行以下命令。
+在检出根目录运行 `python -m runs.check_project` 执行项目检查。全量模式会核对 Python 测试发现，运行 Python 与 Node 行为测试，并检查脚本参数、Bash 与 JavaScript 语法、Ruff、Pyright 和模块声明。使用 `--tests` 可指定 Python 用例，其他检查照常运行。运行入口使用当前检出的 Python 环境。
+
+macOS 和 Linux 使用 `bash runs/launch.sh` 启动 CLI，Windows 使用 `runs/launch.bat`。从项目根目录也可以运行以下命令。
 
 ```bash
 python -m src.ops.launcher cli
-python -m src.ops.launcher streamlit
+python -m src.api.learndl_monitor
 python -m src.ops.launcher compare-models "first report.xlsx" "second report.xlsx"
 ```
 

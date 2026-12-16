@@ -28,7 +28,6 @@ STATE = ROOT / '.local_resources' / 'learndl_monitor'
 SERVICES = {
     'tasks': {'zh': '任务中心', 'en': 'Task Center', 'port': 8502, 'entry': 'src.api.task_monitor.launch'},
     'storage': {'zh': '存储洞察', 'en': 'Storage Insights', 'port': 8503, 'entry': 'src.api.learndl_monitor.storage'},
-    'research': {'zh': '研究工作台', 'en': 'Research Workbench', 'port': 8501, 'entry': 'src/api/interactive/launch.py'},
     'compare': {'zh': '模型对比', 'en': 'Model Compare', 'port': 8504, 'entry': 'src.api.learndl_monitor.compare_app'},
     'mail_archive': {'zh': '邮件档案', 'en': 'Mail Archive', 'port': 8506, 'entry': 'src.api.learndl_monitor.mail_archive'},
     'model_preview': {'zh': '模型预览', 'en': 'Model Preview', 'port': 8507, 'entry': 'src.api.learndl_monitor.model_preview'},
@@ -38,7 +37,6 @@ SERVICES = {
 MODEL_SERVICES = {'preview': 'model_preview', 'manage': 'model_management'}
 ARCHIVE_SERVICES = {**MODEL_SERVICES, 'compare': 'compare', 'storage': 'storage',
                     'tasks': 'tasks', 'mail': 'mail_archive'}
-MODULE_SERVICES = ('tasks', 'storage', 'experiments', 'mail_archive', 'compare', *MODEL_SERVICES.values())
 HEALTH_SERVICES = ('tasks', 'experiments', 'mail_archive', 'compare', *MODEL_SERVICES.values())
 
 # Local health and control requests must bypass desktop and environment proxies.
@@ -145,20 +143,9 @@ class Manager:
                 if process.info['username'] != username:
                     continue
                 found = [key for key, entry in entries.items()
-                         if key in MODULE_SERVICES and '-m' in args and entry in args]
+                         if '-m' in args and entry in args]
                 if found and Path(process.cwd()).resolve() != ROOT:
                     found = []
-                if 'run' in args and any(Path(arg).name == 'streamlit' for arg in args):
-                    scripts = [Path(arg) for arg in args if arg.endswith('.py')]
-                    paths = {(path if path.is_absolute() else Path(process.cwd()) / path).resolve() for path in scripts}
-                    for key, entry in entries.items():
-                        if key not in MODULE_SERVICES and ROOT / entry in paths:
-                            found.append(key)
-                    if 'compare' in entries and ROOT / 'src/api/learndl_monitor/compare_app.py' in paths:
-                        found.append('compare')
-                    # Discover a pre-upgrade Task Center so Restart can replace it.
-                    if 'tasks' in entries and 'tasks' not in found and ROOT / 'src/api/task_monitor/launch.py' in paths:
-                        found.append('tasks')
                 if found and process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
                     for key in found:
                         matches[key].append(process)
@@ -199,29 +186,16 @@ class Manager:
                     port = registered_port or SERVICES[key]['port']
                     for index, arg in enumerate(args):
                         option, separator, value = arg.partition('=')
-                        if option in {'--port', '--server.port'}:
+                        if option == '--port':
                             if separator:
                                 port = int(value)
                             elif index + 1 < len(args):
                                 port = int(args[index + 1])
                     ports = [port]
-                if not ports and key not in MODULE_SERVICES:
-                    args = process.cmdline()
-                    port = SERVICES[key]['port']
-                    for i, arg in enumerate(args):
-                        if arg == '--server.port' and i + 1 < len(args):
-                            port = int(args[i + 1])
-                        elif arg.startswith('--server.port='):
-                            port = int(arg.split('=', 1)[1])
-                    with open_loopback(f'http://127.0.0.1:{port}/_stcore/health', timeout=1):
-                        ports = [port]
                 if ports and key != 'storage':
                     for port in ports:
                         try:
-                            path = '/health' if key in HEALTH_SERVICES else '/_stcore/health'
-                            if key == 'tasks' and SERVICES[key]['entry'] not in process.cmdline():
-                                path = '/_stcore/health'
-                            with open_loopback(f'http://127.0.0.1:{port}{path}', timeout=1):
+                            with open_loopback(f'http://127.0.0.1:{port}/health', timeout=1):
                                 result['port'] = port
                                 result['url'] = f'http://127.0.0.1:{port}'
                                 break
@@ -477,11 +451,7 @@ class Manager:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(('127.0.0.1', port))
-        if key in MODULE_SERVICES:
-            args = [sys.executable, '-m', definition['entry']]
-        else:
-            args = [sys.executable, '-m', 'streamlit', 'run', str(ROOT / definition['entry']),
-                    '--server.address', '127.0.0.1', '--server.port', str(port), '--server.headless', 'true']
+        args = [sys.executable, '-m', definition['entry']]
         log = STATE / f'{key}.log'
         if log.exists() and log.stat().st_size > 5_000_000:
             log.replace(log.with_suffix('.log.old'))

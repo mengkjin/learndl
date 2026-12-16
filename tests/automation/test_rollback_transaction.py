@@ -359,6 +359,39 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
         with self.assertRaisesRegex(AutomaticDeferred, request.id):
             execute({'id': 'overlap'})
 
+    def test_existing_catalog_cannot_hide_a_skipped_factor_rebuild(self):
+        import pandas as pd
+
+        from src.data import DATAVENDOR
+        from src.ops.rollback.export import factor_export_stage
+        from src.ops.rollback.stock import stock_factor_stage
+        from src.proj import Base, PATH
+        from src.res.factor.calculator import StockFactorHierarchy, StockFactorUpdater
+        from src.res.factor.calculator.update_jobs import UpdateJobDate
+        from src.res.factor.defs.stock.level0.behavior.liquidity_cap import lncap
+
+        table = pd.DataFrame({'factor_name': ['lncap']})
+        published = self.root / 'factor_list.csv'
+        published.write_text(table.to_csv(index=False))
+        updater = StockFactorUpdater()
+        with (patch.object(PATH, 'export', self.root / 'export'),
+              patch.object(updater, 'jobs', [UpdateJobDate(lncap(), self.window.source_start, overwrite=True)]),
+              patch.object(updater, 'collect_jobs'),
+              patch.object(updater, 'process_collected_jobs', return_value=Base.UpdateFlag.SKIPPED),
+              patch.object(DATAVENDOR, 'clear_all'),
+              patch.object(StockFactorHierarchy, 'factor_table_paths', return_value=(published,)),
+              patch.object(StockFactorHierarchy, 'full_factor_table', return_value=table) as export_table):
+            export = factor_export_stage()
+            export.verify()
+            export_table.reset_mock()
+            stock = stock_factor_stage(self.window)
+            assert stock is not None
+            with self.assertRaisesRegex(RuntimeError, 'did not finish all planned jobs'):
+                self.execute((stock, export))
+            export_table.assert_not_called()
+        self.assertEqual(published.read_text(), table.to_csv(index=False))
+        self.assertTrue(rollback_control.active(self.control))
+
     def test_stock_calculator_rebuild_matches_clean_runs_and_replaces_stale_cached_input(self):
         import numpy as np
         import pandas as pd

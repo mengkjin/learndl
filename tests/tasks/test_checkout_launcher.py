@@ -1,4 +1,4 @@
-"""Protect production routes and the common CLI and Streamlit pipeline catalog."""
+"""Protect production routes and the CLI pipeline catalog."""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -57,7 +57,7 @@ class CheckoutLauncherTest(unittest.TestCase):
             runs.mkdir()
             wrappers = {'daily_update.sh': 'daily', 'weekly_update.sh': 'weekly',
                         'rcquant_sec_backfill.sh': 'rcquant', 'install_schedules.sh': 'install-schedules',
-                        'launch.sh': 'streamlit'}
+                        'launch.sh': 'cli'}
             for name in ('_launcher.sh', *wrappers):
                 shutil.copy2(ROOT / 'runs' / name, runs)
             executable = checkout / '.venv' / 'bin' / 'python'
@@ -87,64 +87,17 @@ class CheckoutLauncherTest(unittest.TestCase):
         self.assertIn('from src.api.cli.launcher import DirectCallHub', body)
 
     def test_compare_models_is_standalone_and_preserves_argparse(self):
-        from src.api.cli.launcher import DirectCallHub
-        from src.api.interactive.ui import page
         from src.ops.tasks.script import PathItem, iter_runnable_scripts
 
         items = PathItem.iter_folder()
         keys = [runner.script_key for runner in iter_runnable_scripts(items)]
         self.assertTrue(keys)
         self.assertNotIn('5_test/3_compare_models.py', keys)
-        self.assertEqual(keys, [runner.script_key for _, runner, _ in DirectCallHub._pipeline_script_entries()])
-        with patch.object(page, 'SC', SimpleNamespace(path_items=items)), \
-             patch.object(page, '_get_script_page', side_effect=lambda key: {'key': key}):
-            self.assertEqual(keys, list(page.script_pages()))
         result = subprocess.run([sys.executable, '-m', 'src.ops.launcher', 'compare-models', '--help'],
                                 cwd=ROOT, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('--specs', result.stdout)
         self.assertIn('--output-dir', result.stdout)
-
-    def test_blacklisted_historical_script_remains_registered_in_streamlit(self):
-        from src.api.interactive.ui import navigation, page
-        from src.proj import MACHINE
-
-        script_key = '1_autorun/2_weekly_update.py'
-        intro = {'page': object()}
-        with patch.object(MACHINE, 'name', 'Mathews-Mac'), patch.object(
-            page.st, 'session_state', {},
-        ), patch.object(page.st, 'Page', side_effect=lambda _, **args: SimpleNamespace(**args)):
-            self.assertNotIn(script_key, page.script_pages())
-            report = page.get_page(script_key)['page']
-            self.assertEqual(report.visibility, 'hidden')
-            with patch.object(navigation, 'SC', SimpleNamespace(intro_pages={'home': intro})), \
-                 patch.object(navigation.st, 'navigation') as navigate, patch.object(navigation.st, 'html'):
-                navigation.top_navigation()
-            groups = navigate.call_args.kwargs['pages']
-            self.assertTrue(any(target is report for group in groups.values() for target in group))
-
-    def test_streamlit_restores_saved_parameters_from_both_shell_formats(self):
-        from src.api.interactive.widgets import ParamInputsForm
-
-        key = '1_autorun/3_rollback_update.py'
-        form = ParamInputsForm(key, [])
-        arguments = {'source_bundle': "/source checkout/rollback; source's input=1.feather",
-                     'mode': '--safe "settings"', 'dry_run': True}
-        command = shlex.join(['python', '-m', 'src.shared.python_script',
-                              f'/selected checkout/scripts/{key}', '--source_bundle', str(arguments['source_bundle']),
-                              f"--mode={arguments['mode']}", '--dry_run', 'True'])
-        self.assertEqual(form.cmd_to_param_values(command), arguments)
-
-        source_bundle = 'C:\\backup data\\'
-        windows_argv = [r'C:\Python environment\python.exe', '-m', 'src.shared.python_script',
-                        r'C:\selected checkout\scripts\1_autorun\3_rollback_update.py',
-                        '--source_bundle', source_bundle, '--mode=--safe "settings"', '--dry_run', 'True']
-        windows = subprocess.list2cmdline(windows_argv)
-        self.assertEqual(form.cmd_to_param_values(windows), {
-            'source_bundle': source_bundle, 'mode': '--safe "settings"', 'dry_run': True,
-        })
-        legacy = f'uv run --frozen {ROOT}/scripts/{key} --dry_run True --cutoff 20240101'
-        self.assertEqual(form.cmd_to_param_values(legacy), {'dry_run': True, 'cutoff': '20240101'})
 
     @unittest.skipUnless(os.name == 'posix', 'requires descriptor passing')
     def test_legacy_scheduled_child_imports_the_selected_checkout(self):

@@ -51,8 +51,7 @@ For a failed worklist fit, verify the configuration revision and retry eligibili
 - Successful one-shot request IDs never rerun because of a rename or config move.
   Preserve declaration fingerprints, runtime directories, service names, ledgers,
   lock paths and notification IDs when reorganizing modules.
-- Compatibility imports must resolve to the same module/state objects, especially
-  maintenance context variables. At the v0.8.0 cutover, use the drained migration before replacing installed startup commands.
+- Use current runtime module paths. Preserve the identity of maintenance context variables and existing persisted receipts. At the v0.8.0 cutover, use the drained migration before replacing installed startup commands.
 
 ## Historical data maintenance
 

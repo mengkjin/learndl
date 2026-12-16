@@ -3,15 +3,13 @@ Direct calls related to application operations of this project.
 """
 from __future__ import annotations
 import os
-import psutil
 import subprocess
 import sys
 
-from src.proj import MACHINE
 from src.api.cli.base import DirectCall
 
-__all__ = ['LaunchLearndlMonitor', 'LaunchApp', 'LaunchTaskMonitor', 'ManageTaskSchedules',
-           'WatchdogManager', 'ManageTrainingScheduler', 'KillAndRebootApp']
+__all__ = ['LaunchLearndlMonitor', 'LaunchTaskMonitor', 'ManageTaskSchedules',
+           'WatchdogManager', 'ManageTrainingScheduler']
 
 class LaunchLearndlMonitor(DirectCall):
     """Open the background console, optionally reloading its two web processes."""
@@ -29,21 +27,6 @@ class LaunchLearndlMonitor(DirectCall):
         except (OSError, subprocess.CalledProcessError) as exc:
             Logger.error(f'Learndl Monitor could not be opened: {exc}')
 
-
-class LaunchApp(DirectCall):
-    """Launch the streamlit app."""
-    category = 'App'
-    def run(self) -> None:
-        from src.ops.terminal import Shell
-        cmd = 'uv run --frozen streamlit run src/api/interactive/launch.py'
-        kwargs = {
-            'done_action': 'pause',
-            'title': 'Streamlit Server',
-            'as_from_workspace': 'Streamlit Server',
-        }
-        if not MACHINE.is_macos:
-            kwargs['new_on'] = 'tab'
-        Shell.open(cmd , cwd=os.getcwd(), **kwargs)
 
 class LaunchTaskMonitor(DirectCall):
     """Launch the native Task Center with confirmed operator actions."""
@@ -191,36 +174,3 @@ class ManageTrainingScheduler(DirectCall):
                                    help_description='Mode changes take effect after active training releases admission.')
         if selection.valid and selection.result in choices:
             main(choices[selection.result])
-
-
-class KillAndRebootApp(DirectCall):
-    """Kill the streamlit app and reboot it."""
-    category = 'App'
-    def __init__(self , running_pid : int | None = None , **kwargs):
-        self.kwargs = kwargs | {'running_pid': running_pid}
-    @property
-    def running_pid(self) -> int | None:
-        return self.kwargs['running_pid']
-    @classmethod
-    def get_description(cls , running_pid : int | None = None , **kwargs) -> str:
-        if running_pid is None:
-            return f'Launch the streamlit app again. '
-        return f'Kill the streamlit app (running pid: {running_pid}) and reboot it. '
-    
-    def run(self) -> None:
-        if self.running_pid is None:
-            to_kill = []
-        else:
-            current_process = psutil.Process(self.running_pid)
-            children = current_process.children(recursive=True) 
-            to_kill = [current_process] + children
-        
-        for proc in to_kill:
-            try:
-                proc.terminate()
-            except psutil.NoSuchProcess:
-                pass
-        gone, alive = psutil.wait_procs(to_kill, timeout=3)
-        for proc in alive:
-            proc.kill()
-        LaunchApp.go()

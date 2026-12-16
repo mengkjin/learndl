@@ -10,21 +10,24 @@ __all__ = ['atomic_bytes', 'atomic_json', 'fsync_dir', 'real_tree']
 
 
 @contextmanager
-def _atomic_path(path: str | Path):
+def _atomic_path(path: str | Path, *, replace: bool = True):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name('.' + path.name + uuid4().hex)
     try:
         yield tmp
-        os.replace(tmp, path)
+        if replace:
+            os.replace(tmp, path)
+        else:
+            os.link(tmp, path)
         fsync_dir(path.parent)
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def atomic_bytes(path: str | Path, value: bytes) -> None:
-    """Write bytes, then atomically publish the complete file."""
-    with _atomic_path(path) as tmp, tmp.open('xb') as stream:
+def atomic_bytes(path: str | Path, value: bytes, *, replace: bool = True) -> None:
+    """Publish complete bytes, optionally reserving the path only if absent."""
+    with _atomic_path(path, replace=replace) as tmp, tmp.open('xb') as stream:
         stream.write(value)
         stream.flush()
         os.fsync(stream.fileno())

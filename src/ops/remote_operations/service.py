@@ -14,23 +14,27 @@ from src.ops.artifact_exchange.core import Config
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.console import logger
 from src.ops.scheduling.host_status import FILENAME, host_directory, read_host_status
-from src.shared.file_ops import atomic_json, real_tree
+from src.shared.file_ops import atomic_bytes, atomic_json, real_tree
 
 from .protocol import (OPERATIONS, Pairing, ProtocolError, Receipt, Request, canonical, channel_key,
                        identifier, load_json, new_request, publisher_pairings, read_message, request_actor, request_digest,
                        verify_receipt, verify_request, within_receipt_window)
 
-__all__ = ['Delivery', 'OperationsClient', 'accept', 'mailbox_tick', 'receipt_database']
+__all__ = ['Delivery', 'InvalidSubmission', 'OperationsClient', 'accept', 'mailbox_tick', 'receipt_database']
 
 _WIRE = 'remote_operations'
 _TRANSPORT_TIMEOUT = 8
+
+
+class InvalidSubmission(ProtocolError):
+    """Request validation failed before reserving the outbox or invoking any transport."""
 
 
 class Delivery(TypedDict):
     request_id: str
     host: str
     channel: Literal['ssh', 'ticket']
-    status: Literal['pending', 'uncertain', 'denied', 'received', 'expired']
+    status: Literal['pending', 'uncertain', 'denied', 'received', 'expired', 'local']
     receipt: Receipt | None
     retry_channels: tuple[str, ...]
     reason: NotRequired[str]
@@ -275,7 +279,7 @@ class OperationsClient:
         return receipt
 
     def _delivery(self, request_id: str, channel: Literal['ssh', 'ticket'],
-                  status: Literal['pending', 'uncertain', 'denied', 'received', 'expired'],
+                  status: Literal['pending', 'uncertain', 'denied', 'received', 'expired', 'local'],
                   receipt: Receipt | None = None) -> Delivery:
         delivery: Delivery = {'request_id': request_id, 'host': self.peer.server, 'channel': channel,
                               'status': status, 'receipt': receipt,
@@ -307,12 +311,48 @@ class OperationsClient:
 
         return training_deliveries(self.config, self.peer.server, receipt['result'])
 
-    def submit(self, operation: str, *, parameters: dict[str, object] | None = None,
-               prefer_ssh: bool = True) -> Delivery:
-        request = new_request(self.peer, operation, parameters=parameters)
+    def submit(
+        self, operation: str, *, parameters: dict[str, object] | None = None,
+        prefer_ssh: bool = True, request_id: str | None = None, try_local: bool = False,
+    ) -> Delivery:
+        """Reserve a signed request before sending. A repeated submission only checks it."""
+        try:
+            request = new_request(self.peer, operation, parameters=parameters, request_id=request_id)
+        except ProtocolError as exc:
+            raise InvalidSubmission(str(exc)) from exc
+        identity = request['id']
         envelope = self.peer.sign('request', request)
-        atomic_json(self._local('outbox', request['id']), envelope)
-        return self.deliver(request['id'], prefer_ssh=prefer_ssh)
+        try:
+            atomic_bytes(self._local('outbox', identity), canonical(envelope), replace=False)
+        except FileExistsError:
+            saved, _ = self._saved(identity)
+            if (saved['operation'] != operation
+                    or canonical(saved['parameters']) != canonical(request['parameters'])):
+                raise ProtocolError('Request identity already has different content') from None
+            return self.query(identity, lookup_remote=True)
+
+        if try_local and operation == 'analysis.ic':
+            report = self.local_analysis(request['parameters'])
+            if report is not None:
+                atomic_json(self._local('local_results', identity), report)
+                delivery = self._delivery(identity, 'ticket', 'local')
+                delivery['local_report'] = report
+                return delivery
+        return self.deliver(identity, prefer_ssh=prefer_ssh)
+
+    def _local_result(self, request: Request) -> Delivery | None:
+        if request['operation'] != 'analysis.ic':
+            return None
+        identity = request['id']
+        try:
+            report = json.loads(self._local('local_results', identity).read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return None
+        if not isinstance(report, dict):
+            raise ProtocolError('Invalid saved local report')
+        delivery = self._delivery(identity, 'ticket', 'local')
+        delivery['local_report'] = report
+        return delivery
 
     def _cached_receipt(self, request: Request) -> Receipt | None:
         request_id = request['id']
@@ -326,9 +366,11 @@ class OperationsClient:
         except FileNotFoundError:
             return None
 
-    def query(self, request_id: str) -> Delivery:
-        """Check local and shared receipts, then reconcile expired SSH attempts without resubmitting."""
+    def query(self, request_id: str, *, lookup_remote: bool = False) -> Delivery:
+        """Check the original request and optionally look up its signed server receipt."""
         request, _ = self._saved(request_id)
+        if local := self._local_result(request):
+            return local
         try:
             route = json.loads(self._local('transport', request_id).read_text())
         except FileNotFoundError:
@@ -339,9 +381,10 @@ class OperationsClient:
             return self._delivery(request_id, channel, 'received', receipt)
         if self._local('denied', request_id).is_file():
             return self._delivery(request_id, channel, 'denied')
-        if within_receipt_window(request, time()):
+        in_window = within_receipt_window(request, time())
+        if in_window and not lookup_remote:
             return self._delivery(request_id, channel, 'pending')
-        if channel == 'ssh' or route.get('ssh_attempted'):
+        if channel == 'ssh' or route.get('ssh_attempted') or (lookup_remote and route):
             # A lost acknowledgement can leave the only copy in the server ledger.
             # A timeout or an older server cannot prove that the operation expired.
             try:
@@ -358,14 +401,15 @@ class OperationsClient:
                     return self._delivery(request_id, 'ssh', 'uncertain')
             except (TimeoutExpired, OSError, ProtocolError):
                 return self._delivery(request_id, 'ssh', 'uncertain')
-        return self._delivery(request_id, channel, 'expired')
+        return self._delivery(request_id, channel, 'pending' if in_window else 'expired')
 
     def status(self, request_id: str) -> Receipt | None:
         return self.query(request_id)['receipt']
 
     def retry_channels(self, request_id: str) -> tuple[str, ...]:
         request, _ = self._saved(request_id)
-        if self._local('denied', request_id).is_file() or not within_receipt_window(request, time()):
+        if (self._local_result(request) is not None or self._local('denied', request_id).is_file()
+                or not within_receipt_window(request, time())):
             return ()
         return (('ssh',) if self.peer.ssh_alias else ()) + (
             ('ticket',) if OPERATIONS[request['operation']].backup_channel else ())
@@ -373,6 +417,8 @@ class OperationsClient:
     def deliver(self, request_id: str, *, prefer_ssh: bool | None = True,
                 require_channel: bool = False) -> Delivery:
         request, envelope = self._saved(request_id)
+        if local := self._local_result(request):
+            return local
         route = self._local('transport', request_id)
         try:
             original_channel = json.loads(route.read_text())['channel']

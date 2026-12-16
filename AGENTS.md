@@ -21,7 +21,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Add a module-level docstring describing the module's purpose. It must be the first Python statement; shebangs, encoding declarations, and comments may precede it.
 - Add `from __future__ import annotations` immediately after the module docstring, before ordinary imports and other statements.
 - Define an explicit module-level `__all__` listing the intended public functions, classes, constants, type aliases, and intentional re-exports. Keep it synchronized with API changes; use `__all__ = []` for modules with no public API.
-- Preserve symbols required by existing star-import consumers. Compatibility modules that replace themselves in `sys.modules` must preserve the target module's identity and exports.
+- Preserve public exports required by existing star-import consumers. Use the current module paths listed in [the architecture migration table](doc/architecture.md#第七阶段路径对照).
 - Follow the existing `CheckCodeIssues` exemptions: `__init__.py` and `__version__.py` are exempt from all three presence checks; `src/shared/numeric/**`, `src/proj/core/literals.py`, and `src/proj/core/alias.py` are additionally exempt from the `__all__` presence check.
 - Verify these declarations using the three presence checks in `src/api/cli/source_code.py` (`CheckCodeIssues`), in addition to Ruff and Pyright. Fix reported omissions in changed modules before completing the work.
 
@@ -59,7 +59,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - No lookahead: only information available at decision time.
 
 ## Script conventions
-Every numbered pipeline script exposed to the interactive app must have a YAML header block (lines starting with `#`, terminated by a blank line) that is parseable by `ScriptHeader.read_from_file()`:
+Every numbered pipeline script exposed to the terminal menu must have a YAML header block (lines starting with `#`, terminated by a blank line) that is parseable by `ScriptHeader.read_from_file()`:
 ```python
 # coding: utf-8
 # author: ...
@@ -74,13 +74,15 @@ Every numbered pipeline script exposed to the interactive app must have a YAML h
 #       desc: explanation
 #       required: True | False
 #       default: value
+#       sensitive: False  # Set True for credentials and other private values.
 ```
 Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and email.
 
-## Interactive app
-- Start Streamlit with `python -m src.ops.launcher streamlit` or the terminal menu with `python -m src.ops.launcher cli`.
-- Both menus use the numbered pipeline script catalog. Files and directories starting with `.` or `_` are hidden. A script with its own argument parser can declare `entrypoint: standalone` and have a dedicated command.
-- `Options.available_xxx()` methods provide dynamic dropdowns from the `options_cache.json`.
+## Interactive tools
+
+- Start the terminal menu with `python -m src.ops.launcher cli`. Use `python -m src.api.learndl_monitor` for the Project Console and Task Center.
+- The script selector lists numbered pipeline scripts. Files and directories starting with `.` or `_` are hidden. Scripts with their own argument parser can declare `entrypoint: standalone` and use a dedicated command.
+- The CLI refreshes `Options.available_xxx()` choices before submission. Parameter recall is explicit and limited to the current pipeline pane.
 
 ## 项目文档维护
 

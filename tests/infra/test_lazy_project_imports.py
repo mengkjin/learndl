@@ -120,11 +120,12 @@ class CacheReadTest(unittest.TestCase):
 
 
 class ScriptDefaultTest(unittest.TestCase):
-    def test_cli_and_widget_share_header_and_literal_defaults(self):
-        from unittest.mock import Mock
+    def test_cli_reads_header_and_literal_defaults(self):
+        from unittest.mock import patch
 
-        from src.api.interactive.widgets.param_input import ParamInputsForm
-        from src.ops.tasks import ScriptRunner
+        from src.api.cli.ask import AskFlag, AskFor
+        from src.api.cli.script_params import prompt_script_kwargs
+        from src.proj.log import Logger
         from src.ops.tasks.param_schema import ScriptParamSchema
 
         source = """# parameters:
@@ -141,10 +142,9 @@ def main(count=5, limit=8): pass
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'sample.py'
             path.write_text(source)
-            runner = Mock(spec=ScriptRunner, script=path, script_key='sample')
             schema = ScriptParamSchema.from_source(path)
             assert schema is not None
-            form = ParamInputsForm.from_runner(runner)
-            defaults = {param.name: schema.effective_default(param) for param in schema.params}
-            self.assertEqual(defaults, {'count': 5, 'limit': 7})
-            self.assertEqual({name: widget.default for name, widget in form.param_dict.items()}, defaults)
+            with (patch.object(AskFor, 'check_interactive', return_value=True),
+                  patch.object(AskFor, 'Options', return_value=AskFlag('valid').set_result(['Run script'])),
+                  patch.object(Logger, 'stdout')):
+                self.assertEqual(prompt_script_kwargs(schema).result, {'count': 5, 'limit': 7})

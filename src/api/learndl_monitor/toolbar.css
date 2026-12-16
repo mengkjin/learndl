@@ -31,7 +31,7 @@
   .monitor-toolbar .monitor-panel { right:0; top:calc(100% + 8px); }
 }
 
-/* Native monitor warning bar. Streamlit uses its own component styles. */
+/* Project Console warning bar. */
 #monitor-warning-root { margin-block:16px; }
 #monitor-warning-root:not([hidden]) + nav { margin-block-start:0; }
 .monitor-warning { font-size:15px; line-height:21px; margin:0; border:1px solid #675336; border-radius:8px; background:#292319; color:#f5d9a6; }

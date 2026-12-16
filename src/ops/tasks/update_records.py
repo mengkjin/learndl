@@ -54,7 +54,7 @@ def wrap_update(update_func : Callable[..., T] , message : str , skip : bool = F
     """
     Internal helper: run *update_func* inside a Logger paragraph; skip logs a warning instead.
 
-    Not intended as a user-facing Streamlit API endpoint (used only by other ``src.api`` callables).
+    Called by the project API to record update status.
 
     Args:
         update_func: Callable to run when ``skip`` is false.

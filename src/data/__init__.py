@@ -18,7 +18,6 @@ if TYPE_CHECKING:
         chinese_to_pinyin as chinese_to_pinyin,
         DataCache as DataCache,
         DataBlock as DataBlock,
-        classes as classes,
         DFCollection as DFCollection,
         PLDFCollection as PLDFCollection,
     )
@@ -59,7 +58,7 @@ if TYPE_CHECKING:
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
-        '.util': ('INFO', 'secid_adjust', 'col_reform', 'row_filter', 'adjust_precision', 'trade_min_fillna', 'trade_min_reform', 'trade_min_reform_pl', 'chinese_to_pinyin', 'DataCache', 'DataBlock', 'classes', 'DFCollection', 'PLDFCollection'),
+        '.util': ('INFO', 'secid_adjust', 'col_reform', 'row_filter', 'adjust_precision', 'trade_min_fillna', 'trade_min_reform', 'trade_min_reform_pl', 'chinese_to_pinyin', 'DataCache', 'DataBlock', 'DFCollection', 'PLDFCollection'),
         '.loader': ('DateDataAccess', 'TRADE', 'delisted_price_grace', 'RISK', 'MKLINE', 'EXPO', 'INDI', 'BS', 'CF', 'IS', 'FINA', 'FinData', 'DiffMethod', 'QtrMethod', 'financial_observation_cache', 'mask_unresolved_latest', 'financial_change', 'ANALYST', 'DataVendor', 'DATAVENDOR', 'BlockLoader', 'FrameLoader', 'FactorLoader', 'FactorCategory1Loader'),
         '.update': ('CustomDataUpdater', 'CoreDataUpdater', 'SellsideDataUpdater', 'JSDataUpdater'),
         '.preprocess': ('PreProcessorTask',),

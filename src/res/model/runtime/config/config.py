@@ -1,11 +1,4 @@
-"""
-ModelConfg: The all-in-one config class for model training and inference.
-It includes:
-1. model config
-2. algo config
-3. schedule config
-"""
-
+"""Configure model training, inference and recovery."""
 from __future__ import annotations
 import os, random, torch
 import numpy as np
@@ -13,145 +6,45 @@ import numpy as np
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from functools import cache, cached_property
+from functools import cached_property
 from pathlib import Path
 from typing import Any , Literal , cast , TypeAlias , get_args, TYPE_CHECKING
 
 from src.shared.class_property import class_property
 from src.proj import PATH, MACHINE, Const, Proj , Base
-from src.proj.env.schedules import find_schedule_path, schedule_matches, schedule_stem
+from src.proj.env.schedules import schedule_matches, schedule_stem
 from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
 if TYPE_CHECKING:
     from src.res.factor.calculator import FactorCalculator
 
-from src.res.model.runtime.config.phases import PhaseOptions, limit_phase_budget, uses_global2top, validate_phase_plan
+from src.res.model.runtime.config.phases import PhaseOptions, limit_phase_budget
 from src.res.model.runtime.config.status_logger import rename_status_callback
+from . import validation
+from .algorithm import AlgoConfig
+from .parameter_input import default_parameters, get_config_dict
+from .parameters import ConfigSourceOption, apply_model_overrides, load_model_params, select_model_params
 from .provenance import ConfigOrigin, ConfigTrace
-from src.res.model.runtime.label_spec import LabelSpec, parse_labels
+from .schedule import ScheduleConfig
+from src.res.model.runtime.label_spec import parse_labels
 from src.res.model.runtime.core import ModelPath , model_module_type, is_null_module_type
 
 __all__ = ['ModelConfig']
 
-ConfigSourceOption : TypeAlias = Literal['current' , 'default']
 InputType : TypeAlias = Literal['data' , 'hidden' , 'factor' , 'final', 'combo']
 SampleMethod : TypeAlias = Literal['sequential' , 'both_shuffle' , 'train_shuffle']
 ShuffleOption : TypeAlias = Literal['static' , 'init' , 'epoch']
-
-def get_config_dict(input: dict | Path | list[Path] | Base.FlattenDict | None) -> Base.FlattenDict:
-    """
-    get flattened config dict from input
-    keep nested keys if they are in the input or are not all lowercase
-    """
-    def keep_nested(k: str) -> bool:
-        exclude_keys = ('input.sequence.lens' , 'input.sequence.steps' , 'input.factor.types' ,
-                        'train.criterion.loss' , 'train.criterion.accuracy' , 'train.criterion.multilosses' ,
-                        'train.trainer.optimizer.param' , 'train.phases' ,
-                        'train.boost.param' , 'train.boost.weight' , 'train.boost.valid_metric')
-        return (k.endswith(exclude_keys) or not k.islower())
-    config = input if isinstance(input, Base.FlattenDict) else Base.FlattenDict.from_input(input, keep_nested=keep_nested)
-    renamed = rename_status_callback(dict(config))
-    return config if renamed == dict(config) else Base.FlattenDict.from_input(renamed, keep_nested=keep_nested)
-
-class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
-    """load schedule config from config/schedule/current or .local_resources/shared/schedule_model/schedule or the model's base_path"""
-    def __init__(
-        self, base_path: ModelPath | None = None, 
-        schedule_name: str | None = None, model_name: Any | None = None , * , 
-        indent: int = 1 , vb_level: Base.lit.VerbosityLevel = 2, **kwargs
-    ):
-        super().__init__(indent=indent, vb_level=vb_level, **kwargs)
-        self.base_path = base_path
-        self.schedule_name = schedule_name
-        if model_name:
-            assert model_name == (schedule_stem(schedule_name) if schedule_name else None) or not ScheduleConfig.check_name_exist(model_name), \
-                f"model_name [{model_name}] is not the same as schedule_name [{schedule_name}]"
-        if base_path and schedule_name:
-            from ..schedule_output import validate_model_source
-            source = find_schedule_path(schedule_name)
-            if source is not None:
-                validate_model_source(base_path, source)
-        self.source_path = self.find_path(self.base_path, self.schedule_name)
-        self.Param, self.origin, self.dataset_manifest = self._resolve_params(
-            self.base_path, self.schedule_name, self.source_path,
-        )
-
-    def __getitem__(self, key: str) -> Any:
-        return self.Param[key]
-
-    def __setitem__(self, key: str, value: Any):
-        self.Param[key] = value
-
-    def get(self, key: str, default: Any = None) -> Any:
-        return self.Param.get(key, default)
-
-    def get_config_dict(self, base_path: ModelPath | None = None, schedule_name: str | None = None) -> Base.FlattenDict:
-        path = self.find_path(base_path, schedule_name)
-        return self._resolve_params(base_path, schedule_name, path)[0]
-
-    def _resolve_params(self, base_path: ModelPath | None, schedule_name: str | None,
-                        path: Path | None) -> tuple[Base.FlattenDict, ConfigOrigin, Path | None]:
-        saved = bool(base_path and base_path.module_type != 'linear')
-        origin = ConfigOrigin.from_file('saved_schedule' if saved else 'current_schedule', path)
-        manifest = None
-        config = get_config_dict(path)
-        if source := config.get('factor_sequence_source'):
-            from src.res.model.experiment.factor_sequence.worklist import resolve_schedule
-            config = get_config_dict(resolve_schedule(
-                source, config['model.module'], schedule_stem(schedule_name) if schedule_name else None,
-                mode=config.get('factor_sequence_mode'),
-            ))
-            campaign = (PATH.lc_share / 'factor_sequence' / f'{source}.json' if source.startswith('repaired_')
-                        else PATH.rslt_custom / 'factor_sequence' / source / 'walk_forward.json')
-            origin = ConfigOrigin.from_file('generated_factor_sequence_schedule', campaign)
-            if dataset := config.get('input.factor_sequence.dataset'):
-                manifest = Path(dataset) / 'manifest.json'
-        if not base_path and config:
-            self.logger.alert1(f'Using schedule name "{schedule_name}" to load config', vb=1)
-        if schedule_name and config:
-            model_name = schedule_stem(schedule_name)
-            if 'model.name' in config and config['model.name'] != model_name:
-                self.logger.alert2(f'model.name {config["model.name"]} is not the same as schedule_name {schedule_name}', vb=1)
-            config.update({'model.name': model_name}, relevant_only=False)
-        return config, origin, manifest
-
-    @classmethod
-    def find_path(cls , base_path: ModelPath | None = None, name: str | None = None) -> Path | None:
-        if base_path:
-            if base_path.module_type == 'linear':
-                from ..schedule_output import saved_reference
-                reference = name or saved_reference(base_path) or base_path.model_clean_name
-                path = find_schedule_path(reference)
-                if path is None or not path.is_relative_to(PATH.sched_linear):
-                    raise FileNotFoundError(f'Linear schedule is required: {reference}')
-                return path
-            config_path = base_path.conf_file("schedule")
-            return config_path if config_path.exists() else None
-        else:
-            return find_schedule_path(name)
-
-    @classmethod
-    def check_name_exist(cls , model_name: str | None = None) -> bool:
-        if not model_name:
-            return False
-        path = cls.find_path(None, model_name)
-        return True if path else False
-
-@cache
-def _default_parameters(path: Path) -> Base.FlattenDict:
-    """Parse each default config when first needed by a model."""
-    return get_config_dict(path)
 
 
 class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
     CONFIG_LIST = ["env", "model", "input", "train", "callbacks", "conditional"]
     @class_property
     def REQUIRED_CONFIG_PARAM() -> Base.FlattenDict:
-        return _default_parameters(PATH.conf / 'model' / 'default' / 'required.yaml')
+        return default_parameters(PATH.conf / 'model' / 'default' / 'required.yaml')
 
     @class_property
     def OPTIONAL_CONFIG_PARAM() -> Base.FlattenDict:
-        return _default_parameters(PATH.conf / 'model' / 'default' / 'optional.yaml')
+        return default_parameters(PATH.conf / 'model' / 'default' / 'optional.yaml')
 
     def __init__(
         self, base_path: ModelPath | Base.strPath | None = None, *,
@@ -166,6 +59,13 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         self.force_module = module
         self.schedule_name = schedule_name
         self.override = rename_status_callback((override or {}) | kwargs)
+        # The parameter loader initializes these fields before applying overrides.
+        self.Param: Base.FlattenDict
+        self.schedule_config: ScheduleConfig
+        self.trace: ConfigTrace
+        self.using_saved_model_params: bool
+        self.saved_model_keys: set[str]
+
         self.load_params()
         self.override_params()
         before_validation = self.Param.copy()
@@ -202,165 +102,14 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
         return get_config_dict([PATH.conf.joinpath("model", f"{cfg}.yaml") for cfg in self.CONFIG_LIST])
 
     def optional_load_params(self, option: ConfigSourceOption) -> Base.FlattenDict:
-        self.using_saved_model_params = False
-        linear = self.base_path and self.base_path.module_type == 'linear'
-        saved = None if linear or self.start_with_none else self.resumed_config_param()
-        self.using_saved_model_params = saved is not None
-        self.saved_model_keys = {key for key, value in saved.items() if value is not None} if saved else set()
-        if saved is not None:
-            path = self.base_path.conf_file('model')
-            self.trace = ConfigTrace(saved, ConfigOrigin.from_file('saved_model', path))
-            return saved
-        if option == 'current' and not linear:
-            params = self.current_config_param()
-            self.trace = ConfigTrace(params, ConfigOrigin('current_model_config'))
-            for key in params.keys():
-                path = PATH.conf / 'model' / f"{key.partition('.')[0]}.yaml"
-                self.trace.origins[key] = ConfigOrigin.from_file('current_model_config', path)
-            return params
-        params = self.default_config_param().copy()
-        self.trace = ConfigTrace(params, ConfigOrigin('model_defaults'))
-        for key in params.keys():
-            file = 'optional.yaml' if key in self.OPTIONAL_CONFIG_PARAM.flattened else 'required.yaml'
-            self.trace.origins[key] = ConfigOrigin.from_file('model_defaults', PATH.conf / 'model' / 'default' / file)
-        return params
+        return select_model_params(self, option)
 
     def load_params(self):
-        if self.force_module:
-            assert not self.schedule_name, \
-                f"force_module [{self.force_module}] is provided, but schedule_name [{self.schedule_name}] is also provided"
-            assert not self.base_path.full_module_name, \
-                f"force_module [{self.force_module}] is provided, but base_path.full_module_name [{self.base_path.full_module_name}] is also provided"
-
-        if self.schedule_name:
-            # case 1: with schedule name, load schedule config first, then resume or load default config
-            assert ScheduleConfig.check_name_exist(self.schedule_name), f"schedule_name [{self.schedule_name}] does not exist"
-            self.Param = self.optional_load_params("default")
-            self['model.name'] = schedule_stem(self.schedule_name)
-            self.trace.origins['model.name'] = ConfigOrigin('schedule_identity')
-        else:
-            # case 2: without schedule name, resume or load current config first, then adjust according to force_module, then check schedule name conflict
-            self.Param = self.optional_load_params("current")
-            if self.force_module:
-                self.logger.alert1(f"force_module [{self.force_module}] is provided, will use it to load config" , vb = 1)
-                self['model.module'] = self.force_module
-                self['model.name'] = ''
-                self.trace.origins.update(dict.fromkeys(('model.module', 'model.name'), ConfigOrigin('runtime_override')))
-            assert self.base_path or not (self['model.name'] and schedule_matches(self['model.name'])), \
-                f"base_path is not provided, but model.name [{self['model.name']}] is owned by a schedule model, and must not be used as a model name"
-        self.schedule_config = ScheduleConfig(self.base_path, self.schedule_name, indent=self.indent, vb_level=self.vb_level)
+        load_model_params(self)
         return self
 
     def override_params(self):
-        model_module_candidate = {
-            "base_path": self.base_path.full_module_name,
-            "force_module": str(self.force_module).lower().replace(" ", "").replace("/", "@") if self.force_module else None,
-            "schedule": self.schedule_name and self.schedule_config.get("model.module", None),
-        }
-        def canonical_module(value: str) -> str:
-            value = value.lower().replace(" ", "").replace("/", "@")
-            kind = model_module_type(value)
-            if value == kind:
-                value = self[f"model.module.{kind}"]
-            return value if "@" in value else f"{kind}@{value}"
-
-        assert len({canonical_module(v) for v in model_module_candidate.values() if v}) <= 1, (
-            f"only one of base_path , force_module , schedule can be provided, but got {model_module_candidate}"
-        )
-        identity_sources = {'base_path': ConfigOrigin('model_path'),
-                            'force_module': ConfigOrigin('runtime_override'),
-                            'schedule': self.schedule_config.origin}
-        selected = next(((key, module) for key, module in model_module_candidate.items() if module), None)
-        if selected is not None:
-            key, module = selected
-            saved_module = self.Param.get('model.module') if 'model.module' in self.saved_model_keys else None
-            if saved_module is None or canonical_module(saved_module) != canonical_module(module):
-                self.trace.overlay(self.Param, {'model.module': module}, identity_sources[key])
-
-        runtime = ConfigOrigin('runtime_override')
-        short_test_origin = runtime
-        if self.base_path and self.base_path.is_short_test:
-            self.override["env.short_test"] = True
-            short_test_origin = ConfigOrigin('model_path')
-        elif (short_test := self.override.pop("short_test", None)) is not None:
-            self.override["env.short_test"] = short_test
-        elif self.should_be_short_test and ("env.short_test" not in self.override):
-            self.override["env.short_test"] = True
-            short_test_origin = ConfigOrigin('host_defaults')
-        if "env.short_test" in self.override:
-            self.trace.overlay(self.Param, {'env.short_test': self.override.pop("env.short_test")}, short_test_origin)
-        # Stored phase plans and their training budget must stay together.
-        phase_key, budget_key = 'train.phases', 'train.max_epoch'
-        phases, phase_budget = self.Param.get(phase_key), self.Param.get(budget_key)
-        phase_origin, budget_origin = self.trace.origin(phase_key), self.trace.origin(budget_key)
-        schedule_origin = self.schedule_config.origin
-        if not self.using_saved_model_params:
-            if phase_key in self.schedule_config.Param:
-                phases, phase_origin = self.schedule_config[phase_key], schedule_origin
-            if budget_key in self.schedule_config.Param:
-                phase_budget, budget_origin = self.schedule_config[budget_key], schedule_origin
-        if self.short_test:
-            self.logger.alert1('Short test is enabled, will update conditional config', vb=1)
-            self.trace.overlay(self.Param, self.Param.get('conditional.short_test', {}),
-                               ConfigOrigin('short_test_conditional'))
-
-        scheduler_key = 'train.trainer.scheduler'
-        schedule_scheduler = self.schedule_config.get(scheduler_key, {})
-        previous_scheduler = self.Param.get(scheduler_key, {})
-        preserve = self.saved_model_keys
-        scheduler_changes = (schedule_scheduler.get('name') and
-                             schedule_scheduler['name'] != previous_scheduler.get('name'))
-        if scheduler_changes and f'{scheduler_key}.name' in preserve:
-            preserve = preserve | {key for key in self.schedule_config.Param.keys()
-                                   if key == scheduler_key or key.startswith(scheduler_key + '.')}
-        self.trace.overlay(self.Param, dict(self.schedule_config.Param), schedule_origin, preserve=preserve)
-        if scheduler_changes and f'{scheduler_key}.name' not in preserve:
-            self.trace.overlay(self.Param, {scheduler_key: schedule_scheduler}, schedule_origin,
-                               relevant_only=False, replace=scheduler_key)
-
-        # An explicitly selected current NN schedule may refresh just the recovery callback.
-        activation_key = 'callbacks.ActivationCheckpointing'
-        if activation_key in self.schedule_config.Param and activation_key not in preserve:
-            self.trace.overlay(self.Param, {activation_key: self.schedule_config[activation_key]},
-                               schedule_origin, relevant_only=False)
-        if self.base_path and self.schedule_name and self.module_type == 'nn':
-            current_path = ScheduleConfig.find_path(None, self.schedule_name)
-            current_schedule = get_config_dict(current_path)
-            if activation_key in current_schedule:
-                origin = ConfigOrigin.from_file('current_schedule_recovery', current_path)
-                self.trace.overlay(self.Param, {activation_key: current_schedule[activation_key]},
-                                   origin, relevant_only=False)
-                self.logger.alert1(
-                    f'Using {activation_key} from current schedule {current_path}: '
-                    f'{self.Param[activation_key]}', vb=1)
-        if self.model_module == 'transformer':
-            self.logger.alert1('Model module is transformer, will update conditional config', vb=1)
-            self.trace.overlay(self.Param, self.Param.get('conditional.transformer', {}),
-                               ConfigOrigin('transformer_conditional'))
-
-        explicit = get_config_dict(self.override)
-        requested_scheduler = explicit.get(scheduler_key, {})
-        previous_scheduler = self.Param.get(scheduler_key, {})
-        replace_scheduler = (requested_scheduler.get('name') is not None
-                             and requested_scheduler['name'] != previous_scheduler.get('name'))
-        self.trace.overlay(self.Param, self.override, runtime)
-        if activation_key in explicit:
-            self.trace.overlay(self.Param, {activation_key: explicit[activation_key]}, runtime, relevant_only=False)
-        if phase_key in explicit:
-            phases, phase_origin = explicit[phase_key], runtime
-        self.trace.overlay(self.Param, {phase_key: phases}, phase_origin, relevant_only=False)
-        if phases is not None:
-            if budget_key in explicit:
-                phase_budget, budget_origin = explicit[budget_key], runtime
-            self.trace.overlay(self.Param, {budget_key: phase_budget}, budget_origin)
-        for key in ('train.swa.epochs', 'train.swa.lr_ratio'):
-            if key in explicit:
-                self.trace.overlay(self.Param, {key: explicit[key]}, runtime, relevant_only=False)
-            elif key in self.schedule_config.Param and key not in preserve:
-                self.trace.overlay(self.Param, {key: self.schedule_config[key]}, schedule_origin, relevant_only=False)
-        if requested_scheduler:
-            self.trace.overlay(self.Param, {scheduler_key: requested_scheduler}, runtime,
-                               relevant_only=False, replace=scheduler_key if replace_scheduler else None)
+        apply_model_overrides(self)
         return self
 
     def check_validity(self):
@@ -461,107 +210,23 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
 
     def check_phase_config(self) -> None:
         """Validate the effective plan before constructing the training callbacks."""
-        phases = self.Param.get('train.phases')
-        if phases is None:
-            # Keep the semantic configuration and fingerprint of ordinary runs unchanged.
-            self.Param.flattened.pop('train.phases', None)
-            if 'PhaseController' in self.callbackes:
-                raise ValueError('PhaseController requires train.phases')
-            return
-        validate_phase_plan(phases)
-        if self.module_type != 'nn' or self.boost_head:
-            raise ValueError('train.phases requires a neural network without a boost head')
-        if (uses_global2top(self.special, self.model_module, self.model_clean_name)
-                or any(name in self.callbackes for name in ('SpecificCB_Global2Top', 'Global2Top'))
-                or 'global2top' in (self['train.criterion.loss'] or {})
-                or 'global2top' in (self['train.criterion.accuracy'] or {})):
-            raise ValueError('train.phases cannot be combined with Global2Top')
-        if self.callbackes.count('PhaseController') > 1:
-            raise ValueError('train.phases supports only one PhaseController')
-        if type(self['train.max_epoch']) is not int or self.max_epoch < 1:
-            raise ValueError('train.phases requires a positive integer train.max_epoch')
-        if sum(phase['max_epochs'] for phase in phases) > self.max_epoch:
-            raise ValueError('The sum of train.phases max_epochs exceeds train.max_epoch')
-        if self.short_test and not self.using_saved_model_params and 'train.max_epoch' not in get_config_dict(self.override):
-            short_limit = self.Param.get('conditional.short_test.train.max_epoch', self.max_epoch)
-            self['train.max_epoch'] = min(self.max_epoch, short_limit)
-            self['train.phases'] = limit_phase_budget(phases, self.max_epoch)
+        validation.check_phase_config(self)
 
     def check_astgnn_config(self):
         """A stock graph requires one complete date and two forward return targets."""
-        if self.sample_method != 'sequential':
-            raise ValueError('astgnn requires sequential sampling of complete daily cross sections')
-        if len(self.labels) != 2:
-            raise ValueError('astgnn requires two labels: alpha fit return and joint R² return')
-        horizons = []
-        for label in self.labels:
-            horizon = LabelSpec.parse(label).horizon
-            if horizon is None:
-                raise ValueError(f'Cannot validate astgnn label horizon: {label}')
-            horizons.append(sum(horizon))
-        if self.skip_horizon <= max(horizons):
-            raise ValueError('astgnn train.skip_horizon must be strictly greater than max(label lag + days)')
+        validation.check_astgnn_config(self)
 
     def check_astgnn_base_config(self) -> None:
         """A common-return target uses one complete date and signal-date risk exposures."""
-        if self.sample_method != 'sequential':
-            raise ValueError('astgnn_base requires sequential sampling of complete daily cross sections')
-        if self.input_type != 'data' or sorted(self.input_data_types) != ['day', 'indus', 'style']:
-            raise ValueError('astgnn_base requires daily market, industry and style inputs')
-        lens, steps = self.seq_lens, self.seq_steps
-        if lens['indus'] != 1 or lens['day'] != lens['style'] or steps['day'] != steps['style']:
-            raise ValueError('astgnn_base requires matched day/style histories and one signal-date industry row')
-        if len(self.labels) != 1:
-            raise ValueError('astgnn_base expects one total-return label')
-        horizon = LabelSpec.parse(self.labels[0]).horizon
-        if horizon is None:
-            raise ValueError(f'Cannot validate astgnn_base label horizon: {self.labels[0]}')
-        if self.skip_horizon <= sum(horizon) or self['train.dataloader.purge_horizon'] < sum(horizon):
-            raise ValueError('astgnn_base requires the entire forward return to precede validation and testing')
+        validation.check_astgnn_base_config(self)
 
     def check_master_config(self) -> None:
         """Protect the as-of universe and the units of the rolling day features."""
-        if self.sample_method != 'sequential':
-            raise ValueError('MASTER requires sequential single-date batches')
-        key = next((k for k in ('alpha158', 'dayohlcv') if k in self.input_data_types), 'day')
-        if (self.input_type != 'data' or sorted(self.input_data_types) != [key, 'market63']
-                or self.seq_lens['market63'] != 1 or self.seq_steps != {key: 1, 'market63': 1}
-                or any(self.input_data_prenorm.get(key, {}).values())):
-            raise ValueError('MASTER requires unnormalized daily bars and one signal-date market63 row')
-        if key != 'day' and self.input_verify_x_max_nan_ratio != 0:
-            raise ValueError('MASTER Alpha features require complete daily price and volume windows')
-        horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
-        if (horizon is None or self.skip_horizon <= sum(horizon)
-                or self['train.dataloader.purge_horizon'] < sum(horizon)):
-            raise ValueError('MASTER requires one dated return ending before validation and testing')
-        if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
-            raise ValueError('MASTER uses standardize_first and MSE on observed returns only')
+        validation.check_master_config(self)
 
     def check_stock_jepa_config(self) -> None:
         """Keep return labels and the training-only future path inside the fit split."""
-        if self.model_module == 'stock_jepa_full':
-            from src.data.preprocess.jepa_full import HISTORY_DAYS, FUTURE_DAYS
-            if [p['name'] for p in self.training_phases] != ['representation', 'readout']:
-                raise ValueError('stock_jepa_full requires representation followed by readout')
-            if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
-                raise ValueError('stock_jepa_full requires standardize_first and MSE on observed labels')
-        else:
-            from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
-
-        if self.sample_method != 'sequential':
-            raise ValueError('stock_jepa requires sequential single-date batches')
-        if (self.input_type != 'data' or self.input_data_types != ['day']
-                or self.seq_lens != {'day': HISTORY_DAYS} or self.seq_steps != {'day': 1}
-                or any(self.input_data_prenorm.get('day', {}).values())):
-            raise ValueError(f'stock_jepa requires {HISTORY_DAYS} raw daily rows without prenorm')
-        horizon = LabelSpec.parse(self.labels[0]).horizon if len(self.labels) == 1 else None
-        if horizon is None:
-            raise ValueError('stock_jepa requires one dated return label')
-        span = max(FUTURE_DAYS, sum(horizon))
-        if self.skip_horizon <= span or self['train.dataloader.purge_horizon'] < span:
-            raise ValueError('stock_jepa requires the entire future path to precede validation and testing')
-        if self.transfer_training:
-            raise ValueError('stock_jepa requires fresh fits to keep the EMA teacher paired with the encoder')
+        validation.check_stock_jepa_config(self)
 
     def generate_model_full_name(self):
         if self.module_type == 'linear':
@@ -1025,175 +690,6 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
     @property
     def gc_collect_each_model(self) -> bool:
         return self.module_type == "nn"
-
-class AlgoConfig(Base.BoundLogger , Base.CacheProps):
-    def __init__(
-        self,
-        base_path: ModelPath | Base.strPath | None,
-        start_with_none: bool ,
-        *,
-        override: dict[str, Any] | None = None,
-        module: str | None = None,
-        boost_head: bool | str = False,
-        short_test: bool | None = None,
-        schedule_config: ScheduleConfig | None = None,
-        indent: int = 1 , vb_level: Base.lit.VerbosityLevel = 2,
-        **kwargs,
-    ):
-        super().__init__(indent=indent, vb_level=vb_level, **kwargs)
-        self.base_path = ModelPath(base_path)
-        self.start_with_none = start_with_none
-        self.model_module = module
-        self.boost_head = boost_head
-        self.short_test = short_test
-        self.schedule_config = schedule_config or ScheduleConfig()
-        self.override = (override or {}) | kwargs
-        self.load_params()
-        self.override_params()
-        self.check_validity()
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(model_name={self.model_name})"
-
-    def load_params(self):
-        path = None
-        layer = 'algorithm_defaults'
-        if not self.base_path.is_null_model and self.module_type != 'linear':
-            saved = (self.base_path.conf_file(f'algo.{self.model_module}')
-                     if self.base_path and not self.start_with_none else None)
-            if saved is not None and saved.exists():
-                path, layer = saved, 'saved_algorithm'
-            else:
-                path, layer = self.source_conf_file(), 'current_algorithm'
-        self.Param = get_config_dict(path)
-        self.trace = ConfigTrace(self.Param, ConfigOrigin.from_file(layer, path))
-        self.saved_algorithm_keys = set(self.Param.keys()) if layer == 'saved_algorithm' else set()
-        return self
-
-    def source_conf_file(self) -> Path:
-        path = PATH.conf.joinpath("algo", self.module_type, f"{self.model_module}.yaml")
-        default_path = path.with_stem(f"default")
-        if not path.exists() and not default_path.exists():
-            self.logger.error(f"{path} does not exist, and default.yaml does not exist either.")
-        return path if path.exists() else default_path
-
-    def override_params(self):
-        # Schedule keys such as beta_into_pred are absent from the algo yaml.
-        # relevant_only would drop them, so the true/false sweep never expands n_model.
-        self.trace.overlay(self.Param, self.schedule_config.get(f'algo.{self.model_module}', {}),
-                           self.schedule_config.origin, relevant_only=False, preserve=self.saved_algorithm_keys)
-        self.trace.overlay(self.Param, self.override, ConfigOrigin('runtime_override'))
-        return self
-
-    def check_validity(self):
-        if is_null_module_type(self.module_type) or self.module_type == 'linear':
-            self.n_model = 1
-        else:
-            lens = [len(v) for v in self.Param.values() if isinstance(v, (list, tuple))]
-            self.n_model = max(lens) if lens else 1
-            if self.short_test:
-                self.n_model = min(1, self.n_model)
-            assert self.n_model <= 5, self.n_model
-
-        if self.model_module == "tra":
-            assert "hist_loss_seq_len" in self.Param, f"{self.Param} has no hist_loss_seq_len"
-            assert "hist_loss_horizon" in self.Param, f"{self.Param} has no hist_loss_horizon"
-
-        if self.boost_head:
-            self.boost_head_config = AlgoConfig(
-                self.base_path,
-                start_with_none=self.start_with_none,
-                module=self.boost_head,
-                boost_head=False,
-                schedule_config=self.schedule_config,
-                override=self.override,
-            )
-        else:
-            self.boost_head_config = None
-        return self
-
-    def expand(self):
-        self.params: list[dict[str, Any]] = []
-
-        for mm in range(self.n_model):
-            par = {
-                key: value[mm % len(value)] if isinstance(value, (list, tuple)) else value
-                for key, value in self.Param.items()
-            }
-            self.params.append(par)
-
-        if self.boost_head_config:
-            self.boost_head_config.expand()
-        return self
-
-    def update_param_dict(
-        self, param: dict[str, Any], key: str, value: Any, delist=True, overwrite=False
-    ):
-        if key in param.keys() and not overwrite:
-            return
-        if delist and isinstance(value, (list, tuple)) and len(value) == 1:
-            value = value[0]
-        if value is not None:
-            param[key] = value
-
-    def update_data_param(self, x_data: dict, config: ModelConfig):
-        """when x_data is known , use it to fill some params(seq_len , input_dim , inday_dim , etc.) of nn module"""
-        if not x_data:
-            return self
-
-        keys = list(x_data.keys())
-        input_dim = [x_data[mdt].shape[-1] for mdt in keys]
-        inday_dim = [x_data[mdt].shape[-2] for mdt in keys]
-        for param in self.params:
-            self.update_param_dict(param, "input_dim", input_dim)
-            self.update_param_dict(param, "inday_dim", inday_dim)
-            if len(keys) == 1:
-                value: int = (config.seq_lens | param.get("seqlens", {})).get(keys[0], 1)
-                self.update_param_dict(param, "seq_len", value)
-        return self
-
-    @property
-    def base_path(self) -> ModelPath:
-        return self.cached_properties.get('base_path')
-
-    @base_path.setter
-    def base_path(self, value: ModelPath):
-        self.cached_properties.set('base_path' , value)
-
-    @property
-    def model_name(self) -> str:
-        return self.base_path.model_name
-
-    @property
-    def module_type(self):
-        return model_module_type(self.model_module)
-
-    @property
-    def model_module(self):
-        if model_module := self.cached_properties.query('model_module' , lambda: None):
-            return model_module
-        return self.base_path.model_module
-        
-    @model_module.setter
-    def model_module(self, value: str | None):
-        self.cached_properties.set('model_module' , value)
-
-    @property
-    def boost_head(self) -> str:
-        return self.cached_properties.query('boost_head' , lambda: "")
-
-    @boost_head.setter
-    def boost_head(self, value: bool | str | None):
-        if not value or self.module_type != "nn":
-            self.cached_properties.set('boost_head' , "")
-        else:
-            value = "lgbm" if value is True else value
-            assert AlgoModule.is_valid(value, "boost"), f"{value} is not a valid boost module"
-            self.cached_properties.set('boost_head' , value)
-            
-    @property
-    def max_num_output(self) -> int:
-        return max(self.Param.get("num_output", [1]))
 
 @dataclass
 class ModelConfigOptions:

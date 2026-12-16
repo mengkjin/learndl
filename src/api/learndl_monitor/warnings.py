@@ -196,7 +196,7 @@ def _read():
 
 
 def common_warnings(*, wait=False):
-    """Schedule one read per process. Streamlit polls the result without blocking."""
+    """Schedule one background read per process."""
     global _pending, _last_warnings, _next_read
     with _lock:
         if _pending is None and time.monotonic() >= _next_read:

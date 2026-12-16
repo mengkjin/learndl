@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from typing import Any
 
 from src.shared.git import git_head
@@ -16,7 +15,6 @@ __all__ = [
     'ProcessSpawnDown',
     'ProcessQuit',
     'GitHeadWatcher',
-    'can_exec_restart',
     'build_direct_call_script',
     'build_exec_argv',
 ]
@@ -58,11 +56,6 @@ class GitHeadWatcher:
             return False
         current = git_head()
         return current is not None and current != self._baseline
-
-
-def can_exec_restart() -> bool:
-    """Return False when exec/spawn would kill a Streamlit server process."""
-    return not os.environ.get('STREAMLIT_SERVER_PORT')
 
 
 def build_direct_call_script(cls: type[Any], kwargs: dict[str, Any]) -> str:

@@ -1,4 +1,4 @@
-#! /usr/bin/env User/mengkjin/workspace/learndl/.venv/bin/python
+#!/usr/bin/env python3
 # author: jinmeng
 # date: 2025-01-02
 # description: pull only

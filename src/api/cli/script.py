@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from src.ops.tasks.database import TaskSubmissionConflict
 from src.ops.tasks.script import ScriptRunner, iter_runnable_scripts
 from src.api.cli.base import DirectCall
 from src.proj import Logger
@@ -38,6 +39,7 @@ class RunPipelineScript(DirectCall):
         from src.api.cli import AskFor
         from src.shared.python_script import as_script_main
         from src.ops.tasks.param_schema import ScriptParamSchema
+        from src.api.cli.script_params import reusable_script_kwargs
 
         fixed_key = self.script_key
         runners = iter_runnable_scripts()
@@ -51,10 +53,9 @@ class RunPipelineScript(DirectCall):
 
         label_to_runner = {runner.format_path: runner for runner in runners}
         labels = list(label_to_runner.keys())
-        loop_message = 'Run again with the same parameters? (No: change parameters)' if fixed_key else 'Run another script?'
-
-        previous_kwargs = None
-        for loop in AskFor.LoopTillExit(ask=False):
+        loop_message = 'Run this script again?' if fixed_key else 'Run another script?'
+        previous_by_script: dict[str, dict[str, Any]] = {}
+        for _ in AskFor.LoopTillExit(ask=False):
             if fixed_key:
                 runner = ScriptRunner.from_key(fixed_key)
             else:
@@ -62,14 +63,15 @@ class RunPipelineScript(DirectCall):
                     labels,
                     confirm=False,
                     multiple=False,
-                    allow_back=False,
+                    allow_back=True,
                     title='Which pipeline script to run?',
-                    help_description=(
-                        'Runnable scripts from scripts/ (numbered folders). '
-                        'Header YAML defines parameters; you will configure them next.'
-                    ),
+                    help_description='Select a numbered pipeline script, then review its parameters.',
+                    option_help={label: runner.desc for label, runner in label_to_runner.items()},
                 )
-                if not loop.set_flag(flag_script) or flag_script.result is None:
+                if flag_script.exit:
+                    self._handle_quit('Quit selected')
+                    return
+                if not flag_script.valid or flag_script.result is None:
                     continue
                 runner = label_to_runner[flag_script.result]
 
@@ -85,19 +87,19 @@ class RunPipelineScript(DirectCall):
                             schema = ScriptParamSchema.from_script(runner.script, main=main)
                     except ScriptStartDeferred:
                         return
-                if previous_kwargs is None:
-                    flag_kwargs = AskFor.ScriptKwargs(
-                        schema,
-                        help_description=f'Configure parameters for [{runner.script_key}] before execution.',
-                    )
-                    if not loop.set_flag(flag_kwargs) or flag_kwargs.result is None:
-                        continue
-                    kwargs = flag_kwargs.result
-                    if runner.header.email:
-                        kwargs = {**kwargs, 'email': True}
-                else:
-                    kwargs = previous_kwargs
-                Logger.note(f'Running [{runner.script_key}] with {kwargs}')
+                flag_kwargs = AskFor.ScriptKwargs(
+                    schema,
+                    preset={'email': True} if runner.header.email else None,
+                    previous=previous_by_script.get(runner.script_key),
+                    help_description=f'Configure parameters for [{runner.script_key}] before execution.',
+                )
+                if not flag_kwargs.valid or flag_kwargs.result is None:
+                    if fixed_key and flag_kwargs.exit:
+                        self._handle_quit('Quit selected')
+                        return
+                    continue
+                kwargs = flag_kwargs.result
+                Logger.note(f'Running [{runner.script_key}]')
                 try:
                     from contextlib import nullcontext
 
@@ -114,12 +116,17 @@ class RunPipelineScript(DirectCall):
                                 raise
                 except ScriptStartDeferred:
                     return
+                except TaskSubmissionConflict as exc:
+                    Logger.warning(str(exc))
+                else:
+                    previous_by_script[runner.script_key] = reusable_script_kwargs(schema, kwargs)
 
             decision = AskFor.Retry(loop_message)
             if decision.exit:
                 self._handle_quit('Quit selected')
                 return
-            previous_kwargs = kwargs if fixed_key and decision.valid else None
+            if not decision.valid:
+                return
 
     def _handle_quit(self, reason: str) -> None:
         if self.kwargs.get('close_on_quit'):

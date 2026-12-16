@@ -93,7 +93,8 @@ from src.proj.env.options import OptionsDefinition
 from src.ops.tasks.param_schema import ScriptParamSchema
 assert DirectCallHub._source_code_entries()
 assert DirectCallHub._research_entries()
-for _, runner, _ in DirectCallHub._pipeline_script_entries():
+from src.ops.tasks.script import iter_runnable_scripts
+for runner in iter_runnable_scripts():
     ScriptParamSchema.from_source(runner.script)
 assert OptionsDefinition.available_modules()
 OptionsDefinition.available_schedules()

@@ -21,7 +21,6 @@ if TYPE_CHECKING:
         DataCache as DataCache,
         DataBlock as DataBlock,
     )
-    from . import classes as classes
     from .df_collection import (
         DFCollection as DFCollection,
         PLDFCollection as PLDFCollection,
@@ -35,5 +34,4 @@ __getattr__, __dir__, __all__ = lazy_exports(
         'src.data.containers': ('DataCache', 'DataBlock'),
         '.df_collection': ('DFCollection', 'PLDFCollection'),
     },
-    modules={'classes': '.classes'},
 )

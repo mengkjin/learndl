@@ -6,7 +6,7 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from uuid import uuid4
-from typing import Any
+from typing import ClassVar, Any
 from collections.abc import Callable
 
 from src.proj.env import MACHINE , Proj
@@ -20,40 +20,29 @@ from src.proj.util.script.result import ScriptResult, TrainingCudaUnavailable
 __all__ = ['AutoRunTask']
 
 class TaskName:
-    def __init__(self):
-        self._name = None
+    def __get__(self, instance: AutoRunTask | None, owner: type[AutoRunTask]) -> str:
+        task = instance if instance is not None else owner._latest
+        if task is None:
+            raise AttributeError('Task name is not set')
+        return task._name
 
-    def __get__(self , instance : AutoRunTask | None, owner : type[AutoRunTask]):
-        if instance is None and owner._instances:
-            return owner._instances[-1].task_name
-        assert self._name is not None , 'TaskName is not set'
-        return self._name.replace(' ' , '_').lower()
+    def __set__(self, instance: AutoRunTask, value: str) -> None:
+        instance._name = value.replace(' ', '_').lower()
 
-    def __set__(self , instance, value : str):
-        self._name = value
 
 class TaskKey:
-    def __init__(self):
-        self._key = None
-
-    def __bool__(self):
-        return self._key is not None
-
-    def __get__(self , instance : AutoRunTask | None, owner : type[AutoRunTask]):
-        if self._key is None:
+    def __get__(self, instance: AutoRunTask | None, owner: type[AutoRunTask]) -> str | None:
+        task = instance if instance is not None else owner._latest
+        if task is None or task._key is None:
             return None
-        elif isinstance(self._key , str) and self._key.startswith('@'):
-            key = self._key.removeprefix('@')
-            if instance is None:
-                return owner.get_value(key)
-            else:
-                value = instance[key]
-            return str(value).lower()
-        else:
-            return str(self._key).lower()
+        key = task._key
+        if isinstance(key, str) and key.startswith('@'):
+            key = task[key.removeprefix('@')]
+        return str(key).lower()
 
-    def __set__(self , instance, value):
-        self._key = value
+    def __set__(self, instance: AutoRunTask, value: Any) -> None:
+        instance._key = value
+
 
 class AutoRunCatchers:
     def __init__(
@@ -109,7 +98,7 @@ class AutoRunTask(BoundLogger):
     features:
         1. catch messages to html/markdown
         2. catch warnings of given list and yield exception
-        3. record task status to database for streamlit app
+        3. record task status in the task database
         4. send email with attachment if in server and email is True
     example:
         with AutoRunTask('daily_update' , 'CALENDAR.update_to()'):
@@ -121,12 +110,9 @@ class AutoRunTask(BoundLogger):
     email_sender: Callable[..., bool] | None = None
     task_name = TaskName()
     task_key = TaskKey()
-    _instances : list[AutoRunTask] = []
-
-    def __new__(cls , *args , **kwargs):
-        instance = super().__new__(cls)
-        cls._instances.append(instance)
-        return instance
+    _latest: ClassVar[AutoRunTask | None] = None
+    _name: str
+    _key: Any
 
     def __init__(
         self , 
@@ -162,6 +148,7 @@ class AutoRunTask(BoundLogger):
         self.status = 'Starting'
         self.func_return : Any | None = None
         self.result: ScriptResult | None = None
+        AutoRunTask._latest = self
         
 
     def __bool__(self):
@@ -484,10 +471,24 @@ class AutoRunTask(BoundLogger):
                 record_script_email(success=self.execution_status == 'Success')
 
     @classmethod
+    def current(cls) -> AutoRunTask:
+        """Return the autorun task for the script that is currently executing."""
+        from src.ops.artifact_exchange.research import CURRENT_TASK
+
+        task = CURRENT_TASK.get()
+        if not isinstance(task, cls):
+            raise RuntimeError('No autorun task is currently executing')
+        return task
+
+    @classmethod
     def get_value(cls , key : str) -> Any:
         """get the value of the key from the object or kwargs"""
-        obj = cls._instances[-1]
-        return obj[key]
+        from src.ops.artifact_exchange.research import CURRENT_TASK
+
+        task = CURRENT_TASK.get() or cls._latest
+        if task is None:
+            raise RuntimeError('No autorun task is available')
+        return task[key]
 
     @classmethod
     def update_to(cls) -> int:

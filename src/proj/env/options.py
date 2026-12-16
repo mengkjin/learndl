@@ -1,4 +1,4 @@
-"""Discover models, modules, schedules, ports, and factors; cache lists for Streamlit and CLI."""
+"""Discover models, modules, schedules, ports, and factors; cache lists for command-line tools."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -70,7 +70,7 @@ class OptionsDefinition:
             [p.factor_name for p in FactorCalculator.iter(category1 = 'sellside' , updatable = True)]
 
 class OptionsCache:
-    """Cache for the options , used to accelerate the streamlit interactive app"""
+    """Cache option lists for interactive commands."""
     cache_path = PATH.cache.joinpath('options_cache.json')
     cache : dict[str , list[str]] = {}
 

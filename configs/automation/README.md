@@ -1250,7 +1250,7 @@ its migration manifest together in the same commit.
 .venv/bin/python -m src.ops.launcher remote-operations resend <请求ID> --ticket
 ```
 
-当发送后失联，先查原请求。补投默认沿用原通道。允许切换时，在远程科研中选择 SSH 或 Syncthing，也可用 resend 的 --ssh 或 --ticket。两个通道继续使用原请求 ID 和原签名。明确拒绝或过期时不再投递。依赖检出版本的 SSH 写操作遇到自动更新的写租约时可稍后补投。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
+远程科研控制台在首次发送前保存请求编号。网络中断、首次响应丢失或刷新页面时，只查询该编号对应的原回执。仍无法确认时显示请求号、最后查询时间和原因，等待人工处理。人工核对前不要作为新任务提交。补投默认沿用原通道。允许切换时，在远程科研中选择 SSH 或 Syncthing，也可用 resend 的 --ssh 或 --ticket。两个通道继续使用原请求 ID 和原签名。明确拒绝或过期时不再投递。依赖检出版本的 SSH 写操作遇到自动更新的写租约时可稍后补投。验收双路投递时使用同一 ID，预期在服务器私有 `remote_operations/receipts.sqlite` 中只留一份原回执。禁用同步或撤销配对后应确认入口按只读快照降级。CLI Project Upgrade 仍走原交互入口。
 
 ### Task Center 的远程任务同步
 
@@ -1497,7 +1497,9 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 
 ### 从 v0.7.33 迁移到远程科研契约
 
-v0.8.0 的首次迁移涉及 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
+v0.8.0 的首次迁移涉及 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。旧模块导入与启动路径已退役，正式路径见[架构迁移对照](../../doc/architecture.md#第七阶段路径对照)。切换时核对 Watchdog、systemd worker 与 Git 更新服务、桌面 CLI 自动启动、成果交换 LaunchAgent、独立备份 worker 及仓外脚本。历史账本、任务日志和已完成模型成果继续保留。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
+
+v0.8.0 退役 Streamlit 研究工作台。升级前停止旧进程，移除工作台的外部自启项和书签。更新锁定环境后，通过 `runs/launch.sh`、`runs/launch.bat` 或 CLI 入口运行脚本，从项目控制台或任务中心查看状态及历史。保留任务 SQLite、日志和现有运行记录。
 
 1. 在第一台机器开始升级前，发布负责人逐台在旧版核对所有适用的 0.7.x 补丁。缺项、失败或中断在旧版处理。已有本地账本、Git 历史和 CHANGELOG 分别保留执行结果、原实现和发布记录。空白新机可直接初始化。
 2. 在维护窗口停止人工与远程提交，排空队列、运行任务和恢复票据。核对训练模式、任务中心、安装、回滚和补丁均无进行中的变更。排空后用 `bash runs/install_schedules.sh pause-tasks --scope business --minutes <分钟数>` 暂停业务并核对到期时间。给安装验证或回退留出时间。保留租约文件，备份任务库、附件、日志、待发邮件及所需模型断点。
@@ -1513,7 +1515,7 @@ git show "${target}:runs/migrate_training_queue_v3.py" > "$migration" &&
   PYTHONPATH=. .venv/bin/python "$migration" "$target" --prepare
 ```
 
-4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、Streamlit、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。
+4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、旧研究工作台、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。
 
 ```bash
 PYTHONPATH=. .venv/bin/python "$migration" "$target"

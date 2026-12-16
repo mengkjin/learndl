@@ -61,6 +61,86 @@ class RemoteOperationsTest(unittest.TestCase):
         self.assertEqual(receipt, request_record[0]['payload'])
         self.assertEqual(receipt['state'], 'succeeded')
 
+    def test_durable_identity_deduplicates_after_lost_response_and_rejects_edits(self):
+        from subprocess import CompletedProcess
+
+        identity = '2' * 32
+        client = OperationsClient(self.mac)
+        calls = []
+        def ssh(argv, *, input, **_):
+            message = json.loads(input)
+            calls.append(message['kind'])
+            answer = accept(self.linux, message)
+            if message['kind'] == 'request':
+                raise TimeoutExpired(argv, 8)
+            return CompletedProcess(argv, 0, canonical(answer))
+
+        with patch('src.ops.remote_operations.service.run', side_effect=ssh):
+            lost = client.submit('host.inspect', request_id=identity)
+            self.assertEqual(lost['status'], 'uncertain')
+            recovered = OperationsClient(self.mac).submit('host.inspect', request_id=identity, prefer_ssh=False)
+            self.assertEqual(recovered['status'], 'received')
+            self.assertEqual(recovered['request_id'], identity)
+            with self.assertRaisesRegex(ProtocolError, 'different content'):
+                client.submit('research.status', request_id=identity)
+        self.assertEqual(calls, ['request', 'lookup'])
+
+    def test_concurrent_initial_submissions_deliver_the_envelope_once(self):
+        identity = '3' * 32
+        client = OperationsClient(self.mac)
+        with patch.object(client, 'deliver', side_effect=lambda request_id, **_: client.query(request_id)) as deliver:
+            def submit(index):
+                return client.submit('host.inspect', request_id=identity, prefer_ssh=bool(index % 2))
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                replies = list(pool.map(submit, range(4)))
+        self.assertEqual([item['request_id'] for item in replies], [identity] * 4)
+        deliver.assert_called_once()
+
+    def test_only_predispatch_validation_is_a_definitive_input_rejection(self):
+        from src.ops.remote_operations.service import InvalidSubmission
+
+        client = OperationsClient(self.mac)
+        identity = '5' * 32
+        with patch.object(client, 'deliver', side_effect=ProtocolError('invalid receipt')) as deliver:
+            with self.assertRaises(InvalidSubmission):
+                client.submit('analysis.ic', request_id=identity, parameters={'left': {}})
+            self.assertFalse(client._local('outbox', identity).exists())
+            deliver.assert_not_called()
+            with self.assertRaises(ProtocolError) as error:
+                client.submit('host.inspect', request_id=identity)
+            self.assertNotIsInstance(error.exception, InvalidSubmission)
+            self.assertTrue(client._local('outbox', identity).exists())
+
+    def test_missing_outbox_reports_uncertainty_without_dispatch(self):
+        from src.api.pkgs.remote import RemoteAPI
+
+        identity = '4' * 32
+        with (patch.object(Config, 'load', return_value=self.mac),
+              patch('src.ops.remote_operations.service._ssh') as ssh):
+            result = RemoteAPI.result(identity, expected_host='linux', lookup_remote=True)
+        self.assertEqual((result['request_id'], result['status'], result['reason']),
+                         (identity, 'uncertain', 'original_request_not_found'))
+        self.assertEqual(result['retry_channels'], ())
+        ssh.assert_not_called()
+
+    def test_local_analysis_outcome_is_recoverable_under_the_same_identity(self):
+        identity = '5' * 32
+        parameters: dict[str, object] = {
+            'left': {'model': 'left', 'build': 'build20261212.120000.001', 'fingerprint': 'a' * 32},
+            'right': {'model': 'right', 'build': 'build20261212.120000.002', 'fingerprint': 'b' * 32},
+        }
+        client = OperationsClient(self.mac)
+        report = {'score': .3}
+        with (patch.object(client, 'local_analysis', return_value=report) as local,
+              patch.object(OperationsClient, 'deliver') as deliver):
+            first = client.submit('analysis.ic', parameters=parameters, request_id=identity, try_local=True)
+            again = OperationsClient(self.mac).query(identity, lookup_remote=True)
+            self.assertEqual(again, first)
+            self.assertEqual(again.get('local_report'), report)
+        local.assert_called_once()
+        deliver.assert_not_called()
+
     def test_training_status_cannot_settle_during_checkout(self):
         from src.ops.remote_operations.protocol import new_request
         from src.ops.version_patch import CodeBusy, code_lease

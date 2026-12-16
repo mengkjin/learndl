@@ -70,7 +70,7 @@ class GuestAccessTest(unittest.TestCase):
         self.assertEqual(manager.return_value.submit.call_args_list,
                          [call('tasks', action, None, None) for action in ('start', 'stop', 'restart')])
         self.assertEqual(request('/api/preferences', {'show_all': True})[0], 403)
-        self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'})[0], 403)
+        self.assertEqual(request('/api/action', {'service': 'model_management', 'action': 'start'})[0], 403)
         with patch.object(console.upgrades, 'preview', return_value={'action': 'upgrade'}) as preview, \
                 patch.object(console.upgrades, 'submit', return_value={'id': 'request'}) as submit, \
                 patch.object(console.upgrades, 'installation_preview', return_value={}) as installation:
@@ -89,18 +89,19 @@ class GuestAccessTest(unittest.TestCase):
         targets = [{'id': 'tasks', 'pid': 1, 'created': 1.0}]
         self.assertEqual(request('/api/restart-services', {'targets': targets})[0], 403)
         self.assertEqual(request('/api/archive-preferences', {'desktop_auto_upgrade': True})[0], 403)
-        mixed_targets = targets + [{'id': 'research', 'pid': 2, 'created': 2.0}]
+        mixed_targets = targets + [{'id': 'model_management', 'pid': 2, 'created': 2.0}]
         self.assertEqual(request('/api/restart-services', {'targets': mixed_targets})[0], 403)
         manager.return_value.restart_running.assert_not_called()
         self.assertEqual(request('/api/restart-services', {'targets': targets}, guest=False)[0], 202)
         manager.return_value.restart_running.assert_called_once_with(targets, affected=False, retry=False)
-        self.assertEqual(request('/api/action', {'service': 'research', 'action': 'start'}, guest=False)[0], 202)
+        self.assertEqual(request('/api/action', {'service': 'model_management', 'action': 'start'}, guest=False)[0], 202)
         manager.return_value.snapshots.side_effect = lambda keys: [{'id': key} for key in keys]
         manager.return_value.restart_status.return_value = None
         guest_services = json.loads(request('/api/services')[1])['services']
         admin_services = json.loads(request('/api/services', guest=False)[1])['services']
-        self.assertNotIn('research', {row['id'] for row in guest_services})
-        self.assertIn('research', {row['id'] for row in admin_services})
+        self.assertNotIn('model_management', {row['id'] for row in guest_services})
+        self.assertIn('model_management', {row['id'] for row in admin_services})
+        self.assertNotIn('research', {row['id'] for row in admin_services})
 
     def test_full_archive_exit_requires_local_access(self):
         with patch.object(console, 'STATE', self.state), patch.object(console, 'Manager') as manager, \
@@ -302,7 +303,7 @@ class GuestAccessTest(unittest.TestCase):
 
     def test_archive_resource_totals_use_visible_services(self):
         from src.api.learndl_monitor.archive.resources import ServiceUsage
-        from src.api.task_monitor.resources import ResourceSnapshot
+        from src.shared.resource.host import ResourceSnapshot
 
         instances = MagicMock(state=self.state / 'experiments')
         instances.state.mkdir()
@@ -310,7 +311,7 @@ class GuestAccessTest(unittest.TestCase):
         with (patch.object(experiments, 'Instances', return_value=instances),
               patch.object(experiments, 'Manager') as manager, patch.object(experiments, 'STATE', self.state)):
             request = self.handler(experiments, 8505, experiments.main)
-        service_names = ('experiments', 'tasks', 'research', 'model_management')
+        service_names = ('experiments', 'tasks', 'model_management')
         rows = [ServiceUsage(service, pid, 1., 0., 10, 1, 1)
                 for pid, service in enumerate(service_names, start=1)]
         manager.return_value.snapshots.return_value = []

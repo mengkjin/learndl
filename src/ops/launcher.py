@@ -13,7 +13,6 @@ __all__ = ['launch_command', 'main']
 
 _ENTRIES = {
     'cli': ('-m', 'src.api.cli'),
-    'streamlit': ('-m', 'streamlit', 'run', 'src/api/interactive/launch.py', '--server.runOnSave=True'),
     'compare-models': ('scripts/5_test/3_compare_models.py',),
     'daily': ('-m', 'src.ops.scheduling.runner', 'legacy', 'daily_update'),
     'weekly': ('-m', 'src.ops.scheduling.runner', 'legacy', 'weekly_update'),

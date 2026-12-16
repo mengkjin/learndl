@@ -7,13 +7,9 @@ from src.api.cli.base import DirectCall
 from src.shared.python_script import as_script_main
 
 
-__all__ = ['CarryOutScheduleWorkList' , 'ScheduleModel']
+__all__ = ['ScheduleModel']
 
 from src.res.model.workflow.execution import ScheduleWorklist
-
-class CarryOutScheduleWorkList(ScheduleWorklist, DirectCall):
-    """Interactive entry for the shared schedule worklist service."""
-    category = 'Research'
 
 class ScheduleModel(DirectCall):
     """Train a single schedule model."""
@@ -29,19 +25,19 @@ class ScheduleModel(DirectCall):
             Logger.note('No schedule configs found.')
             return
 
-        script = CarryOutScheduleWorkList.SCHEDULE_SCRIPT
+        script = ScheduleWorklist.SCHEDULE_SCRIPT
         with as_script_main(script):
             main = None
             schema = ScriptParamSchema.from_source(script)
             if schema is None:
-                main = CarryOutScheduleWorkList._load_schedule_main(script)
+                main = ScheduleWorklist._load_schedule_main(script)
                 schema = ScriptParamSchema.from_script(script, main=main)
             for loop in AskFor.LoopTillExit(message = 'Do you want to train another schedule model?'):
                 flag_schedule = AskFor.Options(
                     schedules , confirm = False , multiple = False , allow_back = False ,
                     title = 'Which schedule model to train?',
                     help_description=(
-                        'Schedule configs live under configs/model/schedule/. '
+                        'Schedule configs live under configs/schedule/. '
                         'Each name maps to a training plan (modules, dates, algo).'
                     ),
                     extra_help_lines=(
@@ -62,7 +58,7 @@ class ScheduleModel(DirectCall):
                         'resume: continue checkpoints; short_test: truncated run; start/end: date ints.'
                     ),
                     extra_help_lines=(
-                        'Choose defaults to use YAML/resume settings, or customize each parameter.',
+                        'Review the effective defaults and submit when the parameters are ready.',
                     ),
                 )
                 if not loop.set_flag(flag_kwargs) or flag_kwargs.result is None:
@@ -71,7 +67,7 @@ class ScheduleModel(DirectCall):
                 kwargs = flag_kwargs.result
                 Logger.note(f'Training schedule [{schedule_name}] with {kwargs}')
                 if main is None:
-                    main = CarryOutScheduleWorkList._load_schedule_main(script)
+                    main = ScheduleWorklist._load_schedule_main(script)
                 from src.ops.scheduling.training_maintenance import TrainingPaused
-                if isinstance(CarryOutScheduleWorkList._train_one_schedule(main, **kwargs), TrainingPaused):
+                if isinstance(ScheduleWorklist._train_one_schedule(main, **kwargs), TrainingPaused):
                     return

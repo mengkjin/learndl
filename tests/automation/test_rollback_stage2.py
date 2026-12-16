@@ -21,11 +21,12 @@ import pandas as pd
 import torch
 import yaml
 
-from src.api.interactive.widgets import ParamInputsForm
 from src.api.pkgs.data import DataAPI
 from src.api.pkgs.update import UpdateAPI
 from src.ops.scheduling import channels, priority, rollback_control
 from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.tasks.arguments import unknown_args
+from src.shared.commands import format_python_argv, to_shell_string
 from src.data import DATAVENDOR
 from src.data.containers.data_block import DataBlock
 from src.data.preprocess.resume_window import read_window
@@ -269,7 +270,14 @@ def _resume_queued_rollback(base: Path) -> None:
         item = runner.build_task(queue, mode='os', rollback_date=_DAYS[0], source_bundle=str(base / 'bundle'))
         saved, = queue.task_db.get_queue_tasks(queue.queue_id)
         assert saved.id == item.id and saved.status == 'starting'
-        params = ParamInputsForm(key, []).cmd_to_param_values(saved.cmd)
+        command = item.script_cmd
+        assert command is not None
+        argv = format_python_argv(
+            runner.script, kwargs=command.params | {'task_id': saved.id},
+            py_path=command.py_path, module='src.shared.python_script',
+        )
+        assert saved.cmd == to_shell_string(argv)
+        params = unknown_args(argv[argv.index(str(runner.script.resolve())) + 1:])
         context = BackendTaskRecorder(parse_cli=False, task_id=item.id)
         with context:
             rollback_script = unwrap(runpy.run_path(str(runner.script))['main'])
@@ -422,24 +430,6 @@ class UnifiedRollbackTest(unittest.TestCase):
                 self.assertFalse((base / 'control' / 'rollback-journal').exists())
                 raw = DB.load('trade', 'day', _DAYS[1], vb_level='never')
                 self.assertTrue(raw['close'].eq(11.).all())
-
-    def test_streamlit_runner_passes_rollback_args_to_the_admitted_endpoint(self) -> None:
-        entry = runpy.run_path(str(PATH.scpt / '.core' / '0.run_api_endpoint.py'))['main']
-        tool = entry.__globals__['ScriptTool']
-        class Recorder:
-            kwargs: dict = {}
-
-            def __call__(self, func):
-                return func
-
-        with (patch('src.api.pkgs.update.rollback_update') as endpoint,
-              patch('src.ops.scheduling.maintenance_gate.script_permit', side_effect=AssertionError),
-              patch.object(tool, 'backend_recorder', new=lambda self, func: func),
-              patch.object(tool, 'autorun_task', new=Recorder()),
-              patch.object(tool, 'script_lock', new=lambda self, func: func)):
-            entry(qualname='src.api.pkgs.update.UpdateAPI.rollback', rollback_date=_DAYS[0],
-                  source_bundle='/fixture/input')
-        endpoint.assert_called_once_with(_DAYS[0], source_bundle='/fixture/input')
 
     def test_registry_covers_index_and_keeps_rolling_benchmark_partition(self) -> None:
         tables = rollback_sources._tables()

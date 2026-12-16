@@ -358,6 +358,7 @@ class AskFor:
         cls,
         title: str = '',
         *,
+        masked: bool = False,
         help_description: str = '',
         extra_help_lines: Sequence[str] = (),
     ) -> AskFlag[str]:
@@ -369,7 +370,7 @@ class AskFor:
             extra_lines=extra_help_lines,
         ):
             cls._print_title(title)
-            selection = prompt_text('Please input')
+            selection = questionary.password('Please input').ask() if masked else prompt_text('Please input')
         if selection is None:
             return AskFlag('exit')
         if selection.lower() in ExitFlags:
@@ -548,15 +549,17 @@ class AskFor:
         *,
         preset: dict[str, Any] | None = None,
         skip: frozenset[str] = frozenset(),
+        previous: Mapping[str, Any] | None = None,
         help_description: str = '',
         extra_help_lines: tuple[str, ...] = (),
     ) -> AskFlag[dict[str, Any]]:
-        """Collect script kwargs via default-or-customize CLI flow."""
+        """Edit a script form and return an explicitly submitted set of values."""
         from src.api.cli.script_params import prompt_script_kwargs
         return prompt_script_kwargs(
             schema,
             preset=preset,
             skip=skip,
+            previous=previous,
             help_description=help_description,
             extra_help_lines=extra_help_lines,
         )

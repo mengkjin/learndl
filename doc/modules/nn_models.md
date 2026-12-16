@@ -5,7 +5,7 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 ## Configuration and inputs
 
 - Use an active example under `configs/schedule/current/`. Schedule names are resolved by `src/proj/env/schedules.py`, and overrides are combined with the training framework settings under `configs/model/` and algorithm settings under `configs/algo/nn/`.
-- `src/res/model/runtime/config/config.py` owns schedule and model configuration. Use the current `model.module`, label and `input` keys from a matching schedule. Keep label availability and input windows aligned to the prediction date.
+- `ModelConfig` in `src/res/model/runtime/config/config.py` owns the model configuration and lifecycle setup. Its sibling modules handle schedule selection, parameter precedence, algorithm settings and architecture validation. Use the current `model.module`, label and `input` keys from a matching schedule. Keep label availability and input windows aligned to the prediction date.
 - `src/res/model/runtime/data/module_data.py` loads and aligns input blocks and labels. `src/res/model/runtime/data/data_module.py` prepares training data and batches. Batch contracts live in `src/res/model/runtime/core/batch.py`.
 
 ## Architecture and lifecycle

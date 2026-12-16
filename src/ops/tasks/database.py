@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 import sqlite3
 import psutil
+from contextlib import closing
 from typing import Any
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from .item import TaskItem
 __all__ = ['TaskDatabase', 'TaskSubmissionConflict']
 
 class TaskSubmissionConflict(ValueError):
-    """A task already owns this script and second's execution ID."""
+    """The submission duplicates an existing execution or cannot safely use its ID."""
 
 
 class TaskDatabase:
@@ -132,6 +133,14 @@ class TaskDatabase:
                 )
                 """)
 
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS task_submission_keys (
+                    task_id TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    FOREIGN KEY (task_id) REFERENCES task_records(task_id)
+                )
+                """)
+
     @property
     def empty(self) -> bool:
         """True if the task_records table contains no rows."""
@@ -142,8 +151,9 @@ class TaskDatabase:
     @classmethod
     def backup_stats(cls , backup_path : Base.strPath):
         """Get task count from backup database"""
-        with DBConnHandler(backup_path) as (conn, cursor):
-            cursor.execute('SELECT COUNT(*) FROM task_records')
+        uri = Path(backup_path).resolve().as_uri() + '?mode=ro'
+        with closing(DBConnHandler.get_connection(uri)) as conn:
+            cursor = conn.execute('SELECT COUNT(*) FROM task_records')
             task_count = cursor.fetchone()[0]
             cursor.execute('SELECT COUNT(*) FROM queue_records')
             queue_count = cursor.fetchone()[0]
@@ -172,22 +182,33 @@ class TaskDatabase:
             cursor.execute('DELETE FROM queue_records')
             cursor.execute('DELETE FROM task_queues')
             cursor.execute('DELETE FROM task_backend_updated')
+            cursor.execute('DELETE FROM task_submission_keys')
             cursor.execute('DELETE FROM sqlite_sequence')
         self.initialize_database()
 
-    def new_task(self, task: TaskItem, overwrite: bool = False, *, queue_id: str | None = None) -> None:
-        """Insert the execution, exit-file rows and optional queue link together."""
+    def new_task(
+        self, task: TaskItem, overwrite: bool = False, *,
+        queue_id: str | None = None, fingerprint: str | None = None,
+    ) -> None:
+        """Reserve the ID and insert the execution and queue link in one write transaction."""
         if task.status not in ACTIVE_STATUSES + FINISHED_STATUSES:
             raise ValueError(f'Invalid task status: {task.status!r}')
-        with self.conn_handler as (conn, cursor):
+        # Use a connection local to the submission, even if callers share this database object.
+        with closing(DBConnHandler.get_connection(self.db_path)) as conn, conn:
+            cursor = conn.execute('BEGIN IMMEDIATE')
+            task_id = task.id
             if overwrite:
-                cursor.execute('BEGIN IMMEDIATE')
-                cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task.id,))
+                cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task_id,))
                 existing = cursor.fetchone()
                 if existing is not None and existing['status'] in ACTIVE_STATUSES:
                     raise TaskSubmissionConflict(f"Task {task.id} is active and cannot be replaced.")
-                cursor.execute('DELETE FROM task_records WHERE task_id = ?', (task.id,))
+                cursor.execute('DELETE FROM task_submission_keys WHERE task_id = ?', (task_id,))
+                cursor.execute('DELETE FROM task_records WHERE task_id = ?', (task_id,))
+            elif task_id == task.base_id and task_id:
+                task_id = self._allocate_task_id(cursor, task_id, fingerprint)
 
+            script_cmd = task.script_cmd
+            cmd = script_cmd.format_command(task_id=task_id) if script_cmd is not None else task.cmd
             cursor.execute("""
             INSERT INTO task_records (
                 task_id, script, cmd, create_time,
@@ -196,9 +217,9 @@ class TaskDatabase:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(task_id) DO NOTHING
             """, (
-                task.id,
+                task_id,
                 task.script,
-                task.cmd,
+                cmd,
                 task.create_time,
                 task.status,
                 task.source,
@@ -211,15 +232,44 @@ class TaskDatabase:
             ))
 
             if cursor.rowcount != 1:
-                raise TaskSubmissionConflict(f"Task {task.id} already exists. Submit again after this second.")
-            cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task.id,))
+                raise TaskSubmissionConflict(f'Task {task_id} already exists.')
+            if fingerprint is not None:
+                cursor.execute('INSERT INTO task_submission_keys VALUES (?, ?)', (task_id, fingerprint))
+            cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task_id,))
             for file_path in task.exit_files or []:
                 cursor.execute("""
                 INSERT INTO task_exit_files (task_id, file_path)
                 VALUES (?, ?)
-                """, (task.id, file_path))
+                """, (task_id, file_path))
             if queue_id is not None:
-                cursor.execute('INSERT INTO task_queues (queue_id, task_id) VALUES (?, ?)', (queue_id, task.id))
+                cursor.execute('INSERT INTO task_queues (queue_id, task_id) VALUES (?, ?)', (queue_id, task_id))
+        task.task_id = task_id
+        task.cmd = cmd
+        if script_cmd is not None:
+            script_cmd.params['task_id'] = task_id
+
+    @staticmethod
+    def _allocate_task_id(cursor: sqlite3.Cursor, base_id: str, fingerprint: str | None) -> str:
+        # Task IDs form a primary-key range. The ASCII character immediately after @ is A.
+        prefix = f'{base_id}@'
+        rows = cursor.execute("""
+            SELECT t.task_id, k.fingerprint
+            FROM task_records AS t LEFT JOIN task_submission_keys AS k USING (task_id)
+            WHERE t.task_id = ? OR (t.task_id >= ? AND t.task_id < ?)
+        """, (base_id, prefix, f'{base_id}A'))
+        highest = 0
+        for task_id, saved in rows:
+            suffix = task_id.removeprefix(prefix)
+            if task_id != base_id and not (suffix.isascii() and suffix.isdecimal()):
+                continue
+            if fingerprint is None or saved is None:
+                raise TaskSubmissionConflict(
+                    f'Task {task_id} already exists. Cannot distinguish submissions with unrecorded parameters.'
+                )
+            if fingerprint == saved:
+                raise TaskSubmissionConflict(f'Task {task_id} already exists with the same effective parameters.')
+            highest = max(highest, 1 if task_id == base_id else int(suffix))
+        return f'{base_id}@{highest + 1}' if highest else base_id
 
     def new_queue(self, queue_id: str , exist_ok: bool = False) -> None:
         """Register a new queue in queue_records.
@@ -257,13 +307,13 @@ class TaskDatabase:
         self._update_task(task_id, backend_updated, **kwargs)
 
     def _update_task(self, task_id: str, backend_updated: bool, *, observed: TaskItem | None = None,
-                     **kwargs) -> bool:
+                     claim: bool = False, **kwargs) -> bool:
         from src.proj.util.script.task_journal import database_busy
 
         attempt = 1
         while True:
             try:
-                return self._update_task_once(task_id, backend_updated, observed=observed, **kwargs)
+                return self._update_task_once(task_id, backend_updated, observed=observed, claim=claim, **kwargs)
             except sqlite3.OperationalError as exc:
                 if not database_busy(exc) or attempt == 3:
                     raise
@@ -287,7 +337,7 @@ class TaskDatabase:
             journal_path(task_id, 'completion').unlink(missing_ok=True)
 
     def _update_task_once(self, task_id: str, backend_updated: bool = False, *,
-                          observed: TaskItem | None = None, **kwargs) -> bool:
+                          observed: TaskItem | None = None, claim: bool = False, **kwargs) -> bool:
         if not kwargs or not task_id or (observed is not None and observed.status not in ACTIVE_STATUSES):
             return False
         if 'status' in kwargs:
@@ -297,9 +347,11 @@ class TaskDatabase:
                 raise ValueError(f"Invalid task status: {kwargs['status']!r}")
         with self.conn_handler as (conn, cursor):
             cursor.execute('BEGIN IMMEDIATE')
-            cursor.execute('SELECT 1 FROM task_records WHERE task_id = ?', (task_id,))
-            if cursor.fetchone() is None:
+            existing = cursor.execute('SELECT status FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
+            if existing is None:
                 return False
+            if claim and existing['status'] != 'starting':
+                raise TaskSubmissionConflict(f'Task {task_id} was already started or stopped.')
             exit_files = kwargs.pop('exit_files' , None)
             query = ' '.join([
                 "UPDATE task_records SET",
@@ -348,9 +400,9 @@ class TaskDatabase:
                 Logger.info(f"Task {task_id} status [{new_status.upper()}]")
         return True
 
-    def record_start(self, task_id: str, *, pid: int, start_time: float) -> None:
-        """Require a persisted execution before entering a script recorder."""
-        if not self._update_task(task_id, True, status='running', pid=pid, start_time=start_time):
+    def record_start(self, task_id: str, *, pid: int, start_time: float, claim: bool = False) -> None:
+        """Require a persisted execution and optionally claim a pending launch."""
+        if not self._update_task(task_id, True, status='running', pid=pid, start_time=start_time, claim=claim):
             raise KeyError(f'No persisted task for recorder: {task_id}')
 
     def record_operator_stop(
@@ -656,6 +708,7 @@ class TaskDatabase:
             cursor.execute('DELETE FROM task_queues WHERE task_id = ?', (task_id,))
             cursor.execute('DELETE FROM task_backend_updated WHERE task_id = ?', (task_id,))
             cursor.execute('DELETE FROM task_exit_files WHERE task_id = ?', (task_id,))
+            cursor.execute('DELETE FROM task_submission_keys WHERE task_id = ?', (task_id,))
             cursor.execute('DELETE FROM task_records WHERE task_id = ?', (task_id,))
         Logger.success(f"Task {task_id} successfully deleted")
 
@@ -674,13 +727,16 @@ class TaskDatabase:
         """Return a list of all backup database file paths."""
         return self.conn_handler.all_backup_paths()
 
-    def restore_backup(self , backup_path : Base.strPath) -> None:
-        """Clear the live database and restore from a backup file.
+    def restore_backup(self, backup_path: Base.strPath) -> None:
+        """Restore task history atomically after verifying both databases are idle."""
+        self.conn_handler.restore(
+            backup_path, optional_tables=('task_submission_keys',), prepare=self._check_restore_status,
+        )
 
-        Parameters
-        ----------
-        backup_path:
-            Path to the SQLite backup file to restore from.
-        """
-        self.clear_database()
-        self.conn_handler.restore(backup_path , delete_backup = True)
+    @staticmethod
+    def _check_restore_status(conn: sqlite3.Connection) -> None:
+        sql = 'SELECT 1 FROM {}.task_records WHERE status IN (?, ?) LIMIT 1'
+        if conn.execute(sql.format('main'), ACTIVE_STATUSES).fetchone() is not None:
+            raise ValueError('Active tasks remain. Stop them and wait for exit before restoring history.')
+        if conn.execute(sql.format('snapshot'), ACTIVE_STATUSES).fetchone() is not None:
+            raise ValueError('Backup contains active tasks. Select a backup taken after tasks stopped.')

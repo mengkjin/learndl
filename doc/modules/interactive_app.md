@@ -1,20 +1,14 @@
-# Interactive Applications
+# CLI and Project Console
 
-Run the Streamlit pipeline manager from the repository root.
+Start the terminal menu with `python -m src.ops.launcher cli`, `bash runs/launch.sh` on macOS or Linux, or `runs/launch.bat` on Windows. The [launcher guide](../../runs/README.md#启动入口) covers interpreter selection and scheduled entry points.
 
-```bash
-python -m src.ops.launcher streamlit
-```
+## Pipeline scripts and training
 
-The platform launchers remain `runs/launch.sh` and `runs/launch.bat`. Run `python -m src.ops.launcher cli` for the terminal menu in the current terminal or `python cli.py` to open a separate terminal. New terminal panes and pipeline subprocesses use the checkout interpreter as well. The [launcher guide](../../runs/README.md#启动入口) describes interpreter selection and scheduled entry points.
+**Run Pipeline Script** opens a pane for selecting numbered scripts and reviewing the parameter form. The form reads YAML header defaults and the script signature, refreshes dynamic options, and supports individual edits, restoring defaults, and preview. Only **Run script** submits the task. Choose session reuse to recall business parameters for the same script. The pane discards recalled values when it closes and always uses current defaults for execution IDs and sensitive fields.
 
-## Streamlit pipeline manager
+Use **Train Schedule Model** for one model. The installed scheduler runs the automatic worklist, and Project Console and Task Center show running jobs, remote research receipts and historical outputs. Model comparison remains available with `python -m src.ops.launcher compare-models --help`.
 
-`src/api/interactive/launch.py` calls `page_setup()` in `src/api/interactive/ui/navigation.py`. That setup provides home, script structure, task queue, configuration editor, API console and developer-information pages. Streamlit and the terminal menu use the same numbered pipeline script catalog and YAML headers. Standalone scripts can declare `entrypoint: standalone` and parse arguments on their own. Model comparison uses `python -m src.ops.launcher compare-models --help`. Test Model previews the most recently modified capture in the selected model’s `logs/html/`. It also reads historical capture directories and the original `results/training_output.html` when needed. A leading dot or underscore keeps an entry out of the normal script selector. Task history links still open the report for scripts disabled on the current host.
-
-Task queue actions distinguish stopping an execution, delisting it, and deleting its history. Stopping keeps the queue entry and outputs. Linked scheduler runs use the supervised group stop. The app records ordinary stops as operator actions so Watchdog can distinguish them from crashes. Deletion checks that the recorded execution ended. Submitting the same script twice in the same second leaves the first submission intact and reports the collision.
-
-The backend under `src/ops/tasks/` parses script headers, builds subprocess tasks and records their output and status. The API Console discovers facade operations from their `[API Interaction]` blocks. See the [API layer](api_layer.md) for the dispatch boundary.
+v0.8.0 retires the Streamlit workbench, its API, editor and manual worklist screens, and the generic `0.run_api_endpoint.py` launcher. Update old bookmarks and external launchers to the tools above. Task history remains in its SQLite database.
 
 ### 任务状态与操作契约
 
@@ -61,13 +55,13 @@ On the platform server, Watchdog shows its most recent heartbeat and pending ins
 
 Server-local administrators can pause business tasks, automatic system updates, or both from this section. Each scope shows its own deadline and resume action. Pausing both preserves each later existing deadline. Guests can read those deadlines. The web and CLI controls use the same scheduler state and admission rules. See the [operator runbook](../../configs/automation/README.md#临时暂停-watchdog-自动任务).
 
-The gear opens Settings with language, preview layout, navigation visibility and order, task preferences, and experiment limits. Computer status shows host CPU, memory, disk and available GPU readings, with a separate CPU and RSS breakdown for Project Console and its running services. The service table counts 100% CPU as one logical core and sums the resident memory of each service's process tree. Supported browsers also show a JavaScript heap estimate separately. Open Research Workbench and the Syncthing management page from Other Services. Both open in another browser window or tab.
+The gear opens Settings with language, preview layout, navigation visibility and order, task preferences, and experiment limits. Computer status shows host CPU, memory, disk and available GPU readings, with a separate CPU and RSS breakdown for Project Console and its running services. The service table counts 100% CPU as one logical core and sums the resident memory of each service's process tree. Supported browsers also show a JavaScript heap estimate separately. Open the Syncthing management page from Other Services.
 
 In Project Management, choose a server under **Server overview** and open **GPU Compute**. Select a device and the last 24 hours, 7 days or 30 days ending at the last completed hour. Times are displayed in Shanghai time. The view shows coverage, time-weighted utilization, peak VRAM and the time attributed to one run, shared runs, no compute process, an unknown owner or missing observations. The recent trend includes the current partial hour. Select an hour for visible run IDs, phases and missing-data reasons. Guest views omit run IDs. Historical files are read when the section is open.
 
 On a paired server, **Remote research** opens approved one-shot training, research pause and checkpoint yield, stop previews, IC comparisons and managed-run diagnostics. Check the original receipt before resubmitting a request after a disconnect. A stop preview requires individual confirmation on the server. IC comparison uses the two exact builds and their saved reports. Diagnostics deliver bounded event codes. The console exposes a completed report only after its local receipt is verified.
 
-The Project Management button remains available as services start and stop. Use the active tab's left and right arrows to reorder open tabs. Refreshing the browser keeps open tabs, their order and the selected tab in the current browser tab. Experiment tabs reconnect to instances that are still running. Running instances contains the bulk controls and shows single-instance services as compact rows, including a running Research Workbench for local administrators. TensorBoard and Optuna each have a group with their own bulk controls. Start a new model experiment from Model Preview. Closing a tab leaves its service running. Stopping an instance closes its associated archive tab. Full exit stops the six page services and archive-managed TensorBoard and Optuna instances. After exit, the controller shows a stopped page with a link to reopen Project Console.
+The Project Management button remains available as services start and stop. Use the active tab's left and right arrows to reorder open tabs. Refreshing the browser keeps open tabs, their order and the selected tab in the current browser tab. Experiment tabs reconnect to instances that are still running. Running instances contains the bulk controls and shows single-instance services as compact rows. TensorBoard and Optuna each have a group with their own bulk controls. Start a new model experiment from Model Preview. Closing a tab leaves its service running. Stopping an instance closes its associated archive tab. Full exit stops the managed page services and archive-managed TensorBoard and Optuna instances. After exit, the controller shows a stopped page with a link to reopen Project Console.
 
 The warning bar groups imported code changes across running services and managed dashboards. Local administrators can confirm the affected processes for a single restart batch. The controller restarts children first, then Project Console, and keeps per-process results and failed-target retry above the tabs after reconnection. Dismissing a result remembers that batch in the browser across reloads and new tabs.
 
@@ -85,4 +79,4 @@ Open Model Compare in Project Console to select local or synchronized builds and
 
 Open Storage Insights from Project Console or visit its `/storage` bookmark. The snapshot keeps its current source and reading position when switching tabs. In this view, the scan log appears when you request a rescan and collapses after the report is ready. The Scan report shows elapsed time since scan completion. At seven days (168 hours) after scan completion, the warning bar flags the displayed report and offers Rescan for the local computer. A newly synchronized revision has its own immediate notification. The collapsible Storage details contains Path search and sorting and Directory listing as sibling sections. The directory rows scroll independently of the page. Drag the bottom edge of the list to resize it. The page remembers the height, and double-clicking the edge restores the default. The local storage service uses the machine's email setting to decide whether to offer and send scan email.
 
-The console and its native and Streamlit services use the same tab icon, derived from `PATH.template / 'img' / 'icon.png'`.
+The console and its native services use the same tab icon, derived from `PATH.template / 'img' / 'icon.png'`.

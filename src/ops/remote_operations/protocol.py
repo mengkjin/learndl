@@ -290,12 +290,13 @@ def _parameters(operation: str, value: object) -> dict[str, object]:
 
 
 def new_request(peer: Pairing, operation: str, *, parameters: dict[str, object] | None = None,
-                now: float | None = None) -> Request:
+                now: float | None = None, request_id: str | None = None) -> Request:
     rule = OPERATIONS.get(operation)
     if rule is None or peer.role not in rule.roles:
         raise ProtocolError('Operation unavailable for this actor')
     created = _time(time() if now is None else now)
-    return {'id': uuid4().hex, 'actor': peer.actor, 'server': peer.server,
+    return {'id': uuid4().hex if request_id is None else identifier(request_id),
+            'actor': peer.actor, 'server': peer.server,
             'generation': peer.generation, 'operation': operation, 'created_at': created,
             'expires_at': created + rule.ttl_seconds, 'parameters': _parameters(operation, parameters or {})}
 

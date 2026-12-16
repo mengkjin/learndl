@@ -77,6 +77,16 @@ class RemotePublicationTest(unittest.TestCase):
                 expected = {} if script.endswith('_backup') else {wrapper['task_id']: [key]}
                 self.assertEqual(schedule_log_links(tasks, lambda _: log), expected)
 
+    def test_schedule_log_link_preserves_the_same_second_suffix(self):
+        from src.api.task_monitor.managed import schedule_log_links
+
+        wrapper = dict(task_id='managed:scheduler:run', cmd='watchdog / idle_worklist / scheduler')
+        original = '4_train/2_schedule_model.py@123'
+        second = f'{original}@2'
+        tasks = [wrapper, dict(task_id=original), dict(task_id=second)]
+        log = f'CrashProtectorCatcher >> task_id="{second}", Capturing Start'.encode()
+        self.assertEqual(schedule_log_links(tasks, lambda _: log), {wrapper['task_id']: [second]})
+
     def test_sealed_volumes_are_immutable_and_restart_resumes(self):
         self.log.write_bytes(b'a' * (CHUNK_BYTES + 13))
         task = self.tick()

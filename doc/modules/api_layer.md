@@ -20,25 +20,16 @@ src/api/
 │   ├── notification.py   # NotificationAPI
 │   ├── dashboard.py      # DashboardAPI, TSBoardAPI, OptunaDBAPI
 │   └── test.py           # TestAPI
-├── calls/                # DirectCall operations
-│   ├── app.py            # LaunchApp, KillAndRebootApp
+├── cli/                   # DirectCall operations
+│   ├── app.py            # LaunchLearndlMonitor, LaunchTaskMonitor
 │   ├── computer.py       # Machine / environment helpers
 │   ├── data.py           # Data pipeline one-offs (e.g. ReconstructPreprocessedData)
 │   ├── files.py          # Git, model archive, log cleanup, WezTerm config
-│   ├── research.py       # Schedule training lists, config validation
+│   ├── research.py       # Single-model schedule training
 │   └── source_code.py    # Dependency checks, code hygiene
-├── interactive/          # Streamlit app (see [interactive app](interactive_app.md))
-│   ├── launch.py         # App entry point
-│   ├── util/             # Session control, navigation, control panel, quick calls
-│   └── pages/            # Streamlit screens
-├── learndl_monitor/     # Local web console and service manager
-├── task_monitor/        # Task dashboard and web API
-└── util/                 # Shared API infrastructure
-    ├── backend/          # ScriptRunner, TaskDatabase, TaskQueue, BackendTaskRecorder
-    ├── st_frontend/      # Reusable Streamlit widgets (ParamInputsForm, YAML editor, …)
-    ├── contract.py       # APIEndpoint discovery, [API Interaction] schema
-    ├── direct_call.py    # DirectCall ABC
-    └── wrapper.py        # wrap_update / print_update_records for pkgs
+├── learndl_monitor/      # Local web console and service manager
+├── task_monitor/         # Task dashboard and web API
+└── contract.py           # APIEndpoint discovery and [API Interaction] schema
 ```
 
 ---
@@ -48,9 +39,9 @@ src/api/
 | Use case | Import |
 |----------|--------|
 | Pipeline scripts & notebooks | `from src.api.pkgs import DataAPI, ModelAPI, …` |
-| One-off CLI / UI quick actions | `from src.api.cli.files import ArchiveCurrentModel` |
-| Launch Streamlit from shell | `uv run --frozen streamlit run src/api/interactive/launch.py` |
-| API console / endpoint adapter | `from src.api.util import APIEndpoint` |
+| One-off CLI actions | `from src.api.cli.files import ArchiveCurrentModel` |
+| Launch the terminal menu | `python -m src.ops.launcher cli` |
+| Endpoint schema | `from src.api.contract import APIEndpoint` |
 
 > **Migration note:** Old paths `from src.api.data import DataAPI` and
 > `from src.api.model import ModelAPI` are replaced by `from src.api.pkgs import …`.
@@ -73,80 +64,70 @@ Thin wrappers over `src/data/`, `src/res/`, and related internals. Exported from
 | `notification.py` | `NotificationAPI` | Email / alert dispatch |
 | `dashboard.py` | `DashboardAPI`, `TSBoardAPI`, `OptunaDBAPI` | TensorBoard, Optuna, dashboards |
 
-Methods with a `[API Interaction]:` docstring block (see `util/contract.py`)
-can be discovered and run from the interactive **API Console** page.
+Methods with a `[API Interaction]:` docstring block (see `contract.py`)
+retain structured metadata for in-process callers.
 
 ---
 
-## `calls/` — DirectCall Operations
+## `cli/` — DirectCall Operations
 
-Subclass `DirectCall` (`util/direct_call.py`) for imperative, often interactive
-operations launched from the UI quick-call buttons or `DirectCall.go()`:
+Subclass `DirectCall` (`src.api.cli.base`) for imperative, often interactive
+operations launched from the terminal menu or `DirectCall.go()`:
 
 ```python
-from src.api.cli.app import LaunchApp
-LaunchApp.go()   # opens Streamlit via Shell.open
+from src.api.cli.app import LaunchLearndlMonitor
+LaunchLearndlMonitor.go()
 ```
 
 | Module | Examples |
 |--------|----------|
-| `app.py` | `LaunchApp`, `KillAndRebootApp` |
+| `app.py` | `LaunchLearndlMonitor`, `LaunchTaskMonitor` |
 | `files.py` | `ArchiveCurrentModel`, `ClearOutdatedCatcherLogs`, `ReplaceWeztermConfig` |
-| `research.py` | `CarryOutScheduleModelList`, `CheckAllConfigFiles` |
+| `research.py` | `ScheduleModel` |
 | `data.py` | `ReconstructPreprocessedData` |
 | `source_code.py` | `CheckDependencyVersion`, `CheckCodeIssues` |
 | `computer.py` | Machine-specific helpers |
 
 ---
 
-## `util/` — Shared Infrastructure
+## Task Execution
 
-### `util/backend/`
-
-Used by both the Streamlit app and API-adapter scripts.
+The CLI and Task Center use `src.ops.tasks` for script discovery, task persistence and subprocess recording. Business facades use `src.ops.tasks.update_records` to record update outcomes.
 
 | Class | File | Role |
 |-------|------|------|
 | `PathItem` | `script.py` | Script/folder discovery under `PATH.scpt` |
 | `ScriptHeader` | `script.py` | YAML header parsed from script comment block |
 | `ScriptRunner` | `script.py` | Build tasks, preview commands, expose params |
-| `TaskDatabase` | `task.py` | SQLite persistence for tasks |
-| `TaskQueue` | `task.py` | In-memory ordered task list with filters |
-| `TaskItem` | `task.py` | Single subprocess task (run, kill, status) |
+| `TaskDatabase` | `database.py` | SQLite persistence for tasks |
+| `TaskQueue` | `queue.py` | In-memory ordered task list with filters |
+| `TaskItem` | `item.py` | Single subprocess task (run, kill, status) |
 | `BackendTaskRecorder` | `recorder.py` | Capture stdout/stderr of subprocesses |
 
-### `util/contract.py` — API Endpoint Contract
+A new script execution reserves its ID and queue entry in one write transaction. Distinct arguments submitted in the same second receive an ID suffix such as `@2`. Duplicate submissions are reported with the original task ID.
 
-Parses `[API Interaction]:` YAML blocks in docstrings. Enforces roles, risk
-level, lock numbers, platform disables, execution time, and memory usage.
-`APIEndpoint.iter_with_schema(exposed=True)` drives the API Console browser.
+Stop active tasks before restoring the interactive task history. Restore uses one SQLite write transaction and keeps both the selected backup and a snapshot of the live database before restoration. An invalid backup or interrupted write leaves the existing history intact.
 
-### `util/st_frontend/`
+### API Endpoint Contract
 
-Reusable Streamlit primitives shared by the interactive app and endpoint forms:
-`ParamInputsForm`, `YAMLFileEditor`, `FilePreviewer`, `SacBoundButton`, etc.
-
----
+`src.api.contract` reads `[API Interaction]:` YAML from docstrings and exposes the operation schema. `APIEndpoint.iter_with_schema(exposed=True)` lists annotated operations.
 
 ## Entry Points
 
 | Command | Target |
 |---------|--------|
 | `python -m src.ops.launcher cli` | Terminal menu via `DirectCallHub` |
-| `python -m src.ops.launcher streamlit` | Streamlit pipeline manager |
+| `python -m src.api.learndl_monitor` | Project Console |
 | `python -m src.ops.launcher compare-models --help` | Standalone model comparison |
-| `scripts/.core/0.run_api_endpoint.py` | In-process / queued execution of `APIEndpoint` callables |
 
 ---
 
-The legacy entry points `python cli.py` and `uv run --frozen streamlit run src/api/interactive/launch.py` remain available.
+`python cli.py` and `python -m src.api.cli` start the terminal menu. Use the [v0.8.0 path table](../architecture.md#第七阶段路径对照) to update external imports.
 
 ## Design Patterns
 
 | Pattern | Where |
 |---------|-------|
 | Facade | `pkgs/*` — stable surface over `src/res/` and `src/data/` |
-| DirectCall | `calls/*` — imperative ops with `go()` / `run()` |
+| DirectCall | `cli/*` — imperative ops with `go()` / `run()` |
 | Endpoint contract | `[API Interaction]` docstrings + `APIEndpoint` discovery |
-| Singleton | `SessionControl` (`SC`), `get_cached_task_db` in interactive app |
-| `@ScriptTool` bridge | Scripts run via `TaskItem` → same queue as interactive UI |

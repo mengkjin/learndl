@@ -12,7 +12,7 @@ import tempfile
 import yaml
 
 from src.proj import Logger, PATH
-from src.api.cli.research import CarryOutScheduleWorkList
+from src.res.model.workflow.execution import ScheduleWorklist
 from src.ops import maintenance_work as maintenance
 from src.ops.scheduling.data_maintenance import TASK
 from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
@@ -100,10 +100,10 @@ class WorklistExecutionTest(TestCase):
         self.enterContext(patch.object(ScheduleConfig, 'check_name_exist', return_value=True))
         self.enterContext(patch('src.res.model.workflow.execution.MACHINE', SimpleNamespace(platform_server=True)))
         self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
-        self.enterContext(patch.object(CarryOutScheduleWorkList, '_release_gpu_memory'))
+        self.enterContext(patch.object(ScheduleWorklist, '_release_gpu_memory'))
         self.enterContext(patch('src.res.model.runtime.training_history.collect_training_runs', self.collect))
         self.main = Mock(side_effect=self.train)
-        self.enterContext(patch.object(CarryOutScheduleWorkList, '_load_schedule_main', return_value=self.main))
+        self.enterContext(patch.object(ScheduleWorklist, '_load_schedule_main', return_value=self.main))
         self.runs = []
         self.config = {'resume': True, 'fit': ['one', {'name': 'two', 'resume': False, 'mode': 'sparse', 'stage': 2,
                                                       'lifecycle': {'step': 3}}]}
@@ -122,7 +122,7 @@ class WorklistExecutionTest(TestCase):
         return SimpleNamespace(success=True, execution_success=True)
 
     def test_manual_worklist_forwards_each_entry(self):
-        CarryOutScheduleWorkList().run()
+        ScheduleWorklist().run()
         first, second = self.main.call_args_list
         self.assertTrue(first.kwargs['resume'])
         self.assertNotIn('stage', first.kwargs)
@@ -133,21 +133,21 @@ class WorklistExecutionTest(TestCase):
         state = WorklistState('two').read()
         assert state is not None
         self.assertEqual(state['options']['lifecycle'], {'mode': 'sparse', 'step': 3})
-        CarryOutScheduleWorkList().run()
+        ScheduleWorklist().run()
         self.assertEqual(self.main.call_count, 2)
 
     def test_dependent_run_waits_for_success_at_current_revision(self):
         self.config['fit'][1]['after'] = 'one'
         self.write()
         with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
-            CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
+            ScheduleWorklist(automatic=True, only_schedule='two').run()
         self.main.assert_not_called()
-        CarryOutScheduleWorkList().run()
+        ScheduleWorklist().run()
         self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['one', 'two'])
         self.config['rerun_mark'] = 'revised'
         self.write()
         with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
-            CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
+            ScheduleWorklist(automatic=True, only_schedule='two').run()
         self.assertEqual(self.main.call_count, 2)
 
     def test_maintenance_gate_skips_without_an_attempt_then_releases_once(self):
@@ -164,7 +164,7 @@ class WorklistExecutionTest(TestCase):
             status = json.loads(log.call_args.args[0])['files'][0]['schedules']['one']
             self.assertEqual(status['status'], 'waiting')
             self.assertIn('alpha158_backfill', status['reason'])
-        CarryOutScheduleWorkList().run()
+        ScheduleWorklist().run()
         self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two'])
         self.assertIsNone(WorklistState('one').read())
 
@@ -189,14 +189,14 @@ class WorklistExecutionTest(TestCase):
         declaration['stages']['values']['revision'] = 'v2'
         with patch.object(maintenance, '_declarations', return_value=config):
             with self.assertRaisesRegex(AutomaticDeferred, 'changed maintenance plan'):
-                CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+                ScheduleWorklist(automatic=True, only_schedule='one', expected_version=request['version']).run()
             self.assertIsNone(WorklistState('one').read())
             maintenance.reconcile_continuous('new')
             self.assertIsNone(idle.candidate(store, options={}))
             updated = next(job for job in maintenance._continuous() if job.identity == task.identity)
             maintenance.run_work(TASK, [updated], lambda _: ('complete', 'verified'), lambda: None)
             self.assertEqual(idle.candidate(store, options={}), request)
-            CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+            ScheduleWorklist(automatic=True, only_schedule='one', expected_version=request['version']).run()
             self.assertIsNone(idle.candidate(store, options={}))
         self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two', 'one'])
         store.put.assert_not_called()
@@ -208,7 +208,7 @@ class WorklistExecutionTest(TestCase):
         revisions = WorklistState.revisions('one')
         WorklistState('one').save(status='paused', revisions=revisions, maintenance_resume_id='paused')
         ticket = {'id': 'paused', 'worklist': {'name': 'one', 'remaining': ['two'], 'revisions': revisions}}
-        CarryOutScheduleWorkList(automatic=True, maintenance_ticket=ticket).run()
+        ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
         self.main.assert_called_once()
         self.assertTrue(self.main.call_args.kwargs['resume'])
         self.assertEqual(self.main.call_args.kwargs['schedule_name'], 'one')
@@ -219,7 +219,7 @@ class WorklistExecutionTest(TestCase):
         self.main.side_effect = None
         self.main.return_value = SimpleNamespace(result=ScriptResult.deferred('CUDA unavailable'))
         with self.assertRaisesRegex(AutomaticDeferred, 'CUDA unavailable'):
-            CarryOutScheduleWorkList(automatic=True, only_schedule='one').run()
+            ScheduleWorklist(automatic=True, only_schedule='one').run()
         state = WorklistState('one').read()
         assert state is not None
         self.assertEqual(state['status'], 'deferred')
@@ -236,7 +236,7 @@ class WorklistExecutionTest(TestCase):
         assert request is not None
         self.assertEqual(request['task'], 'two')
         self.assertFalse(decide.call_args.kwargs['resume'])
-        CarryOutScheduleWorkList(automatic=True, only_schedule='two', expected_version=request['version']).run()
+        ScheduleWorklist(automatic=True, only_schedule='two', expected_version=request['version']).run()
         self.assertEqual(self.main.call_args.kwargs['lifecycle_options'], {'mode': 'sparse', 'step': 3})
         self.assertEqual(self.main.call_args.kwargs['stage'], 2)
         self.assertFalse(self.main.call_args.kwargs['resume'])
@@ -244,7 +244,7 @@ class WorklistExecutionTest(TestCase):
         self.config['fit'][1]['mode'] = 'quick'
         self.write()
         with self.assertRaises(AutomaticDeferred):
-            CarryOutScheduleWorkList(automatic=True, only_schedule='two', expected_version=request['version']).run()
+            ScheduleWorklist(automatic=True, only_schedule='two', expected_version=request['version']).run()
         self.assertEqual(self.main.call_count, 1)
 
     def test_dictionary_membership_allows_explicit_request(self):
@@ -263,7 +263,7 @@ class WorklistExecutionTest(TestCase):
 
         self.main.side_effect = pause_first
         with patch.object(maintenance, 'enqueue') as enqueue:
-            paused = CarryOutScheduleWorkList().run()
+            paused = ScheduleWorklist().run()
         enqueue.assert_called_once_with(paused)
         self.assertEqual(self.main.call_count, 1)
         self.assertEqual((WorklistState('one').read() or {}).get('status'), 'paused')
@@ -272,9 +272,9 @@ class WorklistExecutionTest(TestCase):
 
         self.main.side_effect = self.train
         (self.worklist.parent / 'extra.yaml').write_text('fit: [three]\n')
-        CarryOutScheduleWorkList(automatic=True).run()
+        ScheduleWorklist(automatic=True).run()
         self.assertEqual(self.main.call_count, 1)
-        CarryOutScheduleWorkList(automatic=True, maintenance_ticket=paused.ticket).run()
+        ScheduleWorklist(automatic=True, maintenance_ticket=paused.ticket).run()
         self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['one', 'one', 'two'])
         self.assertTrue(self.main.call_args_list[1].kwargs['resume'])
         self.assertEqual(self.main.call_args_list[1].kwargs['resume_selection'], 'latest')
@@ -292,7 +292,7 @@ class WorklistExecutionTest(TestCase):
             WorklistState('two').save(status='success', revisions=WorklistState.revisions('two'))
             ticket = {'id': 'pause', 'managed_parent': 'previous-worker',
                       'worklist': {'name': 'one', 'remaining': ['four', 'two', 'three'], 'revisions': revisions}}
-            CarryOutScheduleWorkList(automatic=True, maintenance_ticket=ticket).run()
+            ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
         self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['one', 'four', 'three'])
 
     def test_superseded_paused_request_does_not_open_old_model(self):
@@ -300,5 +300,5 @@ class WorklistExecutionTest(TestCase):
         self.config['fit'] = [{'name': 'one', 'resume': False}]
         self.write()
         with self.assertRaisesRegex(AutomaticDeferred, 'superseded'):
-            CarryOutScheduleWorkList(automatic=True, maintenance_ticket=ticket).run()
+            ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
         self.main.assert_not_called()

@@ -10,7 +10,6 @@
     - doc/references/architecture_inventory.tsv
     - src/ops/tasks/
     - src/ops/rollback/
-    - src/api/interactive/
     - src/res/model/runtime/
     - src/res/factor/core/
     - src/data/containers/
@@ -52,7 +51,6 @@
 - doc: doc/modules/shell_opener.md
   sources:
     - src/ops/terminal/
-    - src/api/interactive/ui/quick_calls/
     - configs/preference/shell.yaml
 
 - doc: doc/modules/data_pipeline.md
@@ -122,6 +120,7 @@
     - src/res/algo/nn/model/stock_jepa_full.py
     - src/res/algo/registry.py
     - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/config/validation.py
     - src/res/model/runtime/data/jepa.py
     - src/res/model/runtime/data/data_module.py
     - src/res/model/runtime/data/module_data.py
@@ -141,6 +140,7 @@
     - src/res/algo/nn/model/stock_jepa.py
     - src/res/algo/registry.py
     - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/config/validation.py
     - src/res/model/runtime/data/data_module.py
     - src/res/model/runtime/trainer/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
@@ -169,6 +169,7 @@
     - src/res/algo/nn/model/master_features.py
     - src/res/algo/registry.py
     - src/res/model/runtime/config/config.py
+    - src/res/model/runtime/config/validation.py
     - src/res/model/runtime/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
@@ -202,21 +203,20 @@
   sources:
     - src/api/pkgs/
     - src/api/cli/
-    - src/api/util/
+    - src/api/contract.py
+    - src/ops/tasks/
     - cli.py
 
 - doc: doc/modules/interactive_app.md
   sources:
     - src/ops/scheduling/host_status.py
-    - src/api/interactive/
     - src/api/learndl_monitor/
     - src/res/model_names.py
     - src/res/experiment_instances.py
     - src/ops/scheduling/model_dependency_state.py
     - src/api/task_monitor/
     - src/ops/tasks/
-    - src/api/cli/app.py
-    - src/api/cli/__main__.py
+    - src/api/cli/
     - src/ops/launcher.py
     - src/shared/python_script.py
     - scripts/5_test/3_compare_models.py

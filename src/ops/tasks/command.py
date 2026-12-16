@@ -29,9 +29,14 @@ class ScriptCmd:
         return f'TerminalCmd(script={self.script}, params={self.params}, mode={self.mode})'
 
     def __str__(self):
+        return self.format_command()
+
+    def format_command(self, *, task_id: str | None = None) -> str:
+        """Render either the command preview or the command for a reserved task ID."""
         from src.shared.commands import format_python_command
 
-        return format_python_command(self.script, py_path=self.py_path, kwargs=self.params,
+        params = self.params if task_id is None else self.params | {'task_id': task_id}
+        return format_python_command(self.script, py_path=self.py_path, kwargs=params,
                                      module="src.shared.python_script")
     
     def get_real_pid(self):

@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from src.api.learndl_monitor.artifact_library import Library
 from src.ops import watchdog
@@ -346,9 +346,11 @@ class MailNotificationTest(unittest.TestCase):
 
         def settings(tool, **runtime):
             receiver = Recorder()
-            tool.autorun_task = receiver
-            tool.backend_recorder = lambda func: func
-            with patch('src.ops.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
+            backend = MagicMock(side_effect=lambda func: func, **{
+                'task_id': 'fixture.py@123',
+                'effective_kwargs.side_effect': lambda kwargs: kwargs,
+            })
+            with patch.object(tool, '_new_autorun_task', return_value=receiver),                     patch.object(tool, '_new_backend_recorder', return_value=backend),                     patch('src.ops.scheduling.maintenance_gate.script_permit', side_effect=nullcontext), \
                     patch('src.ops.scheduling.runner.inherited_lock', return_value=True), \
                     patch('src.ops.tasks.script_tool._resolve_script_header_path', return_value=Path('script.py')), \
                     patch('src.ops.tasks.ScriptHeader.read_from_file',

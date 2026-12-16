@@ -553,7 +553,7 @@ def main():
             return ({'warnings': entries}, 200) if entries else (warnings, code)
 
         def archive_resources(self):
-            found = preview_services.snapshots((*ARCHIVE_SERVICES.values(), 'research'))
+            found = preview_services.snapshots(tuple(ARCHIVE_SERVICES.values()))
             targets = [ServiceProcess('experiments', archive_process.pid, archive_started)]
             targets.extend(ServiceProcess(row['id'], row['pid'], row['created'])
                            for row in found if row['pid'] is not None and row['created'] is not None)
@@ -562,7 +562,7 @@ def main():
             host = asdict(sample_resources(ROOT))
             guest = is_guest(self.headers)
             services = [asdict(row) for row in sample_service_usage(targets)
-                        if not guest or row.service not in ('model_management', 'research')]
+                        if not guest or row.service != 'model_management']
             return self.reply({'host': host, 'services': services})
 
         def do_GET(self):
@@ -741,21 +741,32 @@ def main():
                         return self.reply({'error': ADMIN_REQUIRED}, 403)
                     from src.api.pkgs import RemoteAPI
                     from src.ops.remote_operations.protocol import OPERATIONS
+                    from src.ops.remote_operations.service import InvalidSubmission
 
                     host = data.get('host')
                     if not isinstance(host, str) or not host:
                         raise ValueError('A paired server is required')
-                    if set(data) == {'host', 'operation', 'parameters'}:
+                    identity = data.get('request_id')
+                    if set(data) - {'request_id'} == {'host', 'operation', 'parameters'}:
                         operation, parameters = data['operation'], data['parameters']
                         if (not isinstance(operation, str) or operation not in OPERATIONS
                                 or operation == 'host.inspect' or not isinstance(parameters, dict)):
                             raise ValueError('Unknown remote research action')
-                        if operation == 'analysis.ic' and (local := RemoteAPI.local_analysis(parameters, expected_host=host)):
-                            return self.reply({'status': 'local', 'local_report': local})
-                        return self.reply(RemoteAPI.submit(operation, parameters=parameters, expected_host=host))
-                    identity = data.get('request_id')
-                    if isinstance(identity, str) and set(data) == {'host', 'request_id'}:
-                        return self.reply(RemoteAPI.result(identity, expected_host=host))
+                        if 'request_id' in data and not isinstance(identity, str):
+                            raise ValueError('Invalid request identity')
+                        try:
+                            response = RemoteAPI.submit(
+                                operation, parameters=parameters, expected_host=host, request_id=identity, try_local=True,
+                            )
+                        except InvalidSubmission as exc:
+                            return self.reply({'request_id': identity, 'status': 'invalid', 'reason': str(exc)})
+                        return self.reply(response)
+                    if isinstance(identity, str) and set(data) - {'lookup'} == {'host', 'request_id'}:
+                        if 'lookup' in data and data['lookup'] is not True:
+                            raise ValueError('Invalid receipt lookup')
+                        return self.reply(RemoteAPI.result(
+                            identity, expected_host=host, lookup_remote=data.get('lookup') is True,
+                        ))
                     if (isinstance(identity, str) and set(data) - {'channel'} == {'host', 'request_id', 'resend'}
                             and data['resend'] is True and data.get('channel') in (None, 'ssh', 'ticket')):
                         channel = data.get('channel')

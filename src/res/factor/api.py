@@ -89,22 +89,6 @@ class FactorUpdaterAPI:
         return flags
 
     @classmethod
-    def rollback(cls , rollback_date : int , **kwargs) -> Base.UpdateFlagList:
-        flags = Base.UpdateFlagList()
-        for updater in cls.updaters():
-            flags += updater.rollback(rollback_date , **kwargs)
-        flags += cls.export()   
-        return flags
-
-    @classmethod
-    def recalculate(cls , **kwargs) -> Base.UpdateFlagList:
-        flags = Base.UpdateFlagList()
-        for updater in cls.updaters():
-            flags += updater.recalculate(**kwargs)
-        flags += cls.export()
-        return flags
-
-    @classmethod
     def fix(cls , factors : Base.alias.NamesType , **kwargs) -> Base.UpdateFlagList:
         flags = Base.UpdateFlagList()
         for updater in cls.updaters():

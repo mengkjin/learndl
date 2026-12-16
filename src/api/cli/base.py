@@ -17,7 +17,6 @@ from src.api.cli.session import (
     ProcessSpawn,
     ProcessSpawnDown,
     build_exec_argv,
-    can_exec_restart,
 )
 
 __all__ = ['DirectCall', 'ProcessReload', 'ProcessSpawn', 'ProcessSpawnDown', 'ProcessQuit']
@@ -74,18 +73,12 @@ class DirectCall(ABC):
     @classmethod
     def exec_restart(cls , **kwargs) -> None:
         """Replace the current process with a fresh DirectCall invocation."""
-        if not can_exec_restart():
-            Logger.error('Cannot exec-restart inside Streamlit; use Reboot button.')
-            return
         argv = build_exec_argv(cls, kwargs)
         sys.exit(execute_in_checkout(PATH.main, argv))
 
     @classmethod
     def spawn_in_pane(cls , vertical : bool = False , done_action : DoneActionType = 'pause' , **kwargs) -> None:
         """Open the same DirectCall in a new terminal pane; keep this process running."""
-        if not can_exec_restart():
-            Logger.error('Cannot spawn inside Streamlit; use QuickCall or Reboot button.')
-            return
         from src.ops.terminal import Shell
         Shell.open(
             build_exec_argv(cls, kwargs),
@@ -106,9 +99,6 @@ class DirectCall(ABC):
         self.__class__.spawn_in_pane(**self.kwargs, vertical=vertical)
 
     def _handle_quit(self , reason : str) -> None:
-        if not can_exec_restart():
-            Logger.error('Cannot quit inside Streamlit from magic command.')
-            return
         Logger.note(f'Quitting DirectCall [{self.name}]: {reason}')
         self.on_before_reload(reason)
         sys.exit(0)

@@ -107,24 +107,6 @@ class FactorAPI:
         wrap_update(FactorUpdaterAPI.Stock.update , 'update stock factors' , timeout = timeout, missing_since=missing_since)
 
     @classmethod
-    def rollback_stock_factors(cls , rollback_date : int , timeout : int = -1):
-        """
-        Rollback stock factors via ``FactorUpdaterAPI.Stock``.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [developer, admin]
-          risk: write
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: medium
-          memory_usage: medium
-        """
-        wrap_update(FactorUpdaterAPI.Stock.rollback , 'rollback stock factors' , rollback_date = rollback_date , timeout = timeout)
-    
-    @classmethod
     def update_market_factors(cls, *, missing_since : int | None = None):
         """
         Update market-wide factors via ``FactorUpdaterAPI.Market``.
@@ -141,24 +123,6 @@ class FactorAPI:
           memory_usage: medium
         """
         wrap_update(FactorUpdaterAPI.Market.update , 'update market factors', missing_since=missing_since)
-
-    @classmethod
-    def rollback_market_factors(cls , rollback_date : int):
-        """
-        Rollback market-wide factors via ``FactorUpdaterAPI.Market``.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [admin]
-          risk: destructive
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: medium
-          memory_usage: medium
-        """
-        wrap_update(FactorUpdaterAPI.Market.rollback , 'rollback market factors' , rollback_date = rollback_date)
 
     @classmethod
     def update_affiliate_factors(cls, *, missing_since : int | None = None):
@@ -179,24 +143,6 @@ class FactorAPI:
         wrap_update(FactorUpdaterAPI.Affiliate.update , 'update risk & external factors', missing_since=missing_since)
 
     @classmethod
-    def rollback_affiliate_factors(cls , rollback_date : int):
-        """
-        Rollback affiliate / external risk factors via ``FactorUpdaterAPI.Affiliate``.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [admin]
-          risk: destructive
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: medium
-          memory_usage: medium
-        """
-        wrap_update(FactorUpdaterAPI.Affiliate.rollback , 'rollback risk & external factors' , rollback_date = rollback_date)
-
-    @classmethod
     def update_pooling_factors(cls , timeout : int = -1, *, missing_since : int | None = None):
         """
         Update pooling-layer factors via ``FactorUpdaterAPI.Pooling``.
@@ -215,24 +161,6 @@ class FactorAPI:
         wrap_update(FactorUpdaterAPI.Pooling.update , 'update pooling factors' , timeout = timeout, missing_since=missing_since)
 
     @classmethod
-    def rollback_pooling_factors(cls , rollback_date : int , timeout : int = -1):
-        """
-        Rollback pooling-layer factors via ``FactorUpdaterAPI.Pooling``.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [admin]
-          risk: destructive
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: medium
-          memory_usage: medium
-        """
-        wrap_update(FactorUpdaterAPI.Pooling.rollback , 'rollback pooling factors' , rollback_date = rollback_date , timeout = timeout)
-
-    @classmethod
     def update_factor_stats(cls, *, missing_since : int | None = None):
         """
         Update factor statistics tables via ``FactorUpdaterAPI.Stats``.
@@ -249,24 +177,6 @@ class FactorAPI:
           memory_usage: medium
         """
         wrap_update(FactorUpdaterAPI.Stats.update , 'update factor stats', missing_since=missing_since)
-
-    @classmethod
-    def rollback_factor_stats(cls , rollback_date : int):
-        """
-        Rollback factor statistics tables via ``FactorUpdaterAPI.Stats``.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [admin]
-          risk: destructive
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: medium
-          memory_usage: medium
-        """
-        wrap_update(FactorUpdaterAPI.Stats.rollback , 'rollback factor stats' , rollback_date = rollback_date)
 
     @classmethod
     def test_factor_performance(
@@ -476,28 +386,3 @@ class FactorAPI:
             title = f'Resume Testing Factor {factor}'
             with Logger.Paragraph(title , 1) if Proj.vb.vb > 1 else Logger.Timer(title):
                 ModelAPI.test_factor(factor , resume = 1)
-
-    @classmethod
-    def recalculate_all_factors(cls , start : int | None = None , end : int | None = None , timeout : int = 10):
-        """
-        Recalculate factors via ``FactorUpdaterAPI``.
-
-        Args:
-          start : Start date for the recalculation.
-          end : End date for the recalculation.
-          timeout : Timeout for the recalculation.
-
-        Returns:
-          None
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [admin]
-          risk: destructive
-          lock_num: 1
-          disable_platforms: [macos , linux , windows]
-          execution_time: long
-          memory_usage: high
-        """
-        wrap_update(FactorUpdaterAPI.recalculate , 'recalculate all factors' , start = start , end = end , timeout = timeout)

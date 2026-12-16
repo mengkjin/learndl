@@ -22,6 +22,7 @@ class ScriptParamSchema:
     script_path: Path
     params: list[ScriptParamInput]
     signature_defaults: dict[str, Any]
+    signature_names: frozenset[str] = frozenset()
 
     @classmethod
     def from_source(cls, path: Path) -> ScriptParamSchema | None:
@@ -51,7 +52,8 @@ class ScriptParamSchema:
         except (ValueError, TypeError):
             return None
         header = ScriptHeader.read_from_file(path)
-        return cls(path, header.get_param_inputs(), defaults)
+        names = frozenset(arg.arg for arg in (*positional, *main.args.kwonlyargs))
+        return cls(path, header.get_param_inputs(), defaults, names)
 
     @classmethod
     def from_script(cls, path: Path, main: Callable[..., Any] | None = None) -> ScriptParamSchema:
@@ -59,13 +61,15 @@ class ScriptParamSchema:
         header = ScriptHeader.read_from_file(path)
         params = header.get_param_inputs()
         signature_defaults: dict[str, Any] = {}
+        names: set[str] = set()
         if main is not None:
             for name, parameter in inspect.signature(main).parameters.items():
                 if parameter.kind in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL):
                     continue
+                names.add(name)
                 if parameter.default is not inspect.Parameter.empty:
                     signature_defaults[name] = parameter.default
-        return cls(script_path=path, params=params, signature_defaults=signature_defaults)
+        return cls(path, params, signature_defaults, frozenset(names))
 
     def effective_default(self, param: ScriptParamInput) -> Any:
         """Resolve the header default before the callable's default."""

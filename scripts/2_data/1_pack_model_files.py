@@ -1,4 +1,4 @@
-#! /usr/bin/env User/mengkjin/workspace/learndl/.venv/bin/python
+#!/usr/bin/env python3
 # author: jinmeng
 # date: 2026-01-18
 # description: Pack Model Files

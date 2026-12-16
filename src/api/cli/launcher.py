@@ -5,7 +5,6 @@ from __future__ import annotations
 from subprocess import CalledProcessError
 from typing import Type
 
-from src.ops.tasks.script import ScriptRunner, iter_runnable_scripts
 from src.api.cli.base import DirectCall, ProcessReload
 from src.ops.remote_operations.managed import UPGRADE_CLIENT, UPGRADE_HOST, project_upgrade_command
 from src.proj import Logger, MACHINE
@@ -76,8 +75,8 @@ class DirectCallHub(DirectCall):
             ),
             'Learndl Monitor': 'Restart the control process and Project Console, then open the browser.',
             'Non-Research Operations': 'Submenu: watchdog, tests, project auto-fix, code checks, and file preview.',
-            'Research Operations': 'Submenu: data updates/rebuild, model archive, and schedule work list.',
-            'Run Pipeline Script': 'Submenu: pick a numbered script from scripts/ to run in a new pane.',
+            'Research Operations': 'Submenu: data updates, data block rebuilds, and model archives.',
+            'Run Pipeline Script': 'Open a pane to select scripts and edit their parameters.',
         }
 
     @classmethod
@@ -134,17 +133,6 @@ class DirectCallHub(DirectCall):
         ]
 
     @classmethod
-    def _pipeline_script_entries(cls) -> list[tuple[str, ScriptRunner, str]]:
-        return [
-            (
-                runner.format_path,
-                runner,
-                f'Run [{runner.script_key}] — {runner.desc or runner.script_name}.',
-            )
-            for runner in iter_runnable_scripts()
-        ]
-
-    @classmethod
     def _pick_direct_call(
         cls,
         entries: list[tuple[str, Type[DirectCall], str]],
@@ -173,35 +161,6 @@ class DirectCallHub(DirectCall):
         if not flag.valid or flag.result is None:
             return None
         return label_to_cls[flag.result]
-
-    @classmethod
-    def _pick_pipeline_script(cls) -> ScriptRunner | None:
-        from src.api.cli import AskFor
-
-        entries = cls._pipeline_script_entries()
-        if not entries:
-            Logger.note('No runnable pipeline scripts found.')
-            return None
-
-        labels = [label for label, _, _ in entries]
-        label_to_runner = {label: runner for label, runner, _ in entries}
-        option_help = {label: help_text for label, _, help_text in entries}
-
-        flag = AskFor.Options(
-            labels,
-            confirm=False,
-            multiple=False,
-            title='Which pipeline script to run?',
-            help_description=(
-                'Runnable scripts from scripts/ (numbered folders, not hidden or blacklisted on this machine). '
-                'The selected script opens in a new pane for parameter prompts and execution. '
-                'Select « Back (q) » in the menu to return to the hub.'
-            ),
-            option_help=option_help,
-        )
-        if not flag.valid or flag.result is None:
-            return None
-        return label_to_runner[flag.result]
 
     @staticmethod
     def _git_pull() -> None:
@@ -282,14 +241,9 @@ class DirectCallHub(DirectCall):
             return
 
         if choice == 'Run Pipeline Script':
-            runner = self._pick_pipeline_script()
-            if runner is None:
-                return
             from src.api.cli.script import RunPipelineScript
 
-            Logger.note(f'Spawning [RunPipelineScript] for [{runner.script_key}] in new pane')
-            RunPipelineScript.spawn_in_pane(
-                script_key=runner.script_key, close_on_quit=True, done_action='pause_unless_quit')
+            RunPipelineScript.spawn_in_pane(close_on_quit=True, done_action='pause_unless_quit')
             return
 
         raise ValueError(f'Unknown top-level choice: {choice}')

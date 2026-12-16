@@ -55,7 +55,7 @@ class ProcessDiscovery:
         Return PIDs of Python interpreter processes whose cmdline or environment matches.
 
         - ``script``: resolved path or its basename appears in argv / cmdline text.
-        - ``task_id``: substring in cmdline or process env ``TASK_ID`` equals ``task_id``.
+        - ``task_id``: exact task argument, or exact ``TASK_ID`` if no argument was supplied.
 
         Results are sorted by ``create_time`` ascending (newest is ``result[-1]``). If another
         matched PID is this PID's parent, the parent is omitted (monitor the child); otherwise
@@ -98,8 +98,7 @@ class ProcessDiscovery:
                         continue
 
                 if task_id is not None:
-                    task_ok = task_id in line or env.get(cls._env_task_key) == task_id
-                    if not task_ok:
+                    if cls._task_id(cmdline, env) != task_id:
                         continue
 
                 pid = info.get("pid")
@@ -122,6 +121,17 @@ class ProcessDiscovery:
         matches.sort(key=lambda x: x[1])
         matches = cls._collapse_matched_parents(matches, psutil)
         return [p for p, _ in matches]
+
+    @classmethod
+    def _task_id(cls, argv: list[str], env: dict[str, str]) -> str | None:
+        """Prefer the child command's task ID over a parent ID inherited in its environment."""
+        for index, arg in enumerate(argv):
+            name, separator, value = arg.partition('=')
+            if name in ('--task_id', '--task-id'):
+                if separator:
+                    return value
+                return argv[index + 1] if index + 1 < len(argv) else None
+        return env.get(cls._env_task_key)
 
     @staticmethod
     def _collapse_matched_parents(

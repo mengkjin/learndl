@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import psutil
 import torch
 
-from src.api.cli.research import CarryOutScheduleWorkList
+from src.res.model.workflow.execution import ScheduleWorklist
 from src.res.model.workflow.worklist_state import WorklistState
 from src.proj import PATH
 from src.res.model.runtime import training_history as history
@@ -112,8 +112,8 @@ class WorklistTest(unittest.TestCase):
         self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
         self.enterContext(patch.object(history.Save, 'async_wait_all'))
         self.main = Mock(side_effect=self.train)
-        self.enterContext(patch.object(CarryOutScheduleWorkList, '_load_schedule_main', return_value=self.main))
-        self.enterContext(patch.object(CarryOutScheduleWorkList, '_train_one_schedule', side_effect=lambda main, **kw: main(**kw)))
+        self.enterContext(patch.object(ScheduleWorklist, '_load_schedule_main', return_value=self.main))
+        self.enterContext(patch.object(ScheduleWorklist, '_train_one_schedule', side_effect=lambda main, **kw: main(**kw)))
         self.state = WorklistState('example')
 
     def train(self, **kwargs):
@@ -121,7 +121,7 @@ class WorklistTest(unittest.TestCase):
         return SimpleNamespace(success=True, execution_success=True)
 
     def run_hub(self):
-        CarryOutScheduleWorkList().run()
+        ScheduleWorklist().run()
 
     def recorded_state(self):
         state = self.state.read()
@@ -166,7 +166,7 @@ class WorklistTest(unittest.TestCase):
         from src.ops.scheduling.idle_worklist import version
         self.worklist.write_text('fit: [example, second]\nresume: false\nforce: true\n')
         expected = version(self.state.revisions('example'))
-        automatic = CarryOutScheduleWorkList(automatic=True, only_schedule='example', expected_version=expected)
+        automatic = ScheduleWorklist(automatic=True, only_schedule='example', expected_version=expected)
         automatic.run()
         self.assertEqual(self.main.call_args.kwargs['schedule_name'], 'example')
         self.assertEqual(self.main.call_args.kwargs['resume_selection'], 'latest')
@@ -209,7 +209,7 @@ class WorklistTest(unittest.TestCase):
                            retry_index=1, resume_model_path=str(self.folder))
             store.put(request)
             with patch.dict(os.environ, LEARNDL_MANAGED_RUN=retry_id):
-                CarryOutScheduleWorkList(automatic=True, only_schedule='example', expected_version=expected,
+                ScheduleWorklist(automatic=True, only_schedule='example', expected_version=expected,
                                         recovery_run_id=retry_id).run()
             self.assertTrue(self.main.call_args.kwargs['resume'])
             self.assertNotIn('base_path', self.main.call_args.kwargs)

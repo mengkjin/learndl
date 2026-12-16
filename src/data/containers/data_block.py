@@ -8,10 +8,8 @@ import torch
 import numpy as np
 import pandas as pd
 import polars as pl
-import os
 
 from contextlib import contextmanager
-from contextvars import ContextVar
 from copy import deepcopy
 
 from dataclasses import dataclass
@@ -20,45 +18,27 @@ from pathlib import Path
 from typing import Any , Literal , TypeAlias , get_args
 from collections.abc import Iterable
 
-from src.proj import PATH , CALENDAR , Logger , Base , Load , Save , DB , Dates
+from src.proj import PATH , CALENDAR , Logger , Base , Load , DB , Dates
 from src.proj.db.basic.const import canonical_db_source
 from src.proj.db.io.output_lock import output_lock
 from src.shared.numeric.basic import (
-    match_slice , forward_fillna , index_merge , intersect_copy , intersect_mesh_bytes ,
+    match_slice , index_merge , intersect_copy , intersect_mesh_bytes ,
     intersect_pos_slice , INTERSECT_MESH_MAX_BYTES , IndexMergeMethod , IntersectCopyMethod ,
 )
 
+from . import block_array, block_storage
+from .block_array import AutoFillOption, trace_block as _trace
+from .block_storage import DumpSuffix, FREQUENT_DBS as FREQUENT_DBS
+from .block_storage import load_dict, raw_sources_only, save_dict as save_dict
+
 __all__ = ['DataBlock', 'raw_sources_only']
 
-_raw_sources = ContextVar('datablock_raw_sources', default=False)
 
-
-@contextmanager
-def raw_sources_only():
-    """Read current database files without loading or republishing raw block caches."""
-    token = _raw_sources.set(True)
-    try:
-        yield
-    finally:
-        _raw_sources.reset(token)
-
-
-def _trace(tag: str, **objects) -> None:
-    if os.environ.get('LEARNDL_MEMORY_TRACE') == '1':
-        from src.data.util.mem_trace import trace_stage
-        trace_stage(tag, **objects)
-
-INDAY_MARK_COLUMNS : tuple[str,...] = ('inday' , 'minute')
-FREQUENT_DBS : tuple[str,...] = ('trade.day' , 'trade.day_val' , 'models.tushare_cne5_exp')
 FREQUENT_MIN_DATES : int = 500
 
-DumpSuffix : TypeAlias = Literal['.mmap' , '.pt' , '.feather']
 FillNanOption : TypeAlias = Literal['guess'] | bool | None
-AutoFillOption : TypeAlias = Literal['forward'] | int | float
 PREFERRED_DUMP_SUFFIX : DumpSuffix = '.mmap'
 
-_AUTOFILL_VOL_FEATURES : tuple[str , ...] = ('volume' , 'amount' , 'turn_tt' , 'turn_fl' , 'turn_fr')
-_AUTOFILL_PRICE_FEATURES : tuple[str , ...] = ('preclose' , 'close' , 'high' , 'low' , 'open' , 'vwap')
 
 def data_type_abbr(key : str) -> str:
     """
@@ -87,52 +67,6 @@ def data_type_alias(key : str) -> list[str]:
     assert alias[-1] == key , f'{alias[-1]} != {key}'
     return alias
 
-def save_dict(data : dict , file_path : Base.strPath) -> None:
-    """
-    Save a dictionary to disk.
-
-    Supports ``.npz`` (numpy compressed) and ``.pt`` / ``.pth`` (torch pickle)
-    formats, chosen by the file suffix.
-    """
-    file_path = Path(file_path)
-    assert not file_path.exists() or file_path.is_file() , file_path
-    Path(file_path).parent.mkdir(parents=True, exist_ok=True)
-    if file_path.suffix in ['.npz' , '.npy' , '.np']:
-        np.savez_compressed(file_path , **data)
-    elif file_path.suffix in ['.pt' , '.pth']:
-        torch.save(data , file_path , pickle_protocol = 5)
-    else:
-        raise Exception(file_path)
-
-
-def _fill_trade_cache(df: pd.DataFrame | pl.DataFrame, db_src: str, db_key: str) -> None:
-    """Reuse bulk-loaded quotes in the process-local trading cache."""
-    source = canonical_db_source(db_src)
-    if source == 'trade' and len(df):
-        from src.data.loader.data_vendor import DATAVENDOR
-
-        DATAVENDOR.db_loads_callback(df, source, db_key)
-
-
-def load_dict(file_path : Base.strPath , keys = None) -> dict[str,Any]:
-    """
-    Load a dictionary from disk.
-
-    Supports ``.npz`` and ``.pt`` / ``.pth`` formats.  If ``keys`` is given,
-    only those keys are returned (intersected with the file's actual keys).
-    The file must exist; an ``AssertionError`` is raised otherwise.
-    """
-    file_path = Path(file_path)
-    assert file_path.exists() and file_path.is_file() , file_path
-    if file_path.suffix in ['.npz' , '.npy' , '.np']:
-        file = np.load(file_path)
-    elif file_path.suffix in ['.pt' , '.pth']:
-        file = Load.torch(file_path)
-    else:
-        raise Exception(file_path)
-    keys = file.keys() if keys is None else np.intersect1d(keys , list(file.keys()))
-    data = {k:file[k] for k in keys}
-    return data
 
 @dataclass
 class DataBlock:
@@ -668,96 +602,13 @@ class DataBlock:
     @classmethod
     def from_polars(cls , df : pl.DataFrame | None) -> DataBlock:
         """convert polars dataframe to DataBlock"""
-        if df is None or df.is_empty(): 
-            return cls()
-
-        _trace(f'from-polars input rows={df.height}', df=df)
-
-        # 1. Define the unique keys (keep these eager for the shape)
-        assert 'secid' in df.columns and 'date' in df.columns , f'{df.columns} must contain secid and date'
-        inday_marks = [inday_mark for inday_mark in INDAY_MARK_COLUMNS if inday_mark in df.columns]
-        assert len(inday_marks) <= 1 , f'{df.columns} must contain less than one of {INDAY_MARK_COLUMNS}'
-        secid = df['secid'].unique().sort()
-        date  = df['date'].unique().sort()
-        if inday_marks:
-            if inday_marks[0] != 'inday':
-                df = df.with_columns(pl.col(inday_marks[0]).cast(pl.Int64).alias('inday'))
-            inday = df['inday'].unique().sort()
-        else:
-            df = df.with_columns(pl.lit(0).alias('inday'))
-            inday = pl.Series('inday', [0])
-        feature = [c for c in df.columns if c not in ['secid','date','inday']]
-
-        # 2. Use the Lazy API for the heavy lifting
-        # This creates a "Plan" that Polars will optimize before running
-        grid_lazy = secid.to_frame().join(date.to_frame(), how="cross").join(inday.to_frame(), how="cross").lazy()
-        _trace(f'from-polars before-join N={secid.len()} T={date.len()} I={inday.len()} F={len(feature)}', df=df)
-        values = (
-            grid_lazy
-            .join(df.lazy(), on=['secid', 'date' , 'inday'], how="left")
-            .sort(['secid', 'date' , 'inday']) 
-            .select(feature)
-            .collect()
-        )
-        _trace('from-polars joined', dense=values)
-        values = values.to_numpy()
-        _trace('from-polars numpy', array=values)
-        values = torch.from_numpy(values)
-        try:
-            values = values.reshape(secid.len(), date.len(), inday.len(), len(feature))
-        except RuntimeError as exc:
-            # Only pay for duplicate checks when the dense grid cannot be reshaped.
-            keys = ['secid', 'date', 'inday']
-            duplicates = df.filter(df.select(keys).is_duplicated())
-            if duplicates.is_empty():
-                raise
-            duplicate_dates = duplicates['date'].unique().sort().to_list()
-            Logger.warning(f'DataBlock.from_polars: duplicate stock/date/inday rows; '
-                           f'dates: {duplicate_dates}. Removing identical rows before retrying.')
-            unique = df.unique(maintain_order=True)
-            conflicts = unique.filter(unique.select(keys).is_duplicated())
-            if not conflicts.is_empty():
-                conflict_dates = conflicts['date'].unique().sort().to_list()
-                examples = conflicts.select(keys).unique().sort(keys).head(5).to_dicts()
-                raise ValueError(f'DataBlock.from_polars: conflicting values for the same stock/date/inday; '
-                                 f'dates: {conflict_dates}; examples: {examples}') from exc
-            del values
-            values = torch.from_numpy(
-                grid_lazy.join(unique.lazy(), on=keys, how='left').sort(keys)
-                .select(feature).collect().to_numpy()
-            ).reshape(secid.len(), date.len(), inday.len(), len(feature))
-        _trace('from-polars tensor', tensor=values)
-        block = cls(values , secid.to_numpy() , date.to_numpy() , feature)
-        return block
+        return block_array.from_polars(cls, df)
 
     
     @classmethod
     def from_pandas(cls , df : pd.DataFrame | None) -> DataBlock:
         """convert pandas dataframe to DataBlock"""
-        if df is None or df.empty: 
-            return cls()
-        try:
-            import xarray as xr
-            from src.data.containers.nd import NdData
-            df = df.reset_index().drop(columns = ['index'] , errors = 'ignore').set_index(['secid' , 'date'])
-            inday_marks = [inday_mark for inday_mark in INDAY_MARK_COLUMNS if inday_mark in df.columns]
-            assert len(inday_marks) <= 1 , f'{df.columns} must contain less than one of {INDAY_MARK_COLUMNS}'
-            if inday_marks:
-                df = df.rename(columns = {inday_marks[0]:'inday'}).set_index('inday' , append = True)
-            xarr = NdData.from_xarray(xr.Dataset.from_dataframe(df))
-        except Exception as e:
-            Logger.error(f'Failed to convert DataFrame to NdData: {e}')
-            Logger.print_exc(e)
-            Logger.display(df[df.index.duplicated()] , title = 'Duplicate index in DataFrame')
-            raise
-        try:
-            block = cls(xarr.values , xarr.index[0] , xarr.index[1] , xarr.index[-1])
-        except Exception:
-            import src
-            setattr(src , 'xarr' , xarr)
-            Logger.stdout(xarr)
-            raise
-        return block
+        return block_array.from_pandas(cls, df)
 
     def to_dataframe(
         self , drop_inday = True , start : int | None = None , end : int | None = None
@@ -769,23 +620,7 @@ class DataBlock:
         ``drop_inday=False`` and N_inday > 1).  Columns match ``self.feature``.
         Optionally restricts to dates in ``[start, end]``.
         """
-        if start is not None or end is not None:
-            date_slice = np.repeat(True,len(self.date))
-            if start is not None: 
-                date_slice[self.date < start] = False
-            if end   is not None: 
-                date_slice[self.date > end]   = False
-            values = self.values[:,date_slice]
-            date = self.date[date_slice]
-        else:
-            values = self.values
-            date = self.date
-        if drop_inday and values.shape[2] == 1:
-            df_index = pd.MultiIndex.from_product([self.secid.tolist() , date.tolist()] , names = ['secid' , 'date'])
-        else:
-            df_index = pd.MultiIndex.from_product([self.secid.tolist() , date.tolist() , self.inday.tolist()] , names = ['secid' , 'date' , 'inday'])
-        df = pd.DataFrame(values.flatten(end_dim=-2).cpu().numpy() , index = df_index , columns = self.feature)
-        return df
+        return block_array.to_dataframe(self, drop_inday=drop_inday, start=start, end=end)
 
 
     @cached_property
@@ -948,28 +783,7 @@ class DataBlock:
         Same grouping rules as ``autofill``; does not require a ``DataBlock``
         instance so callers can fill clones without mutating cached blocks.
         """
-        feat = np.asarray(feature)
-        is_vol = np.isin(feat , _AUTOFILL_VOL_FEATURES)
-        is_price = np.isin(feat , _AUTOFILL_PRICE_FEATURES)
-        is_other = ~(is_vol | is_price)
-        groups = (
-            (is_vol , vol_feat) ,
-            (is_price , vol_price) ,
-            (is_other , vol_other) ,
-        )
-        active = [(mask , strategy) for mask , strategy in groups if mask.any()]
-        if not active:
-            return values
-        first = active[0][1]
-        if len(active) == 1 or all(strategy == first for _ , strategy in active[1:]):
-            cls._apply_autofill(values , first , stretch = stretch)
-            return values
-        for mask , strategy in active:
-            idx = np.where(mask)[0]
-            sub = values[..., idx]
-            cls._apply_autofill(sub , strategy , stretch = stretch)
-            values[..., idx] = sub
-        return values
+        return block_array.autofill_values(cls, values, feature, vol_feat, vol_price, vol_other, stretch=stretch)
 
     @staticmethod
     def _forward_fillna_time(
@@ -986,24 +800,7 @@ class DataBlock:
           along axis=1, restore ``(N, T, I, F)`` so carry propagates across
           intraday bars in true time order.
         """
-        if values.ndim != 4:
-            raise ValueError(f'Expected 4-D values (N,T,I,F), got shape={tuple(values.shape)}')
-        n_secid , n_date , n_inday , n_feat = values.shape
-        if (not stretch) or n_inday == 1:
-            forward_fillna(values , axis = 1 , force_value = force_value , inplace = True)
-            return
-        # shape: (N, T, I, F) -> (N, T*I, F) chronological stretch
-        flat = values.reshape(n_secid , n_date * n_inday , n_feat)
-        filled = forward_fillna(flat , axis = 1 , force_value = force_value , inplace = True)
-        # Write back when reshape/fill did not alias the original storage
-        # (e.g. non-contiguous feature slice that forced a copy).
-        if isinstance(values , torch.Tensor):
-            if filled.data_ptr() != values.data_ptr():
-                values.copy_(filled.reshape(n_secid , n_date , n_inday , n_feat))
-        else:
-            restored = np.asarray(filled).reshape(n_secid , n_date , n_inday , n_feat)
-            if not np.shares_memory(restored , values):
-                values[:] = restored
+        block_array.forward_fill_time(values, force_value=force_value, stretch=stretch)
 
     @staticmethod
     def _apply_autofill(
@@ -1047,7 +844,7 @@ class DataBlock:
 
     def adjust_price(
         self , adjfactor = True , multiply : Any = 1 , divide : Any = 1 ,
-        price_feat : Base.alias.NamesType = _AUTOFILL_PRICE_FEATURES , ffill = False
+        price_feat : Base.alias.NamesType = block_array.PRICE_FEATURES , ffill = False
     ) -> DataBlock:
         """
         Apply price adjustment factors to OHLCV price columns.
@@ -1095,7 +892,7 @@ class DataBlock:
     
     def adjust_volume(
         self , multiply = None , divide = None ,
-        vol_feat : Base.alias.NamesType = _AUTOFILL_VOL_FEATURES , ffill = False
+        vol_feat : Base.alias.NamesType = block_array.VOLUME_FEATURES , ffill = False
     ) -> DataBlock:
         """
         Scale volume/amount/turnover columns by optional multiply/divide factors.
@@ -1240,14 +1037,7 @@ class DataBlock:
     @classmethod
     def preprocess_dates(cls, key, frame):
         """Read the date index without loading mmap values."""
-        path = cls.path_preprocess(key, frame)
-        if not path.exists():
-            return np.array([], dtype=int)
-        if path.suffix == '.mmap':
-            return np.asarray(Load.mmap(path, values=False, index=True)['index']['date'])
-        if path.suffix == '.feather':
-            return pl.read_ipc(path, columns=['date']).get_column('date').unique().to_numpy()
-        return np.asarray(load_dict(path)['date'])
+        return block_storage.preprocess_dates(cls, key, frame)
 
     @classmethod
     def path_raw(
@@ -1358,7 +1148,7 @@ class DataBlock:
         """Load the data block from the database using pandas dataframe , usually slower than polars"""
         dates = Dates(dates , start , end)
         df = DB.loads(db_src , db_key , dates = dates , use_alt=use_alt , vb_level=vb_level)
-        _fill_trade_cache(df, db_src, db_key)
+        block_storage.fill_trade_cache(df, db_src, db_key)
         block = cls.from_pandas(df) if len(df) > 0 else cls()
         if feature is None:
             block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)
@@ -1372,7 +1162,7 @@ class DataBlock:
         """Load the data block from the database using polars dataframe , usually faster than pandas"""
         dates = Dates(dates , start , end)
         df = DB.loads_pl(db_src , db_key , dates = dates , use_alt=use_alt , vb_level=vb_level)
-        _fill_trade_cache(df, db_src, db_key)
+        block_storage.fill_trade_cache(df, db_src, db_key)
         block = cls.from_polars(df) if df.height > 0 else cls()
         if feature is None:
             block.set_flags(category = 'raw' , db_src = canonical_db_source(db_src) , db_key = db_key)
@@ -1390,31 +1180,8 @@ class DataBlock:
         maintained and only missing dates are fetched from the database.
         All other keys are loaded directly on each call.
         """
-        dates = Dates(dates , start , end)
-        db_src = canonical_db_source(db_src)
-        if _raw_sources.get():
-            block = cls.load_from_db(db_src, db_key, dates=dates, use_alt=use_alt, vb_level=vb_level)
-            return block.align(date=dates.dates, feature=feature, inplace=True)
-        if f'{db_src}.{db_key}' in FREQUENT_DBS:
-            if dates.size >= FREQUENT_MIN_DATES:
-                block = cls.load_dump(category = 'raw' , db_src = db_src , db_key = db_key)
-                loaded = True
-            else:
-                block = cls()
-                loaded = False
-            saved_dates = block.date if block.date is not None else np.array([])
-            update_dates = dates.diff(saved_dates , inplace = False)
-            if update_dates:
-                new_block = cls.load_from_db(db_src , db_key , dates = update_dates , use_alt = use_alt , vb_level = vb_level) # no feature selection here
-                block = block.merge_others(new_block , inplace = True)
-            if (update_dates and loaded) or not cls.path_raw(db_src , db_key).exists():
-                # A cold cache or a merge with new features can lose the raw flags.
-                # The block still contains all source columns until the alignment below.
-                block.set_flags(category = 'raw' , db_src = db_src , db_key = db_key).save_dump()
-            block = block.align(date = dates.dates , feature = feature , inplace = True)
-        else:
-            block = cls.load_from_db(db_src , db_key , dates = dates , feature = feature , use_alt = use_alt , vb_level = vb_level)
-        return block
+        return block_storage.load_raw(cls, db_src, db_key, start, end, dates=dates, feature=feature,
+                                      cache_min_dates=FREQUENT_MIN_DATES, use_alt=use_alt, vb_level=vb_level)
 
     @classmethod
     def load_dump(cls , **kwargs) -> DataBlock:
@@ -1428,68 +1195,13 @@ class DataBlock:
         Supports ``.mmap`` (memory-mapped), ``.pt`` (torch pickle), and
         ``.feather`` formats.  Returns an empty block if no file is found.
         """
-        flags = kwargs
-        if flags.get('category') == 'preprocess':
-            path = cls.path_preprocess(flags['preprocess_key'] , flags.get('frame' , flags.get('type' , 'fit')))
-        else:
-            path = cls.path_raw(flags['db_src'] , flags['db_key'])
-        
-        if not path.exists():
-            for suffix in get_args(DumpSuffix):
-                path = path.with_suffix(suffix)
-                if path.exists():
-                    break
-
-        if path.exists():
-            if path.suffix == '.mmap':
-                assert path.is_dir() , path
-                data = Load.mmap(path , values=True , index=True)
-                block = cls(data['values'] , data['index']['secid'] , data['index']['date'] , data['index']['feature'])
-            elif path.suffix == '.pt':
-                block = cls(**load_dict(path))
-            elif path.suffix == '.feather':
-                block = cls.from_pandas(pd.read_feather(path))
-            else:
-                raise ValueError(f'Unsupported suffix: {path.suffix}')
-        else:
-            block = cls()
-        return block.set_flags(**flags)
+        return block_storage.load_dump(cls, **kwargs)
 
     def save_dump(self) -> None:
         """
         save the block to PATH.block
         """
-        if self.empty:
-            return
-        flags = self.flags
-        if flags.get('category') == 'raw':
-            assert not self.price_adjusted and not self.volume_adjusted , f'price and volume must not be adjusted before saving!'
-            db_src = canonical_db_source(flags['db_src'])
-            db_key = flags['db_key']
-            assert f'{db_src}.{db_key}' in FREQUENT_DBS, f'{db_src}.{db_key} is not a frequent db!'
-            path = self.path_raw(db_src, db_key)
-        elif flags.get('category') == 'preprocess':
-            path = self.path_preprocess(flags['preprocess_key'] , flags.get('frame' , flags.get('type' , 'fit')))
-            key = flags['preprocess_key'].lower()
-            if key.startswith('y_'):
-                # Legacy fallback is read-only: new writes always use Y_*.
-                path = path.with_name(f'Y_{key[2:]}{path.suffix}')
-        else:
-            raise ValueError(f'Unsupported category: {flags.get("category")} , please set correct category before saving!')
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.suffix == '.feather':
-            assert not path.exists() or path.is_file() , path
-            df = self.to_dataframe()
-            df.to_feather(path) 
-        elif path.suffix == '.mmap':
-            assert not path.exists() or path.is_dir() , path
-            path.mkdir(parents=True, exist_ok=True)
-            Save.mmap(self.values , path , index = {'date' : self.date , 'secid' : self.secid , 'feature' : self.feature})
-        elif path.suffix == '.pt':
-            assert not path.exists() or path.is_file() , path
-            save_dict({'values' : self.values , 'date' : self.date.astype(int) , 'secid' : self.secid.astype(int) , 'feature' : self.feature} , path)
-        else:
-            raise ValueError(f'Unsupported suffix: {path.suffix}')
+        block_storage.save_dump(self)
 
     @classmethod
     def fix_dumps(cls) -> None:

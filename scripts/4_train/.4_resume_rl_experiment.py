@@ -31,7 +31,7 @@ def main(request_path: str, **kwargs):
     doc = validate_request(read_json(path), PATH.main)
     run = Path(doc['run_directory'])
     attempt = run/'recovery'/('resume-'+uuid4().hex)
-    task = AutoRunTask._instances[-1]
+    task = AutoRunTask.current()
     task.kwargs['email'] = not doc['no_email']
     task.kwargs['email_recipient'] = doc['recipient']
     task.email_sender = TaskResultMail(attempt/'mail')

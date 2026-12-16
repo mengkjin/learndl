@@ -160,23 +160,6 @@ class RemoteRegressionTest(unittest.TestCase):
             publish.assert_called_once()
             record.assert_called_once()
 
-    def test_console_resolves_endpoint_before_business_invocation(self):
-        import subprocess, sys
-
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "src.shared.python_script",
-                "scripts/.core/0.run_api_endpoint.py",
-                "--qualname=src.api.pkgs.data.DataAPI.is_updated",
-            ],
-            text=True,
-            capture_output=True,
-            timeout=60,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-
     def test_stop_retry_stays_online(self):
         from src.api.pkgs.remote import RemoteAPI
         from subprocess import TimeoutExpired

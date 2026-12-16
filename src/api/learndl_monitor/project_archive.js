@@ -9,7 +9,7 @@ function experimentName(row) {
   return name?.replace(/\.(?:zip|sqlite3?|db)$/i, '') || row.kind + ' · ' + row.pid;
 }
 
-function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onResearch, openResearch, onManagement}) {
+function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onManagement}) {
   const find = id => document.getElementById(id);
   const guest = document.documentElement.dataset.monitorRole === 'guest';
   const tr = (zh, en) => language() === 'zh' ? zh : en;
@@ -28,7 +28,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const managementPage = {key:managementKey, panel:find('archive-project-management')};
   const versions = find('archive-versions'), watchdog = find('archive-watchdog');
   const modelStatus = new Map(), modelOperations = new Map(), savedModels = new Map();
-  const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels,onResearch,openResearch});
+  const settings = createArchiveSettings({api,tr,serviceIds,titles,guest,preferences:catalog.preferences,changed:labels});
   const taskModes = new Map(), mailStates = new Map();
   const toolbarHelp = {
     'project-status-toggle': ['查看计算机状态、管理实例和维护服务', 'Check computer status, manage instances, and maintain services'],

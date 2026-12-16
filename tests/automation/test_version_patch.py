@@ -722,11 +722,8 @@ with (patch.object(maintenance_gate, 'ROOT', root), patch.object(maintenance_gat
     def main():
         (root / 'business-started').touch()
 
-    try:
+    with patch.object(tool, '_new_backend_recorder', side_effect=AssertionError('recorder opened before admission')):
         main()
-    except maintenance_gate.ScriptStartDeferred:
-        assert 'backend_recorder' not in vars(tool)
-        raise
 '''
         with version.code_lease(self.scheduling) as fd:
             process = subprocess.Popen([sys.executable, '-c', script, str(self.root), str(control), str(self.scheduling)],

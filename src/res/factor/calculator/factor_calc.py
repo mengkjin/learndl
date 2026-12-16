@@ -5,22 +5,27 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .validation import validate_cross_section, validate_factor_dates, validate_pooling_weights
+from . import factor_storage, pooling_weights, publication
+from .validation import validate_cross_section, validate_factor_dates
 import numpy as np
 import pandas as pd
 import re
 
 from importlib import import_module
+from importlib.machinery import ModuleSpec
+import sys
+from threading import Lock
+from types import ModuleType
 from contextlib import contextmanager
 from contextvars import ContextVar
 from abc import abstractmethod
 from functools import cached_property
 from pathlib import Path
-from typing import Any  , Literal , TypeAlias
+from typing import Any  , ClassVar , Literal , NamedTuple , TypeAlias
 from collections.abc import Callable, Generator, Sequence
 
 from src.shared.class_property import class_property
-from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
+from src.proj import PATH , CALENDAR , DB , Const , Base , Dates
 from src.proj.db.io.output_lock import output_lock
 from src.proj.util.functional.parallel import parallel
 from src.data import DATAVENDOR
@@ -210,11 +215,30 @@ def _calc_factor_wrapper(calc_factor : Callable[[FactorCalculator,int],pd.Series
         return df
     return wrapper
 
+class _FactorDefinition(NamedTuple):
+    filename: str
+    line: int
+    module: ModuleType | None
+    spec: ModuleSpec | None
+
+    def display(self, cls: type) -> str:
+        return f'{cls.__module__}.{cls.__qualname__} ({self.filename}:{self.line})'
+
+    def reloads(self, previous: _FactorDefinition) -> bool:
+        # importlib.reload replaces the spec while retaining the module object.
+        return (
+            self.module is not None and self.module is previous.module
+            and self.filename == previous.filename
+            and self.spec is not None and previous.spec is not None and self.spec is not previous.spec
+        )
+
+
 class _FactorCalculatorMeta(Base.SingletonABC):
     """meta class of StockFactorCalculator"""
 
     registry : dict[str,type[FactorCalculator] | Any] = {}
     definition_imported : bool = False
+    _registry_lock = Lock()
 
     def __new__(cls, name, bases, dct):
         """ 
@@ -226,9 +250,6 @@ class _FactorCalculatorMeta(Base.SingletonABC):
         abstract_methods = getattr(new_cls , '__abstractmethods__' , None)
         registered = getattr(new_cls , 'registered' , True)
         if not abstract_methods and registered:
-            assert name not in cls.registry or cls.registry[name].__module__ == new_cls.__module__ , \
-                f'{name} in module {new_cls.__module__} is duplicated within {cls.registry[name].__module__}'
-
             if getattr(new_cls, "init_date" , -1) < Const.Factor.UPDATE.init_date: 
                 raise AttributeError(f'class {name} init_date should be later than {Const.Factor.UPDATE.init_date} , but got {getattr(new_cls, "init_date" , -1)}')
 
@@ -260,7 +281,25 @@ class _FactorCalculatorMeta(Base.SingletonABC):
             setattr(new_cls , 'calc_factor' , _calc_factor_wrapper(getattr(new_cls , 'calc_factor')))
             setattr(new_cls , 'calc_history' , _calc_factor_wrapper(getattr(new_cls , 'calc_history')))
 
-            cls.registry[name] = new_cls
+            frame = sys._getframe(1)
+            module = sys.modules.get(new_cls.__module__)
+            if module is not None and vars(module) is not frame.f_globals:
+                module = None
+            origin = _FactorDefinition(
+                frame.f_code.co_filename, frame.f_lineno, module, module.__spec__ if module is not None else None,
+            )
+            del frame
+            with cls._registry_lock:
+                previous = cls.registry.get(name)
+                if previous is not None:
+                    previous_origin: _FactorDefinition = previous._factor_definition
+                    if previous.__qualname__ != new_cls.__qualname__ or not origin.reloads(previous_origin):
+                        raise ValueError(
+                            f'Factor {name!r} is already defined by {previous_origin.display(previous)} '
+                            f'and cannot be redefined by {origin.display(new_cls)}'
+                        )
+                setattr(new_cls, '_factor_definition', origin)
+                cls.registry[name] = new_cls
         return new_cls
 
     def import_definitions(cls):
@@ -276,6 +315,7 @@ class _FactorCalculatorMeta(Base.SingletonABC):
         
 class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     """base class of factor calculator"""
+    _factor_definition: ClassVar[_FactorDefinition]
     init_date   : int = -1
     final_date  : int = 99991231
     if TYPE_CHECKING:
@@ -350,8 +390,7 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
 
     def load_factor(self , date : int | None = None , closest = False) -> pd.DataFrame:
         """load full factor value of a given date"""
-        df = DB.load(self.db_src , self.db_key , date , closest = closest , vb_level = 'never')
-        return df
+        return factor_storage.load_factor_rows(self, date, closest)
 
     def eval_factor(self , date : int) -> pd.DataFrame:
         """get factor value of a given date , load if exist , calculate if not exist"""
@@ -398,36 +437,8 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         overwrite = False, *, save=None, log_success=True, require_complete=False
     ) -> Dates:
         """Publish daily or weekly stats and return the dates actually written."""
-        if dates is None:
-            dates = self.stats_target_dates()[stats_type]
-        else:
-            dates = Dates(dates)
-            if not overwrite:
-                dates = dates.intersect(self.stats_target_dates()[stats_type])
-        if dates.empty:
-            return Dates()
-
-        from src.shared.numeric.factor_groups import GROUPING_VERSION
-        new_df = getattr(self.Factor(dates) , f'{stats_type}_stats')()
-        if new_df.empty and not require_complete:
-            return Dates()
-        validate_factor_dates(new_df, dates, f'{self.factor_name} {stats_type} stats',
-                              allow_missing=not require_complete)
-        new_df['grouping_version'] = GROUPING_VERSION
-        with output_lock(DB.path(f'factor_stats_{stats_type}', self.db_key)):
-            old_df = DB.load(f'factor_stats_{stats_type}', self.db_key, vb_level='never')
-            df = pd.concat([old_df , new_df]).drop_duplicates(subset = ['date'] , keep = 'last').\
-                sort_values('date').reset_index(drop = True)
-            if save is None:
-                if not DB.save(df, f'factor_stats_{stats_type}', self.db_key,
-                               indent=self.indent + 1, vb_level=self.vb_level):
-                    raise OSError(f'Could not publish {stats_type} stats for {self.factor_name}')
-            else:
-                save(df, f'factor_stats_{stats_type}', self.db_key)
-        written = Dates(new_df['date'])
-        if log_success:
-            self.logger.stdout(f'Updated {stats_type} stats of {self.factor_name} at {written}', idt=1)
-        return written
+        return publication.publish_stats(self, stats_type, dates, overwrite, save=save,
+                                         log_success=log_success, require_complete=require_complete)
 
     def update_all_factors(self, start: int | None = None, end: int | None = None, overwrite=False) -> None:
         """Discover and publish factor values through the normal calculator entry point."""
@@ -505,12 +516,7 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     @classmethod
     def clear_stored_data(cls , date : int) -> bool:
         """clear stored data of factor"""
-        path = cls.target_path(date)
-        if not path.exists():
-            return False
-        else:
-            path.unlink(missing_ok = True)
-            return True
+        return factor_storage.remove_dated_factor(cls, date)
 
     @classmethod
     def missing_dates(cls , start : int | None = None , end : int | None = None , overwrite = False) -> Dates:
@@ -646,22 +652,17 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     @classmethod
     def daily_stats(cls) -> pd.DataFrame:
         """return stats DataFrame of a given stats type"""
-        return DB.load('factor_stats_daily' , cls.db_key , vb_level = 'never')
+        return factor_storage.load_stats('daily', cls.db_key)
 
     @classmethod
     def weekly_stats(cls) -> pd.DataFrame:
         """return stats DataFrame of a given stats type"""
-        return DB.load('factor_stats_weekly' , cls.db_key , vb_level = 'never')
+        return factor_storage.load_stats('weekly', cls.db_key)
 
     @classmethod
     def stats_stored_dates(cls) -> dict[str , Dates]:
         """return dates of factor stats"""
-        stats_types = ['daily' , 'weekly']
-        dates : dict[str , Dates] = {}
-        for stats_type in stats_types:
-            df = DB.load(f'factor_stats_{stats_type}' , cls.db_key , vb_level = 'never')
-            dates[stats_type] = Dates(None if df.empty else df['date'].to_numpy(int))
-        return dates
+        return factor_storage.stats_dates(cls)
 
     def stats_target_dates(
         self , start : int | None = None , end : int | None = None , overwrite = False
@@ -738,20 +739,8 @@ class StockFactorCalculator(FactorCalculator):
 
     def calc_and_deploy(self , date : int , strict_validation = True , overwrite = False) -> bool:
         """store factor data after calculate"""
-        if not overwrite and DB.path(self.db_src , self.db_key , date).exists(): 
-            return False
-
-        df = self(date)
-        validate_cross_section(df, self.factor_name, date)
-        df = self.validate_value(df , date , strict = strict_validation)
-        
-        self._df = df
-        self._date = date
-
-        with output_lock(DB.path(self.db_src, self.db_key, date)):
-            if not overwrite and DB.path(self.db_src, self.db_key, date).exists():
-                return False
-            return DB.save(df , self.db_src , self.db_key , date , indent = self.indent + 1 , vb_level = 'max')
+        return publication.publish_cross_section(self, date, strict_validation, overwrite,
+                                                 lock_path=lambda value: DB.path(self.db_src, self.db_key, value))
 
     def validate_value(self , df : pd.DataFrame , date : int , strict = False) -> pd.DataFrame:
         """
@@ -974,30 +963,11 @@ class MarketFactorCalculator(FactorCalculator):
             return instance._publish_history(calc_date, vb_level)
 
     def _publish_history(self, date: int, vb_level: Base.lit.VerbosityLevel) -> bool:
-        df = self.calc_history(date)
-        validate_factor_dates(df, (date,), self.factor_name, exact=False)
-        validate_factor_dates(df, df['date'], self.factor_name)
-        df = self.validate_value(df, date, strict=True)
-        return DB.save(df, self.db_src, self.db_key, vb_level=vb_level)
+        return publication.publish_market_history(self, date, vb_level)
 
     def calc_and_deploy(self, date: int, strict_validation=True, overwrite=False) -> bool:
         """Validate the new rows and serialize replacement of the shared history."""
-        path = DB.path(self.db_src, self.db_key)
-        with output_lock(path):
-            if not path.exists():
-                return self._publish_history(date, self.vb_level)
-            old_df = DB.load(self.db_src, self.db_key, vb_level='never')
-            if not overwrite and not old_df.empty and old_df['date'].eq(date).any():
-                return False
-            df = self(date)
-            validate_factor_dates(df, (date,), self.db_key, exact=False)
-            validate_factor_dates(df, df['date'], self.db_key)
-            df = self.validate_value(df, date, strict=strict_validation)
-            combined = pd.concat([old_df, df], ignore_index=True).drop_duplicates(
-                'date', keep='last' if overwrite else 'first',
-            )
-            combined = combined.sort_values('date').reset_index(drop=True)
-            return DB.save(combined, self.db_src, self.db_key, indent=self.indent + 1, vb_level='max')
+        return publication.replace_market_dates(self, date, strict_validation, overwrite)
 
     def validate_value(self , df : pd.DataFrame , date : int , strict = False) -> pd.DataFrame:
         """
@@ -1048,9 +1018,7 @@ class MarketFactorCalculator(FactorCalculator):
     @classmethod
     def stored_dates(cls , start : int | None = None , end : int | None = None , step : int = 1) -> Dates:
         """return stored dates of factor data"""
-        df = DB.load(cls.db_src , cls.db_key , vb_level = 'never')
-        dates = Dates(df['date'].to_numpy(int)) if not df.empty else Dates()
-        return dates.slice(start , end , step)
+        return factor_storage.market_history_dates(cls, start, end, step)
 
     @classmethod
     def get_min_date(cls) -> int:
@@ -1070,16 +1038,7 @@ class MarketFactorCalculator(FactorCalculator):
     @classmethod
     def clear_stored_data(cls , date : int) -> bool:
         """clear stored data of factor"""
-        path = cls.target_path(date)
-        if not path.exists():
-            return False
-        else:
-            df = Load.df(path)
-            if df.empty:
-                return False
-            df = df.loc[df['date'] <= date]
-            Save.df(df , path , overwrite = True , prefix = f'MarketFactor')
-            return True
+        return factor_storage.trim_market_history(cls, date)
 
 class PoolingCalculator(FactorCalculator):
     """base class of factor calculator"""
@@ -1091,20 +1050,7 @@ class PoolingCalculator(FactorCalculator):
 
     def calc_and_deploy(self , date : int , strict_validation = True , overwrite = False) -> bool:
         """store factor data after calculate"""
-        if not overwrite and DB.path(self.db_src , self.db_key , date).exists(): 
-            return False
-
-        df = self(date)
-        validate_cross_section(df, self.factor_name, date)
-        df = self.validate_value(df , date , strict = strict_validation)
-        
-        self._df = df
-        self._date = date
-
-        with output_lock(self.target_path(date)):
-            if not overwrite and self.target_path(date).exists():
-                return False
-            return DB.save(df, self.db_src, self.db_key, date, indent=self.indent + 1, vb_level='max')
+        return publication.publish_cross_section(self, date, strict_validation, overwrite, lock_path=self.target_path)
 
     def validate_value(self , df : pd.DataFrame , date : int , strict = False) -> pd.DataFrame:
         """
@@ -1266,25 +1212,15 @@ class WeightedPoolingCalculator(PoolingCalculator):
 
     def load_pooling_weight(self) -> pd.DataFrame:
         """load pooling weight of a given date"""
-        df = DB.load('pooling_weight' , self.db_key , vb_level = 'never')
-        return df
+        return pooling_weights.load_weights(self)
 
     def drop_pooling_weight(self , after : int | None = None , overwrite = False):
         """trim pooling weight of a given date range"""
-        if not overwrite:
-            return
-        if after is not None:
-            self.logger.alert1(f'Dropping pooling weight of {self.factor_name} after {after}!', idt = 1)
-            df = self.load_pooling_weight().query('date < @after')
-            DB.save(df , 'pooling_weight' , self.db_key , indent = self.indent , vb_level = self.vb_level)
-        else:
-            self.purge_pooling_weight(confirm = True)
+        pooling_weights.drop_weights(self, after, overwrite)
 
     def purge_pooling_weight(self , confirm : bool = False) -> None:
         """purge pooling weight of a given date"""
-        if confirm:
-            self.logger.alert1(f'Purging pooling weight of {self.factor_name}!')
-            DB.path('pooling_weight' , self.db_key).unlink(missing_ok = True)
+        pooling_weights.purge_weights(self, confirm)
 
     def get_pooling_weight(self , date : int) -> pd.DataFrame:
         """get pooling weight of a given date"""
@@ -1302,40 +1238,7 @@ class WeightedPoolingCalculator(PoolingCalculator):
         self, date: int | None = None, overwrite: bool = False, *, start: int | None = None,
     ) -> None:
         """Publish calculated weights while retaining stored rows outside the target range."""
-        target_dates = self.update_calendar.slice(start=start, end=date)
-        if not len(target_dates):
-            return
-        old_weights = self.load_pooling_weight()
-        if not overwrite and not old_weights.empty:
-            target_dates = np.setdiff1d(target_dates, old_weights['date'])
-        if not len(target_dates):
-            return
-
-        new_weight = self.calc_pooling_weight(dates=target_dates, overwrite=overwrite)
-        if 'date' not in new_weight.columns:
-            new_weight = new_weight.reset_index(drop=False)
-        with output_lock(DB.path('pooling_weight', self.db_key)):
-            old_weights = self.load_pooling_weight()
-            required = set(getattr(self, 'sub_factors', ())) or (set(old_weights.columns) - {'date'})
-            validate_pooling_weights(new_weight, map(int, target_dates), required,
-                                     f'replacement weights for {self.factor_name}')
-            if not old_weights.empty:
-                if overwrite:
-                    extra_columns = sorted(set(old_weights.columns) - set(new_weight.columns))
-                    if extra_columns:
-                        metadata = old_weights[['date', *extra_columns]].drop_duplicates('date', keep='last')
-                        new_weight = new_weight.merge(metadata, on='date', how='left')
-                    old_weights = old_weights.loc[~old_weights['date'].isin(target_dates)]
-                else:
-                    new_weight = new_weight.loc[~new_weight['date'].isin(old_weights['date'])]
-            if not new_weight.empty:
-                weights = pd.concat([old_weights, new_weight]).drop_duplicates('date', keep='last').sort_values('date')
-                if not DB.save(weights, 'pooling_weight', self.db_key, indent=self.indent, vb_level=self.vb_level):
-                    raise OSError(f'Could not publish pooling weights for {self.factor_name}')
-        try:
-            del self.loaded_weight
-        except AttributeError:
-            pass
+        pooling_weights.update_weights(self, date, overwrite, start=start)
 
     @cached_property
     def loaded_weight(self) -> pd.DataFrame:

@@ -7,23 +7,25 @@ code, output files, errors) back to :class:`~src.ops.tasks.task.TaskDatabase`.
 """
 from __future__ import annotations
 import os  , traceback , ast
+import inspect
 
 from functools import wraps
 from typing import Any
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime
 
 from src.ops.tasks.arguments import argparse_dict
 from src.proj.util.functional.parallel import is_main_process
+from .identity import submission_fingerprint
 from .task import TaskItem , TaskDatabase
 
 __all__ = ['BackendTaskRecorder']
 
 class BackendTaskRecorder:
     """
-    convert script main function to one that can be used as a task in streamlit project
+    Record a script main function as a pipeline task.
     use BackendTaskRecorder to record task, take acceptable return as exit message
     params will be passed to the warpped function as kwargs, example:
         @BackendTaskRecorder(x = 1)
@@ -62,6 +64,7 @@ class BackendTaskRecorder:
         parsed_kwargs = self.parse_kwargs(kwargs) if parse_cli else dict(kwargs)
         task_id : str | None = parsed_kwargs.pop('task_id' , None)
         self._task_id = task_id or ''
+        self._claim_pending = parse_cli and bool(task_id)
         self._pending_source = parsed_kwargs.get('source' , None)
         self.task_db : TaskDatabase | None = None
         self.update_msg : dict[str , Any] = {}
@@ -70,13 +73,20 @@ class BackendTaskRecorder:
         if 'email' in self.params:
             self.params['email'] = bool(self.params['email'])
 
-    def resolve_task_id(self):
-        """Create task row on first use in the main process only."""
+    def resolve_task_id(self, effective: Mapping[str, object] | None = None):
+        """Register a direct launch or reuse the ID assigned before spawning this process."""
         if not self._task_id and is_main_process():
             self.task_db = TaskDatabase()
-            task_item = TaskItem.create(None , self.task_db , source=self._pending_source , queue = True)
+            fingerprint = submission_fingerprint(self.params if effective is None else effective)
+            task_item = TaskItem.create(
+                None, self.task_db, source=self._pending_source, queue=True, fingerprint=fingerprint,
+            )
             self._task_id = task_item.id
         return self
+
+    def effective_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Apply the effective parameter precedence shared by recording and execution."""
+        return kwargs | self.params if os.environ.get('LEARNDL_AUTOFIX_ID') else self.params | kwargs
 
     def __repr__(self) -> str:
         """Return a human-readable representation of the recorder."""
@@ -84,11 +94,15 @@ class BackendTaskRecorder:
 
     def __call__(self , func : Callable) -> Callable:
         """Decorate *func* so it runs inside this recorder's context manager."""
+        signature = inspect.signature(func)
         @wraps(func)
         def wrapper(*args , **kwargs):
+            params = self.effective_kwargs(kwargs)
+            if not self.task_id:
+                bound = signature.bind(*args, **params)
+                bound.apply_defaults()
+                self.resolve_task_id(bound.arguments)
             with self:
-                # The supervisor owns the frozen request inside Autofix.
-                params = kwargs | self.params if os.environ.get('LEARNDL_AUTOFIX_ID') else self.params | kwargs
                 ret = func(*args, **params)
                 self._func_return(ret)
             return ret
@@ -122,22 +136,25 @@ class BackendTaskRecorder:
                 raise RuntimeError('Invalid autofix execution context')
             # Preserve YAML types exactly (e.g. the string 'True' stays text).
             return dict(kwargs) | request['params'] | {'source': 'autofix', 'email': True}
-        kwargs = argparse_dict(**kwargs)
-        for key, value in kwargs.items():
-            if isinstance(value , str):
-                try:
-                    value = ast.literal_eval(value)
-                except Exception:
-                    value = value
-            if not isinstance(value , str):
-                kwargs[key] = value
-            elif value.lower() in ['true' , 'false']:
-                kwargs[key] = ast.literal_eval(value.capitalize())
-            elif value.lower() in ['null' , 'none']:
-                kwargs[key] = None
-            else:
-                kwargs[key] = value
-        return kwargs
+        return {key: BackendTaskRecorder.coerce_argument(value) for key, value in argparse_dict(**kwargs).items()}
+
+    @staticmethod
+    def coerce_argument(value: Any) -> Any:
+        """Convert a command argument using the same rules as the script recorder."""
+        if not isinstance(value, str):
+            return value
+        try:
+            # Preserve explicit quoted strings, even when the text is "True" or "None".
+            return ast.literal_eval(value)
+        except (SyntaxError, ValueError):
+            match value.lower():
+                case 'true':
+                    return True
+                case 'false':
+                    return False
+                case 'null' | 'none':
+                    return None
+            return value
 
     @property
     def task_id(self) -> str:
@@ -159,7 +176,7 @@ class BackendTaskRecorder:
             from src.ops.scheduling.maintenance_gate import sandbox_request
             sandbox_request()
             pid = int(os.environ['LEARNDL_AUTOFIX_HOST_PID'])
-        self.task_db.record_start(self.task_id, pid=pid, start_time=start_time)
+        self.task_db.record_start(self.task_id, pid=pid, start_time=start_time, claim=self._claim_pending)
         if os.getenv('LEARNDL_MANAGED_RUN'):
             from src.ops.scheduling.runtime import register_task
             register_task(self.task_id)

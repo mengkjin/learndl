@@ -1,11 +1,11 @@
 /* Project Console preferences, service maintenance, and shared restart results. */
-function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences, changed, onResearch, openResearch}) {
+function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences, changed}) {
   const find = id => document.getElementById(id);
   const caption = key => tr(...titles[key]);
   const titleFor = id => {
     const key = Object.keys(serviceIds).find(key => serviceIds[key] === id);
     if (key) return caption(key);
-    return ({experiments:tr('项目控制台','Project Console'), research:tr('研究工作台','Research Workbench')})[id] || id;
+    return id === 'experiments' ? tr('项目控制台','Project Console') : id;
   };
   let snapshot, archiveStatus, pending = false, reloading = false;
   let lastPoll = 0;
@@ -284,7 +284,6 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
       const firstResponse = !snapshot;
       const previous = snapshot?.restart_batch;
       snapshot = data;
-      onResearch(data.services.find(row => row.id === 'research'));
       const batch = data.restart_batch;
       if (JSON.stringify(batch) !== JSON.stringify(previous)) {
         drawBatch(batch);
@@ -303,23 +302,15 @@ function createArchiveSettings({api, tr, serviceIds, titles, guest, preferences,
     const links = element('div');
     menu.className = 'archive-other monitor-menu';
     links.className = 'monitor-panel';
-    const research = element('a', titleFor('research')), sync = element('a', 'Syncthing');
+    const sync = element('a', 'Syncthing');
     if (guest) {
-      for (const link of [research, sync]) {
-        link.setAttribute('aria-disabled','true');
-        link.title = tr('仅供本机管理员使用','Available to local administrators');
-      }
-      links.append(research,sync,element('small',tr('仅本机','Local only')));
+      sync.setAttribute('aria-disabled','true');
+      sync.title = tr('仅供本机管理员使用','Available to local administrators');
+      links.append(sync,element('small',tr('仅本机','Local only')));
     } else {
       sync.href = 'http://127.0.0.1:8384/';
       sync.target = '_blank'; sync.rel = 'noopener noreferrer';
-      research.href = '#research';
-      research.onclick = event => {
-        event.preventDefault();
-        menu.open = false;
-        openResearch();
-      };
-      links.append(research,sync);
+      links.append(sync);
     }
     menu.append(label,links);
     return menu;

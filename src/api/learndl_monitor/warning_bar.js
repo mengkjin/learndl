@@ -1,4 +1,4 @@
-/* Warning presentation shared by the native toolbar and the Streamlit adapter. */
+/* Warning presentation for the Project Console toolbar. */
 const warningOperations = new Set(['version_patch', 'installation_preview', 'restart_dependency', 'restart_dependencies', 'rescan_storage', 'open_task_host', 'open_mail_issue']);
 
 // Compatibility with warning feeds from service processes that have yet to reload.

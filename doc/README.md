@@ -13,7 +13,7 @@
 - [日频 MASTER 模型族与单卡验证](modules/master.md)
 - [Stock JEPA 日线实验](modules/stock_jepa.md)与[完整版输入字段和训练管线](modules/stock_jepa_full.md)
 - [交易与组合](modules/trading.md)
-- [API 层](modules/api_layer.md)与 [交互应用](modules/interactive_app.md)
+- [API 层](modules/api_layer.md)与 [CLI 与项目控制台](modules/interactive_app.md)
 
 ## 工作流与参考
 

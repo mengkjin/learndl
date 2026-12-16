@@ -1,4 +1,4 @@
-"""Shared script-parameter type resolution and value coercion (CLI + Streamlit)."""
+"""Shared script-parameter type resolution and value coercion for script forms."""
 from __future__ import annotations
 
 import inspect
@@ -103,6 +103,8 @@ def resolve_options(param: ParamCodec, *, refresh: bool = True) -> list[Any]:
         dynamic = _call_options_provider(param.type, refresh=refresh)
         if dynamic is not None:
             return dynamic
+        if refresh:
+            raise ValueError(f'Cannot refresh choices for {param.name}')
     ptype = resolve_param_type(param.type, enum=param.enum)
     if isinstance(ptype, list):
         return ptype
@@ -130,6 +132,7 @@ def _call_options_provider(type_spec: str, *, refresh: bool) -> list[Any] | None
             except Exception as exc:
                 Logger.warning(f'Failed to resolve options from OptionsDefinition.{method_name}: {exc}')
                 return None
+        return None
     try:
         provider = eval(type_spec)
     except Exception:

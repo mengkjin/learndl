@@ -5,9 +5,13 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 ## Definitions and publication
 
 - `calculator/factor_calc.py` implements `FactorCalculator` and its registry. Follow a sibling definition under `defs/` for the appropriate stock, market, affiliate or pooling calculator and implement `calc_factor(self, date)`. The base machinery wraps and validates results.
+- A factor name identifies one calculator and remains its database key. Defining the same name a second time raises an error with both source locations. Reloading the original module replaces its calculator under the same name.
 - `FactorCalculator.get(factor_name)` resolves a registered calculator. `Eval(date)` evaluates the calculator for inspection. `Load(date)` and `Loads(dates)` read published values. Keep a dry calculation separate from publication.
+- `calculator/factor_storage.py` reads stored values and statistics. `calculator/publication.py` validates and publishes factors, and `calculator/pooling_weights.py` maintains combination weights.
 - `calculator/updater.py` owns batch updates. `FactorAPI` exposes distinct market, stock, affiliate, pooling and statistics updates. The [daily update](../workflows/daily_update.md) documents their dependency order.
 - FF3 computes daily market, value and size portfolio returns in one Polars aggregation before the per-stock NumPy regressions. The value and size spreads retain the date union of their two legs before the regression intersects the three series.
+
+The five former per-category rollback methods and the unrestricted all-factor recalculation method have been removed. Use `UpdateAPI.rollback(last_trusted_date, source_bundle=...)` or the [unified rollback workflow](../workflows/daily_update.md#数据与因子回滚) to rebuild dependencies. Use `FactorUpdaterAPI.fix([...], start=..., end=...)` for explicitly selected factor repairs, or the market calculator's `recalculate(date)` for one market history.
 
 ### Batch and rollback validation
 

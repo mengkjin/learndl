@@ -9,34 +9,33 @@ const modelGroups = Object.fromEntries(Object.entries(catalog.views).map(([view,
 const groupNames = {
   ...Object.fromEntries(Object.values(catalog.views).map(service => [service.id, service.title])),
   tensorboard:['TensorBoard','TensorBoard'], optuna:['Optuna','Optuna'],
-  research:['研究工作台','Research Workbench'],
 };
 const guest = document.documentElement.dataset.monitorRole === 'guest';
-const groups = Object.keys(groupNames).filter(key => !guest || !['model_management','research'].includes(key));
+const groups = Object.keys(groupNames).filter(key => !guest || key !== 'model_management');
 const panels = {};
 let lang = monitorNavigation.language();
-let busy = false, refreshing = false, status, research;
+let busy = false, refreshing = false, status;
 let resourceSnapshot, resourceError = '', resourcePending = false, lastResourcePoll = -Infinity;
 const archive = createProjectArchive({api, language:() => lang, token, mailOrigin:document.querySelector('meta[name="archive-mail-origin"]').content,
-  catalog, mountTaskDashboard, onSettings:initializeSettings, onResearch:updateResearch, openResearch, onManagement:refreshResources});
+  catalog, mountTaskDashboard, onSettings:initializeSettings, onManagement:refreshResources});
 const t = (zh, en) => lang === 'zh' ? zh : en;
 const words = {limit:['实例上限','Instance limit'],
   save:['保存','Save'], openAll:['全部打开','Open all'], stopAll:['全部关闭','Stop all']};
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('learndl-experiments') : null;
-async function api(path, body, retry = true) {
+async function api(path, body, retry = true, signal) {
   const response = await fetch('/api/' + path, {method:body ? 'POST' : 'GET',
     headers:{Authorization:'Bearer ' + token(), 'Content-Type':'application/json'},
-    body:body ? JSON.stringify(body) : undefined, cache:'no-store'});
+    body:body ? JSON.stringify(body) : undefined, cache:'no-store', signal});
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     if (retry && response.status === 403 && data?.error === 'Refresh the page to reconnect') {
-      const page = await fetch(location.pathname, {cache:'no-store'});
+      const page = await fetch(location.pathname, {cache:'no-store', signal});
       const fresh = new DOMParser().parseFromString(await page.text(),'text/html')
         .querySelector('meta[name="archive-token"]')?.content;
       if (fresh && fresh !== token()) {
         tokenMeta.content = fresh;
         window.monitorWarnings?.refresh?.();
-        return api(path,body,false);
+        return api(path,body,false,signal);
       }
     }
     throw Error(data?.error || 'HTTP ' + response.status);
@@ -160,14 +159,12 @@ function hasInstance(row) {
   return row && (row.pid || ['starting','restarting','stopping'].includes(row.state));
 }
 function groupRows(key) {
-  if (key === 'research') return hasInstance(research) ? [research] : [];
   if (!status) return [];
   return modelGroups[key] ? status.model_services.filter(row => row.id === key && hasInstance(row))
     : status.instances.filter(row => row.kind === key);
 }
 const allRows = () => groups.flatMap(groupRows);
 const modelView = row => modelGroups[row.id];
-const isResearch = row => row.id === 'research';
 const rowName = row => groupNames[row.id] ? t(...groupNames[row.id]) : experimentName(row);
 const labelsByState = {
   running:['运行中','Running'], starting:['启动中','Starting'], restarting:['重启中','Restarting'],
@@ -180,59 +177,11 @@ const controllable = row => row.pid && row.controllable !== false
   && !['starting','restarting','stopping'].includes(rowState(row));
 
 function openRow(row, select) {
-  if (isResearch(row)) return openResearch();
   if (modelView(row)) archive.openModel(modelView(row), {select});
   else archive.openInstance(row, {select});
 }
 function openRows(rows) {
-  for (const row of rows.filter(row => !isResearch(row) && running(row))) openRow(row, false);
-}
-function updateResearch(row) {
-  if (guest) return;
-  research = row;
-  renderStatus();
-}
-async function getResearch() {
-  const {services} = await api('control/services');
-  const row = services.find(item => isResearch(item));
-  if (!row) throw Error(t('研究工作台不可用。','Research Workbench is unavailable.'));
-  updateResearch(row);
-  return row;
-}
-async function waitForResearch(ready, cancelled = () => false) {
-  const deadline = Date.now() + 75000;
-  while (!cancelled() && Date.now() < deadline) {
-    const row = await getResearch();
-    if (row.error) throw Error(row.error);
-    if (ready(row)) return row;
-    await new Promise(resolve => setTimeout(resolve, 650));
-  }
-  if (!cancelled()) throw Error(t('等待研究工作台超时。','Timed out waiting for Research Workbench.'));
-}
-async function openResearch() {
-  if (guest) return;
-  const popup = window.open('about:blank','_blank');
-  if (!popup) {
-    const alert = $('error');
-    alert.textContent = t('请允许打开新窗口。','Allow a new window to open.');
-    window.alert(alert.textContent);
-    return;
-  }
-  popup.opener = null;
-  popup.document.body.textContent = t('正在连接研究工作台…','Connecting to Research Workbench…');
-  try {
-    const row = await getResearch();
-    if (row.state === 'stopped') await api('control/action', {service:'research', action:'start'});
-    const ready = running(row) ? row : await waitForResearch(running, () => popup.closed);
-    if (ready && !popup.closed) popup.location.replace(ready.url);
-  } catch (error) {
-    if (!popup.closed) popup.document.body.textContent = error.message;
-  }
-}
-async function operateResearch(row, action) {
-  await api('control/action', {service:'research', action, pid:row.pid, created:row.created});
-  await waitForResearch(current => action === 'stop' ? current.state === 'stopped'
-    : running(current) && (current.pid !== row.pid || current.created !== row.created));
+  for (const row of rows.filter(running)) openRow(row, false);
 }
 function closed(rows) {
   if (!rows.length) return;
@@ -272,7 +221,6 @@ async function stopRows(rows) {
         closed([{id:row.id, pid:row.pid, created:row.created}]);
       });
     }
-    for (const row of targets.filter(isResearch)) await stop(rowName(row), () => operateResearch(row, 'stop'));
     for (const kind of kinds) {
       const selected = targets.filter(row => row.kind === kind).map(({pid, created}) => ({kind, pid, created}));
       if (!selected.length) continue;
@@ -293,7 +241,6 @@ async function stopRows(rows) {
   });
 }
 async function restartRow(row) {
-  if (isResearch(row)) return operateResearch(row, 'restart');
   if (modelView(row)) return archive.operateModel(modelView(row), 'restart', {wait:true, target:row});
   archive.restartMessage(row);
   try {
@@ -321,7 +268,7 @@ function instanceRow(row, expanded) {
   const owner = source === 'managed' ? t('档案启动','Managed') : source === 'external' ? t('外部发现','External') : '';
   const fields = [
     [t('状态','Status'), state], ['PID', row.pid], [t('启动时间','Started'), date],
-    [t('来源','Origin'), owner], [t('路径','Path'), row.archive_source || row.display_source || (!modelView(row) && !isResearch(row) && row.source)],
+    [t('来源','Origin'), owner], [t('路径','Path'), row.archive_source || row.display_source || (!modelView(row) && row.source)],
     [t('地址','Address'), row.url && (modelView(row) ? new URL('/' + modelView(row), location.href).href : monitorNavigation.address(row.url))], [t('错误','Error'), row.error],
   ];
   for (const [label, value] of fields) {
@@ -335,7 +282,7 @@ function instanceRow(row, expanded) {
     return button;
   };
   details.append(summary, facts);
-  if (!modelView(row) && !isResearch(row) && row.source) {
+  if (!modelView(row) && row.source) {
     const email = control(t('发送邮件','Send email'), () => runAction(async () => {
       const result = await api('action', {action:'email', kind:row.kind, pid:row.pid, created:row.created});
       $('error').textContent = result.mail_status === 'sent' ? t('邮件已发送。','Email sent.')
@@ -345,7 +292,7 @@ function instanceRow(row, expanded) {
   }
   actions.append(
     control(t('打开','Open'), () => openRow(row, true), running(row)),
-    control(t('重启','Restart'), () => runAction(() => restartRow(row)), controllable(row) && Boolean(modelView(row) || isResearch(row) || row.source)),
+    control(t('重启','Restart'), () => runAction(() => restartRow(row)), controllable(row) && Boolean(modelView(row) || row.source)),
     control(t('关闭','Stop'), () => stopRows([row]), controllable(row)),
   );
   item.append(details, actions);
@@ -361,7 +308,7 @@ function renderStatus() {
   const rowsByGroup = groups.map(key => [key, groupRows(key)]);
   const activeRows = rowsByGroup.flatMap(([, rows]) => rows);
   $('archive-open-instances').hidden = !activeRows.length;
-  $('open-all').disabled = busy || !activeRows.some(row => !isResearch(row) && running(row));
+  $('open-all').disabled = busy || !activeRows.some(running);
   $('stop-all').disabled = busy || !activeRows.some(controllable);
   for (const [key, rows] of rowsByGroup) {
     const {panel, list} = panels[key];

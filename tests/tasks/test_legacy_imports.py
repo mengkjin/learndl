@@ -1,15 +1,47 @@
 """Check the production import boundary and preserved task interfaces."""
 from importlib import import_module
 from importlib.util import find_spec
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 
 class LegacyImportTest(unittest.TestCase):
     def test_removed_ops_compatibility_package_is_not_importable(self):
         self.assertIsNone(find_spec('src.automation'))
-        self.assertIs(import_module('src.api.calls.launcher'), import_module('src.api.cli.launcher'))
+        self.assertIsNotNone(import_module('src.api.cli.launcher').DirectCallHub)
+
+    def test_legacy_app_imports_cannot_be_used(self):
+        for name in (
+            'src.api.calls.launcher', 'src.api.calls.__main__', 'src.api.task_monitor.resources',
+            'src.api.util.contract', 'src.api.util.st_frontend.param_input',
+            'src.api.interactive.util.session_control', 'src.ops.version_autofix',
+        ):
+            with self.subTest(name=name), self.assertRaises(ModuleNotFoundError):
+                import_module(name)
+
+    def test_old_research_imports_are_removed_with_canonical_exports_available(self):
+        for name, export in (
+            ('src.data.containers', 'DataBlock'), ('src.res.factor.core', 'StockFactor'),
+            ('src.res.trading.trade_suggestion', '__all__'),
+        ):
+            self.assertTrue(hasattr(import_module(name), export))
+        self.assertFalse(hasattr(import_module('src.data'), 'classes'))
+        for name in ('src.data.util.classes.data_block', 'src.res.factor.util.classes.stock_factor',
+                     'src.res.trading.util.trade_suggestion'):
+            with self.subTest(name=name), self.assertRaises(ModuleNotFoundError):
+                import_module(name)
+
+    def test_model_runtime_has_no_legacy_module_aliases(self):
+        for name, export in (
+            ('src.res.model.runtime', 'BatchOutput'),
+            ('src.res.model.runtime.config.config', 'ModelConfig'),
+            ('src.res.model.runtime.storage.checkpoint', 'Checkpoint'),
+        ):
+            self.assertTrue(hasattr(import_module(name), export))
+        model = import_module('src.res.model')
+        self.assertIs(model.util, import_module('src.res.model.model_module.util'))
+        for name in ('src.res.model.util.config.config', 'src.res.model.util.storage.checkpoint'):
+            with self.subTest(name=name), self.assertRaises(ModuleNotFoundError):
+                import_module(name)
 
     def test_worktree_transition_packages_are_removed(self):
         for package, module in (('src.tasks', 'task'), ('src.workflows', 'rollback')):
@@ -31,19 +63,14 @@ class LegacyImportTest(unittest.TestCase):
         self.assertIs(TaskItem, item.TaskItem)
         self.assertIs(TaskQueue, queue.TaskQueue)
 
-    def test_script_page_rebuilds_with_current_runner_after_upgrade(self):
-        from src.api.interactive.ui import page
-        from src.api.interactive.ui.session_control import SessionControl
-        from src.ops.tasks.script import ScriptRunner
+    def test_retired_workbench_and_manual_worklist_are_gone(self):
+        from src.api.cli import research
+        from src.ops.launcher import launch_command
+        from src.proj import PATH
 
-        key = "1_autorun/3_rollback_update.py"
-        current = ScriptRunner.from_key(key)
-        self.assertIsNotNone(current)
-        old = SimpleNamespace(script_key=key)
-        control = object.__new__(SessionControl)
-        setattr(control, "script_runners", {key: old})
-        state = {"app_script_pages": {key: {"runner": old, "page": "old"}}}
-        with (patch.object(page, "SC", control), patch.object(page.st, "session_state", state),
-              patch.object(page.st, "Page", return_value="new"), patch.object(ScriptRunner, "from_key", return_value=current)):
-            self.assertIs(page.get_page(key)["runner"], current)
-            self.assertEqual(page.get_page(key)["page"], "new")
+        self.assertFalse(hasattr(research, 'CarryOutScheduleWorkList'))
+        self.assertFalse((PATH.scpt / '.core' / '0.run_api_endpoint.py').exists())
+        with self.assertRaises(ModuleNotFoundError):
+            import_module('src.api.interactive.launch')
+        with self.assertRaises(KeyError):
+            launch_command(PATH.main, 'streamlit')

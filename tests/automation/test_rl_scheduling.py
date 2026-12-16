@@ -447,6 +447,7 @@ class RLSchedulingTest(unittest.TestCase):
     def test_cpu_script_pipeline_and_bundle_attachment_callback(self):
         """Actual PPO/report/bundle, synthetic input, isolated task and mail."""
         import inspect
+        from src.ops.tasks.autorun import AutoRunTask
         from src.proj import Proj
         from src.shared.python_script import as_script_main
         from src.shared.dynamic_import import dynamic_modules
@@ -475,7 +476,7 @@ class RLSchedulingTest(unittest.TestCase):
 
         with patch.object(rl, 'fit_guard'), \
              patch('src.shared.dynamic_import.dynamic_modules', return_value=[SimpleNamespace(main=call)]), \
-             patch.object(module, 'script_tool', SimpleNamespace(autorun_task=fake_task)), \
+             patch.object(AutoRunTask, 'current', return_value=fake_task), \
              patch.object(Proj, 'email_attachments', []), \
              patch.object(experiment, '_snapshot', return_value=(make_synthetic_panel(70, 24, 4, seed=5), snapshot)):
             self.assertEqual(rl.execute(request, self.store), 0)

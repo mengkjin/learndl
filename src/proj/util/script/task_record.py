@@ -1,6 +1,7 @@
 """SQLite-backed history of task runs (status, timing, logs) under ``PATH.app_db``."""
 from __future__ import annotations
 from datetime import datetime
+import sqlite3
 
 from src.proj.core import strPath
 from src.proj.env import PATH
@@ -66,22 +67,26 @@ class TaskRecorder:
         ensure task_type table exists, if not, create it
         """
         with self.conn_handler as (conn, cursor):
-            cursor.execute(f"""
-                CREATE TABLE IF NOT EXISTS {self.task_type(type)} (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    task_name TEXT NOT NULL,
-                    task_key TEXT NOT NULL,
-                    success BOOLEAN DEFAULT FALSE,
-                    complete_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    remark TEXT DEFAULT ''
-                )
-            """)
-            
+            self._create_task_table(conn, self.task_type(type))
             cursor.execute("""
                 INSERT OR IGNORE INTO task_meta (task_type , created_time , last_updated)
                 VALUES (?, ?, ?)
             """, (self.task_type(type), datetime.now(), datetime.now()))
     
+    @staticmethod
+    def _create_task_table(conn: sqlite3.Connection, task_type: str) -> None:
+        name = '"' + task_type.replace('"', '""') + '"'
+        conn.execute(f"""
+            CREATE TABLE IF NOT EXISTS {name} (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_name TEXT NOT NULL,
+                task_key TEXT NOT NULL,
+                success BOOLEAN DEFAULT FALSE,
+                complete_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                remark TEXT DEFAULT ''
+            )
+        """)
+
     def check_task_type(self , type : str | None = None) -> bool:
         """check if task group exists"""
         with self.conn_handler as (conn, cursor):
@@ -145,8 +150,8 @@ class TaskRecorder:
                 return {
                     'task_name': result[0],
                     'task_key': result[1],
-                    'complete_time': result[2],
-                    'remark': result[3]
+                    'complete_time': result['complete_time'],
+                    'remark': result['remark']
                 }
             return None
     
@@ -194,6 +199,20 @@ class TaskRecorder:
     def get_backup_paths(self):
         return self.conn_handler.all_backup_paths()
     
-    def restore_backup(self , backup_path : strPath):
-        self.clear_database()
-        self.conn_handler.restore(backup_path , delete_backup = True)
+    def restore_backup(self, backup_path: strPath) -> None:
+        """Restore historical task groups and keep both snapshots."""
+        self.conn_handler.restore(
+            backup_path, required_tables=('task_meta',), prepare=self._prepare_restore,
+        )
+
+    @classmethod
+    def _prepare_restore(cls, conn: sqlite3.Connection) -> None:
+        for row in conn.execute('SELECT task_type FROM snapshot.task_meta'):
+            if not isinstance(row[0], str) or not row[0].isidentifier() or row[0] == 'task_meta':
+                raise ValueError(f'Invalid task group in backup: {row[0]!r}')
+            table = conn.execute(
+                "SELECT 1 FROM snapshot.sqlite_schema WHERE type = 'table' AND name = ?", (row[0],),
+            ).fetchone()
+            if table is None:
+                raise ValueError(f'Backup is missing task group {row[0]!r}')
+            cls._create_task_table(conn, row[0])

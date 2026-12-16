@@ -195,11 +195,11 @@ class ScriptHeader:
         return ScriptParamInput.from_dict(self.parameters)
 
     @classmethod
-    def read_from_file(cls , path : Path) -> ScriptHeader:
+    def read_from_file(cls, path: Path, *, strict: bool = False) -> ScriptHeader:
         """Parse YAML front-matter from *path* and return a populated :class:`ScriptHeader`.
 
-        On any read/parse failure a disabled header with an error description is
-        returned instead of raising.
+        Read or parse failures raise in strict mode. The menus use a disabled
+        header so an invalid script cannot break script discovery.
         """
         yaml_lines: list[str] = []
         try:
@@ -213,22 +213,34 @@ class ScriptHeader:
                     elif match := re.match(cls.header_pattern, stripped_line):
                         yaml_lines.append(match.group(1))
 
-            yaml_str = '\n'.join(line for line in yaml_lines)
-            kwargs = yaml.safe_load(yaml_str) or {}
+            yaml_str = '\n'.join(yaml_lines)
+            parsed = yaml.safe_load(yaml_str)
+            if strict and (not isinstance(parsed, dict) or not parsed.get('description')):
+                raise ValueError('A YAML header with a script description is required')
+            kwargs = parsed or {}
+            if not isinstance(kwargs, dict):
+                raise ValueError('Script header must be a YAML mapping')
             kwargs['description'] = kwargs.get('description') or path.name
+            return cls(**kwargs)
         except FileNotFoundError:
+            if strict:
+                raise
             kwargs = {
                 'disabled': True,
                 'content': f'file not found : {path}',
                 'description': 'file not found'
             }
         except yaml.YAMLError as e:
+            if strict:
+                raise ValueError(f'Invalid YAML header: {e}') from e
             kwargs = {
                 'disabled': True,
                 'content': f'YAML parsing error : {e}',
                 'description': 'YAML parsing error'
             }
         except Exception as e:
+            if strict:
+                raise
             kwargs = {
                 'disabled': True,
                 'content': f'read file error : {e}',
@@ -281,6 +293,8 @@ class ScriptParamInput:
         CLI prefix prepended to the value when building the command string.
     enum:
         Enumeration values for ``list``/``tuple``/``enum`` types.
+    sensitive:
+        Redact the value in the form and command preview, and exclude it from session reuse.
     """
     name: str
     type: ScriptParamType
@@ -291,6 +305,7 @@ class ScriptParamInput:
     max: Any = None
     prefix: str = ''
     enum: list[str] | None = None
+    sensitive: bool = False
 
     @classmethod
     def from_dict(cls, param_inputs: dict[str, dict[str, Any]]) -> list[ScriptParamInput]:
@@ -442,10 +457,23 @@ class ScriptRunner:
         TaskItem
             The newly created (not yet started) task item.
         """
+        from .command import ScriptCmd
+        from .identity import submission_fingerprint
+        from .param_schema import ScriptParamSchema
+        from .recorder import BackendTaskRecorder
+
         item = TaskItem(str(self.script), source='app')
-        params = kwargs | {'task_id': item.id, 'source': item.source}
-        item.set_script_cmd(self.script, params, mode, persist=False)
-        return item.register(queue)
+        params = {key: value for key, value in kwargs.items() if key != 'task_id'}
+        item.script_cmd = ScriptCmd(self.script, params | {'source': item.source}, mode)
+        schema = ScriptParamSchema.from_source(self.script)
+        fingerprint = None
+        if schema is not None:
+            effective = schema.signature_defaults | {
+                key: BackendTaskRecorder.coerce_argument(str(value))
+                for key, value in params.items() if key in schema.signature_names and str(value).strip()
+            }
+            fingerprint = submission_fingerprint(effective)
+        return item.register(queue, fingerprint=fingerprint)
 
     def preview_cmd(self , mode: Base.lit.RunScriptMode = 'shell' , **kwargs) -> str:
         """Return the command string that *would* be used to run the script, without executing it.
@@ -466,7 +494,7 @@ class ScriptRunner:
 
 
 def iter_runnable_scripts(items: Sequence[PathItem] | None = None) -> list[ScriptRunner]:
-    """Return pipeline scripts runnable on this machine (same filters as the interactive app)."""
+    """Return pipeline scripts runnable on this machine."""
     runners: list[ScriptRunner] = []
     if items is None:
         items = PathItem.iter_folder(PATH.scpt, min_level=0, max_level=2)

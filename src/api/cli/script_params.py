@@ -1,175 +1,150 @@
-"""CLI prompts for script parameters defined in ScriptHeader YAML."""
+"""Edit and confirm CLI script parameters before submitting a task."""
 from __future__ import annotations
 
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from src.proj.log import Logger
 from src.api.cli.ask import AskFlag, AskFor
-from src.api.cli.prompts import prompt_confirm
+from src.ops.tasks.param_schema import ScriptParamSchema
+from src.ops.tasks.script import ScriptHeader, ScriptParamInput
+from src.proj.log import Logger
 from src.proj.util.script.param_codec import (
     coerce_cli_input,
-    default_value,
-    format_default,
     is_options_type_spec,
     resolve_options,
     resolve_param_type,
 )
-from src.ops.tasks.param_schema import ScriptParamSchema
+from src.shared.commands import format_python_command
 
-__all__ = ['prompt_script_kwargs', 'run_script_interactive']
+__all__ = ['prompt_script_kwargs', 'reusable_script_kwargs', 'run_script_interactive']
 
-
-def _print_param_summary(
-    schema: ScriptParamSchema,
-    *,
-    preset: dict[str, Any],
-) -> None:
-    Logger.stdout('Script parameters:', color='lightcyan')
-    for param in schema.params:
-        if param.name in preset:
-            Logger.stdout(
-                f'{param.name}: {preset[param.name]!r} (fixed)',
-                indent=1,
-            )
-            continue
-        sig_default = schema.sig_default(param.name)
-        required_note = ' (required)' if param.required else ''
-        Logger.stdout(
-            f'{param.name}{required_note}: {param.desc or param.name} — default {format_default(param, sig_default)}',
-            indent=1,
-        )
+_RUN = 'Run script'
+_PREVIEW = 'Preview command'
+_RESET = 'Restore current defaults'
+_REUSE = 'Reuse last submission in this session'
+_EXECUTION_FIELDS = frozenset({
+    'email', 'source', 'task_id', 'run_id', 'request_id', 'submission_id', 'continuation_id',
+})
+_SENSITIVE_WORDS = frozenset({'password', 'passwd', 'secret', 'token', 'credential'})
 
 
-def _is_missing_required_default(param: Any, schema: ScriptParamSchema) -> bool:
-    if not param.required:
-        return False
-    return schema.effective_default(param) in (None, '')
-
-
-def _build_default_kwargs(
-    schema: ScriptParamSchema,
-    *,
-    preset: dict[str, Any],
-) -> dict[str, Any]:
-    kwargs = dict(preset)
-    for param in schema.params:
-        if param.name in kwargs:
-            continue
-        value = schema.effective_default(param)
-        if param.required and value in (None, ''):
-            raise ValueError(f'Required parameter [{param.name}] has no default')
-        kwargs[param.name] = value
-    return kwargs
-
-
-def _prompt_param_value(
-    schema: ScriptParamSchema,
-    param_name: str,
-    *,
-    force_input: bool = False,
-) -> AskFlag[Any]:
-    param = next(p for p in schema.params if p.name == param_name)
-    sig_default = schema.sig_default(param.name)
-    ptype = resolve_param_type(param.type, enum=param.enum)
-    title = param.desc or param.name.replace('_', ' ').title()
-    default_display = format_default(param, sig_default)
-
-    if isinstance(ptype, list) or ptype is bool:
-        options = resolve_options(param, refresh=True)
-        if not options:
-            options = [True, False] if ptype is bool else list(ptype)
-        flag = AskFor.Options(
-            options,
-            confirm=False,
-            multiple=False,
-            use_checkbox=True if is_options_type_spec(param.type) else None,
-            title=title,
-            print_options=False,
-            help_description=param.desc or f'Value for script parameter [{param.name}].',
-        )
-        if not flag.valid:
-            return flag
-        if flag.result is None:
-            return AskFlag('invalid')
-        return AskFlag('valid').set_result([flag.result])
-
-    empty_hint = 'empty for default' if not force_input else 'required'
-    extra_hint = (
-        ''
-        if force_input
-        else '; null/none → None; "" or \'\' → empty string'
+def _sensitive(param: ScriptParamInput) -> bool:
+    name = param.name.lower()
+    return param.sensitive or name == 'apikey' or name.endswith('api_key') or bool(
+        _SENSITIVE_WORDS.intersection(name.split('_'))
     )
+
+
+def reusable_script_kwargs(schema: ScriptParamSchema, submitted: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep only business parameters that this process may offer for explicit reuse."""
+    return {
+        param.name: submitted[param.name]
+        for param in schema.params
+        if param.name in submitted and param.name.lower() not in _EXECUTION_FIELDS and not _sensitive(param)
+    }
+
+
+def _defaults(schema: ScriptParamSchema, fixed: Mapping[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for param in schema.params:
+        if param.name in fixed:
+            continue
+        try:
+            values[param.name] = schema.effective_default(param)
+        except (TypeError, ValueError):
+            values[param.name] = None
+    return values | dict(fixed)
+
+
+def _display(param: ScriptParamInput, value: Any) -> str:
+    return '[redacted]' if _sensitive(param) and value is not None else repr(value)
+
+
+def _allows_none(schema: ScriptParamSchema, param: ScriptParamInput) -> bool:
+    default = schema.sig_default(param.name)
+    return not param.required and (default is None or (default is inspect.Parameter.empty and param.default is None))
+
+
+def _invalid_value(schema: ScriptParamSchema, param: ScriptParamInput, value: Any) -> str | None:
+    if value is None:
+        return None if _allows_none(schema, param) else 'a value is required'
+    if isinstance(value, str) and not value.strip():
+        return 'a value is required' if param.required else None
+    if is_options_type_spec(param.type):
+        try:
+            choices = resolve_options(param, refresh=True)
+        except ValueError:
+            return 'cannot refresh choices, try again'
+        return None if value in choices else 'the option is no longer available'
+    value_type = resolve_param_type(param.type, enum=param.enum)
+    if isinstance(value_type, list):
+        return None if value in value_type else 'select an allowed option'
+    if value_type is float:
+        valid_type = type(value) in (int, float)
+    else:
+        valid_type = type(value) is value_type
+    if not valid_type:
+        return f'expected {value_type.__name__}'
+    if value_type in (int, float):
+        if param.min is not None and value < param.min:
+            return f'must be at least {param.min}'
+        if param.max is not None and value > param.max:
+            return f'must be at most {param.max}'
+    return None
+
+
+def _prompt_value(schema: ScriptParamSchema, param: ScriptParamInput, value: Any) -> AskFlag[Any]:
+    title = f'{param.desc or param.name} (current: {_display(param, value)})'
+    if is_options_type_spec(param.type):
+        try:
+            options = resolve_options(param, refresh=True)
+        except ValueError as exc:
+            Logger.warning(str(exc))
+            return AskFlag('invalid')
+    else:
+        value_type = resolve_param_type(param.type, enum=param.enum)
+        options = resolve_options(param, refresh=True) if isinstance(value_type, list) or value_type is bool else None
+    if options is not None:
+        if _allows_none(schema, param) and None not in options:
+            options = [None, *options]
+        if not options:
+            Logger.warning(f'[{param.name}] has no available options.')
+            return AskFlag('invalid')
+        return AskFor.Options(options, confirm=False, multiple=False, use_checkbox=True, title=title,
+                              print_options=False, help_description=param.desc)
     while True:
-        flag = AskFor.String(
-            title=f'{title} (default: {default_display}; {empty_hint}{extra_hint})',
-            help_description=param.desc or f'Enter a value for [{param.name}].',
-        )
+        flag = AskFor.String(title=f'{title} (empty keeps the current value)', masked=_sensitive(param),
+                             help_description=param.desc or f'Enter a value for [{param.name}].')
         if not flag.valid:
             return flag
         assert flag.result is not None
-        raw = flag.result
         try:
-            value = coerce_cli_input(
-                param,
-                raw,
-                sig_default=sig_default,
-                force_input=force_input,
-            )
+            selected = (coerce_cli_input(param, flag.result, sig_default=schema.sig_default(param.name))
+                        if flag.result.strip() else value)
         except (TypeError, ValueError) as exc:
-            Logger.error(f'Invalid value for [{param.name}]: {exc}')
+            Logger.error(f'Invalid value for [{param.name}]' if _sensitive(param) else f'[{param.name}]: {exc}')
             continue
-        if force_input and value in (None, ''):
-            Logger.error(f'[{param.name}] is required')
+        if error := _invalid_value(schema, param, selected):
+            Logger.error(f'[{param.name}]: {error}.')
             continue
-        return AskFlag('valid').set_result([value])
+        return AskFlag('valid').set_result([selected])
 
 
-def _prompt_required_params(
-    schema: ScriptParamSchema,
-    *,
-    preset: dict[str, Any],
-    skip: frozenset[str],
-) -> AskFlag[dict[str, Any]]:
-    kwargs = dict(preset)
-    for param in schema.params:
-        if param.name in kwargs or param.name in skip:
-            continue
-        if not _is_missing_required_default(param, schema):
-            continue
-        flag = _prompt_param_value(schema, param.name, force_input=True)
-        if not flag.valid:
-            return flag
-        kwargs[param.name] = flag.result
-    return AskFlag('valid').set_result([kwargs])
+def _preview(schema: ScriptParamSchema, values: Mapping[str, Any]) -> None:
+    from src.ops.tasks.recorder import BackendTaskRecorder
 
-
-def _prompt_sequential_kwargs(
-    schema: ScriptParamSchema,
-    *,
-    preset: dict[str, Any],
-    skip: frozenset[str],
-) -> AskFlag[dict[str, Any]]:
-    kwargs = dict(preset)
-    for param in schema.params:
-        if param.name in kwargs or param.name in skip:
-            continue
-        force_input = _is_missing_required_default(param, schema)
-        flag = _prompt_param_value(schema, param.name, force_input=force_input)
-        if not flag.valid:
-            return flag
-        kwargs[param.name] = flag.result
-
-    for param in schema.params:
-        if param.name in kwargs:
-            continue
-        if param.required:
-            Logger.error(f'Required parameter [{param.name}] was not provided')
-            return AskFlag('invalid')
-        kwargs[param.name] = default_value(param, schema.sig_default(param.name))
-
-    return AskFlag('valid').set_result([kwargs])
+    secrets = {param.name for param in schema.params if _sensitive(param)}
+    arguments = []
+    for name, value in values.items():
+        if name in secrets:
+            value = '<redacted>'
+        elif isinstance(value, str) and (not value or BackendTaskRecorder.coerce_argument(value) != value):
+            value = repr(value)
+        arguments.append(f'--{name}={value}')
+    command = format_python_command(schema.script_path, args=arguments, module='src.shared.python_script')
+    Logger.stdout(command, vb_level=0)
 
 
 def prompt_script_kwargs(
@@ -177,54 +152,73 @@ def prompt_script_kwargs(
     *,
     preset: dict[str, Any] | None = None,
     skip: frozenset[str] = frozenset(),
+    previous: Mapping[str, Any] | None = None,
     help_description: str = '',
     extra_help_lines: tuple[str, ...] = (),
 ) -> AskFlag[dict[str, Any]]:
-    """Collect kwargs for a script via default-or-customize CLI flow."""
+    """Show current values and accept only an explicit, freshly validated submission."""
     if not AskFor.check_interactive():
         return AskFlag('exit')
 
-    preset_values = dict(preset or {})
-    param_names = [param.name for param in schema.params if param.name not in preset_values]
-    param_help = {
-        param.name: param.desc
-        for param in schema.params
-        if param.name not in preset_values and param.desc
-    }
-    with AskFor._help_scope(
-        title='Script parameters',
-        help_description=help_description or 'Configure how the script should run.',
-        options=param_names,
-        option_help=param_help,
-        extra_lines=extra_help_lines,
-    ):
-        _print_param_summary(schema, preset=preset_values)
+    fixed = dict(preset or {})
+    prior = reusable_script_kwargs(schema, previous or {})
+    fields = {param.name: param for param in schema.params}
+    edits = {f'Edit {param.name}': param for param in schema.params
+             if param.name not in fixed and param.name not in skip}
+    edit_help = {label: param.desc for label, param in edits.items()}
+    values = _defaults(schema, fixed)
+    needs_selection: set[str] = set()
+    # Standalone tools such as model comparison have their own argparse grammar.
+    standalone = schema.script_path.is_file() and ScriptHeader.read_from_file(schema.script_path).entrypoint == 'standalone'
+    choices = [_RUN, *([] if standalone else [_PREVIEW]), _RESET, *([_REUSE] if prior else []), *edits]
 
-        required_flag = _prompt_required_params(schema, preset=preset_values, skip=skip)
-        if not required_flag.valid or required_flag.result is None:
-            return required_flag
-        preset_values = required_flag.result
-
-        remaining = [
-            param.name
-            for param in schema.params
-            if param.name not in preset_values and param.name not in skip
-        ]
-        if not remaining:
-            return AskFlag('valid').set_result([preset_values])
-
-        use_defaults = prompt_confirm('Use default parameters for the remaining fields?', default=True)
-        if use_defaults is None:
+    while True:
+        for param in schema.params:
+            note = ' (fixed)' if param.name in fixed else ' (required)' if param.required else ''
+            Logger.stdout(f'{param.name}{note} = {_display(param, values[param.name])}', indent=1, vb_level=0)
+        choice = AskFor.Options(
+            choices, confirm=False, multiple=False, title='Script parameters',
+            help_description=help_description or 'Edit the current values, preview the command, or run the script.',
+            option_help=edit_help, extra_help_lines=extra_help_lines,
+        )
+        if choice.exit:
             return AskFlag('exit')
-        if use_defaults:
-            try:
-                kwargs = _build_default_kwargs(schema, preset=preset_values)
-            except ValueError as exc:
-                Logger.error(str(exc))
-                return AskFlag('invalid')
-            return AskFlag('valid').set_result([kwargs])
-
-        return _prompt_sequential_kwargs(schema, preset=preset_values, skip=skip)
+        if not choice.valid or choice.result is None:
+            continue
+        action = choice.result
+        if action == _PREVIEW:
+            _preview(schema, values)
+        elif action == _RESET:
+            values = _defaults(schema, fixed)
+            needs_selection.clear()
+        elif action == _REUSE:
+            values = _defaults(schema, fixed)
+            needs_selection.clear()
+            for name, value in prior.items():
+                if name in fixed or name in skip:
+                    continue
+                if reason := _invalid_value(schema, fields[name], value):
+                    needs_selection.add(name)
+                    Logger.warning(f'Previous value for [{name}]: {reason}. Select a new value.')
+                else:
+                    values[name] = value
+        elif action == _RUN:
+            errors = {
+                param.name: _invalid_value(schema, param, values[param.name]) for param in schema.params
+                if param.name not in skip
+            }
+            errors.update(dict.fromkeys(needs_selection, 'select a new value'))
+            if not any(errors.values()):
+                return AskFlag('valid').set_result([values])
+            for name, reason in errors.items():
+                if reason:
+                    Logger.warning(f'[{name}]: {reason}.')
+        else:
+            param = edits[action]
+            selected = _prompt_value(schema, param, values[param.name])
+            if selected.valid:
+                values[param.name] = selected.result
+                needs_selection.discard(param.name)
 
 
 def run_script_interactive(
@@ -233,7 +227,7 @@ def run_script_interactive(
     preset: dict[str, Any] | None = None,
     main: Callable[..., Any] | None = None,
 ) -> AskFlag[dict[str, Any]]:
-    """Load a pipeline script, prompt for kwargs, execute when valid."""
+    """Load a pipeline script, edit its parameters, and execute on submission."""
     from src.ops.tasks import ScriptRunner
     from src.shared.dynamic_import import dynamic_modules
 

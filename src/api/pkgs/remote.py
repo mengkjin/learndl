@@ -37,12 +37,15 @@ class RemoteAPI:
 
     @classmethod
     def submit(cls, operation: str, *, parameters: dict[str, object] | None = None,
-               prefer_ssh: bool = True, expected_host: str | None = None) -> Delivery:
+               prefer_ssh: bool = True, expected_host: str | None = None,
+               request_id: str | None = None, try_local: bool = False) -> Delivery:
         """Submit one registered request for the currently paired server."""
         client = OperationsClient(Config.load())
         if expected_host is not None and expected_host != client.peer.server:
             raise ProtocolError('Remote target does not match the pairing')
-        return client.submit(operation, parameters=parameters, prefer_ssh=prefer_ssh)
+        return client.submit(
+            operation, parameters=parameters, prefer_ssh=prefer_ssh, request_id=request_id, try_local=try_local,
+        )
 
     @classmethod
     def local_analysis(cls, parameters: dict[str, object], *, expected_host: str) -> dict[str, object] | None:
@@ -52,13 +55,20 @@ class RemoteAPI:
         return client.local_analysis(parameters)
 
     @classmethod
-    def result(cls, request_id: str, *, expected_host: str) -> dict[str, object]:
+    def result(cls, request_id: str, *, expected_host: str, lookup_remote: bool = False) -> dict[str, object]:
         client = OperationsClient(Config.load())
         if expected_host != client.peer.server:
             raise ProtocolError('Remote target does not match the pairing')
-        result = client.query(request_id)
+        try:
+            result = client.query(request_id, lookup_remote=lookup_remote)
+        except FileNotFoundError:
+            if not lookup_remote:
+                raise
+            return {'request_id': request_id, 'status': 'uncertain', 'receipt': None, 'retry_channels': (),
+                    'reason': 'original_request_not_found'}
         return {'request_id': result['request_id'], 'status': result['status'], 'receipt': result['receipt'],
-                'retry_channels': result['retry_channels'], 'local_report': result.get('local_report'),
+                'reason': result.get('reason'), 'retry_channels': result['retry_channels'],
+                'local_report': result.get('local_report'),
                 'training_deliveries': result.get('training_deliveries', [])}
 
     @classmethod

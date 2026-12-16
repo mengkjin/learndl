@@ -9,19 +9,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from src.api.task_monitor.resources import sample_resources
+from src.shared.resource.host import sample_resources
 
 
 class MonitorResourcesTest(unittest.TestCase):
     def setUp(self):
         self.stack = __import__('contextlib').ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch('src.api.task_monitor.resources.psutil.virtual_memory',
+        self.stack.enter_context(patch('src.shared.resource.host.psutil.virtual_memory',
                                       return_value=MagicMock(total=1000, available=400, percent=60)))
-        self.stack.enter_context(patch('src.api.task_monitor.resources.psutil.cpu_percent', return_value=0))
-        self.stack.enter_context(patch('src.api.task_monitor.resources.psutil.disk_usage',
+        self.stack.enter_context(patch('src.shared.resource.host.psutil.cpu_percent', return_value=0))
+        self.stack.enter_context(patch('src.shared.resource.host.psutil.disk_usage',
                                       return_value=MagicMock(used=250, total=1000, percent=25)))
-        self.completed = self.stack.enter_context(patch('src.api.task_monitor.resources.subprocess.run'))
+        self.completed = self.stack.enter_context(patch('src.shared.resource.host.subprocess.run'))
 
     def test_multiple_gpus_and_real_zero(self):
         self.completed.return_value.stdout = '0, NVIDIA A, 1024, 4096, 0\n1, NVIDIA B, 4096, 8192, 90\n'
@@ -67,7 +67,7 @@ class MonitorResourcesTest(unittest.TestCase):
 
     def test_resource_cache_reuses_sample_within_refresh_interval(self):
         from src.api.task_monitor.web_api import TaskCenter
-        from src.api.task_monitor.resources import ResourceSnapshot
+        from src.shared.resource.host import ResourceSnapshot
         from time import time
         center = TaskCenter(repository=object())
         sample = ResourceSnapshot(time(), None, None, None, (), ())

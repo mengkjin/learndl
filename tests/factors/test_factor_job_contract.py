@@ -71,8 +71,8 @@ class FactorJobContractTest(TestCase):
         })
         dates = Dates([20240102, 20240103])
         db = SimpleNamespace(path=Mock(), load=Mock(return_value=pd.DataFrame()), save=Mock(return_value=True))
-        with (patch('src.res.factor.calculator.factor_calc.DB', new=db),
-              patch('src.res.factor.calculator.factor_calc.output_lock', return_value=nullcontext())):
+        with (patch('src.res.factor.calculator.publication.DB', new=db),
+              patch('src.res.factor.calculator.publication.output_lock', return_value=nullcontext())):
             written = FactorCalculator.update_periodic_stats(
                 cast(FactorCalculator, calc), 'daily', dates, overwrite=True,
             )
@@ -113,7 +113,7 @@ class FactorJobContractTest(TestCase):
             calc.db_src = 'stock_factor'
             calc.db_key = 'fixture'
             calc.return_value = pd.DataFrame({'secid': [1, 1], 'fixture': [2., 3.]})
-            with (patch('src.res.factor.calculator.factor_calc.DB', new=SimpleNamespace(path=Mock(return_value=path),
+            with (patch('src.res.factor.calculator.publication.DB', new=SimpleNamespace(path=Mock(return_value=path),
                                                                                        save=Mock()))):
                 with self.assertRaisesRegex(ValueError, 'Incomplete cross-section'):
                     StockFactorCalculator.calc_and_deploy(cast(StockFactorCalculator, calc), 20240102, overwrite=True)

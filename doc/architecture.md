@@ -13,7 +13,7 @@
 | `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
 | `src/ops/rollback/` | 跨域数据回滚、重算和验证。调度层管理回滚期间的任务准入 |
 | `src/ops/` | 手动任务与自动调度、Watchdog、终端启动、版本维护和成果交付 |
-| `src/api/` | 公共 API、交互端点约定、CLI（`cli/`）和应用。Streamlit 组件归入 `interactive/ui/` 和 `interactive/widgets/` |
+| `src/api/` | 公共 API、交互端点约定、CLI（`cli/`）、项目控制台（`learndl_monitor/`）和任务中心（`task_monitor/`） |
 | `configs/`、`scripts/`、`runs/` | 配置协议、用户脚本和已安装入口。版本补丁保持已发布路径及内容 |
 | `tests/`、`doc/`、`.resources/` | 按领域整理测试，文档与资源各自管理 |
 
@@ -44,5 +44,13 @@
 | `src.api.calls`、`src.proj.util.cli` 的交互组件 | `src.api.cli` |
 | `src.proj.util.shell.Shell` | `src.ops.terminal.Shell` |
 | 通用进程、Git 和脚本上下文 | `src.shared.process`、`src.shared.git`、`src.shared.python_script` |
+| `src.api.task_monitor.resources` | `src.shared.resource.host` |
+| `src.api.util.contract`、`src.api.util.direct_call` | `src.api.contract`、`src.api.cli.base` |
+| `src.api.interactive.util`、`src.api.util.st_frontend` | 研究工作台已退役。脚本参数由 `src.api.cli.script_params` 处理 |
+| `src.data.util.classes` | `src.data.containers` |
+| `src.res.factor.util` | `src.res.factor.core` |
+| `src.res.model.util` | `src.res.model.runtime` |
+| `src.res.trading.util.trade_suggestion` | `src.res.trading.trade_suggestion` |
+| `src.ops.version_autofix` | `src.ops.version_patch` |
 
-v0.8.0 删除 `src.automation`。部署前更新仓库外脚本和 Notebook，排空旧任务并停止旧触发器，再重新安装生产服务。旧任务库原位读取，历史命令和堆栈保留原文。旧服务快照随对应 Git 版本用于回退。跨契约发布、排空及回退见[生产升级流程](../configs/automation/README.md#从-v0733-迁移到远程科研契约)。
+v0.8.0 删除 `src.automation` 及 119 个旧导入转发文件。CLI 使用 `python cli.py` 或 `python -m src.api.cli`。部署前更新仓库外脚本和 Notebook，排空旧任务并停止旧触发器，再重新安装生产服务。旧任务库原位读取，历史命令和堆栈保留原文。旧服务快照随对应 Git 版本用于回退。跨契约发布、排空及回退见[生产升级流程](../configs/automation/README.md#从-v0733-迁移到远程科研契约)。

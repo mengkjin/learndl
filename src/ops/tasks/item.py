@@ -41,7 +41,7 @@ class TaskItem:
         ``'error'``, or ``'killed'``.
     source:
         How the task was launched: ``'py'`` (direct Python), ``'app'``
-        (Streamlit UI), or ``'bash'`` (shell).
+        (script runner), or ``'bash'`` (shell).
     pid:
         OS process ID once the subprocess has started.
     start_time, end_time:
@@ -55,7 +55,7 @@ class TaskItem:
     exit_error:
         Traceback or error description on failure.
     task_id:
-        Auto-computed on ``__post_init__``; equals ``id``.
+        Stored execution ID, including any suffix assigned at registration.
     """
     script : str
     cmd : str = ''
@@ -79,9 +79,7 @@ class TaskItem:
             assert '@' not in self.script , f'script must not contain @, but got {self.script}'
         self.source = self.source.lower() if self.source else 'py'
         if self.task_id is None:
-            self.task_id = self.id
-        else:
-            assert self.id.endswith(self.task_id) , f'task_id must be the same as id, but got {self.task_id} and {self.id}'
+            self.task_id = self.base_id
         self._task_db = None
         self._queue: TaskQueue | None = None
         self.script_cmd = None
@@ -160,9 +158,14 @@ class TaskItem:
         return int(self.create_time)
 
     @property
+    def base_id(self) -> str:
+        """Return the script and creation second used when reserving a new ID."""
+        return f"{self.relative}@{self.time_id}" if self.script else ''
+
+    @property
     def id(self) -> str:
-        """Unique task identifier: ``'<relative_script>@<time_id>'``, or ``''`` for anonymous tasks."""
-        return f"{str(self.relative)}@{self.time_id}" if self.script else ''
+        """Return the persisted execution ID."""
+        return self.task_id or ''
 
     @property
     def format_path(self) -> str:
@@ -202,7 +205,7 @@ class TaskItem:
 
     @classmethod
     def create(cls, script : Base.strPath | None = None , task_db : TaskDatabase | None = None , source : RunSource | None = None ,
-               queue : TaskQueue | bool | None = None) -> TaskItem:
+               queue : TaskQueue | bool | None = None, *, fingerprint: str | None = None) -> TaskItem:
         """Factory: create and persist a new :class:`TaskItem`.
 
         Parameters
@@ -237,21 +240,21 @@ class TaskItem:
         else:
             item = cls(str(script) , source = source)
         item.set_task_db(queue.task_db if isinstance(queue, TaskQueue) else task_db)
-        return item.register(queue)
+        return item.register(queue, fingerprint=fingerprint)
 
-    def register(self, queue: TaskQueue | bool | None = None) -> TaskItem:
+    def register(self, queue: TaskQueue | bool | None = None, *, fingerprint: str | None = None) -> TaskItem:
         """Persist this execution and its queue link before updating the UI cache."""
         from .queue import TaskQueue
 
         if isinstance(queue, TaskQueue):
             self.set_task_db(queue.task_db)
-            self.task_db.new_task(self, queue_id=queue.queue_id)
+            self.task_db.new_task(self, queue_id=queue.queue_id, fingerprint=fingerprint)
             self.set_queue(queue)
             queue._remember(self)
         else:
             self.set_task_db()
             queue_id = self.task_db.active_queue() if queue else None
-            self.task_db.new_task(self, queue_id=queue_id)
+            self.task_db.new_task(self, queue_id=queue_id, fingerprint=fingerprint)
         return self
 
     @classmethod

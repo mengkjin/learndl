@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src.proj import Proj, Logger
-from src.ops.tasks import ScriptTool
+from src.ops.tasks import AutoRunTask, ScriptTool
 
 
 script_tool = ScriptTool('train_rl_experiment')
@@ -42,7 +42,7 @@ def main(
     from src.res.rl_experimental.experiment import run_experiment
     from src.ops.scheduling.rl_experiment import parse_config
 
-    task = script_tool.autorun_task
+    task = AutoRunTask.current()
     if no_email:
         task.kwargs['email'] = False
     # ScriptTool sets the working directory to the project root.
