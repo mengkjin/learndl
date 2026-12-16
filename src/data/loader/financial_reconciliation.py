@@ -142,13 +142,22 @@ def corroborated_values(
         shares = _visible_filings(balance, candidates, date, ['total_share'])
         if shares.empty:
             return pd.Series(dtype=float)
-        # Both line items must describe the same consolidated disclosure.
+        # A revenue-only restatement can leave the original balance sheet intact.
+        # Require the same issuer and original announcement. Never reach past
+        # a newer balance sheet, or use this exception for EPS or cash flows.
         join_keys = [*_KEYS, 'f_ann_date']
         if 'ts_code' in filings and 'ts_code' in shares:
             join_keys.append('ts_code')
         shares = shares[join_keys + ['total_share']].drop_duplicates()
         shares = shares.loc[~shares.duplicated(_KEYS, keep=False)]
-        filings = filings.merge(shares, on=join_keys, how='inner')
+        if field == 'revenue_ps':
+            filings = filings.merge(shares, on=[key for key in join_keys if key != 'f_ann_date'],
+                                    suffixes=('', '_balance'), how='inner')
+            same = filings.f_ann_date_balance.eq(filings.f_ann_date)
+            original = filings.f_ann_date_balance.eq(filings.ann_date)
+            filings = filings.loc[same | (original & filings.f_ann_date.gt(filings.ann_date))]
+        else:
+            filings = filings.merge(shares, on=join_keys, how='inner')
     filings = filings.assign(_reference=_reference(filings, field))
     # Do not filter away a conflicting statement version just because one row matches.
     keys = [*_KEYS, 'ts_code'] if 'ts_code' in filings else _KEYS

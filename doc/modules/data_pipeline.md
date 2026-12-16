@@ -253,6 +253,17 @@ movement reconcile. A blank section on both sides of financing and
 missing interest are left unavailable. Vendor observations remain
 accessible via explicit `indi@fcff@acc` and `indi@fcfe@acc` queries.
 
+The free cash flow reader applies reviewed fields to the matching actual
+disclosure. A later field-only review without a matching statement blocks
+that input until a compatible filing arrives. Excluded or withdrawn financing
+lines cannot count as zero. For equally ranked rows, a missing interest
+expense can be recovered from a single nonnegative amount only if revenue,
+finance costs, total profit and net income are present and identical, with
+matching income tax (including shared missingness). Zero and blank financing
+details or FX adjustments are equivalent only when each candidate reconciles.
+Unresolved tax inputs block FCFF, financing inputs block FCFE and interest
+blocks both. FCF remains available when its own two inputs are valid.
+
 [Issuer history](../../.resources/default_data/mapping/financial/issuer_history.csv) bridges reports for periods before the successor listing. Financial queries use the old ID until listing and the successor ID from listing. The trading universe and quotes keep their own identities.
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.

@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 
 from src.data.loader import financial_data as fin
+from src.data.loader.financial_supplements import FinancialSupplements
 from src.data.loader.free_cash_flow import free_cash_flow
+from src.proj import PATH
 
 __all__ = []
 
@@ -40,6 +44,101 @@ class FreeCashFlowTest(unittest.TestCase):
         self.assertTrue(pd.isna(free_cash_flow(self.cash, self.income.assign(ann_date=20241031)).at[1, 'fcfe']))
         self.assertTrue(pd.isna(free_cash_flow(self.cash, self.income.assign(fin_exp_int_exp=np.nan)).at[1, 'fcfe']))
         self.assertTrue(pd.isna(free_cash_flow(self.cash, self.income.assign(income_tax=51.)).at[1, 'fcff']))
+
+    def test_inventisbio_applies_reviewed_interest_and_tax_at_disclosure(self):
+        period, disclosed, secid = 20210331, 20220706, 688382
+        filing = dict(secid=secid, ts_code='688382.SH', update_flag='1', report_type='1', comp_type='1',
+                      f_ann_date=disclosed)
+        income = pd.DataFrame([dict(filing, ann_date=day, fin_exp_int_exp=amount,
+                                    total_profit=-66896446.99, income_tax=np.nan)
+                               for day, amount in [(20220624, 317256.21), (disclosed, -317256.21)]])
+        cash = pd.DataFrame([dict(filing, n_cashflow_act=-69725301.41, c_pay_acq_const_fiolta=9750570.07,
+                                  n_cashflow_inv_act=-9750570.07, n_cash_flows_fnc_act=-2377698.74,
+                                  oth_cashpay_ral_fnc_act=2377698.74, stot_cashout_fnc_act=2377698.74,
+                                  eff_fx_flu_cash=4403683.47, n_incr_cash_cash_equ=-77449886.75,
+                                  c_cash_equ_beg_period=1031926198.11, c_cash_equ_end_period=954476311.36)])
+        with (patch.object(fin.CF, 'get', return_value=cash),
+              patch.object(fin.IS, 'get', return_value=income),
+              patch.object(fin.IS, 'gets', return_value=income.assign(end_date=period).set_index('end_date')),
+              patch.object(fin, '_warn_pit_conflict') as warn,
+              fin.financial_observation_cache()):
+            self.assertTrue(fin._free_cash_flow_at(20220705, (period,)).empty)
+            result = fin._free_cash_flow_at(disclosed, (period,))
+            self.assertEqual(result.index.tolist(), [(secid, period)])
+            np.testing.assert_allclose(result[['fcff', 'fcfe']].to_numpy(), [[-79475871.48, -79793127.69]],
+                                       atol=.005, rtol=0)
+            for field, value in [('fin_exp_int_exp', 317256.21), ('income_tax', 0.)]:
+                self.assertTrue(fin.IS.acc(field, 20220705, 8).empty)
+                self.assertEqual(fin.IS.acc(field, disclosed, 8).at[(secid, period), field], value)
+            warn.assert_not_called()
+
+    def _snapshot(self, cash, income, supplements=None, date=20241030) -> pd.Series:
+        def statement(frame):
+            return frame.rename(columns={'ann_date': 'f_ann_date'}).assign(
+                secid=1, update_flag='1', ts_code='000001.SZ', comp_type='1', report_type='1')
+
+        with (patch.object(fin.CF, 'get', return_value=statement(cash)),
+              patch.object(fin.IS, 'get', return_value=statement(income)),
+              patch.object(fin.FDataAccess, 'supplements', supplements)):
+            result = fin._free_cash_period(20240930, date)
+            self.assertEqual(result.index.tolist(), [(1, 20240930)])
+            return result.iloc[0]
+
+    def test_sparse_interest_requires_matching_income_evidence(self):
+        income = self.income.assign(revenue=250., fin_exp=8., n_income=40.)
+        sparse = income.assign(fin_exp_int_exp=np.nan)
+        with patch.object(fin, '_warn_pit_conflict') as warn:
+            for variants in ([income, sparse], [sparse, income]):
+                result = self._snapshot(self.cash, pd.concat(variants))
+                self.assertEqual(result.to_dict(), dict(fcf=80., fcff=78., fcfe=65.))
+            warn.assert_not_called()
+            for other in (sparse.assign(revenue=249.), sparse.assign(n_income=np.nan),
+                          sparse.assign(fin_exp=7.), income.assign(fin_exp_int_exp=-10.)):
+                result = self._snapshot(self.cash, pd.concat([income, other]))
+                self.assertEqual(result.fcf, 80.)
+                self.assertTrue(pd.isna(result.fcff) and pd.isna(result.fcfe))
+            warn.assert_called_with('income', 'fin_exp_int_exp', 1, 20240930, 20241030, ('-10.0', '10.0'))
+            later = sparse.assign(ann_date=20241031)
+            self.assertTrue(pd.isna(self._snapshot(self.cash, pd.concat([income, later]), date=20241031).fcfe))
+
+    def test_reconcile_zero_only_after_cash_checks_and_block_only_dependents(self):
+        cash = self.cash.assign(c_recp_cap_contrib=0.)
+        blank = cash.assign(c_recp_cap_contrib=np.nan)
+        with patch.object(fin, '_warn_pit_conflict') as warn:
+            for variants in ([cash, blank], [blank, cash]):
+                self.assertEqual(self._snapshot(pd.concat(variants), self.income).fcfe, 65.)
+            warn.assert_not_called()
+            for variants in (pd.concat([cash, blank]).assign(c_cash_equ_end_period=99.),
+                             pd.concat([cash, cash.assign(c_recp_cap_contrib=3.)])):
+                result = self._snapshot(variants, self.income)
+                self.assertEqual((result.fcf, result.fcff), (80., 78.))
+                self.assertTrue(pd.isna(result.fcfe))
+            self.assertEqual(warn.call_count, 2)
+            tax = pd.concat([self.income, self.income.assign(income_tax=11.)])
+            result = self._snapshot(cash, tax)
+            self.assertTrue(pd.isna(result.fcff))
+            self.assertEqual(result.fcfe, 65.)
+
+    def test_reviewed_fields_follow_filing_dates_and_withdrawals_cannot_be_zero(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for table, field, value in [('income', 'fin_exp_int_exp', 12.), ('cashflow', 'c_recp_cap_contrib', 'withdrawn')]:
+                PATH.dump_json({
+                    'scope': {'secid': 1, 'end_date': 20240930, 'ann_date': 20241030},
+                    'source': 'reviewed filing',
+                    'fields': {field: {'value': value, 'vendor_ann_dates': [20241029]}},
+                }, root / table / '1.json')
+            supp = FinancialSupplements(root, {'income': 'f_ann_date', 'cashflow': 'f_ann_date'})
+            cash = self.cash.assign(c_recp_cap_contrib=0.)
+            def versions(frame):
+                return pd.concat([frame.assign(ann_date=d) for d in [20241029, 20241030, 20241031]])
+
+            before, current, after = [self._snapshot(versions(cash), versions(self.income), supp, d)
+                                      for d in (20241029, 20241030, 20241031)]
+            self.assertTrue(pd.isna(before.fcff) and pd.isna(before.fcfe))
+            self.assertEqual(current.fcff, 77.6)
+            self.assertTrue(pd.isna(current.fcfe))
+            self.assertEqual(after.to_dict(), dict(fcf=80., fcff=78., fcfe=65.))
 
     def test_one_sided_empty_financing_requires_two_reconciliations(self):
         one_side = self.cash.assign(stot_cash_in_fnc_act=np.nan, c_recp_borrow=np.nan, proc_issue_bonds=np.nan,

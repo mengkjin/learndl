@@ -1,0 +1,88 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20221231,
+        "ann_date": 20230401
+      },
+      "published_at": "2023-03-31",
+      "source": "原年报合并利润表，2022 年营业收入 8160945922.95 元 / 年报期末股本 1225800000 股，保留四位小数 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8944338&stockid=833819",
+      "fields": {
+        "revenue_ps": {
+          "value": 6.6576
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20221231,
+        "ann_date": 20260110
+      },
+      "published_at": "2026-01-09",
+      "source": "2026-002 前期差错更正公告，合并营业收入更正后金额，2022 年营业收入 7823181672.96 元 / 年报期末股本 1225800000 股，保留四位小数 | https://static.cninfo.com.cn/finalpage/2026-01-09/1224928146.PDF#page=1 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8944338&stockid=833819",
+      "fields": {
+        "revenue_ps": {
+          "value": 6.3821
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20231231,
+        "ann_date": 20240426
+      },
+      "published_at": "2024-04-25",
+      "source": "原年报合并利润表，2023 年营业收入 5868305351.83 元 / 年报期末股本 1225800000 股，保留四位小数 | https://static.cninfo.com.cn/finalpage/2024-04-25/1219829104.PDF#page=8",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.7873
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20231231,
+        "ann_date": 20260110
+      },
+      "published_at": "2026-01-09",
+      "source": "2026-002 前期差错更正公告，合并营业收入更正后金额，2023 年营业收入 5694589619.24 元 / 年报期末股本 1225800000 股，保留四位小数 | https://static.cninfo.com.cn/finalpage/2026-01-09/1224928146.PDF#page=1 | https://static.cninfo.com.cn/finalpage/2024-04-25/1219829104.PDF#page=8",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.6456
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20241231,
+        "ann_date": 20250419
+      },
+      "published_at": "2025-04-18",
+      "source": "原年报合并利润表，2024 年营业收入 5829882357.93 元 / 年报期末股本 1225800000 股，保留四位小数 | https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10903848&stockid=833819",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.756
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20241231,
+        "ann_date": 20260110
+      },
+      "published_at": "2026-01-09",
+      "source": "2026-002 前期差错更正公告，合并营业收入更正后金额，2024 年营业收入 5659103023.14 元 / 年报期末股本 1225800000 股，保留四位小数 | https://static.cninfo.com.cn/finalpage/2026-01-09/1224928146.PDF#page=1 | https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10903848&stockid=833819",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.6167
+        }
+      }
+    }
+  ]
+}

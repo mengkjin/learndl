@@ -26,6 +26,46 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_revenue_reviews_do_not_backdate_restated_values(self):
+        cases = [
+            (920819, 20221231, 20230401, 20260110, 6.6576, 6.3821),
+            (920819, 20231231, 20240426, 20260110, 4.7873, 4.6456),
+            (920819, 20241231, 20250419, 20260110, 4.756, 4.6167),
+            (920932, 20221231, 20230425, 20250430, 4.517, 4.4966),
+            (920932, 20231231, 20240423, 20250430, 5.6974, 5.5142),
+        ]
+        # Even agreeing vendor rows can both carry a future restatement.
+        raw = pd.DataFrame([dict(secid=s, end_date=p, ann_date=d, update_flag=1, revenue_ps=new)
+                            for s, p, d, _, _, new in cases] * 2).set_index('end_date')
+        original = raw.copy()
+        with patch.object(DATAVENDOR.INDI, 'gets', return_value=raw):
+            for secid, period, first, revised, old, new in cases:
+                for day, expected in [(first, old), (revised - 1, old), (revised, new)]:
+                    actual = DATAVENDOR.INDI.acc('revenue_ps', day, 5, year_only=True)
+                    self.assertEqual(actual.at[(secid, period), 'revenue_ps'], expected)
+                before = int((pd.Timestamp(str(first)) - pd.Timedelta(days=1)).strftime('%Y%m%d'))
+                self.assertNotIn((secid, period), DATAVENDOR.INDI.acc('revenue_ps', before, 5, year_only=True).index)
+        pd.testing.assert_frame_equal(raw, original)
+
+    def test_revenue_only_restatement_accepts_only_original_unambiguous_share_count(self):
+        original = dict(secid=1, end_date=20231231, ann_date=20240430, update_flag=1)
+        candidates = pd.DataFrame([dict(original, revenue_ps=v) for v in (4., 5.)])
+        filing = dict(original, f_ann_date=20240430, report_type=1)
+        shares = pd.DataFrame([dict(filing, total_share=10.)])
+        income = pd.DataFrame([dict(filing, revenue=50.), dict(filing, f_ann_date=20250430, revenue=40.)])
+        with (patch.object(DATAVENDOR.IS, 'get', return_value=income),
+              patch.object(DATAVENDOR.BS, 'get', return_value=shares) as load):
+            def value(day):
+                return financial_data._select_pit_rows(candidates, 'revenue_ps', day, 'indicator').iat[0, 0]
+
+            self.assertEqual(value(20250429), 5.)
+            self.assertEqual(value(20250430), 4.)
+            for invalid in [shares.assign(ann_date=20240429), shares.assign(f_ann_date=20250501),
+                            pd.concat([shares, shares.assign(total_share=8.)]),
+                            pd.concat([shares, shares.assign(f_ann_date=20250101, total_share=8.)])]:
+                load.return_value = invalid
+                self.assertTrue(pd.isna(value(20250430)))
+
     def test_2024_futures_inventory_uses_original_then_restatement(self):
         balance = DATAVENDOR.BS
         period = 20241231
