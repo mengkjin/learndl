@@ -13,6 +13,8 @@ import pandas as pd
 from src.automation.maintenance_jobs import financial_indicators as job
 from src.automation.maintenance_work import _continuous
 
+__all__ = []
+
 
 class FinancialIndicatorsTest(unittest.TestCase):
     def test_factor_inventory_and_stage_contract(self):
@@ -20,8 +22,11 @@ class FinancialIndicatorsTest(unittest.TestCase):
         tasks = {item.identity for item in _continuous()}
         self.assertFalse(tasks & {'financial_indicators_2025', 'financial_pit_920985'})
         inventory = set().union(*financial_replay._groups(False).values())
+        free_cash = set(financial_replay._groups(True)['values'])
+        self.assertEqual(free_cash, set(job._INPUTS['fcfe']))
+        self.assertTrue(free_cash.isdisjoint(inventory))
         self.assertTrue({'liab_equ', 'liab_ta', 'ta_equ'} <= inventory)
-        self.assertTrue(set().union(*job._INPUTS.values()) <= inventory)
+        self.assertTrue(set().union(*job._INPUTS.values()) <= inventory | free_cash)
 
     def test_frozen_scope_uses_only_disputes_at_the_highest_flag(self):
         raw = pd.DataFrame(dict(secid=[920985, 920985, 920030, 920030, 1, 1], ann_date=20250425,

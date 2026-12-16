@@ -271,6 +271,17 @@ start dates depend on the relevant quarterly, TTM and rank windows.
 Predecessor vendor-recovery receipts can be retained for audit. No supplier
 FCFE coverage gate applies to the new stage.
 
+The December 16 disclosure corrections use `fcfe_values` v2,
+`reviewed_values` v3 and `exposure` v3. The ordinary `values` inventory
+and its item receipts remain valid. The reviewed pass includes `cfo_cf_qtr`
+from 2023-04-28 and stored income-tax factors from 2022-07-06 for the
+reviewed InventisBio disclosure. Growth uses the dated revenue-per-share versions for
+920819 and 920932. The new exposure contract propagates to risk, labels,
+residuals, statistics and DataBlocks. Residual dates are frozen again
+against stored outputs at the residual stage. Earlier factor and label
+publication intents within scope still feed downstream rebuilds even if
+the latest comparison finds identical values. Do not reset the ledger.
+
 The `reviewed_values` stage folds the December 14 leverage-factor
 corrections and the inventory and R&D supplement effects into the same replay.
 The earliest disclosure scope starts at 2022-03-15

@@ -52,6 +52,7 @@
     - src/automation/maintenance_jobs/
     - src/data/loader/financial_data.py
     - src/data/loader/financial_reconciliation.py
+    - src/data/loader/free_cash_flow.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
     - src/api/pkgs/factor.py
@@ -65,8 +66,10 @@
     - src/data/loader/financial_data.py
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
+    - src/data/loader/free_cash_flow.py
     - configs/automation/continuous.yaml
     - tests/test_financial_supplements.py
+    - tests/test_free_cash_flow.py
 
 - doc: src/res/factor/fmp/annual_inputs.md
   sources:

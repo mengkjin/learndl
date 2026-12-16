@@ -30,6 +30,11 @@ _REVIEWED_START = {
     'liab_equ': 20220315, 'liab_ta': 20220315,
     'ta_equ': 0, 'ratio_cash': 0, 'ratio_current': 0, 'ratio_quick': 0,
     'npro_core_ratio': 20220315,
+    'cfo_cf_qtr': 20230428,
+    **dict.fromkeys((
+        'tax_acce', 'tax_accv', 'tax_equ_qtr', 'tax_equ_ttm', 'tax_equ_zscore',
+        'tax_qoq', 'tax_yoy', 'tax_ttm_yoy', 'tax_rank_delta', 'tax_yoy_zscore', 'sue_tax', 'sue_tax_reg',
+    ), 20220706),
     'btop_augment': 20250311, 'valuation_augment': 20250311,
 }
 _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
@@ -362,6 +367,13 @@ def _labels(ledger, guard, regressions):
     return True
 
 
+def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writes']) -> set[str]:
+    """Carry publication intents across stage revisions, never their completion receipts."""
+    return {item for item, in db.execute(
+        'SELECT DISTINCT item FROM checkpoints WHERE stage=? OR stage GLOB ?', (kind, f'*/{kind}')
+    )}
+
+
 def _execute(db, guard, reserve, revision):
     def ledger_for(name):
         fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values') else revision
@@ -393,12 +405,15 @@ def _execute(db, guard, reserve, revision):
     factors = {name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']}
     by_category: dict[str, set[int]] = {}
     changed = {}
+    prior_writes = _published_items(db, 'writes')
 
     def compare(phase, names, values):
         if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, values, factors,
                                                        allow_create=phase == 'fcfe_values')):
             return False
-        writes = ledger_for(phase).receipts('writes')
+        # Older stages may already have replaced the factor while statistics
+        # and DataBlocks are still pending. Limit carryover to this frozen plan.
+        writes = prior_writes.union(ledger_for(phase).receipts('writes'))
         for name in names:
             dates = (day for day in values[name] if f'{name}/{day}' in writes)
             changed[name] = sorted(set(changed.get(name, ())).union(dates))
@@ -436,11 +451,23 @@ def _execute(db, guard, reserve, revision):
     if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
         return 'waiting on data', 'incomplete residual return window'
     first, last = bounds(guard, 0, 99991231)
-    for item in ledger_for('labels').receipts('label_writes'):
+    for item in _published_items(db, 'label_writes'):
         key, day = item.split('/')
         if first <= int(day) <= last:
             by_category.setdefault('y' if key.endswith('_lag') else 'y_lag0', set()).add(int(day))
-    if not compare('residuals', manifest['groups'].get('residuals', []), manifest['values']):
+    # The upstream factor plan can predate the new exposure revision.
+    # Freeze residuals separately so newly published dates are not skipped.
+    residuals = ledger_for('residuals')
+    residual_dates = residuals.read('scope', 'residuals')
+    if residual_dates is None:
+        residual_dates = {}
+        for name in manifest['groups'].get('residuals', []):
+            guard(stage='residuals', item=f'inventory/{name}')
+            factor = factors[name]
+            stored = factor.stored_dates(start=max(first, factor.init_date), end=last)
+            residual_dates[name] = sorted(set(manifest['values'][name]).union(map(int, stored)))
+        residuals.mark('scope', 'residuals', residual_dates)
+    if not compare('residuals', list(residual_dates), residual_dates):
         return 'waiting on data', 'residual factors missing stored input'
     pending_stats = {name: dates for name, dates in manifest.get('pending_stats', {}).items()
                      if not name.startswith('fcfetop_')}

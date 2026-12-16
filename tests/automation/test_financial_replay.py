@@ -51,6 +51,10 @@ class ReplayTest(unittest.TestCase):
     def test_finance_stages_finish_before_the_single_cne5_replay(self):
         task = next(j for j in _continuous() if j.identity == 'financial_replay')
         assert task.stages is not None
+        self.assertEqual(task.stages['values']['revision'], 'v1')
+        self.assertEqual(task.stages['fcfe_values']['revision'], 'v2')
+        self.assertEqual(task.stages['reviewed_values']['revision'], 'v3')
+        self.assertEqual(task.stages['exposure']['revision'], 'v3')
         self.assertEqual(task.stages['exposure']['after'], ['fcfe_values', 'reviewed_values'])
         self.assertEqual(task.stages['reviewed_values']['after'], ['composite'])
         self.assertEqual(task.stages['residuals']['after'], ['exposure'])
@@ -82,6 +86,35 @@ class ReplayTest(unittest.TestCase):
         replay.assert_called_once()
         self.assertEqual(order, ['fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
                                  'exposure', 'risk', 'labels', 'residuals', 'statistics', 'datablocks'])
+
+    def test_new_contract_rechecks_published_values_and_keeps_unfinished_descendants(self):
+        old = job.Repair(self.db, self.guard, 0, revision='older', scoped=True)
+        name, day = 'fcfetop_qtr', 20250430
+        old.mark('values', f'{name}/{day}')
+        old.mark('writes', f'{name}/{day}')
+        old.mark('writes', f'{name}/20250429')
+        old.mark('label_writes', f'ret5_lag/{day}')
+        old.mark('label_writes', 'ret5/20250429')
+        factor = Mock(factor_name=name, category1='value', init_date=20190506)
+        factor.stored_dates.return_value = []
+        cash = {'groups': {'values': [name]}, 'values': {name: [day]}}
+        plan = {'groups': {'values': []}, 'values': {}}
+        with (patch.object(job, '_freeze', side_effect=[plan, cash]),
+              patch.object(job, 'bounds', return_value=(day, day)),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, '_repair') as repair, patch.object(job, '_stats') as stats,
+              patch.object(job, '_model_dates', return_value=[]),
+              patch.object(job.DataBlock, 'preprocess_lock', side_effect=lambda *_: nullcontext()),
+              patch.object(job.DataBlock, 'path_preprocess', return_value=self.path),
+              patch.object(job.DataBlock, 'preprocess_dates', return_value=np.array([20250429, day])),
+              patch.object(job, 'rebuild_block', return_value=True) as rebuild):
+            for _ in range(2):
+                self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
+        repair.assert_called_once()
+        self.assertEqual(stats.call_args.args[2], {name: [day]})
+        self.assertEqual({call.args[2:4] for call in rebuild.call_args_list},
+                         {(frame, key) for frame in ('fit', 'predict') for key in ('value', 'y')})
+        self.assertTrue(all(call.kwargs['repair_dates'] == {day} for call in rebuild.call_args_list))
 
     def test_fresh_formula_handoff_includes_intraday_blocks_without_a_legacy_plan(self):
         reports = Mock(spec=formula.StageReports, scope=None)
