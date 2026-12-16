@@ -31,7 +31,11 @@ Project Console includes Task Center, Mail Archive, Model Preview, Model Managem
 Task Center uses the same category keys in both languages. Non-production
 updates use `non_production_model_update` and RL experiments and their resumes
 use `rl_experiment`. The browser adds the RL keyword once to saved lists with
-room for it. You can remove it or change the order in Settings.
+room for it. Finished production updates show the model names available in the
+run log, with multiple names on the same batch. In Settings, the category
+view can sort alphabetically with Other at the end, by the latest completion
+in the filtered list (latest start in Running), or by a custom order saved in
+the browser. Keyword order determines which category wins when several match.
 
 Model Preview opens `basic_test.tar` and `detailed_alpha_data.tar` in the
 worksheet viewer. Select a sheet to see its header and sample rows. The full
@@ -55,7 +59,9 @@ The gear opens Settings with language, preview layout, navigation visibility and
 
 The Project Management button remains available as services start and stop. Use the active tab's left and right arrows to reorder open tabs. Refreshing the browser keeps open tabs, their order and the selected tab in the current browser tab. Experiment tabs reconnect to instances that are still running. Running instances contains the bulk controls and shows single-instance services as compact rows, including a running Research Workbench for local administrators. TensorBoard and Optuna each have a group with their own bulk controls. Start a new model experiment from Model Preview. Closing a tab leaves its service running. Stopping an instance closes its associated archive tab. Full exit stops the six page services and archive-managed TensorBoard and Optuna instances. After exit, the controller shows a stopped page with a link to reopen Project Console.
 
-The warning bar groups imported code changes across running services and managed dashboards. Local administrators can confirm the affected processes for a single restart batch. The controller restarts children first, then Project Console, and keeps per-process results and failed-target retry above the tabs after reconnection. Dismissing a result remembers that batch in the browser across reloads and new tabs.
+The warning bar groups imported code changes across running services and managed dashboards. Local administrators can confirm the affected processes for a single restart batch. The controller restarts children first, then Project Console, and keeps per-process results and failed-target retry above the tabs after reconnection. Open console tabs refresh when their replacement service is ready. When Project Console itself comes back, the browser reloads the current page and restores the open tabs. Dismissing a result remembers that batch in the browser across reloads and new tabs.
+
+In Model Management, **Show more columns** adds the saved model count, distinct checkpoint dates, submodels, and input types and details. Filters and cells show model identifiers and configuration values as stored in either language. **View** opens the build's saved model and algorithm configuration when available. Short lists and mappings fit on one line, and larger values can be expanded. Hover a cell to read its full value, drag column dividers to resize them, and scroll the table horizontally to reach later columns.
 
 Expand **Service code changed** to see why automatic restart is waiting. Project Console groups services with the same reason and checks each process identity before showing a service-specific status. If the controller predates status reporting, restart **Learndl Monitor** from the terminal menu once.
 

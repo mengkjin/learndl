@@ -192,10 +192,12 @@ def _summary(archive, task):
     summary = {name: value for name, value in task.items() if name in fields}
     cache = RemoteCache()
     end = task['offset']
-    if training_titles.is_schedule_script(task['script']):
+    production = training_titles.is_production_update_script(task['script'])
+    if production or training_titles.is_schedule_script(task['script']):
         head = cache.text(archive, task, 0, min(end, training_titles.HEAD_BYTES))
-        tail = cache.text(archive, task, max(0, end - training_titles.TAIL_BYTES), end) if task['status'] == 'paused' else ''
-        summary['training_evidence'] = training_titles.log_evidence(head, tail)
+        tail = (cache.text(archive, task, max(0, end - training_titles.TAIL_BYTES), end)
+                if production or task['status'] == 'paused' else '')
+        summary['training_evidence'] = training_titles.log_evidence(head, tail, production=production)
     elif task['task_id'].startswith('managed:scheduler:') and not task.get('linked_ids') and (
             task.get('cmd') == 'watchdog / idle_worklist / scheduler'):
         child = captured_script(cache.read(archive, task, 0, min(end, SCHEDULE_LOG_PREFIX_BYTES)) or b'')

@@ -9,6 +9,11 @@ function experimentName(row) {
   return name?.replace(/\.(?:zip|sqlite3?|db)$/i, '') || row.kind + ' · ' + row.pid;
 }
 
+function readyServiceIdentity(service) {
+  if (!service?.pid || !service.url || !['running', 'scanning'].includes(service.state)) return null;
+  return JSON.stringify([service.pid, service.created, service.url]);
+}
+
 function createProjectArchive({api, language, token, mailOrigin, catalog, mountTaskDashboard, onSettings, onResearch, openResearch, onManagement}) {
   const find = id => document.getElementById(id);
   const guest = document.documentElement.dataset.monitorRole === 'guest';
@@ -24,6 +29,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
   const serviceTabs = Object.keys(serviceIds);
   const pages = new Map(), stoppedTabs = new Set();
   let selected = '', availableInstances;
+  let consoleInstance = catalog.console_instance, reloadingConsole = false;
   const tabStorage = 'learndl-archive-tabs-' + (guest ? 'guest' : 'admin');
   const managementPage = {key:managementKey, panel:find('archive-project-management')};
   const versions = find('archive-versions'), watchdog = find('archive-watchdog');
@@ -393,8 +399,17 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       page.status.setAttribute('role', 'status');
       page.panel.append(page.status);
     }
-    const ready = ['running','scanning'].includes(state.state) && Boolean(state.url);
-    if (page.key === 'storage' && page.catalog && (!ready || page.worker !== state.url)) {
+    const worker = readyServiceIdentity(state);
+    const ready = Boolean(worker);
+    const replaced = ready && page.workerIdentity && page.workerIdentity !== worker;
+    if (ready) page.workerIdentity = worker;
+    if (replaced && ['preview','compare'].includes(page.key) && page.catalog) {
+      page.catalog.save();
+      page.catalog.dispose();
+      page.view.remove();
+      page.catalog = page.view = null;
+    }
+    if (page.key === 'storage' && page.catalog && (replaced || ready && page.worker !== state.url)) {
       page.catalog.dispose();
       page.view.remove();
       page.catalog = page.view = null;
@@ -416,6 +431,7 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         page.panel.append(page.view);
       }
       bindTask(page);
+      if (replaced) page.catalog.load();
       return;
     }
     if (!page.catalog) {
@@ -457,6 +473,8 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
       page.catalog.load().then(() => {
         if (scroll && pages.get(selected) === page) scrollTo(0, scroll);
       });
+    } else if (replaced) {
+      page.catalog.load(page.key === 'manage');
     }
   }
   function taskView(mode, query = '') {
@@ -705,13 +723,17 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
     }
   }
   function update(status) {
+    if (reloadingConsole) return;
+    if (status.console_instance && consoleInstance && status.console_instance !== consoleInstance) {
+      reloadingConsole = true;
+      saveTabs();
+      location.reload();
+      return;
+    }
+    consoleInstance = status.console_instance || consoleInstance;
     availableInstances = status.instances;
     const current = pages.get(selected);
     if (current?.kind) restoreExperiment(current);
-    if (selected === 'mail' && current?.catalog && Date.now() - (current.lastMailPoll || 0) >= 60000) {
-      current.lastMailPoll = Date.now();
-      current.catalog.load();
-    }
     loadManagement();
     settings.update(status);
     settings.poll();
@@ -728,6 +750,10 @@ function createProjectArchive({api, language, token, mailOrigin, catalog, mountT
         else if (page.frame) message(page, tr('实验实例已停止。', 'The experiment has stopped.'),
           page.start ? () => launchPage(page) : undefined);
       }
+    }
+    if (selected === 'mail' && current?.catalog && !current.view.hidden && Date.now() - (current.lastMailPoll || 0) >= 60000) {
+      current.lastMailPoll = Date.now();
+      current.catalog.load();
     }
     drawWarnings();
   }

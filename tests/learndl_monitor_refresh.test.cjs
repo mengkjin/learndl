@@ -7,6 +7,38 @@ const ok=services=>({ok:true,status:200,json:async()=>({services})});
 const navigation=fs.readFileSync('src/api/learndl_monitor/navigation.js','utf8');
 const settings=fs.readFileSync('src/api/learndl_monitor/archive/settings.js','utf8');
 
+test('a ready replacement console reloads the same page once and saves its tabs', ()=>{
+ const reloads=[], snapshots=[];
+ const context=vm.createContext({
+  document:{documentElement:{dataset:{}},getElementById:()=>({hidden:true})},
+  localStorage:{getItem:()=>null},
+  sessionStorage:{setItem:(_,value)=>snapshots.push(JSON.parse(value))},
+  location:{reload:()=>reloads.push(true)},
+  window:{}, ResizeObserver:class {},
+  createArchiveSettings:()=>({update(){},poll(){}}),
+ });
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/project_archive.js','utf8'),context);
+ vm.runInContext(`const archive=createProjectArchive({language:()=>'en',
+   catalog:{views:{},preferences:{},console_instance:'before'}});
+   archive.update({instances:[],model_services:[]});
+   archive.update({instances:[],model_services:[],console_instance:'before'});`,context);
+ assert.equal(reloads.length,0);
+ vm.runInContext(`archive.update({console_instance:'after'});
+   archive.update({console_instance:'after'});`,context);
+ assert.equal(reloads.length,1);
+ assert.equal(snapshots.length,1);
+});
+
+test('process replacement is detected only after the service is ready', ()=>{
+ const context=vm.createContext({});
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/project_archive.js','utf8'),context);
+ const identity=state=>vm.runInContext('readyServiceIdentity('+JSON.stringify(state)+')',context);
+ const service={pid:17,created:100,state:'running',url:'http://localhost:8508'};
+ assert.equal(identity({...service,state:'starting'}),null);
+ assert.equal(identity({...service,state:'scanning'}),identity(service));
+ assert.notEqual(identity({...service,created:200}),identity(service));
+});
+
 test('Archive recovery restarts the confirmed process and stays on the page after rejection', async () => {
  const script = fs.readFileSync('src/api/learndl_monitor/archive/connect.html', 'utf8').split('<script>')[1].split('</script>')[0];
  const requests = [], redirects = [];

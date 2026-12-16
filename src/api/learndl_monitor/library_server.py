@@ -143,7 +143,15 @@ def main(kind, *, state=STATE):
                 if url.path == '/api/model-management' and model_worker:
                     from src.res.model.workflow.model_management import MOVE_JOURNAL, inventory
 
-                    records = list(inventory(catalog.management_context()).values())
+                    if management and (key := param('config')):
+                        from src.res.model.workflow.model_management.details import saved_model_config
+
+                        row = inventory(catalog.management_context()).get(key)
+                        if row is None:
+                            return self.reply({'error': 'Model build is no longer available'}, 404)
+                        return self.reply({'config': saved_model_config(row)})
+                    records = list(inventory(catalog.management_context(),
+                                             details=management and param('details') == '1').values())
                     ticket_data = {}
                     if management:
                         from src.res.model.workflow.model_management.tickets import TicketStore

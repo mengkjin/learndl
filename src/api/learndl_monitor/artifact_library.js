@@ -58,6 +58,9 @@ const terms={
  confirmFile:['在运行本服务的电脑上用系统默认应用打开此文件？','Open this file in the default application on the computer running this service?'],
  lastTestInfo:['最后测试','Last test'], truncatedModel:['预览已截断，可打开完整文件。','Preview truncated. Open the full file to continue reading.'],
  type:['模型类型','Model type'], module:['架构','Architecture'], stage:['生命周期阶段','Lifecycle stage'],
+ modelCount:['模型数量','Model count'], modelDateCount:['模型日期数','Model dates'],
+ submodels:['子模型','Submodels'], inputType:['Input 类型','Input type'],
+ inputDetails:['Input 明细','Input details'], modelConfig:['模型参数','Model configuration'],
  short:['短测','Short test'], experiment:['实验产物','Experiment artifacts'], dateField:['日期字段','Date field'],
  from:['开始日期','From date'], to:['结束日期','To date'], unknown:['未知','Unknown'], yes:['是','Yes'], no:['否','No'],
  any:['全部','All'], allTypes:['全部类型','All types'], allModules:['全部架构','All architectures'],
@@ -115,6 +118,12 @@ const terms={
 };
 const t=key=>terms[key]?.[lang==='en'?1:0]??key;
 const element=(tag,value)=>{const e=document.createElement(tag);if(value)e.textContent=value;return e;};
+function literal(tag,value){
+ const node=element(tag);
+ node.translate=false;
+ node.textContent=value??'';
+ return node;
+}
 const localized=(e,fn,attr)=>{
  const update=attr?()=>e.setAttribute(attr,fn()):()=>{e.textContent=fn();};
  if(!bindings.has(e))bindings.set(e,[]);
@@ -166,9 +175,15 @@ async function api(path,body){
 }
 const url=(path,params)=>path+'?'+new URLSearchParams(params);
 function option(value,key=value){return localized(new Option('',value),()=>t(key));}
-function setOptions(id,values,empty='any'){
+function setOptions(id,values,empty='any',{labels=false}={}){
  const select=$(id), value=select.value;
- select.replaceChildren(option('',empty),...Array.from(new Set(values)).filter(Boolean).sort().map(x=>option(x)));
+ const choices=Array.from(new Set(values)).filter(Boolean).sort();
+ select.replaceChildren(option('',empty),...choices.map(key=>{
+  if(labels)return option(key);
+  const entry=literal('option',key);
+  entry.value=key;
+  return entry;
+ }));
  select.value=Array.from(select.options).some(o=>o.value===value)?value:'';
 }
 function field(id,key,tag='select'){
@@ -257,6 +272,11 @@ function restoreControls(){
  }
 }
 let managementFilters={},managementChecked=new Set();
+const managementColumnsKey='learndl-model-management-columns';
+const managementWidthsKey='learndl-model-management-widths';
+let managementExpanded=localStorage.getItem(managementColumnsKey)==='1';
+let managementWidths={};
+try{managementWidths=JSON.parse(localStorage.getItem(managementWidthsKey))||{};}catch{}
 function toggleManagement(){options.toggleMailManagement();}
 document.addEventListener('click',event=>{
  if(!event.target.closest('.column-dropdown'))for(const menu of root.querySelectorAll('.column-menu'))menu.hidden=true;
@@ -265,6 +285,129 @@ function modal(title){
  const node=element('dialog'),body=element('div');node.append(element('h2',title),body);
  node.append(action('cancel',()=>node.close()));
  node.onclose=()=>node.remove();root.append(node);node.showModal();return {node,body};
+}
+function compactModelValue(value){
+ if(Array.isArray(value))return '['+value.map(compactModelValue).join(', ')+']';
+ if(value!==null&&typeof value==='object'){
+  return '{'+Object.entries(value).map(([key,item])=>JSON.stringify(key)+': '+compactModelValue(item)).join(', ')+'}';
+ }
+ return JSON.stringify(value);
+}
+function modelConfigValue(value){
+ if(typeof value==='string')return literal('span',value);
+ const compact=compactModelValue(value);
+ if(value===null||typeof value!=='object'||compact.length<=96)return literal('span',compact);
+ const entries=Object.entries(value);
+ const expandable=element('details');
+ const noun=entries.length===1?' entry':' entries';
+ expandable.append(element('summary',tr(entries.length+' 项',entries.length+noun)));
+ expandable.addEventListener('toggle',()=>{
+  if(!expandable.open||expandable.childElementCount>1)return;
+  const fields=element('dl');
+  for(const [key,item] of entries){
+   const field=element('dd');
+   field.append(modelConfigValue(item));
+   fields.append(literal('dt',Array.isArray(value)?'['+key+']':key),field);
+  }
+  expandable.append(fields);
+ });
+ return expandable;
+}
+async function showModelConfig(model){
+ const {node,body}=modal(tr('模型参数','Model configuration'));
+ node.classList.add('model-config-dialog');
+ const message=element('p',tr('正在加载已保存的配置…','Loading saved configuration…'));
+ body.append(literal('p',[model.name,model.build].filter(Boolean).join(' · ')),message);
+ try{
+  const response=await api(url('/api/model-management',{config:model.id}));
+  const {config}=await response.json();
+  if(!node.open)return;
+  message.remove();
+  body.classList.add('model-config-details');
+  const files=Object.entries(config);
+  if(!files.length)body.append(element('p',tr('这个版本没有保存配置。','No saved configuration for this build.')));
+  for(const [filename,values] of files){
+   const file=element('details');file.open=true;file.append(literal('summary',filename));
+   const groups=new Map();
+   for(const [key,value] of Object.entries(values)){
+    const group=key.includes('.')?key.split('.')[0]:filename;
+    if(!groups.has(group))groups.set(group,[]);
+    groups.get(group).push([key,value]);
+   }
+   for(const [group,entries] of groups){
+    const section=element('details');section.open=group===filename||group==='model';
+    section.append(literal('summary',group+' · '+entries.length));
+    const fields=element('dl');
+    for(const [key,value] of entries){
+     const field=element('dd');
+     field.append(modelConfigValue(value));
+     fields.append(literal('dt',key),field);
+    }
+    section.append(fields);file.append(section);
+   }
+   body.append(file);
+  }
+ }catch(error){
+  if(node.open)message.textContent=error.message;
+ }
+}
+
+function managementColumnWidths(table, columns){
+ const slots=element('colgroup');
+ table.prepend(slots);
+ const sizes=new Map();
+ const clamp=width=>Math.max(48,Math.min(900,width));
+ function resize(key,width){
+  const slot=sizes.get(key);
+  slot.width=clamp(width);
+  slot.col.style.width=slot.width+'px';
+  slot.handle?.setAttribute('aria-valuenow',slot.width);
+  table.style.width=[...sizes.values()].reduce((sum,item)=>sum+item.width,0)+'px';
+ }
+ function save(){
+  localStorage.setItem(managementWidthsKey,JSON.stringify(managementWidths));
+ }
+ for(const [key,heading,defaultWidth] of columns){
+  const col=element('col');
+  slots.append(col);
+  const slot={col,width:0};
+  sizes.set(key,slot);
+  if(heading){
+   const handle=element('span');
+   handle.className='management-column-resize';
+   handle.tabIndex=0;
+   handle.setAttribute('role','separator');
+   handle.setAttribute('aria-orientation','vertical');
+   handle.setAttribute('aria-valuemin','48');
+   handle.setAttribute('aria-valuemax','900');
+   handle.setAttribute('aria-label',tr('调整列宽','Resize column')+' · '+heading.textContent);
+   heading.title=heading.textContent;
+   heading.append(handle);slot.handle=handle;
+   let start;
+   handle.onpointerdown=event=>{
+    if(!event.isPrimary||event.button!==0)return;
+    event.preventDefault();
+    start={pointer:event.pointerId,x:event.clientX,width:slot.width};
+    handle.setPointerCapture(event.pointerId);
+   };
+   handle.onpointermove=event=>{
+    if(start?.pointer===event.pointerId)resize(key,start.width+event.clientX-start.x);
+   };
+   handle.onlostpointercapture=()=>{
+    if(!start)return;
+    managementWidths[key]=slot.width;
+    start=null;save();
+   };
+   handle.onkeydown=event=>{
+    if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+    event.preventDefault();
+    resize(key,slot.width+(event.key==='ArrowLeft'?-16:16));
+    managementWidths[key]=slot.width;save();
+   };
+  }
+  const saved=managementWidths[key];
+  resize(key,typeof saved==='number'&&Number.isFinite(saved)?saved:defaultWidth);
+ }
 }
 async function confirmOperation(operation,items){
  const {node,body}=modal(t(operation));
@@ -305,8 +448,8 @@ async function showHistory(){
   body.append(section);
  }
 }
-async function refreshManagement(){
- if(refreshing)return;
+async function refreshManagement(force=false){
+ if(refreshing&&!force)return;
  refreshing=true;
  try{await renderManagement();}
  catch(error){$('management-error').textContent=t('catalogError')+' · '+error.message;}
@@ -378,20 +521,29 @@ function createModelTicket(model,operation){
  body.append(submit);
 }
 let managementSignature;
+let managementRender=0;
 const managementStateKey=(tickets,warnings)=>JSON.stringify([
  tickets.map(ticket=>[ticket.id,ticket.status]),
  warnings.map(warning=>[warning.id,warning.title,warning.fields.map(field=>[field.label,field.value])]),
 ]);
 async function renderManagement(data){
  const pane=$('management');$('management-error').textContent='';
- const {records,tickets=[],ticket_host:ticketHost,warnings=[]}=data??await (await api('/api/model-management')).json();
+ const revision=++managementRender;
+ const expanded=managementExpanded;
+ const {records,tickets=[],ticket_host:ticketHost,warnings=[]}=data??await (
+  await api(url('/api/model-management',expanded?{details:'1'}:{}))).json();
+ if(revision!==managementRender||expanded!==managementExpanded)return;
  managementSignature=managementStateKey(tickets,warnings);
  const table=element('table'),head=table.createTHead(),titles=head.insertRow(),
  body=table.createTBody(),scroll=element('div'),toolbar=element('div'),countLabel=element('small');
  scroll.className='management-table';scroll.append(table);toolbar.className='toolbar';
- const columns=[['host','host','text'],['name','modelName','text'],['build','build','text'],
- ['module_type','type','multi'],['module','module','multi'],['stage','stage','multi'],
- ['short','short','multi'],['started','initial_training','date'],['state','versionState','multi']];
+ const columns=[['host','host','text',122],['name','modelName','text',210],['build','build','text',130],
+ ['module_type','type','multi',92],['module','module','multi',111],['stage','stage','multi',92],
+ ['short','short','multi',58],['started','initial_training','date',139],['state','versionState','multi',65]];
+ if(expanded)columns.push(
+  ['model_num','modelCount','number',92],['model_dates','modelDateCount','number',104],
+  ['submodels','submodels','text',150],['input_type','inputType','multi',104],
+  ['input_details','inputDetails','text',255],['configuration','modelConfig','config',94]);
  const filterSection=element('details'), list=element('details'), fields=element('div');
  filterSection.className='catalog-filters';list.className='management-list';fields.className='management-fields';
  filterSection.open=pane.querySelector('.catalog-filters')?.open??false;
@@ -399,9 +551,14 @@ async function renderManagement(data){
  filterSection.append(label('summary','managementFilter'),fields);
  list.append(label('summary','buildList'),toolbar,scroll);
  titles.append(element('th'));
+ const widths=[['selection',null,48]];
  const controls={};let visible=[];
- for(const [key,labelKey,type] of columns){
-  const th=localized(element('th'),()=>({modelName:tr('名称','Name'),build:tr('版本','Version'),type:tr('类型','Type'),module:tr('框架','Framework'),stage:tr('阶段','Stage'),initial_training:tr('开始','Started')})[labelKey]||t(labelKey));titles.append(th);const cell=element('div');cell.append(label('span',labelKey));fields.append(cell);
+ for(const [key,labelKey,type,width] of columns){
+  const th=element('th');
+  th.append(localized(element('span'),()=>({modelName:tr('名称','Name'),build:tr('版本','Version'),type:tr('类型','Type'),module:tr('框架','Framework'),stage:tr('阶段','Stage'),initial_training:tr('开始','Started')})[labelKey]||t(labelKey)));
+  titles.append(th);widths.push([key,th,width]);
+  if(type==='config')continue;
+  const cell=element('div');cell.append(label('span',labelKey));fields.append(cell);
   if(type==='multi'){
    const disclosure=element('div');disclosure.className='column-dropdown';const selectionLabel=()=>managementFilters[key]?.length?managementFilters[key].length+' '+tr('项','selected'):t('any');
    const dropdown=button(selectionLabel,()=>{const open=menu.hidden;for(const node of root.querySelectorAll('.column-menu'))node.hidden=true;menu.hidden=!open;});const menu=element('div');menu.className='column-menu';menu.hidden=true;disclosure.append(dropdown,menu);
@@ -411,17 +568,23 @@ async function renderManagement(data){
     const input=element('input');input.type='checkbox';input.value=value;
     input.checked=(managementFilters[key]||[]).includes(value);
     input.onchange=()=>{managementFilters[key]=controls[key].filter(el=>el.checked).map(el=>el.value);dropdown.textContent=selectionLabel();draw();};
-    const wrapper=element('label');wrapper.append(input,label('span',value));menu.append(wrapper);controls[key].push(input);
+    const wrapper=element('label');
+    wrapper.append(input,key==='state'?label('span',value):literal('span',value));
+    menu.append(wrapper);controls[key].push(input);
    }
    cell.append(disclosure);
   }else{
    const input=element('input');input.type='text';input.value=managementFilters[key]||'';
+   if(type==='number'){input.type='number';input.min='0';input.step='1';}
    localized(input,()=>t(labelKey),'aria-label');
    if(type==='date')input.placeholder='yyyymmdd-yyyymmdd';
    input.oninput=()=>{managementFilters[key]=input.value;draw();};cell.append(input);controls[key]=input;
   }
  }
- titles.append(element('th',tr('服务器原件','Server original')),label('th','goTo'));
+ const serverTitle=element('th',tr('服务器原件','Server original')), goTitle=element('th',t('goTo'));
+ titles.append(serverTitle,goTitle);
+ managementColumnWidths(table,[...widths,['server',serverTitle,166],['preview',goTitle,62]]);
+ const fieldText=value=>Array.isArray(value)?value.join(', '):value;
  function matches(row){
   for(const [key,,type] of columns){
    const value=managementFilters[key];if(!value?.length)continue;
@@ -440,7 +603,9 @@ async function renderManagement(data){
     if(error)return false;
     const day=row.started?new Date(row.started).toLocaleDateString('sv-SE').replaceAll('-',''):'';
     if(!day||match[1]&&day<match[1]||match[2]&&day>match[2])return false;
-   }else if(!matchesText([row[key],key==='name'?row.source_name:key==='host'?row.host_display:''],value.toLowerCase()))return false;
+   }else if(type==='number'){
+    if(row[key]!==Number(value))return false;
+   }else if(type==='text'&&!matchesText([fieldText(row[key]),key==='name'?row.source_name:key==='host'?row.host_display:''],value.toLowerCase()))return false;
   }return true;
  }
  function draw(){
@@ -451,29 +616,44 @@ async function renderManagement(data){
    row.insertCell().append(checkbox);
    for(const [key,,type] of columns){
     const cell=row.insertCell();
+    if(type==='config'){
+     if(model.has_model_config)cell.append(button(tr('查看','View'),()=>showModelConfig(model)));
+     else cell.textContent='—';
+     continue;
+    }
     if(key==='state'){
      cell.textContent=(model.hidden?'◌':'●')+' '+(model.archived?'▣':'◇');
      localized(cell,()=>t(model.hidden?'hidden':'visible')+' · '+t(model.archived?'archived':'active'),'title');
     }
-    else if(key==='started')localized(cell,()=>model.started?formatDate(model.started):t('unknown'));
-    else if(type==='multi')localized(cell,()=>t(model[key]||'unknown'));
-    else if(key==='name'){cell.textContent=model.short_name;cell.title=model.name;}
-    else if(key==='build'){cell.textContent=model.build.replace(/^build/,'')||'—';cell.title=model.build;}
-    else cell.textContent=(key==='host'?model.host_display:model[key])||model[key]||'—';
+    else if(key==='started'){
+     const date=()=>model.started?formatDate(model.started):t('unknown');
+     localized(cell,date);localized(cell,date,'title');
+    }
+    else{
+     const raw=key==='name'?model.short_name:key==='build'?model.build.replace(/^build/,''):
+      key==='host'?(model.host_display||model.host):model[key];
+     const value=fieldText(raw);
+     cell.translate=false;
+     cell.textContent=value===0?'0':value||'—';
+     cell.title=String((key==='name'?model.name:key==='build'?model.build:value)??'');
+    }
    }
    const server=row.insertCell();
+   server.className='management-server-actions';
    if(model.external){
     server.append(element('span',model.server_archived===true?tr('已归档','Archived'):
      model.server_archived===false?tr('活动','Active'):tr('待服务器确认','Unverified')));
     if(model.last_ticket){
      const ticket=model.last_ticket;
      const caption=ticket.status==='rejected'?tr('上次操作被拒绝','Last operation rejected'):tr(...ticketStates[ticket.status]);
-     server.append(' ',button(caption,()=>openModelTicket(ticket)));
+     const ticketControl=button(caption,()=>openModelTicket(ticket));ticketControl.title=caption;
+     server.append(' ',ticketControl);
     }
     if(ticketHost===model.host&&model.fingerprint&&!model.preview_only){
      const menu=element('details');menu.append(element('summary',tr('服务器操作','Server actions')));
      for(const operation of Object.keys(serverActions)){
-      menu.append(button(tr(...serverActions[operation]),()=>createModelTicket(model,operation)));
+      const action=button(tr(...serverActions[operation]),()=>createModelTicket(model,operation));
+      action.title=action.textContent;menu.append(action);
      }
      server.append(menu);
     }
@@ -505,6 +685,14 @@ async function renderManagement(data){
   });toolbar.append(b);
   if(localLabels[operation])copyButtons.push(b);
  }
+ const toggleColumns=button(expanded?tr('收起扩展列','Hide extra columns'):tr('展开更多列','Show more columns'),async()=>{
+  managementExpanded=!expanded;
+  localStorage.setItem(managementColumnsKey,managementExpanded?'1':'0');
+  toggleColumns.disabled=true;
+  try{await refreshManagement(true);}finally{toggleColumns.disabled=false;}
+ });
+ toggleColumns.setAttribute('aria-expanded',String(expanded));
+ toolbar.prepend(toggleColumns);
  toolbar.append(action('selectVisible',()=>{for(const row of visible)managementChecked.add(row.id);draw();}),
   action('invert',()=>{for(const row of visible){if(managementChecked.has(row.id))managementChecked.delete(row.id);else managementChecked.add(row.id);}draw();}),
   action('clear',()=>{managementChecked.clear();draw();}),action('operationHistory',showHistory),
@@ -527,7 +715,8 @@ async function renderManagement(data){
   alerts.append(button(tr('服务器拒绝工单','Server ticket rejected')+' · '+model.name+' · '+model.build,
    ()=>openModelTicket(model.last_ticket)));
  }
- pane.replaceChildren(alerts,filterSection,list);draw();
+ const scrollLeft=pane.querySelector('.management-table')?.scrollLeft??0;
+ pane.replaceChildren(alerts,filterSection,list);draw();scroll.scrollLeft=scrollLeft;
 }
 function setup(){
  localized($('filter-title'),()=>modelPage?tr('模型属性、产物与日期','Model properties, artifacts and dates'):tr('邮件来源、类型与状态','Mail source, type and status'));
@@ -625,8 +814,8 @@ async function refresh(){
   }else{
    const types=rows.map(r=>r.mail_type||'other');
    if(rows.some(r=>r.outbound))types.push('outbound');
-   setOptions('mail-type',types,'allMailTypes');
-   setOptions('status',rows.map(mailStatus),'allStatus');
+   setOptions('mail-type',types,'allMailTypes',{labels:true});
+   setOptions('status',rows.map(mailStatus),'allStatus',{labels:true});
   }
   if(!loaded)restoreControls();
   const firstLoad=!loaded;
@@ -873,7 +1062,7 @@ function folder(actionName,id,build){
 function properties(model){
  const fields=element('dl');fields.className='properties';
  const add=(key,fn)=>fields.append(label('dt',key),localized(element('dd'),fn));
- for(const [id,key] of Object.entries(modelFields))add(id,()=>t(modelValue(model,key)));
+ for(const [id,key] of Object.entries(modelFields))fields.append(label('dt',id),literal('dd',modelValue(model,key)));
  const time=(record,key)=>record?.[key]?formatDate(record[key])+
   (record.status==='estimated'?' · '+t('estimated'):''):t('unknown');
  const props=model.properties||{};
@@ -1423,7 +1612,8 @@ const ticketPoll=modelPage&&managing?setInterval(async()=>{
  refreshing=true;
  try{
   const data=await (await api('/api/model-management')).json();
-  if(managementStateKey(data.tickets||[],data.warnings||[])!==managementSignature)await renderManagement(data);
+  if(managementStateKey(data.tickets||[],data.warnings||[])!==managementSignature)
+   await renderManagement(managementExpanded?undefined:data);
  }catch(error){
   if(error.name!=='AbortError')$('management-error').textContent=t('catalogError')+' · '+error.message;
  }finally{refreshing=false;}
@@ -1431,8 +1621,8 @@ const ticketPoll=modelPage&&managing?setInterval(async()=>{
 if(!modelPage||!managing)setup();
 restorePage();
 if(!managing&&filters.has('archived'))$('view').value=filters.get('archived')==='1'?'archived':'active';
-async function load(){
- if(modelPage&&managing){await refreshManagement();return;}
+async function load(force=false){
+ if(modelPage&&managing){await refreshManagement(force);return;}
  await refresh();
  if(modelPage&&active){
   const row=shown.find(row=>row.id===active);

@@ -13,6 +13,9 @@ const styleKey = 'learndl-tasks-output-style';
 const sizeKey = 'learndl-tasks-terminal-size';
 const viewKey = 'learndl-tasks-list-view';
 const keywordsKey = 'learndl-tasks-category-keywords';
+const categorySortKey = 'learndl-tasks-category-sort';
+const customOrderKey = 'learndl-tasks-custom-category-order';
+const categoryCollator = new Intl.Collator('en', {sensitivity: 'base'});
 const modelUpdateKeyword = 'non_production_model_update';
 const rlExperimentKeyword = 'rl_experiment';
 const rlKeywordMigration = 'learndl-tasks-category-rl-added';
@@ -25,6 +28,10 @@ const words = {
   title: ['任务中心', 'Task Center'], settings: ['设置', 'Settings'],
   listView: ['任务列表视图', 'Task list view'], flatList: ['单一列表', 'Single list'],
   categoryList: ['按类别', 'By category'], categoryKeywords: ['分类关键词', 'Category keywords'],
+  categorySort: ['类别排序', 'Category order'],
+  recentCategories: finished ? ['最新完成', 'Latest finished'] : ['最新开始', 'Latest started'],
+  defaultOrder: ['默认顺序（按英文）', 'Default (alphabetical)'], customOrder: ['自定义顺序', 'Custom order'],
+  editCategoryOrder: ['调整类别顺序', 'Arrange categories'],
   keyword: ['关键词', 'Keyword'], addKeyword: ['添加', 'Add'], removeKeyword: ['移除', 'Remove'],
   moveUp: ['上移', 'Move up'], moveDown: ['下移', 'Move down'], other: ['其他', 'Other'],
   outputStyle: ['输出样式', 'Output Style'], colored: ['彩色文本', 'Colored text'],
@@ -130,6 +137,7 @@ let style = (localStorage.getItem(styleKey) ?? localStorage.getItem('learndl-tas
   === 'text' ? 'text' : 'colored';
 let categorized = localStorage.getItem(viewKey) === 'category';
 let keywords = readKeywords();
+let categorySort = readCategorySort();
 let openCategory = null;
 let selectedGroup = null;
 const categoryPages = new Map();
@@ -206,6 +214,65 @@ function categoryLabel(index) {
   return keywords[index] ?? t('other');
 }
 
+function readCategorySort() {
+  const sort = localStorage.getItem(categorySortKey);
+  return ['latest', 'custom'].includes(sort) ? sort : 'default';
+}
+
+function categoryOrder() {
+  const indices = keywords.map((_, index) => index);
+  indices.sort((left, right) => categoryCollator.compare(keywords[left], keywords[right]));
+  const other = keywords.length;
+  const defaults = [...indices, other];
+  if (categorySort !== 'custom') return defaults;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(customOrderKey)); } catch {}
+  if (!Array.isArray(saved)) return defaults;
+  const indexFor = new Map(keywords.map((word, index) => [word.toLowerCase(), index]));
+  indexFor.set(null, other);
+  const order = [...new Set(saved.map(key => indexFor.get(key)).filter(index => index !== undefined))];
+  const missing = indices.filter(index => !order.includes(index));
+  if (order.at(-1) === other) order.splice(order.length - 1, 0, ...missing);
+  else order.push(...missing);
+  if (!order.includes(other)) order.push(other);
+  return order;
+}
+
+function renderCategorySettings() {
+  $('category-sort-setting').hidden = !categorized;
+  $('category-sort').value = categorySort;
+  $('custom-category-settings').hidden = !categorized || categorySort !== 'custom';
+  if ($('custom-category-settings').hidden) return;
+  const list = $('custom-category-order');
+  const order = categoryOrder();
+  list.replaceChildren(...order.map((index, position) => {
+    const label = categoryLabel(index);
+    const item = element('li');
+    item.append(element('span', label));
+    for (const [offset, glyph, name] of [[-1, '↑', 'moveUp'], [1, '↓', 'moveDown']]) {
+      const button = element('button', glyph);
+      const destination = position + offset;
+      button.type = 'button';
+      button.disabled = destination < 0 || destination >= order.length;
+      button.title = t(name) + ' ' + label;
+      button.setAttribute('aria-label', button.title);
+      button.onclick = event => {
+        event.stopPropagation();
+        [order[position], order[destination]] = [order[destination], order[position]];
+        localStorage.setItem(customOrderKey, JSON.stringify(order.map(key => keywords[key]?.toLowerCase() ?? null)));
+        renderCategorySettings();
+        const row = list.children[destination];
+        const buttons = row.querySelectorAll('button');
+        const next = buttons[offset < 0 ? 0 : 1];
+        (next.disabled ? buttons[offset < 0 ? 1 : 0] : next).focus();
+        updateNow();
+      };
+      item.append(button);
+    }
+    return item;
+  }));
+}
+
 function visiblePages() {
   if (!categorized || openCategory === null || openCategory === -1) return cursorStack;
   if (!categoryPages.has(openCategory)) categoryPages.set(openCategory, [null]);
@@ -241,6 +308,7 @@ function saveKeywords() {
   localStorage.setItem(rlKeywordMigration, '1');
   localStorage.setItem(keywordsKey, JSON.stringify(keywords));
   renderKeywords();
+  renderCategorySettings();
   applyFilters();
 }
 
@@ -276,6 +344,7 @@ function labels() {
   labelNodes.forEach(node => {node.textContent = t(node.dataset.label);});
   $('new-keyword').setAttribute('aria-label', t('keyword'));
   renderKeywords();
+  renderCategorySettings();
   if (!native) $('language').value = lang;
   $('style').value = style;
 }
@@ -381,13 +450,14 @@ const categoryCardResize = new ResizeObserver(updateCardsMinimum);
 function renderCards(packet, active, pinKey) {
   const rows = packet.tasks;
   const categories = categorized ? packet.categories : null;
+  const order = categories ? packet.category_order ?? categoryOrder() : null;
   const title = finished ? 'finished' : 'running';
   const queued = !categories && !finished ? rows.filter(row => row.phase === 'queued').length : 0;
   const count = categories ? packet.total : rows.length - queued;
   $('queue-title').textContent = t(title) + ' (' + count + ')'
     + (queued ? ' · ' + t('queued') + ' (' + queued + ')' : '');
   $('follow-task').disabled = !pinned.has(pinKey);
-  const signature = JSON.stringify([lang, pinKey, active, rows, categories, categories && keywords]);
+  const signature = JSON.stringify([lang, pinKey, active, rows, categories, order, categories && keywords]);
   if (signature === listSignature) return;
   listSignature = signature;
   const list = $('category-list');
@@ -423,11 +493,12 @@ function renderCards(packet, active, pinKey) {
   cards.replaceChildren(...buttons);
   pane.hidden = Boolean(categories && !categories[openCategory]);
   $('task-list-height').hidden = Boolean(categories && !rows.length);
-  const layout = categories ? JSON.stringify([lang, keywords, categories, openCategory]) : '';
-  if (categories) {
+  const layout = categories ? JSON.stringify([lang, keywords, categories, order, openCategory]) : '';
+  if (categories && order) {
     if (!pane.hidden && !rows.length) cards.append(element('div', t('noFinished'), 'category-empty muted'));
     if (layout !== categorySignature) {
-      list.replaceChildren(...categories.flatMap((count, index) => {
+      list.replaceChildren(...order.flatMap(index => {
+        const count = categories[index];
         if (!count) return [];
         const category = element('section', undefined, 'task-category');
         const toggle = element('button', undefined, 'category-toggle');
@@ -480,6 +551,8 @@ function listQuery() {
   };
   if (categorized) {
     query.keywords = JSON.stringify(keywords);
+    query.category_order = JSON.stringify(categoryOrder());
+    if (categorySort === 'latest') query.category_recent = '1';
     if (openCategory !== null) query.category = openCategory;
   }
   if (!finished) return query;
@@ -964,6 +1037,7 @@ $('follow-task').onclick = () => {
 $('list-view').onchange = event => {
   categorized = event.target.value === 'category';
   localStorage.setItem(viewKey, event.target.value);
+  renderCategorySettings();
   cursorStack = [null];
   if (categorized && selectedGroup) {
     const names = [displayName(selectedGroup), nameOf(selectedGroup.script),
@@ -976,6 +1050,12 @@ $('list-view').onchange = event => {
   } else {
     openCategory = null;
   }
+  updateNow();
+};
+$('category-sort').onchange = event => {
+  categorySort = event.target.value;
+  localStorage.setItem(categorySortKey, categorySort);
+  renderCategorySettings();
   updateNow();
 };
 $('add-keyword').onsubmit = event => {
@@ -1155,6 +1235,7 @@ return {
       categorized = localStorage.getItem(viewKey) === 'category';
       style = localStorage.getItem(styleKey) === 'text' ? 'text' : 'colored';
       keywords = readKeywords();
+      categorySort = readCategorySort();
       $('list-view').value = categorized ? 'category' : 'flat';
       const size = localStorage.getItem(sizeKey);
       if (size) sizeInput.value = size;
@@ -1182,6 +1263,7 @@ return {
       }
       if (nextStyle) style = nextStyle === 'text' ? 'text' : 'colored';
       keywords = readKeywords();
+      categorySort = readCategorySort();
       $('list-view').value = categorized ? 'category' : 'flat';
       const size = localStorage.getItem(sizeKey);
       if (size) sizeInput.value = size;

@@ -32,7 +32,7 @@ def model_views(state: Path) -> dict:
     return json.loads(real_tree(path).read_text()) if path.exists() else {}
 
 
-def inventory(context):
+def inventory(context, *, details=False):
     from src.proj import MACHINE
     from src.res.model.util.core.model_path import source_models
 
@@ -99,4 +99,8 @@ def inventory(context):
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             row['stage'] = safe_load(metadata_path(base, 'lifecycle.yaml').read_text()).get('stage', 'unknown')
         row['stage'] = ModelLifecycle.catalog_stage(row['name'], row['stage'], registered, archived=row['archived'])
+        if details:
+            from .details import model_details
+
+            row.update(model_details(row, properties))
     return rows
