@@ -8,6 +8,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from src.res.algo.nn.layer.checkpoint import ActivationCheckpointMixin
+from src.res.algo.nn.loss.loss import Loss
 from src.shared.numeric.metric import mse
 
 from .base import BaseNNModel
@@ -43,7 +44,8 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
         temporal_heads: int = 4, spatial_heads: int = 2, dropout: float = 0.1,
         peer_mode: str = 'latent', slots: int = 32, query_chunk: int = 256,
         market_gate: bool = True, temperature: float = 2., tokens: int = 16,
-        weekly_tokens: int = 0, num_output: int = 1, feature_set: str = 'daily', **kwargs,
+        weekly_tokens: int = 0, num_output: int = 1, feature_set: str = 'daily',
+        top_loss: str | None = None, top_loss_weight: float = 0.1, top_target_ratio: float = 0.05, **kwargs,
     ):
         super().__init__()
         self.persisted = feature_set == 'alpha158' and tuple(input_dim) == (len(ALPHA158), 63)
@@ -56,6 +58,12 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
             raise ValueError('Use positive slots, chunk and heads, with heads dividing hidden_dim')
         if not math.isfinite(temperature) or temperature <= 0:
             raise ValueError('MASTER requires a finite positive temperature')
+        if top_loss not in (None, 'soft_topk', 'capped_soft_topk'):
+            raise ValueError(f'Unknown MASTER top loss: {top_loss}')
+        if not math.isfinite(top_loss_weight) or top_loss_weight <= 0 or not 0 < top_target_ratio <= 1:
+            raise ValueError('MASTER requires a positive finite top loss weight and target ratio in (0, 1]')
+        self.top_loss = Loss.get(top_loss, target_ratio=top_target_ratio) if top_loss is not None else None
+        self.top_loss_weight = top_loss_weight
         self.peer_mode = peer_mode
         self.spatial_heads = spatial_heads
         self.query_chunk = query_chunk
@@ -160,4 +168,11 @@ class MASTER(ActivationCheckpointMixin, BaseNNModel):
     def loss(self, pred: Tensor, label: Tensor, weight: Tensor | None = None, **kwargs) -> dict[str, Tensor]:
         """Stocks with unknown future returns still contribute signal-date context."""
         valid = torch.isfinite(label)
-        return {'mse': mse(pred[valid], label[valid], None if weight is None else weight[valid])}
+        observed_pred, observed_label = pred[valid], label[valid]
+        losses = {'mse': mse(observed_pred, observed_label, None if weight is None else weight[valid])}
+        if self.top_loss is not None:
+            # Normalize the long-only portfolio over stocks with observed targets.
+            top = self.top_loss(observed_pred.float(), observed_label.float(), dim=0)
+            assert isinstance(top, Tensor)
+            losses[self.top_loss.key] = self.top_loss_weight * top
+        return losses

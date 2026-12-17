@@ -148,6 +148,7 @@
     - src/res/model/util/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
+    - configs/schedule/worklists/master_day_round1.yaml
     - tests/test_master_alpha.py
     - tests/test_master_ohlcv.py
     - tests/test_master_features.py

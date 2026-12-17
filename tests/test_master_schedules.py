@@ -16,12 +16,15 @@ from src.data.preprocess.alpha158 import load_alpha158_rows
 from src.data.preprocess.core import TRADE_FEAT
 from src.proj import CALENDAR, DB, Logger, PATH
 from src.res.algo import AlgoModule
+from src.res.algo.nn.loss.loss import Loss
 from src.res.algo.nn.model.master import MASTER
 from src.res.model.callback.consolidate import ConsolidateCallBack
 from src.res.model.util import BatchData, BatchInput, BatchOutput, DataModule, ModelConfig, Optimizer, TrainerMetrics
 from src.res.model.util.core import ModelPath
 from src.res.model.util.data.module_data import ModuleData
+from src.res.model.util.data.operations import DataOperator
 from src.shared.numeric.qlib import ALPHA158, alpha158
+from src.shared.numeric.metric import mse
 
 __all__ = []
 
@@ -33,6 +36,14 @@ _VARIANTS = {
     'ungated': ('latent', False, 36),
     'alpha158': ('latent', True, 8),
     'alpha360': ('latent', True, 67),
+    'ms_ungated': ('latent', False, 60),
+    'ms_polar': ('latent', True, 60),
+    'ms_top': ('latent', True, 60),
+    'ms_softtop': ('latent', True, 60),
+    'ms_capped': ('latent', True, 60),
+    'ms_long': ('latent', True, 90),
+    'ms_recent': ('latent', True, 60),
+    'alpha360_ungated': ('latent', False, 67),
 }
 
 
@@ -57,7 +68,8 @@ class MasterSchedulesTest(unittest.TestCase):
                 cfg = _config(name)
                 self.assertEqual(cfg.labels, ['std_lag1_10'])
                 alpha = name.startswith('alpha')
-                key = {'alpha158': 'alpha158', 'alpha360': 'dayohlcv'}.get(name, 'day')
+                feature_set = name.split('_')[0] if alpha else 'daily'
+                key = {'alpha158': 'alpha158', 'alpha360': 'dayohlcv'}.get(feature_set, 'day')
                 width = 158 if key == 'alpha158' else 6
                 self.assertEqual(cfg.seq_lens, {key: history, 'market63': 1})
                 if alpha:
@@ -78,18 +90,34 @@ class MasterSchedulesTest(unittest.TestCase):
                 model = AlgoModule.get_nn(cfg.model_module, params).train()
                 assert isinstance(model, MASTER)
                 self.assertEqual(model.history, history)
-                self.assertEqual(model.feature_set, name if alpha else 'daily')
-                self.assertEqual(model.position.size(1), 8 if alpha else 16)
+                self.assertEqual(model.feature_set, feature_set)
+                self.assertEqual(model.position.size(1), {'ms_long': 22, 'ms_recent': 24}.get(name, 8 if alpha else 16))
+                self.assertEqual(model.weekly_tokens, {'ms_long': 12, 'ms_recent': 4}.get(
+                    name, 6 if name.startswith('ms_') or name == 'multiscale' else 0))
                 n = 70
+                weight_scheme = {'ms_polar': 'polar', 'ms_top': 'top'}.get(name, 'equal')
+                self.assertEqual(cfg.weight_scheme('fit'), weight_scheme)
+                self.assertEqual(cfg.weight_scheme('test'), 'equal')
+                labels = torch.linspace(-1, 1, n).reshape(-1, 1)
+                labels[0] = torch.nan
+                weights = DataOperator(cfg).label_weighting(cfg.weight_scheme('fit'), labels)
                 batch = BatchInput([torch.randn(n, history, width).mul_(0.02).exp_(), torch.randn(1, 1, 63)],
-                                   torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
+                                   labels, weights, torch.zeros(n, 2, dtype=torch.long),
                                    torch.ones(n, dtype=torch.bool), np.array([20240102]), np.arange(n))
-                batch.y[0] = torch.nan
                 metrics = TrainerMetrics(cfg).new_in_test_mode(model, params)
                 metrics.batch_metrics.collect()
                 metrics.batch_metrics.close()
-                metrics.calculate('train', 0, BatchData(batch, BatchOutput(model(batch.x))))
-                self.assertEqual(set(metrics.batch_metrics.losses), {'mse'})
+                output = BatchOutput(model(batch.x))
+                metrics.calculate('train', 0, BatchData(batch, output))
+                losses = metrics.batch_metrics.losses
+                top_loss = {'ms_softtop': 'soft_topk', 'ms_capped': 'capped_soft_topk'}.get(name)
+                self.assertEqual(set(losses), {'mse', top_loss} if top_loss else {'mse'})
+                pred, label = output.pred[1:, 0], labels[1:, 0]
+                torch.testing.assert_close(losses['mse'], mse(pred, label, None if weights is None else weights[1:, 0]))
+                if top_loss:
+                    expected = Loss.get(top_loss, target_ratio=0.05)(pred, label, dim=0)
+                    assert isinstance(expected, torch.Tensor)
+                    torch.testing.assert_close(losses[top_loss], 0.1 * expected)
                 self.assertTrue(torch.isfinite(metrics.batch_metrics.total_loss))
                 Optimizer(model, cfg).backward(metrics.batch_metrics)
                 restored = AlgoModule.get_nn('master', params, state_dict=model.state_dict())

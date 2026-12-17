@@ -24,6 +24,8 @@ For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_2
 
 The [JEPA worklist](../../configs/schedule/worklists/jepa.yaml) pairs direct with supervised, anchor with no-revision, then runs dual and the full pair. The [MASTER worklist](../../configs/schedule/worklists/master_day.yaml) starts with the latent baseline. Both lists fit fresh models and test them using sparse mode with step 2. Only `master_day_alpha158` waits for the [continuous backfill](../modules/master.md#alpha158-日更与首次回补). Alpha360 derives features from daily prices and volumes, so it can proceed while Alpha158 waits. See [worklist prerequisites](../../configs/automation/README.md#idle-worklist-training) for admission checks.
 
+The [MASTER follow-up worklist](../../configs/schedule/worklists/master_day_round1.yaml) queues eight fresh single-model fits after the host reaches code version 0.8.0. See the [candidate controls and evaluation settings](../modules/master.md#第一轮后续实验).
+
 The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) fits and tests experiments A–D in order with sparse mode and step 2. The earlier [z5 worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) resumes two evaluations from saved checkpoints. See the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) for both comparisons.
 
 The [daily ASTGNN Top50 worklist](../../configs/schedule/worklists/astgnn_day_top50.yaml) queues five fresh candidates against the archived `gru_day_new_best@2`. Use the [candidate comparisons and Top50 evaluation window](../modules/nn_models.md#daily-top50-candidates-against-the-new-gru-baseline) when reviewing their results.

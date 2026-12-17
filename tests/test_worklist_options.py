@@ -69,6 +69,28 @@ class WorklistOptionsTest(TestCase):
                     self.assertEqual(opts.get('after_maintenance'), expected)
                     self.assertNotIn('after', opts)
 
+    def test_master_round1_obeys_version_gate(self):
+        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+            worklist, _, errors = load(automatic=True)
+        self.assertEqual(errors, [])
+        items = {name: source for name, source in worklist['_sources'].items()
+                 if Path(source['path']).name == 'master_day_round1.yaml'}
+        self.assertEqual(list(items), ['master_day_' + variant for variant in (
+            'ms_ungated', 'ms_polar', 'ms_top', 'ms_softtop', 'ms_capped', 'ms_long', 'ms_recent', 'alpha360_ungated',
+        )])
+        for name, source in items.items():
+            with self.subTest(name=name):
+                opts = source['options']
+                self.assertEqual(source['reference'], f'master/{name}')
+                self.assertEqual(opts['lifecycle'], {'mode': 'sparse', 'step': 2})
+                self.assertEqual((opts['stage'], opts['resume'], opts['force'], opts['short_test']),
+                                 (0, False, False, False))
+                with patch.object(Proj, 'version', '0.7.33'):
+                    self.assertEqual(WorklistState.wait_reason(worklist, name, opts),
+                                     'Waiting for code version >= 0.8.0 (current 0.7.33)')
+                with patch.object(Proj, 'version', '0.8.0'):
+                    self.assertIsNone(WorklistState.wait_reason(worklist, name, opts))
+
     def test_invalid_entries_rejected(self):
         for entry in ({'name': 'a', 'resume': 'false'}, {'name': 'a', 'mode': 'quik'},
                       {'name': 'a', 'after_maintenance': True}, {'name': 'a', 'after_maintenance': 'bad/id'},

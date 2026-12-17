@@ -141,7 +141,9 @@ class SummaryWriter(BaseCallBack):
         self.writer.add_scalars(f'{prefix}/Accuracy/{self.status.dataset.title()}' , accuracies , self.step_epoch)
         self.writer.add_scalars(f'{prefix}/Loss/{self.status.dataset.title()}' , losses , self.step_epoch)
         for component in self.metrics.loss_function.components.values():
-            top_loss = getattr(component.calculator, 'top_loss', None)
+            calculator = component.calculator
+            owner = getattr(calculator, '__self__', calculator)
+            top_loss = getattr(owner, 'top_loss', None)
             for key, value in getattr(top_loss, 'last_weight_diagnostics', {}).items():
                 self.writer.add_scalar(f'{prefix}/TopWeightsLastBatch/{self.status.dataset.title()}/{key}',
                                        value.item(), self.step_epoch)
