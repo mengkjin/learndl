@@ -16,7 +16,7 @@ from src.res.model.util.schedule_resume import validate_saved_configs
 _REFERENCE = re.compile(
     r'(?:(st)@)?(?:(nn|boost)@)?([A-Za-z][A-Za-z0-9_]*)@'
     r'([A-Za-z0-9_][A-Za-z0-9_.-]*)(?:@([1-9][0-9]*))?'
-    r'(?:@(0|[1-9][0-9]*)@(best|swalast|swabest))?'
+    r'(?:@(0|[1-9][0-9]*)@(best|last|swalast|swabest))?'
 )
 
 
@@ -27,7 +27,7 @@ def parse_model_source(reference: str):
         raise ValueError(f'Invalid model source {reference!r}; expected '
                          'module@model_name[@directory_index][@model_num@submodel] '
                          '(directory_index >= 1, default 1; model_num >= 0, default 0; '
-                         'submodel best/swalast/swabest, default best)')
+                         'submodel best/last/swalast/swabest, default best)')
     short_test, declared_type, module, name, index, number, submodel = match.groups()
     number = number or '0'
     submodel = submodel or 'best'

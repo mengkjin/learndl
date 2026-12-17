@@ -16,14 +16,14 @@ from src.res.model.util.trainer.phase_transition import auxiliary_batch, preserv
 from src.res.model.util.metric.aggregator import MetricAggregator
 from src.res.model.util.core import BatchData, BatchOutput
 
-SWAEnsemblerType: TypeAlias = Literal['best', 'swabest', 'swalast', 'swa']
+SWAEnsemblerType: TypeAlias = Literal['best', 'last', 'swabest', 'swalast', 'swa']
 
-__all__ = ['choose_swa_method', 'SWAEnsembler', 'SWAModel', 'EnsembleBestOne',
+__all__ = ['choose_swa_method', 'SWAEnsembler', 'SWAModel', 'EnsembleBestOne', 'EnsembleLastOne',
            'EnsembleSWABest', 'EnsembleSWALast', 'EnsembleSWA']
 
 
 def choose_swa_method(submodel: str):
-    return {'best': EnsembleBestOne, 'swabest': EnsembleSWABest,
+    return {'best': EnsembleBestOne, 'last': EnsembleLastOne, 'swabest': EnsembleSWABest,
             'swalast': EnsembleSWALast, 'swa': EnsembleSWA}[submodel]
 
 
@@ -138,6 +138,15 @@ class EnsembleBestOne(SWAEnsembler):
         if self.best_epoch:
             net.load_state_dict(self.ckpt.load(self.best_epoch.epoch, self.best_epoch.phase)['net'])
         return net
+
+
+class EnsembleLastOne(EnsembleBestOne):
+    """Keep the latest eligible checkpoint, including its original BatchNorm buffers."""
+
+    def assess(self, status, metrics):
+        latest = metrics.attempt_metrics.latest_epoch()
+        if latest is not None:
+            self.select_best(latest, metrics)
 
 
 class EnsembleSWABest(SWAEnsembler):

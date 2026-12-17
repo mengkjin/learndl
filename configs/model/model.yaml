@@ -17,7 +17,7 @@ labels:
   - std_lag1_10 # any of [res_lag1_10, res_lag1_20, rtn_lag1_10, rtn_lag1_20, std_lag1_10, std_lag1_20]
   # - rtn_lag1_10 
 
-submodels     : [best] # for nn 'best' | 'swalast' | 'swabest' , for other only 'best'
+submodels     : [best] # NN: best, last, swalast, swabest, swa. Other modules use best.
 beg_date      : 20170103 # model start date
 end_date      : 99991231 # model end date
 

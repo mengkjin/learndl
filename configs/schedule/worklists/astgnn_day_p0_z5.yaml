@@ -1,0 +1,12 @@
+min_code_version: '0.8.0'
+fit:
+  - astgnn/astgnn_day_p0_z5_no_graph
+  - astgnn/astgnn_day_p0_z5_learned
+  - astgnn/astgnn_day_p0_z5_uniform
+
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false

@@ -45,6 +45,14 @@ On a nondegenerate day the zero-prediction MSE is approximately 1, independent o
 
 Alongside the standard 10-day basic evaluation and Top50 report, `results/z5_daily.feather` records 5-day and 10-day RankIC, MSE against the recorded test-batch z-scores, zero-forecast MSE, relative improvement and stock count on matched observations per date. For a pooled MSE improvement, weight both MSE series by stock count before taking their ratio.
 
+### Daily ASTGNN P0 checkpoint comparison
+
+The [P0 worklist](../../configs/schedule/worklists/astgnn_day_p0_z5.yaml) uses three fresh daily schedules with matched shared weights at initialization. Only the beta message differs across the [local beta head](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_no_graph.yaml), [learned directed neighbors](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_learned.yaml) and [uniform neighbors](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_uniform.yaml). Both neighbor models exclude self edges and initialize the trainable gate to zero with no gate penalty.
+
+All three use day and style over 30 trading days, seed 42 paired by node, equal weights, the standardized 5-day target and the 20-day joint explanation target. Each sparse step-2 node runs once for 80 epochs under [the fixed training budget](../workflows/training_run.md#training-phase-schedules). The public prediction uses alpha only. The beta branch affects the shared encoder through the joint losses.
+
+Each node retains `best` by validation Spearman on the 5-day target and `last` from epoch 80 (index 79). Both enter the basic IC and detailed Top50 reports and have separate `submodel` rows in `results/z5_daily.feather`. The two rankings can coincide when the final epoch wins validation.
+
 ### Daily ASTGNN neutralized-label experiments
 
 The [neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) starts four fresh daily builds with fit and test, using sparse mode and step 2. Beginning with `astgnn_day_z5_full`, each successive schedule changes one setting. The order is `astgnn_day_neu5_mse_full` (switch to the processed industry/size-neutralized label), `astgnn_day_neu10_mse_full` (extend that label to ten days), `astgnn_day_neu10_ccc_full` (change the alpha fit to CCC), and `astgnn_day_neu10_ccc_no_graph` (use per-stock beta factors). All keep the processed 20-day joint target. The first label is standardized on the effective cross section. Validation Spearman follows that first label. Use the common ten-day basic evaluation and the same Top50 portfolio for cross-run comparisons. Schedules with the five-day z-score target can enable the dedicated raw-return diagnostics through `model.special.astgnn_z5`.

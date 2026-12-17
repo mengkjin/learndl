@@ -34,6 +34,8 @@ The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_bas
 
 The [D/E/F/G worklist](../../configs/schedule/worklists/astgnn_day_base_defg.yaml) runs four independent daily fits and evaluations in order, with sparse mode and step 2. Each node runs 80 full passes with no quality retries or NaN redos. The [auxiliary targets and uniform graph](../modules/nn_models.md#daily-astgnn-fixed-budget-controls) use the same signal dates as A/B/C. No GRU fusion is queued.
 
+The [P0 z5 worklist](../../configs/schedule/worklists/astgnn_day_p0_z5.yaml) runs [three graph controls](../modules/nn_models.md#daily-astgnn-p0-checkpoint-comparison) in sparse mode with step 2. Idle training admits these entries on project code v0.8.0 or newer. Each fit produces both the validation winner and epoch 80. Compare the three `last` portfolios first, then compare `best` and `last` within each model to measure the effect of validation selection.
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
@@ -63,6 +65,8 @@ train:
 - The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
 
 For fixed-pass NN comparisons, include `FullEpochBudget`, omit `EarlyStoppage`, set both `BadAttemptRetrain.max_attempt` and `max_nan_redo` to zero and disable phase patience. The phase lengths must add up to `train.max_epoch`. The callback checks completed optimizer updates against the training loader length after each epoch, including across optimizer resets. A skipped update, a changed batch count, a retry or an early finish fails the fit. Compare the logged node totals and the sum of training `batch_steps` in each compact metrics workbook. Nodes with fewer valid trading dates naturally have fewer updates.
+
+Set `model.submodels: [best, last]` to evaluate both checkpoints from a single NN attempt. `last` keeps the final eligible epoch's original weights and BatchNorm buffers. With early stopping it tracks the actual stopping epoch. Use the fixed-pass settings above for a predetermined epoch. Check `submodel_attempts` in the compact workbook for both source epochs and attempt IDs. The workbook numbers epochs from zero. Downstream model references can select the final checkpoint with the suffix `@0@last` for member 0.
 
 ### Model directories since v0.7.23
 
