@@ -11,7 +11,7 @@ import tempfile
 
 import yaml
 
-from src.proj import Logger, PATH
+from src.proj import Logger, PATH, Proj
 from src.api.calls.research import CarryOutScheduleWorkList
 from src.automation import maintenance_work as maintenance
 from src.automation.scheduling.data_maintenance import TASK
@@ -149,6 +149,52 @@ class WorklistExecutionTest(TestCase):
         with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
             CarryOutScheduleWorkList(automatic=True, only_schedule='two').run()
         self.assertEqual(self.main.call_count, 2)
+
+    def test_idle_code_version_gate_is_per_file_and_rechecked_at_launch(self):
+        self.config.update(min_code_version='0.7.10', force=True)
+        self.write()
+        (self.worklist.parent / 'other.yaml').write_text('fit: [three]\n')
+        store = Mock()
+        store.owned.return_value = []
+
+        with patch.object(Proj, 'version', '0.7.9'):
+            request = idle.candidate(store, options={})
+            assert request is not None
+            self.assertEqual(request['task'], 'three')
+            with patch('sys.argv', ['idle', 'worklist-status']), patch.object(Logger, 'stdout') as log:
+                idle.main()
+            states = json.loads(log.call_args.args[0])['files'][0]['schedules']
+            for name in ('one', 'two'):
+                self.assertEqual(states[name]['status'], 'waiting')
+                self.assertIn('>= 0.7.10 (current 0.7.9)', states[name]['reason'])
+
+        for current in ('0.7.10', '0.8.0'):
+            with self.subTest(current=current), patch.object(Proj, 'version', current):
+                request = idle.candidate(store, options={})
+                assert request is not None
+                self.assertEqual(request['task'], 'one')
+
+        with patch.object(Proj, 'version', '0.7.9'):
+            with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for code version'):
+                CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+            self.main.assert_not_called()
+            self.assertIsNone(WorklistState('one').read())
+            CarryOutScheduleWorkList(only_schedule='two').run()
+
+        with patch.object(Proj, 'version', '0.7.10'):
+            CarryOutScheduleWorkList(automatic=True, only_schedule='one', expected_version=request['version']).run()
+        self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two', 'one'])
+
+    def test_invalid_min_code_version_rejects_only_its_file(self):
+        (self.worklist.parent / 'other.yaml').write_text('fit: [three]\n')
+        for invalid in (None, True, 0.7, 'v0.7.10', '0.7'):
+            with self.subTest(invalid=invalid):
+                self.config['min_code_version'] = invalid
+                self.write()
+                worklist, _, errors = load(automatic=True)
+                self.assertEqual(list(WorklistState.entries(worklist)), ['three'])
+                self.assertEqual(len(errors), 1)
+                self.assertIn('min_code_version', errors[0])
 
     def test_maintenance_gate_skips_without_an_attempt_then_releases_once(self):
         self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))

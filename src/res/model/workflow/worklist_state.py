@@ -141,8 +141,18 @@ class WorklistState:
             return False
 
     @classmethod
-    def wait_reason(cls, worklist: dict, name: str, entry: Mapping, *, continuing: bool = False) -> str | None:
+    def wait_reason(cls, worklist: dict, name: str, entry: Mapping, *, automatic: bool = True,
+                    continuing: bool = False) -> str | None:
         """Share admission checks between idle selection, worklist execution and status."""
+        # Only entries declared by this file inherit its minimum. An admitted fit can continue.
+        if automatic and not continuing:
+            source = worklist['_sources'].get(name)
+            if source and (required := source['doc'].get('min_code_version')):
+                from src.automation.version_patch import version_key
+                from src.proj import Proj
+
+                if version_key(Proj.version) < version_key(required):
+                    return f'Waiting for code version >= {required} (current {Proj.version})'
         if (prior := entry.get('after')) and not cls.prerequisite_ready(worklist, name, prior):
             return f'Waiting for successful worklist entry [{prior}] before [{name}]'
         # A paused fit already passed admission. Keep its existing continuation ticket valid.

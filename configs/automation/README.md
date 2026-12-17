@@ -600,6 +600,22 @@ uses status and configuration version only; deleting or renaming a recorded mode
 directory does not invalidate completion. Use a rerun mark or explicit reset to
 request another attempt.
 
+Set the optional top-level `min_code_version` to defer idle training for an
+entire worklist file until the running project code reaches that version.
+
+```yaml
+min_code_version: '0.7.34'
+fit:
+  - example_schedule
+```
+
+Watchdog skips the waiting entries and can select work from other files.
+The idle runner checks again before training, including for `force: true`.
+`worklist-status` shows the required and current code versions while waiting.
+Once the requirement is met, normal polling can admit the worklist. Manual
+worklist runs and checkpoint continuations of already admitted fits keep their
+existing behavior.
+
 A worklist entry with `resume: true` can set `resume_build` with the canonical
 `model` name, published build `name`, and `fingerprint`. It must find that saved
 build. Fitting stops if it would replace an already recorded node. An entry

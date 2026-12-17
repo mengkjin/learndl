@@ -19,6 +19,7 @@ def git_time(path):
 
 def load(*, automatic=False):
     import yaml
+    from src.automation.version_patch import MigrationError, version_key
     from src.res.model.workflow.worklist_state import WorklistState
     docs, errors, sources = [], [], {}
     for path in PATH.sched_worklists.glob('*.yaml'):
@@ -29,6 +30,11 @@ def load(*, automatic=False):
             timestamp = git_time(path)
             doc = yaml.safe_load(revision['content'])
             entries = WorklistState.entries(doc)
+            if 'min_code_version' in doc:
+                try:
+                    version_key(doc['min_code_version'])
+                except MigrationError as exc:
+                    raise ValueError('worklist min_code_version must be a MAJOR.MINOR.PATCH version string') from exc
             for reference in entries:
                 schedule_stem(reference)
             WorklistState.rerun_mark(doc)

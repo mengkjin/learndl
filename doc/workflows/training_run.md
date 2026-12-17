@@ -14,6 +14,8 @@ The Python facade is `ModelAPI.schedule_model(schedule_name, resume=0, stage=0)`
 
 Use `resume: true` with `resume_build` in a worklist to select an exact saved model, build name and fingerprint. If a transfer chain would overwrite a completed node, the run stops before modifying the node manifest. Use `after` to evaluate a dependent model only after its prerequisite succeeds at the current revision.
 
+Set `min_code_version` at the top of a worklist to hold its entries out of idle training until the host runs the required project version. Check the waiting reason in `worklist-status`. See [idle worklist training](../../configs/automation/README.md#idle-worklist-training).
+
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
 For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The 121-session encoder allows up to six missing interior bars. The ridge prior and future teacher paths use the original observations. Start fresh builds for the five schedules if the saved configurations required zero missing bars. The guide includes the [historical coverage check](../modules/stock_jepa.md#历史样本覆盖复核), paired controls and a full-date CUDA check.
