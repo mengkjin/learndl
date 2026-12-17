@@ -27,9 +27,10 @@ def main(argv: list[str] | None = None) -> int:
         receipt = TicketStore(config).receive(TicketPeer(config), json.loads(data))
         sys.stdout.write(json.dumps(receipt) if receipt else '')
     else:
+        from src.api.learndl_monitor.artifact_library import Library
+
         try:
             if config.role == 'publisher':
-                from src.api.learndl_monitor.artifact_library import Library
                 from src.automation.scheduling.config import runtime_dir
                 from src.automation.version_patch import CodeBusy, business_lease
 
@@ -39,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
                 except CodeBusy:
                     return 0
             else:
-                service_tick(config)
+                service_tick(config, Library('model_preview', config=config).management_context())
         except BlockingIOError:
             return 0
         except (OSError, ValueError, KeyError) as exc:

@@ -228,9 +228,11 @@ explicit last-model-date replays, models with separate test-end diagnostics, and
 also use ordinary evaluation. The planner also defers to the linear evaluator when final-source coverage
 leaves gaps in its signal dates.
 
-Model Management keeps received copies separate from server originals. Use a confirmed
-ticket to pack, restore, rename or renumber a server build. A compact archive retains
-weights and reports, while resumed evaluation may need to rebuild intermediate data.
+Model Management separates local visibility from automatic updates and server storage.
+Restoring a full archive leaves non-production updates paused. Retirement keeps weights
+and reports for inspection, drops all snapshots and permanently disables restoration.
+Reproduction requires training and testing a new build. Permanent deletion is available
+seven days after retirement and also removes the received copy.
 See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
 ## 非生产模型的首次训练与更新

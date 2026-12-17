@@ -729,6 +729,12 @@ def _receive(archive, config):
         previous = json.loads(receipt.read_text()) if receipt.exists() else None
         if previous and previous['sha256'] != archive_hash:
             raise ValueError('Package ID reused with different content')
+        if build_update:
+            from .model_builds import deletion_record
+
+            deleted = deletion_record(config, manifest['host'], manifest['model_build']['fingerprint'])
+            if deleted.is_file():
+                return _finish_receive(archive, archive_hash, manifest, deleted)
         if previous and production:
             return _finish_receive(archive, archive_hash, manifest, previous['target'])
         if previous and (build_update or legacy_update):

@@ -144,3 +144,70 @@ class ModelManagementDetailsTest(unittest.TestCase):
             self.assertTrue(any('details=1' in address for address in requests))
             self.assertTrue(any('config=first' in address for address in requests))
             browser.close()
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_server_confirmation_steps_and_batch_selection(self):
+        source = ROOT / 'src/api/learndl_monitor'
+        html = ('<meta charset="utf-8"><p id="management-error"></p><section id="management"></section><script>'
+                + (source / 'artifact_library.js').read_text()
+                + "\nconst library=mountArtifactLibrary(document.body,{token:'test',managing:true,language:'zh'});"
+                  "library.load()</script>")
+        requests = []
+        rows = [dict(host='server', external=True, module_type='nn', id=key, name='nn@gru@' + key,
+                     build='build1', fingerprint=key * 32, server_archived=False, auto_status='enabled')
+                for key in ('a', 'b')]
+
+        def fixture(route: Route):
+            if '/api/model-management' in route.request.url:
+                route.fulfill(json={'records': rows, 'ticket_host': 'server'})
+            elif '/api/action' in route.request.url:
+                requests.append(route.request.post_data_json)
+                route.fulfill(json={'id': requests[-1]['id']})
+            else:
+                route.fulfill(content_type='text/html', body=html)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.route('**/*', fixture)
+            page.goto('http://fixture.test/manage')
+            toolbar = page.locator('.toolbar')
+            dialog = page.locator('dialog')
+            toolbar.get_by_text('勾选当前结果').click()
+            toolbar.get_by_text('完整归档').click()
+            dialog.get_by_text('核对并继续').click()
+            expect(dialog.get_by_text('确认 · 完整归档')).to_be_visible()
+            dialog.get_by_text('取消').click()
+            toolbar.get_by_text('作废').click()
+            dialog.get_by_text('核对并继续').click()
+            expect(dialog.get_by_text('核对并继续')).to_be_disabled()
+            dialog.locator('input').fill('invalid data')
+            dialog.get_by_text('核对并继续').click()
+            final = dialog.get_by_text('确认 · 作废')
+            expect(final).to_be_disabled()
+            self.assertFalse(requests)
+            dialog.locator('input').fill('作废 2 个构建')
+            final.click()
+            expect(dialog).to_have_count(0)
+            self.assertEqual([r['id'] for r in requests], ['a', 'a', 'b', 'b'])
+            self.assertEqual(requests[-1]['confirmation'], '作废 2 个构建')
+            self.assertEqual(requests[0]['fingerprint'], 'a' * 32)
+            rows[0].update(retired_at='2000-01-01T00:00:00+00:00', server_archived=True)
+            rows[1].update(retired_at='2099-01-01T00:00:00+00:00', server_archived=True)
+            page.reload()
+            expect(toolbar.get_by_text('永久删除')).to_have_count(0)
+            menu = page.locator('.management-server-actions')
+            expect(menu.get_by_text('永久删除')).to_have_count(1)
+            menu.filter(has_text='永久删除').locator('summary').click()
+            menu.get_by_text('永久删除').click()
+            dialog.get_by_text('核对并继续').click()
+            dialog.locator('input').fill('obsolete')
+            dialog.get_by_text('核对并继续').click()
+            delete = dialog.get_by_text('确认 · 永久删除')
+            dialog.locator('input').fill('删除 nn@gru@a bbbbbbbb')
+            expect(delete).to_be_disabled()
+            dialog.locator('input').fill('删除 nn@gru@a aaaaaaaa')
+            delete.click()
+            expect(dialog).to_have_count(0)
+            self.assertEqual(requests[-2]['operation'], 'purge')
+            browser.close()

@@ -28,7 +28,7 @@ __all__ = [
     'merge_legacy_log',
     'apply_update',
     'archived_builds',
-    'validate_model_members',
+    'validate_model_members', 'deletion_record',
 ]
 
 INDEX = 'build.json'
@@ -422,3 +422,9 @@ def validate_model_members(manifest):
             raise ValueError('Hidden model build member')
     if manifest.get('adopt_legacy') and not any(i['path'] in (PROPERTY_FILE, 'metadata/property.jsonl') for i in manifest['files']):
         raise ValueError('Historical adoption requires model properties')
+
+
+def deletion_record(config, host: str, fingerprint: str) -> Path:
+    """A deletion follows the signed server identity across copies and renames."""
+    key = sha256(json.dumps([host, fingerprint]).encode()).hexdigest()
+    return real_tree(config.state / 'model_tickets/deleted' / (key + '.json'))

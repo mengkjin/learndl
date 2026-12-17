@@ -768,7 +768,7 @@ class ModelLifecycle:
                         # original schedule for provenance before removing its overrides.
                         schedule = model.conf_file('schedule')
                         if schedule.is_file() and _read(schedule):
-                            _write(model.snapshot(f'schedule_before_{request["target_version"]}.yaml'), _read(schedule))
+                            _write(model.base / 'metadata' / 'schedules' / f'schedule_before_{request["target_version"]}.yaml', _read(schedule))
                         _write(schedule, {})
                         _write(model.conf_file('model'), target['model'])
                         _write(model.conf_file(f'algo.{model.model_module}'), target['algo'])

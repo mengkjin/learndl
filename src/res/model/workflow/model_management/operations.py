@@ -64,6 +64,10 @@ def _apply_move(context, journal, operation, row, source, target, name, action):
     if source.exists():
         from src.res.model.util.core.model_path import ModelPath
 
+        if not row['external'] and source.parent == context.model_archive and target.parent != context.model_archive:
+            from .policy import prepare_directory_restore
+
+            prepare_directory_restore(source, name)
         target.parent.mkdir(parents=True, exist_ok=True)
         if not row['external'] and not row['archived'] and action in ('rename', 'renumber'):
             model, candidate = ModelPath(row['source_name']), ModelPath(name)
@@ -180,7 +184,7 @@ def manage(context, action, items, *, apply=False, entry='web', copies_only=Fals
                 result.update(name=name, source=str(source), target=str(target))
                 if target != source and (target.exists() or target in reserved):
                     raise ValueError('The destination already exists or is selected by another build')
-                if apply and item.get('target') != str(target):
+                if apply and target != source and item.get('target') != str(target):
                     raise ValueError('The proposed destination changed. Review the operation again.')
                 if action in ('hide', 'show'):
                     if apply:
@@ -193,6 +197,17 @@ def manage(context, action, items, *, apply=False, entry='web', copies_only=Fals
                             marker = real_tree(source / '.lifecycle.lock')
                             if apply or marker.exists():
                                 guards.enter_context(_model_lock(source))
+                            if action in ('archive', 'restore_archive'):
+                                from .policy import check_downstream, check_references, check_restore
+
+                                fp = read_properties(metadata_path(source, 'property.jsonl')).get('build', {}).get('fingerprint')
+                                if fp != row.get('fingerprint'):
+                                    raise ValueError('The source build changed')
+                                check_references(name, fp or '')
+                                if fp:
+                                    check_restore(source, fp)
+                                if action == 'archive':
+                                    check_downstream(name, fp or '')
                         _ensure_idle(context, source)
                         if apply:
                             operation = dict(row=row, name=name, source=str(source), target=str(target), action=action, history_id=batch['id'])
@@ -234,7 +249,7 @@ def undo_latest(context, *, apply=False, expected=None, copies_only=False):
         locks.enter_context(locked(context.config, 'receive'))
         locks.enter_context(portalocker.Lock(str(context.state / 'operations.lock'), timeout=2))
         history = operation_history(context)
-        batch = next((item for item in reversed(history) if item['changes'] and not item['undone']), None)
+        batch = next((item for item in reversed(history) if item['changes'] and not item['undone'] and (not copies_only or item['action'] in ('hide', 'show')) and item['entry'] != 'migration'), None)
         if batch is None:
             return {'changes': [], 'ok': False, 'error': 'No operation to undo'}
         if copies_only and any(change['target'] != change['source'] and not change['row']['external']

@@ -131,3 +131,9 @@ dialog{background:#17212c;color:inherit;border:1px solid #52667e;border-radius:1
 .management-fields>div>span{display:block;color:#a6b8cc;font-size:13px}
 .management-fields :is(input[type=text],input[type=number]),.column-dropdown>button{width:100%;min-width:0}
 .column-menu{max-width:min(80vw,240px)}
+.ticket-builds{max-height:36vh;overflow:auto;overflow-wrap:anywhere;max-width:64ch}
+.ticket-builds section{padding:10px;border-bottom:1px solid #52667e}
+.ticket-builds p{margin:4px 0}.ticket-builds small{color:#a0b5ca}
+.ticket-builds~label,.ticket-builds~label input{display:block;margin:10px 0;box-sizing:border-box;width:100%}
+.ticket-builds~code{display:block;overflow-wrap:anywhere;user-select:all}
+.ticket-warning,.ticket-danger{color:#ffb4a8}.ticket-danger{border-color:#d36e61}

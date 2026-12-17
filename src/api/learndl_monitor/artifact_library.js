@@ -18,6 +18,8 @@ const terms={
  operationHistory:['操作历史','Operation history'], undo:['撤销最近操作','Undo latest operation'], undone:['已撤销','Undone'], invalidDate:['请输入有效日期范围','Enter a valid date range'],
  manageModels:['管理模型','Manage models'], backPreview:['返回模型预览','Back to model preview'],
  manageMail:['管理邮件','Manage mail'], backMail:['返回邮件预览','Back to mail preview'],
+ visibility:['预览','Preview'], lifecycleState:['生命周期','Lifecycle'], updateState:['自动更新','Auto update'],
+ serverSize:['服务器占用','Server size'], snapshotSize:['快照占用','Snapshot size'],
  hide:['隐藏','Hide'], show:['恢复显示','Show'], hidden:['已隐藏','Hidden'], visible:['可见','Visible'],
  restore_archive:['恢复归档','Restore from archive'], rename:['改名','Rename'], renumber:['修改编号','Renumber'],
  modelName:['模型名','Model name'], targetValue:['目标名称或编号','New name or number'],
@@ -456,7 +458,8 @@ async function refreshManagement(force=false){
  finally{refreshing=false;}
 }
 const serverActions={
- archive:['归档服务器模型','Archive server model'],
+ pause:['停止自动更新','Pause auto update'], enable:['恢复自动更新','Enable auto update'],
+ archive:['完整归档','Full archive'], retire:['作废','Retire'], purge:['永久删除','Delete permanently'],
  restore_archive:['恢复服务器模型','Restore server model'],
  rename:['更改服务器模型名称','Rename server model'],
  renumber:['更改服务器模型编号','Renumber server model'],
@@ -466,24 +469,32 @@ const ticketStates={
  succeeded:['已完成','Completed'],rejected:['已拒绝','Rejected'],
 };
 function ticketTitle(ticket){return tr(...serverActions[ticket.operation]);}
+const danger=op=>op==='retire'||op==='purge';
+const sizeText=value=>value==null?'—':value>=1073741824?(value/1073741824).toFixed(2)+' GiB':(value/1048576).toFixed(1)+' MiB';
+function canRequest(row,op){
+ if(row.production||row.stage==='production'||row.last_ticket?.status==='queued')return false;
+ if(row.retired_at)return op==='purge'&&!row.scheduled&&!row.downstream?.length&&Date.now()>=Date.parse(row.retired_at)+7*86400000;
+ if(op==='purge')return false;
+ if(op==='retire'||op==='archive'){
+  if(row.scheduled||row.downstream?.length)return false;
+  return op==='retire'||!row.server_archived&&!row.invalid;
+ }
+ if(row.invalid)return false;
+ if(op==='restore_archive')return row.server_archived!==false;
+ if(row.server_archived)return false;
+ if(op==='enable')return Boolean(row.paused);
+ if(op==='pause')return !row.paused&&['nn','boost'].includes(row.module_type);
+ return true;
+}
 function openModelTicket(ticket){
- const {node,body}=modal(ticketTitle(ticket));
+ const {body}=modal(ticketTitle(ticket));
  body.append(element('p',[ticket.host,ticket.build,tr(...ticketStates[ticket.status])].join(' · ')),
   element('p',ticket.name+' → '+ticket.target),
   element('p',tr('工单号','Ticket ID')+' · '+ticket.id));
- if(ticket.operation==='archive')body.append(element('p',ticket.include_snapshot?
-  tr('完整归档，保留 snapshot/','Full archive including snapshot/'):
-  tr('精简归档，省略 snapshot/。恢复后可能需要重新计算测试数据。','Compact archive without snapshot/. Evaluation may need to be recomputed after restore.')));
+ if(ticket.value)body.append(element('p',ticket.value));
  if(ticket.error)body.append(element('p',ticket.error));
- if(ticket.status!=='draft')return;
- const submit=button(tr('确认执行','Confirm execution'),async()=>{
-  submit.disabled=true;
-  try{
-   await api('/api/action',{action:'confirm_model_ticket',id:ticket.id});
-   node.close();await refreshManagement();
-  }catch(error){body.append(element('p',error.message));submit.disabled=false;}
- });
- body.append(element('p',tr('确认后工单进入队列，服务器收到后执行。','Confirmation queues the ticket for execution on the server.')),submit);
+ if(ticket.result?.retired_at)body.append(element('p',tr('作废时间','Retired')+' · '+formatDate(ticket.result.retired_at)));
+ if(ticket.status==='draft')body.append(element('p',tr('请从模型行重新核对并提交。','Review and submit from the model row.')));
 }
 function modelTicketHistory(tickets){
  const {body}=modal(tr('服务器工单历史','Server ticket history'));
@@ -494,35 +505,76 @@ function modelTicketHistory(tickets){
   const line=element('p');line.append(item);body.append(line);
  }
 }
-function createModelTicket(model,operation){
- const {node,body}=modal(tr(...serverActions[operation]));
- body.append(element('p',[model.host,model.server_name||model.source_name,model.build].join(' · ')));
- const input=element('input'), snapshot=element('input');
- if(operation==='archive'){
-  snapshot.type='checkbox';snapshot.checked=true;
-  const option=element('label');
-  option.append(snapshot,tr(' 保留 snapshot/（完整归档）',' Include snapshot/ (full archive)'));
-  body.append(option);
- }else{
-  input.type='text';const field=element('label');
-  field.append(operation==='renumber'?tr('目标编号（1 表示无后缀）','Target number (1 removes the suffix)'):
-   operation==='restore_archive'?tr('恢复名称，可留空使用原名','Restore name (blank uses the original)'):
-   tr('目标名称，可带 @编号','New name with an optional @number'), ' ',input);
-  body.append(field);
+function createModelTicket(rows,op){
+ const {node,body}=modal(tr(...serverActions[op]));
+ const risk=danger(op), steps=risk?3:op==='archive'?2:1;
+ const info=element('div');info.className='ticket-builds';
+ for(const row of rows){
+  const line=element('section');
+  line.append(literal('strong',row.server_name||row.name),literal('p',[row.host,row.build,row.fingerprint].join(' · ')),
+   element('p',[row.started?formatDate(row.started):'',row.updateState,t('serverSize')+' '+sizeText(row.server_bytes),
+    'snapshot '+sizeText(row.snapshot_bytes)].filter(Boolean).join(' · ')));
+  if(row.downstream?.length)line.append(element('p',tr('依赖本模型的下游','Downstream')+' · '+row.downstream.join(', ')));
+  if(!row.observed_at)line.append(element('p',tr('服务器执行前将核实状态和依赖。','Server status and dependencies will be verified before execution.')));
+  else line.append(element('small',tr('服务器盘点','Server inventory')+' · '+formatDate(row.observed_at)));
+  info.append(line);
  }
- const submit=button(tr('创建待确认工单','Create draft ticket'),async()=>{
-  submit.disabled=true;
-  try{
-   const ticket=await (await api('/api/action',{action:'create_model_ticket',id:model.id,operation,
-    value:input.value.trim(),include_snapshot:operation!=='archive'||snapshot.checked})).json();
-   node.close();openModelTicket(ticket);await refreshManagement();
-  }catch(error){body.append(element('p',error.message));submit.disabled=false;}
- });
- body.append(submit);
+ const total=rows.every(r=>r.snapshot_bytes!=null)?rows.reduce((sum,r)=>sum+r.snapshot_bytes,0):null;
+ const value=element('input'),proof=element('input');
+ value.maxLength=500;
+ const target=rows[0].server_name||rows[0].name;
+ const phrase=op==='purge'?'删除 '+target+' '+rows[0].fingerprint.slice(-8):
+  rows.length===1?'作废 '+target:'作废 '+rows.length+' 个构建';
+ const actionText=tr(...serverActions[op]);
+ function render(step){
+  body.replaceChildren(element('p',step+' / '+steps+' · '+items(rows.length)),info);
+  if(op==='archive')body.append(element('p',tr('移出服务器活动目录，保留全部快照。恢复后默认停更。','Move out of active storage with snapshots. Restores start paused.')));
+  if(op==='pause')body.append(element('p',tr('当前任务可完成。停更可能影响下游数据更新。','Running work can finish. Downstream inputs may fall behind.')));
+  if(op==='restore_archive')body.append(element('p',tr('恢复后默认停更。','Automatic updates start paused.')));
+  if(risk){
+   const warning=element('p',op==='retire'?tr('永久作废，保留权重和报告。移除整个 snapshot 和该构建的旧完整包。重现需重新训练和测试。','Retire permanently. Keep weights and reports, remove snapshots and older full packages. Reproduction requires retraining and testing.'):
+    tr('永久删除服务器归档和本机研究副本。仅保留审计记录。','Permanently remove the server archive and local research copy. Audit records remain.'));
+   warning.className='ticket-warning';body.append(warning);
+   if(op==='retire')body.append(element('p',tr('将移除的快照原始大小','Snapshot bytes to omit')+' · '+sizeText(total)));
+   if(step===2){
+    const label=element('label',tr('原因（必填）','Reason (required)'));label.append(value);body.append(label);
+   }
+   if(step===3){
+    body.append(element('p',value.value),literal('code',phrase));
+    const label=element('label',tr('输入上方完整文本','Type the exact phrase above'));label.append(proof);body.append(label);
+   }
+  }else if(['rename','renumber','restore_archive'].includes(op)){
+   const label=element('label',op==='restore_archive'?tr('恢复名称，留空使用原名','Restore name (optional)'):
+    op==='rename'?tr('新名称，可带 @编号','New name with optional @number'):tr('目标编号，1 表示无后缀','Number (1 removes suffix)'));
+   label.append(value);body.append(label);
+  }
+  const submit=button(step<steps?tr('核对并继续','Review and continue'):tr('确认','Confirm')+' · '+actionText,async()=>{
+   if(step<steps){render(step+1);return;}
+   submit.disabled=true;
+   const errors=[];
+   for(const row of rows){
+    try{
+     const ticket=await (await api('/api/action',{action:'create_model_ticket',id:row.id,operation:op,
+      fingerprint:row.fingerprint,name:row.server_name||row.name,prior_ticket:row.last_success||null,
+      value:value.value.trim(),count:rows.length})).json();
+     await api('/api/action',{action:'confirm_model_ticket',id:ticket.id,confirmation:proof.value});
+     managementChecked.delete(row.id);
+    }catch(error){errors.push(row.name+' · '+error.message);}
+   }
+   if(errors.length)body.replaceChildren(element('p',tr('提交失败','Submission failures')), ...errors.map(e=>element('p',e)));
+   else node.close();
+   await refreshManagement(true);
+  });
+  if(risk&&step===steps)submit.className='ticket-danger';
+  const check=()=>{submit.disabled=risk&&((step===2&&!value.value.trim())||(step===3&&proof.value!==phrase));};
+  value.oninput=proof.oninput=check;check();body.append(submit);
+ }
+ render(1);
 }
 let managementSignature;
 let managementRender=0;
-const managementStateKey=(tickets,warnings)=>JSON.stringify([
+const managementStateKey=(tickets,warnings,records)=>JSON.stringify([
+ records.map(row=>[row.id,row.hidden,row.observed_at,row.retired_at&&canRequest(row,'purge')]),
  tickets.map(ticket=>[ticket.id,ticket.status]),
  warnings.map(warning=>[warning.id,warning.title,warning.fields.map(field=>[field.label,field.value])]),
 ]);
@@ -533,13 +585,23 @@ async function renderManagement(data){
  const {records,tickets=[],ticket_host:ticketHost,warnings=[]}=data??await (
   await api(url('/api/model-management',expanded?{details:'1'}:{}))).json();
  if(revision!==managementRender||expanded!==managementExpanded)return;
- managementSignature=managementStateKey(tickets,warnings);
+ managementSignature=managementStateKey(tickets,warnings,records);
  const table=element('table'),head=table.createTHead(),titles=head.insertRow(),
  body=table.createTBody(),scroll=element('div'),toolbar=element('div'),countLabel=element('small');
  scroll.className='management-table';scroll.append(table);toolbar.className='toolbar';
+ const statuses={production:['生产','Production'],enabled:['开启','Enabled'],paused:['停更','Paused'],short:['短测','Short test'],
+  excluded:['策略排除','Excluded'],unfinished:['未完成首次训练','Fit incomplete'],inactive:['—','—'],blocked:['依赖阻塞','Blocked']};
+ for(const row of records){
+  row.visibility=t(row.hidden?'hidden':'visible');
+  row.lifecycleState=row.retired_at||row.invalid?tr('已作废','Retired'):row.server_archived?tr('已归档','Archived'):
+    row.external&&row.server_archived==null?tr('待核实','Unverified'):t(row.archived?'archived':'active');
+  row.updateState=tr(...(statuses[row.auto_status]||[t('unknown'),t('unknown')]));
+ }
  const columns=[['host','host','text',122],['name','modelName','text',210],['build','build','text',130],
  ['module_type','type','multi',92],['module','module','multi',111],['stage','stage','multi',92],
- ['short','short','multi',58],['started','initial_training','date',139],['state','versionState','multi',65]];
+ ['short','short','multi',58],['started','initial_training','date',139],['visibility','visibility','multi',74],
+ ['lifecycleState','lifecycleState','multi',106],['updateState','updateState','multi',124],
+ ['server_bytes','serverSize','size',112],['snapshot_bytes','snapshotSize','size',106]];
  if(expanded)columns.push(
   ['model_num','modelCount','number',92],['model_dates','modelDateCount','number',104],
   ['submodels','submodels','text',150],['input_type','inputType','multi',104],
@@ -557,19 +619,19 @@ async function renderManagement(data){
   const th=element('th');
   th.append(localized(element('span'),()=>({modelName:tr('名称','Name'),build:tr('版本','Version'),type:tr('类型','Type'),module:tr('框架','Framework'),stage:tr('阶段','Stage'),initial_training:tr('开始','Started')})[labelKey]||t(labelKey)));
   titles.append(th);widths.push([key,th,width]);
-  if(type==='config')continue;
+  if(type==='config'||type==='size')continue;
   const cell=element('div');cell.append(label('span',labelKey));fields.append(cell);
   if(type==='multi'){
    const disclosure=element('div');disclosure.className='column-dropdown';const selectionLabel=()=>managementFilters[key]?.length?managementFilters[key].length+' '+tr('项','selected'):t('any');
    const dropdown=button(selectionLabel,()=>{const open=menu.hidden;for(const node of root.querySelectorAll('.column-menu'))node.hidden=true;menu.hidden=!open;});const menu=element('div');menu.className='column-menu';menu.hidden=true;disclosure.append(dropdown,menu);
-   const choices=key==='state'?['visible','hidden','active','archived']:[...new Set(records.map(row=>row[key]||'unknown'))].sort();
+   const choices=[...new Set(records.map(row=>row[key]||'unknown'))].sort();
    controls[key]=[];
    for(const value of choices){
     const input=element('input');input.type='checkbox';input.value=value;
     input.checked=(managementFilters[key]||[]).includes(value);
     input.onchange=()=>{managementFilters[key]=controls[key].filter(el=>el.checked).map(el=>el.value);dropdown.textContent=selectionLabel();draw();};
     const wrapper=element('label');
-    wrapper.append(input,key==='state'?label('span',value):literal('span',value));
+    wrapper.append(input,literal('span',value));
     menu.append(wrapper);controls[key].push(input);
    }
    cell.append(disclosure);
@@ -589,12 +651,7 @@ async function renderManagement(data){
   for(const [key,,type] of columns){
    const value=managementFilters[key];if(!value?.length)continue;
    if(type==='multi'){
-    if(key==='state'){
-     for(const group of [['visible','hidden'],['active','archived']]){
-      const selected=value.filter(v=>group.includes(v));
-      if(selected.length&&!selected.includes(group[0]==='visible'?(row.hidden?'hidden':'visible'):(row.archived?'archived':'active')))return false;
-     }
-    }else if(!value.includes(row[key]||'unknown'))return false;
+    if(!value.includes(row[key]||'unknown'))return false;
    }else if(type==='date'){
     const match=value.match(/^(\d{8})?-(\d{8})?$/);
     const valid=part=>!part||(()=>{const date=new Date(part.slice(0,4)+'-'+part.slice(4,6)+'-'+part.slice(6,8)+'T00:00:00Z');return Number.isFinite(+date)&&date.toISOString().slice(0,10).replaceAll('-','')===part;})();
@@ -621,11 +678,8 @@ async function renderManagement(data){
      else cell.textContent='—';
      continue;
     }
-    if(key==='state'){
-     cell.textContent=(model.hidden?'◌':'●')+' '+(model.archived?'▣':'◇');
-     localized(cell,()=>t(model.hidden?'hidden':'visible')+' · '+t(model.archived?'archived':'active'),'title');
-    }
-    else if(key==='started'){
+    if(type==='size'){cell.textContent=sizeText(model[key]);continue;}
+    if(key==='started'){
      const date=()=>model.started?formatDate(model.started):t('unknown');
      localized(cell,date);localized(cell,date,'title');
     }
@@ -641,7 +695,10 @@ async function renderManagement(data){
    const server=row.insertCell();
    server.className='management-server-actions';
    if(model.external){
-    server.append(element('span',model.server_archived===true?tr('已归档','Archived'):
+    if(model.scheduled)server.append(element('span',tr('训练清单引用','In worklist')));
+    if(model.downstream?.length)server.append(element('span',tr('下游','Downstream')+' · '+model.downstream.join(', ')));
+    if(model.retired_at)server.append(element('span',tr('可删除时间','Delete after')+' '+formatDate(Date.parse(model.retired_at)+7*86400000)));
+    else server.append(element('span',model.server_archived===true?tr('已归档','Archived'):
      model.server_archived===false?tr('活动','Active'):tr('待服务器确认','Unverified')));
     if(model.last_ticket){
      const ticket=model.last_ticket;
@@ -652,7 +709,9 @@ async function renderManagement(data){
     if(ticketHost===model.host&&model.fingerprint&&!model.preview_only){
      const menu=element('details');menu.append(element('summary',tr('服务器操作','Server actions')));
      for(const operation of Object.keys(serverActions)){
-      const action=button(tr(...serverActions[operation]),()=>createModelTicket(model,operation));
+      if(!canRequest(model,operation))continue;
+      const action=button(tr(...serverActions[operation]),()=>createModelTicket([model],operation));
+      if(danger(operation))action.className='ticket-danger';
       action.title=action.textContent;menu.append(action);
      }
      server.append(menu);
@@ -667,23 +726,29 @@ async function renderManagement(data){
  }
  const summary=()=>tr('已选 ','Selected ')+managementChecked.size+' · '+visible.length+'/'+records.length;
  localized(countLabel,summary);
- const copyButtons=[];
- const externalIds=new Set(records.filter(model=>model.external).map(model=>model.id));
+ const bulk=[];
+ const selected=()=>records.filter(model=>managementChecked.has(model.id));
  function updateCount(){
   countLabel.textContent=summary();
-  const copiesSelected=managementChecked.size>0&&[...managementChecked].every(id=>externalIds.has(id));
-  for(const button of copyButtons){
-   button.disabled=!copiesSelected;
-   button.title=copiesSelected?'':tr('请只选择已接收的模型副本','Select received model copies only');
+  const rows=selected();
+  for(const [control,op] of bulk){
+   control.disabled=!rows.length||rows.length!==managementChecked.size||!rows.every(row=>row.external&&row.host===ticketHost&&
+    row.fingerprint&&!row.preview_only&&canRequest(row,op));
   }
  }
- const localLabels={archive:['归档本机副本','Archive local copy'],restore_archive:['恢复本机副本','Restore local copy']};
- for(const operation of ['hide','show','archive','restore_archive']){
-  const b=button(()=>localLabels[operation]?tr(...localLabels[operation]):t(operation),()=>{
-   if(!managementChecked.size)return;
-   return confirmOperation(operation,[...managementChecked].map(id=>({id})));
-  });toolbar.append(b);
-  if(localLabels[operation])copyButtons.push(b);
+ for(const operation of ['hide','show']){
+  toolbar.append(action(operation,async()=>{
+   const items=selected().map(row=>({id:row.id}));
+   if(!items.length)return;
+   const result=await (await api('/api/action',{action:'apply_models',operation,items})).json();
+   managementChecked.clear();await refreshManagement(true);
+   if(result.some(item=>!item.ok))setNotice(result.filter(item=>!item.ok).map(item=>item.error).join('\n'));
+  }));
+ }
+ if(ticketHost)for(const op of ['pause','enable','archive','retire']){
+  const control=button(tr(...serverActions[op]),()=>createModelTicket(selected(),op));
+  if(danger(op))control.className='ticket-danger';
+  toolbar.append(control);bulk.push([control,op]);
  }
  const toggleColumns=button(expanded?tr('收起扩展列','Hide extra columns'):tr('展开更多列','Show more columns'),async()=>{
   managementExpanded=!expanded;
@@ -1612,7 +1677,7 @@ const ticketPoll=modelPage&&managing?setInterval(async()=>{
  refreshing=true;
  try{
   const data=await (await api('/api/model-management')).json();
-  if(managementStateKey(data.tickets||[],data.warnings||[])!==managementSignature)
+  if(managementStateKey(data.tickets||[],data.warnings||[],data.records||[])!==managementSignature)
    await renderManagement(managementExpanded?undefined:data);
  }catch(error){
   if(error.name!=='AbortError')$('management-error').textContent=t('catalogError')+' · '+error.message;
