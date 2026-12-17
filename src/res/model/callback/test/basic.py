@@ -3,7 +3,8 @@ Callback to perform basic test of RankIC
 """
 from __future__ import annotations
 from copy import copy
-from src.shared.model_report import BASIC_REPORT, report_name, save_report
+from src.shared.model_report import BASIC_REPORT, report_name
+from src.res.model.util.trainer.deferred_saves import save_report
 
 import pandas as pd
 import numpy as np

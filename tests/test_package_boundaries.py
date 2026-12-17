@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, Mock
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBoundaryTest(unittest.TestCase):
-    def test_data_and_delivery_dependency_directions(self):
+    def assert_dependency_directions(self, root: Path):
         rules = [
             ('src/data/preprocess', ('src.res', 'src.automation', 'src.data.maintenance')),
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
@@ -19,13 +20,42 @@ class PackageBoundaryTest(unittest.TestCase):
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.automation', 'src.api')),
             ('src/res/model/workflow/model_management', ('src.api',)),
         ]
+        violations = []
         for directory, forbidden in rules:
-            for path in (ROOT / directory).rglob('*.py'):
+            for path in (root / directory).rglob('*.py'):
                 for node in ast.walk(ast.parse(path.read_text())):
-                    names = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                    if isinstance(node, ast.ImportFrom):
+                        names = [node.module]
+                    elif isinstance(node, ast.Import):
+                        names = [alias.name for alias in node.names]
+                    else:
+                        continue
                     for name in names:
-                        if name:
-                            self.assertFalse(name.startswith(forbidden), f'{path}: {name}')
+                        if name and name.startswith(forbidden):
+                            violations.append((path.relative_to(root).as_posix(), node.lineno, name))
+        if violations:
+            details = '\n'.join(f'{path}:{line} imports {name}' for path, line, name in sorted(violations))
+            self.fail(f'{len(violations)} forbidden dependencies\n{details}')
+
+    def test_data_and_delivery_dependency_directions(self):
+        self.assert_dependency_directions(ROOT)
+
+    def test_multiple_dependency_violations_are_reported_together(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / 'src/shared'
+            shared.mkdir(parents=True)
+            (shared / 'b.py').write_text('from src.data import sample\n')
+            (shared / 'a.py').write_text('import src.api, src.res\nimport src.proj\n')
+            with self.assertRaises(AssertionError) as error:
+                self.assert_dependency_directions(root)
+            self.assertEqual(str(error.exception).splitlines(), [
+                '4 forbidden dependencies',
+                'src/shared/a.py:1 imports src.api',
+                'src/shared/a.py:1 imports src.res',
+                'src/shared/a.py:2 imports src.proj',
+                'src/shared/b.py:1 imports src.data',
+            ])
 
     def test_shared_bootstrap_is_lightweight(self):
         subprocess.run([sys.executable, '-c', """
@@ -36,6 +66,7 @@ import src.shared.dynamic_import
 import src.shared.file_ops
 import src.shared.filtered
 import src.shared.model_provenance
+import src.shared.model_report
 import src.shared.numeric
 import src.shared.resource.memory
 import src.shared.singleton
@@ -47,7 +78,7 @@ for namespace in ('numpy', 'torch', 'pandas', 'scipy', 'statsmodels', 'psutil',
     def test_model_operations_do_not_import_api(self):
         subprocess.run([sys.executable, '-c', """
 import sys
-import src.res.model.workflow.model_management
+import src.res.model.workflow.model_management.ticket_service
 assert 'src.api' not in sys.modules
 """], cwd=ROOT, check=True, timeout=60)
 

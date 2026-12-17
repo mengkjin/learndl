@@ -26,6 +26,14 @@ class ModelManagementContext:
     instance_lock: Path | None = None
     running_instances: Callable[[], Iterable[Mapping]] | None = None
 
+    @classmethod
+    def from_monitor(cls, config: Config, state: Path, instances):
+        from src.proj import PATH
+
+        return cls(config, state, PATH.model, PATH.model_archive,
+                   instances.state / 'operations.lock' if instances else None,
+                   instances.discover if instances else None)
+
 
 def model_views(state: Path) -> dict:
     path = state / 'model_views.json'

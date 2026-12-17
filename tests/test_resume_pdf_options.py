@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from src.api.pkgs.model import ModelAPI
 from src.res.model.model_module.application.trainer import ModelTrainer
 from src.proj.db.io.async_saver import AsyncSaver
-from src.res.model.util.trainer.deferred_saves import DeferredModelSaves
+from src.res.model.util.trainer.deferred_saves import DeferredModelSaves, save_report
 
 
 class ResumePDFOptionsTest(TestCase):
@@ -55,7 +55,7 @@ class ResumePDFOptionsTest(TestCase):
 
     def test_next_model_progresses_with_pending_numeric_writes_and_plotting_off(self):
         from src.proj import Save
-        from src.shared.model_report import BASIC_REPORT, ReportReader, save_report
+        from src.shared.model_report import BASIC_REPORT, ReportReader
         import pandas as pd
 
         with TemporaryDirectory() as tmp:

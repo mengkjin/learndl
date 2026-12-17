@@ -452,6 +452,22 @@ class ModelTicketsTest(unittest.TestCase):
             self.assertIn('Production', self.send('retire', 'production')['error'])
         self.assertTrue(self.model.exists())
 
+    def test_service_uses_monitor_lock_and_experiment_discovery(self):
+        from src.automation.experiment_instances import ExperimentRegistry
+        from src.res.model.workflow.model_management import ticket_service
+
+        state = self.root / 'dashboard'
+        with (patch('src.automation.paths.MONITOR_STATE', state),
+              patch.object(ticket_service, 'service_tick') as tick,
+              patch.object(ExperimentRegistry, 'discover', return_value=[]) as discover):
+            ticket_service._tick(self.receiver)
+            config, context = tick.call_args.args
+            self.assertIs(config, self.receiver)
+            self.assertEqual(context.state, state / 'model_preview')
+            self.assertEqual(context.instance_lock, state / 'experiments/operations.lock')
+            self.assertEqual(context.running_instances(), [])
+            discover.assert_called_once_with()
+
     def test_signed_inventory(self):
         service_tick(self.publisher, self.context)
         self.store.share.mkdir(parents=True, exist_ok=True)

@@ -20,7 +20,7 @@ from src.automation.maintenance_stages import (
     stat_receipt_dates,
 )
 from src.automation.nightly_maintenance import log_date_plan
-from src.data.preprocess.nightly_rebuild import rebuild_block, retire_60m
+from src.data.preprocess.nightly_rebuild import RebuildHooks, rebuild_block, retire_60m
 from src.proj import CALENDAR, DB, Logger
 from src.automation.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
 from src.proj.db.basic import dfHandler
@@ -348,12 +348,13 @@ def rebuild_minute_consumers(job, bounds):
 
         checked(f'{name}/statistics', f'{name}/statistics', statistics)
     all_published = True
+    hooks = RebuildHooks(checkpoint_item, show_progress, progress)
     frames: tuple[Literal['fit'], Literal['predict']] = ('fit', 'predict')
     for frame in frames:
         for key in keys:
             if not checked(f'block_{frame}/{key}', 'datablocks', lambda rev: rebuild_block(
                     job, rev, cast(Literal['fit', 'predict'], frame), key,
-                    repair_bounds=(start, end) if tracked else None)):
+                    repair_bounds=(start, end) if tracked else None, hooks=hooks)):
                 all_published = False
     if not all_published:
         return False

@@ -386,6 +386,11 @@ blk = FactorCategory1Loader('quality').load(start, end)
 
 Preprocessors transform raw database blocks into normalised `DataBlock` tensors.
 
+[DataBlock rebuilds](../../src/data/preprocess/nightly_rebuild.py) accept checkpoint
+and progress callbacks through RebuildHooks. Factor repairs supply them on the
+repair job and minute replay passes them directly. Without callbacks, checkpoints
+still call the job guard so a nightly deadline can interrupt the rebuild safely.
+
 ### Auto-registration
 Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`.
 

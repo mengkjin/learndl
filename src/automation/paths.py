@@ -4,6 +4,7 @@ from __future__ import annotations
 __all__ = [
     'project_root',
     'ROOT',
+    'MONITOR_STATE',
     'config_directory',
     'autofix_manifest',
 ]
@@ -18,6 +19,7 @@ def project_root() -> Path:
 
 
 ROOT = project_root()
+MONITOR_STATE = ROOT / '.local_resources' / 'learndl_monitor'
 
 
 def config_directory(directory: Path | None = None, *, root: Path = ROOT) -> Path:

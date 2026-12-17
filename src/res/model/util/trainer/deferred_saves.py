@@ -1,7 +1,7 @@
-"""Own one resume model's asynchronous writers and finalize its outputs under its lock."""
+"""Schedule report writes and finalize deferred resume outputs under the model lock."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,7 +10,20 @@ from uuid import uuid4
 from src.proj.db.io.async_saver import AsyncSaver
 from src.shared.file_ops import fsync_dir
 
-__all__ = ['DeferredModelSaves']
+__all__ = ['DeferredModelSaves', 'save_report']
+
+
+def save_report(path: Path, frames: Mapping, *, prefix: str) -> Future:
+    from src.proj import Logger
+    from src.shared.model_report import write_report
+
+    if path.suffix == '.xlsx':
+        return AsyncSaver.dfs(frames, path, prefix=prefix)
+
+    def save():
+        write_report(path, frames)
+        Logger.footnote(f'{prefix} saved to {path}', vb_level=2)
+    return AsyncSaver.submit(save)
 
 
 class DeferredModelSaves:

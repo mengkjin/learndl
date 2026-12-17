@@ -128,7 +128,7 @@ class ExperimentsTest(unittest.TestCase):
         lookup = {process.pid: process for process in processes}
         with patch('psutil.process_iter', return_value=processes), \
                 patch('psutil.Process', side_effect=lambda pid=None: owner if pid is None else lookup[pid]), \
-                patch('src.api.learndl_monitor.experiments.urlopen', side_effect=OSError):
+                patch('src.automation.experiment_instances.urlopen', side_effect=OSError):
             self.assertEqual(self.manager.managed_processes(), [subprocess, *processes[:2]])
         processes[2].children.assert_not_called()
 

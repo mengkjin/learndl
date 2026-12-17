@@ -9,7 +9,8 @@ from matplotlib.figure import Figure
 
 from contextlib import ExitStack
 from pathlib import Path
-from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets, save_report
+from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
+from src.res.model.util.trainer.deferred_saves import save_report
 
 from src.data.loader.trade_data import delisted_price_grace
 from src.proj import Proj , Const

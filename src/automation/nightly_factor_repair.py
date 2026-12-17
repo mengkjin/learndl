@@ -27,7 +27,7 @@ from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
 from src.data.loader.financial_data import financial_observation_cache
-from src.data.preprocess.nightly_rebuild import rebuild_block
+from src.data.preprocess.nightly_rebuild import RebuildHooks, rebuild_block
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.proj.db.basic import dfHandler
@@ -66,6 +66,8 @@ def _factor_groups() -> tuple[tuple[str, ...], ...]:
 
 
 class Repair:
+    rebuild_hooks = RebuildHooks(checkpoint_item, show_progress, progress)
+
     def __init__(self, db: sqlite3.Connection, guard, reserve: int, *, revision: str = _REVISION, scoped=False,
                  prior_revisions=()):
         self.db = db

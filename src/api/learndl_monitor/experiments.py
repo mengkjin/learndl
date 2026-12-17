@@ -23,6 +23,7 @@ from urllib.request import urlopen
 import portalocker
 import psutil
 
+from src.automation.experiment_instances import ExperimentRegistry, KINDS, argument
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
@@ -37,7 +38,6 @@ from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERV
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 
 __all__ = ['Instances', 'main', 'argument', 'KINDS']
-KINDS = {'tensorboard': ('tensorboard.main', 6006), 'optuna': ('optuna_dashboard', 8080)}
 
 
 _RESTART_REASONS = {
@@ -100,15 +100,6 @@ def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[Warni
     return fields
 
 
-def argument(args, name, default=''):
-    for index, value in enumerate(args):
-        if value == name and index + 1 < len(args):
-            return args[index + 1]
-        if value.startswith(name + '='):
-            return value.split('=', 1)[1]
-    return default
-
-
 def synced_sources(results, *, timestamps=False):
     """List experiment ZIPs from committed batches and model build indexes."""
     from src.automation.artifact_exchange.core import (
@@ -163,67 +154,16 @@ def synced_sources(results, *, timestamps=False):
     return result
 
 
-class Instances:
+class Instances(ExperimentRegistry):
     """All mutations are serialized across requests and manager restarts."""
 
     def __init__(self, state=STATE):
-        self.state = state / 'experiments'
-        self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        super().__init__(state)
         self.children = []
 
     def settings(self):
         path = self.state / 'limits.json'
         return json.loads(path.read_text()) if path.exists() else {'tensorboard': 5, 'optuna': 5}
-
-    def discover(self, *, managed_only=False):
-        rows = []
-        username = psutil.Process().username()
-        for process in psutil.process_iter(['pid', 'create_time', 'cmdline', 'username']):
-            try:
-                args = process.info['cmdline'] or []
-                if process.info['username'] != username or process.status() == psutil.STATUS_ZOMBIE:
-                    continue
-                # Match the actual executable or Python module, never a parent shell/uv command.
-                names = [Path(a).name for a in args[:2]]
-                module = argument(args, '-m')
-                kind = 'tensorboard' if 'tensorboard' in names or module == 'tensorboard.main' else 'optuna' if 'optuna-dashboard' in names or module == 'optuna_dashboard' else None
-                if kind is None:
-                    continue
-                record_path = self.state / f'{process.pid}.json'
-                record = json.loads(record_path.read_text()) if record_path.exists() else {}
-                owned = record.get('created') == process.info['create_time']
-                if managed_only and not owned:
-                    continue
-                source = argument(args, '--logdir') if kind == 'tensorboard' else next((a for a in args if a.startswith('sqlite:///')), '')
-                if source.startswith('sqlite:///'):
-                    source = source[len('sqlite:///'):]
-                if source:
-                    source = str((Path(process.cwd()) / source).resolve())
-                port = int(argument(args, '--port', str(KINDS[kind][1])))
-                try:
-                    ports = [c.laddr.port for c in process.net_connections(kind='inet') if c.status == psutil.CONN_LISTEN]
-                    if ports and port not in ports:
-                        port = ports[0]
-                except psutil.AccessDenied:
-                    pass
-                url = f'http://127.0.0.1:{port}'
-                healthy = False
-                try:
-                    with urlopen(url, timeout=.5) as response:
-                        healthy = response.status == 200
-                except OSError:
-                    pass
-                display = record.get('archive_source') if owned else None
-                display = display or source
-                rows.append(dict(pid=process.pid, created=process.info['create_time'], kind=kind, source=source,
-                                 archive_source=record.get('archive_source', '') if owned else '',
-                                 port=port, display_source=str(Path(display).relative_to(ROOT)) if display and Path(display).is_relative_to(ROOT) else display, url=url if healthy else '', status='running' if healthy else 'not ready',
-                                 origin='managed' if owned else 'external', controllable=True,
-                                 error=record.get('error', '') if owned else '',
-                                 ssh=f'ssh -L {port}:127.0.0.1:{port} <host>'))
-            except (psutil.Error, OSError, ValueError):
-                continue
-        return sorted(rows, key=lambda row: (row['created'], row['pid']))
 
     def managed_processes(self) -> list[psutil.Process]:
         """Find process trees for dashboards owned by this archive."""

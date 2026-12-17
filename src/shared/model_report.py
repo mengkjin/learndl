@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
@@ -16,7 +15,7 @@ from uuid import uuid4
 
 __all__ = [
     'BASIC_REPORT', 'DETAIL_REPORT', 'REPORT_NAMES', 'legacy_model_reports', 'report_name',
-    'resolve_report', 'ReportReader', 'write_report', 'save_report', 'replace_sheets', 'convert_workbook',
+    'resolve_report', 'ReportReader', 'write_report', 'replace_sheets', 'convert_workbook',
 ]
 
 BASIC_REPORT = 'basic_test.tar'
@@ -193,19 +192,6 @@ def _member_name(name):
 def write_report(path: Path, frames: Mapping) -> None:
     """Atomically publish a TAR with one Feather member per worksheet."""
     _write_members(path, ((_member_name(name), _encode(frame, False)) for name, frame in frames.items()))
-
-
-def save_report(path: Path, frames: Mapping, *, prefix: str) -> Future:
-    from src.proj import Logger
-    from src.proj.db.io.async_saver import AsyncSaver
-
-    if path.suffix == '.xlsx':
-        return AsyncSaver.dfs(frames, path, prefix=prefix)
-
-    def save():
-        write_report(path, frames)
-        Logger.footnote(f'{prefix} saved to {path}', vb_level=2)
-    return AsyncSaver.submit(save)
 
 
 def replace_sheets(path: Path, frames: Mapping) -> None:
