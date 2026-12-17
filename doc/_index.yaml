@@ -115,13 +115,18 @@
     - src/data/preprocess/jepa.py
     - src/res/algo/nn/model/base.py
     - src/res/algo/nn/model/stock_jepa.py
+    - src/res/algo/nn/model/stock_jepa_rank.py
+    - src/res/model/util/metric/functions.py
     - src/res/algo/registry.py
     - src/res/model/util/config/config.py
     - src/res/model/util/data/data_module.py
     - src/res/model/util/trainer/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
+    - configs/algo/nn/stock_jepa_rank.yaml
+    - configs/schedule/worklists/jepa_rank.yaml
     - configs/schedule/current/stock_jepa/
     - tests/test_stock_jepa.py
+    - tests/test_stock_jepa_rank.py
     - tests/test_stock_jepa_pilot.py
     - tests/test_jepa_data.py
     - tests/test_jepa_prior.py

@@ -352,7 +352,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             self.check_astgnn_base_config()
         elif self.model_module == 'master':
             self.check_master_config()
-        elif self.model_module in ('stock_jepa', 'stock_jepa_full'):
+        elif self.model_module in ('stock_jepa', 'stock_jepa_full', 'stock_jepa_rank'):
             self.check_stock_jepa_config()
         nn_category = AlgoModule.nn_category(self.model_module)
         
@@ -482,6 +482,10 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
                 raise ValueError('stock_jepa_full requires representation followed by readout')
             if self.label_normalization != 'standardize_first' or self.criterion_loss != {'mse': {}}:
                 raise ValueError('stock_jepa_full requires standardize_first and MSE on observed labels')
+        elif self.model_module == 'stock_jepa_rank':
+            from src.data.preprocess.jepa import RANK_HISTORY_DAYS as HISTORY_DAYS, RANK_FUTURE_DAYS as FUTURE_DAYS
+            if self.labels != ['std_lag1_10'] or self.label_normalization != 'standardize_first':
+                raise ValueError('stock_jepa_rank requires standardize_first and std_lag1_10')
         else:
             from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
 

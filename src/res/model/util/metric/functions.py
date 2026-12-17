@@ -87,6 +87,8 @@ class LossFunction(MetricFunction):
         for i , (criterion , kwargs) in enumerate(self.criterions.items()):
             if criterion in self.ignores:
                 continue
+            # Model dates rebind losses from the same schedule. Keep its weights intact.
+            kwargs = kwargs.copy()
             lamb = kwargs.pop('lamb' , 1.0)
             calculator = Loss.get(criterion , **kwargs)
             if i == 0 and calculator.multiheadlosses_capable:

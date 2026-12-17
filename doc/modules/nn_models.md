@@ -31,6 +31,8 @@ The [MASTER guide](master.md) covers the 24-feature baseline, Qlib Alpha158 and 
 
 ## Daily Stock JEPA
 
+The standalone JEPA Rank model uses 41 daily observations to predict a ten-session embedding. Both return regression and capped long-only selection update its encoder through that prediction. Its paired worklist starts at version 0.8.0 and runs all rolling nodes with the JEPA loss enabled and disabled. See the [JEPA Rank training guide](stock_jepa.md#独立排序模型).
+
 The [Stock JEPA guide](stock_jepa.md) covers the 5/20-session targets, ridge anchors, isolated return probe and two controls. The model implements [BaseNNModel](../../src/res/algo/nn/model/base.py) for both direct batches and unpacked inputs. The optimizer calls `on_optimizer_step()` on models that provide it, keeping the EMA updates outside forward passes and validation.
 
 The [full Stock JEPA pipeline](stock_jepa_full.md) builds a 126-session sequence with 28 stock and 12 market features, then predicts a 21-session path representation. Its [training phases](../workflows/training_run.md#training-phase-schedules) fit the representation first and freeze it for return prediction. The paired control hides the revision from the return head.

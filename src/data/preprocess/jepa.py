@@ -7,10 +7,13 @@ from torch import Tensor
 
 from src.shared.numeric.basic import forward_fillna
 
-__all__ = ['HISTORY_DAYS', 'FUTURE_DAYS', 'PRIOR_DIM', 'fill_history_gaps', 'rolling_prior']
+__all__ = ['HISTORY_DAYS', 'FUTURE_DAYS', 'RANK_HISTORY_DAYS', 'RANK_FUTURE_DAYS',
+           'PRIOR_DIM', 'fill_history_gaps', 'rolling_prior']
 
 HISTORY_DAYS = 121
 FUTURE_DAYS = 21
+RANK_HISTORY_DAYS = 41
+RANK_FUTURE_DAYS = 11
 PRIOR_DIM = 16
 
 

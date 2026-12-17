@@ -42,7 +42,8 @@ class JepaDataTest(TestCase):
             day[5, d0 + 125, 0, 1] = torch.nan
         else:
             y[:] = torch.nan
-        labels = ['std_lag1_5']
+        rank = model == 'stock_jepa_rank'
+        labels = ['std_lag1_10' if rank else 'std_lag1_5']
         data = ModuleData.initialize(['day'], labels, 'fit')
         data.blocks['day'] = DataBlock(day, stocks, dates, list(TRADE_FEAT))
         data.blocks['y'] = DataBlock(y, stocks, dates, labels)
@@ -50,7 +51,7 @@ class JepaDataTest(TestCase):
         config = SimpleNamespace(
             module_type='nn', model_module=model, input_data_types=['day'], input_keys_all={'data': ['day']},
             input_final_types=[], input_data_prenorm={}, input_verify_x_max_nan_ratio=max_nan,
-            input_verify_x_autofill={}, seq_steps={'day': 1}, seq_lens={'day': 121}, labels=labels,
+            input_verify_x_autofill={}, seq_steps={'day': 1}, seq_lens={'day': 41 if rank else 121}, labels=labels,
             label_normalization='standardize_first', sample_method='sequential', shuffle_option='static',
             train_ratio=0.5, batch_size=10000, mem_storage=True, gc_collect_each_model=False,
             weight_scheme=lambda *_: 'equal', Param={'train.dataloader.purge_horizon': purge},
@@ -65,6 +66,34 @@ class JepaDataTest(TestCase):
         module.d0, module.d1 = d0, days
         module.step_idx = torch.tensor([120, 121, 122, 142, 143, 144] if stage == 'fit' else [120])
         return module
+
+    def test_rank_uses_short_history_and_only_training_gets_the_raw_target(self):
+        module = self.module(model='stock_jepa_rank', purge=11)
+        module.step_idx = torch.tensor([120, 121, 122, 132, 133, 134])
+        raw = module.datas.x['day'].values[:, module.d0:, 0]
+        raw[0, 100:102] = torch.nan
+        raw[1, 100:103] = torch.nan
+        raw[2, 80] = torch.nan
+        module.setup_loader_static()
+        train, = module.train_dataloader()
+        rows = train.i[:, 0]
+        self.assertEqual(set(range(68)) - set(rows.tolist()), {1, 2, 3})
+        self.assertEqual(set(train.kwargs), {'jepa_future'})
+        assert isinstance(train.x, torch.Tensor)
+        self.assertEqual(train.x.shape, (65, 41, 6))
+        self.assertTrue(train.x.isfinite().all())
+        torch.testing.assert_close(train['jepa_future'], raw[rows, 121:132], equal_nan=True)
+        self.assertTrue(all(not b.kwargs for b in module.val_dataloader()))
+        for stage in ('predict', 'test', 'retrospective'):
+            replay = self.module(stage, model='stock_jepa_rank')
+            replay.setup_loader_static()
+            batch = replay.loader_dict[stage][0]
+            self.assertFalse(batch.kwargs)
+            self.assertTrue(batch.y.isnan().all())
+        overlap = self.module(model='stock_jepa_rank', purge=10)
+        overlap.step_idx = module.step_idx
+        with self.assertRaisesRegex(ValueError, 'validation boundary'):
+            overlap.setup_loader_static()
 
     def test_train_uses_full_history_and_raw_future_before_validation(self):
         module = self.module()

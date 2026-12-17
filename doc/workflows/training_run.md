@@ -22,6 +22,8 @@ For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the ex
 
 For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
 
+The [JEPA Rank worklist](../../configs/schedule/worklists/jepa_rank.yaml) starts at version 0.8.0 and uses `full` mode for the paired experiment. Both new builds use the same date bounds, seed, and training and evaluation settings. The control sets the JEPA loss weight to zero. See the [JEPA Rank guide](../modules/stock_jepa.md#独立排序模型).
+
 The [JEPA worklist](../../configs/schedule/worklists/jepa.yaml) pairs direct with supervised, anchor with no-revision, then runs dual and the full pair. The [MASTER worklist](../../configs/schedule/worklists/master_day.yaml) starts with the latent baseline. Both lists fit fresh models and test them using sparse mode with step 2. Only `master_day_alpha158` waits for the [continuous backfill](../modules/master.md#alpha158-日更与首次回补). Alpha360 derives features from daily prices and volumes, so it can proceed while Alpha158 waits. See [worklist prerequisites](../../configs/automation/README.md#idle-worklist-training) for admission checks.
 
 The [MASTER follow-up worklist](../../configs/schedule/worklists/master_day_round1.yaml) queues eight fresh single-model fits after the host reaches code version 0.8.0. See the [candidate controls and evaluation settings](../modules/master.md#第一轮后续实验).

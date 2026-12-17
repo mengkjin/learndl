@@ -1,0 +1,13 @@
+min_code_version: '0.8.0'
+
+fit:
+  - stock_jepa/stock_jepa_rank
+  - stock_jepa/stock_jepa_rank_no_jepa
+
+mode: full
+start: 20170103
+end: 20261216
+stage: 0
+short_test: false
+resume: false
+force: false
