@@ -51,6 +51,10 @@ def migrate_copies(context):
     """Hide before moving so an interrupted migration never exposes an old build."""
     from .inventory import inventory
 
+    # After the final rename the archive can be empty while its receipts still point there.
+    if (context.state / MOVE_JOURNAL).is_file():
+        if not manage(context, 'recover', [], apply=True, entry='migration'):
+            return
     root = context.config.results / 'external/models/archive'
     if not next(root.glob('*/*/build*/build.json'), None):
         return

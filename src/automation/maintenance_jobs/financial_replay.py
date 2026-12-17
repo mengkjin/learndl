@@ -156,18 +156,24 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False):
     return True
 
 
+def _latest_receipts(db: sqlite3.Connection, stage: str) -> dict[int, int]:
+    """Compare publication order within the append/replace replay ledger across revisions."""
+    return {int(item): position for item, position in db.execute(
+        'SELECT item, max(rowid) FROM checkpoints WHERE stage=? OR stage GLOB ? GROUP BY item',
+        (stage, f'*/{stage}'),
+    ) if len(item) == 8 and item.isdecimal()}
+
+
 def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
     """Recover the predecessor's publications and earlier replay scopes."""
-    def dates(db, name):
-        rows = db.execute('SELECT item FROM checkpoints WHERE stage=? OR stage LIKE ?', (name, f'%/{name}'))
-        return {int(day) for (day,) in rows if day.isdecimal() and len(day) == 8}
-
-    exposures = dates(ledger.db, 'exposure_writes')
-    regressions = dates(ledger.db, 'regression_done')
+    writes = _latest_receipts(ledger.db, 'exposure_writes')
+    completed = _latest_receipts(ledger.db, 'regression_done')
+    exposures = set(writes)
+    regressions = set(completed)
     path = PATH.local / MACHINE.name / 'financial_pit_920985_v1' / 'progress.sqlite'
     if inherit_legacy and path.is_file():
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-            published = dates(db, 'exposure')
+            published = set(_latest_receipts(db, 'exposure'))
             exposures.update(published)
             # The predecessor wrote dates in order, with no intent before the
             # replace. Only its first unreceipted date could already be on disk.
@@ -177,15 +183,16 @@ def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
                     if day not in published:
                         exposures.add(day)
                         break
-            regressions.update(dates(db, 'regression'))
-    # A newer unfinished pair overrides even an older successful regression.
-    for day, in ledger.db.execute(
-        "SELECT item FROM checkpoints WHERE stage LIKE '%/regression_writes' OR stage LIKE '%/regression_done' "
-        "GROUP BY item HAVING max(CASE WHEN stage LIKE '%/regression_writes' THEN rowid ELSE 0 END) "
-        "> max(CASE WHEN stage LIKE '%/regression_done' THEN rowid ELSE 0 END)"
-    ):
-        regressions.discard(int(day))
-        exposures.add(CALENDAR.td(int(day), -1).as_int())
+            regressions.update(_latest_receipts(db, 'regression'))
+    # A checkpoint may stop after replacing exposure, before even recording regression intent.
+    for day, position in writes.items():
+        following = CALENDAR.td(day, 1).as_int()
+        if completed.get(following, 0) < position:
+            regressions.discard(following)
+    for day, position in _latest_receipts(ledger.db, 'regression_writes').items():
+        if completed.get(day, 0) < position:
+            regressions.discard(day)
+            exposures.add(CALENDAR.td(day, -1).as_int())
     return sorted(exposures), sorted(regressions)
 
 
@@ -292,17 +299,15 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
     def risk(ledger):
         targets = ledger.read('scope', 'risk')
         if targets is None:
-            new = set(exposure.read('scope', 'new_regression') or ())
-            published = {int(day) for (day,) in ledger.db.execute(
-                'SELECT item FROM checkpoints WHERE stage LIKE ? AND stage <> ?',
-                ('%/risk', ledger.prefix + 'risk')
-            ) if day.isdecimal()}
+            completed = _latest_receipts(ledger.db, 'regression_done')
+            published = _latest_receipts(ledger.db, 'risk')
             affected = set(regressions)
             targets = []
             if affected:
                 for day in inventory(('cov', 'spec'), max(first, min(affected))):
                     lookback = set(map(int, CALENDAR.trailing(day, 504, 'td')))
-                    if lookback.intersection(new) or (day not in published and lookback.intersection(affected)):
+                    # Legacy regressions predate this ledger. A missing risk receipt still needs a replay.
+                    if any(completed.get(d, 0) > published.get(day, -1) for d in lookback.intersection(affected)):
                         targets.append(day)
             ledger.mark('scope', 'risk', targets)
 

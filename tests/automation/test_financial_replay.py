@@ -330,6 +330,36 @@ class ReplayTest(unittest.TestCase):
             ledger.mark('regression_done', '20250901')
             self.assertEqual(job._prior_risk(ledger), ([20250829, 20250901], [20250901]))
 
+    def test_newer_exposure_invalidates_a_previous_next_day_regression(self):
+        old = job.Repair(self.db, self.guard, 0, revision='old', scoped=True)
+        old.mark('regression_done', '20250901')
+        newer = job.Repair(self.db, self.guard, 0, revision='newer', scoped=True)
+        newer.mark('exposure_writes', '20250829')
+        self.assertEqual(job._prior_risk(newer, inherit_legacy=False), ([20250829], []))
+        newer.mark('regression_done', '20250901')
+        self.assertEqual(job._prior_risk(newer, inherit_legacy=False), ([20250829], [20250901]))
+
+    def test_risk_receipt_must_postdate_all_regressions_in_its_window(self):
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        old = ledger('old')
+        old.mark('regression_done', '20250901')
+        old.mark('risk', '20250902')
+        # A second pass replaced the regression and stopped before refreshing both risk dates.
+        newer = ledger('newer')
+        newer.mark('regression_done', '20250901')
+        newer.mark('risk', '20250903')
+        model = Mock(START_DATE=20050101)
+        targets = {('exp',): [], ('coef', 'res'): [20250901], ('cov', 'spec'): [20250902, 20250903]}
+        with (patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job, '_model_dates', side_effect=lambda keys, first: targets[keys]),
+              patch.object(job, '_publish')):
+            for _ in range(2):
+                job._risk_stages(self.guard, lambda name, action: action(ledger(name)), ledger, inherit_legacy=False)
+        model.calc_common_risk.assert_called_once_with(20250902)
+        model.calc_specific_risk.assert_called_once_with(20250902)
+
     def test_contracted_range_reuses_exposure_outputs_without_writing_outside_it(self):
         previous = job.Repair(self.db, self.guard, 0, revision='wide', scoped=True)
         previous.mark('scope', 'style', [20250829, 20250901, 20250903])

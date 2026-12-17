@@ -136,6 +136,17 @@ def manage(context, action, items, *, apply=False, entry='web', copies_only=Fals
         if not recovering and (context.state / 'undo_move.json').exists():
             raise ValueError('Complete the interrupted undo before starting another operation')
         resumed = load(journal) if apply else None
+        if resumed and entry == 'migration':
+            # The background receiver must never finish a manual or source-side move.
+            owned = resumed['row']['external'] and resumed['action'] == 'restore_archive' and any(
+                batch['id'] == resumed.get('history_id') and batch.get('entry') == 'migration'
+                for batch in operation_history(context)
+            )
+            if not owned:
+                if recovering:
+                    return []
+                raise BlockingIOError('Pending manual model move')
+            _ensure_idle(context, real_tree(resumed['source']))
         catalog = None
         if copies_only:
             if action not in ('hide', 'show', 'archive', 'restore_archive'):

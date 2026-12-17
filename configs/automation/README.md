@@ -253,7 +253,11 @@ next stored session's regression and residuals before closing the date.
 The replay imports the previous 920985 exposure and regression receipts,
 including exposures still awaiting a regression. Additional replay ranges
 limit output dates while retaining historical inputs for calculations.
-Durable write intents survive an interruption between publications. Rebuild
+Durable write intents survive an interruption between publications. Across
+replay revisions, a new exposure write invalidates the earlier next-session
+regression. A risk receipt remains valid only if it follows all published
+regressions in its 504-session window. Keep the original ledger so a restart
+can compare publication order and skip unaffected dates. Rebuild
 affected 504-session covariance and specific-risk windows, residual factors,
 announcement returns, 5/10/20-session residual labels and corresponding
 `style`, `y` and `y_lag0` blocks. Price returns remain intact.

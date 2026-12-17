@@ -30,7 +30,8 @@ class ModelTicketsTest(unittest.TestCase):
         self.server = TicketStore(self.publisher)
         from src.proj import PATH
 
-        for key, value in {'model': self.context.model_root, 'model_nn': self.context.model_root / 'nn',
+        for key, value in {'runtime': self.root / 'runtime',
+                           'model': self.context.model_root, 'model_nn': self.context.model_root / 'nn',
                            'model_archive': self.context.model_archive}.items():
             self.enterContext(patch.object(PATH, key, value))
         self.model = self.context.model_root / 'nn' / 'gru@ticket-st'
@@ -432,6 +433,41 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertTrue(migrated['hidden'])
         self.assertFalse(migrated['archived'])
         self.assertEqual(migrated['path'], row['path'])
+
+    def test_migration_resumes_after_last_copy_moved_before_index_update(self):
+        from src.res.model.workflow.model_management import MOVE_JOURNAL, operation_history
+        from src.res.model.workflow.model_management.receiver import migrate_copies
+
+        context = self.context_for(self.receiver)
+        context.state.mkdir(parents=True, exist_ok=True)
+        row = self.row(self.build)
+        plan, = manage(context, 'archive', [{'id': row['id']}])
+        manage(context, 'archive', [plan], apply=True)
+        with patch('src.res.model.workflow.model_management.operations.update_state', side_effect=OSError):
+            migrate_copies(context)
+        self.assertTrue((context.state / MOVE_JOURNAL).is_file())
+        self.assertTrue(Path(row['path']).is_dir())
+        migrate_copies(context)
+        migrate_copies(context)
+        self.assertFalse((context.state / MOVE_JOURNAL).exists())
+        self.assertTrue(self.row(self.build)['hidden'])
+        self.assertEqual(len(operation_history(context)[-1]['changes']), 1)
+
+    def test_migration_leaves_interrupted_manual_move_for_its_owner(self):
+        from src.res.model.workflow.model_management import MOVE_JOURNAL
+        from src.res.model.workflow.model_management.receiver import migrate_copies
+
+        context = self.context_for(self.receiver)
+        context.state.mkdir(parents=True, exist_ok=True)
+        row = self.row(self.build)
+        plan, = manage(context, 'archive', [{'id': row['id']}])
+        with patch('src.res.model.workflow.model_management.operations.update_state', side_effect=OSError):
+            manage(context, 'archive', [plan], apply=True)
+        pending = context.state / MOVE_JOURNAL
+        original = pending.read_bytes()
+        migrate_copies(context)
+        self.assertEqual(pending.read_bytes(), original)
+        self.assertTrue(self.row(self.build)['archived'])
 
     def test_retry_rechecks_worklist_and_production_guard(self):
         from src.res.model.util.lifecycle import ModelLifecycle
