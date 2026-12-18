@@ -10,11 +10,23 @@ registered custom updaters, then announcements. Within DailyQuote, validated
 intentional completion hook does not import or invoke CustomUpdater classes.
 
 Announcement requests run independently by exchange. If an exchange exhausts
-its proxies, the daily run rediscovers proxies once for that exchange and
-retains the successful partitions. If the announcement step reports missing data
-or raises an exception, the daily log records the error and the task summary
-includes a warning. Downstream work continues when the core data freshness check
-passes. Subsequent runs use the usual announcement file and freshness checks.
+its proxies with work still eligible for retry, the crawler starts one more
+discovery cycle for that exchange. It queries the existing providers for up to
+five rounds and bypasses the discovery cache. Each round reports how many
+candidate endpoints it received, how many were repeats, and how many were new.
+The crawler filters addresses from the exhausted pool and earlier rounds by
+host and port before verification. Default race mode can run five replicas per
+date in parallel and permits up to ten fetch attempts for that date. Successful
+partitions are retained.
+
+Daily runs track completion by exchange and Beijing calendar date. A successful
+write covers the rest of that day. Yesterday's file is fetched once after Beijing
+midnight if its last successful write was before midnight. Older existing files
+are reused, and missing files remain eligible until a write succeeds. A valid
+empty response counts as a successful write. An explicit forced date range can
+refresh existing files. If the announcement step fails, the daily log records the
+error and the task summary includes a warning. Downstream work continues when
+the core data freshness check passes.
 
 Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
 

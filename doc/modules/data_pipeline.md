@@ -453,7 +453,9 @@ Pages overlap by one row and advance by the actual result length. A separate
 probe verifies the end. Repeated pages, unstable boundaries, malformed
 schemas and wrong report periods fail the query. Resume caches include
 the paging strategy and raw pages. Incompatible caches restart just that
-query. Per-call page budgets count newly accepted pages.
+query. Per-call page budgets count newly accepted pages. When a numeric field
+has floating-point observations on some pages and only nulls on others,
+pagination retains the floating dtype and preserves the missing rows.
 
 [Financial downloads](../../src/data/download/tushare/basic/financial.py)
 use the latest complete vendor snapshot. No extra historical rows or

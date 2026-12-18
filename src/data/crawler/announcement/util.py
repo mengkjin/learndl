@@ -332,23 +332,26 @@ class AnnouncementExporter:
             path = self.export_path(date)
             with _PathLock.get(path):
                 old = Load.df(path)
-                if not old.empty:
+                if df_date.empty and not old.empty:
+                    df_date = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
+                elif not old.empty:
                     df_date = pd.concat([old, df_date], ignore_index=True).drop_duplicates(
                         subset=self.DEDUPE_SUBSET, keep="last"
                     )
                 Save.df(df_date, path , empty_ok = True)
 
     def should_skip_download(self, start: int, end: int, *, redownload: bool = False,) -> bool:
-        """If file exists and date is earlier than 'update_to' (Shanghai), skip; 'redownload' is true never skip."""
+        """Reuse today's download and confirm yesterday once after Beijing midnight."""
         if redownload:
             return False
 
-        paths = [self.export_path(date) for date in CALENDAR.range(start, end , 'cd')]
-        if not all(path.exists() for path in paths):
-            return False
-
-        if end >= CALENDAR.cd(CALENDAR.update_to(key = 'crawler_announcement') , -1) and not CALENDAR.is_updated_recently(paths , hours = 8.):
-            return False
+        today = CALENDAR.today()
+        yesterday = CALENDAR.cd(today, -1)
+        midnight = CALENDAR.clock(today)
+        for date in CALENDAR.range(start, end, 'cd'):
+            path = self.export_path(date)
+            if not path.is_file() or (date >= yesterday and CALENDAR.get_modified_time(path) < midnight):
+                return False
         return True
 
 def sse_parse_groups(groups: list[Any]) -> list[Announcement]:

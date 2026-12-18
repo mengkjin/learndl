@@ -62,11 +62,12 @@ class AsyncProxyRaceExecutor:
 
     async def _start_replica(
         self, task: FetcherTask, inflight_by_task: dict[str, set[asyncio.Task]],
-        attempt_idx: dict[str, int], *, wait_for_proxy: bool,
+        attempt_idx: dict[str, int], tried_proxies: set[str], *, wait_for_proxy: bool,
     ):
-        proxy_stats = await self.pool.acquire_async(task.url, wait=wait_for_proxy)
+        proxy_stats = await self.pool.acquire_async(task.url, wait=wait_for_proxy, previously_tried=tried_proxies)
         if proxy_stats is None:
             return None
+        tried_proxies.add(proxy_stats.url)
         attempt_idx[task.title] += 1
         attempt_id = f"{task.title}#{attempt_idx[task.title]}"
         fut = asyncio.create_task(self._run_replica(task, proxy_stats, attempt_id))
@@ -82,6 +83,7 @@ class AsyncProxyRaceExecutor:
         errors: dict[str, Exception] = {}
         winner_attempt: dict[str, str] = {}
         attempt_idx = dict.fromkeys(task_map, 0)
+        tried_proxies: dict[str, set[str]] = {title: set() for title in task_map}
         max_attempts = max(2, 2 * self.max_replicas_per_task)
         url = tasks[0].url
         refreshed = False
@@ -113,7 +115,8 @@ class AsyncProxyRaceExecutor:
                         continue
                     # Process completed replicas before waiting for more proxy capacity.
                     fut = await self._start_replica(
-                        task_map[title], inflight_by_task, attempt_idx, wait_for_proxy=total_inflight == 0,
+                        task_map[title], inflight_by_task, attempt_idx, tried_proxies[title],
+                        wait_for_proxy=total_inflight == 0,
                     )
                     if fut is None:
                         continue

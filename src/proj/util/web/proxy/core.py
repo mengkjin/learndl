@@ -4,7 +4,7 @@ import re
 import random
 from functools import cached_property
 from typing import Literal , TypeAlias
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from src.proj.core import lit
 from src.proj.log import Logger
@@ -225,11 +225,13 @@ class ProxyStatsSet(ProxySet):
         """Number of proxies whose error count has not yet reached INVALID_THRESHOLD."""
         return sum(proxy.valid for proxy in self.proxies)
 
-    def pick_one(self) -> ProxyStats | None:
-        """Get available proxies"""
+    def pick_one(self, *, previously_tried: Collection[str] = ()) -> ProxyStats | None:
+        """Prefer available proxies the caller has yet to try."""
         available_proxies = [proxy for proxy in self.proxies if proxy.available]
         if not available_proxies:
             return None
+        if previously_tried:
+            available_proxies = [proxy for proxy in available_proxies if proxy.url not in previously_tried] or available_proxies
         max_slots = max(proxy.num_slots for proxy in available_proxies)
         options = [proxy for proxy in available_proxies if proxy.num_slots == max_slots] or available_proxies
         if options:

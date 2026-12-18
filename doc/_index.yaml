@@ -207,6 +207,8 @@
     - scripts/3_factor/.0_update_factors.py
     - src/api/pkgs/update.py
     - src/api/pkgs/data.py
+    - src/data/crawler/announcement/
+    - src/proj/util/web/proxy/
     - src/data/update/
     - src/data/util/prices/
     - src/data/maintenance/
