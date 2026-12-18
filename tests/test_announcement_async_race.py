@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import cast
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from src.api.pkgs.data import DataAPI
+from src.api.pkgs import data, update
 from src.data.crawler.announcement.agent import AnnouncementAgent
 from src.data.crawler.announcement.async_race import AsyncProxyRaceExecutor
 from src.data.crawler.announcement.fetcher_task import FetcherTask
@@ -101,9 +102,50 @@ class AnnouncementRaceTest(IsolatedAsyncioTestCase):
 
 
 class AnnouncementDailyStatusTest(TestCase):
-    def test_incomplete_announcement_update_fails_data_update(self):
-        with patch('src.api.pkgs.data.wrap_update', side_effect=[
-            None, None, None, None, Base.UpdateFlag.FAILED,
-        ]):
-            with self.assertRaisesRegex(RuntimeError, 'Announcement update incomplete'):
-                DataAPI.update()
+    def test_daily_reports_announcement_errors_and_continues(self):
+        for failure in (None, TimeoutError('exchange request timed out')):
+            with self.subTest(failure=failure), ExitStack() as stack:
+                stack.enter_context(patch.object(update, 'MACHINE', SimpleNamespace(updatable=True)))
+                stack.enter_context(patch.object(update.CALENDAR, 'update_to', return_value=20261217))
+                stack.enter_context(patch.object(
+                    update.DiskTTLCache, 'get', return_value=SimpleNamespace(valid_value=20261217),
+                ))
+                fresh = stack.enter_context(patch.object(data.DataAPI, 'is_updated', return_value=True))
+                for updater in (data.CoreDataUpdater, data.SellsideDataUpdater,
+                                data.RiskModelUpdater, data.CustomDataUpdater):
+                    stack.enter_context(patch.object(updater, 'update'))
+                stack.enter_context(patch('src.api.util.wrapper._UpdateRecords', []))
+                stack.enter_context(patch.object(
+                    AnnouncementAgent, 'update', return_value=Base.UpdateFlag.FAILED, side_effect=failure,
+                ))
+                for name in ('SummaryAPI', 'NotificationAPI', 'Proj', 'print_update_records', 'refresh_daily'):
+                    stack.enter_context(patch.object(update, name))
+                factors = stack.enter_context(patch.object(update, 'FactorAPI'))
+                models = stack.enter_context(patch.object(update, 'ModelAPI'))
+                trading = stack.enter_context(patch.object(update, 'TradingAPI'))
+                error = stack.enter_context(patch.object(data.Logger, 'error'))
+                conclusion = stack.enter_context(patch.object(data.Logger, 'conclude'))
+                traceback = stack.enter_context(patch.object(data.Logger, 'print_exc'))
+
+                update.UpdateAPI.daily()
+
+                expected = str(failure) if failure else 'Announcement update incomplete'
+                error.assert_called_once()
+                self.assertIn(expected, error.call_args.args[0])
+                conclusion.assert_called_once_with(error.call_args.args[0], level='warning')
+                if failure is None:
+                    traceback.assert_not_called()
+                else:
+                    traceback.assert_called_once_with(failure)
+                fresh.assert_called_once_with()
+                factors.update_market_factors.assert_called_once()
+                models.update.assert_called_once_with()
+                trading.update.assert_called_once_with()
+
+    def test_core_update_exception_still_propagates(self):
+        with (patch.object(data.CoreDataUpdater, 'update', side_effect=RuntimeError('core failed')),
+              patch.object(AnnouncementAgent, 'update') as announcement,
+              patch('src.api.util.wrapper._UpdateRecords', [])):
+            with self.assertRaisesRegex(RuntimeError, 'core failed'):
+                data.DataAPI.update()
+        announcement.assert_not_called()

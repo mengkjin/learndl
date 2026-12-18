@@ -11,9 +11,10 @@ intentional completion hook does not import or invoke CustomUpdater classes.
 
 Announcement requests run independently by exchange. If an exchange exhausts
 its proxies, the daily run rediscovers proxies once for that exchange and
-retains the successful partitions. Remaining gaps fail the daily run before
-downstream publication. Subsequent scheduled runs use the usual announcement
-file and freshness checks.
+retains the successful partitions. If the announcement step reports missing data
+or raises an exception, the daily log records the error and the task summary
+includes a warning. Downstream work continues when the core data freshness check
+passes. Subsequent runs use the usual announcement file and freshness checks.
 
 Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
 
