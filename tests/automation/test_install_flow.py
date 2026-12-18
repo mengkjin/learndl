@@ -201,6 +201,48 @@ class InstallationTest(unittest.TestCase):
             flow.run_interactive(deferred=True, host='test')
         register.assert_not_called()
 
+    def test_contract_migration_freezes_report_only_calendar_policy(self):
+        transaction, register = self.interactive()
+        flow.subprocess.run.return_value.returncode = 0
+        (self.control / 'contract-cutover.json').write_text(
+            json.dumps(dict(target='a' * 40, scopes=['business', 'system'])))
+        with self.assertRaisesRegex(ValueError, 'contract migration is in progress'):
+            flow.run_interactive(deferred=True, host='test')
+        with patch.object(sys.stdin, 'isatty', return_value=False):
+            self.assertEqual(flow.run_interactive(deferred=True, host='test', approved_head='a' * 40,
+                                                  calendar_reconciliation_only=True), 0)
+        approval = register.call_args.args[0]
+        self.assertTrue(approval['plan']['calendar_reconciliation_only'])
+        transaction.assert_not_called()
+        flow.install.build_plan.return_value['differences'] = {}
+        with patch.object(sys.stdin, 'isatty', return_value=False):
+            self.assertEqual(flow.run_interactive(deferred=True, host='test', approved_head='a' * 40,
+                                                  calendar_reconciliation_only=True), 0)
+        self.assertEqual(register.call_count, 2)
+
+    def test_contract_migration_does_not_replay_during_install_or_rollback(self):
+        from src.ops.scheduling.publication import catch_up
+
+        directory = flow.runtime_dir()
+        directory.mkdir()
+        units = self.root / 'units'
+        units.mkdir()
+        plan = dict(
+            config={'watchdog': {'jobs': {}}, 'tasks': {}}, units={}, conflicts={}, global_conflicts=[], report={},
+            impact={'mode': 'config', 'groups': []}, calendar_reconciliation_only=True,
+        )
+        with (patch.object(flow.install, 'UNIT_DIR', units),
+              patch.object(flow.install, 'desktop_path', return_value=self.root / 'test.desktop'),
+              patch.object(flow.install, 'verify_ledgers'),
+              patch('src.ops.scheduling.backup_service.backup_targets', return_value=[]),
+              patch('src.ops.scheduling.install_state.control_targets', return_value={}),
+              patch('src.ops.scheduling.install_state.differences', side_effect=[{'config': {}}, {}]),
+              patch('src.ops.scheduling.publication.catch_up', wraps=catch_up) as replay):
+            flow.install._apply_plan(plan, directory)
+        replay.assert_not_called()
+        backup = json.loads((directory / 'rollback.json').read_text())
+        self.assertTrue(flow.rollback_plan(backup)['calendar_reconciliation_only'])
+
     def test_privilege_broker_rejects_unapproved_commands_and_content(self):
         approval = dict(id='a' * 32, expires_at=time.time() + 100, allowed_units={'learndl-watchdog.timer': ['approved']})
         bad = [dict(argv=['sudo', 'sh', '-c', 'whoami']),

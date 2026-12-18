@@ -152,7 +152,7 @@ Change the affected version when breaking compatibility and provide a migration
 for in-flight requests and persisted state. Managed Git upgrades check the two
 pinned revisions before switching files.
 
-For the v0.7.33 queue 2 to 3 transition, use the [drained migration procedure](../../../configs/automation/README.md#从-v0733-迁移到远程科研契约) and preserve the older migration for historical deployments.
+For the v0.8.0 contract transition from v0.7.34, use the [drained migration procedure](../../../configs/automation/README.md#从-v0733-迁移到远程科研契约). Run preflight with old timers enabled, then drain and switch using the pinned migration. Preserve the maintenance checkpoint databases and frozen scope. Review the read-only calendar reconciliation before explicitly resuming system updates and business. The cutover hold outlives the timed pause. Operators handle missed triggers individually.
 
 Use the shared installation diff in `install_state.py` for preview, application
 and post-apply verification. Report required actions and whether the affected

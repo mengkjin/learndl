@@ -4,6 +4,7 @@ from __future__ import annotations
 __all__ = ['DEFAULT_MINUTES', 'MAX_MINUTES', 'PAUSE_REASON', 'paused', 'pause_scope', 'preserve_calendar_slots', 'replay_slots', 'retire_cuda_pause', 'control']
 
 from datetime import datetime
+import json
 import math
 from pathlib import Path
 from time import time
@@ -13,7 +14,8 @@ import portalocker
 
 from src.shared.file_ops import atomic_json
 from .autofix_store import Store, state_dir
-from .pause_state import LEGACY_MARKER, MAX_MINUTES, PAUSE_STATE, SCOPES, Pause, PauseScope, read_pauses
+from .pause_state import (CONTRACT_CUTOVER, LEGACY_MARKER, MAX_MINUTES, PAUSE_STATE, SCOPES,
+                          Pause, PauseScope, contract_cutover, read_pauses)
 
 DEFAULT_MINUTES = 10
 PAUSE_REASON = 'Watchdog automatic task starts paused by operator'
@@ -69,6 +71,8 @@ def paused(directory: Path | None = None, *, scope: PauseScope = 'business', adm
 
     if scope == 'business' and active(directory):
         return True
+    if scope in contract_cutover(directory)[1]:
+        return True
     retire_cuda_pause(directory, admission_locked=admission_locked)
     if admission_locked:
         return scope in _current(directory, time())
@@ -112,6 +116,7 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
     scopes = SCOPES if scope == 'all' else (scope,)
     with portalocker.Lock(str(directory / 'admission.lock'), mode='r+', timeout=10):
         now = time()
+        target, held = contract_cutover(directory)
         try:
             states = _current(directory, now)
         except ValueError:
@@ -120,11 +125,27 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
             preserve_calendar_slots(directory, now)
             states = {}
         if action == 'resume-tasks':
-            if 'business' in scopes and 'business' in states:
+            released = held.intersection(scopes)
+            if released:
+                from .config import runtime_dir
+                from .install_request import verified_cutover
+
+                receipt = directory.parent / 'installation/current.json'
+                installation = json.loads(receipt.read_text()) if receipt.is_file() else {}
+                if not verified_cutover(installation, target, runtime_dir()):
+                    raise RuntimeError('The contract migration installation must be verified before resuming tasks.')
+            if 'business' in scopes and ('business' in states or 'business' in released):
                 preserve_calendar_slots(directory, now)
             _write(directory, {name: state for name, state in states.items() if name not in scopes})
             for name in scopes:
                 states.pop(name, None)
+            if released:
+                held -= released
+                marker = directory / CONTRACT_CUTOVER
+                if held:
+                    atomic_json(marker, dict(target=target, scopes=sorted(held)))
+                else:
+                    marker.unlink()
         elif action == 'pause-tasks':
             requested_deadline = now + minutes * 60
             for name in scopes:
@@ -141,7 +162,8 @@ def control(action: str, directory: Path | None = None, *, minutes: int = DEFAUL
                 occupancy = 'idle'
         except portalocker.exceptions.AlreadyLocked:
             occupancy = 'busy (an admitted task or maintenance operation is still active)'
-        status = ' | '.join(f'{_LABELS[name]}: {_description(states.get(name), now)}' for name in scopes)
+        status = ' | '.join(f'{_LABELS[name]}: ' + (f'HELD for contract migration {target}' if name in held
+                            else _description(states.get(name), now)) for name in scopes)
         from .rollback_control import active, ROLLBACK_REASON
         if 'business' in scopes and active(directory):
             status += f' | {ROLLBACK_REASON}'

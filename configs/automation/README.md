@@ -649,6 +649,8 @@ entries can run. The next eligible poll after completion can select it without a
 reset or another Git edit. Both prerequisites apply when `after` is also present.
 Use `worklist-status` to see the waiting reason. An already admitted fit keeps its
 normal checkpoint continuation. Maintenance alone does not rerun successful fits.
+The three [ASTGNN P0 z5 entries](../schedule/worklists/astgnn_day_p0_z5.yaml) also require
+`financial_replay` to finish and publish the repaired `style` inputs before fitting.
 
 For automatic `resume: true`, the trainer scans current directories for the same
 schedule and chooses the highest numeric suffix with a matching effective training
@@ -1538,7 +1540,7 @@ v0.8.0 退役 Streamlit 研究工作台。升级前停止旧进程，移除工�
 
 1. 在第一台机器开始升级前，发布负责人逐台在旧版核对所有适用的 0.7.x 补丁。缺项、失败或中断在旧版处理。已有本地账本、Git 历史和 CHANGELOG 分别保留执行结果、原实现和发布记录。空白新机可直接初始化。
 2. 在维护窗口停止人工与远程提交，排空队列、运行任务和恢复票据。核对训练模式、任务中心、安装、回滚和补丁均无进行中的变更。排空后用 `bash runs/install_schedules.sh pause-tasks --scope business --minutes <分钟数>` 暂停业务并核对到期时间。给安装验证或回退留出时间。保留租约文件，备份任务库、附件、日志、待发邮件及所需模型断点。
-3. 以原服务账号从干净的检出目录执行。确认原提交与已审核的目标 SHA，提取脚本并保存在检出目录之外。先保存原单元定义和定时器启用及运行状态。
+3. 在 v0.7.34 或同契约旧版，以原服务账号从干净的检出目录执行。确认原提交与已审核的目标 SHA，提取脚本并保存在检出目录之外。`--prepare` 核对旧补丁、业务暂停、在途任务、训练队列、恢复票据、安装事务和备份条件。解决阻断项后再运行，待通过时保存旧定时器的定义、启用状态及日历配置。停表前可另外暂停系统更新，减少旧版 Git 维护干扰。
 
 ```bash
 git fetch
@@ -1550,14 +1552,16 @@ git show "${target}:runs/migrate_training_queue_v3.py" > "$migration" &&
   PYTHONPATH=. .venv/bin/python "$migration" "$target" --prepare
 ```
 
-4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、旧研究工作台、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。
+4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、旧研究工作台、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。切换时登记迁移暂停，自动业务和系统更新会继续等待，即使原定时暂停已经到期。快照包括持续维护总账、维护任务进度库、冻结范围及模型归档核对回执，同时保留原生产数据目录中的 DataBlock 分片。
 
 ```bash
 PYTHONPATH=. .venv/bin/python "$migration" "$target"
 ```
 
-5. 核对 `bash runs/install_schedules.sh pending`、`status` 和 `plan --diff`。登记回执表示已授权安装。若有安装请求，确认同一请求的 `success`、`verified`、目标 SHA 与实际单元状态。核对 Git 检查和补丁账本、训练模式、历史任务、模型和断点。确认后重启常驻接口并解除本次业务暂停，抽查补跑与首个到期任务。Mac 接收端见[接收服务说明](../../runs/artifact_exchange/README.md#10-v080-首次升级)。
-6. 任何步骤失败时停止。保留输出、当前 HEAD、安装请求 ID 和 `contract-migrations/` 中的迁移快照与切换前 systemd 状态。快进前中断时，用原定时器回执核对现场。快进后 SSH 中断时，查询原安装请求，在结果明确前禁止重新登记。若安装已验证成功则检查实际状态。若未登记或明确失败，操作员核对主机状态及原快照后决定重试、修复事务或回退。回退时再次排空并保存升级后产生的回执，先在隔离环境验证快照，确认原版本的补丁账本和进程契约可恢复，离线成对恢复原提交、匹配的账本和安装，再还原步骤 3 记录的定时器启用和运行状态。核对旧服务后再解除业务暂停。勿覆盖在线账本或重放已完成请求。
+5. 核对 `bash runs/install_schedules.sh pending`、`status` 和 `plan --diff`。登记回执表示已授权安装。若有安装请求，确认同一请求的 `success`、`verified`、目标 SHA 与实际单元状态。使用 `PYTHONPATH=. .venv/bin/python "$migration" "$target" --verify` 核查备份、已落盘进度和日历对账。清单使用停表前观察时刻至安装验证通过的时间段，列出已有请求及其状态、未登记排期、过期窗口和已停用任务。对账只读，遗漏项由操作员另行核查及决定是否补跑。已有请求由原调度器处理。审核 `--verify` 的结果后，使用 `resume-tasks --scope system` 恢复系统更新并核对 Git 检查和版本账本。核对训练模式、历史任务、模型和断点，再重启常驻接口并使用 `resume-tasks --scope business` 恢复业务。抽查维护续跑位置及首个到期任务。Mac 接收端见[接收服务说明](../../runs/artifact_exchange/README.md#10-v080-首次升级)。
+6. 任何步骤失败时停止。保留输出、当前 HEAD、安装请求 ID 和 `contract-migrations/` 中的迁移快照与切换前 systemd 状态。快进前中断时，用原定时器回执核对现场。快进后 SSH 中断时，查询原安装请求，在结果明确前禁止重新登记。若安装已验证成功则检查实际状态。若未登记或明确失败，操作员核对主机状态及原快照后决定重试、修复事务或回退。重试沿用原命令和目标 SHA，远端出现后续提交时也继续使用本次已固定的迁移目标。回退时再次排空并保存升级后产生的回执，先在隔离环境验证快照清单内的大小、SHA-256 和可恢复性。快照中的 `machine/` 对应原主机 `PATH.lc_machine`，`miscellaneous/` 对应原 `PATH.miscel`，`data-maintenance/` 对应调度运行目录下的同名目录。结合切换后回执判断需恢复的文件，离线成对恢复原提交、匹配的账本和安装，再还原步骤 3 记录的定时器启用和运行状态。离线回退时，将调度控制目录的 `contract-cutover.json` 随回退证据移出活动目录。核对旧服务后再解除业务暂停。勿覆盖在线账本或重放已完成请求。
+
+在开发机可用 `LEARNDL_CUTOVER_REHEARSAL=1 .venv/bin/python -m unittest tests.automation.test_cutover_rehearsal` 从 v0.7.34 标签和已部署的旧版提交演练。演练使用临时 Git 检出和合成账本，真实 systemd 安装仍需在部署窗口核验。
 
 ### 一次性远程研究训练
 

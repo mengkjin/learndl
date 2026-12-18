@@ -167,6 +167,8 @@ def rollback_plan(backup: dict) -> dict:
         plan['rollback_copies'] = backup['copies']
     if 'backup_copies' in backup:
         plan['rollback_backup_copies'] = backup['backup_copies']
+    if backup.get('calendar_reconciliation_only'):
+        plan['calendar_reconciliation_only'] = True
     return plan
 
 
@@ -210,6 +212,8 @@ def finish_verified(row, approval):
     row['verification'] = {'approved_head': approval.get('baseline', {}).get('head'),
                            'generation': generation(effective) if effective else None,
                            'result': 'verified'}
+    if approval.get('plan', {}).get('calendar_reconciliation_only'):
+        row['verification']['calendar_verified_at'] = time.time()
     requests.finish(row, 'success', 'Approved installation completed and verified')
 
 
@@ -221,6 +225,11 @@ def verify(approval: dict) -> None:
     transaction = runtime_dir() / 'transaction.json'
     if transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete':
         raise ValueError('An unfinished installation transaction requires explicit rollback first')
+    if approval['plan'].get('calendar_reconciliation_only'):
+        from .pause_state import contract_cutover
+        target, held = contract_cutover(state_dir())
+        if target != approval['baseline']['head'] or held != {'business', 'system'}:
+            raise ValueError('The pinned contract migration hold is missing or changed. Check the migration receipt.')
 
 
 def register(approval: dict) -> str:
@@ -273,12 +282,21 @@ def register(approval: dict) -> str:
 
 
 def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None, force: bool = False,
-                    approved_head: str | None = None) -> int:
+                    approved_head: str | None = None, calendar_reconciliation_only: bool = False) -> int:
     from src.proj import PATH
     if sys.platform != 'linux' or os.getuid() == 0:
         raise RuntimeError('Run installation as the ordinary service user on Linux')
     if approved_head is not None and (not deferred or force):
         raise ValueError('Upgrade authorization is valid only for deferred installation')
+    if calendar_reconciliation_only and not approved_head:
+        raise ValueError('Calendar reconciliation requires a pinned contract migration')
+    from .pause_state import contract_cutover
+    target, held = contract_cutover(state_dir())
+    if calendar_reconciliation_only:
+        if target != approved_head or held != {'business', 'system'}:
+            raise ValueError('Run the pinned migration script to enter the contract migration hold.')
+    elif held:
+        raise ValueError('A contract migration is in progress. Continue with the pinned migration script.')
     existing = requests.reconcile()
     if existing.get('phase') in requests.ACTIVE:
         logger.info(json.dumps(existing, indent=2))
@@ -286,7 +304,9 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
     root = PATH.main
     config_dir = config_directory(config_dir, root=root)
     plan = install.build_plan(load_config(config_dir, host), root, Path(sys.executable))
-    if not plan['differences'] and not (plan['conflicts'] or plan['global_conflicts']):
+    if calendar_reconciliation_only:
+        plan['calendar_reconciliation_only'] = True
+    if not calendar_reconciliation_only and not plan['differences'] and not (plan['conflicts'] or plan['global_conflicts']):
         transaction = runtime_dir() / 'transaction.json'
         if transaction.exists() and json.loads(transaction.read_text()).get('phase') != 'complete':
             raise ValueError('An unfinished installation transaction requires explicit rollback first')
@@ -328,6 +348,9 @@ def run_interactive(*, deferred: bool, host: str, config_dir: Path | None = None
         else:
             sudo = ['sudo', '-n', '-v']
         if subprocess.run(sudo).returncode:
+            if calendar_reconciliation_only:
+                raise RuntimeError('Could not authorize Watchdog installation. Check pending and retry the '
+                                   'same pinned migration command from the server or via ssh -t.')
             raise RuntimeError('Could not authorize Watchdog installation. '
                                'Run Project Upgrade again on the server or via ssh -t to finish.')
     control = state_dir()

@@ -534,6 +534,8 @@ def _apply_plan(plan: dict, directory: Path) -> None:
                           if (path := UNIT_DIR / name).exists()}
             snapshot['unit_files'] = live_units
             snapshot['timer_states'] = {name: timer_state(name) for name in live_units if name.endswith('.timer')}
+            if plan.get('calendar_reconciliation_only'):
+                snapshot['calendar_reconciliation_only'] = True
             atomic_json(directory / 'rollback.json', snapshot)
         import time
         paused_at = time.time()
@@ -597,7 +599,8 @@ def _apply_plan(plan: dict, directory: Path) -> None:
             from .install_impact import publish
             from .publication import catch_up, cancel_disabled
             cutover = time.time()
-            catch_up(directory, old_config, previous['units'], paused_at, cutover)
+            if not plan.get('calendar_reconciliation_only'):
+                catch_up(directory, old_config, previous['units'], paused_at, cutover)
             publish(directory, plan['config'])
             cancel_disabled(plan['config'])
         from .autofix_store import Store, state_dir
@@ -626,7 +629,7 @@ def _apply_plan(plan: dict, directory: Path) -> None:
         if remaining:
             from .install_state import render_changes
             raise RuntimeError('Installation verification failed: ' + json.dumps(render_changes(remaining)))
-        if plan['config']:
+        if plan['config'] and not plan.get('calendar_reconciliation_only'):
             catch_up(directory, plan['config'], plan['units'], cutover, time.time())
         atomic_json(directory / 'transaction.json', {'phase': 'complete'})
 
@@ -645,6 +648,10 @@ def _upgrade(host: str, config_dir: Path | None) -> int:
     directory.mkdir(parents=True, exist_ok=True)
     try:
         with portalocker.Lock(str(directory / 'git-worker.lock'), timeout=0):
+            from .autofix_store import state_dir
+            from .pause_state import contract_cutover
+            if contract_cutover(state_dir())[1]:
+                raise ValueError('A contract migration is in progress. Continue with the pinned migration script.')
             logger.info('Checking the current branch for upstream updates...')
             target = GitClearPull.incoming_head()
             if target is None:
@@ -674,6 +681,7 @@ def main() -> int:
     parser.add_argument('--host', default=socket.gethostname().split('.')[0])
     parser.add_argument('--config-dir', type=Path)
     parser.add_argument('--approved-head', help=argparse.SUPPRESS)
+    parser.add_argument('--contract-migration', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--diff', action='store_true', help='Show exact installation changes in plan output')
     parser.add_argument('--minutes', type=int, help=f'Pause duration in minutes (1 to {MAX_MINUTES})')
     parser.add_argument('--scope', choices=['business', 'system', 'all'],
@@ -682,6 +690,8 @@ def main() -> int:
     if args.approved_head is not None:
         if args.action != 'defer' or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', args.approved_head):
             parser.error('--approved-head requires defer and a full Git commit ID')
+    if args.contract_migration and not args.approved_head:
+        parser.error('--contract-migration requires --approved-head')
     if args.minutes is not None and args.action != 'pause-tasks':
         parser.error('--minutes is only valid with pause-tasks')
     if args.scope is not None and args.action not in {'pause-tasks', 'resume-tasks', 'task-pause-status'}:
@@ -705,8 +715,9 @@ def main() -> int:
         if args.action in {'pending', 'cancel'}:
             logger.info(json.dumps(install_request.cancel() if args.action == 'cancel' else install_request.reconcile(), indent=2))
             return 0
+        options = {'calendar_reconciliation_only': True} if args.contract_migration else {}
         return run_interactive(deferred=args.action == 'defer', force=args.action == 'force', host=args.host,
-                               config_dir=args.config_dir, approved_head=args.approved_head)
+                               config_dir=args.config_dir, approved_head=args.approved_head, **options)
     from src.proj import PATH
     root = Path(PATH.main)
     if args.action in {'plan', 'status'}:

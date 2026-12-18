@@ -10,8 +10,10 @@ import signal
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 import portalocker
 
@@ -19,6 +21,7 @@ from src.ops.scheduling import (install_impact as impact, install_flow as flow,
     force_install as force, install_request as requests, publication, channels, priority,
     maintenance_gate as gate, recovery)
 from src.ops.scheduling.autofix_store import Store, initialize
+from src.ops.scheduling.cutover_calendar import reconciliation
 from src.ops.scheduling.runtime import RunStore
 
 
@@ -120,6 +123,44 @@ class OnlineInstallTest(unittest.TestCase):
         units = {'learndl-schedule-daily.timer': 'OnCalendar=Thu *-*-* 00:11:00 UTC'}
         publication.catch_up(self.directory, self.config, units, 600.5, 720)
         self.assertEqual(self.store.scheduled(), [('daily:11', 'daily')])
+
+    def test_cutover_reports_slots_without_mutating_calendar_ledger(self):
+        zone = ZoneInfo('Asia/Shanghai')
+        start = datetime(2026, 12, 18, 18, 0, tzinfo=zone).timestamp()
+        end = datetime(2026, 12, 19, 8, 5, tzinfo=zone).timestamp()
+        schedules = dict(daily='18:30', nightly_maintenance='21:00', rcquant='21:15',
+                         production_model_update='00:10', weekly_update='06:00', daily_update_force='08:00')
+        tasks: dict[str, dict[str, str | bool]] = {}
+        settings: dict[str, dict[str, str | list[str]]] = {}
+        config = dict(scheduler_version=3, timezone=zone.key, tasks=tasks, schedules=settings)
+        units = {}
+        for task, at in schedules.items():
+            tasks[task] = dict(enabled=True, entrypoint=task)
+            settings[task] = dict(task=task, times=[at])
+            day = 'Fri' if at >= '18:00' else 'Sat'
+            units[f'learndl-schedule-{task}.timer'] = f'OnCalendar={day} *-*-* {at}:00 {zone.key}'
+        tasks['rcquant']['window'] = 'rcquant_evening'
+        states = {unit: {'ActiveState': 'active'} for unit in units}
+        states['learndl-schedule-daily_update_force.timer']['ActiveState'] = 'inactive'
+        old = dict(observed_at=start, calendar=config, units=units, states=states)
+        self.store.enqueue('daily', int(start // 60) + 30)
+        self.store.schedule_state(f'daily:{int(start // 60) + 30}', 'complete')
+        (self.root / 'configs/automation').mkdir(parents=True)
+        (self.root / 'configs/automation/nightly.yaml').write_text(
+            'timezone: Asia/Shanghai\ncutoff: "00:00"\ngrace_minutes: 10\ntasks: []\n')
+        new_tasks = copy.deepcopy(tasks)
+        new_tasks['weekly_update']['enabled'] = False
+        new = dict(config, tasks=new_tasks)
+        before = self.store.path.read_bytes()
+        for _ in range(2):
+            report = reconciliation(old, end, self.store.path, new, self.root, end)
+            rows = {row['task']: row for row in report['slots']}
+            self.assertEqual({key: item['status'] for key, item in rows.items()}, dict(
+                daily='recorded', nightly_maintenance='expired', rcquant='expired',
+                production_model_update='missing', weekly_update='disabled',
+            ))
+            self.assertEqual(rows['daily']['recorded_state'], 'complete')
+            self.assertEqual(self.store.path.read_bytes(), before)
 
     def test_waiting_installation_does_not_reserve_business(self):
         row = dict(id='request', phase='waiting', created_at=time.time(), expires_at=time.time()+100,

@@ -27,19 +27,24 @@ __all__ = []
 
 
 class AstgnnP0Test(unittest.TestCase):
-    def test_idle_admission_requires_v080(self):
+    def test_idle_admission_requires_v080_and_financial_replay(self):
         worklist, _, errors = worklists.load()
         self.assertFalse(errors)
         for mode in ('no_graph', 'learned', 'uniform'):
             name = f'astgnn_day_p0_z5_{mode}'
             options = worklist['_sources'][name]['options']
-            for version in ('0.7.99', '0.8.0', '0.8.1'):
-                with self.subTest(name=name, version=version), patch.object(Proj, 'version', version):
-                    reason = WorklistState.wait_reason(worklist, name, options)
-                    if version == '0.7.99':
-                        self.assertEqual(reason, 'Waiting for code version >= 0.8.0 (current 0.7.99)')
-                    else:
-                        self.assertIsNone(reason)
+            self.assertEqual(options['after_maintenance'], 'financial_replay')
+            with self.subTest(name=name), patch('src.ops.maintenance_work.continuous_wait_reason') as maintenance:
+                with patch.object(Proj, 'version', '0.7.34'):
+                    self.assertEqual(WorklistState.wait_reason(worklist, name, options),
+                                     'Waiting for code version >= 0.8.0 (current 0.7.34)')
+                    maintenance.assert_not_called()
+                with patch.object(Proj, 'version', '0.8.0'):
+                    maintenance.return_value = 'Waiting for financial_replay: pending'
+                    self.assertEqual(WorklistState.wait_reason(worklist, name, options), maintenance.return_value)
+                    maintenance.assert_called_once_with('financial_replay')
+                    maintenance.return_value = None
+                    self.assertIsNone(WorklistState.wait_reason(worklist, name, options))
 
     def test_paired_schedules_and_initial_predictions(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()

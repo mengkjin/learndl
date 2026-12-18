@@ -1,7 +1,8 @@
 """Read pause deadlines from the scheduler and the isolated backup worker."""
 from __future__ import annotations
 
-__all__ = ['Pause', 'PauseScope', 'SCOPES', 'LEGACY_MARKER', 'PAUSE_STATE', 'MAX_MINUTES', 'read_pauses']
+__all__ = ['Pause', 'PauseScope', 'SCOPES', 'LEGACY_MARKER', 'PAUSE_STATE', 'MAX_MINUTES', 'read_pauses',
+           'CONTRACT_CUTOVER', 'contract_cutover']
 
 import json
 import os
@@ -12,12 +13,26 @@ PauseScope = Literal['business', 'system']
 SCOPES: tuple[PauseScope, ...] = ('business', 'system')
 LEGACY_MARKER = 'automatic-tasks.paused'
 PAUSE_STATE = 'automatic-task-pauses.json'
+CONTRACT_CUTOVER = 'contract-cutover.json'
 MAX_MINUTES = 240
 
 
 class Pause(TypedDict):
     started_at: float
     expires_at: float
+
+
+def contract_cutover(directory: Path) -> tuple[str | None, set[PauseScope]]:
+    """Read the hold that survives a contract migration's timed operator pause."""
+    try:
+        row = json.loads((directory / CONTRACT_CUTOVER).read_text())
+    except FileNotFoundError:
+        return None, set()
+    target, scopes = row['target'], row['scopes']
+    if (not isinstance(target, str) or len(target) != 40 or any(c not in '0123456789abcdef' for c in target)
+            or not isinstance(scopes, list) or any(scope not in SCOPES for scope in scopes)):
+        raise ValueError('Invalid contract migration hold')
+    return target, set(scopes)
 
 
 def _deadline(data: object) -> Pause:

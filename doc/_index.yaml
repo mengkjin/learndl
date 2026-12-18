@@ -234,9 +234,12 @@
 - doc: configs/automation/README.md
   sources:
     - runs/migrate_training_queue_v3.py
+    - src/ops/scheduling/cutover_calendar.py
+    - src/ops/scheduling/pause_state.py
     - src/ops/scheduling/idle_worklist.py
     - src/ops/scheduling/research_pause.py
     - src/ops/scheduling/installer.py
+    - src/ops/scheduling/install_request.py
     - src/ops/maintenance_jobs/financial_replay.py
     - src/ops/remote_operations/
     - src/ops/maintenance_stages.py

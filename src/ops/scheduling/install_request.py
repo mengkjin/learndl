@@ -10,6 +10,7 @@ __all__ = [
     'finish',
     'reconcile',
     'pending',
+    'verified_cutover',
     'cancel',
     'deliver',
 ]
@@ -42,6 +43,20 @@ def save(row: dict) -> None:
 def current() -> dict:
     path = directory() / 'current.json'
     return json.loads(path.read_text()) if path.exists() else {}
+
+
+def verified_cutover(row: dict, target: str | None, runtime: Path) -> bool:
+    """Require a cutover receipt for the configuration that is still installed."""
+    from .install_impact import generation
+
+    verified = row.get('verification') or {}
+    if (row.get('phase') != 'success' or verified.get('result') != 'verified'
+            or verified.get('approved_head') != target or not verified.get('calendar_verified_at')):
+        return False
+    installed = runtime / 'installed.json'
+    transaction = runtime / 'transaction.json'
+    return (installed.is_file() and verified.get('generation') == generation(json.loads(installed.read_text()))
+            and (not transaction.exists() or json.loads(transaction.read_text()).get('phase') == 'complete'))
 
 
 def lock():
