@@ -87,6 +87,41 @@ def _pin(target: str) -> str:
     return before
 
 
+def _legacy_schedule_exit(store, ticket: dict, run: dict) -> str | None:
+    """Verify a consumed legacy schedule ticket without treating its failure as success."""
+    # Both scheduler versions retry errored tickets only when the *ticket*
+    # carries training_priority. The managed run itself can have a default priority.
+    if (ticket.get('entry') != 'schedule' or ticket.get('ready') is not True
+            or ticket.get('training_priority') is not None or not ticket.get('managed_parent')
+            or run.get('phase') != 'error' or run.get('id') != ticket['id']
+            or run.get('owner') != 'idle_worklist' or run.get('task_kind') != 'maintenance_resume'
+            or run.get('suppress_auto_recovery') or run.get('installation_stop')
+            or not run.get('started_at') or not run.get('finished_at')
+            or run['finished_at'] < run['started_at']):
+        return None
+    parent = store.get(ticket['managed_parent'])
+    if (parent.get('phase') != 'deferred' or parent.get('returncode') != 75
+            or parent.get('suppress_auto_recovery') or 'term_at' in parent):
+        return None
+    pause = evidence(store, ticket['managed_parent'])
+    if pause.get('script_outcome') != 'maintenance_paused' or pause.get('training_run_id') != ticket['id']:
+        return None
+    outcome = evidence(store, ticket['id'])
+    recovery = outcome.get('recovery')
+    if recovery is not None and (not isinstance(recovery, dict) or recovery.get('retry') is not False):
+        return None
+    if (run.get('returncode') == 1 and outcome.get('script_outcome') == 'error'
+            and outcome.get('training_status') == 'failed'
+            and (recovery is None or recovery.get('exit_reason') == 'script_error')):
+        return 'script_error'
+    if (run.get('returncode') in (-2, -15, 130, 143) and recovery
+            and recovery.get('exit_reason') == 'interrupted'
+            and outcome.get('script_outcome') in (None, 'interrupted')
+            and outcome.get('training_status') in ('running', 'interrupted')):
+        return 'interrupted'
+    return None
+
+
 def _drain_blockers(directory: Path) -> list[str]:
     blockers = []
     installation = install_request.reconcile()
@@ -138,6 +173,12 @@ def _drain_blockers(directory: Path) -> list[str]:
     for key, ticket in tickets.items():
         if ticket.get('ready') is True and (parent := by_run.get(ticket.get('managed_parent'))):
             successors.setdefault(parent, set()).add(key)
+    for key, ticket in tickets.items():
+        if key in successors or key in latest:
+            continue
+        if reason := _legacy_schedule_exit(store, ticket, final[key]):
+            logger.info('Preserving failed legacy schedule resume %s (%s); no automatic ticket retry', key, reason)
+            settled.add(key)
     for key in list(settled):
         # Walk the parent chain once per terminal branch. An ambiguous fork is
         # an operator error and cannot establish that all work was settled.

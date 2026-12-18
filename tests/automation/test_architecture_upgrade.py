@@ -105,6 +105,45 @@ class UpgradeTest(unittest.TestCase):
             self.assertIn('no verified terminal outcome', ' '.join(migration._drain_blockers(self.directory)))
         self.assertTrue((folder / 'unpublished.json').is_file())
 
+    def test_legacy_schedule_failure_requires_terminal_evidence_and_a_bound_pause(self):
+        folder = self.directory / 'maintenance-resumes'
+        folder.mkdir()
+        ticket = dict(id='resume', entry='schedule', ready=True, managed_parent='pause')
+        path = folder / 'resume.json'
+        path.write_text(json.dumps(ticket))
+        rows = {
+            'pause': dict(id='pause', phase='deferred', returncode=75),
+            'resume': dict(id='resume', owner='idle_worklist', task_kind='maintenance_resume',
+                           phase='error', started_at=10, finished_at=20, returncode=1),
+        }
+        self.store.get.side_effect = lambda key: rows.get(key, {})
+        proof: dict[str, dict[str, object]] = {
+            'pause': dict(script_outcome='maintenance_paused', training_run_id='resume'),
+            'resume': dict(script_outcome='error', training_status='failed'),
+        }
+        with patch.object(migration, 'evidence', side_effect=lambda _, key: proof.get(key, {})):
+            self.assertEqual(migration._drain_blockers(self.directory), [])
+            self.assertEqual(json.loads(path.read_text()), ticket)
+            self.store.put.assert_not_called()
+            for change in (dict(training_priority='idle'), dict(ready=False), dict(entry='model_update')):
+                path.write_text(json.dumps(ticket | change))
+                self.assertTrue(migration._drain_blockers(self.directory))
+            path.write_text(json.dumps(ticket))
+            for change in (dict(phase='running'), dict(returncode=-9), dict(finished_at=None),
+                           dict(task_kind='other'), dict(suppress_auto_recovery=True)):
+                with patch.dict(rows['resume'], change):
+                    self.assertTrue(migration._drain_blockers(self.directory))
+            with patch.dict(proof['pause'], training_run_id='other'):
+                self.assertTrue(migration._drain_blockers(self.directory))
+            rows['resume']['returncode'] = -15
+            proof['resume'] = dict(training_status='running')
+            self.assertTrue(migration._drain_blockers(self.directory))
+            for reason, retry in (('interrupted', True), ('oom', False), ('interrupted', False)):
+                proof['resume']['recovery'] = dict(exit_reason=reason, retry=retry)
+                self.assertEqual(bool(migration._drain_blockers(self.directory)), retry or reason != 'interrupted')
+            self.store.owned.return_value = [dict(id='another', resume_ticket_id='resume', phase='error')]
+            self.assertTrue(migration._drain_blockers(self.directory))
+
     def test_retry_before_checkout_refreshes_snapshot(self):
         with patch.object(migration, 'git', return_value=json.dumps(migration._BEFORE)):
             original = migration._snapshot(self.directory, 'a'*40, 'b'*40, {})

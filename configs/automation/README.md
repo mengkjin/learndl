@@ -1552,6 +1552,8 @@ git show "${target}:runs/migrate_training_queue_v3.py" > "$migration" &&
   PYTHONPATH=. .venv/bin/python "$migration" "$target" --prepare
 ```
 
+   预检输出 `Preserving failed legacy schedule resume` 表示旧版普通计划票据已被消费，续跑以脚本失败或明确中断结束。迁移器核对父任务暂停证据、票据身份与退出记录，仅对无训练优先级且不能自动重试的历史票据放行。原票据与失败账本一并保留，不会改写为成功或触发补跑。若仍提示 `no verified terminal outcome`，保留票据与 `runs.sqlite`，在旧版核对后再试。不要删除票据或手工修改账本。
+
 4. 对步骤 3 列出的定时器执行 `sudo systemctl disable --now <定时器名称>`，以免升级中重启后重新触发旧服务。关闭并等待会使用该检出的 CLI、旧研究工作台、监控、外部 cron 和手工进程退出。等待旧 systemd 服务结束。独立脚本复核已安装单元和停止情况，取得原租约，核对队列及恢复票据并保存 SQLite 一致性快照，再执行快进。使用同一个脚本切换并在新版进程授权独立安装。切换时登记迁移暂停，自动业务和系统更新会继续等待，即使原定时暂停已经到期。快照包括持续维护总账、维护任务进度库、冻结范围及模型归档核对回执，同时保留原生产数据目录中的 DataBlock 分片。
 
 ```bash

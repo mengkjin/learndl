@@ -111,6 +111,20 @@ def _old_checkout(script: str, target: str, control_path: str) -> None:
     tickets = directory / 'maintenance-resumes'
     tickets.mkdir()
     (tickets / 'legacy.json').write_text('{"id":"legacy","ready":true}')
+    recovery = import_module('src.automation.scheduling.recovery')
+    for parent, child in (('original', 'first'), ('first', 'interrupted'), ('second', 'failed')):
+        store.put(dict(id=parent, phase='deferred', returncode=75, started_at=1, finished_at=2,
+                       owner='idle_worklist', task_kind='maintenance_resume'))
+        recovery.record(store, parent, script_outcome='maintenance_paused', training_run_id=child)
+        (tickets / f'{child}.json').write_text(json.dumps(dict(
+            id=child, ready=True, managed_parent=parent, entry='schedule',
+        )))
+    for run_id, code in (('interrupted', -15), ('failed', 1)):
+        store.put(dict(id=run_id, phase='error', returncode=code, started_at=3, finished_at=4,
+                       owner='idle_worklist', task_kind='maintenance_resume', training_priority='idle'))
+    recovery.record(store, 'interrupted', training_status='running',
+                    recovery=dict(exit_reason='interrupted', retry=False))
+    recovery.record(store, 'failed', training_status='failed', script_outcome='error')
     progress = PATH.lc_machine / 'financial_replay_v1' / 'progress.sqlite'
     progress.parent.mkdir()
     with closing(sqlite3.connect(progress)) as db, db:
@@ -153,6 +167,11 @@ def _new_checkout(script: str, target: str, control_path: str, progress_path: st
     new = runpy.run_path(script, run_name='migration_rehearsal')['main']
     assert new.__globals__['_OPERATIONS'] == 'src.ops'
     snapshot = directory / 'contract-migrations' / target
+    for name in ('first', 'interrupted', 'failed'):
+        ticket = Path('maintenance-resumes') / f'{name}.json'
+        assert (snapshot / ticket).read_bytes() == (directory / ticket).read_bytes()
+    with closing(sqlite3.connect(snapshot / 'scheduling-runs.sqlite')) as db:
+        assert db.execute("SELECT count(*) FROM runs WHERE json_extract(data, '$.phase')='error'").fetchone() == (2,)
     saved = snapshot / 'machine/financial_replay_v1/progress.sqlite'
     with closing(sqlite3.connect(saved)) as db:
         assert db.execute('SELECT item FROM checkpoints ORDER BY item').fetchall() == [
