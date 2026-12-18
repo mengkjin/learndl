@@ -1,6 +1,7 @@
 """Stdout/stderr capture to memory, logs, HTML, markdown, and warning interception."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,9 @@ from src.proj.core import Since
 
 from .basic import OutputCatcher , DeflectorGroup , MarkdownWriter
 
-__all__ = ['CrashProtectorCatcher']
+__all__ = ['CrashProtectorCatcher', 'LogRetention']
+
+LogRetention: TypeAlias = Callable[[Path, str], bool]
 
 ContentSeperatingBy : TypeAlias = Literal['min', 'hour', 'day'] | None
 class CrashProtectorCatcher(OutputCatcher):
@@ -30,7 +33,7 @@ class CrashProtectorCatcher(OutputCatcher):
 
     def __init__(
         self, task_id : str | None = None, init_time: datetime | None = None, 
-        seperating_by: ContentSeperatingBy = 'min', **kwargs
+        seperating_by: ContentSeperatingBy = 'min', *, retain_log: LogRetention | None = None, **kwargs
     ):
         self.task_id = task_id
         self.init_time = init_time if init_time else datetime.now()
@@ -40,6 +43,7 @@ class CrashProtectorCatcher(OutputCatcher):
         self.kwargs = kwargs
         self.seperating_by = seperating_by
         self.retain_file = False
+        self.retain_log = retain_log
 
     def keyword_repr(self):
         return f'task_id="{self.task_id}"'
@@ -56,7 +60,8 @@ class CrashProtectorCatcher(OutputCatcher):
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.task_id is None:
             return
-        self.deflectors.end_catching()
+        self.deflectors.end_catching(close=False)
+        self.close()
         self.logger.remark(f"{self.keyword_repr()}, Capturing Finished, Cost {Since(self.start_time)}")
         action = 'retained' if self.retain_file else 'removed'
         self.logger.footnote(f"crash protector file {self.filename} {action}")
@@ -108,8 +113,7 @@ class CrashProtectorCatcher(OutputCatcher):
         self.markdown_file.close()
         if not self.retain_file:
             try:
-                from src.api.task_monitor.remote import retain_log
-                if retain_log(self.filename, str(self.task_id)):
+                if self.retain_log is not None and self.task_id is not None and self.retain_log(self.filename, self.task_id):
                     return
             except (OSError, ValueError, TypeError) as exc:
                 self.retain_file = True

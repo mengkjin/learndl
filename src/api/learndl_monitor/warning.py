@@ -26,6 +26,7 @@ class WarningField:
     value: str | int | Localized | None = None
     timestamp: float | None = None
     transient: bool | None = None
+    failure_targets: list[RestartTarget] | None = None
 
     def payload(self) -> dict:
         return asdict(self, dict_factory=_present_values)

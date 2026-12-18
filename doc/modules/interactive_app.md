@@ -2,6 +2,8 @@
 
 Start the terminal menu with `python -m src.ops.launcher cli`, `bash runs/launch.sh` on macOS or Linux, or `runs/launch.bat` on Windows. The [launcher guide](../../runs/README.md#启动入口) covers interpreter selection and scheduled entry points.
 
+Pipeline headers declare a string parameter and an optional dynamic choice source. For example, set `type: str` and `choices: schedules` for a schedule name. Supported sources are `modules`, `schedules`, `linear_schedules`, `models`, `factors`, `trackingports`, `backtestports`. The CLI reads current choices and checks the selected value again before submitting. The seven legacy `Options.available_*()` declarations still work as static aliases. Python scripts that imported the removed `Options` class should call the underlying domain queries. The CLI no longer uses `options_cache.json`.
+
 ## Pipeline scripts and training
 
 **Run Pipeline Script** opens a pane for selecting numbered scripts and reviewing the parameter form. The form reads YAML header defaults and the script signature, refreshes dynamic options, and supports individual edits, restoring defaults, and preview. Only **Run script** submits the task. Choose session reuse to recall business parameters for the same script. The pane discards recalled values when it closes and always uses current defaults for execution IDs and sensitive fields.

@@ -20,7 +20,43 @@ from src.data.preprocess.factor_sequence.bundle import file_digest, write_json
 from src.data.preprocess.factor_sequence.repaired_bundle import REPAIR_VERSION
 from src.res.model.experiment.factor_sequence.sources import build_repaired_project
 
-__all__ = ["Checkpoint", "dependency_order", "run_repair", "arguments"]
+__all__ = ["Checkpoint", "SOURCE_RULE", "dependency_order", "run_repair", "arguments", "repair_source_digest"]
+
+SOURCE_RULE = "relative-source-v1"
+_SOURCE_DIRS = (
+    "shared/numeric",
+    "proj/cal",
+    "proj/db",
+    "data/loader",
+    "data/util",
+    "data/containers",
+    "res/factor",
+    "data/preprocess/factor_sequence",
+    "data/maintenance/factor_sequence",
+    "res/model/experiment/factor_sequence",
+    "res/model/analytic/factor_sequence",
+)
+_SOURCE_EXCLUSIONS = frozenset({
+    # Iterator used to paginate and render portfolio figures.
+    "src/res/factor/core/plot/plot_basic.py",
+    # Experiment attempt mail and its output capture.
+    "src/res/model/experiment/factor_sequence/training_mail.py",
+})
+
+
+def repair_source_digest(src: Path, *, recovery: bool = False) -> str:
+    """Hash computation inputs by checkout-relative name and file content."""
+    files = {}
+    for directory in _SOURCE_DIRS:
+        for path in sorted((src / directory).rglob("*.py")):
+            name = path.relative_to(src.parent).as_posix()
+            if not recovery and name == "src/proj/db/io/snapshot.py":
+                continue  # Only recovery freezes raw inputs on first read.
+            if name not in _SOURCE_EXCLUSIONS:
+                files[name] = file_digest(path)
+    encoded = json.dumps(files, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
 
 
 def dependency_order(registry, changed):
@@ -57,43 +93,50 @@ class Checkpoint:
     """SQLite commits complete steps only; backups precede each mutation."""
 
     def __init__(self, folder, identity, reuse=None):
-        self.reuse = sqlite3.connect(reuse) if reuse is not None else None
+        self.reuse: sqlite3.Connection | None = None
         self.reuse_identity = hashlib.sha256(
             json.dumps(
-                {k: identity.get(k) for k in ("version", "code", "raw_sources")},
+                {k: identity.get(k) for k in ("version", "source_rule", "code", "raw_sources")},
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-        if self.reuse is not None:
-            self.reuse.execute(
-                "create table if not exists reusable (key text primary key, outputs text)"
-            )
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.folder / "checkpoint.sqlite")
-        self.db.execute("create table if not exists identity (value text)")
-        self.db.execute(
-            "create table if not exists steps (key text primary key, status text, error text)"
-        )
-        self.db.execute(
-            "create table if not exists outputs (path text primary key, digest text)"
-        )
-        self.db.execute("create table if not exists pending (path text primary key)")
-        encoded = json.dumps(identity, sort_keys=True)
-        row = self.db.execute("select value from identity").fetchone()
-        if row and row[0] != encoded:
-            raise ValueError(
-                "Resume rejected: code/config/source inventory changed; use a new run ID"
+        try:
+            self.db.execute("create table if not exists identity (value text)")
+            self.db.execute(
+                "create table if not exists steps (key text primary key, status text, error text)"
             )
-        if not row:
-            self.db.execute("insert into identity values (?)", (encoded,))
-        self.db.commit()
-        pending = {r[0] for r in self.db.execute("select path from pending")}
-        for path, digest in self.db.execute("select path,digest from outputs"):
-            if path not in pending and (
-                not Path(path).exists() or file_digest(path) != digest
-            ):
-                raise ValueError(f"Resume rejected: completed output revised: {path}")
+            self.db.execute(
+                "create table if not exists outputs (path text primary key, digest text)"
+            )
+            self.db.execute("create table if not exists pending (path text primary key)")
+            encoded = json.dumps(identity, sort_keys=True)
+            row = self.db.execute("select value from identity").fetchone()
+            if row and row[0] != encoded:
+                raise ValueError(
+                    "Resume rejected: code/config/source inventory changed; use a new run ID"
+                )
+            if not row:
+                self.db.execute("insert into identity values (?)", (encoded,))
+            self.db.commit()
+            pending = {r[0] for r in self.db.execute("select path from pending")}
+            for path, digest in self.db.execute("select path,digest from outputs"):
+                if path not in pending and (
+                    not Path(path).exists() or file_digest(path) != digest
+                ):
+                    raise ValueError(f"Resume rejected: completed output revised: {path}")
+            if reuse is not None:
+                self.reuse = sqlite3.connect(reuse)
+                self.reuse.execute(
+                    "create table if not exists reusable (key text primary key, outputs text)"
+                )
+        except BaseException:
+            if self.reuse is not None:
+                self.reuse.close()
+            self.db.close()
+            raise
 
     def watch(self, path):
         path = Path(path)
@@ -341,6 +384,7 @@ def _run_repair(
         attempt_id=uuid4().hex[:12],
     )
     checkpoint = None
+    existing_checkpoint = (folder / "checkpoint.sqlite").exists()
     try:
         registry = StockFactorHierarchy().pool
         base = [f.lstrip("+-") for f in FACTORS]
@@ -360,29 +404,14 @@ def _run_repair(
             prior = json.loads(old_summary.read_text())
             affected_end = int(prior.get("affected_end", affected_end))
         status["affected_end"] = affected_end
-        code = hashlib.sha256()
-        for directory in [
-            PATH.srcs / "shared" / "numeric",
-            PATH.srcs / "res" / "factor",
-            PATH.srcs / "data" / "preprocess" / "factor_sequence",
-            PATH.srcs / "data" / "maintenance" / "factor_sequence",
-            PATH.srcs / "res" / "model" / "experiment" / "factor_sequence",
-            PATH.srcs / "res" / "model" / "analytic" / "factor_sequence",
-        ]:
-            for p in sorted(directory.rglob("*.py")):
-                code.update(str(p).encode())
-                code.update(file_digest(p).encode())
-        if recovery is not None:
-            for p in sorted((PATH.srcs / "proj" / "db").rglob("*.py")):
-                code.update(str(p).encode())
-                code.update(file_digest(p).encode())
         identity = dict(
             version=REPAIR_VERSION,
             mode=mode,
             start=start,
             end=end,
             affected_end=affected_end,
-            code=code.hexdigest(),
+            source_rule=SOURCE_RULE,
+            code=repair_source_digest(PATH.srcs, recovery=recovery is not None),
             raw_sources="private-first-read-snapshot-v1"
             if recovery
             else _inventory(PATH.db, affected_end),
@@ -405,13 +434,15 @@ def _run_repair(
         )
         if recovery is not None:
             identity["source_identity"] = recovery.identity
-        write_json(reports / "plan.json", identity)
         if dry_run:
+            if not existing_checkpoint:
+                write_json(reports / "plan.json", identity)
             status["status"] = "dry_run"
             return folder
         checkpoint = Checkpoint(
             folder, identity, None if recovery else folder.parent / "reuse.sqlite"
         )
+        write_json(reports / "plan.json", identity)
         adopted = 0
         dates = [int(d) for d in CALENDAR.range(start, affected_end, "td")]
 
@@ -712,22 +743,23 @@ def _run_repair(
             checkpoint.db.close()
             if checkpoint.reuse is not None:
                 checkpoint.reuse.close()
-        write_json(reports / "empty_factor_reads.json", empty_counts or {})
-        if snapshot is not None:
-            write_json(reports / "raw_snapshot.json", snapshot.summary())
-        write_json(reports / "summary.json", status)
-        register(
-            ArtifactSpec(
-                reports,
-                category="factor_sequence_fixes",
-                experiment=mode,
-                run_id=run_id + "_" + status["attempt_id"],
-            ),
-            mode,
-            run_id + "_" + status["attempt_id"],
-            status["status"],
-        )
-        Logger.stdout(f"[{mode}] {status['status']}: {reports}", flush=True)
+        if checkpoint is not None or not existing_checkpoint:
+            write_json(reports / "empty_factor_reads.json", empty_counts or {})
+            if snapshot is not None:
+                write_json(reports / "raw_snapshot.json", snapshot.summary())
+            write_json(reports / "summary.json", status)
+            register(
+                ArtifactSpec(
+                    reports,
+                    category="factor_sequence_fixes",
+                    experiment=mode,
+                    run_id=run_id + "_" + status["attempt_id"],
+                ),
+                mode,
+                run_id + "_" + status["attempt_id"],
+                status["status"],
+            )
+            Logger.stdout(f"[{mode}] {status['status']}: {reports}", flush=True)
 
 
 def arguments(*, recovery=False):
@@ -739,7 +771,7 @@ def arguments(*, recovery=False):
     p = argparse.ArgumentParser()
     if recovery:
         p.add_argument(
-            "--source-run", "--source_run", default="rebuild_20261116T064711Z_a33e87ad"
+            "--source-run", "--source_run", required=True
         )
     p.add_argument("--start", type=int, default=20110101)
     p.add_argument("--end", type=int)

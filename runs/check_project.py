@@ -117,6 +117,14 @@ def check_script_headers(root: Path) -> int:
         except (SyntaxError, OSError, ValueError, TypeError, AssertionError) as error:
             failed = 1
             Logger.error(f'{relative.as_posix()} {error}')
+    for path in sorted(root.glob('[0-9]*/.*.py')):
+        # Standalone diagnostics can omit the YAML block. Validate declared headers
+        # using the same parser as the menu, without evaluating any providers.
+        try:
+            ScriptHeader.read_from_file(path, strict=True, allow_empty=True).get_param_inputs()
+        except (OSError, ValueError, TypeError, AssertionError) as error:
+            failed = 1
+            Logger.error(f'{path.relative_to(root).as_posix()} {error}')
     if not failed:
         Logger.success(f'Checked {count} numbered script headers')
     return failed

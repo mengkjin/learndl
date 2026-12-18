@@ -67,17 +67,41 @@ class ParameterFormTest(unittest.TestCase):
             script_params.prompt_script_kwargs(comparison_schema())
         self.assertNotIn('Preview command', select.call_args.args[0])
 
-    def test_failed_refresh_cannot_use_cached_options(self):
-        from src.proj.env.options import Options, OptionsDefinition
+    def test_dynamic_declarations_resolve_through_the_same_live_source(self):
+        from src.proj.util.script.param_codec import default_value
 
-        param = ScriptParamInput('model', 'Options.available_models()', 'Model', required=True)
-        schema = ScriptParamSchema(Path('pipeline.py'), [param], {})
-        with (patch.object(OptionsDefinition, 'available_models', side_effect=OSError('offline')),
-              patch.object(Options, 'available_models', return_value=['old']) as cache,
-              patch.object(script_params.Logger, 'warning')):
-            self.assertIn('cannot refresh', script_params._invalid_value(schema, param, 'old') or '')
-            self.assertFalse(script_params._prompt_value(schema, param, 'old').valid)
-            cache.assert_not_called()
+        for source in ('modules', 'schedules', 'linear_schedules', 'models', 'factors',
+                       'trackingports', 'backtestports'):
+            with self.subTest(source=source):
+                old = ScriptParamInput('choice', f'Options.available_{source}()', 'Choice',
+                                       default='prefix/value', prefix='prefix/')
+                new = ScriptParamInput('choice', 'str', 'Choice',
+                                       default='prefix/value', prefix='prefix/', choices=old.choices)
+                self.assertEqual(old, new)
+                self.assertEqual(old.choices, source)
+                with patch.object(script_params, 'dynamic_choices', return_value=['second', 'value']) as resolve:
+                    self.assertEqual(default_value(old), 'value')
+                    resolve.assert_not_called()
+                    for parameter in (old, new):
+                        self.assertEqual(script_params._current_choices(parameter), ['second', 'value'])
+                    self.assertEqual([call.args[0] for call in resolve.call_args_list], [source, source])
+        for invalid in ('Options.available_models(1)', 'Options.available_unknown()', 'str(1)'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'choice:'):
+                ScriptParamInput('choice', invalid, 'Choice')
+        with self.assertRaisesRegex(ValueError, 'one dynamic choice'):
+            ScriptParamInput('choice', 'Options.available_models()', 'Choice', choices='factors')
+
+    def test_failed_refresh_rejects_both_header_syntaxes(self):
+        for param in (
+            ScriptParamInput('model', 'Options.available_models()', 'Model', required=True),
+            ScriptParamInput('model', 'str', 'Model', required=True, choices='models'),
+        ):
+            with self.subTest(type=param.type):
+                schema = ScriptParamSchema(Path('pipeline.py'), [param], {})
+                with (patch.object(script_params, 'dynamic_choices', side_effect=OSError('offline')),
+                      patch.object(script_params.Logger, 'warning')):
+                    self.assertIn('cannot refresh', script_params._invalid_value(schema, param, 'old') or '')
+                    self.assertFalse(script_params._prompt_value(schema, param, 'old').valid)
 
     def test_stage_cannot_be_cleared_and_secrets_are_masked(self):
         from src.proj import PATH
@@ -107,14 +131,14 @@ class ParameterFormTest(unittest.TestCase):
                 chose('Reuse last submission in this session'), chose('Run script'),
                 chose('Edit schedule'), chose('new'), chose('Run script'),
             ]),
-            patch.object(script_params, 'resolve_options', return_value=['new']) as resolve,
+            patch.object(script_params, 'dynamic_choices', return_value=['new']) as resolve,
             patch.object(script_params.Logger, 'stdout'),
             patch.object(script_params.Logger, 'warning') as warning,
         ):
             outcome = script_params.prompt_script_kwargs(schema, previous={'schedule': 'old'})
         self.assertEqual(outcome.result, {'schedule': 'new'})
         self.assertTrue(any('Select a new value' in call.args[0] for call in warning.call_args_list))
-        self.assertTrue(all(call.kwargs['refresh'] for call in resolve.call_args_list))
+        self.assertTrue(all(call.args == ('schedules',) for call in resolve.call_args_list))
 
     def test_explicit_reuse_and_reset_leave_run_identity_and_credentials_at_current_defaults(self):
         schema = ScriptParamSchema(Path('pipeline.py'), [

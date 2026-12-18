@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   port_name : 
-#       type : Options.available_backtestports()
+#       type: str
+#       choices: backtestports
 #       desc : backtest trade port name
 #       required : True
 

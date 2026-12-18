@@ -5,6 +5,7 @@ import json
 import time
 from pathlib import Path
 
+from src.ops.tasks.log_handoff import retain_log as retain_log, settings as settings
 from src.shared.file_ops import atomic_json
 from . import business_schedule
 from .remote_transport import CHUNK_BYTES, ROUND_BYTES, RETENTION, Publisher, task_key
@@ -13,30 +14,6 @@ __all__ = [
     'CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'Publisher', 'task_key', 'retain_log',
     'collect', 'publish_once', 'read_volume', 'settings',
 ]
-
-
-def settings(runtime=None):
-    from src.ops.artifact_exchange.core import Config, sandboxed
-    config = Config.load()
-    if runtime is None:
-        from src.proj import PATH
-        runtime = PATH.runtime
-    installed = runtime / 'scheduling' / 'installed.json'
-    jobs = json.loads(installed.read_text()).get('watchdog', {}).get('jobs', {}) if installed.exists() else {}
-    return config, (config.enabled and config.role == 'publisher' and not sandboxed()
-                    and jobs.get('remote_monitor', {}).get('enabled', False))
-
-
-def retain_log(path: Path, task_id: str) -> bool:
-    """Move a closed capture before its normal deletion, without copying its bytes."""
-    config, enabled = settings()
-    if not enabled:
-        return False
-    destination = config.state / 'remote_monitor' / 'pending' / (task_key(task_id) + '.md')
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    atomic_json(destination.with_suffix('.json'), {'task_id': task_id})
-    path.replace(destination)
-    return True
 
 
 def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) -> list[dict]:

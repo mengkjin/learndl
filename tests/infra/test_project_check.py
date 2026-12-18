@@ -74,6 +74,22 @@ class ProjectQualityCheckTest(unittest.TestCase):
         error.assert_called_once()
         self.assertIn('1_data/0_probe.py Invalid YAML header', error.call_args.args[0])
 
+    def test_hidden_header_choices_are_checked_without_discovering_values(self):
+        directory = self.root / 'scripts' / '4_train'
+        directory.mkdir(parents=True)
+        script = directory / '.probe.py'
+        (directory / '.diagnostic.py').write_text('#!/usr/bin/env python\n\n"""No menu header."""\n')
+        header = '# description: Probe\n# parameters:\n#   plan:\n#       type: str\n#       choices: {}\n#       desc: Plan\n\n'
+        with patch('src.api.cli.script_choices.dynamic_choices') as choices:
+            script.write_text(header.format('schedules'))
+            self.assertEqual(check_project.check_script_headers(directory.parent), 0)
+            for key in ('choices:', 'choices :', '"choices":'):
+                script.write_text(header.replace('choices:', key).format('unknown'))
+                with self.subTest(key=key), patch.object(check_project.Logger, 'error') as error:
+                    self.assertEqual(check_project.check_script_headers(directory.parent), 1)
+                    self.assertIn('4_train/.probe.py plan: Unknown choice source', error.call_args.args[0])
+            choices.assert_not_called()
+
     @unittest.skipUnless(shutil.which('bash'), 'requires Bash')
     def test_broken_shell_syntax_fails_the_check(self):
         runs = self.root / 'runs'

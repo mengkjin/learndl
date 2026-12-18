@@ -7,13 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from src.api.cli.ask import AskFlag, AskFor
+from src.api.cli.script_choices import dynamic_choices
 from src.ops.tasks.param_schema import ScriptParamSchema
 from src.ops.tasks.script import ScriptHeader, ScriptParamInput
 from src.proj.log import Logger
 from src.proj.util.script.param_codec import (
     coerce_cli_input,
-    is_options_type_spec,
-    resolve_options,
     resolve_param_type,
 )
 from src.shared.commands import format_python_command
@@ -67,14 +66,22 @@ def _allows_none(schema: ScriptParamSchema, param: ScriptParamInput) -> bool:
     return not param.required and (default is None or (default is inspect.Parameter.empty and param.default is None))
 
 
+def _current_choices(param: ScriptParamInput) -> list[str]:
+    assert param.choices is not None
+    try:
+        return dynamic_choices(param.choices)
+    except Exception as exc:
+        raise ValueError(f'Cannot refresh choices for {param.name}: {exc}') from exc
+
+
 def _invalid_value(schema: ScriptParamSchema, param: ScriptParamInput, value: Any) -> str | None:
     if value is None:
         return None if _allows_none(schema, param) else 'a value is required'
     if isinstance(value, str) and not value.strip():
         return 'a value is required' if param.required else None
-    if is_options_type_spec(param.type):
+    if param.choices is not None:
         try:
-            choices = resolve_options(param, refresh=True)
+            choices = _current_choices(param)
         except ValueError:
             return 'cannot refresh choices, try again'
         return None if value in choices else 'the option is no longer available'
@@ -97,15 +104,20 @@ def _invalid_value(schema: ScriptParamSchema, param: ScriptParamInput, value: An
 
 def _prompt_value(schema: ScriptParamSchema, param: ScriptParamInput, value: Any) -> AskFlag[Any]:
     title = f'{param.desc or param.name} (current: {_display(param, value)})'
-    if is_options_type_spec(param.type):
+    if param.choices is not None:
         try:
-            options = resolve_options(param, refresh=True)
+            options = _current_choices(param)
         except ValueError as exc:
             Logger.warning(str(exc))
             return AskFlag('invalid')
     else:
         value_type = resolve_param_type(param.type, enum=param.enum)
-        options = resolve_options(param, refresh=True) if isinstance(value_type, list) or value_type is bool else None
+        if isinstance(value_type, list):
+            options = value_type
+        elif value_type is bool:
+            options = [True, False]
+        else:
+            options = None
     if options is not None:
         if _allows_none(schema, param) and None not in options:
             options = [None, *options]

@@ -60,17 +60,19 @@ class AutoRunCatchers:
 
     def enter(self , title : str , category : str , init_time : datetime):
         from src.proj.util.catcher import OutputCatcher , CrashProtectorCatcher , HtmlCatcher , MarkdownCatcher , WarningCatcher
+        from .log_handoff import retain_log
+
         self.catchers : list[OutputCatcher | WarningCatcher] = []
         crash_protector = None
         if self.crash_protector_catcher:
-            crash_protector = CrashProtectorCatcher(self.task_id)
+            crash_protector = CrashProtectorCatcher(self.task_id, retain_log=retain_log)
             self.catchers.append(crash_protector)
         if self.html_catcher:
             self.catchers.append(HtmlCatcher(title , category , init_time))
         if self.markdown_catcher:
             self.catchers.append(MarkdownCatcher(
                 title , category , init_time , add_time_to_title=True , to_share_folder=False,
-                crash_protector=crash_protector,
+                crash_protector=crash_protector, retain_log=retain_log,
             ))
         if self.warning_catcher:
             raise_warnings = MACHINE.preference('project' , 'raise_warnings' , default = None)

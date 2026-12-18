@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   factor_name : 
-#       type : Options.available_factors()
+#       type: str
+#       choices: factors
 #       desc : input a factor name
 #       required : True
 #       prefix : "factor@"

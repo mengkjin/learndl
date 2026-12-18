@@ -10,7 +10,6 @@ if TYPE_CHECKING:
     from .path import PATH as PATH
     from .constant import Const as Const
     from .proj import Proj as Proj
-    from .options import Options as Options
 
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
@@ -19,6 +18,5 @@ __getattr__, __dir__, __all__ = lazy_exports(
         '.path': ('PATH',),
         '.constant': ('Const',),
         '.proj': ('Proj',),
-        '.options': ('Options',),
     },
 )

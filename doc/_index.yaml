@@ -4,6 +4,11 @@
   sources:
     - scripts/0_check/.2_update_context.py
     - doc/_index.yaml
+    - ROADMAP.md
+
+- doc: ROADMAP.md
+  sources:
+    - AGENTS.md
 
 - doc: doc/architecture.md
   sources:

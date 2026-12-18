@@ -53,7 +53,7 @@ class CompareCliTest(unittest.TestCase):
                     self.assertEqual(kwargs['config'], CompareConfig())
                     return SimpleNamespace(output_paths={})
                 with patch('src.api.cli.model_compare.PATH', SimpleNamespace(model=root)), \
-                     patch('src.api.cli.model_compare.Options.available_models', return_value=['a', 'b', 'missing']), \
+                     patch('src.api.cli.model_compare.comparison_model_choices', return_value=['a', 'b']), \
                      patch('src.api.cli.model_compare.comparison_schema', return_value=schema), \
                      patch('src.api.cli.model_compare.AskFor.Selections', side_effect=select), \
                      patch('src.api.cli.model_compare.AskFor.ScriptKwargs', side_effect=configure), \

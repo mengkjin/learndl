@@ -27,11 +27,11 @@ Before project initialization/code-lock admission, use the lightweight standard-
   `autofix.yaml`. Read `README.md` for operations and `AUTOFIX.md` for repair requests.
 
 Monitor UI, queries and output caching stay under `src/api/task_monitor`.
-Scheduling modules under the former monitor namespace have been removed.
+Task-side handoff of closed logs lives in `src/ops/tasks/log_handoff.py`. Reuse the read-only query in `src/ops/tasks/readonly_sqlite.py` for operational evidence reads. Scheduling modules under the former monitor namespace have been removed.
 Use `src.ops.scheduling` for all commands and imports. Upgrade installed
 entrypoints in an idle maintenance window; historical installation snapshots
 remain readable for rollback together with their matching source revision. Shared mail, logging and script locks
-remain in `src/proj`; the task database lives in `src/ops/tasks/database.py`.
+remain in `src/proj`; the database remains under `src/ops/tasks/database.py`.
 Training worklists, model schedules and RL configurations are not automation
 configuration files and retain their existing locations.
 

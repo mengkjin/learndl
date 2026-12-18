@@ -8,22 +8,39 @@ const legacyWarningSolutions = new Map([
   ['installation', {id:'installation', label:['查看安装差异', 'View installation changes'], operation:'installation_preview'}],
 ]);
 
-function warningChanged(previous, next) {
+function warningChanged(previous, next, id) {
   if (previous === next) return false;
   if (previous === undefined || next === undefined) return true;
   const classify = fingerprint => {
     if (typeof fingerprint?.content === 'string' && Array.isArray(fingerprint.failures)) return fingerprint;
     const [level, title, source, fields, solutions] = JSON.parse(fingerprint);
-    const stable = fields?.filter(field => field.transient == null);
+    let stable = fields?.filter(field => field.transient == null);
+    let actions = solutions;
+    const affected = [];
+    if (id === 'reload-services') {
+      // Recovered services disappear from both the detail rows and the restart button.
+      for (const field of stable ?? []) affected.push(JSON.stringify(field));
+      stable = [];
+      actions = solutions?.map(action => {
+        if (action.operation !== 'restart_dependencies' || !Array.isArray(action.target?.targets)) return action;
+        for (const target of action.target.targets) affected.push(JSON.stringify(target));
+        return {...action, target:{...action.target, targets:[]}};
+      }) ?? solutions;
+    }
     return {
-      content: JSON.stringify([level, title, source, stable, solutions]),
-      failures: (fields ?? []).filter(field => field.transient === false).map(field => JSON.stringify(field)),
+      content: JSON.stringify([level, title, source, stable, actions]),
+      affected,
+      failures: (fields ?? []).filter(field => field.transient === false).flatMap(field =>
+        Array.isArray(field.failure_targets)
+          ? field.failure_targets.map(target => JSON.stringify([target.id, target.pid, target.created]))
+          : [JSON.stringify(field)]),
     };
   };
   try {
     const before = classify(previous);
     const after = classify(next);
     return before.content !== after.content ||
+      after.affected?.some(item => !before.affected?.includes(item)) ||
       after.failures.some(failure => !before.failures.includes(failure));
   } catch {
     return true;
@@ -142,7 +159,7 @@ class MonitorWarningBar {
     const fingerprints = new Map((knownEntries ?? []).map(item => [
       item.id, JSON.stringify([item.level, item.title, item.source, item.fields, item.solutions]),
     ]));
-    const added = entries.find(item => warningChanged(this.state.fingerprints.get(item.id), fingerprints.get(item.id)));
+    const added = entries.find(item => warningChanged(this.state.fingerprints.get(item.id), fingerprints.get(item.id), item.id));
     if (added && this.state.closed) {
       this.state.closed = false;
       this.state.current = added.id;

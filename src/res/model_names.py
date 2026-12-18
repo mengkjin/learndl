@@ -1,6 +1,7 @@
 """Parse model names and archive keys without importing model constructors."""
 from __future__ import annotations
 
+import json
 import re
 
 from src.proj.bases.enums.research import ModuleType
@@ -15,6 +16,7 @@ __all__ = [
     "check_null_module_type",
     "is_null_module_type",
     "search_existing_models",
+    "available_model_directories",
 ]
 
 
@@ -134,3 +136,24 @@ def search_existing_models(model_name: str) -> tuple[ModuleType, str]:
     if (PATH.model_linear / model_name).is_dir():
         return ModuleType.LINEAR, model_name
     raise ValueError(f"Cannot find existing model for [{model_name}]")
+
+
+def available_model_directories() -> list[str]:
+    """List saved model directories whose schedules remain selectable."""
+    from src.proj.env.path import PATH
+    from src.proj.env.schedules import is_linear_schedule
+    from src.shared.model_provenance import metadata_path
+
+    models : list[str] = []
+    for root in [PATH.model_nn , PATH.model_boost , PATH.model_st, PATH.model_linear]:
+        for model in root.glob("*"):
+            if model.is_dir() and not model.name.startswith('.'):
+                linear_name = (model.name if root == PATH.model_linear else
+                               model.name.removeprefix('linear@') if root == PATH.model_st and model.name.startswith('linear@') else None)
+                if linear_name is not None:
+                    marker = metadata_path(model, 'schedule_source.json')
+                    reference = json.loads(marker.read_text())['reference'] if marker.is_file() else linear_name
+                    if not is_linear_schedule(reference):
+                        continue
+                models.append(f'{root.name}/{model.name}')
+    return models

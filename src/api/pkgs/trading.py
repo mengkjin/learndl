@@ -4,8 +4,6 @@ API for trading operations of this project.
 
 from __future__ import annotations
 
-from src.res.trading import TrackingPortfolioManager , BacktestPortfolioManager
-
 from src.proj import Logger , Const
 from src.ops.tasks.update_records import wrap_update
 
@@ -61,6 +59,8 @@ class TradingAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.trading import BacktestPortfolioManager
+
         BacktestPortfolioManager.rebuild(port_name , analyze = True)
 
     @classmethod
@@ -79,6 +79,8 @@ class TradingAPI:
           execution_time: long
           memory_usage: medium
         """
+        from src.res.trading import BacktestPortfolioManager
+
         for port_name in Const.TradingPort.backtest_ports.keys():
             BacktestPortfolioManager.rebuild(port_name , analyze = True)
 
@@ -98,6 +100,8 @@ class TradingAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.trading import TrackingPortfolioManager, BacktestPortfolioManager
+
         def update_trading_ports():
             TrackingPortfolioManager.update()
             BacktestPortfolioManager.update()
@@ -124,6 +128,8 @@ class TradingAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.trading import TrackingPortfolioManager, BacktestPortfolioManager
+
         if port_name in cls.available_ports(backtest = True):
             return BacktestPortfolioManager.analyze(port_name , start , end , **kwargs)
         elif port_name in cls.available_ports(backtest = False):
@@ -152,6 +158,8 @@ class TradingAPI:
           execution_time: long
           memory_usage: medium
         """
+        from src.res.trading import BacktestPortfolioManager
+
         available_ports = cls.available_ports(backtest = True)
         ports = [port for port in available_ports if port.startswith(port_name_starter)]
         if ports:

@@ -6,7 +6,7 @@ from __future__ import annotations
 import pandas as pd
 import torch , os
 from datetime import datetime
-from src.proj import MACHINE , Logger , CALENDAR , DB , Options
+from src.proj import MACHINE , Logger , CALENDAR , DB
 from src.proj.util.web.emailer import Email
 from src.proj.util.script import TaskRecorder
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
@@ -78,7 +78,7 @@ class NotificationAPI:
     @classmethod
     def process(cls):
         """
-        Execute CUDA diagnostics, Fanghan email task, and ``reset_options_cache``.
+        Execute CUDA diagnostics and the Fanghan email task.
 
         [API Interaction]:
           expose: true
@@ -93,7 +93,6 @@ class NotificationAPI:
         """
         cls.check_cuda_status()
         cls.email_to_fanghan()
-        cls.reset_options_cache()
 
     @classmethod
     def check_cuda_status(cls):
@@ -175,22 +174,3 @@ class NotificationAPI:
                 Logger.print_exc(e)
         Logger.success(f'Email to Fanghan at {today}')
         return
-
-    @classmethod
-    def reset_options_cache(cls):
-        """
-        Clear the in-process ``Options`` cache after notification work completes.
-
-        [API Interaction]:
-          expose: true
-          email: true
-          roles: [user, developer, admin]
-          risk: write
-          lock_num: 1
-          lock_timeout: 1
-          disable_platforms: []
-          execution_time: immediate
-          memory_usage: low
-        """
-        Options.cache.clear()
-        Logger.success(f'Reset Options Cache')

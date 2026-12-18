@@ -57,14 +57,104 @@ for name in ('src.proj.db', 'src.res.model', 'torch', 'pandas'):
     assert name not in sys.modules, name
 """)
 
+    def test_data_factor_and_trading_api_imports_do_not_start_research(self):
+        for names in ('DataAPI, FactorAPI, ModelAPI, TradingAPI', 'TradingAPI, ModelAPI, FactorAPI, DataAPI'):
+            self.fresh(f"""
+import sys
+from src.api.pkgs import {names}
+for name in ('torch', 'matplotlib', 'pandas', 'src.res.factor.analytic',
+             'src.res.trading', 'src.ops.rollback.workflow', 'src.data.update'):
+    assert name not in sys.modules, name
+""")
+
+    def test_watchdog_import_leaves_monitor_output_unloaded(self):
+        self.fresh("""
+import sys
+from src.ops.watchdog import run_watchdog
+assert run_watchdog is not None
+assert 'src.api.task_monitor.output' not in sys.modules
+""")
+
+    def test_trade_access_does_not_load_the_vendor_or_tensor_containers(self):
+        self.fresh("""
+import sys
+from src.data import TRADE
+from src.data.loader.trade_data import TRADE as direct
+assert TRADE is direct
+for name in ('torch', 'src.data.loader.data_vendor', 'src.data.containers.data_block',
+             'src.data.loader.financial_data'):
+    assert name not in sys.modules, name
+from src.data.loader import TRADE as loader_trade, BS, MKLINE
+from src.data.loader.financial_data import BS as direct_bs
+from src.data.loader.min_kline import MKLINE as direct_kline
+assert (loader_trade, BS, MKLINE) == (TRADE, direct_bs, direct_kline)
+""")
+
+    def test_script_schema_does_not_import_execution_or_data_libraries(self):
+        self.fresh("""
+import sys
+from src.ops.tasks.param_schema import ScriptParamSchema
+from src.ops.tasks import ScriptHeader
+assert ScriptHeader and ScriptParamSchema
+for name in ('pandas', 'psutil', 'torch', 'src.ops.tasks.database',
+             'src.ops.tasks.queue', 'src.ops.tasks.item', 'src.res'):
+    assert name not in sys.modules, name
+""")
+
     def test_viewing_project_instances_does_not_import_research_modules(self):
         self.fresh("""
 import sys
 from src.proj import Proj
 assert Proj.instances.status() == {}
+assert all(getattr(Proj.instances, name) is None for name in ('trainer', 'account', 'factor'))
 assert 'trainer=None' in repr(Proj.instances)
 assert 'src.res.model' not in sys.modules
 assert 'src.res.factor' not in sys.modules
+""")
+
+
+    def test_instance_status_uses_the_same_loaded_objects(self):
+        self.fresh("""
+import sys
+from types import SimpleNamespace
+from src.proj import Proj
+
+base = object()
+derived = object()
+factor = object()
+account = object()
+sys.modules['src.res.model.runtime.trainer.base_trainer'] = SimpleNamespace(
+    BaseTrainer=SimpleNamespace(_trainer=base),
+)
+assert Proj.instances.trainer is base
+cls = SimpleNamespace(_trainer=derived)
+sys.modules['src.res.model.model_module.application.trainer'] = SimpleNamespace(ModelTrainer=cls)
+sys.modules['src.res.factor.core.classes.stock_factor'] = SimpleNamespace(
+    StockFactor=SimpleNamespace(_factor=factor),
+)
+sys.modules['src.res.factor.core.agency.portfolio_accountant'] = SimpleNamespace(
+    PortfolioAccount=SimpleNamespace(_account=account),
+)
+assert Proj.instances.status() == {'trainer': derived, 'factor': factor, 'account': account}
+cls._trainer = None
+assert Proj.instances.trainer is base
+""")
+
+    def test_logging_and_model_name_enums_keep_data_imports_lazy(self):
+        self.fresh("""
+import sys
+from unittest.mock import patch
+from src.proj.bases import ModuleType, PortOptimProblem
+from src.proj.bases.enums.research import ModuleType as DirectModuleType
+assert ModuleType is DirectModuleType
+from src.proj.log import Logger
+from src.proj.log.display import Display
+Logger.stdout('ordinary log', vb_level=0)
+with patch.object(Display, 'raw_display') as display:
+    Display.display('text')
+    display.assert_called_once_with('text')
+for name in ('pandas', 'pyarrow', 'matplotlib', 'src.proj.cal', 'torch'):
+    assert name not in sys.modules, name
 """)
 
 

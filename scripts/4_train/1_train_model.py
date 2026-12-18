@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   module_name : 
-#       type : Options.available_modules()
+#       type: str
+#       choices: modules
 #       desc : module to train , emtpy to use configs/model/default/model.yaml
 #   short_test : 
 #       type : [True , False]

@@ -362,6 +362,31 @@ for module in ('src.res.model', 'src.res.algo.nn', 'src.ops.scheduling.model_dep
                          {'tasks': 'restarted', 'mail_archive': 'skipped', 'experiments': 'skipped'})
         self.assertEqual(operation.call_args.args[:4], ('tasks', 'restart', 11, 10))
 
+    def test_busy_automatic_restart_preserves_the_previous_manual_failure(self):
+        state = Path(self.temporary.name)
+        target = {'id': 'mail_archive', 'pid': 11, 'created': 10}
+        row = {'state': 'running', 'pid': 11, 'created': 10, 'error': ''}
+        worker = auto_restart._AutoRestart(self.manager, threading.Event(), threading.Lock())
+        with (patch.object(self.manager, 'snapshot', return_value=row),
+              patch.object(self.manager, 'snapshots', return_value=[{**row, 'id': 'mail_archive'}]),
+              patch.object(self.manager, 'submit', side_effect=ValueError('fixture failure')) as submit,
+              patch.object(services, 'STATE', state),
+              patch.object(services.threading, 'Thread', ImmediateThread),
+              patch('src.ops.scheduling.config.runtime_dir', return_value=state),
+              patch.object(auto_restart, 'STATE', state), patch.object(auto_restart, 'ROOT', state),
+              patch.object(auto_restart, '_clean_head', return_value='head'),
+              patch.object(auto_restart, 'probe_service_code', return_value=(['changed.py'], True)),
+              services.service_activity(state, 'mail_archive', shared=True)):
+            previous = self.manager.restart_running([target])
+            worker.restart('head')
+
+        assert previous is not None
+        self.assertEqual(previous['services']['mail_archive']['state'], 'failed')
+        self.assertEqual(self.manager.restart_status(), previous)
+        self.assertEqual(worker.status['workers']['mail_archive']['reason'], 'busy')
+        self.assertFalse(worker.failed)
+        submit.assert_called_once()
+
     def test_later_automatic_batch_keeps_failed_service_available_for_manual_retry(self):
         rows = {key: {'state': 'running', 'pid': pid, 'created': 10, 'error': ''}
                 for key, pid in [('tasks', 11), ('mail_archive', 12)]}

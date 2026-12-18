@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   schedule_name : 
-#       type : Options.available_schedules()
+#       type: str
+#       choices: schedules
 #       desc : schedule config file to train
 #       required : True
 #   short_test : 

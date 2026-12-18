@@ -576,6 +576,15 @@ class ScriptContractTests(unittest.TestCase):
 
 
 class TypedParameterTests(unittest.TestCase):
+    def test_autofix_rejects_dynamic_choices_in_both_syntaxes(self):
+        from src.ops.scheduling.autofix_spec import _typed
+
+        for spec in ({'type': 'str', 'choices': 'models'},
+                     {'type': 'Options.available_models()'}):
+            with self.subTest(spec=spec):
+                with self.assertRaisesRegex(ValueError, 'requires a static scalar'):
+                    _typed('model', 'example', spec)
+
     def test_manifest_email_overrides_script_default(self):
         from types import SimpleNamespace
         from src.ops.tasks.recorder import BackendTaskRecorder

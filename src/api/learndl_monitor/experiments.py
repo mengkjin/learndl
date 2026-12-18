@@ -30,7 +30,7 @@ from src.api.learndl_monitor.restart_control import restart_button, restart_fram
 from src.api.learndl_monitor.page_assets import PAGE_ASSETS, serve_page_asset
 from src.api.learndl_monitor.pdf_preview import serve_pdf_asset
 from src.api.learndl_monitor.service_code import capture_project_code, dashboard_code, project_code
-from src.api.learndl_monitor.warning import MonitorWarning, WarningField, WarningSolution
+from src.api.learndl_monitor.warning import MonitorWarning, RestartTarget, WarningField, WarningSolution
 from src.api.learndl_monitor.archive_control import registered_request, service_code_changes
 from src.api.learndl_monitor.archive.resources import ServiceProcess, sample_service_usage
 from src.api.learndl_monitor.preferences import Preferences
@@ -79,6 +79,7 @@ def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[Warni
         except (OSError, ValueError, KeyError, TypeError, psutil.Error):
             pass  # Keep manual actions available if the controller is unreachable.
     groups: dict[str, list] = {}
+    failures: list[RestartTarget] = []
     for row in changes:
         reason = 'manual'
         if 'id' in row:
@@ -87,6 +88,8 @@ def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[Warni
             if isinstance(worker, dict) and (worker.get('pid'), worker.get('created')) == (row['pid'], row['created']):
                 if isinstance(worker.get('reason'), str):
                     reason = worker['reason']
+        if reason == 'failed' and 'id' in row:
+            failures.append({'id': row['id'], 'pid': row['pid'], 'created': row['created']})
         groups.setdefault(reason, []).append(row['name'])
     fields = []
     for reason, names in groups.items():
@@ -95,7 +98,7 @@ def _restart_fields(changes: list[dict], state: Path, guest: bool) -> list[Warni
             label = ('自动重启 · ' + '、'.join(name[0] for name in names),
                      'Automatic restart · ' + ', '.join(name[1] for name in names))
         fields.append(WarningField(label, _RESTART_REASONS.get(reason, _RESTART_REASONS['unavailable']),
-                                   transient=reason != 'failed'))
+                                   transient=reason != 'failed', failure_targets=failures if reason == 'failed' else None))
     return fields
 
 

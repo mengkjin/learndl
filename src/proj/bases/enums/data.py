@@ -1,10 +1,11 @@
 """basic types for the project's data purposes"""
 from __future__ import annotations
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from collections.abc import Iterable
 
 from src.proj.core import StrEnum
-from src.proj.cal import Dates
+if TYPE_CHECKING:
+    from src.proj.cal import Dates
 
 __all__ = ['UpdateType' , 'UpdateFlag' , 'UpdateFlagList']
 
@@ -29,12 +30,19 @@ class UpdateFlag(StrEnum):
 
     def with_ref_date(self , *args : Any) -> UpdateFlag:
         if args:
+            from src.proj.cal import Dates
+
             self._ref_date = Dates(args)
         return self
 
     @property
     def ref_date_str(self) -> str:
-        return f'{Dates(self.ref_date)}' if self.ref_date is not None else ''
+        date = self.ref_date
+        if date is None:
+            return ''
+        from src.proj.cal import Dates
+
+        return str(Dates(date))
 
     def to_list(self) -> UpdateFlagList:
         return UpdateFlagList([self])

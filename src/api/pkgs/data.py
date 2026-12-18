@@ -3,12 +3,8 @@ API for data operations of this project.
 """
 
 from __future__ import annotations
-from src.proj import Base , Logger , CALENDAR
-from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater , PreProcessorTask
-from src.data.crawler import AnnouncementAgent
-from src.res.factor.api import RiskModelUpdater
+from src.proj import Base , Logger
 
-from src.ops.rollback.workflow import rollback_update
 from src.ops.tasks.update_records import wrap_update
 
 __all__ = ['DataAPI']
@@ -21,6 +17,7 @@ class DataAPI:
         batch_days: int = 4, overwrite: bool = False,
     ) -> int:
         """Build or verify daily Alpha158 files, up to the last available local close."""
+        from src.proj import CALENDAR
         from src.data.update.custom.alpha158 import Alpha158Updater
 
         available = Alpha158Updater.available_end()
@@ -64,6 +61,10 @@ class DataAPI:
           memory_usage: high
         """
         # download data from tushare and other sources
+        from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
+        from src.data.crawler import AnnouncementAgent
+        from src.res.factor.api import RiskModelUpdater
+
         wrap_update(CoreDataUpdater.update , 'download core data')
 
         # download sellside data
@@ -113,6 +114,8 @@ class DataAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.ops.rollback.workflow import rollback_update
+
         if not (risk and affiliated):
             raise ValueError('Data rollback requires both risk and affiliated data to be rebuilt')
         rollback_update(rollback_date, source_bundle=source_bundle)
@@ -134,6 +137,8 @@ class DataAPI:
           execution_time: medium
           memory_usage: high
         """
+        from src.data import PreProcessorTask
+
         wrap_update(PreProcessorTask.update , 'prepare predict data' , frame = 'predict')
 
     @classmethod
@@ -155,6 +160,8 @@ class DataAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.data import PreProcessorTask
+
         if confirm:
             from src.api.cli.ask import AskFor
 
@@ -182,6 +189,8 @@ class DataAPI:
           execution_time: immediate
           memory_usage: low
         """
+        from src.proj import CALENDAR
+
         updated = CALENDAR.updated()
         update_to = CALENDAR.td(CALENDAR.update_to()) # use trade date to compare
         is_updated = updated >= update_to

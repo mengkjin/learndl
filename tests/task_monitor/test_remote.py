@@ -21,6 +21,24 @@ class RemotePublicationTest(unittest.TestCase):
     def tick(self, now=100):
         return self.publisher.tick([self.task], now=now)['tasks'][0]
 
+    def test_readonly_query_uses_existing_store_and_respects_strict_mode(self):
+        import sqlite3
+        from contextlib import closing
+        from src.ops.tasks.readonly_sqlite import read_rows
+
+        db = self.root / 'runs.sqlite'
+        self.assertEqual(read_rows(db, 'SELECT name FROM runs', strict=True), [])
+        self.assertFalse(db.exists())
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute('CREATE TABLE runs (name TEXT)')
+            conn.execute('INSERT INTO runs VALUES (?)', ('example',))
+        before = db.read_bytes()
+        self.assertEqual(read_rows(db, 'SELECT name FROM runs WHERE name=?', ('example',)), [('example',)])
+        self.assertEqual(read_rows(db, 'DELETE FROM runs'), [])
+        with self.assertRaises(sqlite3.OperationalError):
+            read_rows(db, 'DELETE FROM runs', strict=True)
+        self.assertEqual(db.read_bytes(), before)
+
     def test_idle_schedule_log_marker_deduplicates_without_a_database_link(self):
         from src.api.task_monitor.core import TaskMonitorRepository
         from src.api.task_monitor.remote import collect
@@ -105,7 +123,7 @@ class RemotePublicationTest(unittest.TestCase):
         from types import SimpleNamespace
         self.log.write_text('finished\n')
         config = SimpleNamespace(state=self.root / 'private')
-        with patch('src.api.task_monitor.remote.settings', return_value=(config, True)):
+        with patch('src.ops.tasks.log_handoff.settings', return_value=(config, True)):
             self.assertTrue(retain_log(self.log, 'run-1'))
         self.assertFalse(self.log.exists())
         self.task['status'] = 'complete'
@@ -211,7 +229,8 @@ class RemotePublicationTest(unittest.TestCase):
         catcher.filename = self.log
         catcher.task_id = 'run-1'
         catcher.retain_file = False
-        with patch('src.api.task_monitor.remote.settings', return_value=(SimpleNamespace(state=self.root / 'private'), True)):
+        catcher.retain_log = retain_log
+        with patch('src.ops.tasks.log_handoff.settings', return_value=(SimpleNamespace(state=self.root / 'private'), True)):
             catcher.close()
             catcher.close()
         self.assertFalse(catcher.retain_file)

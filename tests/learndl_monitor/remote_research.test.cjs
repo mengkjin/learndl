@@ -7,6 +7,7 @@ class Element {
   append(...children){this.children.push(...children)}
   replaceChildren(...children){this.children=children}
   find(label) {return this.textContent===label ? this : this.children.map(c=>c.find(label)).find(Boolean)}
+  findInput(placeholder) {return this.placeholder===placeholder ? this : this.children.map(c=>c.findInput(placeholder)).find(Boolean)}
   get value() {return this._value ?? this.children[0]?.textContent ?? ''}
   set value(v) {this._value=v}
 }
@@ -84,6 +85,54 @@ require('node:test').test('Expired pending training is cleared before a new regi
     await click('Fetch approved plans');
     await click('Register one training run');
     assert.deepEqual(sent,['training.catalog','training.submit','lookup','training.catalog','training.submit']);
+});
+
+
+require('node:test').test('IC draft survives invalid dates and request errors, and resets on a host change', async()=>{
+    const sent = [];
+    const panel = mount(section,{language:'en',api:async(_,payload)=>{
+        sent.push(payload);
+        throw new Error('Temporary connection problem');
+    }});
+    panel.target('ic-host');
+    const draft = {
+        'A Model':'model-a','A Build':'build-a','A Fingerprint':'a'.repeat(64),
+        'B Model':'model-b','B Build':'build-b','B Fingerprint':'b'.repeat(64),
+        'Start date YYYYMMDD':'2026-12-12','End date YYYYMMDD':'20261214',
+    };
+    const enter = (placeholder,value) => {
+        const input = content.findInput(placeholder);
+        input.value = value;
+        input.oninput?.();
+    };
+    const checkDraft = () => {
+        for (const [placeholder,value] of Object.entries(draft)) {
+            assert.equal(content.findInput(placeholder).value,value,placeholder);
+        }
+    };
+    for (const [placeholder,value] of Object.entries(draft)) enter(placeholder,value);
+    await click('Compare IC on common dates');
+    assert.ok(content.find('Use YYYYMMDD for dates.'));
+    assert.deepEqual(sent,[]);
+    checkDraft();
+    draft['Start date YYYYMMDD'] = '20261212';
+    enter('Start date YYYYMMDD',draft['Start date YYYYMMDD']);
+    await click('Compare IC on common dates');
+    const id = sent[0].request_id;
+    assert.match(id,/^[0-9a-f]{32}$/);
+    assert.deepEqual(sent,[{host:'ic-host',operation:'analysis.ic',request_id:id,parameters:{
+        left:{model:'model-a',build:'build-a',fingerprint:'a'.repeat(64)},
+        right:{model:'model-b',build:'build-b',fingerprint:'b'.repeat(64)},
+        start:20261212,end:20261214,
+    }},{host:'ic-host',request_id:id,lookup:true}]);
+    assert.ok(content.find('Temporary connection problem'));
+    assert.ok(content.find('Mark as handled manually'));
+    await click('Compare IC on common dates');
+    assert.deepEqual(sent.at(-1),{host:'ic-host',request_id:id,lookup:true});
+    assert.equal(sent.filter(item=>item.operation === 'analysis.ic').length,1);
+    checkDraft();
+    panel.target('another-host');
+    for (const placeholder of Object.keys(draft)) assert.equal(content.findInput(placeholder).value,'',placeholder);
 });
 
 require('node:test').test('Reload after the first response is lost only checks the stored original ID', async()=>{

@@ -10,11 +10,11 @@ __all__ = [
 ]
 import json
 import re
-import sqlite3
 from pathlib import Path
 import psutil
 
 from src.ops.scheduling.config import entrypoint_filename_pattern
+from src.ops.tasks.readonly_sqlite import read_rows as rows
 
 PHASES = {'queued':'starting', 'starting':'starting', 'running':'running',
           'terminating':'running', 'finalizing':'running', 'complete':'complete',
@@ -54,19 +54,6 @@ def group_status(parent, parts):
         if status in statuses:
             return status
     return 'skipped' if statuses == {'skipped'} else parent
-
-
-def rows(path, query, parameters=(), *, strict=False):
-    if not path.is_file():
-        return []
-    try:
-        with sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=2) as db:
-            db.execute('PRAGMA query_only=ON')
-            return db.execute(query, parameters).fetchall()
-    except (sqlite3.Error, OSError):
-        if strict:
-            raise
-        return []
 
 
 def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None, tracked_ids=()):

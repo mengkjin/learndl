@@ -12,9 +12,10 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.data.preprocess.factor_sequence.bundle import file_digest
-from src.data.maintenance.factor_sequence.repair import Checkpoint
+from src.data.maintenance.factor_sequence.repair import Checkpoint, SOURCE_RULE, repair_source_digest
 from src.data.maintenance.factor_sequence.recovery import RecoverySource, run_recovery
 from src.data.preprocess.factor_sequence.repaired_bundle import REPAIR_VERSION
+from src.proj import PATH
 from src.proj.db.io.snapshot import ReadSnapshot
 from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.basic.df_handler import dfHandler, quiet_empty_stock_factors
@@ -25,6 +26,8 @@ __all__ = ["RecoveryTests"]
 def parent_checkpoint(folder, output):
     identity = dict(
         version=REPAIR_VERSION,
+        source_rule=SOURCE_RULE,
+        code=repair_source_digest(PATH.srcs),
         mode="rebuild",
         start=20110101,
         end=20261113,
@@ -45,6 +48,80 @@ def parent_checkpoint(folder, output):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_source_digest_keeps_checkout_location_out_of_identity(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = (
+                "res/factor/calculation.py",
+                "res/factor/core/plot/plot_basic.py",
+                "proj/db/io/snapshot.py",
+            )
+            source, moved = (root / folder / "src" for folder in ("old", "new"))
+            for checkout in (source, moved):
+                for name in names:
+                    path = checkout / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("# original")
+            code = repair_source_digest(source)
+            recovered = repair_source_digest(source, recovery=True)
+            self.assertEqual(repair_source_digest(moved), code)
+            (moved / names[1]).write_text("# revised figure")
+            self.assertEqual(repair_source_digest(moved), code)
+            (moved / names[2]).write_text("# revised reader")
+            self.assertEqual(repair_source_digest(moved), code)
+            self.assertNotEqual(repair_source_digest(moved, recovery=True), recovered)
+            (moved / "res/factor/new.py").write_text("# new calculation")
+            self.assertNotEqual(repair_source_digest(moved), code)
+            (moved / "res/factor/new.py").unlink()
+            (moved / names[0]).write_text("# revised calculation")
+            self.assertNotEqual(repair_source_digest(moved), code)
+            (moved / names[0]).unlink()
+            self.assertNotEqual(repair_source_digest(moved), code)
+
+    def test_loader_and_calendar_changes_invalidate_both_repair_modes(self):
+        with TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            for name in ("data/loader/trade_data.py", "proj/cal/dates.py", "data/util/stock_info.py",
+                         "data/containers/data_block.py", "proj/db/io/dataframe.py"):
+                with self.subTest(name=name):
+                    path = src / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("original")
+                    before = [repair_source_digest(src, recovery=mode) for mode in (False, True)]
+                    path.write_text("changed")
+                    for mode, digest in zip((False, True), before):
+                        self.assertNotEqual(repair_source_digest(src, recovery=mode), digest)
+
+    def test_changed_rebuild_code_cannot_be_adopted_for_recovery(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent_checkpoint(root / "old", root / "factor")
+            with patch("src.proj.PATH", SimpleNamespace(srcs=root / "different" / "src")):
+                with self.assertRaisesRegex(ValueError, "rebuild code changed"):
+                    RecoverySource(root / "old")
+
+    def test_changed_source_rule_cannot_resume_or_reuse_old_artifacts(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "factor"
+            first = Checkpoint(root / "old", {"code": "same"}, root / "reuse.sqlite")
+            self.addCleanup(first.db.close)
+            assert first.reuse is not None
+            self.addCleanup(first.reuse.close)
+            key = "factor:dtop:20110104"
+            first.step(key, [output], lambda: output.write_text("old"))
+            identity = {"code": "same", "source_rule": SOURCE_RULE}
+            with self.assertRaisesRegex(ValueError, "Resume rejected"):
+                Checkpoint(root / "old", identity)
+            with self.assertRaisesRegex(ValueError, "current source rule"):
+                RecoverySource(root / "old")
+            fresh = Checkpoint(root / "new", identity, root / "reuse.sqlite")
+            self.addCleanup(fresh.db.close)
+            assert fresh.reuse is not None
+            self.addCleanup(fresh.reuse.close)
+            self.assertTrue(fresh.step(key, [output], lambda: output.write_text("new")))
+            self.assertEqual(output.read_text(), "new")
+
     def test_cashflow_empty_warning_starts_at_continuous_quarterly_coverage(self):
         import polars as pl
 
@@ -208,7 +285,7 @@ class RecoveryTests(unittest.TestCase):
             raw.mkdir()
             original = raw / "source.feather"
             pd.DataFrame({"v": [1]}).to_feather(original)
-            path = SimpleNamespace(rslt_custom=root / "results/custom", db=raw)
+            path = SimpleNamespace(rslt_custom=root / "results/custom", db=raw, srcs=PATH.srcs)
 
             def run(
                 mode, start, end, run_id, dry_run, batch_size, *, recovery, snapshot
@@ -360,6 +437,8 @@ class RecoveryTests(unittest.TestCase):
             original.parent.mkdir(parents=True)
             identity = dict(
                 version=REPAIR_VERSION,
+                source_rule=SOURCE_RULE,
+                code=repair_source_digest(PATH.srcs),
                 mode="rebuild",
                 start=20110101,
                 end=20110105,

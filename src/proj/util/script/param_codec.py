@@ -3,16 +3,14 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Sequence
-from typing import Any, Literal, Protocol, TypeAlias, cast
-
-from src.proj import Logger, Options  # noqa: F401 — used by eval(type_spec)
+from typing import Any, Literal, Protocol, TypeAlias
 
 __all__ = [
     'ScriptParamType',
     'ParamCodec',
     'resolve_param_type',
-    'resolve_options',
-    'is_options_type_spec',
+    'normalize_parameter_type',
+    'ChoiceSource',
     'default_value',
     'coerce_value',
     'coerce_cli_input',
@@ -31,6 +29,7 @@ class ParamCodec(Protocol):
     """Minimal parameter descriptor consumed by codec helpers."""
 
     name: str
+    choices: ChoiceSource | None
     type: ScriptParamType
     default: Any
     prefix: str
@@ -61,101 +60,47 @@ def resolve_param_type(type_spec: ScriptParamType, *, enum: list[str] | None = N
         if type_spec == 'bool':
             return bool
         if type_spec in ('list', 'tuple', 'enum'):
-            assert enum, f'enum is required for {type_spec}'
+            if not enum:
+                raise ValueError(f'enum is required for {type_spec}')
             return list(enum)
-        try:
-            return eval(type_spec)
-        except Exception as exc:
-            Logger.warning(exc)
-            Logger.warning(f'Invalid type: {type_spec} , using str as default')
-            return str
     if isinstance(type_spec, (list, tuple)):
         return list(type_spec)
     raise ValueError(f'Invalid type: {type_spec}')
 
 
-def _options_method_name(type_spec: str) -> str | None:
-    """Parse ``Options.available_schedules()`` → ``available_schedules``."""
-    stripped = type_spec.strip()
-    if not stripped.startswith('Options.'):
-        return None
-    tail = stripped.removeprefix('Options.').strip()
-    if tail.endswith('()'):
-        tail = tail[:-2].strip()
-    if not tail or '(' in tail:
-        return None
-    return tail
+ChoiceSource: TypeAlias = Literal[
+    'modules', 'schedules', 'linear_schedules', 'models', 'factors', 'trackingports', 'backtestports',
+]
+_CHOICE_SOURCES: tuple[ChoiceSource, ...] = (
+    'modules', 'schedules', 'linear_schedules', 'models', 'factors', 'trackingports', 'backtestports',
+)
+_OLD_OPTIONS: dict[str, ChoiceSource] = {f'Options.available_{name}()': name for name in _CHOICE_SOURCES}
 
 
-def _is_options_type_spec(type_spec: ScriptParamType) -> bool:
-    return isinstance(type_spec, str) and type_spec.strip().startswith('Options.')
-
-
-def is_options_type_spec(type_spec: ScriptParamType) -> bool:
-    """Return True when YAML ``type`` is an ``Options.available_*()`` provider."""
-    return _is_options_type_spec(type_spec)
-
-
-def resolve_options(param: ParamCodec, *, refresh: bool = True) -> list[Any]:
-    """Return selectable options for enum-like parameters."""
-    if _is_options_type_spec(param.type):
-        assert isinstance(param.type, str)
-        dynamic = _call_options_provider(param.type, refresh=refresh)
-        if dynamic is not None:
-            return dynamic
-        if refresh:
-            raise ValueError(f'Cannot refresh choices for {param.name}')
-    ptype = resolve_param_type(param.type, enum=param.enum)
-    if isinstance(ptype, list):
-        return ptype
-    if isinstance(ptype, type) and ptype is bool:
-        return [True, False]
-    if isinstance(ptype, type) and ptype is str and isinstance(param.type, str):
-        dynamic = _call_options_provider(param.type, refresh=refresh)
-        if dynamic is not None:
-            return dynamic
-    return []
-
-
-def _call_options_provider(type_spec: str, *, refresh: bool) -> list[Any] | None:
-    """Evaluate ``Options.available_*()``; when *refresh*, read from :class:`OptionsDefinition`."""
-    method_name = _options_method_name(type_spec)
-    if method_name is None:
-        return None
-    if refresh:
-        from src.proj.env.options import OptionsDefinition
-
-        definition_provider = getattr(OptionsDefinition, method_name, None)
-        if callable(definition_provider):
-            try:
-                return list(cast(Sequence[Any], definition_provider()))
-            except Exception as exc:
-                Logger.warning(f'Failed to resolve options from OptionsDefinition.{method_name}: {exc}')
-                return None
-        return None
-    try:
-        provider = eval(type_spec)
-    except Exception:
-        return None
-    if not callable(provider):
-        return None
-    try:
-        sig = inspect.signature(provider)
-        if 'refresh' in sig.parameters:
-            result = provider(refresh=refresh)
-        else:
-            result = provider()
-    except Exception as exc:
-        Logger.warning(f'Failed to resolve options from {type_spec!r}: {exc}')
-        return None
-    if result is None:
-        return None
-    return list(cast(Sequence[Any], result))
+def normalize_parameter_type(
+    type_spec: ScriptParamType, choices: ChoiceSource | None, *, enum: list[str] | None,
+) -> tuple[ScriptParamType, ChoiceSource | None]:
+    """Translate the fixed legacy spellings and validate the declarative schema."""
+    if isinstance(type_spec, str):
+        source = _OLD_OPTIONS.get(type_spec.strip())
+        if source is not None:
+            if choices is not None:
+                raise ValueError('Declare only one dynamic choice source')
+            type_spec, choices = 'str', source
+    if choices is not None:
+        if choices not in _CHOICE_SOURCES:
+            raise ValueError(f'Unknown choice source: {choices!r}')
+        if type_spec != 'str' or enum is not None:
+            raise ValueError('Dynamic choices require type str without an enum')
+    resolve_param_type(type_spec, enum=enum)
+    return type_spec, choices
 
 
 def default_value(param: ParamCodec, sig_default: Any = inspect.Parameter.empty) -> Any:
     """Merge YAML ``default`` (with optional prefix) and ``inspect.signature`` default."""
     if param.default is not None and param.default != '':
+        if param.choices is not None and isinstance(param.default, str):
+            return remove_extra_prefix(param.default.strip(), param.prefix, remain_prefix=False)
         return option_to_value(param, param.default)
     if sig_default is not inspect.Parameter.empty:
         return sig_default

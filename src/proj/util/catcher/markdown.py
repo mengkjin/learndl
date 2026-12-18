@@ -8,7 +8,7 @@ from uuid import uuid4
 from src.proj.env import PATH
 from src.proj.core import Elapsed , Since
 from .basic import OutputCatcher , DeflectorGroup , MarkdownWriter
-from .crash_protector import CrashProtectorCatcher
+from .crash_protector import CrashProtectorCatcher, LogRetention
 
 __all__ = ['MarkdownCatcher']
 
@@ -37,6 +37,7 @@ class MarkdownCatcher(OutputCatcher):
         to_share_folder: bool = False ,
         seperating_by: ContentSeperatingBy = 'min',
         crash_protector: CrashProtectorCatcher | None = None,
+        retain_log: LogRetention | None = None,
         **kwargs
     ):
         self.category = category
@@ -53,6 +54,7 @@ class MarkdownCatcher(OutputCatcher):
         self.kwargs = kwargs
         self.seperating_by: ContentSeperatingBy = seperating_by
         self.crash_protector = crash_protector
+        self.retain_log = retain_log
         self._owns_crash_protector = False
         self.markdown_file = None
         self.markdown_writer = None
@@ -92,7 +94,7 @@ class MarkdownCatcher(OutputCatcher):
         if self.crash_protector is None or self.crash_protector.task_id is None:
             self.crash_protector = CrashProtectorCatcher(
                 f'markdown_{uuid4().hex}', init_time=self.init_time,
-                seperating_by=self.seperating_by,
+                seperating_by=self.seperating_by, retain_log=self.retain_log,
             )
             self._owns_crash_protector = True
         if self._owns_crash_protector:

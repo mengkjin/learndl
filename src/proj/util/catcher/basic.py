@@ -94,7 +94,7 @@ class OutputDeflector(BoundLogger):
         self.original_write, self.original_flush = self.get_write_flush(self.original)
         return self
     
-    def end_catching(self):
+    def end_catching(self, *, close: bool = True):
         """
         End catching of the output stream
         1. reset stdout/stderr to original output stream
@@ -107,7 +107,9 @@ class OutputDeflector(BoundLogger):
             sys.stderr = self.original
         else:
             raise ValueError(f"Invalid type: {self.type}")
-        self.close()
+        if close:
+            self.close()
+        self.is_catching = False
         return self
             
     def write(self, text : str | Any) -> None:
@@ -150,10 +152,10 @@ class DeflectorGroup:
         self.stderr.start_catching()
         return self
 
-    def end_catching(self):
+    def end_catching(self, *, close: bool = True):
         """Restore both streams."""
-        self.stdout.end_catching()
-        self.stderr.end_catching()
+        self.stdout.end_catching(close=close)
+        self.stderr.end_catching(close=close)
 class OutputCatcher(BoundLogger , ABC):
     """
     Abstract base class for output catcher for stdout and stderr

@@ -83,8 +83,10 @@ if TYPE_CHECKING:
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
-        'src.proj.core.types': ('strPath', 'strPaths', 'PathsType', 'intNums', 'intDate', 'intDateNone', 'intDates', 'intDatesNone', 'ArrayLike', 'IterableLike', 'ALL', 'ANY', 'NONE', 'SELF', 'RANDOM', 'EQUAL', 'as_int_array', 'as_float_array', 'as_str_array'),
-        '.enums': ('StrEnum', 'StderrType', 'StdoutType', 'ModuleType', 'BoostModuleType', 'TestType', 'FmpType', 'FittingEventType', 'PortOptimProblem', 'PortOptimEngine', 'PortOptimCvxpySolver', 'UpdateType', 'UpdateFlag', 'UpdateFlagList'),
+        'src.proj.core.types': ('strPath', 'strPaths', 'PathsType', 'intNums', 'intDate', 'intDateNone', 'intDates', 'intDatesNone', 'ArrayLike', 'IterableLike', 'ALL', 'ANY', 'NONE', 'SELF', 'RANDOM', 'EQUAL', 'as_int_array', 'as_float_array', 'as_str_array', 'StrEnum'),
+        '.enums.proj': ('StderrType', 'StdoutType'),
+        '.enums.research': ('ModuleType', 'BoostModuleType', 'TestType', 'FmpType', 'FittingEventType', 'PortOptimProblem', 'PortOptimEngine', 'PortOptimCvxpySolver'),
+        '.enums.data': ('UpdateType', 'UpdateFlag', 'UpdateFlagList'),
         'src.proj.core': ('lit',),
         '.classes': ('CacheProps', 'BoundLogger', 'FilteredIterable', 'FlattenDict', 'Elapsed', 'Since', 'Dates', 'BasicUpdater', 'UpdateMenuNode', 'SelectiveUpdateSupport', 'resolve_force_range', 'ALL_UNDER_LABEL'),
         '.metas': ('Singleton', 'SingletonABC', 'NoInstance'),

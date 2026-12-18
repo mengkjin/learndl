@@ -350,6 +350,10 @@ class GuestAccessTest(unittest.TestCase):
             'Automatic restart · Tasks', 'Automatic restart · Console', 'Automatic restart · Optuna'])
         self.assertEqual([field.value for field in fields],
                          [experiments._RESTART_REASONS[key] for key in ('busy', 'settling', 'manual')])
+        response['workers']['experiments']['created'] = 2
+        with patch.object(experiments, 'registered_request', return_value=BytesIO(json.dumps(response).encode())):
+            _, failure, _ = experiments._restart_fields(changes, self.state, False)
+        self.assertEqual(failure.payload()['failure_targets'], [{'id': 'experiments', 'pid': 12, 'created': 2}])
         with patch.object(experiments, 'registered_request', side_effect=OSError):
             fallback, = experiments._restart_fields(changes[:2], self.state, False)
         self.assertEqual(fallback.value, experiments._RESTART_REASONS['unavailable'])

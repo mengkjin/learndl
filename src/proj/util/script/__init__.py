@@ -18,7 +18,6 @@ if TYPE_CHECKING:
         default_value as default_value,
         format_default as format_default,
         option_to_value as option_to_value,
-        resolve_options as resolve_options,
         resolve_param_type as resolve_param_type,
         value_to_option as value_to_option,
     )
@@ -30,6 +29,6 @@ __getattr__, __dir__, __all__ = lazy_exports(
         '.fit_lock': ('FitLock', 'FitLockNN'),
         '.result': ('ScriptResult',),
         '.task_record': ('TaskRecorder',),
-        '.param_codec': ('coerce_value', 'default_value', 'format_default', 'option_to_value', 'resolve_options', 'resolve_param_type', 'value_to_option'),
+        '.param_codec': ('coerce_value', 'default_value', 'format_default', 'option_to_value', 'resolve_param_type', 'value_to_option'),
     },
 )

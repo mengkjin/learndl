@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   port_name : 
-#       type : Options.available_trackingports()
+#       type: str
+#       choices: trackingports
 #       desc : tracking trade port name
 #       required : True
 #   start : 

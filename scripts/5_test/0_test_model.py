@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   model_name : 
-#       type : Options.available_models()
+#       type: str
+#       choices: models
 #       desc : choose a model
 #       required : True
 #   resume : 

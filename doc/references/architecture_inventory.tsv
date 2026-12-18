@@ -393,7 +393,7 @@ scripts/7_trading/.0_analyze_tracking.py	scripts/7_trading/.0_analyze_tracking.p
 scripts/7_trading/.1_analyze_backtest.py	scripts/7_trading/.1_analyze_backtest.py	scripts/7_trading	原位保留
 scripts/7_trading/.2_rebuild_backtest.py	scripts/7_trading/.2_rebuild_backtest.py	scripts/7_trading	原位保留
 scripts/7_trading/.3_rebuild_backtest_all.py	scripts/7_trading/.3_rebuild_backtest_all.py	scripts/7_trading	原位保留
-scripts/_miscellaneous/.3_reset_options.py	scripts/_miscellaneous/.3_reset_options.py	scripts/_miscellaneous	原位保留
+scripts/_miscellaneous/.3_reset_options.py	—	scripts/_miscellaneous	v0.8.0 退役，动态选项不再缓存
 scripts/_miscellaneous/.4_test_email.py	scripts/_miscellaneous/.4_test_email.py	scripts/_miscellaneous	原位保留
 scripts/_miscellaneous/_obsolete/download_announcement_async_20260331_20260405.py	scripts/_miscellaneous/_obsolete/download_announcement_async_20260331_20260405.py	scripts/_miscellaneous	原位保留
 scripts/_miscellaneous/_obsolete/download_kline.py	scripts/_miscellaneous/_obsolete/download_kline.py	scripts/_miscellaneous	原位保留
@@ -854,7 +854,7 @@ src/proj/env/constant/preference.py	src/proj/env/constant/preference.py	src/proj
 src/proj/env/constant/trading.py	src/proj/env/constant/trading.py	src/proj	原位保留
 src/proj/env/debug_mode.py	src/proj/env/debug_mode.py	src/proj	原位保留
 src/proj/env/machine.py	src/proj/env/machine.py	src/proj	原位保留
-src/proj/env/options.py	src/proj/env/options.py	src/proj	原位保留
+src/proj/env/options.py	src/api/cli/script_choices.py	src/api/cli	v0.8.0 改为按需查询，旧脚本头由参数编解码器转换
 src/proj/env/path.py	src/proj/env/path.py	src/proj	原位保留
 src/proj/env/proj.py	src/proj/env/proj.py	src/proj	原位保留
 src/proj/env/schedules.py	src/proj/env/schedules.py	src/proj	原位保留

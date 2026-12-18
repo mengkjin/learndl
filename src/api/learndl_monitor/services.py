@@ -364,9 +364,12 @@ class Manager:
 
         if automatic_check is None:
             threading.Thread(target=run, daemon=True).start()
-        else:
-            run()
-        return self.restart_status()
+            return self.restart_status()
+
+        run()
+        # The automatic caller observes only targets from this attempt.
+        return {'id': batch['id'], 'active': False, 'affected': affected,
+                'services': {key: batch['services'][key] for key in confirmed}}
 
     def _stop_targets(self, key: str, process: psutil.Process, created: float) -> list[psutil.Process]:
         with suppress(psutil.NoSuchProcess):

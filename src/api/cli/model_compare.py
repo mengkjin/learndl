@@ -4,9 +4,9 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 
-from src.shared.model_report import resolve_report
+from src.api.cli.script_choices import comparison_model_choices
 from src.api.cli.base import DirectCall
-from src.proj import Logger, Options, PATH
+from src.proj import Logger, PATH
 from src.api.cli import AskFor
 
 __all__ = ['CompareModels']
@@ -76,12 +76,15 @@ class CompareModels(DirectCall):
     category = 'Research'
 
     def run(self) -> None:
-        choices = [name for name in Options.available_models(refresh=True)
-                   if resolve_report(PATH.model / name / 'results').is_file()]
-        if len(choices) < 2:
-            Logger.warning('Model comparison needs at least two models with detailed alpha reports.')
-            return
         while True:
+            try:
+                choices = comparison_model_choices()
+            except (OSError, ValueError) as exc:
+                Logger.warning(f'Cannot read model choices: {exc}')
+                return
+            if len(choices) < 2:
+                Logger.warning('Model comparison needs at least two models with detailed alpha reports.')
+                return
             selected = AskFor.Selections(
                 choices, multiple=True, confirm=False, use_checkbox=True,
                 title='Select at least two models to compare',
@@ -93,7 +96,8 @@ class CompareModels(DirectCall):
                 break
             Logger.warning('Select at least two models to compare.')
 
-        Logger.note('Selected models: ' + ', '.join(choices[i - 1] for i in selected.results))
+        names = [choices[i - 1] for i in selected.results]
+        Logger.note('Selected models: ' + ', '.join(names))
         schema = comparison_schema()
         while True:
             parameters = AskFor.ScriptKwargs(
@@ -108,9 +112,17 @@ class CompareModels(DirectCall):
                 continue
             break
 
+        try:
+            current = comparison_model_choices()
+        except (OSError, ValueError) as exc:
+            Logger.warning(f'Cannot refresh model choices: {exc}')
+            return
+        if any(name not in current for name in names):
+            Logger.warning('A selected model or report is no longer available. Select models again.')
+            return
+
         from src.res.model.analytic.compare import CompareModelSpec, compare_models
-        models = [CompareModelSpec(PATH.model / choices[i - 1], hidden_model_num=replica)
-                  for i in selected.results]
+        models = [CompareModelSpec(PATH.model / name, hidden_model_num=replica) for name in names]
         Logger.note('Calculating model comparison and exporting Excel/PDF...')
         result = compare_models(models, config=config, output_dir=output_dir, display=True)
         for kind, path in result.output_paths.items():

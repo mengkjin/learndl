@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.ops.artifact_exchange.share import EXPIRING_TASK_LOGS, RUNTIME_STATE, TASK_LOGS
+from src.ops.tasks.log_handoff import task_key as task_key
 from src.shared.file_ops import atomic_json
 
 __all__ = ['CHUNK_BYTES', 'ROUND_BYTES', 'RETENTION', 'task_key', 'handoff_path', 'Publisher']
@@ -21,10 +22,6 @@ assert TASK_LOGS.retention is not None
 RETENTION = TASK_LOGS.retention
 _LEGACY_RETENTION = 24 * 3600
 _HIDDEN_RETENTION = 24 * 3600
-
-
-def task_key(task_id: str) -> str:
-    return hashlib.sha256(task_id.encode()).hexdigest()
 
 
 def handoff_path(identity, phase):

@@ -3,18 +3,29 @@ Factor API for the project
 """
 from __future__ import annotations
 
-from src.proj import Logger , Proj , Options , Base
-from src.proj.util.filesys.ttl_cache import DiskTTLCache
-from src.data import DATAVENDOR
-
-from src.res.factor.core import StockFactor
-from src.res.factor.api import RiskModelUpdater , FactorUpdaterAPI , FactorTestAPI
-from src.res.factor.calculator import StockFactorHierarchy
+from typing import TYPE_CHECKING
 
 from src.ops.tasks.update_records import wrap_update
+from src.proj import Logger , Proj , Base
+from src.shared.lazy_exports import lazy_exports
+
+if TYPE_CHECKING:
+    from src.data import DATAVENDOR as DATAVENDOR
+    from src.res.factor.core import StockFactor as StockFactor
+    from src.res.factor.api import RiskModelUpdater as RiskModelUpdater
+    from src.res.factor.api import FactorUpdaterAPI as FactorUpdaterAPI
+    from src.res.factor.api import FactorTestAPI as FactorTestAPI
+    from src.res.factor.calculator import StockFactorHierarchy as StockFactorHierarchy
+
+__getattr__, __dir__, _factor_exports = lazy_exports(globals(), {
+    'src.data': ('DATAVENDOR',),
+    'src.res.factor.core': ('StockFactor',),
+    'src.res.factor.api': ('RiskModelUpdater', 'FactorUpdaterAPI', 'FactorTestAPI'),
+    'src.res.factor.calculator': ('StockFactorHierarchy',),
+})
 
 __all__ = [
-    'FactorAPI' , 'get_random_factor' , 'get_real_factor' , 'get_factor' , 
+    'FactorAPI' , 'available_test_factors', 'get_random_factor' , 'get_real_factor' , 'get_factor' ,
     'RiskModelUpdater' , 'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy' ,
     'StockFactor' , 'DATAVENDOR'
 ]
@@ -23,6 +34,9 @@ def get_random_factor(start = 20240101 , end = 20240331 , step = 5 , default_ran
     """
     Build a ``StockFactor`` from a random synthetic vendor slice (debug/experiments).
     """
+    from src.data import DATAVENDOR
+    from src.res.factor.core import StockFactor
+
     return StockFactor(DATAVENDOR.random_factor(start , end , step , default_random_n).to_dataframe())
 
 def get_real_factor(
@@ -33,6 +47,9 @@ def get_real_factor(
     """
     Load named real factors/preds from ``DATAVENDOR`` into a ``StockFactor``.
     """
+    from src.data import DATAVENDOR
+    from src.res.factor.core import StockFactor
+
     assert names and names != 'random' , 'Names are required and not random for real factor!'
     return StockFactor(DATAVENDOR.real_factor(factor_type , names , start , end , step).to_dataframe())
 
@@ -50,6 +67,15 @@ def get_factor(
     else:
         Logger.stdout(f'Getting factor values for {names}...')
         return get_real_factor(names , factor_type , start , end , step)
+
+def available_test_factors() -> list[str]:
+    """List the updatable pooling and sellside factors exposed by testing."""
+    from src.res.factor.calculator import FactorCalculator
+
+    return [item.factor_name for item in FactorCalculator.iter(meta_type='pooling', updatable=True)] + [
+        item.factor_name for item in FactorCalculator.iter(category1='sellside', updatable=True)
+    ]
+
 
 class FactorAPI:
     """
@@ -76,6 +102,9 @@ class FactorAPI:
             execution_time: short
             memory_usage: medium
         """
+        from src.proj.util.filesys.ttl_cache import DiskTTLCache
+        from src.res.factor.calculator import StockFactorHierarchy
+
         record_entry = DiskTTLCache.get('daily_update', 'export_factor_table')
         if record_entry.valid_value:
             def bypass_export():
@@ -104,6 +133,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorUpdaterAPI
+
         wrap_update(FactorUpdaterAPI.Stock.update , 'update stock factors' , timeout = timeout, missing_since=missing_since)
 
     @classmethod
@@ -122,6 +153,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorUpdaterAPI
+
         wrap_update(FactorUpdaterAPI.Market.update , 'update market factors', missing_since=missing_since)
 
     @classmethod
@@ -140,6 +173,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorUpdaterAPI
+
         wrap_update(FactorUpdaterAPI.Affiliate.update , 'update risk & external factors', missing_since=missing_since)
 
     @classmethod
@@ -158,6 +193,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorUpdaterAPI
+
         wrap_update(FactorUpdaterAPI.Pooling.update , 'update pooling factors' , timeout = timeout, missing_since=missing_since)
 
     @classmethod
@@ -176,6 +213,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorUpdaterAPI
+
         wrap_update(FactorUpdaterAPI.Stats.update , 'update factor stats', missing_since=missing_since)
 
     @classmethod
@@ -215,6 +254,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.api import FactorTestAPI
+
         with Logger.Paragraph('test factor performance' , 3):
             factor = get_factor(names , factor_type , start , end , step)
             if isinstance(benchmarks , str) and ',' in benchmarks:
@@ -261,6 +302,8 @@ class FactorAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.factor.api import FactorTestAPI
+
         with Logger.Paragraph('test optimized fmp' , 3):
             factor = get_factor(names , factor_type , start , end , step)
             if isinstance(benchmarks , str) and ',' in benchmarks:
@@ -305,6 +348,8 @@ class FactorAPI:
           execution_time: medium
           memory_usage: medium
         """
+        from src.res.factor.api import FactorTestAPI
+
         with Logger.Paragraph('test top fmp' , 3):
             factor = get_factor(names , factor_type , start , end , step)
             if isinstance(benchmarks , str) and ',' in benchmarks:
@@ -333,6 +378,8 @@ class FactorAPI:
           execution_time: short
           memory_usage: medium
         """
+        from src.res.factor.calculator import StockFactorHierarchy
+
         factor_calc = StockFactorHierarchy.get_factor(factor_name)
         dates = factor_calc.FactorDates(start,end,step)
         factor = factor_calc.Factor(dates , normalize = True , ignore_error = False)
@@ -360,6 +407,8 @@ class FactorAPI:
           execution_time: long
           memory_usage: high
         """
+        from src.res.factor.calculator import StockFactorHierarchy
+
         factor_calc = StockFactorHierarchy.get_factor(factor_name)
         dates = factor_calc.FactorDates(start,end,step)
         factor = factor_calc.Factor(dates , normalize = True , ignore_error = False)
@@ -369,7 +418,7 @@ class FactorAPI:
     @classmethod
     def resume_testing_factors(cls):
         """
-        Resume testing for every factor listed in ``Options.available_factors``.
+        Resume testing for each currently available pooling and sellside factor.
 
         [API Interaction]:
           expose: true
@@ -382,7 +431,7 @@ class FactorAPI:
           memory_usage: high
         """
         from src.api.pkgs.model import ModelAPI
-        for factor in Options.available_factors():
+        for factor in available_test_factors():
             title = f'Resume Testing Factor {factor}'
             with Logger.Paragraph(title , 1) if Proj.vb.vb > 1 else Logger.Timer(title):
                 ModelAPI.test_factor(factor , resume = 1)

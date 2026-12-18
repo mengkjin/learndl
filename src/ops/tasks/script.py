@@ -20,16 +20,20 @@ from __future__ import annotations
 
 import re , yaml
 from pathlib import Path
-from typing import Literal , TypeAlias , Any , ClassVar , Sequence
+from typing import Literal , TypeAlias , Any , ClassVar , Sequence , TYPE_CHECKING
 from dataclasses import dataclass , asdict , field
 
-from src.proj import PATH , MACHINE , Base , Options # noqa
-from .task import TaskItem , TaskQueue , runs_page_url
+from src.proj import PATH , MACHINE , Base
+from src.proj.util.script.param_codec import ChoiceSource, ScriptParamType, normalize_parameter_type
+from .identity import runs_page_url
+
+if TYPE_CHECKING:
+    from .item import TaskItem
+    from .queue import TaskQueue
 
 __all__ = ['PathItem' , 'ScriptHeader' , 'ScriptParamInput' , 'ScriptRunner' , 'iter_runnable_scripts']
 
 ReadyStatus : TypeAlias = Literal[0, 1, 2, 3]
-ScriptParamType : TypeAlias = Literal['str', 'int', 'float', 'bool', 'list', 'tuple', 'enum'] | Sequence[str]
 
 def _format_path(script_key : str) -> str:
     """get human-readable breadcrumb path, e.g. ``'Data > Train Data'`` from script_key"""
@@ -195,11 +199,12 @@ class ScriptHeader:
         return ScriptParamInput.from_dict(self.parameters)
 
     @classmethod
-    def read_from_file(cls, path: Path, *, strict: bool = False) -> ScriptHeader:
+    def read_from_file(cls, path: Path, *, strict: bool = False, allow_empty: bool = False) -> ScriptHeader:
         """Parse YAML front-matter from *path* and return a populated :class:`ScriptHeader`.
 
         Read or parse failures raise in strict mode. The menus use a disabled
-        header so an invalid script cannot break script discovery.
+        header so an invalid script cannot break script discovery. Hidden
+        diagnostics may opt out of a header entirely with allow_empty.
         """
         yaml_lines: list[str] = []
         try:
@@ -214,6 +219,8 @@ class ScriptHeader:
                         yaml_lines.append(match.group(1))
 
             yaml_str = '\n'.join(yaml_lines)
+            if allow_empty and not yaml_str.strip():
+                return cls(description=path.name)
             parsed = yaml.safe_load(yaml_str)
             if strict and (not isinstance(parsed, dict) or not parsed.get('description')):
                 raise ValueError('A YAML header with a script description is required')
@@ -306,6 +313,13 @@ class ScriptParamInput:
     prefix: str = ''
     enum: list[str] | None = None
     sensitive: bool = False
+    choices: ChoiceSource | None = None
+
+    def __post_init__(self) -> None:
+        try:
+            self.type, self.choices = normalize_parameter_type(self.type, self.choices, enum=self.enum)
+        except ValueError as exc:
+            raise ValueError(f'{self.name}: {exc}') from exc
 
     @classmethod
     def from_dict(cls, param_inputs: dict[str, dict[str, Any]]) -> list[ScriptParamInput]:
@@ -459,6 +473,7 @@ class ScriptRunner:
         """
         from .command import ScriptCmd
         from .identity import submission_fingerprint
+        from .item import TaskItem
         from .param_schema import ScriptParamSchema
         from .recorder import BackendTaskRecorder
 
@@ -490,6 +505,8 @@ class ScriptRunner:
         str
             The formatted command string.
         """
+        from .item import TaskItem
+
         return TaskItem.preview_cmd(self.script , 'app' , mode , **kwargs)
 
 

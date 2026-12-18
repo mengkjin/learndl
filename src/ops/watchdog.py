@@ -19,13 +19,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Protocol
+from typing import Any, Protocol, TYPE_CHECKING
 from uuid import uuid4
 
-from src.api.task_monitor.output import OutputCache
 from src.ops.tasks.task import TaskDatabase, TaskItem
 from src.proj import MACHINE, PATH, Logger
 from src.proj.util.script.script_lock import ScriptLock
+
+if TYPE_CHECKING:
+    from src.api.task_monitor.output import OutputCache
 
 __all__ = ['WatchdogJob', 'run_watchdog']
 
@@ -529,7 +531,10 @@ def run_watchdog(
 ) -> bool:
     """Run due watchdog jobs, persist health, then deliver aggregated alerts."""
     task_db = task_db or TaskDatabase()
-    cache = cache or OutputCache()
+    if cache is None:
+        from src.api.task_monitor.output import OutputCache
+
+        cache = OutputCache()
     state_path = state_path or _default_state_path()
     state = _load_state(state_path)
     check_time = time.time() if now is None else now

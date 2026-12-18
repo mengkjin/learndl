@@ -16,14 +16,9 @@ class ScheduleModel(DirectCall):
     category = 'Research'
 
     def run(self) -> None:
-        from src.proj import Options
+        from src.proj.env.schedules import available_schedules
         from src.api.cli import AskFor
         from src.ops.tasks.param_schema import ScriptParamSchema
-
-        schedules = Options.available_schedules(refresh = True)
-        if not schedules:
-            Logger.note('No schedule configs found.')
-            return
 
         script = ScheduleWorklist.SCHEDULE_SCRIPT
         with as_script_main(script):
@@ -33,6 +28,14 @@ class ScheduleModel(DirectCall):
                 main = ScheduleWorklist._load_schedule_main(script)
                 schema = ScriptParamSchema.from_script(script, main=main)
             for loop in AskFor.LoopTillExit(message = 'Do you want to train another schedule model?'):
+                try:
+                    schedules = available_schedules()
+                except (OSError, ValueError) as exc:
+                    Logger.warning(f'Cannot read schedule choices: {exc}')
+                    return
+                if not schedules:
+                    Logger.note('No schedule configs found.')
+                    return
                 flag_schedule = AskFor.Options(
                     schedules , confirm = False , multiple = False , allow_back = False ,
                     title = 'Which schedule model to train?',

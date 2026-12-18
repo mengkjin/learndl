@@ -3,7 +3,6 @@ Utility functions for api operations of this project, mostly used for update fun
 """
 
 from __future__ import annotations
-import pandas as pd
 from datetime import datetime
 from dataclasses import dataclass
 from typing import TypeVar
@@ -73,5 +72,7 @@ def wrap_update(update_func : Callable[..., T] , message : str , skip : bool = F
 
 def print_update_records():
     """Print the update records during this process."""
+    import pandas as pd
+
     record_df = pd.DataFrame([record.to_dict() for record in _UpdateRecords if record.end_time is not None and not record.skip])
     Logger.display(record_df , title = 'Update Records')

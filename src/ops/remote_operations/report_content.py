@@ -144,12 +144,12 @@ def diagnostic(config: Config, identity: str) -> dict[str, object]:
     """Read bounded task evidence and the already sanitized host snapshot."""
     from src.ops.scheduling.config import runtime_dir
     from src.ops.scheduling.host_status import FILENAME, host_directory, read_host_status
-    from src.api.task_monitor.managed import rows
+    from src.ops.tasks.readonly_sqlite import read_rows
     from src.proj import PATH
     from time import time
 
     directory = runtime_dir()
-    entries = rows(directory / 'runs.sqlite', 'SELECT data FROM runs WHERE id=?', (identity,))
+    entries = read_rows(directory / 'runs.sqlite', 'SELECT data FROM runs WHERE id=?', (identity,))
     if not entries:
         raise ReportUnavailable('unknown_managed_run')
     run = json.loads(entries[0][0])
@@ -170,5 +170,5 @@ def diagnostic(config: Config, identity: str) -> dict[str, object]:
     exit_code = run.get('returncode')
     return {'code': 'run_diagnostic', 'host': config.source_host, 'run_id': identity, 'phase': state,
             'exit_code': exit_code if type(exit_code) is int else None, 'server_status': host, 'logs': logs,
-            'log_scope': 'allowlisted_event_codes', 'linked_task_count': len(rows(
+            'log_scope': 'allowlisted_event_codes', 'linked_task_count': len(read_rows(
                 directory / 'runs.sqlite', 'SELECT task_id FROM task_links WHERE run_id=?', (identity,)))}

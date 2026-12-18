@@ -10,7 +10,6 @@ from .util.functional import mpl_config as _mpl_config  # noqa: F401
 if TYPE_CHECKING:
     from .env.constant import Const as Const
     from .env.machine import MACHINE as MACHINE
-    from .env.options import Options as Options
     from .env.path import PATH as PATH
     from .env.proj import Proj as Proj
     from .log import Logger as Logger
@@ -32,7 +31,6 @@ __getattr__, __dir__, __all__ = lazy_exports(
         '.env.path': ('PATH',),
         '.env.constant': ('Const',),
         '.env.proj': ('Proj',),
-        '.env.options': ('Options',),
         '.log': ('Logger',),
         '.db': ('Save', 'Load', 'DB'),
         '.cal': ('CALENDAR', 'Dates'),

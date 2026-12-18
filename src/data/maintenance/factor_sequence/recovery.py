@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from src.data.preprocess.factor_sequence.bundle import file_digest, write_json
 from src.data.preprocess.factor_sequence.repaired_bundle import REPAIR_VERSION
+from .repair import SOURCE_RULE, repair_source_digest
 
 __all__ = ["RecoverySource", "run_recovery"]
 
@@ -19,25 +20,34 @@ class RecoverySource:
     """An explicit artifact adoption, not certification of the old raw database."""
 
     def __init__(self, parent):
+        from src.proj import PATH
+
         self.parent = Path(parent)
         self.db = sqlite3.connect(
             (self.parent / "checkpoint.sqlite").as_uri() + "?mode=ro", uri=True
         )
-        self.identity = json.loads(
-            self.db.execute("select value from identity").fetchone()[0]
-        )
-        incomplete = self.db.execute(
-            "select key from steps where status != 'passed'"
-        ).fetchall()
-        if (
-            self.identity.get("version") != REPAIR_VERSION
-            or self.identity.get("mode") != "rebuild"
-            or incomplete != [("data",)]
-        ):
-            self.db.close()
-            raise ValueError(
-                "Recovery requires a compatible rebuild with only its data step incomplete"
+        try:
+            self.identity = json.loads(
+                self.db.execute("select value from identity").fetchone()[0]
             )
+            if self.identity.get("source_rule") != SOURCE_RULE:
+                raise ValueError("Recovery requires a rebuild started under the current source rule")
+            incomplete = self.db.execute(
+                "select key from steps where status != 'passed'"
+            ).fetchall()
+            if (
+                self.identity.get("version") != REPAIR_VERSION
+                or self.identity.get("mode") != "rebuild"
+                or incomplete != [("data",)]
+            ):
+                raise ValueError(
+                    "Recovery requires a compatible rebuild with only its data step incomplete"
+                )
+            if self.identity.get("code") != repair_source_digest(PATH.srcs):
+                raise ValueError("Recovery rejected: rebuild code changed; start a new rebuild")
+        except BaseException:
+            self.db.close()
+            raise
 
     def adopt(self, key, path, checkpoint):
         """Adopt only an exact, completed daily factor artifact; never old downstream stages."""
@@ -74,7 +84,8 @@ def run_recovery(
     run_id=None,
     dry_run=False,
     batch_size=32,
-    source_run="rebuild_20261116T064711Z_a33e87ad",
+    *,
+    source_run: str,
 ):
     """Freeze the old cutoff; supplement missing history and rebuild all downstream stages."""
     from src.proj import PATH, Logger
@@ -98,6 +109,7 @@ def run_recovery(
     root = PATH.rslt_custom / "factor_sequence_fixes"
     source = RecoverySource(root / source_run)
     snapshot = None
+    publish_snapshot = False
     try:
         if start != source.identity["start"]:
             raise ValueError("Recovery start must match original rebuild start")
@@ -122,13 +134,16 @@ def run_recovery(
         existing = reports / "recovery_source.json"
         if existing.exists() and json.loads(existing.read_text()) != provenance:
             raise ValueError("Recovery source changed; do not mix checkpoints")
-        write_json(existing, provenance)
+        has_checkpoint = (folder / "checkpoint.sqlite").exists()
+        if not has_checkpoint:
+            write_json(existing, provenance)
+            publish_snapshot = True
         Logger.stdout(
             f"[recovery] source={source_run}; frozen cutoff={provenance['cutoff']}",
             flush=True,
         )
         if not dry_run:
-            if (folder / "checkpoint.sqlite").exists() and not (
+            if has_checkpoint and not (
                 folder / "raw_snapshot/catalog.sqlite"
             ).exists():
                 raise ValueError(
@@ -152,7 +167,7 @@ def run_recovery(
             ):
                 loader = getattr(DATAVENDOR, name)
                 loader.clear_all()
-            return run_repair(
+            result = run_repair(
                 "recover",
                 start,
                 end,
@@ -162,10 +177,15 @@ def run_recovery(
                 recovery=source,
                 snapshot=snapshot,
             )
+            publish_snapshot = True
+            return result
     finally:
         source.close()
         if snapshot is not None:
-            write_json(
-                root / run_id / "reports" / "raw_snapshot.json", snapshot.summary()
-            )
-            snapshot.close()
+            try:
+                if publish_snapshot:
+                    write_json(
+                        root / run_id / "reports" / "raw_snapshot.json", snapshot.summary()
+                    )
+            finally:
+                snapshot.close()

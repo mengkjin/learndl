@@ -1534,7 +1534,7 @@ git show "$target:runs/migrate_training_queue_v2.py" > "$migration" &&
 
 ### 从 v0.7.33 迁移到远程科研契约
 
-v0.8.0 的首次迁移涉及 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。旧模块导入与启动路径已退役，正式路径见[架构迁移对照](../../doc/architecture.md#第七阶段路径对照)。切换时核对 Watchdog、systemd worker 与 Git 更新服务、桌面 CLI 自动启动、成果交换 LaunchAgent、独立备份 worker 及仓外脚本。历史账本、任务日志和已完成模型成果继续保留。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
+v0.8.0 的首次迁移涉及 `leases 1→2`、`queue 2→3`、`resume_ticket 2→4`，`ledger` 保持 1。旧模块导入与启动路径已退役，正式路径见[架构迁移对照](../../doc/architecture.md#第七阶段路径对照)。切换时核对 Watchdog、systemd worker 与 Git 更新服务、桌面 CLI 自动启动、成果交换 LaunchAgent、独立备份 worker 及仓外脚本。历史账本、任务日志和已完成模型成果继续保留。升级前在旧版本完成或终止未完成的因子序列修复和强化学习实验。升级后如需重跑，使用新的运行编号。普通模型断点及已发布数据包沿用原读取流程。使用[排空迁移入口](../../runs/migrate_training_queue_v3.py)。常规自动升级和 Project Upgrade 仍拒绝跨契约切换。
 
 v0.8.0 退役 Streamlit 研究工作台。升级前停止旧进程，移除工作台的外部自启项和书签。更新锁定环境后，通过 `runs/launch.sh`、`runs/launch.bat` 或 CLI 入口运行脚本，从项目控制台或任务中心查看状态及历史。保留任务 SQLite、日志和现有运行记录。
 

@@ -55,17 +55,20 @@ def main(argv=None):
     if args.specs:
         models.extend(CompareModelSpec(**s) for s in json.loads(args.specs.read_text()))
     if not models:
-        from src.proj import PATH, Options
+        from src.proj import PATH
         from src.api.cli import AskFor
-        from src.shared.model_report import resolve_report
+        from src.api.cli.script_choices import comparison_model_choices
 
-        choices = [name for name in Options.available_models()
-                   if resolve_report(PATH.model / name / 'results').is_file()]
+        choices = comparison_model_choices()
         selection = AskFor.Selections(choices, multiple=True, confirm=False, use_checkbox=True,
                                       title='Select at least two models to compare')
         if not selection:
             return None
-        models = [PATH.model / choices[i - 1] for i in selection.results]
+        names = [choices[i - 1] for i in selection.results]
+        current = comparison_model_choices()
+        if any(name not in current for name in names):
+            parser.error('A selected model or report is no longer available')
+        models = [PATH.model / name for name in names]
     if len(models) < 2:
         parser.error('Select at least two models')
     custom = {}

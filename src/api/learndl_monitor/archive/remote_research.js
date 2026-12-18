@@ -6,6 +6,7 @@ function mountRemoteResearch(section, {api, language}) {
     'training.submit', 'research.pause', 'research.resume', 'stop.preview', 'analysis.ic', 'diagnostic.collect',
   ]);
   let pause, preview, reportRequest, localReport, modelDeliveries = [];
+  const icDraft = new Map();
   const title = section.querySelector('h2');
   const content = section.lastElementChild;
   const t = (zh, en) => language === 'en' ? en : zh;
@@ -275,10 +276,16 @@ function mountRemoteResearch(section, {api, language}) {
     }
     form.append(stopper);
     const analysis = node('div');
+    const draftInput = key => {
+      const input = node('input');
+      input.value = icDraft.get(key) ?? '';
+      input.oninput = () => icDraft.set(key, input.value);
+      return input;
+    };
     const builds = ['A','B'].map(side => {
       const line = node('div');
       const fields = [['model','模型','Model'],['build','构建','Build'],['fingerprint','指纹','Fingerprint']].map(([key,zh,en]) => {
-        const input = node('input');
+        const input = draftInput(side + key);
         input.placeholder = side + ' ' + t(zh,en);
         input.setAttribute('aria-label', input.placeholder);
         line.append(input);
@@ -288,7 +295,7 @@ function mountRemoteResearch(section, {api, language}) {
       return () => Object.fromEntries(fields.map(([key,input]) => [key,input.value.trim()]));
     });
     const dates = [['start','开始交易日','Start date'],['end','结束交易日','End date']].map(([key,zh,en]) => {
-      const input = node('input');
+      const input = draftInput(key);
       input.inputMode = 'numeric';
       input.placeholder = t(zh,en) + ' YYYYMMDD';
       input.setAttribute('aria-label', t(zh,en));
@@ -324,6 +331,7 @@ function mountRemoteResearch(section, {api, language}) {
   return {target(value) {
     if (value === host) return;
     host = value;
+    icDraft.clear();
     section.hidden = !host;
     plans = []; after = null; result = null; error = ''; pause = null; preview = null; localReport = null; modelDeliveries = [];
     retryChannels = undefined;

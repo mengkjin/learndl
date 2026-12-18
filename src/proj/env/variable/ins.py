@@ -1,4 +1,4 @@
-"""Lazy accessors for optional global objects (trainer, portfolio account, factor engine)."""
+"""Read already loaded trainer, portfolio account, and factor instances."""
 
 from __future__ import annotations
 
@@ -15,24 +15,6 @@ def _loaded_instance(module_name: str, class_name: str, slot: str) -> Any:
     return getattr(cls, slot, None)
 
 
-class _Trainer:
-    """Descriptor returning ``BaseTrainer._instance``."""
-    def __get__(self , instance, owner):
-        from src.res.model.model_module.application.trainer import ModelTrainer
-        from src.res.model.runtime.trainer import BaseTrainer
-        return ModelTrainer._trainer or BaseTrainer._trainer
-
-class _Account:
-    """Descriptor returning ``PortfolioAccount._account``."""
-    def __get__(self , instance, owner):
-        from src.res.factor.core import PortfolioAccount
-        return PortfolioAccount._account
-class _Factor:
-    """Descriptor returning ``StockFactor._factor``."""
-    def __get__(self , instance, owner):
-        from src.res.factor.core import StockFactor
-        return StockFactor._factor
-
 class InstanceCollection(metaclass=SingletonMeta):
     """
     Holds optional instances used across research code.
@@ -40,9 +22,25 @@ class InstanceCollection(metaclass=SingletonMeta):
         Proj.instances.account  # PortfolioAccount instance
         Proj.instances.factor   # StockFactor instance
     """
-    trainer = _Trainer()
-    account = _Account()
-    factor = _Factor()
+    @property
+    def trainer(self):
+        return _loaded_instance(
+            'src.res.model.model_module.application.trainer', 'ModelTrainer', '_trainer',
+        ) or _loaded_instance(
+            'src.res.model.runtime.trainer.base_trainer', 'BaseTrainer', '_trainer',
+        )
+
+    @property
+    def account(self):
+        return _loaded_instance(
+            'src.res.factor.core.agency.portfolio_accountant', 'PortfolioAccount', '_account',
+        )
+
+    @property
+    def factor(self):
+        return _loaded_instance(
+            'src.res.factor.core.classes.stock_factor', 'StockFactor', '_factor',
+        )
 
     def __repr__(self):
         active = self.status()
@@ -57,17 +55,6 @@ class InstanceCollection(metaclass=SingletonMeta):
 
     def status(self) -> dict:
         """Map slot name to object for non-empty trainer / account / factor."""
-        trainer = _loaded_instance(
-            'src.res.model.model_module.application.trainer', 'ModelTrainer', '_trainer',
-        ) or _loaded_instance(
-            'src.res.model.runtime.trainer.base_trainer', 'BaseTrainer', '_trainer',
-        )
-        account = _loaded_instance(
-            'src.res.factor.core.agency.portfolio_accountant', 'PortfolioAccount', '_account',
-        )
-        factor = _loaded_instance(
-            'src.res.factor.core.classes.stock_factor', 'StockFactor', '_factor',
-        )
         return {name: obj for name, obj in (
-            ('trainer', trainer), ('account', account), ('factor', factor),
+            ('trainer', self.trainer), ('account', self.account), ('factor', self.factor),
         ) if obj is not None}

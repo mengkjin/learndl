@@ -190,6 +190,34 @@ test('restart progress updates details without reopening a dismissed code warnin
  assert.equal(bar.state.closed,false);
 });
 
+test('partial restart recovery keeps a warning dismissed until another worker fails', () => {
+ const context=vm.createContext({document:{getElementById:()=>null}});
+ vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);
+ const bar=vm.runInContext(`Object.assign(Object.create(MonitorWarningBar.prototype),
+   {state:MonitorWarningBar.initialState(),render(){}})`,context);
+ const tasks={id:'tasks',pid:11,created:100,name:['任务','Tasks'],files:['worker.py']};
+ const mail={id:'mail_archive',pid:12,created:100,name:['邮件','Mail'],files:['mail.py']};
+ const update=(targets,failed,guest)=>bar.update([{id:'reload-services',
+   fields:[...targets.map(row=>({label:row.name,value:'PID '+row.pid+' · '+row.files.join(', ')})),
+     {label:failed.map(row=>row.name[1]).join(', '),value:'failed',transient:false,
+       failure_targets:failed.map(({id,pid,created})=>({id,pid,created}))}],
+   solutions:guest ? [] : [{id:'restart',operation:'restart_dependencies',target:{targets}}]}],'en');
+ for (const guest of [false,true]) {
+   update([tasks,mail],[tasks,mail],guest);
+   bar.state.closed=true;
+   update([tasks],[tasks],guest);
+   assert.equal(bar.state.closed,true);
+   update([tasks,mail],[tasks],guest);
+   assert.equal(bar.state.closed,false);
+   bar.state.closed=true;
+   update([tasks,mail],[tasks,mail],guest);
+   assert.equal(bar.state.closed,false);
+   bar.state.closed=true;
+   update([{...tasks,files:['changed.py']}],[tasks],guest);
+   assert.equal(bar.state.closed,false);
+ }
+});
+
 test('restoring a dismissed warning accepts previously saved object fingerprints', () => {
  const context=vm.createContext({document:{getElementById:()=>null}});
  vm.runInContext(fs.readFileSync('src/api/learndl_monitor/warning_bar.js','utf8'),context);

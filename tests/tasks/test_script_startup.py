@@ -89,16 +89,16 @@ class RejectTrainingImports(importlib.abc.MetaPathFinder):
             raise AssertionError('Premature import: ' + fullname)
 sys.meta_path.insert(0, RejectTrainingImports())
 from src.api.cli.launcher import DirectCallHub
-from src.proj.env.options import OptionsDefinition
+from src.api.cli.script_choices import dynamic_choices
 from src.ops.tasks.param_schema import ScriptParamSchema
 assert DirectCallHub._source_code_entries()
 assert DirectCallHub._research_entries()
 from src.ops.tasks.script import iter_runnable_scripts
 for runner in iter_runnable_scripts():
     ScriptParamSchema.from_source(runner.script)
-assert OptionsDefinition.available_modules()
-OptionsDefinition.available_schedules()
-OptionsDefinition.available_linear_schedules()
+assert dynamic_choices('modules')
+dynamic_choices('schedules')
+dynamic_choices('linear_schedules')
 '''
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
                                 capture_output=True, text=True, timeout=30)

@@ -71,7 +71,8 @@ Every numbered pipeline script exposed to the terminal menu must have a YAML hea
 # mode: shell | os
 # parameters:
 #   param_name:
-#       type: str | int | float | bool | [opt1, opt2] | Options.available_xxx()
+#       type: str | int | float | bool | [opt1, opt2]
+#       choices: schedules  # Optional dynamic source for a str parameter
 #       desc: explanation
 #       required: True | False
 #       default: value
@@ -83,12 +84,14 @@ Wrap `main()` with `@ScriptTool(task_name)` for task tracking, locking, and emai
 
 - Start the terminal menu with `python -m src.ops.launcher cli`. Use `python -m src.api.learndl_monitor` for the Project Console and Task Center.
 - The script selector lists numbered pipeline scripts. Files and directories starting with `.` or `_` are hidden. Scripts with their own argument parser can declare `entrypoint: standalone` and use a dedicated command.
-- The CLI refreshes `Options.available_xxx()` choices before submission. Parameter recall is explicit and limited to the current pipeline pane.
+- The CLI queries declared dynamic choices on demand and rechecks them before submission. Legacy script headers accept the seven original option spellings as static aliases. Parameter recall is explicit and limited to the current pipeline pane.
 
 ## 项目文档维护
 
 从 `doc/README.md` 进入项目总览、模块说明和工作流。每次版本升级、跨模块重构或重要接口、配置、运行流程变更后，必须在交付前完成文档复核。
 
+- 在对话中发现重要或有长期价值的功能缺口、架构缺陷或改进想法时，自动记入根目录的 [ROADMAP.md](ROADMAP.md)。每项只写功能或问题名称和简要描述，合并已有的同类条目。
+- 完成相应功能改造或缺陷修复后，在同一次交付中用 Markdown 删除线（`~~…~~`）划掉路线图上的对应条目，可注明完成版本。单列的真机或实网验收在实际通过后标记完成。
 - 根据实际变更和 `doc/_index.yaml` 找到受影响的说明，逐项对照当前源码、配置和测试，核实模块职责、使用入口、命令示例与操作步骤。将必要修订与实现一同交付。
 - 开发约定或专项操作步骤发生变化时，同步修订本文件及 `.agents/skills/` 中对应的指引。包内 README 已详细说明的内容，在项目文档中引用其路径。
 - 文档迁移、改名或对应源码调整时，同步维护导航、引用和索引。交付前检查改动涉及的路径和链接；复核后内容仍准确的，保留原文。

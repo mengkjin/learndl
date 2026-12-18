@@ -7,7 +7,8 @@
 # mode: shell
 # parameters:
 #   schedule_name:
-#       type: Options.available_linear_schedules()
+#       type: str
+#       choices: linear_schedules
 #       desc: choose a linear schedule
 #       required: True
 #   resume:

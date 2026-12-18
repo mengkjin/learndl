@@ -25,6 +25,23 @@ def imported_modules(path: Path, node: ast.AST, *, root: Path = ROOT) -> list[st
     return ['.'.join((*prefix, alias.name)) for alias in node.names]
 
 
+def runtime_imports(tree: ast.AST, *, top_level: bool = False):
+    """Walk imports that can run on module import or in normal production calls."""
+    if isinstance(tree, ast.If):
+        guard = ast.unparse(tree.test).replace('"', "'")
+        if guard in ("TYPE_CHECKING", "typing.TYPE_CHECKING",
+                     "__name__ == '__main__'", "'__main__' == __name__"):
+            for child in tree.orelse:
+                yield from runtime_imports(child, top_level=top_level)
+            return
+    if isinstance(tree, (ast.Import, ast.ImportFrom)):
+        yield tree
+    if top_level and isinstance(tree, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        return
+    for child in ast.iter_child_nodes(tree):
+        yield from runtime_imports(child, top_level=top_level)
+
+
 class PackageBoundaryTest(unittest.TestCase):
     def assert_dependency_directions(self, root: Path):
         rules = [
@@ -72,6 +89,42 @@ class PackageBoundaryTest(unittest.TestCase):
         code = 'from ...ops import maintenance_stages\nfrom ... import api\nfrom . import core'
         modules = [name for node in ast.parse(code).body for name in imported_modules(source, node)]
         self.assertEqual(modules, ['src.ops', 'src.api', 'src.data.preprocess.core'])
+
+    def test_base_import_and_research_boundaries(self):
+        rules = (
+            ('src/proj', ('src.api', 'src.ops', 'src.res', 'src.data'), True),
+            ('src/res', ('src.api',), False),
+        )
+        for directory, forbidden, top_level in rules:
+            for path in (ROOT / directory).rglob('*.py'):
+                for node in runtime_imports(ast.parse(path.read_bytes()), top_level=top_level):
+                    for name in imported_modules(path, node):
+                        self.assertFalse(
+                            any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden),
+                            f'{path.relative_to(ROOT)} imports {name}',
+                        )
+
+    def test_runtime_imports_distinguish_lazy_type_and_demo_code(self):
+        tree = ast.parse("""
+import direct
+if TYPE_CHECKING:
+    import annotation
+if __name__ == '__main__':
+    import example
+def call():
+    from . import work
+class Config:
+    import setup
+""")
+        source = ROOT / 'src/proj/fixture.py'
+        self.assertEqual(
+            [name for node in runtime_imports(tree, top_level=True) for name in imported_modules(source, node)],
+            ['direct', 'setup'],
+        )
+        self.assertEqual(
+            [name for node in runtime_imports(tree) for name in imported_modules(source, node)],
+            ['direct', 'src.proj.work', 'setup'],
+        )
 
     def test_shared_bootstrap_is_lightweight(self):
         subprocess.run([sys.executable, '-c', """

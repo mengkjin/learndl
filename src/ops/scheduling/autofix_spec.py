@@ -131,6 +131,8 @@ def header(text: str) -> dict:
 
 
 def _typed(name, value, spec):
+    if 'choices' in spec:
+        raise ValueError(f'{name}: autofix requires a static scalar type or literal choices')
     kind = spec.get('type', 'str')
     if isinstance(kind, list):
         if not any(type(value) is type(option) and value == option for option in kind):

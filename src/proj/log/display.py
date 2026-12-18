@@ -1,6 +1,6 @@
 """IPython-friendly display routing (DataFrame, matplotlib Figure, or fallback)."""
 from __future__ import annotations
-import pandas as pd
+import sys
 from collections.abc import Callable
 
 __all__ = ['Display']
@@ -56,10 +56,11 @@ class Display:
         """
         for callback in cls._callbacks_before:
             callback(obj)
-        from matplotlib.figure import Figure
-        if isinstance(obj , Figure):
+        figure_type = getattr(sys.modules.get('matplotlib.figure'), 'Figure', None)
+        frame_type = getattr(sys.modules.get('pandas'), 'DataFrame', None)
+        if figure_type is not None and isinstance(obj, figure_type):
             cls.figure(obj , **kwargs)
-        elif isinstance(obj , pd.DataFrame):
+        elif frame_type is not None and isinstance(obj, frame_type):
             cls.data_frame(obj , **kwargs)
         else:
             cls.raw_display(obj)
@@ -72,6 +73,8 @@ class Display:
         """
         display a pandas dataframe
         """
+        import pandas as pd
+
         with pd.option_context(
             'display.max_rows', 100,
             'display.max_columns', None,
