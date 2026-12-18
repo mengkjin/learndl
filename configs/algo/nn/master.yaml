@@ -11,3 +11,6 @@ query_chunk: 256
 market_gate: true
 temperature: 2.0
 num_output: [1]
+top_loss: null
+top_loss_weight: 0.1
+top_target_ratio: 0.05

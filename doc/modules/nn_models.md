@@ -32,6 +32,8 @@ The [MASTER guide](master.md) covers the 24-feature baseline, Qlib Alpha158 and 
 
 ## Daily Stock JEPA
 
+The standalone JEPA Rank model uses 41 daily observations to predict a ten-session embedding. Both return regression and capped long-only selection update its encoder through that prediction. Its paired worklist starts at version 0.8.0 and runs all rolling nodes with the JEPA loss enabled and disabled. See the [JEPA Rank training guide](stock_jepa.md#独立排序模型).
+
 The [Stock JEPA guide](stock_jepa.md) covers the 5/20-session targets, ridge anchors, isolated return probe and two controls. The model implements [BaseNNModel](../../src/res/algo/nn/model/base.py) for both direct batches and unpacked inputs. The optimizer calls `on_optimizer_step()` on models that provide it, keeping the EMA updates outside forward passes and validation.
 
 The [full Stock JEPA pipeline](stock_jepa_full.md) builds a 126-session sequence with 28 stock and 12 market features, then predicts a 21-session path representation. Its [training phases](../workflows/training_run.md#training-phase-schedules) fit the representation first and freeze it for return prediction. The paired control hides the revision from the return head.
@@ -45,6 +47,14 @@ The source `y_raw5@rtn_lag1_5` supplies observed T+1 to T+6 close returns. With 
 On a nondegenerate day the zero-prediction MSE is approximately 1, independent of stock count and daily return volatility. Fit and joint residual weights are both 1. The Frobenius correlation penalty retains weight 0.1 and the beta turnover penalty retains weight 1. The first training batch of each epoch logs the zero-prediction baseline, each weighted loss, its gradient norm on the shared GRU and its cosine with the MSE gradient.
 
 Alongside the standard 10-day basic evaluation and Top50 report, `results/z5_daily.feather` records 5-day and 10-day RankIC, MSE against the recorded test-batch z-scores, zero-forecast MSE, relative improvement and stock count on matched observations per date. For a pooled MSE improvement, weight both MSE series by stock count before taking their ratio.
+
+### Daily ASTGNN P0 checkpoint comparison
+
+The [P0 worklist](../../configs/schedule/worklists/astgnn_day_p0_z5.yaml) uses three fresh daily schedules with matched shared weights at initialization. Only the beta message differs across the [local beta head](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_no_graph.yaml), [learned directed neighbors](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_learned.yaml) and [uniform neighbors](../../configs/schedule/current/astgnn/astgnn_day_p0_z5_uniform.yaml). Both neighbor models exclude self edges and initialize the trainable gate to zero with no gate penalty.
+
+All three use day and style over 30 trading days, seed 42 paired by node, equal weights, the standardized 5-day target and the 20-day joint explanation target. Each sparse step-2 node runs once for 80 epochs under [the fixed training budget](../workflows/training_run.md#training-phase-schedules). The public prediction uses alpha only. The beta branch affects the shared encoder through the joint losses.
+
+Each node retains `best` by validation Spearman on the 5-day target and `last` from epoch 80 (index 79). Both enter the basic IC and detailed Top50 reports and have separate `submodel` rows in `results/z5_daily.feather`. The two rankings can coincide when the final epoch wins validation.
 
 ### Daily ASTGNN neutralized-label experiments
 

@@ -64,7 +64,7 @@ class UpdateGraph:
         return self.upstream(name) & (pending | self.unreadable)
 
 
-def _references(model: ModelPath, build: str, registered: bool) -> Iterator[list[str]]:
+def _references(model: ModelPath, build: str, registered: bool, *, include_unbound: bool = False) -> Iterator[list[str]]:
     if not model.conf_file('model').is_file():
         return
     target = _read(ModelLifecycle(model.base).target_file) if model.requires_fit and registered else {}
@@ -74,6 +74,9 @@ def _references(model: ModelPath, build: str, registered: bool) -> Iterator[list
     bindings = receipt.get('inputs', [])
     if receipt and (receipt.get('build') != build or len(bindings) != len(config.input_hidden_types)):
         raise ValueError('Invalid hidden binding')
+    if include_unbound and not receipt:
+        for reference in config.input_hidden_types:
+            yield ['name', _selector(reference)[0].full_name, reference]
     for binding, reference in zip(bindings, config.input_hidden_types):
         if _selector(reference)[0].full_name != _selector(binding['reference'])[0].full_name:
             raise ValueError('Hidden selector changed after binding')
@@ -103,9 +106,9 @@ def _directories() -> set[str]:
 
 
 def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str] = (),
-                         discover: bool = False) -> dict:
+                         discover: bool = False, all_models: bool = False) -> dict:
     """Read structural inputs. Reuse unchanged model records on incremental refreshes."""
-    from .model_update import automatic_model_policy
+    from .model_update import automatic_model_policy, update_paused
 
     registrations = ModelLifecycle.registrations()
     registered = {Path(row['base']).resolve() for row in registrations}
@@ -129,11 +132,12 @@ def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str]
         name = model.full_name
         if not name:
             continue
-        build, unreadable = '', False
+        build, unreadable, paused = '', False, False
         try:
             identity = read_properties(metadata_path(base, 'property.jsonl')).get('build')
             build = validate_build(identity)['fingerprint'] if identity is not None else ''
             check_retired(model, phase='graph', build=build)
+            paused = update_paused(base, build)
         except HiddenSourceError:
             continue
         except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -141,7 +145,8 @@ def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str]
             unreadable = True
         is_registered = base.resolve() in registered
         entries[relative] = dict(name=name, build=build, references=None, registered=is_registered,
-                                 root=is_registered or automatic_model_policy(model), unreadable=unreadable)
+                                 root=all_models or is_registered or (not paused and automatic_model_policy(model)),
+                                 unreadable=unreadable, paused=paused)
 
     by_name, by_build = _indexes(entries)
     todo = sorted(relative for relative, row in entries.items() if row['root'])
@@ -155,7 +160,8 @@ def collect_dependencies(previous: dict | None = None, *, changed: Iterable[str]
         if row['references'] is None:
             row['references'] = []
             try:
-                row['references'].extend(_references(ModelPath(PATH.model / relative), row['build'], row['registered']))
+                row['references'].extend(_references(ModelPath(PATH.model / relative), row['build'], row['registered'],
+                                                     include_unbound=all_models))
             except (OSError, ValueError, KeyError, TypeError, AssertionError, YAMLError) as exc:
                 Logger.warning(f'Model dependency configuration unavailable for {row["name"]}: {exc}')
                 row['unreadable'] = True

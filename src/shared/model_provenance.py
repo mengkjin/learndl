@@ -26,8 +26,11 @@ BUILD_NAME = re.compile(r'build[0-9]{8}\.[0-9]{6}\.[0-9]+')
 
 def metadata_path(base: Path, name: str) -> Path:
     """Use the canonical path for new files and keep a legacy file authoritative until migrated."""
-    legacy = base / METADATA_PATHS[name]
     canonical = base / 'metadata' / name
+    # This server-only control must never join the exchanged METADATA_PATHS.
+    if name == 'auto_update_pause.json':
+        return canonical
+    legacy = base / METADATA_PATHS[name]
     return legacy if not canonical.exists() and legacy.exists() else canonical
 
 

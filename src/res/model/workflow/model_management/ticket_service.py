@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
                 except CodeBusy:
                     return 0
             else:
-                service_tick(config)
+                service_tick(config, management_context(config))
         except BlockingIOError:
             return 0
         except (OSError, ValueError, KeyError) as exc:

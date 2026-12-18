@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -85,6 +86,22 @@ class IterateFetchResumeTest(unittest.TestCase):
         result = self._fetcher(_pages(0, 10)).fetch()
         self.assertTrue(result.empty)
         self.assertEqual(list(result.columns), ['page', 'value'])
+
+    def test_all_null_page_keeps_float_values_and_missing_rows_without_warning(self):
+        rows = list(enumerate([1.25, 2.5, None, None, None, 8.75, 9.75]))
+
+        def api(offset, limit, **kwargs):
+            frame = pd.DataFrame(rows[offset:offset + limit], columns=['page', 'amount']).assign(unreported=None)
+            if not frame.empty and frame.amount.isna().all():
+                frame['amount'] = pd.NA
+            return frame
+
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', FutureWarning)
+            result = self._fetcher(api, limit=3, max_fetch_times=10).fetch()
+
+        expected = api(0, len(rows))
+        pd.testing.assert_frame_equal(result, expected)
 
     def test_api_error_retries_the_failed_offset(self):
         limit = 10

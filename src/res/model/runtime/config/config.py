@@ -164,7 +164,7 @@ class BaseModelConfig(Base.BoundLogger , Base.CacheProps):
             self.check_astgnn_base_config()
         elif self.model_module == 'master':
             self.check_master_config()
-        elif self.model_module in ('stock_jepa', 'stock_jepa_full'):
+        elif self.model_module in ('stock_jepa', 'stock_jepa_full', 'stock_jepa_rank'):
             self.check_stock_jepa_config()
         nn_category = AlgoModule.nn_category(self.model_module)
         

@@ -9,6 +9,14 @@
 3. 区分首次披露、正式重述和供应商错误。首次披露及每次确认的重述分别保存。后来公告列出的历史比较数，只能用于该公告已可用的查询，除非同时找到更早披露该数值的证据。供应商日期、财报期末日和 `update_flag` 都需要结合原始公告核实。单凭代码新旧、候选值顺序或看起来更合理的数值不足以确认。
 4. 若现有 PIT 对账已能用当时可见的同口径报表唯一匹配，保留该结果即可。需要补足证据时，继续保留候选值和待查原因，让未消解的冲突在查询中保持缺失。若已有证据表明某日起必须显式屏蔽该字段，使用 `unresolved`。确认公告撤回该字段时使用 `withdrawn`。两者在当前读取器中都保持缺失，直到后续有效版本出现。
 
+### 自由现金流和每股营收
+
+自算现金流的冲突日志列出原表、字段和候选值。复查同一实际披露日、同一优先级的合并报表时，按[现金流计算规则](../modules/data_pipeline.md#financial-statement-singletons-loaderfinancial_datapy)核对利润表与筹资明细。利息费用正负号相反、不同披露版本之间的空值和明确撤回的字段均不能直接补齐。字段级修正需要与对应报表的实际披露日对齐。
+
+益方生物 2021 年一季度合并利润表把利息支出以括号列示。附注确认其为租赁负债利息支出，项目按正的费用金额入库，再用于计算公式的扣减项。所得税费用按同一报告的调节表确认为零。见[益方生物补充](../../.resources/default_data/supplement/financial/income/688382.json)。
+
+复查每股营收时，检查更正公告涵盖的全部年度。供应商新旧代码有时都返回重述后的数，原始值会被提前覆盖，即使没有冲突告警也要核对。参见[科达自控 2023 年的两个版本](../../.resources/default_data/supplement/financial/indicator/920932.json)。仅营业收入重述时，按[每股指标对账规则](../modules/factor_engine.md)检查原股本是否仍可用。
+
 ## `supplement` 入库要求
 
 ### 按证券归档，按报告期读取
@@ -34,7 +42,7 @@
 2. 比对原始分区和 PIT 查询结果。仅整理文件布局时，比对迁移前后的完整记录、字段排除和可用事件，已存产物只在输入或输出实际变化时才需要回放。运行财务补充和维护回归。
 
    ```bash
-   .venv/bin/python -m unittest tests.test_financial_supplements tests.automation.test_financial_replay
+   .venv/bin/python -m unittest tests.test_financial_supplements tests.test_free_cash_flow tests.test_financial_reconciliation tests.automation.test_financial_replay
    ```
 
 3. 若已发布的因子、CNE5 风险数据、残差、标签或 DataBlock 受影响，确认直接依赖和滚动窗口，按存量产物冻结受影响范围。在连续维护配置中登记历史修复任务，保留稳定的任务 ID、阶段 ID 和数据修订标识，按项目规则持久化进度和回执。发布后对比修复前后输出，并抽查范围外日期。参见[连续维护配置](../../configs/automation/continuous.yaml)与[回放运行手册](../../configs/automation/README.md#continuous-data-maintenance)。

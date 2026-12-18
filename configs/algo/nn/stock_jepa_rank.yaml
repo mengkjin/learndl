@@ -1,0 +1,6 @@
+hidden_dim: 64
+dropout: 0.1
+ema_decay: 0.99
+jepa_weight: 0.1
+spread_weight: 0.02
+num_output: [1]

@@ -37,7 +37,7 @@ SAMPLE_DELAY_SECONDS = 180
 
 def category_request(params):
     if 'keywords' not in params:
-        return None, None
+        return None, None, []
     keywords = json.loads(params['keywords'])
     if not isinstance(keywords, list) or len(keywords) > MAX_KEYWORDS or any(
             not isinstance(word, str) or not word.strip() or len(word.strip()) > 64 for word in keywords):
@@ -48,7 +48,14 @@ def category_request(params):
     category = int(params['category']) if 'category' in params else None
     if category is not None and not -1 <= category <= len(keywords):
         raise ValueError('Invalid task category')
-    return keywords, category
+    order = list(range(len(keywords) + 1))
+    if 'category_order' in params:
+        requested = json.loads(params['category_order'])
+        if (not isinstance(requested, list) or len(requested) != len(order)
+                or any(type(index) is not int for index in requested) or sorted(requested) != order):
+            raise ValueError('Invalid task category order')
+        order = requested
+    return keywords, category, order
 
 
 def group_display_names(names, groups):
@@ -210,7 +217,7 @@ class TaskCenter:
             cutoff = time.time() - seconds
             end_from = cutoff if end_from is None else max(cutoff, end_from)
         filters = TaskFilters(params.get('script', '').strip(), start, (end_from, end_before))
-        keywords, category = category_request(params)
+        keywords, category, category_order = category_request(params)
         if keywords is not None:
             filters = replace(filters, keywords=keywords)
 
@@ -236,8 +243,10 @@ class TaskCenter:
         local_statuses = statuses if finished else {'running'}
         counts = dict.fromkeys(sorted(TERMINAL), 0)
         category_counts = [0] * (len(keywords) + 1) if keywords is not None else None
+        category_latest = [0.] * len(category_order)
         if category_counts is not None and include_local:
-            category_counts = self.repository.category_counts(local_statuses, local_filters, grouped=grouped)
+            category_counts, category_latest = self.repository.category_summary(
+                local_statuses, local_filters, grouped=grouped, by_end=finished)
 
         def order(row):
             timestamp = row.get('end_time' if finished else 'start_time') or 0
@@ -275,11 +284,14 @@ class TaskCenter:
                 if category_counts is not None:
                     index = host_filters.category_of(task_id, row['script'], parts, cmd=row.get('cmd'))
                     category_counts[index] += 1
+                    category_latest[index] = max(category_latest[index], order(summary)[0])
                     summary['category'] = index
                 remote_rows.append(summary)
 
+        if params.get('category_recent') == '1':
+            category_order.sort(key=category_latest.__getitem__, reverse=True)
         if category_counts is not None and category is None:
-            category = next((index for index, count in enumerate(category_counts) if count), -1)
+            category = next((index for index in category_order if category_counts[index]), -1)
         rows = [row for row in remote_rows if (category_counts is None or row['category'] == category)
                 and (cursor is None or order(row) < cursor)]
         more_local = False
@@ -346,7 +358,7 @@ class TaskCenter:
                     business.append(dict(snapshot, id=host['id'], name=host['name']))
         result['business_schedule'] = business
         if category_counts is not None:
-            result.update(categories=category_counts, active_category=category)
+            result.update(categories=category_counts, active_category=category, category_order=category_order)
         return result
 
     def local_training_names(self, host, attempts, grouped):
@@ -356,9 +368,14 @@ class TaskCenter:
         parents = {part['task_id']: task.task_id for task in groups for part in task.parts
                    if task.task_id.startswith('managed:scheduler:') and part['task_id'] != task.task_id}
         for task in attempts:
+            production = training_titles.is_production_update_script(task.script)
+            if production and task.is_active:
+                continue
+
             def read(paused):
                 detail = self.repository.get_task(task.task_id)
-                return training_titles.read_local_evidence(output_sources(detail), paused=paused) if detail else ('', '')
+                return training_titles.read_local_evidence(
+                    output_sources(detail), paused=paused, production=production) if detail else ('', '')
 
             self.training.observe(host, task_summary(task), parents.get(task.task_id), read)
         return group_display_names(self.training.titles(host), ((task.task_id, task.parts) for task in groups))
@@ -430,9 +447,10 @@ class TaskCenter:
             if include_archive and self.archive is not None:
                 for entry in self.archive.entries():
                     host, entries = archived.setdefault(task_key(entry.host), (entry.host, {}))
-                    entries[entry.task['task_id']] = entry.task
+                    entries[entry.task['task_id']] = entry
             for identity in sorted(snapshots.keys() | archived.keys()):
-                host, history = archived.get(identity, (None, {}))
+                host, entries = archived.get(identity, (None, {}))
+                history = {key: entry.task for key, entry in entries.items()}
                 root, packet = snapshots.get(identity, (None, {'host': host, 'tasks': [], 'version': 2}))
                 current = {task['task_id']: task for task in packet['tasks']}
                 if root is not None:
@@ -475,7 +493,10 @@ class TaskCenter:
                     )
                     for task in tasks:
                         task_id = task['task_id']
-                        if not training_titles.is_schedule_script(task['script']):
+                        production = training_titles.is_production_update_script(task['script'])
+                        if production and summaries[task_id]['status'] not in TERMINAL:
+                            continue
+                        if not production and not training_titles.is_schedule_script(task['script']):
                             continue
                         if owned and task_id in local_attempt_ids:
                             continue
@@ -484,17 +505,22 @@ class TaskCenter:
                             self.training.observe(packet['host'], summaries[task_id], parents.get(task_id),
                                                   evidence=evidence)
                             continue
-                        if task_id not in current:
+                        if task_id not in current and not (production and task_id in entries):
                             continue
 
                         def read(paused):
+                            location = root
                             manifest = task
-                            if packet['version'] == 2:
+                            if task_id not in current:
+                                location = entries[task_id].path
+                                manifest = self.remote_cache.document(location, member=MANIFEST)
+                            elif packet['version'] == 2:
                                 manifest = self.remote_cache.document(root / 'tasks' / task_key(task_id) / MANIFEST)
                             if not manifest or not (end := manifest.get('offset')):
                                 return '', ''
-                            head = self.remote_cache.text(root, manifest, 0, min(end, training_titles.HEAD_BYTES))
-                            tail = self.remote_cache.text(root, manifest, max(0, end - training_titles.TAIL_BYTES), end) if paused else ''
+                            head = self.remote_cache.text(location, manifest, 0, min(end, training_titles.HEAD_BYTES))
+                            tail = (self.remote_cache.text(location, manifest, max(0, end - training_titles.TAIL_BYTES), end)
+                                    if paused or production else '')
                             return head, tail
 
                         self.training.observe(packet['host'], summaries[task_id], parents.get(task_id), read)

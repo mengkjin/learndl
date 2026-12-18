@@ -256,7 +256,11 @@ next stored session's regression and residuals before closing the date.
 The replay imports the previous 920985 exposure and regression receipts,
 including exposures still awaiting a regression. Additional replay ranges
 limit output dates while retaining historical inputs for calculations.
-Durable write intents survive an interruption between publications. Rebuild
+Durable write intents survive an interruption between publications. Across
+replay revisions, a new exposure write invalidates the earlier next-session
+regression. A risk receipt remains valid only if it follows all published
+regressions in its 504-session window. Keep the original ledger so a restart
+can compare publication order and skip unaffected dates. Rebuild
 affected 504-session covariance and specific-risk windows, residual factors,
 announcement returns, 5/10/20-session residual labels and corresponding
 `style`, `y` and `y_lag0` blocks. Price returns remain intact.
@@ -273,6 +277,17 @@ daily PIT disclosures starting at 2018Q3. The existing calculation
 start dates depend on the relevant quarterly, TTM and rank windows.
 Predecessor vendor-recovery receipts can be retained for audit. No supplier
 FCFE coverage gate applies to the new stage.
+
+The December 16 disclosure corrections use `fcfe_values` v2,
+`reviewed_values` v3 and `exposure` v3. The ordinary `values` inventory
+and its item receipts remain valid. The reviewed pass includes `cfo_cf_qtr`
+from 2023-04-28 and stored income-tax factors from 2022-07-06 for the
+reviewed InventisBio disclosure. Growth uses the dated revenue-per-share versions for
+920819 and 920932. The new exposure contract propagates to risk, labels,
+residuals, statistics and DataBlocks. Residual dates are frozen again
+against stored outputs at the residual stage. Earlier factor and label
+publication intents within scope still feed downstream rebuilds even if
+the latest comparison finds identical values. Do not reset the ledger.
 
 The `reviewed_values` stage folds the December 14 leverage-factor
 corrections and the inventory and R&D supplement effects into the same replay.
@@ -601,6 +616,22 @@ absent). Unrelated training code or data changes do not trigger reruns. Completi
 uses status and configuration version only; deleting or renaming a recorded model
 directory does not invalidate completion. Use a rerun mark or explicit reset to
 request another attempt.
+
+Set the optional top-level `min_code_version` to defer idle training for an
+entire worklist file until the running project code reaches that version.
+
+```yaml
+min_code_version: '0.7.34'
+fit:
+  - example_schedule
+```
+
+Watchdog skips the waiting entries and can select work from other files.
+The idle runner checks again before training, including for `force: true`.
+`worklist-status` shows the required and current code versions while waiting.
+Once the requirement is met, normal polling can admit the worklist. Manual
+worklist runs and checkpoint continuations of already admitted fits keep their
+existing behavior.
 
 A worklist entry with `resume: true` can set `resume_build` with the canonical
 `model` name, published build `name`, and `fingerprint`. It must find that saved
@@ -1429,6 +1460,10 @@ RL 实验、非生产模型更新的顺序调度。
 相关下游等必要的上游产物写入成功后才能开始。上游锁暂时不可用时保留原恢复票据和模型身份。
 检测到循环时停止生产与非生产自动更新及自动续跑，并显示完整依赖链。
 生产批次在安全检查点停止，下一次生产批次从已保存的节点和评估记录重新对齐。
+
+在项目台[模型管理](../../runs/artifact_exchange/README.md#服务器模型管理工单)中停更某个构建，
+服务器将指纹写入 `metadata/auto_update_pause.json`。停更仅排除该构建的非生产自动追赶和自动续跑，
+保留手工操作及 worklist。恢复完整归档后默认停更。重新开启仍需满足首次 fit、短测策略和输入检查。
 
 非生产候选清单在 training worker 之间复用。数据批次变化后在可调度时检查全库，同日的迟到
 输入和收益标签每小时只复查可能受影响的模型。忙碌时顺延到下一次可以选择非生产任务，只补查一次。

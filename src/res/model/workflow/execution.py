@@ -177,6 +177,7 @@ class ScheduleWorklist:
                         continue
                     resume_ticket = ticket if ticket and ticket['worklist']['name'] == schedule_name else None
                     if message := WorklistState.wait_reason(worklist, schedule_name, entry,
+                                                           automatic=automatic_source,
                                                            continuing=resume_ticket is not None):
                         if self.kwargs.get('only_schedule'):
                             raise AutomaticDeferred(message)

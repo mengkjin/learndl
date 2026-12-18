@@ -21,6 +21,13 @@ __all__ = ['ModelUpdateTest']
 
 
 class ModelUpdateTest(TestCase):
+    def setUp(self):
+        from src.proj import PATH
+
+        # Admission reads and refreshes the dependency snapshot for the test models.
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(PATH, 'runtime', root))
+
     def test_failed_fit_requires_formal_recovery_across_the_original_grid(self):
         from src.proj import PATH
 

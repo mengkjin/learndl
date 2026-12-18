@@ -208,6 +208,10 @@ class FinancialSupplements:
                 supplemental[column] = supplemental[column].astype(frame[column].dtype)
         return pd.concat([frame, supplemental], ignore_index=True)
 
+    def reviewed_fields(self, table: str, fields: tuple[str, ...]) -> Iterator[str]:
+        """Skip unreviewed inputs when constructing multi-field snapshots."""
+        return (field for field in fields if (table, field) in self._fields)
+
     def field_rows(self, table: str, field: str, quarters: tuple[int, ...]) -> pd.DataFrame:
         """Only include overrides for the queried field in the PIT selection."""
         rows = self._fields.get((table, field))

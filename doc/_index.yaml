@@ -91,6 +91,7 @@
     - src/data/loader/financial_supplements.py
     - configs/automation/continuous.yaml
     - tests/data/test_financial_supplements.py
+    - tests/data/test_free_cash_flow.py
 
 - doc: src/res/factor/fmp/annual_inputs.md
   sources:
@@ -138,17 +139,22 @@
     - src/data/preprocess/jepa.py
     - src/res/algo/nn/model/base.py
     - src/res/algo/nn/model/stock_jepa.py
+    - src/res/algo/nn/model/stock_jepa_rank.py
+    - src/res/model/runtime/metric/functions.py
     - src/res/algo/registry.py
     - src/res/model/runtime/config/config.py
     - src/res/model/runtime/config/validation.py
     - src/res/model/runtime/data/data_module.py
     - src/res/model/runtime/trainer/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
+    - configs/algo/nn/stock_jepa_rank.yaml
+    - configs/schedule/worklists/jepa_rank.yaml
     - configs/schedule/current/stock_jepa/
     - tests/models/test_stock_jepa.py
     - tests/models/test_stock_jepa_pilot.py
     - tests/models/test_jepa_data.py
     - tests/models/test_jepa_prior.py
+    - tests/models/test_stock_jepa_rank.py
 
 - doc: doc/modules/master.md
   sources:
@@ -173,6 +179,7 @@
     - src/res/model/runtime/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
+    - configs/schedule/worklists/master_day_round1.yaml
     - tests/models/test_master_alpha.py
     - tests/models/test_master_ohlcv.py
     - tests/models/test_master_features.py
@@ -263,6 +270,8 @@
     - src/ops/rollback/preprocess.py
     - src/ops/rollback/transaction.py
     - src/api/pkgs/data.py
+    - src/data/crawler/announcement/
+    - src/proj/util/web/proxy/
     - src/data/update/
     - src/data/util/prices/
     - src/data/maintenance/

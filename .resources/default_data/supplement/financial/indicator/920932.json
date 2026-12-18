@@ -1,0 +1,60 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920932,
+        "end_date": 20221231,
+        "ann_date": 20230425
+      },
+      "published_at": "2023-04-24",
+      "source": "原年报合并利润表，2022 年营业收入 346558718.29 元 / 年报期末股本 76722500 股，保留四位小数 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9056713&stockid=920932",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.517
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920932,
+        "end_date": 20221231,
+        "ann_date": 20250430
+      },
+      "published_at": "2025-04-29",
+      "source": "2025-057 前期差错更正公告，合并营业收入更正后金额，2022 年营业收入 344993641.50 元 / 年报期末股本 76722500 股，保留四位小数 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11080354&stockid=920932 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9056713&stockid=920932",
+      "fields": {
+        "revenue_ps": {
+          "value": 4.4966
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920932,
+        "end_date": 20231231,
+        "ann_date": 20240423
+      },
+      "published_at": "2024-04-22",
+      "source": "原年报合并利润表，2023 年营业收入 440296823.43 元 / 年报期末股本 77280000 股，保留四位小数 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10032754&stockid=920932",
+      "fields": {
+        "revenue_ps": {
+          "value": 5.6974
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920932,
+        "end_date": 20231231,
+        "ann_date": 20250430
+      },
+      "published_at": "2025-04-29",
+      "source": "2025-057 前期差错更正公告，合并营业收入更正后金额，2023 年营业收入 426137262.04 元 / 年报期末股本 77280000 股，保留四位小数 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11080354&stockid=920932 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10032754&stockid=920932",
+      "fields": {
+        "revenue_ps": {
+          "value": 5.5142
+        }
+      }
+    }
+  ]
+}

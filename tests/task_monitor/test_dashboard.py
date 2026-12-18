@@ -296,6 +296,61 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual({row['task_id']: row['display_name'] for row in page['tasks']},
                          {str(i): 'example_model' for i in range(3)})
 
+    def test_production_batch_titles_use_local_logs_and_synced_script_parts(self):
+        end = time.time()
+        script = '1_autorun/6_production_model_update.py'
+        db = self.root / 'production.sqlite'
+        _create_database(db, [
+            ('local-update', script, '', end - 2, 'complete', 'script', None, end - 2, end, 0, None, None),
+            ('no-model', script, '', end - 1, 'skipped', 'script', None, end - 1, end, 0, None, None),
+        ])
+        log = self.root / 'production.md'
+        log.write_text('log entry\n' * 4000 + 'Updated models: nn@gru@local_model\n', encoding='utf-8')
+        with sqlite3.connect(db) as connection:
+            connection.execute('INSERT INTO task_exit_files(task_id, file_path) VALUES (?, ?)', ('local-update', str(log)))
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        self.remote_log.write_text('Acquired training lock after 0.0s. Due models: nn@gru@remote_a, nn@gru@remote_b\n'
+                                   'Model Name : remote_a\nModel Name : remote_b\n', encoding='utf-8')
+        child = dict(self.remote_task, script=script, start_time=end - 2, status='complete', end_time=end)
+        parent_id = 'managed:scheduler:production'
+        parent = dict(child, task_id=parent_id, script='production_model_update',
+                      linked_ids=[child['task_id']], log=None)
+        self.publisher.tick([child, parent])
+        query = dict(view='combined', keywords=json.dumps(['production_model_update']))
+        page = self.get_json('/api/finished', query=query)
+        self.assertEqual(page['categories'], [3, 0])
+        self.assertEqual({row['task_id']: row['display_name'] for row in page['tasks']}, {
+            'local-update': 'nn@gru@local_model', parent_id: 'nn@gru@remote_a, nn@gru@remote_b', 'no-model': None,
+        })
+        page = self.get_json('/api/finished', query=dict(query, script='remote_b'))
+        self.assertEqual([row['task_id'] for row in page['tasks']], [parent_id])
+
+    def test_category_latest_merges_filtered_local_and_remote_completion_times(self):
+        now = time.time()
+        db = self.root / 'latest.sqlite'
+        _create_database(db, [
+            (str(i), script, '', now - 90, 'complete', 'script', None, now - 90, now - age, 0, None, None)
+            for i, (script, age) in enumerate([('alpha.py', 60), ('weekly.py', 30), ('alpha.py', 40), ('misc.py', 70)])
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        self.publisher.tick([dict(self.remote_task, script='alpha.py', start_time=now - 100,
+                                  status='complete', end_time=now - 10)])
+        query = dict(view='combined', keywords=json.dumps(['weekly', 'alpha']), category_order='[1,0,2]',
+                     category_recent='1')
+        with patch('src.api.task_monitor.web_api.PAGE_SIZE', 1):
+            page = self.get_json('/api/finished', query=query)
+            self.assertEqual(page['category_order'], [1, 0, 2])
+            self.assertEqual(page['active_category'], 1)
+            self.assertEqual(page['tasks'][0]['host_id'], self.host)
+            docked = self.get_json('/api/finished', query=dict(query, category=0))
+            self.assertEqual(docked['category_order'], [1, 0, 2])
+            self.assertEqual(docked['active_category'], 0)
+            local = self.get_json('/api/finished', query=dict(query, computer='local'))
+            self.assertEqual(local['category_order'], [0, 1, 2])
+            self.assertEqual(local['active_category'], 0)
+            custom = self.get_json('/api/finished', query=dict(query, category_recent='0', category_order='[2,1,0]'))
+            self.assertEqual(custom['active_category'], 2)
+
     def test_category_counts_and_pagination_cover_all_filtered_tasks(self):
         end = time.time()
         db = self.root / 'categories.sqlite'
@@ -319,6 +374,42 @@ class DashboardTest(unittest.TestCase):
         collapsed = self.get_json('/api/finished', query=dict(query, category=-1))
         self.assertEqual(collapsed['tasks'], [])
         self.assertEqual(collapsed['total'], 53)
+
+    @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
+    def test_browser_category_sort_modes_and_custom_order_persist(self):
+        now = time.time()
+        db = self.root / 'browser-order.sqlite'
+        _create_database(db, [
+            (str(index), script, '', now - 60, 'complete', 'script', None, now - 60, now - age, 0, None, None)
+            for index, (script, age) in enumerate([('weekly_update.py', 15), ('daily_update.py', 25), ('misc.py', 5)])
+        ])
+        self.center.repository = TaskMonitorRepository(db, self.root / 'runtime')
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ['LEARNDL_TEST_BROWSER'])
+            page = browser.new_page()
+            page.add_init_script("""localStorage.setItem('learndl-tasks-category-keywords',
+                '["weekly_update","daily_update"]')""")
+            page.goto(self.base + '/finished?lang=en')
+            page.locator('#settings > summary').click()
+            sort = page.locator('#category-sort')
+            expect(sort).to_be_hidden()
+            page.locator('#list-view').select_option('category')
+            headers = page.locator('.category-toggle span:first-child')
+            expect(headers).to_have_text([re.compile(name) for name in ('daily_update', 'weekly_update', 'Other')])
+            sort.select_option('latest')
+            expect(headers).to_have_text([re.compile(name) for name in ('Other', 'weekly_update', 'daily_update')])
+            sort.select_option('custom')
+            page.locator('#custom-category-order').get_by_role('button', name='Move up Other').click()
+            expect(headers).to_have_text([re.compile(name) for name in ('daily_update', 'Other', 'weekly_update')])
+            page.reload()
+            expect(headers).to_have_text([re.compile(name) for name in ('daily_update', 'Other', 'weekly_update')])
+            page.locator('#settings > summary').click()
+            expect(sort).to_have_value('custom')
+            sort.select_option('default')
+            expect(headers).to_have_text([re.compile(name) for name in ('daily_update', 'weekly_update', 'Other')])
+            page.locator('#list-view').select_option('flat')
+            expect(sort).to_be_hidden()
+            browser.close()
 
     @unittest.skipUnless(os.environ.get('LEARNDL_TEST_BROWSER'), 'set LEARNDL_TEST_BROWSER to run Chrome verification')
     def test_browser_categories_keep_pages_and_share_settings(self):

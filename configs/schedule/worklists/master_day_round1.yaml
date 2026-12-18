@@ -1,0 +1,17 @@
+min_code_version: '0.8.0'
+fit:
+  - master/master_day_ms_ungated
+  - master/master_day_ms_polar
+  - master/master_day_ms_top
+  - master/master_day_ms_softtop
+  - master/master_day_ms_capped
+  - master/master_day_ms_long
+  - master/master_day_ms_recent
+  - master/master_day_alpha360_ungated
+
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false

@@ -33,6 +33,18 @@
             <option value="category" data-label="categoryList">按类别</option>
           </select>
         </label>
+        <label id="category-sort-setting" class="monitor-field" hidden>
+          <span data-label="categorySort">类别排序</span>
+          <select id="category-sort">
+            <option value="latest" data-label="recentCategories">最新完成</option>
+            <option value="default" data-label="defaultOrder">默认顺序（按英文）</option>
+            <option value="custom" data-label="customOrder">自定义顺序</option>
+          </select>
+        </label>
+        <details id="custom-category-settings" open hidden>
+          <summary data-label="editCategoryOrder">调整类别顺序</summary>
+          <ol id="custom-category-order" class="category-settings-list"></ol>
+        </details>
         <label class="monitor-field">
           <span data-label="outputStyle">输出样式</span>
           <select id="style">
@@ -42,7 +54,7 @@
         </label>
         <details id="category-settings">
           <summary data-label="categoryKeywords">分类关键词</summary>
-          <ol id="category-keywords"></ol>
+          <ol id="category-keywords" class="category-settings-list"></ol>
           <form id="add-keyword" class="actions">
             <input id="new-keyword" type="text" maxlength="64" required aria-label="关键词">
             <button type="submit" data-label="addKeyword">添加</button>

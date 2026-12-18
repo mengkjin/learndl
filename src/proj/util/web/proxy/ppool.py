@@ -7,7 +7,7 @@ import time
 
 from datetime import datetime , timedelta
 from typing import Literal , TypeAlias
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from src.proj.core import lit
 from src.proj.env import Proj
@@ -33,23 +33,26 @@ class WorkingProxies(BoundLogger):
     @classmethod
     def get(
         cls, target_url: str , start_with: Iterable[strProxy] = () , * , 
-        min_count: int = 5, max_round: int = 3 , timeout: float = 10.0, workers: int = 50 , 
-        dummy: bool = False, go_with_cached_proxies: bool = False, detail_level: DetailLevel = 'all'
+        min_count: int = 5, max_round: int | None = None, timeout: float = 10.0, workers: int = 50,
+        dummy: bool = False, go_with_cached_proxies: bool = False, detail_level: DetailLevel = 'all',
+        fresh: bool = False,
     ) -> ProxySet:
         """
-        return the list of available proxy URLs; with in-process short-term cache to avoid hitting the free proxy site for each failed task.
-        if force_refresh is True, ignore the expired cache.
+        Find verified proxy URLs. Fresh discovery skips the previous pool and earlier candidates.
         """
         if target_url == 'test':
             return cls.TEST_PROXIES
         
         cls.logger.stdout(f'Get working proxies for {target_url}' + (f' with dummy verification' if dummy else '') , idt = 1, vb_level = 0 if detail_level in ['all' , 'simple'] else 'max')
         finder = ProxyFinder()
-        finder_use_cache = True
+        finder_use_cache = not fresh
+        if max_round is None:
+            max_round = 5 if fresh else 3
+        seen_endpoints = {(proxy.host.casefold(), proxy.port) for proxy in ProxySet(start_with)} if fresh else set()
         timer_vb_level = 1 if detail_level == 'all' else 'max'
-        for _ in range(2):
+        for _ in range(1 if fresh else 2):
             verified_proxies = ProxySet()
-            for round in range(max_round + 1):
+            for round in range(1 if fresh else 0, max_round + 1):
                 prefix = f'Round {round} '
                 if len(verified_proxies) >= min_count:
                     break
@@ -63,7 +66,21 @@ class WorkingProxies(BoundLogger):
                         # for a url, the first time to find proxies can use cache of other urls, but the next time should not use cache
                         cands = finder.find(use_cache=finder_use_cache)
                         finder_use_cache = False
-                    timer.add_key_suffix(f', get {len(cands)} new proxies')
+                    timer.add_key_suffix(f', get {len(cands)} proxy candidates')
+                if fresh:
+                    new_candidates: list[Proxy] = []
+                    for proxy in cands:
+                        endpoint = (proxy.host.casefold(), proxy.port)
+                        if endpoint in seen_endpoints:
+                            continue
+                        seen_endpoints.add(endpoint)
+                        new_candidates.append(proxy)
+                    cls.logger.stdout(
+                        f'Proxy refresh {target_url} round {round}/{max_round}: '
+                        f'{len(cands)} candidates, {len(cands) - len(new_candidates)} repeats, '
+                        f'{len(new_candidates)} new', idt=1, vb_level=0,
+                    )
+                    cands = ProxySet(new_candidates)
                 if go_with_cached_proxies and round == 0:
                     return cands
                 else:
@@ -161,12 +178,14 @@ class ProxyStatsSetURL(ProxyStatsSet , BoundLogger):
             return False
         return self.valid_count > 0
 
-    def refresh_proxies(self , go_with_cached_proxies: bool = False , detail_level: DetailLevel = 'all'):
+    def refresh_proxies(self, go_with_cached_proxies: bool = False, detail_level: DetailLevel = 'all',
+                        *, fresh: bool = False):
         """Discover new working proxies and replace the invalid ones in the pool."""
         old_proxies = [proxy for proxy in self.proxies if proxy.invalid]
         new_proxies = [
             ProxyStats(proxy) for proxy in 
-            WorkingProxies.get(self.url, self.proxies , go_with_cached_proxies = go_with_cached_proxies , detail_level = detail_level)
+            WorkingProxies.get(self.url, self.proxies, go_with_cached_proxies=go_with_cached_proxies,
+                               detail_level=detail_level, fresh=fresh)
         ]
         self.proxies = list(set(old_proxies + new_proxies))
         self.refresh_time = datetime.now()
@@ -410,12 +429,13 @@ class AsyncProxyPool(BoundLogger):
     def num_proxies(self) -> dict[str, int]:
         return {url: len(self.proxies[url]) for url in self.target_urls}
 
-    async def acquire_async(self, url: str, *, wait: bool = True) -> ProxyStats | None:
+    async def acquire_async(self, url: str, *, wait: bool = True,
+                            previously_tried: Collection[str] = ()) -> ProxyStats | None:
         async with self.condition:
             while True:
                 if not self.proxies[url].check_validity():
                     return None
-                if proxy := self.proxies[url].pick_one():
+                if proxy := self.proxies[url].pick_one(previously_tried=previously_tried):
                     return proxy
                 if not wait:
                     return None
@@ -461,6 +481,7 @@ class AsyncAdaptiveProxyPool(AsyncProxyPool):
             proxy_set = self.proxies[url]
             if not proxy_set.valid_count:
                 # As with initial warmup, query provider discovery serially across URLs.
-                await asyncio.to_thread(proxy_set.refresh_proxies, detail_level='simple')
+                await asyncio.to_thread(proxy_set.refresh_proxies, detail_level='simple', fresh=True)
+                self.logger.stdout(f'Proxy refresh {url}: {proxy_set.valid_count} usable proxies', vb_level=0)
                 async with self.condition:
                     self.condition.notify_all()

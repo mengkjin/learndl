@@ -48,6 +48,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 ## Model training
 - 自动更新非生产模型前核实构建的正式 fit 完成凭据。修复训练异常后逐项核查失败的 worklist 和重试资格，见[首次训练与更新](doc/workflows/training_run.md#非生产模型的首次训练与更新)。
+- 通过[模型管理工单](runs/artifact_exchange/README.md#服务器模型管理工单)按构建指纹管理停更、归档、作废与删除。完整恢复后默认停更。作废不可恢复，保留删除凭据，避免旧同步包重建副本。
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
 - For idle training that needs a historical repair, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](configs/automation/continuous.yaml). See [worklist prerequisites](configs/automation/README.md#idle-worklist-training).
 - Do not instantiate NN/boost classes directly; go through `AlgoModule` / `ModelAPI`.

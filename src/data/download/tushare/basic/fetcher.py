@@ -315,10 +315,11 @@ class TushareIterateFetcher(Base.BoundLogger):
         if not page.columns.equals(previous.columns):
             raise ValueError(f'{self}: inconsistent page columns at offset={offset}')
         if self.overlap:
+            left = previous.tail(1).reset_index(drop=True).astype(object)
+            right = page.head(1).reset_index(drop=True).astype(object)
             try:
-                pd.testing.assert_frame_equal(previous.tail(1).reset_index(drop=True),
-                                              page.head(1).reset_index(drop=True),
-                                              check_dtype=False, check_exact=True)
+                pd.testing.assert_frame_equal(left.where(left.notna(), None),
+                                              right.where(right.notna(), None), check_exact=True)
             except AssertionError as exc:
                 raise ValueError(f'{self}: unstable or ignored offset={offset}') from exc
 
@@ -355,6 +356,29 @@ class TushareIterateFetcher(Base.BoundLogger):
     @staticmethod
     def _digest(page: pd.DataFrame):
         return sha256(pd.util.hash_pandas_object(page, index=False).to_numpy().tobytes()).digest()
+
+    @staticmethod
+    def _concat_pages(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        """Keep floating fields numeric when a page contains only nulls for that field."""
+        if len(frames) == 1:
+            return frames[0].reset_index(drop=True)
+        empty_columns = [frame.isna().all() for frame in frames]
+        empty_fields = set().union(*(empty.index[empty] for empty in empty_columns))
+        float_dtypes: dict[str, np.dtype] = {}
+        for field in empty_fields:
+            observed = [frame[field].dtype for frame, empty in zip(frames, empty_columns) if not empty[field]]
+            if observed and all(isinstance(dtype, np.dtype) and dtype.kind in 'iuf' for dtype in observed):
+                dtype = np.result_type(*observed)
+                if dtype.kind == 'f':
+                    float_dtypes[field] = dtype
+        for i, (frame, empty) in enumerate(zip(frames, empty_columns)):
+            replacements = {field: dtype for field, dtype in float_dtypes.items()
+                            if empty[field] and frame[field].dtype != dtype}
+            if replacements:
+                frames[i] = frame.copy(deep=False)
+                for field, dtype in replacements.items():
+                    frames[i][field] = np.full(len(frame), np.nan, dtype=dtype)
+        return pd.concat(frames, ignore_index=True)
 
     def fetch(self) -> pd.DataFrame:
         """Keep raw pages for boundary validation and remove only verified overlaps."""
@@ -398,8 +422,7 @@ class TushareIterateFetcher(Base.BoundLogger):
         self.remove_path()
         if not pages:
             return page
-        return pd.concat([frame.iloc[self.overlap if i else 0:] for i, frame in enumerate(pages.values())],
-                         ignore_index=True)
+        return self._concat_pages([frame.iloc[self.overlap if i else 0:] for i, frame in enumerate(pages.values())])
 
 
 class TushareFetcher(Base.BoundLogger , metaclass=TushareFetcherMeta):

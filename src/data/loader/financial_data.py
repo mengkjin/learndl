@@ -33,7 +33,9 @@ from src.data.util import INFO
 from .access import DateDataAccess
 from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for, uses_period_end_shares
 from .financial_supplements import FinancialSupplements
-from .free_cash_flow import CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_FIELDS, free_cash_flow
+from .free_cash_flow import (
+    CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_EVIDENCE, INCOME_FIELDS, free_cash_flow, resolve_input_tie,
+)
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
@@ -55,8 +57,12 @@ _FREE_CASH_FIELDS = frozenset(('fcf', 'fcff', 'fcfe'))
 
 
 @lru_cache(maxsize=2048)
-def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int):
-    Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced}')
+def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int, values: tuple[str, ...]):
+    Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced} candidates={values}')
+
+
+def _candidate_values(values: pd.Series) -> tuple[str, ...]:
+    return tuple(sorted({'null' if pd.isna(value) else str(value) for value in values}))
 
 
 class _QuarterWindow(BaseIndexer):
@@ -110,8 +116,8 @@ def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.Dat
     return group.assign(opening_capital=group.secid.map(visible.invest_capital.droplevel('end_date')))
 
 
-def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.DataFrame:
-    """Select the value available at the cutoff and record unresolved field conflicts."""
+def _latest_filings(rows: pd.DataFrame, date: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Keep all top-priority candidates and the visible history needed to break ties."""
     rows = rows.loc[rows.ann_date.le(date) & rows.secid.ge(0)]
     if FDataAccess.supplements is not None:
         rows = FDataAccess.supplements.alias(rows, date)
@@ -119,6 +125,12 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1))
     latest = rows.loc[rows.ann_date.eq(rows.groupby(_PIT_KEYS, sort=False).ann_date.transform('max'))]
     latest = latest.loc[latest['_flag'].eq(latest.groupby(_PIT_KEYS, sort=False)['_flag'].transform('max'))]
+    return rows, latest
+
+
+def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.DataFrame:
+    """Select the value available at the cutoff and record unresolved field conflicts."""
+    rows, latest = _latest_filings(rows, date)
     ties = latest.loc[latest.duplicated(_PIT_KEYS, keep=False)]
     selected = latest.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)[[val]].sort_index()
     withdrawn = latest.loc[latest._flag.eq(99) & latest[val].isna(), _PIT_KEYS]
@@ -164,7 +176,7 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         else:
             selected.loc[key, val] = np.nan
             blocked.add((secid, end_date))
-            _warn_pit_conflict(table, val, secid, end_date, int(group.ann_date.iloc[0]))
+            _warn_pit_conflict(table, val, secid, end_date, int(group.ann_date.iloc[0]), _candidate_values(remaining[val]))
     selected.attrs[_PIT_BLOCKED] = frozenset(blocked)
     return selected
 
@@ -802,26 +814,76 @@ def _prepare_filings(
 
 def _free_cash_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -> pd.DataFrame:
     raw = access.get(period, access.SINGLE_TYPE)
-    columns = ['secid', 'end_date', 'ann_date', '_flag', 'ts_code', *fields]
+    evidence = INCOME_EVIDENCE if fields == INCOME_FIELDS else ()
+    columns = ['secid', 'end_date', 'ann_date', '_flag', 'ts_code', *fields, *evidence]
     if raw.empty:
-        return pd.DataFrame(columns=columns + ['_free_cash_inputs'])
+        return pd.DataFrame(columns=columns)
     raw = raw.loc[raw.comp_type.astype(str).eq('1') & raw.report_type.astype(str).eq('1')]
     rows = raw.assign(end_date=period, ann_date=raw[access.ANN_DATA_COL],
                       _flag=pd.to_numeric(raw['update_flag'], errors='coerce').fillna(-1))
     rows = rows.reindex(columns=columns).reset_index(drop=True)
-    for field in ('ann_date', *fields):
+    for field in ('ann_date', *fields, *evidence):
         rows[field] = pd.to_numeric(rows[field], errors='coerce')
     rows = rows.dropna(subset=['ann_date']).astype({'ann_date': int})
-    keys = pd.util.hash_pandas_object(rows[['ann_date', *fields]], index=False)
-    return rows.assign(_free_cash_inputs=pd.factorize(keys)[0])
+    if access.supplements is not None:
+        for field in fields:
+            valid = access.supplements.exclude_vendor_fields(access.SINGLE_TYPE, field, rows)
+            if len(valid) < len(rows):
+                rows[f'_exclude_{field}'] = ~rows.index.isin(valid.index)
+    return rows
+
+
+def _review_free_cash_inputs(latest: pd.DataFrame, fields: tuple[str, ...], table: str, date: int) -> pd.DataFrame:
+    """Apply reviewed fields without turning withdrawals into ordinary blank financing lines."""
+    supplements = FDataAccess.supplements
+    latest = latest.copy()
+    latest['_borrowing_blocked'] = False
+    if latest.empty or supplements is None:
+        return latest
+    period = int(latest.end_date.iloc[0])
+    for field in supplements.reviewed_fields(table, fields):
+        excluded = f'_exclude_{field}'
+        extra = supplements.field_rows(table, field, (period,))
+        if extra.empty and excluded not in latest:
+            continue
+        blocked = latest[excluded].copy() if excluded in latest else pd.Series(False, index=latest.index)
+        if not extra.empty:
+            visible = supplements.alias(extra.loc[extra.ann_date.le(date)], date)
+            visible = visible.loc[visible.ann_date.eq(visible.groupby('secid').ann_date.transform('max'))]
+            # A field-only review cannot create a complete filing at another date.
+            # A newer unmatched correction blocks the stale field until a matching statement arrives.
+            reviewed = visible.groupby('secid').agg({'ann_date': 'first', field: 'first'})
+            ambiguous = visible.groupby('secid')[field].nunique(dropna=False).gt(1)
+            reviewed.loc[ambiguous, field] = np.nan
+            days = latest.secid.map(reviewed.ann_date)
+            same = latest.ann_date.eq(days)
+            latest.loc[same, field] = latest.loc[same, 'secid'].map(reviewed[field])
+            blocked = (blocked & ~same) | (same & latest[field].isna()) | latest.ann_date.lt(days)
+        latest.loc[blocked, field] = np.nan
+        if table == 'cashflow' and field not in CASH_FIELDS[:2]:
+            latest.loc[blocked, '_borrowing_blocked'] = True
+    return latest
 
 
 def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) -> pd.DataFrame:
-    # Resolve complete input rows by the existing PIT priority before using any zero.
-    payload = ['ann_date', *fields]
-    values = _select_pit_rows(rows, '_free_cash_inputs', date, 'cashflow')
-    snapshots = rows.drop_duplicates('_free_cash_inputs').set_index('_free_cash_inputs')[payload]
-    return values.join(snapshots, on='_free_cash_inputs')[payload]
+    table = 'income' if fields == INCOME_FIELDS else 'cashflow'
+    visible, latest = _latest_filings(rows, date)
+    latest = _review_free_cash_inputs(latest, fields, table, date)
+    payload = ['ann_date', *fields, '_borrowing_blocked']
+    selected = latest.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)[payload].sort_index()
+    ties = latest.loc[latest.duplicated(_PIT_KEYS, keep=False)]
+    if not ties.empty:
+        different = ties.groupby(_PIT_KEYS, sort=False)[payload].nunique(dropna=False).gt(1).any(axis=1)
+        ties = ties.loc[pd.MultiIndex.from_frame(ties[_PIT_KEYS]).isin(different.index[different])]
+    for key, group in ties.groupby(_PIT_KEYS, sort=False):
+        secid, period = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
+        if group.ts_code.nunique(dropna=False) > 1:
+            group = _resolve_pit_tie(group, visible.loc[visible.secid.eq(secid)])
+        row, conflicts = resolve_input_tie(group, fields)
+        selected.loc[key, payload] = row[payload].tolist()
+        for field in conflicts:
+            _warn_pit_conflict(table, field, secid, period, int(row.ann_date), _candidate_values(group[field]))
+    return selected
 
 
 def _free_cash_inputs(period: int) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:

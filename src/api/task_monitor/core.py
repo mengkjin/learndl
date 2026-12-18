@@ -14,7 +14,7 @@ import psutil
 from src.proj import PATH
 from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
-from src.api.task_monitor.training_titles import is_schedule_script
+from src.api.task_monitor.training_titles import is_production_update_script, is_schedule_script
 from src.ops.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
 from src.ops.tasks.task import TaskDatabase
 
@@ -297,38 +297,45 @@ class TaskMonitorRepository:
             return ()
         try:
             with self._connect() as connection:
-                connection.create_function('is_schedule_script', 1, is_schedule_script, deterministic=True)
+                connection.create_function('has_model_title', 1, lambda script: is_schedule_script(script)
+                                           or is_production_update_script(script), deterministic=True)
                 records = connection.execute(
-                    f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE is_schedule_script(script)',
+                    f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE has_model_title(script)',
                 ).fetchall()
         except sqlite3.Error:
             return ()
         return tuple(self._snapshot(record) for record in records)
 
-    def category_counts(self, statuses, filters, *, grouped):
-        """Count categories before applying a page cursor or category selection."""
+    def category_summary(self, statuses, filters, *, grouped, by_end):
+        """Count tasks and find the latest timestamp per category before pagination."""
         runs, hidden = grouped
         counts = [0] * (len(filters.keywords) + 1)
+        latest = [0.] * len(counts)
         for task in runs:
             if ('running' if task.is_active else task.status) in statuses and filters.matches(task):
-                counts[filters.category_of(task.task_id, task.script, task.parts, cmd=task.cmd)] += 1
+                index = filters.category_of(task.task_id, task.script, task.parts, cmd=task.cmd)
+                counts[index] += 1
+                stamp = task.end_time if by_end else task.effective_start
+                latest[index] = max(latest[index], stamp or 0)
         database_statuses = self._database_statuses(statuses)
         if not database_statuses or not self.db_path.is_file():
-            return counts
+            return counts, latest
         where, params = self._script_conditions(database_statuses, hidden)
         filters.add_sql_conditions(where, params)
+        stamp_column = 'end_time' if by_end else 'COALESCE(NULLIF(start_time, 0), create_time)'
         try:
             with self._connect() as connection:
                 filters.bind_category(connection)
                 rows = connection.execute(
-                    f'SELECT task_list_category(task_id, script) AS category, COUNT(*) FROM task_records '
+                    f'SELECT task_list_category(task_id, script) AS category, COUNT(*), MAX({stamp_column}) FROM task_records '
                     f'WHERE {" AND ".join(where)} GROUP BY category', params,
                 ).fetchall()
         except sqlite3.Error:
-            return counts
-        for category, count in rows:
+            return counts, latest
+        for category, count, stamp in rows:
             counts[category] += count
-        return counts
+            latest[category] = max(latest[category], stamp or 0)
+        return counts, latest
 
     def list_tasks(self, *, statuses=None, window: TimeWindow = 'last_day', cursor=None, limit=50,
                    now=None, filters: TaskFilters = TaskFilters(), by_end=False, include_cursor=False, grouped=None):

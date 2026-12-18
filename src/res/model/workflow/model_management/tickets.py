@@ -21,10 +21,11 @@ from src.shared.model_provenance import validate_build
 from .inventory import ModelManagementContext
 from .planning import renamed_model, same_model_type
 from .server_operations import apply_ticket
+from .policy import validate_confirmation
 
 __all__ = ['TicketStore', 'TicketPeer', 'service_tick']
 
-OPERATIONS = {'archive', 'restore_archive', 'rename', 'renumber'}
+OPERATIONS = {'archive', 'restore_archive', 'rename', 'renumber', 'pause', 'enable', 'retire', 'purge'}
 LIMIT = 16_384
 ID = re.compile(r'[0-9a-f]{32}')
 
@@ -97,7 +98,8 @@ def _current_receipt(peer: TicketPeer, saved: dict) -> dict:
 class TicketStore:
     """Save drafts privately and accept only confirmed operations on the wire."""
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, context=None):
+        self.context = context
         self.config = config
         self.state = real_tree(config.state / 'model_tickets')
         self.share = real_tree(config.shared_root / 'model_tickets')
@@ -109,14 +111,30 @@ class TicketStore:
 
     def status_by_build(self):
         summaries = {}
+        if self.config.role == 'receiver':
+            try:
+                peer = TicketPeer(self.config)
+                path = real_tree(self.share / 'catalog.json')
+                if path.is_file() and path.stat().st_size < 8 * 1024**2:
+                    data = peer.verify('catalog', load(path, {}))
+                    for fp, info in data['rows'].items():
+                        summaries[peer.server, fp] = dict(info, observed_at=data['at'])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         for row in self.list():
             if row['status'] == 'draft':
                 continue
             info = summaries.setdefault((row['host'], row['fingerprint']), {})
             info['last_ticket'] = row
             if row['status'] == 'succeeded':
-                info.update(server_name=row['result']['name'], server_archived=row['result']['archived'],
-                            last_success=row['id'])
+                info['last_success'] = row['id']
+                if info.get('observed_at', '') < row['finished_at']:
+                    result = row['result']
+                    info.update(server_name=result['name'], server_archived=result['archived'],
+                                retired_at=result.get('retired_at'), paused=result.get('paused', False),
+                                auto_status='inactive' if result['archived'] else
+                                'paused' if result.get('paused') else 'unknown',
+                                server_bytes=result.get('server_bytes'), snapshot_bytes=result.get('snapshot_bytes'))
         return summaries
 
     def paired_server(self):
@@ -127,12 +145,20 @@ class TicketStore:
                 return None
         return None
 
-    def create(self, row: dict, operation: str, value: str, include_snapshot: bool):
+    def create(self, row: dict, operation: str, value: str, include_snapshot: bool, *, count: int = 1):
         peer = TicketPeer(self.config)
         if (self.config.role != 'receiver' or not row['external'] or row['host'] != peer.server
                 or operation not in OPERATIONS):
             raise ValueError('Select a server build from the paired source')
         validate_build({'name': row['build'], 'fingerprint': row.get('fingerprint') or ''})
+        if row.get('preview_only') or not isinstance(value, str) or len(value) > 500:
+            raise ValueError('Invalid model ticket details')
+        if operation == 'archive' and not include_snapshot:
+            raise ValueError('Use retirement for a compact archive')
+        if operation in ('retire', 'purge') and not value.strip():
+            raise ValueError('A reason is required')
+        if operation == 'purge' and count != 1:
+            raise ValueError('Delete one build at a time')
         name = row.get('server_name') or row['source_name']
         if operation in ('rename', 'renumber'):
             target = renamed_model(name, operation, value)
@@ -143,18 +169,20 @@ class TicketStore:
         if not same_model_type(name, target):
             raise ValueError('The proposed model name changes its type or framework')
         status = self.status_by_build().get((row['host'], row['fingerprint']), {})
-        if status.get('server_name', name) != name:
-            raise ValueError('Server name changed. Refresh the model list.')
+        if status.get('server_name', name) != name or status.get('last_success') != row.get('last_success'):
+            raise ValueError('Server build changed. Refresh the model list.')
         request = {'id': uuid4().hex, 'host': peer.server, 'build': row['build'], 'fingerprint': row['fingerprint'],
                    'operation': operation, 'name': name, 'target': target, 'value': value,
                    'include_snapshot': include_snapshot, 'created_at': _time(),
                    'prior_ticket': status.get('last_success')}
+        if operation in ('retire', 'purge'):
+            request.update(count=count, include_snapshot=False)
         record = request | {'status': 'draft'}
         with locked(self.config, 'model_tickets_client'):
             atomic_json(self.state / 'outbox' / (request['id'] + '.json'), record)
         return record
 
-    def confirm(self, ticket_id: str):
+    def confirm(self, ticket_id: str, confirmation: str = ''):
         TicketPeer(self.config)
         if self.config.role != 'receiver' or not ID.fullmatch(ticket_id):
             raise ValueError('Invalid model ticket')
@@ -171,6 +199,9 @@ class TicketStore:
             latest = next((r['id'] for r in reversed(related) if r['status'] == 'succeeded'), None)
             if latest != record['prior_ticket']:
                 raise ValueError('This build changed since the draft was created. Create a new ticket.')
+            if record['operation'] in ('retire', 'purge'):
+                record['confirmation'] = confirmation
+            validate_confirmation(record)
             record.update(status='queued', confirmed_at=_time())
             atomic_json(path, record)
             return record
@@ -236,6 +267,16 @@ class TicketStore:
         receipt = peer.verify('receipt', envelope)
         if receipt['request'] != request or receipt['status'] not in ('succeeded', 'rejected'):
             raise ValueError('Model ticket receipt does not match the confirmed request')
+        if receipt['status'] == 'succeeded' and request['operation'] == 'purge':
+            from .receiver import delete_received
+
+            if not receipt['result'].get('deleted'):
+                raise ValueError('Missing deletion receipt')
+            try:
+                delete_received(self.config, request, self.context)
+            except (OSError, ValueError, portalocker.exceptions.LockException) as exc:
+                logger.error(f"Local deletion for ticket {request['id']} remains pending: {exc}")
+                return
         atomic_json(self.state / 'outbox' / (request['id'] + '.json'),
                     request | {key: receipt[key] for key in ('status', 'finished_at', 'result', 'error')})
 
@@ -293,11 +334,24 @@ class TicketStore:
 
 
 def service_tick(config: Config, context: ModelManagementContext | None = None):
-    store, peer = TicketStore(config), TicketPeer(config)
+    store, peer = TicketStore(config, context), TicketPeer(config)
+    if context is not None:
+        context.state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if config.role == 'receiver':
         store.client_tick(peer)
+        if context is not None:
+            from .receiver import migrate_copies
+
+            migrate_copies(context)
     elif context is not None:
-        context.state.mkdir(parents=True, exist_ok=True)
         store.server_tick(peer, context)
+        if (config.shared_root / '.stfolder').is_dir():
+            from .policy import catalog
+
+            path = real_tree(store.share / 'catalog.json')
+            if not path.exists() or datetime.now(timezone.utc).timestamp() - path.stat().st_mtime > 600:
+                payload = dict(id=uuid4().hex, host=peer.server, at=_time(),
+                               rows=catalog(context, store.state / 'builds'))
+                _publish(path, peer.envelope('catalog', payload))
     else:
         raise ValueError('Server model ticket execution requires a model context')

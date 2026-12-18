@@ -19,12 +19,12 @@ from urllib.parse import urlsplit
 import portalocker
 import psutil
 
+from src.ops.paths import ROOT, MONITOR_STATE as STATE
+
 __all__ = [
     'ROOT', 'STATE', 'SERVICES', 'MODEL_SERVICES', 'ARCHIVE_SERVICES', 'SERVICE_GROUPS',
     'ServiceGroup', 'Manager', 'open_loopback', 'stop_processes', 'service_activity', 'guard_service_actions',
 ]
-ROOT = Path(__file__).resolve().parents[3]
-STATE = ROOT / '.local_resources' / 'learndl_monitor'
 SERVICES = {
     'tasks': {'zh': '任务中心', 'en': 'Task Center', 'port': 8502, 'entry': 'src.api.task_monitor.launch'},
     'storage': {'zh': '存储洞察', 'en': 'Storage Insights', 'port': 8503, 'entry': 'src.api.learndl_monitor.storage'},

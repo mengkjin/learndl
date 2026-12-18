@@ -45,6 +45,8 @@ class DataAPI:
         """
         Update core, sellside, risk, custom, and announcement data pipelines for laptop and server roles.
 
+        Announcement failures are reported without interrupting the full update.
+
         Args:
           sellside: When false, skip sellside download/update.
           risk: When false, skip risk-model update.
@@ -73,10 +75,18 @@ class DataAPI:
         # update other datas , include labels , so must be after RiskModelUpdater
         wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
 
-        # update announcement data
-        announcement_status = wrap_update(AnnouncementAgent.update , 'update announcement data')
-        if announcement_status == Base.UpdateFlag.FAILED:
-            raise RuntimeError('Announcement update incomplete. See the failed exchanges and date ranges above.')
+        announcement_error = None
+        try:
+            announcement_status = wrap_update(AnnouncementAgent.update, 'update announcement data')
+        except Exception as exc:
+            Logger.print_exc(exc)
+            announcement_error = f'Announcement update failed ({type(exc).__name__}: {exc}).'
+        else:
+            if announcement_status == Base.UpdateFlag.FAILED:
+                announcement_error = 'Announcement update incomplete. See the failed exchanges and date ranges above.'
+        if announcement_error:
+            Logger.error(announcement_error)
+            Logger.conclude(announcement_error, level='warning')
 
 
     @classmethod

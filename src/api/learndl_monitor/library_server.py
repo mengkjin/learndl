@@ -143,7 +143,15 @@ def main(kind, *, state=STATE):
                 if url.path == '/api/model-management' and model_worker:
                     from src.res.model.workflow.model_management import MOVE_JOURNAL, inventory
 
-                    records = list(inventory(catalog.management_context()).values())
+                    if management and (key := param('config')):
+                        from src.res.model.workflow.model_management.details import saved_model_config
+
+                        row = inventory(catalog.management_context()).get(key)
+                        if row is None:
+                            return self.reply({'error': 'Model build is no longer available'}, 404)
+                        return self.reply({'config': saved_model_config(row)})
+                    records = list(inventory(catalog.management_context(),
+                                             details=management and param('details') == '1').values())
                     ticket_data = {}
                     if management:
                         from src.api.pkgs import RemoteAPI
@@ -210,10 +218,13 @@ def main(kind, *, state=STATE):
 
                     tickets = model_tickets(catalog.config)
                     if action == 'confirm_model_ticket':
-                        return self.reply(tickets.confirm(data['id']))
+                        return self.reply(tickets.confirm(data['id'], data.get('confirmation', '')))
                     row = inventory(catalog.management_context())[data['id']]
+                    if (data.get('fingerprint') != row.get('fingerprint') or data.get('name') != row['name']
+                            or data.get('prior_ticket') != row.get('last_success')):
+                        raise ValueError('The selected build changed. Refresh and review the model again.')
                     return self.reply(tickets.create(row, data['operation'], data.get('value', ''),
-                                                     data.get('include_snapshot') is not False))
+                                                     data.get('include_snapshot') is not False, count=data.get('count', 1)))
                 if management and action not in ('history_models', 'undo_models', 'plan_models', 'apply_models'):
                     return self.reply({'error': 'Unknown model management operation'}, 400)
                 if action in ('history_models', 'undo_models') and management:
@@ -228,8 +239,8 @@ def main(kind, *, state=STATE):
                         kind == 'model_preview' and data.get('operation') == 'hide'):
                     from src.res.model.workflow.model_management import manage
 
-                    if data['operation'] in ('rename', 'renumber'):
-                        raise ValueError('Submit a server model ticket to change a name or number')
+                    if data['operation'] not in ('hide', 'show'):
+                        raise ValueError('Use a server ticket for model operations')
                     return self.reply(manage(catalog.management_context(), data['operation'], data['items'],
                                              apply=action == 'apply_models', copies_only=True))
                 if action in ('archive', 'unarchive', 'delete', 'restore', 'purge') and kind == 'mail_archive':

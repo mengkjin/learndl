@@ -76,11 +76,11 @@ input { accent-color: var(--accent); }
 .category-toggle span:first-child { overflow-wrap: anywhere; }
 .category-empty { margin: 4px 8px; }
 #cards:has(> .category-empty) { height: auto; }
-#category-settings { margin: 10px 0; }
-#category-keywords { list-style: none; display: grid; gap: 4px; padding: 0; max-height: 160px; overflow: auto; }
-#category-keywords li { display: flex; align-items: center; gap: 3px; }
-#category-keywords li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#category-keywords button { padding: 1px 5px; }
+#category-settings, #custom-category-settings { margin: 10px 0; }
+.category-settings-list { list-style: none; display: grid; gap: 4px; padding: 0; max-height: 160px; overflow: auto; }
+.category-settings-list li { display: flex; align-items: center; gap: 3px; }
+.category-settings-list li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.category-settings-list button { padding: 1px 5px; }
 #new-keyword { flex: 1; min-width: 0; padding: 5px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--control); color: inherit; font: inherit; }
 .subline { margin: 4px 0 10px; }

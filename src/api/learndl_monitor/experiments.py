@@ -439,6 +439,7 @@ def main():
     origin = f'http://127.0.0.1:{port}'
     archive_process = psutil.Process()
     archive_started = archive_process.create_time()
+    console_instance = f'{archive_process.pid}:{archive_started}'
     preferences = Preferences(STATE, SERVICES)
     task_assets = Path(__file__).parents[1] / 'task_monitor'
     control_paths = {
@@ -593,6 +594,7 @@ def main():
                 task_settings = task_page.split('<!-- task-settings -->', 1)[1].split('<!-- /task-settings -->', 1)[0]
                 page = page.replace('__TASK_CONTENT__', task_content).replace('__TASK_SETTINGS__', task_settings)
                 catalog = {
+                    'console_instance': console_instance,
                     'views': {view: {'id': service, 'title': [SERVICES[service]['zh'], SERVICES[service]['en']]}
                               for view, service in ARCHIVE_SERVICES.items()},
                     'preferences': preferences.read(),
@@ -659,7 +661,7 @@ def main():
                 instances = manager.discover()
                 if is_guest(self.headers):
                     instances = [instance for instance in instances if instance['origin'] == 'managed']
-                self.reply({'instances': instances, 'limits': manager.settings(),
+                self.reply({'instances': instances, 'limits': manager.settings(), 'console_instance': console_instance,
                             'model_services': preview_services.snapshots(
                                 service for view, service in ARCHIVE_SERVICES.items()
                                 if view != 'manage' or not is_guest(self.headers))})

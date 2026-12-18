@@ -50,6 +50,22 @@ class TaskArchiveTest(unittest.TestCase):
         with patch('src.api.task_monitor.remote_archive.time', return_value=now):
             return receive(self.config)
 
+    def test_production_title_from_legacy_archive_without_evidence(self):
+        self.log.write_text('Running test\n' * 4000 + 'Updated models: nn@gru@archive_model\n')
+        self.task.update(script='6_production_model_update.py', status='complete', end_time=120)
+        finished, = self.publisher.tick([self.task], now=120)['tasks']
+        predicate = 'src.api.task_monitor.training_titles.is_production_update_script'
+        with patch(predicate, return_value=False):
+            self.assertEqual(self.receive_at(finished['expires_at'] + 1)[0]['status'], 'task_archived')
+        archived, = self.archive.entries()
+        self.assertNotIn('training_evidence', archived.task)
+        self.index.unlink()
+        center = TaskCenter(TaskMonitorRepository(self.root / 'empty.sqlite', self.root / 'runtime'),
+                            self.share, local_host='mac', archive=self.archive)
+        page = center.combined_list('finished', dict(window='history', script='archive_model'))
+        row, = page['tasks']
+        self.assertEqual(row['display_name'], 'nn@gru@archive_model')
+
     def test_offline_receiver_retries_and_can_resume_after_release(self):
         self.log.write_bytes(b'first generation\n' + b'old line\n' * 100)
         self.publisher.tick([self.task], now=100)

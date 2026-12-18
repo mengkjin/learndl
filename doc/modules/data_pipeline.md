@@ -255,6 +255,17 @@ movement reconcile. A blank section on both sides of financing and
 missing interest are left unavailable. Vendor observations remain
 accessible via explicit `indi@fcff@acc` and `indi@fcfe@acc` queries.
 
+The free cash flow reader applies reviewed fields to the matching actual
+disclosure. A later field-only review without a matching statement blocks
+that input until a compatible filing arrives. Excluded or withdrawn financing
+lines cannot count as zero. For equally ranked rows, a missing interest
+expense can be recovered from a single nonnegative amount only if revenue,
+finance costs, total profit and net income are present and identical, with
+matching income tax (including shared missingness). Zero and blank financing
+details or FX adjustments are equivalent only when each candidate reconciles.
+Unresolved tax inputs block FCFF, financing inputs block FCFE and interest
+blocks both. FCF remains available when its own two inputs are valid.
+
 [Issuer history](../../.resources/default_data/mapping/financial/issuer_history.csv) bridges reports for periods before the successor listing. Financial queries use the old ID until listing and the successor ID from listing. The trading universe and quotes keep their own identities.
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
@@ -377,6 +388,11 @@ blk = FactorCategory1Loader('quality').load(start, end)
 
 Preprocessors transform raw database blocks into normalised `DataBlock` tensors.
 
+[DataBlock rebuilds](../../src/data/preprocess/nightly_rebuild.py) accept checkpoint
+and progress callbacks through RebuildHooks. Factor repairs supply them on the
+repair job and minute replay passes them directly. Without callbacks, checkpoints
+still call the job guard so a nightly deadline can interrupt the rebuild safely.
+
 ### Auto-registration
 Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`.
 
@@ -439,7 +455,9 @@ Pages overlap by one row and advance by the actual result length. A separate
 probe verifies the end. Repeated pages, unstable boundaries, malformed
 schemas and wrong report periods fail the query. Resume caches include
 the paging strategy and raw pages. Incompatible caches restart just that
-query. Per-call page budgets count newly accepted pages.
+query. Per-call page budgets count newly accepted pages. When a numeric field
+has floating-point observations on some pages and only nulls on others,
+pagination retains the floating dtype and preserves the missing rows.
 
 [Financial downloads](../../src/data/download/tushare/basic/financial.py)
 use the latest complete vendor snapshot. No extra historical rows or

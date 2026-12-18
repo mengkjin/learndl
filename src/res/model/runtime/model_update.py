@@ -22,7 +22,7 @@ from src.shared.model_provenance import metadata_path, read_properties
 from src.shared.model_report import BASIC_REPORT, DETAIL_REPORT, resolve_report
 
 __all__ = ['ModelUpdate', 'scan_model_updates', 'advance_model_update', 'automatic_model_eligible',
-           'automatic_model_policy', 'model_update_session']
+           'automatic_model_policy', 'model_update_session', 'update_paused']
 
 
 class ModelUpdate(TypedDict):
@@ -268,6 +268,16 @@ def _scan(model: ModelPath, requested: int | None, previous: int, available: int
     return result
 
 
+def update_paused(base: Path, fingerprint: str) -> bool:
+    import json
+
+    try:
+        marker = json.loads(metadata_path(base, 'auto_update_pause.json').read_text())
+    except FileNotFoundError:
+        return False
+    return bool(fingerprint and marker['build'] == fingerprint)
+
+
 def automatic_model_policy(model: ModelPath) -> bool:
     """Structural dependency discovery also runs before the first fit finishes."""
     policy = Const.Model.non_production_updates
@@ -276,15 +286,23 @@ def automatic_model_policy(model: ModelPath) -> bool:
             and model.full_name not in policy.get('exclude', ()))
 
 
-def automatic_model_eligible(model: ModelPath) -> bool | None:
-    """None defers the decision without retiring a queued request or resume ticket."""
+def _automatic_status(model: ModelPath) -> str | None:
     if not automatic_model_policy(model):
-        return False
+        return 'excluded'
     try:
-        return has_completed_fit(read_properties(metadata_path(model.base, 'property.jsonl')))
+        properties = read_properties(metadata_path(model.base, 'property.jsonl'))
+        if update_paused(model.base, properties.get('build', {}).get('fingerprint', '')):
+            return 'paused'
+        return 'eligible' if has_completed_fit(properties) else 'no completed training'
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         Logger.warning(f'Cannot verify completed fit for {model.full_name}: {exc}')
         return None
+
+
+def automatic_model_eligible(model: ModelPath) -> bool | None:
+    """None defers the decision without retiring a queued request or resume ticket."""
+    status = _automatic_status(model)
+    return None if status is None else status == 'eligible'
 
 
 def scan_model_updates(models: Iterable[str] | None = None, *, target: int | None = None,
@@ -312,14 +330,16 @@ def scan_model_updates(models: Iterable[str] | None = None, *, target: int | Non
         try:
             model = ModelPath(name)
             production = model.base in registered
-            if automatic and (production or not automatic_model_policy(model)):
+            if automatic and production:
                 continue
             if automatic:
-                eligible = automatic_model_eligible(model)
-                if eligible is None:
+                status = _automatic_status(model)
+                if status in ('paused', 'excluded'):
+                    continue
+                if status is None:
                     from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
                     raise AutomaticUpdateWaiting(f'Cannot verify completed fit for {name}')
-                if not eligible:
+                if status == 'no completed training':
                     # Keep the hourly candidate check alive across a successful formal resume.
                     results.append(ModelUpdate(model=model.full_name, build='', production=False, target=previous,
                                                limiting_dates={}, ready_through=0, missing_nodes=[], missing_tests=[],

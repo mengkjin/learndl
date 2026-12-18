@@ -16,6 +16,23 @@
 | [master_day_multiscale](../../configs/schedule/current/master/master_day_multiscale.yaml) | 60 日 → 6 组旧数据和 10 个近日日线 | 同主力版 | 77,225 | 补充慢趋势，同时固定注意力长度 |
 | [master_day_dense](../../configs/schedule/current/master/master_day_dense.yaml) | 同主力版 | 每只股票查询所有股票 | 75,177 | 检查低秩近似是否丢失有用的个股配对关系 |
 
+## 第一轮后续实验
+
+[独立 worklist](../../configs/schedule/worklists/master_day_round1.yaml) 在运行代码达到 0.8.0 后进入 Watchdog 空闲训练候选。各项均全新拟合并测试，采用 sparse 模式、滚动节点步长 2 和配对种子 42。Alpha158 仍由[原 worklist](../../configs/schedule/worklists/master_day.yaml)等待历史回补。
+
+| 训练计划 | 对照 | 变化 |
+| --- | --- | --- |
+| `master_day_ms_ungated` | Multiscale | 关闭市场门控，仍检查同一市场数据可用性 |
+| `master_day_ms_polar` | Multiscale | `fit: polar` 加权 MSE |
+| `master_day_ms_top` | Multiscale | `fit: top` 加权 MSE，截面中位数以上的标签权重为 2 |
+| `master_day_ms_softtop` | Multiscale | 等权 MSE 加 0.1 倍 SoftTopK，目标比例 5% |
+| `master_day_ms_capped` | Multiscale | 等权 MSE 加 0.1 倍 Capped SoftTopK，目标比例 5% |
+| `master_day_ms_long` | Multiscale | 90 日输入含 20 日预热，12 组旧数据和 10 个近日日线位置 |
+| `master_day_ms_recent` | Multiscale | 60 日输入含 20 日预热，4 组旧数据和 20 个近日日线位置 |
+| `master_day_alpha360_ungated` | Alpha360 | 关闭市场门控 |
+
+两项加权 MSE 在训练和验证中应用权重，测试保持等权。两项头部损失从第一轮训练开始，仅在有标签的截面上分配权重，验证仍按原有 Spearman 选模。TensorBoard 的 `TopWeightsLastBatch` 提供最后一个批次的最大头部权重和等效持股数。Capped SoftTopK 将单只股票权重限制在 `1 / ceil(0.05 × 有标签股票数)`。比较时联合观察 Top50 超额、回撤、换手及股票覆盖率。更长窗口和 Alpha360 可能改变可用股票范围。
+
 ## Qlib 特征实验
 
 先运行 [master_day_alpha158](../../configs/schedule/current/master/master_day_alpha158.yaml)，再用 [master_day_alpha360](../../configs/schedule/current/master/master_day_alpha360.yaml) 对照手工统计量与原始价量轨迹。两者均使用最近 8 个交易日作为时间位置、32 个可学习组合、64 维隐藏层，与基础版共用 `market63`、十日标签、优化器和验证切分。调用下方训练入口时把计划名换成 `master/master_day_alpha158` 或 `master/master_day_alpha360`。分别训练并保留各自权重，原五个计划仍默认使用 `feature_set=daily`。

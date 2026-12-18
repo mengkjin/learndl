@@ -560,7 +560,8 @@ class DataModule(Base.BoundLogger):
 
         model_module = getattr(self.config, 'model_module', None)
         max_nan = self.config.input_verify_x_max_nan_ratio
-        if max_nan > 0 and model_module == 'stock_jepa':
+        daily_jepa = model_module in ('stock_jepa', 'stock_jepa_rank')
+        if max_nan > 0 and daily_jepa:
             from src.data.preprocess.jepa import fill_history_gaps
             raw = self.datas.x['day'].values[:, self.d0:self.d1, 0]
             fill_history_gaps(x_full['day'][:, :, 0], absent=raw.isnan().all(-1))
@@ -583,7 +584,7 @@ class DataModule(Base.BoundLogger):
         master = model_module == 'master'
         # JEPA also keeps unobserved labels missing, without querying the risk
         # universe at a future date during prediction.
-        if 'factorseq' in x_full or model_module in ('master', 'stock_jepa'):
+        if 'factorseq' in x_full or master or daily_jepa:
             self.y_std = self.labels[:,self.d0:self.d1].clone()
         else:
             self.y_std = self.data_operator.fill_y_zero_no_trade(
@@ -604,7 +605,7 @@ class DataModule(Base.BoundLogger):
         eff_mask = self.data_operator.effective_samples(
             x_input , y_to_check , self.step_idx , x_finite = x_finite ,
         )
-        if master or model_module == 'stock_jepa':
+        if master or daily_jepa:
             assert eff_mask is not None
             # A longer replay must never supply a pre-window fill for a peer
             # that would be absent from a single-date forecast.
@@ -612,7 +613,7 @@ class DataModule(Base.BoundLogger):
             first = self.step_idx - self.seq_lens[key] + 1
             eff_mask &= x_finite[key][:, first].flatten(2).all(-1)
             eff_mask &= x_finite[key][:, self.step_idx].flatten(2).all(-1)
-            if model_module == 'stock_jepa':
+            if daily_jepa:
                 eff_mask &= x_input['day'][:, self.step_idx, 0, 5] > 0
             elif self.is_fitting:
                 observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
@@ -818,20 +819,23 @@ class DataModule(Base.BoundLogger):
             sample_index = self.data_operator.split_sample(effective , index0 , index1)
         need_prior = False
         first_valid = None
-        if getattr(self.config, 'model_module', None) == 'stock_jepa':
+        module = getattr(self.config, 'model_module', None)
+        if module in ('stock_jepa', 'stock_jepa_rank'):
             from src.data.preprocess.core import TRADE_FEAT
-            from src.data.preprocess.jepa import HISTORY_DAYS
+            from src.data.preprocess.jepa import HISTORY_DAYS, RANK_HISTORY_DAYS
 
+            rank = module == 'stock_jepa_rank'
+            history_days = RANK_HISTORY_DAYS if rank else HISTORY_DAYS
             if (tuple(x) != ('day',) or tuple(self.datas.x['day'].feature) != TRADE_FEAT
                     or x['day'].shape[2:] != (1, len(TRADE_FEAT))):
                 raise ValueError(f'stock_jepa requires daily features in order {TRADE_FEAT}')
-            if (self.seq_lens != {'day': HISTORY_DAYS} or self.seq_steps['day'] != 1
+            if (self.seq_lens != {'day': history_days} or self.seq_steps['day'] != 1
                     or self.config.sample_method != 'sequential' or self.prenorm_operator['day']):
-                raise ValueError(f'stock_jepa requires single-date batches of {HISTORY_DAYS} raw daily rows')
+                raise ValueError(f'{module} requires single-date batches of {history_days} raw daily rows')
             # One materialized loader may serve multiple model numbers in a sweep.
             variants = {p.get('variant', 'anchor') for p in getattr(self.config, 'model_param', [{}])}
-            need_prior = bool(variants - {'direct', 'supervised'})
-            if self.is_fitting and variants - {'supervised'}:
+            need_prior = not rank and bool(variants - {'direct', 'supervised'})
+            if self.is_fitting and (rank or variants - {'supervised'}):
                 # Sequential split retains empty dates. The first valid *slot* is the
                 # boundary even when that particular day has no usable stocks.
                 first_valid = int(index1[len(sample_index['train'])])
@@ -894,23 +898,25 @@ class DataModule(Base.BoundLogger):
         self, batch: BatchInput, need_prior: bool, first_valid: int | None,
     ) -> None:
         """Build the market prior before label filtering and expose raw forward bars only for training."""
-        from src.data.preprocess.jepa import FUTURE_DAYS, HISTORY_DAYS, rolling_prior
+        from src.data.preprocess.jepa import FUTURE_DAYS, RANK_FUTURE_DAYS, rolling_prior
 
+        history_days = self.seq_lens['day']
+        future_days = RANK_FUTURE_DAYS if self.config.model_module == 'stock_jepa_rank' else FUTURE_DAYS
         rows = batch.i[:, 0]
         t = int(batch.i[0, 1])
-        if t < HISTORY_DAYS - 1 or not batch.i[:, 1].eq(t).all():
+        if t < history_days - 1 or not batch.i[:, 1].eq(t).all():
             raise ValueError('stock_jepa needs one signal date with complete history')
         # Neither ridge calibration nor the teacher may see synthetic encoder bars.
         raw = self.datas.x['day'].values
         start = self.d0 + t + 1
         if need_prior:
-            history = raw[:, start - HISTORY_DAYS:start, 0]
+            history = raw[:, start - history_days:start, 0]
             batch.kwargs['jepa_prior'] = rolling_prior(history)[rows]
         if first_valid is None:
             return
-        if not self.is_fitting or t + FUTURE_DAYS >= first_valid or first_valid >= self.day_len:
+        if not self.is_fitting or t + future_days >= first_valid or first_valid >= self.day_len:
             raise ValueError('stock_jepa future window crosses the validation boundary')
-        future = raw[rows, start:start + FUTURE_DAYS, 0]
+        future = raw[rows, start:start + future_days, 0]
         batch.kwargs['jepa_future'] = future.to(dtype=torch.float32)
 
     def batch_data_x(

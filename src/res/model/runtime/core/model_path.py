@@ -393,10 +393,17 @@ class ModelPath:
     def move_to_archive(self):
         """move model to archive"""
         from src.res.model.runtime.lifecycle import ModelLifecycle
+        from src.res.model.workflow.model_management.policy import check_downstream, check_references, check_restore
+        from src.shared.model_provenance import metadata_path, read_properties
 
         source = self.base
         assert source.is_dir(), f'{source} does not exist'
         with ModelLifecycle(source).lock(existing_only=True):
+            fp = read_properties(metadata_path(source, 'property.jsonl')).get('build', {}).get('fingerprint', '')
+            check_references(self.full_name, fp)
+            if fp:
+                check_restore(source, fp)
+            check_downstream(self.full_name, fp)
             self.log_operation('move_to_archive')
             target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
             assert not target.exists(), f'{target} already exists'
@@ -424,7 +431,7 @@ class ModelPath:
         full_name can be the full name of the model, or the full name of the model with the datetime suffix
         """
         candidates = [path for path in PATH.model_archive.glob('*')
-                      if path.is_dir() and path.name.startswith(start_with)
+                      if path.is_dir() and path.name != 'build_packages' and path.name.startswith(start_with)
                       and not (path / '.build-preview-only').exists()]
         if not candidates:
             Logger.alert1(f'No candidates found for {start_with}')
@@ -441,7 +448,11 @@ class ModelPath:
         target = model_path.base
         from src.ops.scheduling.model_dependency_changes import dependency_change
 
-        with dependency_change(target):
+        from src.res.model.runtime.lifecycle import ModelLifecycle
+        from src.res.model.workflow.model_management.policy import prepare_directory_restore
+
+        with ModelLifecycle(source).lock(existing_only=True), dependency_change(target):
+            prepare_directory_restore(source, model_path.full_name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(source, target)
         Logger.success(f'{PATH.relative(source)} has been reverted from archive {PATH.relative(target)}')

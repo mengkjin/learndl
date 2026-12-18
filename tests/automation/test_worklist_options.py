@@ -11,7 +11,7 @@ import tempfile
 
 import yaml
 
-from src.proj import Logger, PATH
+from src.proj import Logger, PATH, Proj
 from src.res.model.workflow.execution import ScheduleWorklist
 from src.ops import maintenance_work as maintenance
 from src.ops.scheduling.data_maintenance import TASK
@@ -68,6 +68,78 @@ class WorklistOptionsTest(TestCase):
                     expected = 'alpha158_backfill' if 'alpha158' in cfg.seq_lens else None
                     self.assertEqual(opts.get('after_maintenance'), expected)
                     self.assertNotIn('after', opts)
+
+    def test_master_round1_obeys_version_gate(self):
+        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+            worklist, _, errors = load(automatic=True)
+        self.assertEqual(errors, [])
+        items = {name: source for name, source in worklist['_sources'].items()
+                 if Path(source['path']).name == 'master_day_round1.yaml'}
+        self.assertEqual(list(items), ['master_day_' + variant for variant in (
+            'ms_ungated', 'ms_polar', 'ms_top', 'ms_softtop', 'ms_capped', 'ms_long', 'ms_recent', 'alpha360_ungated',
+        )])
+        for name, source in items.items():
+            with self.subTest(name=name):
+                opts = source['options']
+                self.assertEqual(source['reference'], f'master/{name}')
+                self.assertEqual(opts['lifecycle'], {'mode': 'sparse', 'step': 2})
+                self.assertEqual((opts['stage'], opts['resume'], opts['force'], opts['short_test']),
+                                 (0, False, False, False))
+                with patch.object(Proj, 'version', '0.7.33'):
+                    self.assertEqual(WorklistState.wait_reason(worklist, name, opts),
+                                     'Waiting for code version >= 0.8.0 (current 0.7.33)')
+                with patch.object(Proj, 'version', '0.8.0'):
+                    self.assertIsNone(WorklistState.wait_reason(worklist, name, opts))
+
+    def test_jepa_rank_runs_a_full_matched_pair_after_080(self):
+        from src.res.model.runtime import ModelConfig
+
+        with patch('src.res.model.workflow.worklists.git_time', return_value=1):
+            worklist, _, errors = load(automatic=True)
+        self.assertEqual(errors, [])
+        items = {name: source for name, source in worklist['_sources'].items()
+                 if Path(source['path']).name == 'jepa_rank.yaml'}
+        self.assertEqual(list(items), ['stock_jepa_rank', 'stock_jepa_rank_no_jepa'])
+        configs = []
+        for name, source in items.items():
+            opts = source['options']
+            self.assertEqual(source['reference'], f'stock_jepa/{name}')
+            self.assertEqual(opts['lifecycle'], {'mode': 'full'})
+            self.assertEqual((opts['stage'], opts['resume'], opts['force'], opts['short_test']),
+                             (0, False, False, False))
+            self.assertEqual((opts['start'], opts['end']), (20170103, 20261216))
+            with patch.object(Proj, 'version', '0.7.33'):
+                self.assertEqual(WorklistState.wait_reason(worklist, name, opts),
+                                 'Waiting for code version >= 0.8.0 (current 0.7.33)')
+            with patch.object(Proj, 'version', '0.8.0'):
+                self.assertIsNone(WorklistState.wait_reason(worklist, name, opts))
+            configs.append(ModelConfig(schedule_name=source['reference'], stage=0, selection=0, resume=0,
+                                       start=opts['start'], end=opts['end'], lifecycle_options=opts['lifecycle'],
+                                       short_test=False, vb_level='never'))
+        active, control = configs
+        self.assertEqual(active.model_module, control.model_module)
+        self.assertEqual((active.window, control.window), (2400, 2400))
+        self.assertEqual((active.max_epoch, control.max_epoch), (40, 40))
+        self.assertEqual((active.random_seed, control.random_seed), (42, 42))
+        self.assertTrue(active.special['paired_fit_seed'] and control.special['paired_fit_seed'])
+        self.assertEqual((active.beg_date, active.end_date), (control.beg_date, control.end_date))
+        self.assertNotEqual(active.base_path.base, control.base_path.base)
+        for cfg in configs:
+            cfg.parser_stage(cfg.options.stage)
+            self.assertEqual(cfg.queue_of_stages, ['data', 'fit', 'test'])
+            self.assertEqual(cfg.lifecycle_options, {'mode': 'full'})
+        self.assertEqual(active.criterion_loss, control.criterion_loss)
+        active_params, = active.model_param
+        control_params, = control.model_param
+        self.assertEqual(active_params['jepa_weight'], 0.1)
+        self.assertEqual(control_params, active_params | {'jepa_weight': 0.0})
+        active_path = ScheduleConfig.find_path(name=items['stock_jepa_rank']['reference'])
+        control_path = ScheduleConfig.find_path(name=items['stock_jepa_rank_no_jepa']['reference'])
+        assert active_path is not None and control_path is not None
+        active_schedule = yaml.safe_load(active_path.read_text())
+        control_schedule = yaml.safe_load(control_path.read_text())
+        self.assertEqual(control_schedule.pop('algo'), {'stock_jepa_rank': {'jepa_weight': 0.0}})
+        self.assertEqual(control_schedule, active_schedule)
 
     def test_invalid_entries_rejected(self):
         for entry in ({'name': 'a', 'resume': 'false'}, {'name': 'a', 'mode': 'quik'},
@@ -149,6 +221,52 @@ class WorklistExecutionTest(TestCase):
         with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for successful worklist entry'):
             ScheduleWorklist(automatic=True, only_schedule='two').run()
         self.assertEqual(self.main.call_count, 2)
+
+    def test_idle_code_version_gate_is_per_file_and_rechecked_at_launch(self):
+        self.config.update(min_code_version='0.7.10', force=True)
+        self.write()
+        (self.worklist.parent / 'other.yaml').write_text('fit: [three]\n')
+        store = Mock()
+        store.owned.return_value = []
+
+        with patch.object(Proj, 'version', '0.7.9'):
+            request = idle.candidate(store, options={})
+            assert request is not None
+            self.assertEqual(request['task'], 'three')
+            with patch('sys.argv', ['idle', 'worklist-status']), patch.object(Logger, 'stdout') as log:
+                idle.main()
+            states = json.loads(log.call_args.args[0])['files'][0]['schedules']
+            for name in ('one', 'two'):
+                self.assertEqual(states[name]['status'], 'waiting')
+                self.assertIn('>= 0.7.10 (current 0.7.9)', states[name]['reason'])
+
+        for current in ('0.7.10', '0.8.0'):
+            with self.subTest(current=current), patch.object(Proj, 'version', current):
+                request = idle.candidate(store, options={})
+                assert request is not None
+                self.assertEqual(request['task'], 'one')
+
+        with patch.object(Proj, 'version', '0.7.9'):
+            with self.assertRaisesRegex(AutomaticDeferred, 'Waiting for code version'):
+                ScheduleWorklist(automatic=True, only_schedule='one', expected_version=request['version']).run()
+            self.main.assert_not_called()
+            self.assertIsNone(WorklistState('one').read())
+            ScheduleWorklist(only_schedule='two').run()
+
+        with patch.object(Proj, 'version', '0.7.10'):
+            ScheduleWorklist(automatic=True, only_schedule='one', expected_version=request['version']).run()
+        self.assertEqual([call.kwargs['schedule_name'] for call in self.main.call_args_list], ['two', 'one'])
+
+    def test_invalid_min_code_version_rejects_only_its_file(self):
+        (self.worklist.parent / 'other.yaml').write_text('fit: [three]\n')
+        for invalid in (None, True, 0.7, 'v0.7.10', '0.7'):
+            with self.subTest(invalid=invalid):
+                self.config['min_code_version'] = invalid
+                self.write()
+                worklist, _, errors = load(automatic=True)
+                self.assertEqual(list(WorklistState.entries(worklist)), ['three'])
+                self.assertEqual(len(errors), 1)
+                self.assertIn('min_code_version', errors[0])
 
     def test_maintenance_gate_skips_without_an_attempt_then_releases_once(self):
         self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))

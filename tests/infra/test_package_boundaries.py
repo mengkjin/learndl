@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, Mock
@@ -10,14 +11,14 @@ from unittest.mock import patch, Mock
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def imported_modules(path: Path, node: ast.AST) -> list[str]:
+def imported_modules(path: Path, node: ast.AST, *, root: Path = ROOT) -> list[str]:
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
     if not isinstance(node, ast.ImportFrom):
         return []
     if not node.level:
         return [node.module] if node.module else []
-    package = path.relative_to(ROOT).parent.parts
+    package = path.relative_to(root).parent.parts
     prefix = package[:len(package) - node.level + 1]
     if node.module:
         return ['.'.join((*prefix, node.module))]
@@ -25,7 +26,7 @@ def imported_modules(path: Path, node: ast.AST) -> list[str]:
 
 
 class PackageBoundaryTest(unittest.TestCase):
-    def test_data_and_delivery_dependency_directions(self):
+    def assert_dependency_directions(self, root: Path):
         rules = [
             ('src/data/preprocess', ('src.res', 'src.ops', 'src.data.maintenance')),
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
@@ -33,12 +34,38 @@ class PackageBoundaryTest(unittest.TestCase):
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
             ('src/res/model/workflow/model_management', ('src.api',)),
         ]
+        violations = []
         for directory, forbidden in rules:
-            for path in (ROOT / directory).rglob('*.py'):
+            for path in (root / directory).rglob('*.py'):
                 for node in ast.walk(ast.parse(path.read_text())):
-                    for name in imported_modules(path, node):
-                        self.assertFalse(any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden),
-                                         f'{path}: {name}')
+                    if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                        continue
+                    for name in imported_modules(path, node, root=root):
+                        if any(name == prefix or name.startswith(f'{prefix}.') for prefix in forbidden):
+                            violations.append((path.relative_to(root).as_posix(), node.lineno, name))
+        if violations:
+            details = '\n'.join(f'{path}:{line} imports {name}' for path, line, name in sorted(violations))
+            self.fail(f'{len(violations)} forbidden dependencies\n{details}')
+
+    def test_data_and_delivery_dependency_directions(self):
+        self.assert_dependency_directions(ROOT)
+
+    def test_multiple_dependency_violations_are_reported_together(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / 'src/shared'
+            shared.mkdir(parents=True)
+            (shared / 'b.py').write_text('from src.data import sample\n')
+            (shared / 'a.py').write_text('import src.api, src.res\nimport src.proj\n')
+            with self.assertRaises(AssertionError) as error:
+                self.assert_dependency_directions(root)
+            self.assertEqual(str(error.exception).splitlines(), [
+                '4 forbidden dependencies',
+                'src/shared/a.py:1 imports src.api',
+                'src/shared/a.py:1 imports src.res',
+                'src/shared/a.py:2 imports src.proj',
+                'src/shared/b.py:1 imports src.data',
+            ])
 
     def test_relative_imports_resolve_within_the_repository(self):
         source = ROOT / 'src/data/preprocess/fixture.py'
@@ -55,6 +82,7 @@ import src.shared.dynamic_import
 import src.shared.file_ops
 import src.shared.filtered
 import src.shared.model_provenance
+import src.shared.model_report
 import src.shared.numeric
 import src.shared.resource.memory
 import src.shared.singleton
@@ -66,7 +94,7 @@ for namespace in ('numpy', 'torch', 'pandas', 'scipy', 'statsmodels', 'psutil',
     def test_model_operations_do_not_import_api(self):
         subprocess.run([sys.executable, '-c', """
 import sys
-import src.res.model.workflow.model_management
+import src.res.model.workflow.model_management.ticket_service
 assert 'src.api' not in sys.modules
 """], cwd=ROOT, check=True, timeout=60)
 

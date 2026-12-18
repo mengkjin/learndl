@@ -13,6 +13,8 @@ import pandas as pd
 from src.ops.maintenance_jobs import financial_indicators as job
 from src.ops.maintenance_work import _continuous
 
+__all__ = []
+
 
 class FinancialIndicatorsTest(unittest.TestCase):
     def test_factor_inventory_and_stage_contract(self):
@@ -20,10 +22,10 @@ class FinancialIndicatorsTest(unittest.TestCase):
         tasks = {item.identity for item in _continuous()}
         self.assertFalse(tasks & {'financial_indicators_2025', 'financial_pit_920985'})
         inventory = set().union(*financial_replay._groups(False).values())
+        free_cash = set(financial_replay._groups(True)['values'])
+        self.assertEqual(free_cash, set(job._INPUTS['fcfe']))
+        self.assertTrue(free_cash.isdisjoint(inventory))
         self.assertTrue({'liab_equ', 'liab_ta', 'ta_equ'} <= inventory)
-        fcfe_inventory = set(financial_replay._groups(True)['values'])
-        self.assertEqual(fcfe_inventory, set(job._INPUTS['fcfe']))
-        self.assertTrue(fcfe_inventory.isdisjoint(inventory))
         indicators = set().union(*(names for field, names in job._INPUTS.items() if field != 'fcfe'))
         self.assertLessEqual(indicators, inventory)
 

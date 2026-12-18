@@ -36,6 +36,8 @@ def _manage_model_paths(paths, action, value=None):
     Logger.stdout_pairs({item.get('source', item['id']): item.get('error') or item.get('target', '') for item in plan},
                         title='Model operation preview')
     if valid and input('Apply these model operations? [y/N] ').strip().lower() == 'y':
+        if action == 'archive' and input(f'Confirm full archive of {len(valid)} builds? [y/N] ').strip().lower() != 'y':
+            return
         result = manage(context, action, valid, apply=True, entry='cli')
         Logger.stdout_pairs({item['id']: item.get('error', 'Done') for item in result}, title='Model operations')
 

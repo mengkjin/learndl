@@ -66,6 +66,7 @@ def _factor_groups() -> tuple[tuple[str, ...], ...]:
 
 
 class Repair:
+
     def __init__(self, db: sqlite3.Connection, guard, reserve: int, *, revision: str = _REVISION, scoped=False,
                  prior_revisions=()):
         self.db = db

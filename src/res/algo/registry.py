@@ -37,6 +37,7 @@ NN_MODULES = {
     'astgnn': 'gnn.Astgnn',
     'astgnn_base': 'astgnn_base.AstgnnBase',
     'stock_jepa': 'stock_jepa.StockJEPA',
+    'stock_jepa_rank': 'stock_jepa_rank.StockJEPARank',
     'stock_jepa_full': 'stock_jepa_full.StockJEPAFull',
     'resnet_gru': 'resnet_gru.resnet_gru',
     'resnet_gru_new': 'resnet_gru.resnet_gru_new',

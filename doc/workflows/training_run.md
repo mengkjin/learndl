@@ -16,13 +16,19 @@ Automatic research resume skips registered production directories. Signed remote
 
 Use `resume: true` with `resume_build` in a worklist to select an exact saved model, build name and fingerprint. If a transfer chain would overwrite a completed node, the run stops before modifying the node manifest. Use `after` to evaluate a dependent model only after its prerequisite succeeds at the current revision.
 
+Set `min_code_version` at the top of a worklist to hold its entries out of idle training until the host runs the required project version. Check the waiting reason in `worklist-status`. See [idle worklist training](../../configs/automation/README.md#idle-worklist-training).
+
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
 For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The 121-session encoder allows up to six missing interior bars. The ridge prior and future teacher paths use the original observations. Start fresh builds for the five schedules if the saved configurations required zero missing bars. The guide includes the [historical coverage check](../modules/stock_jepa.md#历史样本覆盖复核), paired controls and a full-date CUDA check.
 
 For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
 
+The [JEPA Rank worklist](../../configs/schedule/worklists/jepa_rank.yaml) starts at version 0.8.0 and uses `full` mode for the paired experiment. Both new builds use the same date bounds, seed, and training and evaluation settings. The control sets the JEPA loss weight to zero. See the [JEPA Rank guide](../modules/stock_jepa.md#独立排序模型).
+
 The [JEPA worklist](../../configs/schedule/worklists/jepa.yaml) pairs direct with supervised, anchor with no-revision, then runs dual and the full pair. The [MASTER worklist](../../configs/schedule/worklists/master_day.yaml) starts with the latent baseline. Both lists fit fresh models and test them using sparse mode with step 2. Only `master_day_alpha158` waits for the [continuous backfill](../modules/master.md#alpha158-日更与首次回补). Alpha360 derives features from daily prices and volumes, so it can proceed while Alpha158 waits. See [worklist prerequisites](../../configs/automation/README.md#idle-worklist-training) for admission checks.
+
+The [MASTER follow-up worklist](../../configs/schedule/worklists/master_day_round1.yaml) queues eight fresh single-model fits after the host reaches code version 0.8.0. See the [candidate controls and evaluation settings](../modules/master.md#第一轮后续实验).
 
 The [daily ASTGNN neutralized-label worklist](../../configs/schedule/worklists/astgnn_day_neutralized.yaml) fits and tests experiments A–D in order with sparse mode and step 2. The earlier [z5 worklist](../../configs/schedule/worklists/astgnn_day_z5.yaml) resumes two evaluations from saved checkpoints. See the [label and evaluation definitions](../modules/nn_models.md#daily-astgnn-standardized-return-comparison) for both comparisons.
 
@@ -33,6 +39,9 @@ The [GRU increment worklist](../../configs/schedule/worklists/archive/astgnn_day
 The [daily ASTGNN base worklist](../../configs/schedule/worklists/astgnn_day_base_abc.yaml) fits and tests A, B and C in order with sparse mode and step 2. Each builds its own weights from scratch and selects its own `best` checkpoint. B and C each run three phases within a single attempt. C evaluates its two rankings from that checkpoint. See the [three objectives and score definitions](../modules/nn_models.md#daily-astgnn-industry-and-size-return-decomposition).
 
 The [D/E/F/G worklist](../../configs/schedule/worklists/astgnn_day_base_defg.yaml) runs four independent daily fits and evaluations in order, with sparse mode and step 2. Each node runs 80 full passes with no quality retries or NaN redos. The [auxiliary targets and uniform graph](../modules/nn_models.md#daily-astgnn-fixed-budget-controls) use the same signal dates as A/B/C. No GRU fusion is queued.
+
+The [P0 z5 worklist](../../configs/schedule/worklists/astgnn_day_p0_z5.yaml) runs [three graph controls](../modules/nn_models.md#daily-astgnn-p0-checkpoint-comparison) in sparse mode with step 2. Idle training admits these entries on project code v0.8.0 or newer. Each fit produces both the validation winner and epoch 80. Compare the three `last` portfolios first, then compare `best` and `last` within each model to measure the effect of validation selection.
+
 4. Inspect task status and output in the [interactive applications](../modules/interactive_app.md). For training metrics use the project TensorBoard launcher in `scripts/4_train/.3_tensorboard.py`. The hidden-feature RankIC histogram includes only finite epoch averages. Check `02.HiddenFeatures/RankicFiniteCount` for the number of finite features and `02.HiddenFeatures/RankicCoverage` for their fraction. A zero count skips that histogram and training continues with the same loss and selection metrics.
 5. Inspect the build's evaluation reports and predictions before running a portfolio comparison. The model comparison inputs, reporting conventions and commands are documented in `src/res/model/analytic/compare/README.md`.
 
@@ -77,6 +86,8 @@ train:
 - The fit log records each phase and the reason for leaving it. Epoch numbers advance across weight recalls. Metrics retain every phase. Only the last phase competes for `best`, SWA and comparisons between attempts using the configured final accuracy. Quality retry thresholds use the peak epoch within that final phase. If even the last allowed epoch falls inside the early-exit threshold, the unconditional early-exit retry is skipped. Low IC and NaN checks still apply. A NaN redo or quality retry starts at the first phase with a new network.
 
 For fixed-pass NN comparisons, include `FullEpochBudget`, omit `EarlyStoppage`, set both `BadAttemptRetrain.max_attempt` and `max_nan_redo` to zero and disable phase patience. The phase lengths must add up to `train.max_epoch`. The callback checks completed optimizer updates against the training loader length after each epoch, including across optimizer resets. A skipped update, a changed batch count, a retry or an early finish fails the fit. Compare the logged node totals and the sum of training `batch_steps` in each compact metrics workbook. Nodes with fewer valid trading dates naturally have fewer updates.
+
+Set `model.submodels: [best, last]` to evaluate both checkpoints from a single NN attempt. `last` keeps the final eligible epoch's original weights and BatchNorm buffers. With early stopping it tracks the actual stopping epoch. Use the fixed-pass settings above for a predetermined epoch. Check `submodel_attempts` in the compact workbook for both source epochs and attempt IDs. The workbook numbers epochs from zero. Downstream model references can select the final checkpoint with the suffix `@0@last` for member 0.
 
 ### Model directories since v0.7.23
 
@@ -245,9 +256,11 @@ explicit last-model-date replays, models with separate test-end diagnostics, and
 also use ordinary evaluation. The planner also defers to the linear evaluator when final-source coverage
 leaves gaps in its signal dates.
 
-Model Management keeps received copies separate from server originals. Use a confirmed
-ticket to pack, restore, rename or renumber a server build. A compact archive retains
-weights and reports, while resumed evaluation may need to rebuild intermediate data.
+Model Management separates local visibility from automatic updates and server storage.
+Restoring a full archive leaves non-production updates paused. Retirement keeps weights
+and reports for inspection, drops all snapshots and permanently disables restoration.
+Reproduction requires training and testing a new build. Permanent deletion is available
+seven days after retirement and also removes the received copy.
 See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
 ## 非生产模型的首次训练与更新

@@ -27,6 +27,14 @@ class ModelManagementContext:
     instance_lock: Path | None = None
     running_instances: Callable[[], Iterable[Mapping]] | None = None
 
+    @classmethod
+    def from_monitor(cls, config: Config, state: Path, instances):
+        from src.proj import PATH
+
+        return cls(config, state, PATH.model, PATH.model_archive,
+                   instances.state / 'operations.lock' if instances else None,
+                   instances.discover if instances else None)
+
 
 def management_context(
     config: Config, *, state: Path | None = None, instance_state: Path | None = None,
@@ -53,7 +61,7 @@ def model_views(state: Path) -> dict:
     return json.loads(real_tree(path).read_text()) if path.exists() else {}
 
 
-def inventory(context):
+def inventory(context, *, details=False):
     from src.proj import MACHINE
     from src.res.model.runtime.core.model_path import source_models
 
@@ -120,4 +128,8 @@ def inventory(context):
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             row['stage'] = safe_load(metadata_path(base, 'lifecycle.yaml').read_text()).get('stage', 'unknown')
         row['stage'] = ModelLifecycle.catalog_stage(row['name'], row['stage'], registered, archived=row['archived'])
+        if details:
+            from .details import model_details
+
+            row.update(model_details(row, properties))
     return rows

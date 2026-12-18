@@ -81,12 +81,12 @@ tasks:
     handler: src.ops.maintenance_jobs.financial_replay:run
     after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
     stages:
-      fcfe_values: {revision: v1}
+      fcfe_values: {revision: v2}
       values: {revision: v1}
       components: {revision: v1, after: [values]}
       composite: {revision: v1, after: [components]}
-      reviewed_values: {revision: v2, after: [composite]}
-      exposure: {revision: v2, after: [reviewed_values, fcfe_values]}
+      reviewed_values: {revision: v3, after: [composite]}
+      exposure: {revision: v3, after: [reviewed_values, fcfe_values]}
       risk: {revision: v1, after: [exposure]}
       labels: {revision: v1, after: [exposure]}
       residuals: {revision: v1, after: [exposure]}

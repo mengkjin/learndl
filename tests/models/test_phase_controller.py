@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pandas as pd
 import torch
 from torch.nn import functional as F
 from torch.optim.optimizer import register_optimizer_step_post_hook
@@ -23,6 +24,7 @@ from src.res.model.runtime.config import ModelConfig
 from src.res.model.runtime.core import BatchInput
 from src.res.model.runtime.trainer.base_trainer import BaseTrainer, TrainerHookWrapper
 from src.res.model.runtime.trainer.future_utils import FutureUtils
+from src.res.model.runtime.storage.deposition import Deposition
 
 
 class PhaseTrainingTest(unittest.TestCase):
@@ -39,13 +41,13 @@ class PhaseTrainingTest(unittest.TestCase):
         self.batch = BatchInput(x, torch.randn(n, 1), None, torch.zeros(n, 2, dtype=torch.long),
                                 torch.ones(n, dtype=torch.bool), np.array([20240102]), np.arange(n))
 
-    def trainer(self, variant='b', phases=None, retry=False, fixed_budget=False):
+    def trainer(self, variant='b', phases=None, retry=False, fixed_budget=False, schedule_name=None):
         override = {'train.callbacks': ['EarlyStoppage'] + (['BadAttemptRetrain'] if retry else [])}
         if fixed_budget:
             override['train.callbacks'] = ['FullEpochBudget', 'BadAttemptRetrain']
         if phases is not None:
             override['train.phases'] = phases
-        config = ModelConfig(schedule_name=f'astgnn/astgnn_day_base_{variant}', stage=0, resume=0,
+        config = ModelConfig(schedule_name=schedule_name or f'astgnn/astgnn_day_base_{variant}', stage=0, resume=0,
                              selection=0, short_test=False, lifecycle_options={'mode': 'sparse', 'step': 2},
                              override=override, vb_level='never')
         config.device = Device(try_cuda=False, policy='cpu_only')
@@ -107,6 +109,39 @@ class PhaseTrainingTest(unittest.TestCase):
             RuntimeError, 'expected 1, observed 0',
         ):
             trainer.model.fit()
+
+    def test_p0_one_fit_saves_exact_best_and_epoch_80(self):
+        for graph in ('no_graph', 'learned', 'uniform'):
+            with self.subTest(graph=graph), TemporaryDirectory() as tmp:
+                trainer = self.trainer(fixed_budget=True, schedule_name=f'astgnn/astgnn_day_p0_z5_{graph}')
+                model = trainer.model
+                assert isinstance(model, NNPredictor)
+                directory = Path(tmp)
+                deposition = Deposition(trainer.config.base_path)
+                trainer._deposition = deposition
+                updates = Mock(return_value=None)
+                with register_optimizer_step_post_hook(updates), \
+                        patch.object(deposition, 'model_path', side_effect=lambda num, date, sub: directory / sub), \
+                        patch.object(trainer, 'on_before_dump_model'), \
+                        patch.object(trainer.config.base_path, 'snapshot', return_value=directory / 'full'), \
+                        patch.object(trainer.config.base_path, 'rslt', return_value=directory / 'metrics'), \
+                        patch('src.res.model.runtime.metric.stage_metrics.Save'):
+                    model.fit()
+                    model.stack_model()
+                    model.dump_model()
+                self.assertEqual(updates.call_count, 80)
+                rows = trainer.metrics.attempt_metrics.epoch_metric_results
+                best = max(rows, key=lambda row: row.valid_rankic).epoch
+                report = pd.read_excel(next((directory / 'metrics').glob('*.xlsx')), 'submodel_attempts')
+                self.assertEqual(report['submodel'].tolist(), ['best', 'last'])
+                self.assertEqual(report['anchor_epoch'].tolist(), [best, 79])
+                self.assertEqual(report['attempt'].tolist(), ['Trial0-0', 'Trial0-0'])
+                self.assertTrue(report['selected'].all())
+                for name, index in [('best', best), ('last', 79)]:
+                    self.assertEqual(model.submodels[name].source_epochs(), [(index, 0)])
+                    saved = torch.load(directory / name / 'state_dict.pt', map_location='cpu', weights_only=True)
+                    torch.testing.assert_close(saved, trainer.checkpoint.load(index, 0)['net'], rtol=0, atol=0)
+                self.finish_writes(trainer)
 
     def test_real_training_and_final_candidate(self):
         for variant in ('b', 'c'):

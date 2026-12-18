@@ -107,6 +107,10 @@ def check_stock_jepa_config(config: BaseModelConfig) -> None:
             raise ValueError('stock_jepa_full requires representation followed by readout')
         if config.label_normalization != 'standardize_first' or config.criterion_loss != {'mse': {}}:
             raise ValueError('stock_jepa_full requires standardize_first and MSE on observed labels')
+    elif config.model_module == 'stock_jepa_rank':
+        from src.data.preprocess.jepa import RANK_HISTORY_DAYS as HISTORY_DAYS, RANK_FUTURE_DAYS as FUTURE_DAYS
+        if config.labels != ['std_lag1_10'] or config.label_normalization != 'standardize_first':
+            raise ValueError('stock_jepa_rank requires standardize_first and std_lag1_10')
     else:
         from src.data.preprocess.jepa import HISTORY_DAYS, FUTURE_DAYS
 
