@@ -3,6 +3,20 @@
     {
       "scope": {
         "secid": 920809,
+        "end_date": 20220331,
+        "ann_date": 20220429
+      },
+      "published_at": "2022-04-28",
+      "source": "安达科技（830809）2022 年一季报合并资产负债表。按项目 cash_ratio 口径，金额单位为元，货币资金、应收票据、应收账款及其他应收款之和除以流动负债，(1029840077.20 + 78782471.36 + 315917379.19 + 8359502.27) / 2650415386.16 = 0.5406 倍，不计应收款项融资 677464208.64 元。https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8145323&stockid=920809",
+      "fields": {
+        "cash_ratio": {
+          "value": 0.5406
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920809,
         "end_date": 20220930,
         "ann_date": 20221203
       },

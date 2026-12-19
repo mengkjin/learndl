@@ -317,6 +317,31 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertNotIn('only the second segment', sealed)
         self.assertEqual(control.snapshot(self.root)[control.TASK]['notices'][0]['log'], sealed)
 
+    def test_conflicts_survive_pause_progress_and_notice_truncation(self):
+        job = self.job()
+        stages.reconcile([job], 1, 'base')
+        prefix = 'Financial PIT conflict income/ebit secid=920799 end=20200331 ann='
+        reports = stages.StageReports()
+        with reports.capture():
+            reports._record(prefix + "20200501 candidates=('1', 'null')\n")
+        reports = stages.StageReports()
+        with reports.capture():
+            reports._record(prefix + "20200501 candidates=('1', 'null')\n")
+            reports._record(prefix + "20200501 candidates=('1', '2')\n")
+            reports._record(prefix + "20200502\n")
+            reports._record(prefix + "20200502 candidates=('1', '2')\n")
+            reports._record('x' * 13000)
+            active = control.snapshot(self.root)[control.TASK]['financial_conflicts']
+            self.assertIn('distinct=2, securities=1, warnings=5, candidate changes=1', active)
+            with closing(work._db()) as db, db:
+                reports.seal(db, 'stage progress', '12/100', 'test')
+            reports.rotate()
+            state = control.snapshot(self.root)[control.TASK]
+            self.assertNotIn('financial_conflicts', state)
+            self.assertNotIn('conflict', state['notices'][0]['log'])
+            self.assertIn('income/ebit=2', state['notices'][0]['detail'])
+            self.assertIn('12/100', state['notices'][0]['detail'])
+
     def test_24_hour_report_requires_durable_progress_across_runs(self):
         job = self.job()
         stages.reconcile([job], 1, 'base')

@@ -2,12 +2,12 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 
-from src.proj import DB, PATH, Dates
+from src.proj import CALENDAR, DB, PATH, Dates, Logger
 from src.data.download.sellside.from_sql import SellsideSQLDownloader
 from src.data.quality.valid_dates import (
     asof_map,
@@ -22,6 +22,43 @@ from src.data.quality.valid_dates import (
 
 
 class SellsideValidDatesTest(unittest.TestCase):
+    def test_delay_warning_is_aggregated_and_uses_valid_sessions_only(self):
+        dates = {'huatai.master_combined': [20261214, 20261221], 'huayuan.scores_v5': [20261215],
+                 'huayuan.cmm': [20261211]}
+        with (patch('src.data.download.sellside.from_sql.load_valid_dates',
+                    side_effect=lambda key: np.array(dates[key])) as load,
+              patch.object(Logger, 'conclude') as warn):
+            SellsideSQLDownloader._warn_delayed(20261218, [*dates, 'dongfang.scores_v3'])
+        self.assertEqual(load.call_count, 3)
+        warn.assert_called_once()
+        self.assertIn('huatai.master_combined (20261214, 4 trading days)', warn.call_args.args[0])
+        self.assertIn('huayuan.cmm (20261211, 5 trading days)', warn.call_args.args[0])
+        self.assertNotIn('scores_v5', warn.call_args.args[0])
+        self.assertEqual(warn.call_args.kwargs['level'], 'warning')
+
+    def test_missing_portfolio_is_reported_and_others_remain_in_csv(self):
+        from src.res.trading import tracking
+
+        date = 20261218
+        missing, available = MagicMock(), MagicMock()
+        missing.alpha = 'factor@ht_master_combined'
+        missing.new_ports = {date: pd.DataFrame()}
+        available.new_ports = {date: pd.DataFrame(dict(secid=[1], name=['gru_daily']))}
+        available.get_last_port.return_value.to_dataframe.return_value = pd.DataFrame(dict(secid=[1]))
+        ports = {'master_daily': missing, 'gru_daily': available}
+        with (patch.object(tracking, 'TrackingPort') as factory, patch.object(CALENDAR, 'updated', return_value=date),
+              patch.object(tracking, 'Proj'), patch.object(tracking, 'Const'), patch.object(tracking, 'publish_saved'),
+              patch.object(tracking.TrackingPortfolioManager, 'attachment_path'),
+              patch.object(tracking, 'atomic_bytes') as save, patch.object(Logger, 'conclude') as warn):
+            factory.candidate_ports = ports
+            factory.load.side_effect = lambda name, **kw: ports[name]
+            tracking.TrackingPortfolioManager.update()
+        warn.assert_called_once()
+        self.assertIn('master_daily unavailable at 20261218', warn.call_args.args[0])
+        self.assertIn(b'gru_daily', save.call_args.args[1])
+        self.assertNotIn(b'master_daily', save.call_args.args[1])
+        missing.analyze.assert_called_once()
+
     def test_all_null_day_is_saved_and_excluded_from_index(self):
         saved: list[int] = []
 

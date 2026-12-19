@@ -169,7 +169,35 @@ class DownloadTest(unittest.TestCase):
     def test_flag_and_field_coverage_are_independent(self):
         rows = _rows(200).assign(secid=range(200))
         issues = fin.coverage_issues('cashflow', rows.assign(update_flag='0'), rows)
-        self.assertEqual({i.split('=')[0] for i in issues}, {'free_cashflow', 'update_flag'})
+        self.assertEqual(issues, ['update_flag=1 0/200 (previous 200)'])
+        issues = fin.coverage_issues('cashflow', rows.assign(update_flag=None, n_cashflow_act=np.nan), rows)
+        self.assertEqual({i.split()[0] for i in issues}, {'n_cashflow_act', 'update_flag', 'update_flag=1'})
+
+    def test_sparse_fields_are_informational_unless_they_regress(self):
+        rows = _rows(5603).assign(secid=range(5603), update_flag=0.)
+        rows.loc[:16, 'update_flag'] = 1.
+        rows.loc[:2, 'free_cashflow'] = 8.
+        issues, details = fin._coverage('cashflow', rows, rows.copy())
+        self.assertEqual(issues, [])
+        self.assertEqual(details, ['free_cashflow 3/5603 (previous 3)', 'update_flag=1 17/5603 (previous 17)'])
+        self.assertEqual(fin.coverage_issues('cashflow', rows.assign(free_cashflow=np.nan), rows),
+                         ['free_cashflow 0/5603 (previous 3)'])
+        indicators = rows.iloc[:5600].assign(eps=1., fcff=rows.free_cashflow, fcfe=rows.free_cashflow)
+        issues, details = fin._coverage('indicator', indicators, indicators)
+        self.assertEqual(issues, [])
+        self.assertEqual(details[:2], ['fcff 3/5600 (previous 3)', 'fcfe 3/5600 (previous 3)'])
+        issues = fin.coverage_issues('indicator', indicators.assign(fcff=np.nan, fcfe=np.nan, eps=np.nan), indicators)
+        self.assertEqual({item.split()[0] for item in issues}, {'fcff', 'fcfe', 'eps'})
+
+    def test_computed_coverage_uses_visible_filings(self):
+        from src.data.loader import financial_data
+        frame = pd.DataFrame(dict(fcf=[1.] * 100, fcff=[np.nan] * 100, fcfe=[2.] * 100))
+        with (patch.object(fin.CALENDAR, 'qe_trailing', return_value=[20260630, 20260930]),
+              patch.object(financial_data, '_free_cash_flow_at', side_effect=[pd.DataFrame(), frame]) as query,
+              patch.object(fin.Logger, 'warning') as warn):
+            financial_data.report_free_cash_coverage(20261218)
+        query.assert_called_with(20261218, (20260930,))
+        warn.assert_called_once_with('Computed cash flow 20260930 as of 20261218: fcf=100/100, fcff=0/100, fcfe=100/100')
 
 
 class FilingTest(unittest.TestCase):

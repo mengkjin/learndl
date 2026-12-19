@@ -1,0 +1,40 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20171231,
+        "ann_date": 20180428
+      },
+      "published_at": "2018-04-27",
+      "source": "颖泰生物（833819）2017 年报合并附注14、在建工程及 15、工程物资。在建工程账面价值 321438659.02 元，另有工程物资 14566786.77 元。供应商 20200428 和 20200707 两次把含工程物资的 336005445.79 元合计列作 cip，原始公告日均指向本期年报。2018 年报附注 11 同时列出两年明细，剔除这两个日期的 cip，保留 cip_total。按报表公开次日生效。https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=4389280&stockid=920819 | https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=5169007&stockid=833819",
+      "fields": {
+        "cip": {
+          "value": 321438659.02,
+          "vendor_ann_dates": [
+            20200428,
+            20200707
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920819,
+        "end_date": 20181231,
+        "ann_date": 20190411
+      },
+      "published_at": "2019-04-10",
+      "source": "颖泰生物（833819）2018 年报合并附注11、在建工程。在建工程账面价值 363385970.73 元，另有工程物资 34962007.68 元。供应商 20200428 和 20200707 两次把含工程物资的 398347978.41 元合计列作 cip，原始公告日均指向本期年报。2018 年报附注 11 同时列出两年明细，剔除这两个日期的 cip，保留 cip_total。按报表公开次日生效。https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=5169007&stockid=833819",
+      "fields": {
+        "cip": {
+          "value": 363385970.73,
+          "vendor_ann_dates": [
+            20200428,
+            20200707
+          ]
+        }
+      }
+    }
+  ]
+}

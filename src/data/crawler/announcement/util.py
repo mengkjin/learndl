@@ -17,6 +17,7 @@ from pathlib import Path
 from datetime import datetime
 
 from src.proj import CALENDAR , DB , Proj , Base , Save , Load
+from src.proj.db.io.output_lock import output_lock
 from .const import ExchangeType , BJTZ
 
 __all__ = [
@@ -314,7 +315,8 @@ class AnnouncementExporter:
             removed.append(path)
         return removed
 
-    def save_data(self , data : pd.DataFrame | list[Announcement] | Announcement, start: int, end: int) -> None:
+    def save_data(self, data: pd.DataFrame | list[Announcement] | Announcement, start: int, end: int,
+                  *, missing_only: bool = False) -> None:
         """Save single exchange, single day data, and merge duplicates with existing file."""
         if isinstance(data, Announcement):
             data = pd.DataFrame([data.to_dict()])
@@ -324,13 +326,14 @@ class AnnouncementExporter:
         df = pd.DataFrame(data)
         if df.empty:
             df = pd.DataFrame(columns=Announcement.df_columns())
-        ex_codes = df["exchange"].unique()
-        if len(ex_codes) > 1:
-            raise ValueError("save_exchange_day only accepts rows with a single exchange")
+        if not df.empty and not (df["exchange"].eq(self.exchange) & df["date"].between(start, end)).fillna(False).all():
+            raise ValueError("Announcement rows outside the requested exchange or date range")
         for date in CALENDAR.range(start, end , 'cd'):
             df_date = df.query("date == @date").reset_index(drop=True)
             path = self.export_path(date)
-            with _PathLock.get(path):
+            with _PathLock.get(path), output_lock(path):
+                if missing_only and self.should_skip_download(date, date):
+                    continue
                 old = Load.df(path)
                 if df_date.empty and not old.empty:
                     df_date = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
@@ -338,7 +341,8 @@ class AnnouncementExporter:
                     df_date = pd.concat([old, df_date], ignore_index=True).drop_duplicates(
                         subset=self.DEDUPE_SUBSET, keep="last"
                     )
-                Save.df(df_date, path , empty_ok = True)
+                if not Save.df(df_date, path, empty_ok=True):
+                    raise OSError(f"Announcement publication failed for {self.exchange}/{date}")
 
     def should_skip_download(self, start: int, end: int, *, redownload: bool = False,) -> bool:
         """Reuse today's download and confirm yesterday once after Beijing midnight."""

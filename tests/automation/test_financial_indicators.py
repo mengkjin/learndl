@@ -17,6 +17,32 @@ __all__ = []
 
 
 class FinancialIndicatorsTest(unittest.TestCase):
+    def test_beijing_alias_replay_guards_against_collisions_and_real_gaps(self):
+        from src.proj import DB, Load, Save
+
+        name = 'anndt_phigh'
+        day = 20220706
+        ledger = Mock()
+        ledger.read.return_value = None
+        path = Path(self.enterContext(TemporaryDirectory())) / 'factor.feather'
+        factor = Mock(factor_name=name)
+        factor.target_path.return_value = path
+        factor.load_factor.side_effect = lambda day: Load.df(path)
+        factor.validate_value.side_effect = lambda frame, *args, **kwargs: frame
+        factor.return_value = pd.DataFrame({'secid': [920821, 1], name: [0.5, 1.]})
+        for code, error in [(837821, None), (555555, '555555'), (1, 'duplicate securities')]:
+            ledger.reset_mock()
+            Save.df(pd.DataFrame({'secid': [code, 1], name: [0.5, 1.]}), path, overwrite=True)
+            if error:
+                with self.assertRaisesRegex(ValueError, error):
+                    job._repair(ledger, factor, day, None)
+                ledger.mark.assert_not_called()
+            else:
+                self.assertEqual(DB.secid2secid(code), 920821)
+                job._repair(ledger, factor, day, None)
+                ledger.mark.assert_called_once_with('values', f'{name}/{day}', False)
+            ledger.publish.assert_not_called()
+
     def test_factor_inventory_and_stage_contract(self):
         from src.ops.maintenance_jobs import financial_replay
         tasks = {item.identity for item in _continuous()}

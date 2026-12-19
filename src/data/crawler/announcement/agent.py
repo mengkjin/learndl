@@ -1,12 +1,12 @@
 """
 Orchestrator for crawling exchange disclosure announcements.
 
-Uses rotating proxies to fetch announcement metadata from the Shanghai and
-Shenzhen stock exchange websites.  Only active on CUDA servers
-(``MACHINE.cuda_server``); disabled on other machines.
+Uses rotating proxies to fetch Shanghai, Shenzhen and Beijing exchange
+metadata. Daily updates remember unfinished partitions for serial recovery.
 """
 from __future__ import annotations
 import asyncio
+import portalocker
 from collections import defaultdict
 from typing import Any
 
@@ -17,6 +17,7 @@ from src.proj.util.web.proxy.ppool import AsyncAdaptiveProxyPool , UrlsType
 
 from .const import ExchangeType
 from .fetcher_task import FetcherTask
+from .recovery import DailyRecovery, announcement_lock
 from .async_race import AsyncProxyRaceExecutor
 from .util import CrawlerLogger
 
@@ -152,18 +153,22 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 max_total_inflight_per_exchange=max_total_inflight_per_exchange,
                 exchanges=kwargs.get('exchanges'),
             )
-        caller_list = cls.get_proxy_caller_list(
-            start, end, step, redownload, force_update=force_update, use_proxy = True, 
-            go_with_cached_proxies = go_with_cached_proxies,
-            exchanges = kwargs.get('exchanges'))
-        if caller_list:
-            results = caller_list.execute_with_partition(max_workers=min(max(1, workers), 50) , fallback_to_raw_ip=fallback_to_raw_ip)
-            if all([result if isinstance(result, bool) else False for result in results]):
-                return Base.UpdateFlag.FAILED
-            else:
-                return Base.UpdateFlag.SUCCESS
-        else:
-            return Base.UpdateFlag.SKIPPED
+        try:
+            with announcement_lock():
+                caller_list = cls.get_proxy_caller_list(
+                    start, end, step, redownload, force_update=force_update, use_proxy = True,
+                    go_with_cached_proxies = go_with_cached_proxies,
+                    exchanges = kwargs.get('exchanges'))
+                if caller_list:
+                    results = caller_list.execute_with_partition(max_workers=min(max(1, workers), 50) , fallback_to_raw_ip=fallback_to_raw_ip)
+                    if len(results) == len(caller_list) and all(result is True for result in results):
+                        return Base.UpdateFlag.SUCCESS
+                    return Base.UpdateFlag.FAILED
+                else:
+                    return Base.UpdateFlag.SKIPPED
+        except portalocker.exceptions.LockException:
+            cls.logger.warning('Another announcement download is active, skipping this request')
+            return Base.UpdateFlag.FAILED
 
     @classmethod
     async def _run_with_proxy_async(
@@ -181,6 +186,7 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
         max_replicas_per_task: int = 5,
         max_total_inflight_per_exchange: int = 20,
         exchanges: list[str] | None = None,
+        recovery: DailyRecovery | None = None,
         **kwargs,
     ) -> Base.UpdateFlag:
         tasks = FetcherTask.tasks_flat(
@@ -195,7 +201,11 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
         for task in tasks:
             grouped_tasks[task.exchange].append(task)
         target_urls = sorted({task.url for task in tasks})
+        if recovery is not None:
+            recovery.pending = {task.title: task for task in tasks}
         proxy_pool = cls.get_async_proxy_pool(target_urls, go_with_cached_proxies=go_with_cached_proxies)
+        if recovery is not None:
+            recovery.pool = proxy_pool
 
         async def run_one_exchange(exchange: str, ex_tasks: list[FetcherTask]):
             executor = AsyncProxyRaceExecutor(
@@ -213,6 +223,8 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                     continue
                 task_key = f"{task.start}_{task.end}_{task.exchange}"
                 task.persist_payload(payload)
+                if recovery is not None:
+                    recovery.pending.pop(task.title, None)
                 winner_attempt = ex_result.get("winner_attempt", {}).get(task.title)
                 task.exporter.cleanup_temp_attempts(task_key)
                 CrawlerLogger.success(
@@ -250,16 +262,21 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
         exchanges: list[str] | None = None,
         **kwargs,
     ) -> Base.UpdateFlag:
-        if fallback_to_raw_ip:
-            cls.logger.alert1("fallback_to_raw_ip is ignored in async mode")
-        return asyncio.run(
-            cls._run_with_proxy_async(
-                start, end, step=step, redownload=redownload, force_update=force_update,
-                go_with_cached_proxies=go_with_cached_proxies, workers=workers,
-                race_ratio=race_ratio, min_race_tasks=min_race_tasks,
-                max_replicas_per_task=max_replicas_per_task,
-                max_total_inflight_per_exchange=max_total_inflight_per_exchange,
-                exchanges=exchanges,
-                **kwargs,
-            )
-        )
+        try:
+            with announcement_lock():
+                if fallback_to_raw_ip:
+                    cls.logger.alert1("fallback_to_raw_ip is ignored in async mode")
+                return asyncio.run(
+                    cls._run_with_proxy_async(
+                        start, end, step=step, redownload=redownload, force_update=force_update,
+                        go_with_cached_proxies=go_with_cached_proxies, workers=workers,
+                        race_ratio=race_ratio, min_race_tasks=min_race_tasks,
+                        max_replicas_per_task=max_replicas_per_task,
+                        max_total_inflight_per_exchange=max_total_inflight_per_exchange,
+                        exchanges=exchanges,
+                        **kwargs,
+                    )
+                )
+        except portalocker.exceptions.LockException:
+            cls.logger.warning('Another announcement download is active, skipping this request')
+            return Base.UpdateFlag.FAILED

@@ -1,0 +1,18 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920489,
+        "end_date": 20211231,
+        "ann_date": 20220421
+      },
+      "published_at": "2022-04-20",
+      "source": "佳先股份（430489）2021 年报合并资产负债表及借款附注。投入资本按含少数股东权益的所有者权益加有息债务计算。501439609.44 + 短期借款 57058884.74 + 长期借款 46484552.00 + 一年内到期非流动负债 35567608.32 = 640550654.50 元。有息债务与同版 interestdebt 139111045.06 元一致。https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8022377&stockid=920489",
+      "fields": {
+        "invest_capital": {
+          "value": 640550654.5
+        }
+      }
+    }
+  ]
+}

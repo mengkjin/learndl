@@ -109,22 +109,37 @@ def fetch_period(table: str, period: int, request: Callable[..., pd.DataFrame], 
     return TS.code_to_secid(frame, drop_old=False)
 
 
-def coverage_issues(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> list[str]:
-    """Report availability independently for each field and for newer filing versions."""
-    issues = []
+def _coverage(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    diagnostics: list[str] = []
     if table not in _CORE or frame.empty:
-        return issues
-    stocks = frame.secid.nunique()
-    for field in (*_CORE[table], 'update_flag'):
-        def count(data):
-            present = data[field].astype(str).eq('1') if field == 'update_flag' else data[field].notna()
-            return data.loc[present, 'secid'].nunique()
+        return issues, diagnostics
 
-        n = count(frame)
-        old = count(baseline) if field in baseline else 0
-        if n < old * .9 or (stocks >= 100 and n < stocks * .1):
-            issues.append(f'{field}={n}/{stocks} (previous {old})')
-    return issues
+    def counts(data: pd.DataFrame) -> dict[str, int]:
+        result = {field: data['secid'].where(data[field].notna()).nunique()
+                  for field in _CORE[table] if field in data}
+        if 'update_flag' in data:
+            flags = pd.to_numeric(data.update_flag, errors='coerce')
+            result['update_flag'] = data.loc[flags.notna(), 'secid'].nunique()
+            result['update_flag=1'] = data.loc[flags.eq(1), 'secid'].nunique()
+        return result
+
+    stocks = frame.secid.nunique()
+    previous = counts(baseline)
+    for field, n in counts(frame).items():
+        old = previous.get(field, 0)
+        detail = f'{field} {n}/{stocks} (previous {old})'
+        sparse = field in ('free_cashflow', 'fcff', 'fcfe', 'update_flag=1')
+        if n < old * .9 or (not sparse and stocks >= 100 and n < stocks * .1):
+            issues.append(detail)
+        elif sparse:
+            diagnostics.append(detail)
+    return issues, diagnostics
+
+
+def coverage_issues(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> list[str]:
+    """Return actionable drops and low required-field availability."""
+    return _coverage(table, frame, baseline)[0]
 
 
 def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os.stat_result | None = None,
@@ -150,7 +165,9 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             announced = 'ann_date' if table == 'indicator' else 'f_ann_date'
             if not frame[announced].notna().any():
                 raise ValueError(f'{label}: no usable {announced}')
-        issues = coverage_issues(table, frame, old)
+        issues, diagnostics = _coverage(table, frame, old)
+        if diagnostics:
+            Logger.info(f'{label} vendor statistics: {", ".join(diagnostics)}')
         if table in _CORE and period <= CALENDAR.today(-120):
             desc = DB.load('information', 'description')
             if not desc.empty:

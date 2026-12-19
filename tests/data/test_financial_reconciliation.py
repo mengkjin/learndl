@@ -22,6 +22,12 @@ class FinancialReconciliationTest(unittest.TestCase):
         self.balance = self.filing.assign(money_cap=100., trad_asset=5., notes_receiv=np.nan,
                                           accounts_receiv=15., oth_rcv_total=5., total_cur_liab=100.)
 
+    def test_zecheng_historical_factor_and_current_listing_share_one_id(self):
+        raw = pd.DataFrame({'ts_code': ['837821.BJ', '920821.BJ', '837822.BJ']})
+        mapped = secid_adjust(raw, drop_old=False)
+        self.assertEqual(mapped.secid.tolist(), [920821, 920821, 837822])
+        self.assertEqual(mapped.ts_code.tolist(), ['837821.BJ', '920821.BJ', '837822.BJ'])
+
     def test_mapped_aliases_keep_original_source_and_match_fields_independently(self):
         codes = self.rows[['ts_code']].copy()
         mapped = secid_adjust(codes, drop_old=False)

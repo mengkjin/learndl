@@ -24,9 +24,54 @@ write covers the rest of that day. Yesterday's file is fetched once after Beijin
 midnight if its last successful write was before midnight. Older existing files
 are reused, and missing files remain eligible until a write succeeds. A valid
 empty response counts as a successful write. An explicit forced date range can
-refresh existing files. If the announcement step fails, the daily log records the
-error and the task summary includes a warning. Downstream work continues when
-the core data freshness check passes.
+refresh existing files. A malformed page or missing pagination fails the fetch.
+Rows outside the requested exchange or date range fail publication. A synchronous
+run requires a successful result for every requested partition. The asynchronous
+BSE fetch checks that the page count stays consistent and checks the total row
+count when supplied. An explicit empty list with zero pages and no reported
+rows is a valid empty response.
+
+### Announcement recovery
+
+When the first pass fails, `UpdateAPI.daily()` launches one [recovery process](../../src/data/crawler/announcement/recovery.py)
+for unfinished exchange days. Downstream work continues as soon as the core
+freshness check passes. Standalone data updates and forced refreshes keep
+their existing behavior. They do not start this process.
+
+The [worker](../../src/data/crawler/announcement/retry_worker.py) handles one
+partition at a time, newest date first and BSE first within each date. It tries
+up to five valid proxies from that exchange's pool by default. Set
+`announcement_recovery_max_proxies` in [project.yaml](../../configs/preference/project.yaml)
+to a nonnegative integer to change the cap for each partition. Zero skips
+proxies during recovery. The first pass is unaffected. If all proxies fail
+or none is available, the worker makes one direct fetch with proxy environment
+variables removed. The exchange sees the host's outbound IP on this attempt.
+Each proxy fetch has 45 seconds and the direct fetch has 90 seconds, including
+pagination and HTTP retries. There is no batch deadline. The worker rechecks
+completion before fetching and under the partition write lock.
+
+All announcement entry points, including forced downloads and recovery,
+use a nonblocking `announcement-download.lock` under `PATH.runtime`. A busy
+lock reports an incomplete attempt. Do not remove the lock file.
+The [launcher](../../src/ops/announcement_recovery.py) starts a new session
+without the parent’s daily locks. In a Linux systemd service it submits
+a transient user unit so that the download can outlive the original service.
+The host must have a reachable systemd user manager for the service account.
+A failed handoff produces a failure receipt. Check the user manager and
+the affected days before retrying. Submission can briefly remain in the
+daily unit. The worker takes its own shared code lease for version safety.
+Other supervised processes retain the usual scheduler rules.
+
+The daily parent checks once at exit and returns immediately. If the worker
+has finished, the daily conclusions list the result for each exchange and date.
+If it is still running, `Announcement recovery still running` gives the PID or unit,
+partition count and path to the final `result.json` under `PATH.runtime`.
+The worker continues and publishes one atomic result there without sending
+mail. Check this file and the affected partitions before marking gaps resolved.
+If the worker has exited without a result, verify those partitions directly.
+A skipped `already completed` invocation performs no downloads.
+
+### Data quality
 
 Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
 
@@ -53,7 +98,9 @@ annual portfolio inputs follow. The daily run resumes factor tests only.
 The [overnight production update](../../configs/automation/README.md#overnight-production-training)
 handles model fitting and evaluation. The evening summary can show the previous
 session's model metrics.
-Trading, summaries and notifications run last.
+Trading, summaries and notifications run last. The conclusions distinguish
+[delayed sellside data](../modules/data_pipeline.md#sell-side-sql-downloadsellsidefrom_sqlpy)
+from [unavailable tracking portfolios](../modules/trading.md#implementation-and-evaluation).
 Standalone factor updates use `scripts/3_factor/.0_update_factors.py`; data block
 preparation uses `scripts/2_data/0_train_data.py`. The source-to-model rollback starts
 from a frozen input revision. See [数据与因子回滚](#数据与因子回滚).

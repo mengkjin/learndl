@@ -20,12 +20,22 @@ from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
+from .financial_conflicts import audit_conflicts
 from .financial_indicators import _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
 __all__ = ['run']
 
 _REVISION = 'financial_replay_v1'
+_INCOME_REVIEW_START = {
+    'lpnp': 20180428,
+    'ratio_cash': 20220429,
+    **dict.fromkeys(('roic_qtr', 'roic_ttm', 'roic_zscore'), 20220421),
+    'npro_core_ratio': 20180930,
+    'ebit_tangible_ttm': 20180930,
+    **{f'{measure}ev_ttm{suffix}': 20180930 for measure in ('ebit', 'ebitda')
+       for suffix in ('', '_rank1y', '_rank3y')},
+}
 _REVIEWED_START = {
     'liab_equ': 20220315, 'liab_ta': 20220315,
     'ta_equ': 0, 'ratio_cash': 0, 'ratio_current': 0, 'ratio_quick': 0,
@@ -124,9 +134,9 @@ def _freeze(guard, recovery):
     return {'groups': groups, 'values': values, 'pending_stats': stats, 'pending_blocks': blocks}
 
 
-def _compare(ledger, guard, names, values, factors, *, allow_create=False):
+def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=()):
     items = sorted((day, n) for n in names for day in values[n])
-    done = ledger.receipts('values')
+    done = set(ledger.receipts('values')).union(covered)
     count = sum(f'{n}/{day}' in done for day, n in items)
     show_progress(guard, 'factor_values', count, len(items), 'factor_dates')
     active = None
@@ -381,7 +391,7 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
 
 def _execute(db, guard, reserve, revision):
     def ledger_for(name):
-        fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values') else revision
+        fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values', 'income_review', 'pit_review') else revision
         version = namespace(guard, name, fallback)
         prior = receipt_revisions(guard, fallback, contract=name)
         return Repair(db, guard, reserve, revision=version, scoped=True, prior_revisions=prior)
@@ -397,6 +407,51 @@ def _execute(db, guard, reserve, revision):
 
         return stage(guard, name, name, revision, lambda: ledger.read('complete', name), finish)
 
+    if not run_stage('pit_review', audit_conflicts):
+        return 'waiting on data', 'financial disclosure checks pending'
+    factors = {}
+    by_category: dict[str, set[int]] = {}
+    changed = {}
+    prior_writes = _published_items(db, 'writes')
+    priority_items: set[str] = set()
+
+    def compare(phase, names, values):
+        # Preserve the original inventory, denominator and pre-upgrade receipts.
+        covered = priority_items if phase in ('values', 'reviewed_values') else ()
+        if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, values, factors,
+                                                       allow_create=phase == 'fcfe_values', covered=covered)):
+            return False
+        # Older stages may already have replaced the factor while statistics
+        # and DataBlocks are still pending. Limit carryover to this frozen plan.
+        writes = prior_writes.union(ledger_for(phase).receipts('writes'))
+        for name in names:
+            dates = (day for day in values[name] if f'{name}/{day}' in writes)
+            changed[name] = sorted(set(changed.get(name, ())).union(dates))
+        return True
+
+    def review(phase, starts):
+        reviewed = ledger_for(phase)
+        values = reviewed.read('scope', 'reviewed')
+        if values is None:
+            first, last = bounds(guard, 0, None)
+            values = {}
+            for name, since in starts.items():
+                guard(stage=phase, item=f'inventory/{name}')
+                factor = FactorCalculator.get(name)
+                start = max(first, factor.init_date, since)
+                values[name] = ([] if last and last < start else
+                                list(map(int, factor.stored_dates(start=start, end=last))))
+            reviewed.mark('scope', 'reviewed', values)
+        factors.update({name: FactorCalculator.get(name) for name in values})
+        if not compare(phase, list(values), values):
+            return False
+        if phase == 'income_review':
+            priority_items.update(f'{name}/{day}' for name, days in values.items() for day in days)
+        return True
+
+    if not review('income_review', _INCOME_REVIEW_START):
+        return 'waiting on data', 'priority financial factors missing stored input'
+
     plan = ledger_for('values')
     manifest = plan.read('scope', 'manifest')
     if manifest is None:
@@ -407,23 +462,7 @@ def _execute(db, guard, reserve, revision):
     if free_manifest is None:
         free_manifest = _freeze(guard, True)
         free_cash.mark('scope', 'manifest', free_manifest)
-    factors = {name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']}
-    by_category: dict[str, set[int]] = {}
-    changed = {}
-    prior_writes = _published_items(db, 'writes')
-
-    def compare(phase, names, values):
-        if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, values, factors,
-                                                       allow_create=phase == 'fcfe_values')):
-            return False
-        # Older stages may already have replaced the factor while statistics
-        # and DataBlocks are still pending. Limit carryover to this frozen plan.
-        writes = prior_writes.union(ledger_for(phase).receipts('writes'))
-        for name in names:
-            dates = (day for day in values[name] if f'{name}/{day}' in writes)
-            changed[name] = sorted(set(changed.get(name, ())).union(dates))
-        return True
-
+    factors.update({name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']})
     if not compare('fcfe_values', free_manifest['groups']['values'], free_manifest['values']):
         return 'waiting on data', 'free cash flow factors missing stored input'
 
@@ -433,21 +472,7 @@ def _execute(db, guard, reserve, revision):
         names = [name for name in names if not name.startswith('fcfetop_')]
         if not compare(phase, names, manifest['values']):
             return 'waiting on data', f'{phase} missing stored input'
-
-    reviewed = ledger_for('reviewed_values')
-    values = reviewed.read('scope', 'reviewed')
-    if values is None:
-        first, last = bounds(guard, 0, None)
-        values = {}
-        for name, since in _REVIEWED_START.items():
-            guard(stage='reviewed_values', item=f'inventory/{name}')
-            factor = FactorCalculator.get(name)
-            start = max(first, factor.init_date, since)
-            values[name] = ([] if last and last < start else
-                            list(map(int, factor.stored_dates(start=start, end=last))))
-        reviewed.mark('scope', 'reviewed', values)
-    factors.update({name: FactorCalculator.get(name) for name in values})
-    if not compare('reviewed_values', list(values), values):
+    if not review('reviewed_values', _REVIEWED_START):
         return 'waiting on data', 'reviewed financial factors missing stored input'
 
     by_category['style'] = _risk_stages(guard, run_stage, ledger_for)

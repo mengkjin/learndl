@@ -227,6 +227,10 @@ class FinancialSupplements:
         keys = pd.MultiIndex.from_frame(rows[['secid', 'end_date', 'ann_date']])
         return rows.loc[rows['_flag'].eq(_UPDATE_FLAG) | ~keys.isin(list(excluded))]
 
+    def issuer_transition(self, secid: int, period: int) -> tuple[int, int, int] | None:
+        """Identify both filing codes and the listing boundary for a historical review."""
+        return next((entry for entry in self._aliases if secid in entry[:2] and period < entry[2]), None)
+
     def alias(self, rows: pd.DataFrame, asof: int) -> pd.DataFrame:
         """Resolve an issuer only within a financial observation, never in the trading universe."""
         if not self._aliases or rows.empty:

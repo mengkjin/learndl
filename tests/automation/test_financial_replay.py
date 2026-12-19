@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.ops import nightly_factor_repair as formula
+from src.ops.maintenance_jobs import financial_conflicts as conflicts
 from src.ops.maintenance_jobs import financial_filings as source, financial_replay as job
 from src.ops.maintenance_work import _continuous, _remaining
 from src.proj import Dates
@@ -66,6 +67,12 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(task.stages['values']['revision'], 'v1')
         self.assertEqual(task.stages['fcfe_values']['revision'], 'v2')
         self.assertEqual(task.stages['reviewed_values']['revision'], 'v3')
+        self.assertEqual(task.stages['pit_review']['after'], [])
+        self.assertEqual(task.stages['income_review']['after'], ['pit_review'])
+        self.assertIn('income_review', task.stages['statistics']['after'])
+        self.assertEqual(len(job._INCOME_REVIEW_START), 13)
+        for name in job._INCOME_REVIEW_START:
+            self.assertEqual(job.FactorCalculator.get(name).factor_name, name)
         self.assertEqual(task.stages['exposure']['revision'], 'v3')
         self.assertEqual(task.stages['exposure']['after'], ['fcfe_values', 'reviewed_values'])
         self.assertEqual(task.stages['reviewed_values']['after'], ['composite'])
@@ -86,6 +93,7 @@ class ReplayTest(unittest.TestCase):
             return set()
 
         with (patch.object(job, '_freeze', side_effect=[before, cash]),
+              patch.object(job, 'audit_conflicts'),
               patch.object(job, 'stage', side_effect=run_stage),
               patch.object(job, '_compare', return_value=True),
               patch.object(job, '_risk_stages', side_effect=risk) as replay,
@@ -96,8 +104,82 @@ class ReplayTest(unittest.TestCase):
               patch.object(job.DATAVENDOR.RISK, 'clear_all')):
             self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
         replay.assert_called_once()
-        self.assertEqual(order, ['fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
+        self.assertEqual(order, ['pit_review', 'income_review', 'fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
                                  'exposure', 'risk', 'labels', 'residuals', 'statistics', 'datablocks'])
+
+    def test_disclosure_snapshot_covers_daily_and_late_keys(self):
+        path = conflicts.PATH.conf / 'automation' / 'financial_pit_20261219.csv'
+        items = conflicts._inventory(path, 0, 99991231)
+        self.assertEqual(len(items), 443)
+        self.assertEqual(sum(row['first_seen_ny'] < '2026-12-19 09' for row in items.values()), 438)
+        self.assertEqual(sum(row['review'] == 'check_spread' for row in items.values()), 5)
+        self.assertEqual(sum(row['review'] == 'legacy' for row in items.values()), 340)
+        self.assertEqual(items['income/ebit/301178/20210630/20211028']['preferred_candidate'], '')
+        self.assertEqual(len(conflicts._inventory(path, 20220609, 20220609)), 2)
+
+    def test_disclosure_evidence_resumes_without_promoting_a_preference(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='pit', scoped=True)
+        targets = {str(i): dict(table='income', field='ebit', secid=str(i), end_date='20200331',
+                                ann_date='20200501', preferred_candidate='3', candidates='3|null') for i in (1, 2)}
+        with (patch.object(conflicts, '_inventory', return_value=targets) as inventory,
+              patch.object(conflicts, 'review_disclosure', side_effect=[
+                  {'status': 'blocked'}, InterruptedError, {'status': 'missing'}]) as replay):
+            with self.assertRaises(InterruptedError):
+                conflicts.audit_conflicts(ledger)
+            conflicts.audit_conflicts(ledger)
+            conflicts.audit_conflicts(ledger)
+        inventory.assert_called_once()
+        self.assertEqual([c.args[2] for c in replay.call_args_list], [1, 2, 2])
+        self.assertEqual(ledger.receipts('disclosures'),
+                         {'1': {'status': 'blocked', 'candidate_check': 'no_rows'},
+                          '2': {'status': 'missing', 'candidate_check': 'no_rows'}})
+
+    def test_review_distinguishes_changed_candidates_and_crossed_pairs(self):
+        entry = dict(field='ebit', secid='1', end_date='20200331', ann_date='20200501',
+                     preferred_candidate='3', candidates='3|null')
+        partner = {'income/ebitda/1/20200331/20200501': {'preferred_candidate': '7'}}
+        rows: list[dict[str, int | str | None]] = [
+            {'ebit': ebit, 'ebitda': ebitda, 'update_flag': flag, 'report_type': '1'}
+            for ebit, ebitda, flag in [(None, 7, 1), (3, 8, 1), (3, 7, 0)]
+        ]
+        self.assertEqual(conflicts._candidate_check(entry, partner, {'rows': rows}),
+                         {'candidate_check': 'same', 'preferred_pair': 'absent'})
+        rows[2]['update_flag'] = 1
+        self.assertEqual(conflicts._candidate_check(entry, partner, {'rows': rows}),
+                         {'candidate_check': 'same', 'preferred_pair': 'present'})
+        self.assertEqual(conflicts._candidate_check(entry, partner, {'rows': rows[1:]}),
+                         {'candidate_check': 'changed', 'preferred_pair': 'present'})
+        self.assertEqual(conflicts._candidate_check({'candidates': ''}, {}, {}), {'candidate_check': 'unlogged'})
+
+    def test_priority_dates_do_not_repeat_or_erase_current_plan(self):
+        name = 'ebitev_ttm'
+        plan = {'groups': {'values': [name]}, 'values': {name: [20220601, 20220602, 20220603]}}
+        ledger = job.Repair(self.db, self.guard, 0, revision=job._REVISION, scoped=True)
+        ledger.mark('scope', 'manifest', plan)
+        ledger.mark('values', f'{name}/20220601')
+        cash = {'groups': {'values': []}, 'values': {}}
+        factor = Mock(factor_name=name, category1='value', init_date=20180930)
+        factor.stored_dates.return_value = [20220602]
+
+        def record(target, factor, day, *args, **kwargs):
+            target.mark('values', f'{name}/{day}')
+            if day == 20220602:
+                target.mark('writes', f'{name}/{day}', {'filled': 1})
+
+        with (patch.object(job, 'audit_conflicts'), patch.object(job, '_freeze', return_value=cash),
+              patch.object(job, '_INCOME_REVIEW_START', {name: 20180930}),
+              patch.object(job, '_REVIEWED_START', {}),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, '_repair', side_effect=record) as repair,
+              patch.object(job, '_risk_stages', return_value=set()),
+              patch.object(job, '_labels', return_value=True), patch.object(job, '_stats') as stats,
+              patch.object(job.DataBlock, 'preprocess_lock', side_effect=lambda *_: nullcontext()),
+              patch.object(job.DataBlock, 'path_preprocess', return_value=self.path.parent / 'absent')):
+            for _ in range(2):
+                self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
+        self.assertEqual([c.args[2] for c in repair.call_args_list], [20220602, 20220603])
+        self.assertEqual(ledger.read('scope', 'manifest'), plan)
+        self.assertEqual(stats.call_args.args[2], {name: [20220602]})
 
     def test_new_contract_rechecks_published_values_and_keeps_unfinished_descendants(self):
         old = job.Repair(self.db, self.guard, 0, revision='older', scoped=True)
@@ -111,7 +193,7 @@ class ReplayTest(unittest.TestCase):
         factor.stored_dates.return_value = []
         cash = {'groups': {'values': [name]}, 'values': {name: [day]}}
         plan = {'groups': {'values': []}, 'values': {}}
-        with (patch.object(job, '_freeze', side_effect=[plan, cash]),
+        with (patch.object(job, '_freeze', side_effect=[plan, cash]), patch.object(job, 'audit_conflicts'),
               patch.object(job, 'bounds', return_value=(day, day)),
               patch.object(job.FactorCalculator, 'get', return_value=factor),
               patch.object(job, '_repair') as repair, patch.object(job, '_stats') as stats,
@@ -450,6 +532,7 @@ class ReplayTest(unittest.TestCase):
             raise InterruptedError()
 
         with (patch.object(job, '_freeze', side_effect=[scope, {'groups': {'values': []}, 'values': {}}]) as freeze,
+              patch.object(job, 'audit_conflicts'),
               patch.object(job.FactorCalculator, 'get', return_value=factor),
               patch.object(job.Repair, 'publish', side_effect=replace) as publish,
               patch.object(job, '_model_dates', return_value=[]),
@@ -483,6 +566,7 @@ class ReplayTest(unittest.TestCase):
             return targets[keys]
 
         with (patch.object(job, '_freeze', return_value={'groups': {'values': [], 'residuals': []}, 'values': {}}),
+              patch.object(job, 'audit_conflicts'),
               patch.object(job.FactorCalculator, 'get', return_value=Mock(init_date=20110101, category1='value',
                                                                         stored_dates=Mock(return_value=[]))),
               patch.object(job, '_model_dates', side_effect=stored),

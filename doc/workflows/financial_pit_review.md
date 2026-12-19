@@ -9,6 +9,18 @@
 3. 区分首次披露、正式重述和供应商错误。首次披露及每次确认的重述分别保存。后来公告列出的历史比较数，只能用于该公告已可用的查询，除非同时找到更早披露该数值的证据。供应商日期、财报期末日和 `update_flag` 都需要结合原始公告核实。单凭代码新旧、候选值顺序或看起来更合理的数值不足以确认。
 4. 若现有 PIT 对账已能用当时可见的同口径报表唯一匹配，保留该结果即可。需要补足证据时，继续保留候选值和待查原因，让未消解的冲突在查询中保持缺失。若已有证据表明某日起必须显式屏蔽该字段，使用 `unresolved`。确认公告撤回该字段时使用 `withdrawn`。两者在当前读取器中都保持缺失，直到后续有效版本出现。
 
+### 利润、折旧摊销与费用率
+
+`ebit`、`ebitda` 保留供应商定义。单列利息费用在本地一般企业合并样本中从 2018 年中报的 233/3,996 份上升到三季报的 3,079/3,834 份。因此独立自算从 2018 年三季报开始，限定 `report_type=1` 和 `comp_type=1`。口径为利润总额加非负的单列利息费用，计算 EBITDA 时再加同一次披露的折旧、无形资产摊销、长期待摊费用摊销及单列的使用权资产折旧。前三项必须齐全。利扬芯片 2020 年上半年的自算 EBITDA 为 63,667,629.88 元，按万元保留两位小数后与[招股意向书](https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6667514&stockid=688135)一致。两套供应商候选均有相同的折旧摊销差额，保留原字段冲突。
+
+对同一优先级的合并利润表候选，先核实代码、公司类型、收入、营业利润、利润总额和净利润一致。只用同证券、同报告期、同实际披露日的唯一现金流量表明细，核对每一原行的 EBITDA 与 EBIT 差额。先核对完整的三项折旧摊销，有单列的使用权资产折旧时再核对四项。两套口径命中不同原行、最高优先级明细互相矛盾或金额为负时均保留冲突。两列不能跨行组合。研发费用用同日管理费用含研发占收入比及期间费用率共同核对。仅接受唯一命中。证据不全、来源矛盾或仍有多解时，保持缺失并记录候选。
+
+金融企业的利息属于主营业务的一部分。复核 2019 至 2022 年半年报和年报时，排除本轮冲突证券，每期取最早同日最高优先级无并列的合并表。`comp_type=2` 样本有 42 家、326 份含 EBIT 的报表，包括非银行企业。322 份提供利息支出，直接加回利润总额没有一份命中。以营业利润加其他业务成本和列示的资产减值损失可匹配 134 份。若未列示资产减值，另试同版现金流量表的资产减值准备，可再匹配 94 份。三项折旧摊销齐全时，145 份中有 142 份与供应商利润差额一致。这些是局部对账依据，不能当作统一的供应商公式。
+
+- 对已核对的银行 001227、601187、601528、601665、601825、601963，仅在 2019 年末至 2021 年末的冲突中用上述银行口径区分已有的多个数值。齐鲁银行 2020 年[招股意向书摘要](https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7226064&stockid=601665)列示其他资产减值损失 6,618 千元，与同版现金流量表一致。EBITDA 还需原行差额验证。期货企业 600927 不适用银行规则。
+- 对[颖泰生物](../../.resources/default_data/supplement/financial/balance/920819.json)只修正净额 `cip`，保留合计。对[三祥科技](../../.resources/default_data/supplement/financial/indicator/920195.json)分别使用 2022-04-30 和 2022-06-03 起可知的流动负债，复算两版现金比率。对[安达科技](../../.resources/default_data/supplement/financial/indicator/920809.json)复核分子中的其他应收款。对[佳先股份](../../.resources/default_data/supplement/financial/indicator/920489.json)及[数字人](../../.resources/default_data/supplement/financial/indicator/920670.json)先复核年初投入资本，再由可见口径核对下一季 ROIC。
+- 日报合并运行中、暂停和结束任务的完整分段日志，按表、字段、证券、报告期和实际披露可用日去重。同步延迟、候选值变化及未验收项须单列说明。日志只有分列候选时，需用服务器原行重放确认配对。无新增告警不构成历史修复验收。
+
 ### 自由现金流和每股营收
 
 自算现金流的冲突日志列出原表、字段和候选值。复查同一实际披露日、同一优先级的合并报表时，按[现金流计算规则](../modules/data_pipeline.md#financial-statement-singletons-loaderfinancial_datapy)核对利润表与筹资明细。利息费用正负号相反、不同披露版本之间的空值和明确撤回的字段均不能直接补齐。字段级修正需要与对应报表的实际披露日对齐。
@@ -16,6 +28,15 @@
 益方生物 2021 年一季度合并利润表把利息支出以括号列示。附注确认其为租赁负债利息支出，项目按正的费用金额入库，再用于计算公式的扣减项。所得税费用按同一报告的调节表确认为零。见[益方生物补充](../../.resources/default_data/supplement/financial/income/688382.json)。
 
 复查每股营收时，检查更正公告涵盖的全部年度。供应商新旧代码有时都返回重述后的数，原始值会被提前覆盖，即使没有冲突告警也要核对。参见[科达自控 2023 年的两个版本](../../.resources/default_data/supplement/financial/indicator/920932.json)。仅营业收入重述时，按[每股指标对账规则](../modules/factor_engine.md)检查原股本是否仍可用。
+
+## 2026-12-19 冲突核验与维护顺序
+
+[固定核验清单](../../configs/automation/financial_pit_20261219.csv)按纽约时间 10:00 前可见日志冻结，包含日报的 438 键及其后 5 个 EBITDA 键。340 个旧键缺少日志候选，保留为 `legacy`。清单按字段计数，同日 EBIT 和 EBITDA 分别留证。新增告警继续在日报跟踪，扩充冻结范围须另行登记。清单的 `review` 和 `preferred_candidate` 只供核查，不能作为人工补充或 PIT 选择依据。
+
+1. `financial_replay` 先运行 `pit_review`。在同一进度库冻结 `scope/disclosures`，按表、字段、证券、报告期、可用日保存 `disclosures` 回执。查看原行、披露前后和补充生效前后的 `pit`。发生证券代码迁移时还要检查切换前后。688287 的 2021 年三季报在 832317.BJ 和 688287.SH 两行中分别为空和有值，需核实原始版本，不能用后继代码提前覆盖。
+2. `candidate_check` 分别标记原表同日最高优先级候选一致、不同、无原行或日志未列候选。同版两项都有建议值时，`preferred_pair` 另查二者能否在同一优先级的一条合并原行上找到。服务器和本地的历史分区可能不同。核对原行后还要核实撤回、口径和披露日。
+3. 001227 的 2019 年报、2020 年报及 2021 年中报，601187 的 2019 年报及 2020 年中报，601528 的 2019 年报和 601665 的 2021 年一季报均有双口径风险。仅在完整同版折旧摊销唯一命中原行组合时采用该组合。银行公式不能单独决定 EBIT。600927 保留期货口径待查，301178 的两组利润差额均成立，继续保留冲突保护。
+4. `observed` 只表明当日读到数值。`blocked`、`missing`、`version_missing`、`source_missing` 分别表示存在受保护的查询、可用日缺值、缺少对应原行、缺分区或字段。全部结果仍待验收。取证完成后先执行 `income_review`，再续接原有阶段。相同因子日期只比对一次，保留旧进度及待向下游传递的实际写入。
 
 ## `supplement` 入库要求
 
@@ -42,7 +63,8 @@
 2. 比对原始分区和 PIT 查询结果。仅整理文件布局时，比对迁移前后的完整记录、字段排除和可用事件，已存产物只在输入或输出实际变化时才需要回放。运行财务补充和维护回归。
 
    ```bash
-   .venv/bin/python -m unittest tests.test_financial_supplements tests.test_free_cash_flow tests.test_financial_reconciliation tests.automation.test_financial_replay
+   .venv/bin/python -m unittest tests.data.test_financial_supplements tests.data.test_free_cash_flow tests.data.test_financial_reconciliation tests.data.test_earnings_review tests.automation.test_financial_replay
    ```
 
-3. 若已发布的因子、CNE5 风险数据、残差、标签或 DataBlock 受影响，确认直接依赖和滚动窗口，按存量产物冻结受影响范围。在连续维护配置中登记历史修复任务，保留稳定的任务 ID、阶段 ID 和数据修订标识，按项目规则持久化进度和回执。发布后对比修复前后输出，并抽查范围外日期。参见[连续维护配置](../../configs/automation/continuous.yaml)与[回放运行手册](../../configs/automation/README.md#continuous-data-maintenance)。
+3. 2026-12-19 的 `income_review` 单独比对受影响的 13 个存量因子，复用既有回放任务和写入回执。独立自算字段按查询生成，现有估值因子保留供应商定义。
+4. 若已发布的因子、CNE5 风险数据、残差、标签或 DataBlock 受影响，确认直接依赖和滚动窗口，按存量产物冻结受影响范围。在连续维护配置中登记历史修复任务，保留稳定的任务 ID、阶段 ID 和数据修订标识，按项目规则持久化进度和回执。发布后对比修复前后输出，并抽查范围外日期。参见[连续维护配置](../../configs/automation/continuous.yaml)与[回放运行手册](../../configs/automation/README.md#continuous-data-maintenance)。

@@ -114,8 +114,13 @@ def _repair(ledger, factor, day, targets, *, allow_create=False):
         original = factor.load_factor(day)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
-        if targets is None and not original.secid.isin(current.index).all():
-            raise ValueError(f'{item} incomplete financial replay universe')
+        if targets is None:
+            if not original.secid.is_unique or not current.index.is_unique:
+                raise ValueError(f'{item} duplicate securities in financial replay')
+            missing = original.loc[~original.secid.isin(current.index), 'secid']
+            if not missing.empty:
+                raise ValueError(f'{item} incomplete financial replay universe '
+                                 f'({len(missing)} missing, sample={missing.head(8).tolist()})')
         mask = original.secid.isin(current.index if cross_section else targets)
         selected = original.loc[mask, 'secid']
         if not selected.isin(current.index).all():

@@ -243,6 +243,17 @@ Early cash-flow filings are sparse in the local archive. A single-period read of
 
 `DATAVENDOR` loads reviewed supplements from `<table>/<secid>.json` at startup. Grouping by security keeps an issuer's original disclosures, restatements and evidence together. The `filings` array has one item for each reporting period and daily PIT availability date. Financial queries apply only the supplements for the requested reporting periods, matching the source partition layout. The loader also accepts older single-filing JSON files and `fields.csv`. Duplicate filings or field corrections across formats fail at startup. Deploy the data files with the matching reader. See the [supplement directory](../../.resources/default_data/supplement/financial) and the [financial PIT review workflow](../workflows/financial_pit_review.md#按证券归档按报告期读取).
 
+For consolidated general enterprises from 2018Q3, use `IS.acc('computed_ebit', date)`
+or `FinData('computed_ebitda@ttm')` for the project definitions. EBIT adds
+nonnegative, separately disclosed interest expense to profit before tax.
+EBITDA adds fixed-asset depreciation, intangible and long-term prepaid
+expense amortization, plus separately reported right-of-use depreciation.
+The first three cash-flow amounts must all be available. Require the same
+issuer, period and actual disclosure date. EBITDA TTM uses half-year and
+annual observations. Existing `ebit` and `ebitda` queries keep their vendor
+definitions. [Income reconciliation](../workflows/financial_pit_review.md)
+checks tied candidates before marking a field unavailable.
+
 `FinData` supports `fcf@acc`, `fcff@qtr`, `fcfe@ttm` and the other
 cumulative, quarterly and TTM combinations. Calculation starts with
 2018Q3 general-enterprise consolidated cash-flow statements. FCFF
@@ -267,6 +278,12 @@ Unresolved tax inputs block FCFF, financing inputs block FCFE and interest
 blocks both. FCF remains available when its own two inputs are valid.
 
 [Issuer history](../../.resources/default_data/mapping/financial/issuer_history.csv) bridges reports for periods before the successor listing. Financial queries use the old ID until listing and the successor ID from listing. The trading universe and quotes keep their own identities.
+
+For a ticker change on the same exchange, use the [security ID mapping](../../.resources/default_data/mapping/code/secid.json).
+For example, historical 837821.BJ and current 920821.BJ both identify 则成电子,
+listed on the Beijing exchange on 2022-07-06. The shared DB reader aligns the
+security ID in historical factors, trades and filings while preserving the
+original source ticker. Check the old and new listing records before adding a mapping.
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
@@ -464,6 +481,18 @@ use the latest complete vendor snapshot. No extra historical rows or
 `.filing_history` links are created. Coverage changes are diagnostic.
 Malformed or unexpectedly empty responses never displace a stored partition.
 The writer checks for a concurrent daily publication before replacement.
+
+Coverage counts distinct securities. Raw cash-flow `free_cashflow`,
+indicator `fcff` and `fcfe` availability and the
+number of securities with any `update_flag=1` are vendor statistics. A drop
+of more than 10% from the previous count for that period still warns. Required
+fields, including the presence of a numeric version flag, also warn below
+10% coverage for samples of at least 100 securities. After core downloads,
+the daily log reports computed FCF, FCFF and FCFE for the two latest quarter
+ends at the update cutoff. Each denominator is the union of visible
+general-enterprise consolidated cash flow and income filings for that period.
+The same minimum coverage threshold applies to these computed fields.
+
 For the audited 2002–2024 main-business annuals exceeding offset 100000,
 fetch P/D/I/S separately and verify the accessible unfiltered rows including
 multiplicities. An unknown overflow or overflowing slice raises
@@ -479,6 +508,11 @@ from src.data.download import SellsideSQLDownloader
 SellsideSQLDownloader.update()   # update all factor_settings entries
 ```
 Downloads factor data from multiple sell-side SQL servers in 60-day chunks.
+An incremental update summarizes active feeds with a lag of more than three
+trading sessions in one warning. It uses the latest valid cross-section at or
+before the sellside cutoff in `valid_values`. Missing or unreadable statistics
+are identified separately in that message. A lag warning leaves the portfolio
+alpha age limit at one calendar month.
 
 ### JinMeng HFM terminal (`update/hfm/`)
 

@@ -60,6 +60,7 @@
 
 - doc: doc/modules/data_pipeline.md
   sources:
+    - .resources/default_data/mapping/code/secid.json
     - .resources/default_data/supplement/financial/
     - configs/automation/nightly.yaml
     - configs/automation/continuous.yaml
@@ -94,8 +95,17 @@
     - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
+    - src/data/loader/financial_review.py
+    - src/ops/maintenance_jobs/financial_conflicts.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - configs/automation/financial_pit_20261219.csv
+    - tests/automation/test_financial_replay.py
     - configs/automation/continuous.yaml
     - tests/data/test_financial_supplements.py
+    - tests/data/test_earnings_review.py
+    - src/ops/maintenance_work.py
+    - src/ops/maintenance_logs.py
+    - src/ops/scheduling/data_maintenance.py
     - tests/data/test_free_cash_flow.py
 
 - doc: src/res/factor/fmp/annual_inputs.md
@@ -246,6 +256,10 @@
     - src/ops/scheduling/installer.py
     - src/ops/scheduling/install_request.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_conflicts.py
+    - src/ops/maintenance_jobs/financial_indicators.py
+    - .resources/default_data/mapping/code/secid.json
+    - configs/automation/financial_pit_20261219.csv
     - src/ops/remote_operations/
     - src/ops/maintenance_stages.py
     - src/data/preprocess/nightly_rebuild.py
@@ -258,6 +272,7 @@
 
 - doc: doc/workflows/daily_update.md
   sources:
+    - configs/preference/project.yaml
     - scripts/1_autorun/
     - scripts/2_data/0_train_data.py
     - scripts/3_factor/.0_update_factors.py
@@ -279,6 +294,7 @@
     - src/ops/rollback/transaction.py
     - src/api/pkgs/data.py
     - src/data/crawler/announcement/
+    - src/ops/announcement_recovery.py
     - src/proj/util/web/proxy/
     - src/data/update/
     - src/data/util/prices/

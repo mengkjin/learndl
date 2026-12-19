@@ -2,7 +2,7 @@
 HTTP fetch tasks for exchange disclosure announcements.
 
 Defines ``FetcherTask`` (abstract base) and concrete subclasses for the
-Shanghai (SSE) and Shenzhen (SZSE) stock exchanges.  Each task builds the
+Shanghai (SSE), Shenzhen (SZSE) and Beijing (BSE) stock exchanges.  Each task builds the
 HTTP request URL and parses the response JSON into a list of announcement
 metadata records.
 """
@@ -65,6 +65,8 @@ class AsyncAnnoucementFetcher(ABC, Base.BoundLogger):
             for kwargs in self.FETCH_KWARGS:
                 announcements = await self.fetch_announcements(start, end, **kwargs, title=title)
                 for ann in announcements:
+                    if ann.exchange != self.exchange or not start <= ann.date <= end:
+                        raise ValueError("Unexpected announcement partition")
                     if ann and ann.key not in seen:
                         out.append(ann)
                     seen.add(ann.key)
@@ -118,12 +120,19 @@ class AsyncSSEAnnFetcher(AsyncAnnoucementFetcher):
                 title=title, indent = self.indent + 1, vb_level = self.vb_level + 1
             )
             payload = parse_jsonp(r.text)
-            if not isinstance(payload, dict):
-                break
-            ph = payload.get("pageHelp") or {}
-            data = ph.get("data") or []
-            all_rows.extend(sse_parse_groups(data))
-            page_count = int(ph.get("pageCount") or 0)
+            if not isinstance(payload, dict) or not isinstance(payload.get("pageHelp"), dict):
+                raise ValueError("Invalid SSE announcement response")
+            ph = payload["pageHelp"]
+            page_count = int(ph["pageCount"])
+            data = ph.get("data")
+            if data is None and page_count == 0:
+                data = []
+            if not isinstance(data, list) or page_count < 0 or (page_count == 0 and (data or page_no > 1)):
+                raise ValueError("Incomplete SSE announcement page")
+            rows = sse_parse_groups(data)
+            if page_count and not rows:
+                raise ValueError("Empty SSE announcement page")
+            all_rows.extend(rows)
             if page_no >= page_count or page_count == 0:
                 break
             page_no += 1
@@ -155,12 +164,16 @@ class AsyncSZSEAnnFetcher(AsyncAnnoucementFetcher):
                 title=title, indent = self.indent + 1, vb_level = self.vb_level + 1
             )
             data = r.json()
-            chunk = data.get("data") or []
-            if not chunk:
-                break
-            out.extend([Announcement.from_szse(item) for item in chunk if isinstance(item, dict)])
-            total = int(data.get("announceCount") or 0)
+            total = int(data["announceCount"])
+            chunk = data.get("data")
+            if chunk is None and total == 0:
+                chunk = []
+            if not isinstance(chunk, list) or total < 0 or (total > len(out) and not chunk):
+                raise ValueError("Incomplete SZSE announcement page")
+            out.extend(Announcement.from_szse(item) for item in chunk)
             if page_num * page_size >= total:
+                if len(out) < total:
+                    raise ValueError("Truncated SZSE announcement response")
                 break
             page_num += 1
         return out
@@ -180,6 +193,8 @@ class AsyncBSEAnnFetcher(AsyncAnnoucementFetcher):
         }
         all_rows: list[Announcement] = []
         page = 0
+        expected_pages = None
+        expected_rows = None
         while True:
             body = bse_query_body(page, start, end)
             r = await request_with_timeouterror_async(
@@ -188,17 +203,27 @@ class AsyncBSEAnnFetcher(AsyncAnnoucementFetcher):
                 title=title, indent = self.indent + 1, vb_level = self.vb_level + 1
             )
             payload = parse_jsonp(r.text)
-            if not isinstance(payload, list) or not payload:
-                break
-            block = payload[0]
-            if not isinstance(block, dict):
-                break
-            li = block.get("listInfo") or {}
-            content = li.get("content") or []
-            if isinstance(content, list):
-                all_rows.extend([Announcement.from_bse(item) for item in content if isinstance(item, dict)])
-            total_pages = int(li.get("totalPages") or 0)
+            if not isinstance(payload, list) or not payload or not isinstance(payload[0], dict):
+                raise ValueError("Invalid BSE announcement response")
+            li = payload[0].get("listInfo")
+            if not isinstance(li, dict) or "totalPages" not in li:
+                raise ValueError("Missing BSE pagination")
+            total_pages = int(li["totalPages"])
+            if expected_pages is None:
+                expected_pages = total_pages
+            if "totalElements" in li:
+                count = int(li["totalElements"])
+                if expected_rows is not None and expected_rows != count:
+                    raise ValueError("Inconsistent BSE announcement count")
+                expected_rows = count
+            content = li.get("content")
+            if (not isinstance(content, list) or total_pages < 0 or total_pages != expected_pages
+                    or bool(content) != bool(total_pages)):
+                raise ValueError("Incomplete BSE announcement page")
+            all_rows.extend(Announcement.from_bse(item) for item in content)
             if page + 1 >= total_pages or total_pages == 0:
+                if expected_rows is not None and len(all_rows) != expected_rows:
+                    raise ValueError("Incomplete BSE announcement count")
                 break
             page += 1
         return all_rows

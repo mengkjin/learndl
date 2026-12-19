@@ -81,6 +81,8 @@ tasks:
     handler: src.ops.maintenance_jobs.financial_replay:run
     after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
     stages:
+      pit_review: {revision: v1}
+      income_review: {revision: v1, after: [pit_review]}
       fcfe_values: {revision: v2}
       values: {revision: v1}
       components: {revision: v1, after: [values]}
@@ -90,7 +92,7 @@ tasks:
       risk: {revision: v1, after: [exposure]}
       labels: {revision: v1, after: [exposure]}
       residuals: {revision: v1, after: [exposure]}
-      statistics: {revision: v1, after: [composite, residuals]}
+      statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
   - id: fund_holding_repair
     revision: holding_disclosures_v1

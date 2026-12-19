@@ -63,6 +63,7 @@ class DataAPI:
         # download data from tushare and other sources
         from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
+        from src.data.crawler.announcement.recovery import current_recovery
         from src.res.factor.api import RiskModelUpdater
 
         wrap_update(CoreDataUpdater.update , 'download core data')
@@ -76,9 +77,10 @@ class DataAPI:
         # update other datas , include labels , so must be after RiskModelUpdater
         wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
 
+        recovery = current_recovery.get()
         announcement_error = None
         try:
-            announcement_status = wrap_update(AnnouncementAgent.update, 'update announcement data')
+            announcement_status = wrap_update(AnnouncementAgent.update, 'update announcement data', recovery=recovery)
         except Exception as exc:
             Logger.print_exc(exc)
             announcement_error = f'Announcement update failed ({type(exc).__name__}: {exc}).'
@@ -86,8 +88,11 @@ class DataAPI:
             if announcement_status == Base.UpdateFlag.FAILED:
                 announcement_error = 'Announcement update incomplete. See the failed exchanges and date ranges above.'
         if announcement_error:
-            Logger.error(announcement_error)
-            Logger.conclude(announcement_error, level='warning')
+            if recovery is not None and recovery.start():
+                Logger.warning(f'First pass: {announcement_error} Retrying {len(recovery.pending)} partitions in background.')
+            else:
+                Logger.error(announcement_error)
+                Logger.conclude(announcement_error, level='warning')
 
 
     @classmethod

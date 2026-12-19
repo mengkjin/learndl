@@ -137,6 +137,14 @@ def _add_notices(folder, channels):
                     notices.append(entry)
                 if notices:
                     channels.setdefault(channel, {'status': 'pending'})['notices'] = notices
+            # The daily report may run before the next progress notification.
+            # The sealed notice tail is too short to recover all conflicts.
+            current = db.execute('SELECT segment FROM continuous_log WHERE singleton=1').fetchone()
+            if current and Path(current[0]).name == current[0]:
+                from src.ops.maintenance_logs import conflict_summary
+                summary = conflict_summary(folder / 'segments' / current[0])
+                if summary:
+                    channels.setdefault(TASK, {'status': 'pending'})['financial_conflicts'] = summary
     except sqlite3.Error:
         # Older workers and transient DB locks still have channel status.
         return

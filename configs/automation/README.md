@@ -265,6 +265,13 @@ affected 504-session covariance and specific-risk windows, residual factors,
 announcement returns, 5/10/20-session residual labels and corresponding
 `style`, `y` and `y_lag0` blocks. Price returns remain intact.
 
+Continuous maintenance snapshots include `financial_conflicts` for an
+active segment with warnings. Sealed notices include distinct filing
+fields, affected securities, warning and candidate change counts, and
+examples from the full segment. For cross-segment totals, use the complete
+task logs and deduplicate by table, field, security, period and disclosure day.
+Review late arrivals and outstanding issues even after a successful run.
+
 For new reviewed financial corrections, verify the data and determine
 which persisted outputs need repair using the
 [financial PIT review workflow](../../doc/workflows/financial_pit_review.md).
@@ -289,6 +296,33 @@ against stored outputs at the residual stage. Earlier factor and label
 publication intents within scope still feed downstream rebuilds even if
 the latest comparison finds identical values. Do not reset the ledger.
 
+On December 19 `financial_replay` starts with `pit_review` v1. Freeze the
+[443 disclosure keys](financial_pit_20261219.csv) within the task bounds as
+`scope/disclosures` in the existing `financial_replay_v1/progress.sqlite`.
+Keep `disclosures` receipts keyed by table, field, security, period and
+availability day. Each receipt records source rows, PIT boundary checks
+and candidate comparisons when available. Resume from durable items.
+Treat the summary as pending [acceptance](../../doc/workflows/financial_pit_review.md).
+The proposed candidates never feed the PIT reader.
+
+Next, before the broad factor inventory, `income_review` v1 compares
+existing dates for 13 factors. Start at 2018-04-28 for `lpnp`, 2018Q3
+for the core-profit and seven vendor EBIT/EBITDA factors, 2022-04-21
+for three ROIC factors and 2022-04-29 for `ratio_cash`. Respect each
+factor's own start and the frozen task bounds. Carry actual writes into
+statistics and DataBlocks. These inputs have no direct CNE5 dependency.
+Keep the existing risk receipts and the vendor factor definitions.
+Continue `fcfe_values`, `values` and subsequent stages with their original
+inventories. Count dates already compared by the priority stage toward
+overlapping plans without erasing receipts or changing denominators.
+
+If a replay reports an incomplete universe, compare the missing ID sample
+with the listing history and the [security ID mapping](../../.resources/default_data/mapping/code/secid.json).
+The 2022-07-06 `anndt_phigh` replay needs the 837821 to 920821 mapping.
+Resume in a process that has loaded the updated mapping. Verify that all
+original IDs resolve uniquely in the recalculation and inspect the receipt
+for the failed date. A missing or duplicate security still blocks publication.
+
 The `reviewed_values` stage folds the December 14 leverage-factor
 corrections and the inventory and R&D supplement effects into the same replay.
 The earliest disclosure scope starts at 2022-03-15
@@ -298,7 +332,7 @@ CNE5 uses the published debt-to-equity multiple in market leverage and
 passes missing long-term debt shares to the existing descriptor imputation. The previous `financial_reviewed_disclosures_20261214`
 and `financial_fcfe_2026q3` worklist entries have been superseded by these stages.
 
-Register additional reviewed financial value repairs before `exposure` and
+Register additional value repairs that affect risk inputs before `exposure` and
 make `exposure` depend on their stages. The final exposure pass compares the
 combined result, updates the next-session regression for changed exposures
 and follows those changes through the covariance, specific risk, residual

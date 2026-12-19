@@ -1,0 +1,18 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920670,
+        "end_date": 20211231,
+        "ann_date": 20220423
+      },
+      "published_at": "2022-04-22",
+      "source": "数字人（835670）2021 年报合并资产负债表及租赁负债附注。权益 254499897.82 + 一年内到期租赁负债 133316.82 + 非流动租赁负债 3006456.78 = 257639671.42 元。有息债务与同版 interestdebt 3139773.60 元一致。https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8043410&stockid=835670",
+      "fields": {
+        "invest_capital": {
+          "value": 257639671.42
+        }
+      }
+    }
+  ]
+}

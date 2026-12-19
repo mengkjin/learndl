@@ -1,13 +1,16 @@
 """Capture maintenance console output and render portable HTML mail attachments."""
 from __future__ import annotations
 
-__all__ = ['NightCapture', 'mirror_console', 'night_log', 'capture_night', 'save_crash_log', 'html_report']
+__all__ = ['NightCapture', 'mirror_console', 'night_log', 'capture_night', 'save_crash_log', 'html_report', 'conflict_summary']
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from hashlib import sha256
 import os
+import re
+from collections import Counter
+from html import unescape
 from pathlib import Path
 import sys
 from time import time
@@ -15,6 +18,41 @@ from typing import TextIO
 from uuid import uuid4
 
 from src.shared.file_ops import atomic_bytes
+
+
+_CONFLICT = re.compile(
+    r'Financial PIT conflict (?P<field>[\w/]+) secid=(?P<secid>\d+) end=(?P<end>\d+) ann=(?P<day>\d+)'
+    r'(?: candidates=(?P<values>\([^\n]*?\)))?'
+)
+
+
+def conflict_summary(path: Path) -> str:
+    """Count distinct filing fields in the current segment, including resumed work."""
+    fields: dict[tuple[str, str, str, str], set[str]] = {}
+    records = 0
+    try:
+        with path.open(encoding='utf-8', errors='replace') as stream:
+            for line in stream:
+                if 'Financial PIT conflict' not in line:
+                    continue
+                line = unescape(re.sub(r'<[^>]*>|\x1b\[[0-9;]*m', '', line))
+                for match in _CONFLICT.finditer(line):
+                    key = (match['field'], match['secid'], match['end'], match['day'])
+                    candidates = fields.setdefault(key, set())
+                    if match['values']:
+                        candidates.add(match['values'])
+                    records += 1
+    except OSError:
+        return 'Financial PIT conflict scan unavailable. Check the original maintenance log.'
+    if not fields:
+        return ''
+    counts = Counter(key[0] for key in fields)
+    stocks = len({key[1] for key in fields})
+    changed = sum(len(values) > 1 for values in fields.values())
+    examples = ', '.join(f'{field} {stock}/{end}/{day}' for field, stock, end, day in sorted(fields)[:3])
+    return (f'Financial PIT conflicts in this segment — distinct={len(fields)}, securities={stocks}, '
+            f'warnings={records}, candidate changes={changed}. Review required.\n'
+            + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())) + f'\nSamples — {examples}')
 
 
 class _Mirror:

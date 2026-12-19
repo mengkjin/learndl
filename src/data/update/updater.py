@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from src.proj import Base
+from src.proj import Base, CALENDAR, Logger
 from src.data.download import (
     TushareDataDownloader , OtherSourceDownloader , SellsideSQLDownloader , # SellsideFTPDownloader
 )
@@ -66,6 +66,12 @@ class CoreDataUpdater(Base.SelectiveUpdateSupport):
         flags = Base.UpdateFlagList()
         flags += TushareDataDownloader.update()
         flags += OtherSourceDownloader.update()
+        from src.data.loader.financial_data import report_free_cash_coverage
+
+        try:
+            report_free_cash_coverage(CALENDAR.update_to())
+        except Exception as exc:
+            Logger.warning(f'Computed cash flow coverage unavailable ({type(exc).__name__}: {exc})')
         return flags
 
     @classmethod

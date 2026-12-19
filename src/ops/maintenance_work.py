@@ -173,6 +173,11 @@ def continuous_wait_reason(identity: str) -> str | None:
 
 
 def _event(db, channel, status, detail, smtp, key, *, log=None, started=None, source=None):
+    if log and Path(log).name == log:
+        from src.ops.maintenance_logs import conflict_summary
+        summary = conflict_summary(runtime_dir() / 'data-maintenance' / 'segments' / log)
+        if summary:
+            detail = f'{summary}\n{detail}'
     identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
     db.execute('INSERT OR IGNORE INTO notices(id,channel,status,detail,smtp) VALUES (?,?,?,?,?)',
                (identity, channel, status, detail, int(smtp)))

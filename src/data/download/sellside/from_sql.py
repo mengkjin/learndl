@@ -17,7 +17,7 @@ from src.proj import MACHINE , CALENDAR , Dates , DB , Base , Logger
 from src.proj.util.functional.parallel import parallel
 from src.data.util import secid_adjust , chinese_to_pinyin
 from src.data.quality.valid_dates import (
-    backfill_valid_values , cross_section_stats , upsert_valid_values ,
+    backfill_valid_values , cross_section_stats , load_valid_dates , upsert_valid_values ,
 )
 
 __all__ = ['SellsideSQLDownloader']
@@ -192,7 +192,31 @@ class SellsideSQLDownloader(Base.BasicUpdater):
     ) -> Base.UpdateFlag:
         for downloader in cls.factors_downloaders(keys).values():
             downloader.ensure_valid_values()
-        return cls.update_since(trace = 0 , keys = keys)
+        status = cls.update_since(trace = 0 , keys = keys)
+        cls._warn_delayed(CALENDAR.update_to(key='sellside_sql'), keys)
+        return status
+
+    @classmethod
+    def _warn_delayed(cls, date: int, keys=None) -> None:
+        """Summarize active feeds once, without changing the age limit on alpha reads."""
+        delayed: list[str] = []
+        for key, downloader in cls.factors_downloaders(keys).items():
+            if not downloader.start_date <= date <= downloader.end_date:
+                continue
+            try:
+                valid = load_valid_dates(downloader.db_key)
+                available = valid[valid <= date] if valid is not None else None
+                if available is None or not len(available):
+                    delayed.append(f'{key} (no valid date)')
+                    continue
+                latest = int(available.max())
+                lag = CALENDAR.diff_days(latest, date, 'td')
+                if lag > 3:
+                    delayed.append(f'{key} ({latest}, {lag} trading days)')
+            except Exception as exc:
+                delayed.append(f'{key} (freshness unavailable, {type(exc).__name__})')
+        if delayed:
+            Logger.conclude(f'Sellside freshness at {date}: {", ".join(delayed)}', level='warning')
 
     def __repr__(self):
         return f'{self.__class__.__name__}(factor_src={self.factor_src},factor_set={self.factor_set})'

@@ -16,6 +16,11 @@ The artifact receiver can copy tracking CSV attachments from successful daily-up
 
 `src/res/trading/trading_port.py` defines `TradingPort`, `TrackingPort` and `BacktestPort`. They resolve portfolio and result directories and account, data and plot paths. The tracking and backtest managers in the same package orchestrate updates. Portfolio and account summaries are maintained by `SummaryAPI.update()`.
 
+If a tracking portfolio has no current holdings, its name, date and configured
+alpha appear in a warning in the daily conclusions. The CSV contains only
+portfolios with current holdings. No CSV is attached when all are empty.
+Historical analysis still runs and its last date may precede the update date.
+
 For weekly portfolios (five trading sessions), a missing held price uses a zero return. The warning is suppressed from the recorded delisting date through seven calendar days afterward. It resumes on day eight. Active listings and unknown listing histories still warn immediately. The same window applies to the weekly factor-performance sample in model training.
 
 The backtest update count includes portfolios that built a new dated position, including an all-cash position. The subsequent analysis runs for every configured backtest portfolio.

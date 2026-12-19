@@ -48,7 +48,14 @@ class UpdateAPI:
             Logger.info(f'Daily update manual set to expire due to first call to update to {CALENDAR.update_to()} ...')
             DiskTTLCache.manual_expire('daily_update')
             record_entry.put(CALENDAR.update_to())
-        DataAPI.update()
+        from src.data.crawler.announcement.recovery import daily_recovery
+
+        with daily_recovery():
+            DataAPI.update()
+            cls._after_data_update()
+
+    @classmethod
+    def _after_data_update(cls) -> None:
         if not DataAPI.is_updated():
             Logger.conclude('Data is not updated to the latest date, skip model update' , level = 'error')
             return

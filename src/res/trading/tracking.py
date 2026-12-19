@@ -43,6 +43,11 @@ class TrackingPortfolioManager(Base.BoundLogger):
                 tp.build(date , name in reset_ports)
                 if not tp.new_ports[date].empty:
                     updated_ports[name] = tp
+                else:
+                    cls.logger.conclude(
+                        f'Tracking portfolio {name} unavailable at {date} (no current holdings, '
+                        f'alpha={tp.alpha}). Excluded from the trading CSV.', level='warning',
+                    )
 
         
         if len(updated_ports) == 0: 

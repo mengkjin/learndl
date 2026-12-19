@@ -18,6 +18,18 @@ Before project initialization/code-lock admission, use the lightweight standard-
 ## Find the implementation
 
 - `src/ops/watchdog.py`: bounded lifecycle inspection and dispatch.
+- For daily announcement failures, check the affected exchange dates and the
+  parent’s summary. If recovery was still running, read the final receipt at
+  the reported path. A completed daily task can still have gaps.
+  Keep the nonblocking announcement lock separate from daily execution.
+  On systemd, verify the independent user service and parent lock release.
+  See [announcement recovery](../../../doc/workflows/daily_update.md#announcement-recovery).
+- Check active, paused and sealed continuous maintenance logs for financial
+  conflicts. Use complete segments and the actual disclosure day to deduplicate.
+  In financial_replay, inspect pit_review receipts before income_review and
+  the broad replay. Keep candidate hints separate from PIT selection and
+  keep items open until their source rows and downstream effects are verified.
+  Read the [PIT review workflow](../../../doc/workflows/financial_pit_review.md).
 - `src/ops/cli_recovery.py`: recovery of explicitly registered desktop CLI sessions.
 - `src/ops/scheduling/`: calendar lanes, automatic research queue, admission,
   process supervision, autofix, Git updates and transactional installation.

@@ -31,7 +31,10 @@ from src.proj import CALENDAR, DB, Logger, PATH
 from src.data.util import INFO
 
 from .access import DateDataAccess
-from .financial_reconciliation import corroborated_values, indicator_candidates, statement_for, uses_period_end_shares
+from .financial_reconciliation import (
+    DEPRECIATION, EARNINGS_EVIDENCE, EARNINGS_START, calculated_earnings, corroborate_income,
+    corroborated_values, indicator_candidates, statement_for, uses_period_end_shares,
+)
 from .financial_supplements import FinancialSupplements
 from .free_cash_flow import (
     CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_EVIDENCE, INCOME_FIELDS, free_cash_flow, resolve_input_tie,
@@ -39,7 +42,7 @@ from .free_cash_flow import (
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
-    'mask_unresolved_latest', 'financial_change',
+    'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
 
 ANN_DATA_COLS : tuple[str,...] = ('f_ann_date' , 'ann_date')
@@ -52,6 +55,8 @@ YoyMethod : TypeAlias = Literal['qtr' , 'ttm' , 'acc']
 DiffMethod : TypeAlias = Literal['pct' , 'diff']
 
 _PIT_KEYS = ['secid', 'end_date']
+_COMPUTED_EARNINGS = ('computed_ebit', 'computed_ebitda')
+_INCOME_CHECKS = ('ebit', 'ebitda', 'core_rd_exp', 'rd_exp')
 _PIT_BLOCKED = 'financial_pit_blocked'
 _FREE_CASH_FIELDS = frozenset(('fcf', 'fcff', 'fcfe'))
 
@@ -171,6 +176,11 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         if 'comp_type' in group or ('ts_code' in group and group.ts_code.nunique(dropna=False) > 1):
             earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
             remaining = _resolve_pit_tie(group, earlier)
+        if (table == 'income' and val in _INCOME_CHECKS and end_date >= EARNINGS_START
+                and 'report_type' in remaining and remaining[val].nunique(dropna=False) > 1):
+            reference = INDI if val in ('core_rd_exp', 'rd_exp') else CF
+            evidence = reference.get(end_date, reference.SINGLE_TYPE)
+            remaining = corroborate_income(remaining, val, evidence)
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:
@@ -445,9 +455,14 @@ class FDataAccess(DateDataAccess):
         dates = CALENDAR.qe_trailing(date , n_past = lastn + 4 , year_only = year_only)
         cache = _observation_cache.get()
         prepare = cache[2] if cache is not None else _prepare_filings
-        if data_type == 'cashflow' and val in _FREE_CASH_FIELDS:
-            compute = cache[3] if cache is not None else _free_cash_flow_at
-            df_acc = compute(date, tuple(map(int, dates)))[[val]].copy()
+        if ((data_type == 'cashflow' and val in _FREE_CASH_FIELDS)
+                or (data_type == 'income' and val in _COMPUTED_EARNINGS)):
+            periods = tuple(map(int, dates))
+            if data_type == 'income':
+                df_acc = _computed_earnings_at(date, periods, val)
+            else:
+                compute = cache[3] if cache is not None else _free_cash_flow_at
+                df_acc = compute(date, periods)[[val]].copy()
             df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
             df_acc = self.index_interpolate(df_acc, year_only=year_only)
             df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
@@ -514,7 +529,7 @@ class FDataAccess(DateDataAccess):
         if qtr_method == 'diff' and (data_type in ('income', 'cashflow')
                                      or val in ('fcfe', 'gross_margin', 'profit_dedt', 'ocfps')):
             # EBITDA is reported on a semiannual cadence in the income endpoint.
-            semiannual = data_type == 'income' and val == 'ebitda'
+            semiannual = data_type == 'income' and val in ('ebitda', 'computed_ebitda')
             acc = self._get_data_acc_hist(data_type, val, date, (2 if semiannual else 1) * lastn + 4, qtr_method='diff')
             if semiannual:
                 acc = acc.loc[(acc.index.get_level_values('end_date') % 10000).isin([630, 1231])]
@@ -799,6 +814,10 @@ def _prepare_filings(
         raw = raw.assign(core_rd_exp=raw.rd_exp.mask(included, 0.))
     fields = ['secid', access.ANN_DATA_COL, 'update_flag', field]
     fields.extend(key for key in ('ts_code', 'comp_type') if key in raw)
+    if table == 'income' and field in _INCOME_CHECKS:
+        witnesses = (('admin_exp', 'sell_exp', 'fin_exp') if field in ('core_rd_exp', 'rd_exp')
+                     else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
+        fields.extend(key for key in (*EARNINGS_EVIDENCE, *witnesses) if key in raw and key != field)
     if table == 'indicator':
         evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital')}
         fields.extend(key for key in evidence.get(field, ()) if key in raw)
@@ -812,12 +831,12 @@ def _prepare_filings(
     return rows
 
 
-def _free_cash_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -> pd.DataFrame:
+def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -> pd.DataFrame:
     raw = access.get(period, access.SINGLE_TYPE)
     evidence = INCOME_EVIDENCE if fields == INCOME_FIELDS else ()
     columns = ['secid', 'end_date', 'ann_date', '_flag', 'ts_code', *fields, *evidence]
     if raw.empty:
-        return pd.DataFrame(columns=columns)
+        return pd.DataFrame(columns=columns).astype(dict.fromkeys((*fields, *evidence), 'float64'))
     raw = raw.loc[raw.comp_type.astype(str).eq('1') & raw.report_type.astype(str).eq('1')]
     rows = raw.assign(end_date=period, ann_date=raw[access.ANN_DATA_COL],
                       _flag=pd.to_numeric(raw['update_flag'], errors='coerce').fillna(-1))
@@ -833,7 +852,7 @@ def _free_cash_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -
     return rows
 
 
-def _review_free_cash_inputs(latest: pd.DataFrame, fields: tuple[str, ...], table: str, date: int) -> pd.DataFrame:
+def _review_statement_inputs(latest: pd.DataFrame, fields: tuple[str, ...], table: str, date: int) -> pd.DataFrame:
     """Apply reviewed fields without turning withdrawals into ordinary blank financing lines."""
     supplements = FDataAccess.supplements
     latest = latest.copy()
@@ -865,10 +884,50 @@ def _review_free_cash_inputs(latest: pd.DataFrame, fields: tuple[str, ...], tabl
     return latest
 
 
+def _earnings_inputs(access: FDataAccess, period: int, date: int, fields: tuple[str, ...]) -> pd.DataFrame:
+    rows = _statement_rows(access, period, fields)
+    visible, latest = _latest_filings(rows, date)
+    latest = _review_statement_inputs(latest, fields, access.SINGLE_TYPE, date)
+    if 'use_right_asset_dep' in fields:
+        # A withdrawal cannot be interpreted as an undisclosed, optional zero.
+        latest.loc[latest['_borrowing_blocked'], list(fields)] = np.nan
+    columns = ['ann_date', 'ts_code', *fields]
+    distinct = latest[[*_PIT_KEYS, *columns]].drop_duplicates()
+    ambiguous = distinct.duplicated(_PIT_KEYS, keep=False)
+    for _, group in distinct.loc[ambiguous].groupby(_PIT_KEYS):
+        if group.ts_code.nunique(dropna=False) > 1:
+            preferred = _resolve_pit_tie(group, visible.loc[visible.secid.eq(group.secid.iloc[0])])
+            if len(preferred) == 1:
+                distinct.loc[group.index, columns] = preferred.iloc[0][columns].to_numpy()
+                ambiguous.loc[group.index] = False
+                continue
+        for field in columns[1:]:
+            if group[field].nunique(dropna=False) > 1:
+                _warn_pit_conflict(access.SINGLE_TYPE, field, int(group.secid.iloc[0]), period,
+                                   int(group.ann_date.iloc[0]), _candidate_values(group[field]))
+    distinct.loc[ambiguous, list(fields)] = np.nan
+    return distinct.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)
+
+
+def _computed_earnings_at(date: int, quarters: tuple[int, ...], field: str) -> pd.DataFrame:
+    frames = []
+    for period in quarters:
+        if period < EARNINGS_START:
+            continue
+        income = _earnings_inputs(IS, period, date, ('total_profit', 'fin_exp_int_exp'))
+        cash = None
+        if field == 'computed_ebitda':
+            cash = _earnings_inputs(CF, period, date, (*DEPRECIATION, 'use_right_asset_dep'))
+        frames.append(calculated_earnings(income, cash)[[field]])
+    if not frames:
+        return pd.DataFrame(index=pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS), columns=[field], dtype=float)
+    return pd.concat(frames).sort_index()
+
+
 def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) -> pd.DataFrame:
     table = 'income' if fields == INCOME_FIELDS else 'cashflow'
     visible, latest = _latest_filings(rows, date)
-    latest = _review_free_cash_inputs(latest, fields, table, date)
+    latest = _review_statement_inputs(latest, fields, table, date)
     payload = ['ann_date', *fields, '_borrowing_blocked']
     selected = latest.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)[payload].sort_index()
     ties = latest.loc[latest.duplicated(_PIT_KEYS, keep=False)]
@@ -887,8 +946,8 @@ def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) ->
 
 
 def _free_cash_inputs(period: int) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
-    cash = _free_cash_rows(CF, period, CASH_FIELDS)
-    income = _free_cash_rows(IS, period, INCOME_FIELDS)
+    cash = _statement_rows(CF, period, CASH_FIELDS)
+    income = _statement_rows(IS, period, INCOME_FIELDS)
     events = np.union1d(cash.ann_date.to_numpy(dtype=int), income.ann_date.to_numpy(dtype=int))
     if CF.supplements is not None:
         for table in ('cashflow', 'income'):
@@ -921,6 +980,21 @@ def _free_cash_flow_at(date: int, quarters: tuple[int, ...]) -> pd.DataFrame:
         return pd.concat(frames).sort_index()
     index = pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS)
     return pd.DataFrame(index=index, columns=sorted(_FREE_CASH_FIELDS), dtype=float)
+
+
+def report_free_cash_coverage(date: int) -> None:
+    """Audit actual PIT outputs across visible general-enterprise filings, including reporting season."""
+    for period in CALENDAR.qe_trailing(date, 2):
+        values = _free_cash_flow_at(date, (int(period),))
+        if values.empty:
+            continue
+        counts = values.count()
+        details = ', '.join(f'{key}={count}/{len(values)}' for key, count in counts.items())
+        message = f'Computed cash flow {period} as of {date}: {details}'
+        if len(values) >= 100 and counts.min() < .1 * len(values):
+            Logger.warning(message)
+        else:
+            Logger.info(message)
 
 
 def _latest_observation(expression: str, method: QtrMethod, day: int) -> pd.Series:
@@ -1016,6 +1090,8 @@ class FinData:
             'npro'      : 'is@n_income_attr_p' ,
             'ebit'      : 'is@ebit' ,
             'ebitda'    : 'is@ebitda' ,
+            'computed_ebit': 'is@computed_ebit',
+            'computed_ebitda': 'is@computed_ebitda',
             'tax'       : 'is@income_tax' ,
             
             'ncfo'      : 'cf@n_cashflow_act' ,
@@ -1145,6 +1221,10 @@ class FinData:
         cache = _observation_cache.get()
         latest, disclosure = cache[:2] if cache is not None else (_latest_observation, _disclosure_dates)
         events = disclosure(access, tuple(map(int, quarters)))
+        if source == 'is' and field in ('computed_ebitda', 'ebit', 'ebitda'):
+            events = np.union1d(events, disclosure(CF, tuple(map(int, quarters))))
+        if source == 'is' and field in ('rd_exp', 'core_rd_exp'):
+            events = np.union1d(events, disclosure(INDI, tuple(map(int, quarters))))
         if source == 'cf' and field in ('fcff', 'fcfe'):
             events = np.union1d(events, disclosure(IS, tuple(map(int, quarters))))
         if source == 'indi' and (statement := statement_for(field)):

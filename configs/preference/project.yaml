@@ -3,6 +3,9 @@
 # see configs/constant/preference/debug.yaml for more details
 debug_mode: false
 
+# Per unfinished exchange day. Set to 0 for direct-only recovery.
+announcement_recovery_max_proxies: 5
+
 machine_schedules:
   mengkjin-server: production
   HST-jinmeng: production
