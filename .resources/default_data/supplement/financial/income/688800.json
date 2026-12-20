@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688800,
+        "end_date": 20200630,
+        "ann_date": 20201219
+      },
+      "published_at": "2020-12-18",
+      "source": {
+        "filing": "瑞可达科创板招股说明书（申报稿）",
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6795061&stockid=688800",
+        "evidence": "51431042.65+110596.04得低组，高组另加回462987.42资产减值。两组折摊相同。本地原行与同公司2020年末的处理方向支持低组。",
+        "vendor": {
+          "ts_code": "688800.SH",
+          "ann_date": "20201218",
+          "f_ann_date": "20201218",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20201218决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 51541638.69,
+          "vendor_ann_dates": [
+            20201218
+          ]
+        },
+        "ebitda": {
+          "value": 65125178.01,
+          "vendor_ann_dates": [
+            20201218
+          ]
+        }
+      }
+    }
+  ]
+}

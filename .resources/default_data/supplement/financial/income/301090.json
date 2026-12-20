@@ -1,0 +1,40 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301090,
+        "end_date": 20200630,
+        "ann_date": 20210930
+      },
+      "published_at": "2021-09-29",
+      "source": {
+        "filing": "华润材料：2021年1-6月审阅报告",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2021-09-29/4916fab8-4cdd-475e-9f42-f5bd7589efce.PDF",
+        "references": [
+          "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7599520&stockid=301090"
+        ],
+        "evidence": "同版合并表两行EBIT均为345758710.76，EBITDA仅一行有数值。未查到完整折摊，暂用原行金额，不认定折摊为零。",
+        "vendor": {
+          "ts_code": "301090.SZ",
+          "ann_date": "20210929",
+          "f_ann_date": "20210929",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210929决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。",
+        "status": "provisional",
+        "reason": "保留供应商原值以维持数据连续性和覆盖度，争议尚未解除。"
+      },
+      "fields": {
+        "ebitda": {
+          "value": 345758710.76,
+          "vendor_ann_dates": [
+            20210929
+          ]
+        }
+      }
+    }
+  ]
+}

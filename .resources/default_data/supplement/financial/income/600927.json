@@ -1,0 +1,71 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 600927,
+        "end_date": 20200630,
+        "ann_date": 20201218
+      },
+      "published_at": "2020-08-20",
+      "source": {
+        "filing": "永安期货2020年半年度报告",
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6523274&stockid=600927",
+        "evidence": "永安中报列其他业务成本9745595898.72。按本地百元精度的收入11094744200减税3014800、管理费486260700、信用减值20950500及原报其他减值418046162.62，恰为高值。低值接近营业利润加其他收益。期货对照支持高组量级。 两行公司类型不同，按期货企业保留comp_type=2整组。",
+        "vendor": {
+          "ts_code": "600927.SH",
+          "ann_date": "20201218",
+          "f_ann_date": "20201218",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "原报较早公开，仍按本次实际合并版本的 f_ann_date 生效，未向前追溯。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 10166472037.38
+        },
+        "ebitda": {
+          "value": 10166472037.38,
+          "source": {
+            "status": "provisional",
+            "evidence": "同一披露的原行配对，详见本条公共来源。原两列相等，折摊缺证，为数据连续性及覆盖度暂用。",
+            "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6523274&stockid=600927"
+          }
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 600927,
+        "end_date": 20201231,
+        "ann_date": 20211109
+      },
+      "published_at": "2021-04-07",
+      "source": {
+        "filing": "永安期货2020年年度报告",
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7020395&stockid=600927",
+        "evidence": "年报营业收入25469307566.01−税11874820.87−管理费1012549588.68−信用减值36394654.37命中高值。低值也等于营业利润1309217724.91+其他收益12466348.58。两组折摊均为32413523.31。 两行公司类型不同，按期货企业保留comp_type=2整组。",
+        "vendor": {
+          "ts_code": "600927.SH",
+          "ann_date": "20211109",
+          "f_ann_date": "20211109",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "原报较早公开，仍按本次实际合并版本的 f_ann_date 生效，未向前追溯。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 24408488502.09
+        },
+        "ebitda": {
+          "value": 24440902025.4
+        }
+      }
+    }
+  ]
+}

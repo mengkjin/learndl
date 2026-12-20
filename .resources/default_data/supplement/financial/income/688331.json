@@ -1,0 +1,37 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688331,
+        "end_date": 20200930,
+        "ann_date": 20220315
+      },
+      "published_at": "2022-03-14",
+      "source": {
+        "filing": "荣昌生物首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2022-03-14/688331_20220314_2_BRS7kIcW.pdf",
+        "evidence": "服务器同版合并表唯一非空原值。营业利润−426193484.97加财务费用23837843.95，减投资收益287532.97，得−402643173.99，仍差14.43元。暂用供应商候选。",
+        "vendor": {
+          "ts_code": "688331.SH",
+          "ann_date": "20211126",
+          "f_ann_date": "20220314",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220314决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。",
+        "status": "provisional",
+        "reason": "保留供应商原值以维持数据连续性和覆盖度，争议尚未解除。"
+      },
+      "fields": {
+        "ebit": {
+          "value": -402643188.42,
+          "vendor_ann_dates": [
+            20220314
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301011,
+        "end_date": 20200331,
+        "ann_date": 20210529
+      },
+      "published_at": "2021-05-28",
+      "source": {
+        "filing": "华立科技：2021年第一季度审阅报告",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2021-05-28/b20e278e-13a1-4bda-9824-8a7772db357a.PDF",
+        "evidence": "当期营业利润加财务费用、扣除已列示投资等收益后为−1751625.74。2019年末、2020年中同公司也符合这一口径。",
+        "vendor": {
+          "ts_code": "301011.SZ",
+          "ann_date": "20210511",
+          "f_ann_date": "20210528",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210528决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": -1751625.74,
+          "vendor_ann_dates": [
+            20210528
+          ]
+        }
+      }
+    }
+  ]
+}

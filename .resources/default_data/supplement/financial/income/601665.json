@@ -1,0 +1,49 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 601665,
+        "end_date": 20210331,
+        "ann_date": 20210508
+      },
+      "published_at": "2021-05-07",
+      "source": {
+        "filing": "齐鲁银行首次公开发行股票招股意向书附录（一）",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-05-07/601665_20210507_5.pdf",
+        "references": [
+          "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8139838&stockid=601665"
+        ],
+        "evidence": "2022年一季报比较列处置损失3024千元。以千元计，861068−179469−45124−11498+3024=628001。EBITDA隐含折摊85186000，现金流三项52096000，仍差33090000。 比较列仅供事后交叉复核，实际取同版金融企业原行。",
+        "vendor": {
+          "ts_code": "601665.SH",
+          "ann_date": "20210430",
+          "f_ann_date": "20210507",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210507决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 628001000,
+          "vendor_ann_dates": [
+            20210507
+          ]
+        },
+        "ebitda": {
+          "value": 713187000,
+          "vendor_ann_dates": [
+            20210507
+          ],
+          "source": {
+            "status": "provisional",
+            "evidence": "同一披露的原行配对，详见本条公共来源。隐含折摊与同版现金流差33090000元，为数据连续性及覆盖度暂用。",
+            "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-05-07/601665_20210507_5.pdf"
+          }
+        }
+      }
+    }
+  ]
+}

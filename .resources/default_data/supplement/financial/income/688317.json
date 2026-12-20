@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688317,
+        "end_date": 20200630,
+        "ann_date": 20201229
+      },
+      "published_at": "2020-12-28",
+      "source": {
+        "filing": "之江生物首次公开发行股票并在科创板上市招股意向书附录（一）",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/bulletin/star/c/688317_20201228_4.pdf",
+        "evidence": "低值等于505852316.34−1206052.87。高组多5260049.97，恰等于5002466.95信用减值加两倍128791.51资产减值。两组折摊无区分力。",
+        "vendor": {
+          "ts_code": "688317.SH",
+          "ann_date": "20200724",
+          "f_ann_date": "20201228",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20201228决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 504646263.47,
+          "vendor_ann_dates": [
+            20201228
+          ]
+        },
+        "ebitda": {
+          "value": 514773268.19,
+          "vendor_ann_dates": [
+            20201228
+          ]
+        }
+      }
+    }
+  ]
+}

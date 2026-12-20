@@ -1,0 +1,78 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301313,
+        "end_date": 20200630,
+        "ann_date": 20201225
+      },
+      "published_at": "2020-12-24",
+      "source": {
+        "filing": "凡拓数创招股说明书（申报稿）",
+        "filing_url": "https://vip.stock.finance.sina.com.cn/corp/view/vISSUE_RaiseExplanationDetail.php?id=6806786&stockid=301313",
+        "evidence": "低组直接命中12164038.46。高组额外加回资产减值297083.97。两组折摊都为5293984.18。本地原行与同期一般企业较常见口径均支持低组。",
+        "vendor": {
+          "ts_code": "301313.SZ",
+          "ann_date": "20201224",
+          "f_ann_date": "20201224",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20201224决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 12164038.46,
+          "vendor_ann_dates": [
+            20201224
+          ]
+        },
+        "ebitda": {
+          "value": 17458022.64,
+          "vendor_ann_dates": [
+            20201224
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 301313,
+        "end_date": 20210930,
+        "ann_date": 20211214
+      },
+      "published_at": "2021-12-13",
+      "source": {
+        "filing": "凡拓数创招股说明书，2021年前三季度财务数据",
+        "filing_url": "https://pdf.dfcfw.com/pdf/H2_AN202112131534349792_1.pdf#page=56",
+        "evidence": "35367716.92+13685708.28命中EBIT。四项折摊合计11796136.56，含使用权资产折旧3209123.06，指标表差额一致。",
+        "vendor": {
+          "ts_code": "301313.SZ",
+          "ann_date": "20211119",
+          "f_ann_date": "20211213",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20211213决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 49053425.2,
+          "vendor_ann_dates": [
+            20211213
+          ]
+        },
+        "ebitda": {
+          "value": 60849561.76,
+          "vendor_ann_dates": [
+            20211213
+          ]
+        }
+      }
+    }
+  ]
+}

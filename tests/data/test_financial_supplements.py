@@ -1,6 +1,8 @@
 """Regression coverage for reviewed point-in-time financial filings."""
 from __future__ import annotations
 
+import csv
+from datetime import date, timedelta
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,6 +28,58 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_december_vendor_selections_and_provisional_boundaries(self):
+        path = PATH.conf / 'automation' / 'financial_pit_20261219.csv'
+        with path.open(encoding='utf-8', newline='') as stream:
+            cases = [r for r in csv.DictReader(stream) if r['review'] in ('supplement', 'provisional')]
+        self.assertEqual(len(cases), 54)
+        temporary = {
+            (301090, 20200630, 'ebitda'): (20210930, 345758710.76),
+            (600927, 20200630, 'ebitda'): (20201218, 10166472037.38),
+            (688331, 20200930, 'ebit'): (20220315, -402643188.42),
+            (601665, 20210331, 'ebitda'): (20210508, 713187000.),
+        }
+        for case in cases:
+            table, field = case['table'], case['field']
+            code = int(case['secid'])
+            secid = 832317 if code == 688287 else code
+            period, logged = int(case['end_date']), int(case['ann_date'])
+            with self.subTest(secid=secid, period=period, field=field):
+                filings = PATH.read_json(_ROOT / table / f'{secid}.json')['filings']
+                vendor_day = 'f_ann_date' if table == 'income' else 'ann_date'
+                matching = []
+                for filing in filings:
+                    source = filing.get('source')
+                    if (filing['scope']['end_date'] == period and field in filing.get('fields', {})
+                            and isinstance(source, dict) and source.get('vendor', {}).get(vendor_day) == str(logged)):
+                        matching.append(filing)
+                record, = matching
+                entry = record['fields'][field]
+                effective = record['scope']['ann_date']
+                value = float(case['preferred_candidate'])
+                self.assertIn(case['preferred_candidate'], case['candidates'].split('|'))
+                self.assertEqual(entry['value'], value)
+                self.assertGreater(date.fromisoformat(str(effective)), date.fromisoformat(record['published_at']))
+                self.assertGreaterEqual(effective, logged)
+                self.assertEqual(entry.get('vendor_ann_dates', []), [logged] if effective > logged else [])
+                provisional = entry.get('source', record['source']).get('status') == 'provisional'
+                self.assertEqual(provisional, case['review'] == 'provisional')
+                if provisional:
+                    self.assertEqual(temporary.pop((code, period, field)), (effective, value))
+
+                access = financial_data.IS if table == 'income' else financial_data.INDI
+                before = int((date.fromisoformat(str(effective)) - timedelta(days=1)).strftime('%Y%m%d'))
+                later = int((date.fromisoformat(str(effective)) + timedelta(days=1)).strftime('%Y%m%d'))
+                raw = pd.DataFrame({'secid': secid, 'update_flag': '1', 'end_date': period,
+                                    access.ANN_DATA_COL: [logged, logged, later],
+                                    field: [value, np.nan, value + 1]}).set_index('end_date')
+                with patch.object(access, 'gets', return_value=raw):
+                    prepared = financial_data._prepare_filings(access, (period,), table, field)
+                for day, expected in ((before, None), (effective, value), (later, value + 1)):
+                    result = financial_data._select_pit_rows(prepared, field, day, table)
+                    self.assertEqual(result[field].get((secid, period)), expected)
+        self.assertFalse(temporary)
+
     def test_revenue_reviews_do_not_backdate_restated_values(self):
         cases = [
             (920819, 20221231, 20230401, 20260110, 6.6576, 6.3821),

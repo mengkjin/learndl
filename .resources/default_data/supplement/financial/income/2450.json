@@ -1,0 +1,61 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 2450,
+        "end_date": 20210930,
+        "ann_date": 20211026
+      },
+      "published_at": "2021-10-25",
+      "source": {
+        "filing": "康得退2021年第三季度报告",
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7606040&stockid=002450",
+        "references": [
+          "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8628256&stockid=002450"
+        ],
+        "evidence": "2021年第三季度累计合并表原始两行营业利润、收入及净利润相同，选择有值原行。2022年同期比较列资产处置收益4515.24可旁证差额，不据此提前生效。",
+        "vendor": {
+          "ts_code": "002450.SZ",
+          "ann_date": "20211025",
+          "f_ann_date": "20211026",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19"
+      },
+      "fields": {
+        "ebit": {
+          "value": -342244015.33
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 2450,
+        "end_date": 20220331,
+        "ann_date": 20220429
+      },
+      "published_at": "2022-04-28",
+      "source": {
+        "filing": "康得3 2022年第一季度报告",
+        "filing_url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8142364&stockid=002450",
+        "evidence": "康得3一季报合并表资产处置损失1275.29。营业利润等四项核对后为−2107773.64，加回1275.29精确命中负值。",
+        "vendor": {
+          "ts_code": "002450.SZ",
+          "ann_date": "20220428",
+          "f_ann_date": "20220429",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19"
+      },
+      "fields": {
+        "ebit": {
+          "value": -2106498.35
+        }
+      }
+    }
+  ]
+}

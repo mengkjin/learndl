@@ -1,0 +1,44 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688135,
+        "end_date": 20200630,
+        "ann_date": 20201023
+      },
+      "published_at": "2020-10-22",
+      "source": {
+        "filing": "利扬芯片首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/bulletin/star/c/688135_20201022_3.pdf",
+        "references": [
+          "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6667514&stockid=688135"
+        ],
+        "evidence": "32658899.06+3937.23后再扣净利息1578108.86得低组。2019年报与本地原行支持扣净利息。两组折摊均为31001798.48。",
+        "vendor": {
+          "ts_code": "688135.SH",
+          "ann_date": "20201022",
+          "f_ann_date": "20201022",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20201022决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 31084727.43,
+          "vendor_ann_dates": [
+            20201022
+          ]
+        },
+        "ebitda": {
+          "value": 62086525.91,
+          "vendor_ann_dates": [
+            20201022
+          ]
+        }
+      }
+    }
+  ]
+}

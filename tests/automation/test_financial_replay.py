@@ -67,6 +67,8 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(task.stages['values']['revision'], 'v1')
         self.assertEqual(task.stages['fcfe_values']['revision'], 'v2')
         self.assertEqual(task.stages['reviewed_values']['revision'], 'v3')
+        self.assertEqual(task.stages['pit_review']['revision'], 'v2')
+        self.assertEqual(task.stages['income_review']['revision'], 'v2')
         self.assertEqual(task.stages['pit_review']['after'], [])
         self.assertEqual(task.stages['income_review']['after'], ['pit_review'])
         self.assertIn('income_review', task.stages['statistics']['after'])
@@ -110,11 +112,15 @@ class ReplayTest(unittest.TestCase):
     def test_disclosure_snapshot_covers_daily_and_late_keys(self):
         path = conflicts.PATH.conf / 'automation' / 'financial_pit_20261219.csv'
         items = conflicts._inventory(path, 0, 99991231)
-        self.assertEqual(len(items), 443)
+        self.assertEqual(len(items), 444)
         self.assertEqual(sum(row['first_seen_ny'] < '2026-12-19 09' for row in items.values()), 438)
         self.assertEqual(sum(row['review'] == 'check_spread' for row in items.values()), 5)
         self.assertEqual(sum(row['review'] == 'legacy' for row in items.values()), 340)
-        self.assertEqual(items['income/ebit/301178/20210630/20211028']['preferred_candidate'], '')
+        self.assertEqual(sum(row['review'] == 'supplement' for row in items.values()), 50)
+        self.assertEqual(sum(row['review'] == 'provisional' for row in items.values()), 4)
+        self.assertEqual(sum(row['review'] == 'ambiguous' for row in items.values()), 4)
+        self.assertEqual(items['income/ebit/301178/20210630/20211028']['preferred_candidate'], '5801194.77')
+        self.assertEqual(items['indicator/roic/920249/20220331/20220624']['preferred_candidate'], '4.7828')
         self.assertEqual(len(conflicts._inventory(path, 20220609, 20220609)), 2)
 
     def test_disclosure_evidence_resumes_without_promoting_a_preference(self):

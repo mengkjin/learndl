@@ -11,7 +11,7 @@
 
 ### 利润、折旧摊销与费用率
 
-`ebit`、`ebitda` 保留供应商定义。单列利息费用在本地一般企业合并样本中从 2018 年中报的 233/3,996 份上升到三季报的 3,079/3,834 份。因此独立自算从 2018 年三季报开始，限定 `report_type=1` 和 `comp_type=1`。口径为利润总额加非负的单列利息费用，计算 EBITDA 时再加同一次披露的折旧、无形资产摊销、长期待摊费用摊销及单列的使用权资产折旧。前三项必须齐全。利扬芯片 2020 年上半年的自算 EBITDA 为 63,667,629.88 元，按万元保留两位小数后与[招股意向书](https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6667514&stockid=688135)一致。两套供应商候选均有相同的折旧摊销差额，保留原字段冲突。
+`ebit`、`ebitda` 保留供应商定义。单列利息费用在本地一般企业合并样本中从 2018 年中报的 233/3,996 份上升到三季报的 3,079/3,834 份。因此独立自算从 2018 年三季报开始，限定 `report_type=1` 和 `comp_type=1`。口径为利润总额加非负的单列利息费用，计算 EBITDA 时再加同一次披露的折旧、无形资产摊销、长期待摊费用摊销及单列的使用权资产折旧。前三项必须齐全。利扬芯片 2020 年上半年的自算 EBITDA 为 63,667,629.88 元，按万元保留两位小数后与[招股意向书](https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6667514&stockid=688135)一致。两套供应商候选的折旧摊销差额相同，自动对账保持保护。[该期人工补充](../../.resources/default_data/supplement/financial/income/688135.json)使用核实过的同一供应商原行。
 
 对同一优先级的合并利润表候选，先核实代码、公司类型、收入、营业利润、利润总额和净利润一致。只用同证券、同报告期、同实际披露日的唯一现金流量表明细，核对每一原行的 EBITDA 与 EBIT 差额。先核对完整的三项折旧摊销，有单列的使用权资产折旧时再核对四项。两套口径命中不同原行、最高优先级明细互相矛盾或金额为负时均保留冲突。两列不能跨行组合。研发费用用同日管理费用含研发占收入比及期间费用率共同核对。仅接受唯一命中。证据不全、来源矛盾或仍有多解时，保持缺失并记录候选。
 
@@ -31,12 +31,15 @@
 
 ## 2026-12-19 冲突核验与维护顺序
 
-[固定核验清单](../../configs/automation/financial_pit_20261219.csv)按纽约时间 10:00 前可见日志冻结，包含日报的 438 键及其后 5 个 EBITDA 键。340 个旧键缺少日志候选，保留为 `legacy`。清单按字段计数，同日 EBIT 和 EBITDA 分别留证。新增告警继续在日报跟踪，扩充冻结范围须另行登记。清单的 `review` 和 `preferred_candidate` 只供核查，不能作为人工补充或 PIT 选择依据。
+[固定核验清单](../../configs/automation/financial_pit_20261219.csv)首版按纽约时间 10:00 前可见日志冻结，包含日报的 438 键及其后 5 个 EBITDA 键。第二版登记 10:26 新见的利尔达 ROIC，共 444 键。340 个旧键缺少日志候选，保留为 `legacy`。清单按字段计数，同日 EBIT 和 EBITDA 分别留证。新增告警继续在日报跟踪，扩充冻结范围须另行登记。清单的 `review` 和 `preferred_candidate` 只供核查。PIT 读取器只按相应证券的补充文件应用人工修正。
 
-1. `financial_replay` 先运行 `pit_review`。在同一进度库冻结 `scope/disclosures`，按表、字段、证券、报告期、可用日保存 `disclosures` 回执。查看原行、披露前后和补充生效前后的 `pit`。发生证券代码迁移时还要检查切换前后。688287 的 2021 年三季报在 832317.BJ 和 688287.SH 两行中分别为空和有值，需核实原始版本，不能用后继代码提前覆盖。
+本次核对服务器 29 家、35 个披露版本的 58 项原始候选。23 个双字段版本均核实来自同一最高优先级合并原行。50 项按确认方案补充，标为 `supplement`。另外 4 项经用户指定暂用原值，在字段来源中标为 `provisional`，见[争议记录](../../.resources/default_data/supplement/financial/PROVISIONAL.md)。记录文件仅供人工复核。暂用项不得因查询返回数值或告警消失核销。
+
+1. `financial_replay` 先运行 `pit_review` v2。在同一进度库冻结 `scope/disclosures`，按表、字段、证券、报告期、可用日保存 `disclosures` 回执。查看原行、披露前后和补充生效前后的 `pit`。观典防务按 [832317](../../.resources/default_data/supplement/financial/income/832317.json) 归档，2021-10-29 起生效，2022-05-25 起映射到 688287。
 2. `candidate_check` 分别标记原表同日最高优先级候选一致、不同、无原行或日志未列候选。同版两项都有建议值时，`preferred_pair` 另查二者能否在同一优先级的一条合并原行上找到。服务器和本地的历史分区可能不同。核对原行后还要核实撤回、口径和披露日。
-3. 001227 的 2019 年报、2020 年报及 2021 年中报，601187 的 2019 年报及 2020 年中报，601528 的 2019 年报和 601665 的 2021 年一季报均有双口径风险。仅在完整同版折旧摊销唯一命中原行组合时采用该组合。银行公式不能单独决定 EBIT。600927 保留期货口径待查，301178 的两组利润差额均成立，继续保留冲突保护。
-4. `observed` 只表明当日读到数值。`blocked`、`missing`、`version_missing`、`source_missing` 分别表示存在受保护的查询、可用日缺值、缺少对应原行、缺分区或字段。全部结果仍待验收。取证完成后先执行 `income_review`，再续接原有阶段。相同因子日期只比对一次，保留旧进度及待向下游传递的实际写入。
+3. 七个银行版本保留原有自动冲突保护。兰州银行 2019、2020 年报沿用同次 IPO 审计披露中无并列的 2018 年报银行口径，2019、2020 年中报的较早版本亦能复现该口径。选择依据见[兰州银行](../../.resources/default_data/supplement/financial/income/1227.json)、[厦门银行](../../.resources/default_data/supplement/financial/income/601187.json)、[瑞丰银行](../../.resources/default_data/supplement/financial/income/601528.json)和[齐鲁银行](../../.resources/default_data/supplement/financial/income/601665.json)。永安期货两期均取金融企业合并原行。不得把单一披露的处理扩大为通用公式。
+4. 天亿马 2021 年中报和九号公司 2019 年报的四个字段标为 `ambiguous`，保留排序线索和冲突保护。天亿马两组折摊差额均为 3,521,783.76 元，扣净利息可解释两组差值，仍差 62,167.27 元才能复现较低组 EBIT。九号公司两组差额均为 63,265,077.03 元，较低组含资产减值，较高组含信用减值利得。继续核对供应商对净利息、资产减值和信用减值的处理及对应披露版本。[天亿马招股说明书](https://vip.stock.finance.sina.com.cn/corp/view/vISSUE_RaiseExplanationDetail.php?id=7619432&stockid=301178)、[九号公司合并利润表](https://static.cninfo.com.cn/finalpage/2020-09-30/1208515297.PDF#page=155)
+5. `observed` 只表明当日读到数值。`blocked`、`missing`、`version_missing`、`source_missing` 分别表示存在受保护的查询、可用日缺值、缺少对应原行、缺分区或字段。46 个字段的补充生效日晚于日志日期，日志当日的 `missing` 要结合生效日快照判读。特别是[利尔达](../../.resources/default_data/supplement/financial/indicator/920249.json)使用 6 月 30 日公开的申报稿，从 7 月 1 日起读到 4.7828%。取证完成后先执行 `income_review` v2，再续接原有阶段。相同因子日期只比对一次，保留旧进度及待向下游传递的实际写入。
 
 ## `supplement` 入库要求
 

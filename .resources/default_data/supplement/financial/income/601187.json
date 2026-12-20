@@ -1,0 +1,86 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 601187,
+        "end_date": 20191231,
+        "ann_date": 20200909
+      },
+      "published_at": "2020-09-08",
+      "source": {
+        "filing": "厦门银行首次公开发行股票招股意向书附录（一）",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/2020-09-08/601187_20200908_5.pdf",
+        "references": [
+          "https://pdf.dfcfw.com/pdf/H2_AN202009081409075885_1.pdf",
+          "https://static.cninfo.com.cn/finalpage/2021-04-27/1209819183.PDF"
+        ],
+        "evidence": "招股资料处置损失2569792.52支持低组EBIT。2020年报2019年比较列折摊177626057.34仅低组匹配。高组虽合银行口径，但两列相等。",
+        "vendor": {
+          "ts_code": "601187.SH",
+          "ann_date": "20200428",
+          "f_ann_date": "20200908",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20200908决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 956204054.77,
+          "vendor_ann_dates": [
+            20200908
+          ]
+        },
+        "ebitda": {
+          "value": 1133830112.11,
+          "vendor_ann_dates": [
+            20200908
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 601187,
+        "end_date": 20200630,
+        "ann_date": 20200909
+      },
+      "published_at": "2020-09-08",
+      "source": {
+        "filing": "厦门银行首次公开发行股票招股意向书附录（一）",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/2020-09-08/601187_20200908_5.pdf",
+        "references": [
+          "https://pdf.dfcfw.com/pdf/H2_AN202009081409075885_1.pdf",
+          "https://static.cninfo.com.cn/finalpage/2021-08-28/1210900905.PDF"
+        ],
+        "evidence": "招股资料处置损失405454.86支持低组EBIT。2021中报2020年同期折摊92884641.60仅低组命中。高组虽合银行口径，但两列相等。",
+        "vendor": {
+          "ts_code": "601187.SH",
+          "ann_date": "20200827",
+          "f_ann_date": "20200908",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20200908决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 243785793.3,
+          "vendor_ann_dates": [
+            20200908
+          ]
+        },
+        "ebitda": {
+          "value": 336670434.9,
+          "vendor_ann_dates": [
+            20200908
+          ]
+        }
+      }
+    }
+  ]
+}

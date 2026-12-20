@@ -29,6 +29,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
   In financial_replay, inspect pit_review receipts before income_review and
   the broad replay. Keep candidate hints separate from PIT selection and
   keep items open until their source rows and downstream effects are verified.
+  Keep user-authorized provisional selections open even after a successful
+  replay. The [dispute notes](../../../.resources/default_data/supplement/financial/PROVISIONAL.md)
+  are for human review only. Do not use them as program input.
   Read the [PIT review workflow](../../../doc/workflows/financial_pit_review.md).
 - `src/ops/cli_recovery.py`: recovery of explicitly registered desktop CLI sessions.
 - `src/ops/scheduling/`: calendar lanes, automatic research queue, admission,

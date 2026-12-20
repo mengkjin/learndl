@@ -296,16 +296,20 @@ against stored outputs at the residual stage. Earlier factor and label
 publication intents within scope still feed downstream rebuilds even if
 the latest comparison finds identical values. Do not reset the ledger.
 
-On December 19 `financial_replay` starts with `pit_review` v1. Freeze the
-[443 disclosure keys](financial_pit_20261219.csv) within the task bounds as
+On December 19 `financial_replay` starts with `pit_review` v2. Freeze the
+[444 disclosure keys](financial_pit_20261219.csv) within the task bounds as
 `scope/disclosures` in the existing `financial_replay_v1/progress.sqlite`.
 Keep `disclosures` receipts keyed by table, field, security, period and
 availability day. Each receipt records source rows, PIT boundary checks
 and candidate comparisons when available. Resume from durable items.
 Treat the summary as pending [acceptance](../../doc/workflows/financial_pit_review.md).
-The proposed candidates never feed the PIT reader.
+The second inventory adds the 920249 ROIC disclosure to the original 443.
+The PIT reader uses the reviewed JSON filings independently of this CSV.
+Compare the snapshots at the effective date even if the logged day has no
+value. Keep the [four provisional selections](../../.resources/default_data/supplement/financial/PROVISIONAL.md)
+open after replay. The Markdown record is for human review only.
 
-Next, before the broad factor inventory, `income_review` v1 compares
+Next, before the broad factor inventory, `income_review` v2 compares
 existing dates for 13 factors. Start at 2018-04-28 for `lpnp`, 2018Q3
 for the core-profit and seven vendor EBIT/EBITDA factors, 2022-04-21
 for three ROIC factors and 2022-04-29 for `ratio_cash`. Respect each

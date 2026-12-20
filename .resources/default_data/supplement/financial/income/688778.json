@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688778,
+        "end_date": 20200331,
+        "ann_date": 20210720
+      },
+      "published_at": "2021-07-19",
+      "source": {
+        "filing": "厦钨新能首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-07-19/688778_20210719_3_gjIXHwym.pdf",
+        "evidence": "67324911.08+14706127.52命中EBIT。折摊两项45406739.73与同日指标表差额一致。",
+        "vendor": {
+          "ts_code": "688778.SH",
+          "ann_date": "20210603",
+          "f_ann_date": "20210719",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210719决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 82031038.6,
+          "vendor_ann_dates": [
+            20210719
+          ]
+        },
+        "ebitda": {
+          "value": 127437778.33,
+          "vendor_ann_dates": [
+            20210719
+          ]
+        }
+      }
+    }
+  ]
+}

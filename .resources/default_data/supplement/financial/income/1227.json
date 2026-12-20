@@ -1,0 +1,124 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 1227,
+        "end_date": 20191231,
+        "ann_date": 20211208
+      },
+      "published_at": "2021-12-07",
+      "source": {
+        "filing": "兰州银行：财务报表及审计报告(2018年-2021年6月)",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2021-12-07/2d4d4e2e-a785-4a15-bda7-e8dda03981c5.PDF",
+        "references": [
+          "https://pdf.dfcfw.com/pdf/H2_AN202112061533257751_1.pdf?1638835481000.pdf="
+        ],
+        "evidence": "按同一发行人同次IPO审计披露的银行合并口径择值。服务器同批2018年报（f_ann_date=20211207，report_type=1，comp_type=2）最高优先级只有一组，EBIT为2940516178.49+4956749.00+1477907859.06=4423380786.55。2019年中报2019-08-27版本的唯一EBIT也等于营业利润1695566995.09加其他业务成本979857.34。2019年报仅高组匹配同口径1677430835.16+48161350.29，报表未单列资产减值。低组另按扣除投资、公允价值、汇兑和处置收益可复现。两组折摊均为321153311.86，折摊无法区分口径。",
+        "vendor": {
+          "ts_code": "001227.SZ",
+          "ann_date": "20211207",
+          "f_ann_date": "20211207",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20211207决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 1725592185.45,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        },
+        "ebitda": {
+          "value": 2046745497.31,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 1227,
+        "end_date": 20201231,
+        "ann_date": 20211208
+      },
+      "published_at": "2021-12-07",
+      "source": {
+        "filing": "兰州银行：财务报表及审计报告(2018年-2021年6月)",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2021-12-07/2d4d4e2e-a785-4a15-bda7-e8dda03981c5.PDF",
+        "references": [
+          "https://pdf.dfcfw.com/pdf/H2_AN202112061533257751_1.pdf?1638835481000.pdf="
+        ],
+        "evidence": "按同一发行人同次IPO审计披露的银行合并口径择值。服务器同批2018年报（f_ann_date=20211207，report_type=1，comp_type=2）最高优先级唯一EBIT为2940516178.49+4956749.00+1477907859.06=4423380786.55。2020年中报2020-08-20版本的唯一EBIT也等于营业利润1101721140.54加其他业务成本301621.92和资产减值644847193.84。中报2020-12-18版本另有口径，不并入同批证据。2020年报仅高组匹配同次IPO披露口径1576185054.37+1909841.08+20321855.86。低组另剔除投资等收益及处置收益808267742.17。两组折摊均为280878925.38。",
+        "vendor": {
+          "ts_code": "001227.SZ",
+          "ann_date": "20211207",
+          "f_ann_date": "20211207",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20211207决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 1598416751.31,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        },
+        "ebitda": {
+          "value": 1879295676.69,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 1227,
+        "end_date": 20210630,
+        "ann_date": 20211208
+      },
+      "published_at": "2021-12-07",
+      "source": {
+        "filing": "兰州银行：财务报表及审计报告(2018年-2021年6月)",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2021-12-07/2d4d4e2e-a785-4a15-bda7-e8dda03981c5.PDF",
+        "references": [
+          "https://pdf.dfcfw.com/pdf/H2_AN202112061533257751_1.pdf?1638835481000.pdf="
+        ],
+        "evidence": "低值扣投资等收益及处置利得10900263.28后命中。附注折旧106149699.01加合并摊销77188856.01合计183338555.02，仅低组完整命中。高组虽合银行口径，却只计折旧。",
+        "vendor": {
+          "ts_code": "001227.SZ",
+          "ann_date": "20210831",
+          "f_ann_date": "20211207",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20211207决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 98763503.49,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        },
+        "ebitda": {
+          "value": 282102058.51,
+          "vendor_ann_dates": [
+            20211207
+          ]
+        }
+      }
+    }
+  ]
+}

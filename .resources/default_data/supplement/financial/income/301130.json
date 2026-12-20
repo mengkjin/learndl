@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301130,
+        "end_date": 20200930,
+        "ann_date": 20220129
+      },
+      "published_at": "2022-01-28",
+      "source": {
+        "filing": "西点药业：审阅报告",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2022-01-28/be05ab2a-dacc-4c5a-a749-69ae1a820607.PDF",
+        "evidence": "36562436.33+19439.32+234229.40命中EBIT。两项折摊合计15346632.39与指标表两列差额一致。",
+        "vendor": {
+          "ts_code": "301130.SZ",
+          "ann_date": "20220106",
+          "f_ann_date": "20220128",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220128决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 36816105.05,
+          "vendor_ann_dates": [
+            20220128
+          ]
+        },
+        "ebitda": {
+          "value": 52162737.44,
+          "vendor_ann_dates": [
+            20220128
+          ]
+        }
+      }
+    }
+  ]
+}

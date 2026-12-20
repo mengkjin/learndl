@@ -1,0 +1,35 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920249,
+        "end_date": 20220331,
+        "ann_date": 20220701
+      },
+      "published_at": "2022-06-30",
+      "source": {
+        "filing": "利尔达招股说明书（申报稿），审计截止日后经营情况及2022年一季度数据",
+        "filing_url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8333423&stockid=832149",
+        "references": [
+          "https://static.cninfo.com.cn/finalpage/2022-04-27/1213186285.PDF#page=74"
+        ],
+        "evidence": "2021年报合并资产负债表已列示期末权益含少数股东691836627.29、短借89538226.31、一年内到期10126569.02、长借7200000、租赁负债9730982.79，合计808432405.41。49466546.66×(1−8437554.17÷47896067.16)×200÷(808432405.41+895694170)=4.782782%，仅命中4.7828%。 选择832149.BJ原值。2022-06-24为数据商日期，以能核实的6月30日申报稿为公开边界。",
+        "vendor": {
+          "ts_code": "832149.BJ",
+          "ann_date": "20220624",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220624决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "roic": {
+          "value": 4.7828,
+          "vendor_ann_dates": [
+            20220624
+          ]
+        }
+      }
+    }
+  ]
+}

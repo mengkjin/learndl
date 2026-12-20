@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688209,
+        "end_date": 20200930,
+        "ann_date": 20220330
+      },
+      "published_at": "2022-03-29",
+      "source": {
+        "filing": "英集芯首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2022-03-29/688209_20220329_3_EoxrmnXi.pdf",
+        "evidence": "服务器合并利润表已核实同一原行。1456980.73+94018.23+682662.21=2233661.17，与指标表差额一致。38903414.70仅减36669753.53可匹配，另一差额1016153.28。",
+        "vendor": {
+          "ts_code": "688209.SH",
+          "ann_date": "20211126",
+          "f_ann_date": "20220329",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220329决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 36669753.53,
+          "vendor_ann_dates": [
+            20220329
+          ]
+        },
+        "ebitda": {
+          "value": 38903414.7,
+          "vendor_ann_dates": [
+            20220329
+          ]
+        }
+      }
+    }
+  ]
+}

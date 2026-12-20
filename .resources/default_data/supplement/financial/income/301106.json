@@ -1,0 +1,35 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301106,
+        "end_date": 20200930,
+        "ann_date": 20220115
+      },
+      "published_at": "2022-01-14",
+      "source": {
+        "filing": "骏成科技：财务报告及审阅报告",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2022-01-14/4a9f66a2-de56-4312-b107-6a8f4d5dbd24.PDF",
+        "evidence": "57890352.87加回所列资产减值491048.43，匹配唯一数值。同公司2020年中及2021年一季度也有该口径。",
+        "vendor": {
+          "ts_code": "301106.SZ",
+          "ann_date": "20211222",
+          "f_ann_date": "20220114",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220114决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 58381401.3,
+          "vendor_ann_dates": [
+            20220114
+          ]
+        }
+      }
+    }
+  ]
+}

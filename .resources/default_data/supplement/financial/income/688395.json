@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688395,
+        "end_date": 20200630,
+        "ann_date": 20210410
+      },
+      "published_at": "2021-04-09",
+      "source": {
+        "filing": "正弦电气首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-04-09/688395_20210409_3.pdf",
+        "evidence": "36947175.87扣净利息131320.10后得低组，折摊均为3855327.82。2019年报及2020年一季度有扣净利息口径，本地原行也支持。",
+        "vendor": {
+          "ts_code": "688395.SH",
+          "ann_date": "20210409",
+          "f_ann_date": "20210409",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210409决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 36815855.77,
+          "vendor_ann_dates": [
+            20210409
+          ]
+        },
+        "ebitda": {
+          "value": 40671183.59,
+          "vendor_ann_dates": [
+            20210409
+          ]
+        }
+      }
+    }
+  ]
+}

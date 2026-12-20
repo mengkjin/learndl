@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 301217,
+        "end_date": 20200930,
+        "ann_date": 20220111
+      },
+      "published_at": "2022-01-10",
+      "source": {
+        "filing": "铜冠铜箔：2021年1-9月审阅报告",
+        "filing_url": "https://disc.static.szse.cn/download/disc/disk02/finalpage/2022-01-10/cbd718d1-0d31-4aa2-9c23-b94ca27b6658.PDF",
+        "evidence": "78918712.11−18713.73+6135255.48命中EBIT。两项折摊101834529.46与指标表差额一致。",
+        "vendor": {
+          "ts_code": "301217.SZ",
+          "ann_date": "20211107",
+          "f_ann_date": "20220110",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20220110决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 85035253.86,
+          "vendor_ann_dates": [
+            20220110
+          ]
+        },
+        "ebitda": {
+          "value": 186869783.32,
+          "vendor_ann_dates": [
+            20220110
+          ]
+        }
+      }
+    }
+  ]
+}

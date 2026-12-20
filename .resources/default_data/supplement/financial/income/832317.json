@@ -1,0 +1,34 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 832317,
+        "end_date": 20210930,
+        "ann_date": 20211029
+      },
+      "published_at": "2021-10-28",
+      "source": {
+        "filing": "[定期报告]观典防务:2021年第三季度报告",
+        "filing_url": "https://www.bse.cn/disclosure/2021/2021-10-28/1635417440_031337.pdf",
+        "references": [
+          "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7624398&stockid=688287"
+        ],
+        "evidence": "832317.BJ空值与688287.SH数值原行的营业利润、投资收益及净利润一致。三季报列资产处置收益1.04。69305961.19−2538900.32−699959.51−1.04+349712.72命中66416813.04。 按原发行人832317归档，2022-05-25起沿用转板映射。",
+        "vendor": {
+          "ts_code": "688287.SH",
+          "ann_date": "20211029",
+          "f_ann_date": "20211029",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19"
+      },
+      "fields": {
+        "ebit": {
+          "value": 66416813.04
+        }
+      }
+    }
+  ]
+}

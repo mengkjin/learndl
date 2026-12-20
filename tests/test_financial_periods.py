@@ -13,6 +13,7 @@ from src.data.download.tushare.basic import financial as fin
 from src.data.download.tushare.basic import FinaFetcher
 from src.data.download.tushare.task.t02_fina import CashFlow, FinaIndicator
 from src.data.loader import BS, DATAVENDOR, IS
+from src.data.loader.financial_data import FDataAccess
 from src.proj import DB, Dates
 from src.proj.db import Load, Save
 from src.res.factor.calculator import FactorCalculator
@@ -255,7 +256,7 @@ class FilingTest(unittest.TestCase):
         dates = [20220630, 20221231, 20230630, 20231231, 20240630, 20241231, 20250630]
         rows = pd.DataFrame(dict(secid=1, end_date=dates, f_ann_date=dates, update_flag=1,
                                  ebitda=[3., 8., 5., 12., 8., 20., 12.])).set_index('end_date')
-        with patch.object(IS, 'gets', return_value=rows):
+        with patch.object(IS, 'gets', return_value=rows), patch.object(FDataAccess, 'supplements', None):
             np.testing.assert_allclose(IS.yoy('ebitda', 20250831, yoy_method='ttm')['ebitda'], [24 / 15 - 1])
             self.assertTrue(pd.isna(IS.qoq('ebitda', 20250831, qoq_method='ttm').iloc[-1, 0]))
 

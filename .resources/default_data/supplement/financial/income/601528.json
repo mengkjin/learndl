@@ -1,0 +1,44 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 601528,
+        "end_date": 20191231,
+        "ann_date": 20210513
+      },
+      "published_at": "2021-05-12",
+      "source": {
+        "filing": "瑞丰银行首次公开发行股票招股意向书附录（一）",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-05-12/601528_20210512_5.pdf",
+        "references": [
+          "https://www.borf.cn/images/dsgg/2020/04/11/14A4207A3B41637AA8C621C29CE8902C.pdf"
+        ],
+        "evidence": "低值按营业利润扣投资、公允价值、汇兑及处置收益1235命中。高值按收入减税金、管理费及手续费支出192553656.63也成立，但收入已含净手续费，该算法在305份可算银行报表中未命中。两组折摊均为121715182.99。",
+        "vendor": {
+          "ts_code": "601528.SH",
+          "ann_date": "20200411",
+          "f_ann_date": "20210512",
+          "report_type": "1",
+          "comp_type": "2",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210512决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 845103432.82,
+          "vendor_ann_dates": [
+            20210512
+          ]
+        },
+        "ebitda": {
+          "value": 966818615.81,
+          "vendor_ann_dates": [
+            20210512
+          ]
+        }
+      }
+    }
+  ]
+}

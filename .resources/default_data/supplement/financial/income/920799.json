@@ -1,0 +1,31 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920799,
+        "end_date": 20200331,
+        "ann_date": 20200501
+      },
+      "published_at": "2020-04-30",
+      "source": {
+        "filing": "艾融软件2020年第一季度报告",
+        "filing_url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=6246127&stockid=920799",
+        "evidence": "按已列示的营业利润、财务费用与投资等收益可复现−6458168.87。同公司年报及中报也有该口径。",
+        "vendor": {
+          "ts_code": "920799.BJ",
+          "ann_date": "20200501",
+          "f_ann_date": "20200501",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19"
+      },
+      "fields": {
+        "ebit": {
+          "value": -6458168.87
+        }
+      }
+    }
+  ]
+}

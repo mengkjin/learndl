@@ -1,0 +1,38 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688700,
+        "end_date": 20200331,
+        "ann_date": 20210527
+      },
+      "published_at": "2021-05-26",
+      "source": {
+        "filing": "东威科技首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-05-26/688700_20210526_2.pdf",
+        "references": [
+          "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=7275595"
+        ],
+        "evidence": "招股意向书附录第一季度附注37列2020年固定资产处置损失11872.40。11943308.90+11872.40+201305.39精确命中。",
+        "vendor": {
+          "ts_code": "688700.SH",
+          "ann_date": "20210518",
+          "f_ann_date": "20210526",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210526决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 12156486.69,
+          "vendor_ann_dates": [
+            20210526
+          ]
+        }
+      }
+    }
+  ]
+}

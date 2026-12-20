@@ -1,0 +1,35 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 688182,
+        "end_date": 20200331,
+        "ann_date": 20211029
+      },
+      "published_at": "2021-10-28",
+      "source": {
+        "filing": "灿勤科技首次公开发行股票并在科创板上市招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/new/2021-10-28/688182_20211028_3_qQq3Rlil.pdf",
+        "evidence": "213985241.24扣除净利息−1059477.73即高值。本地同日原行一致。2020年一季度同层样本扣净利息命中1259份，未扣命中2份。",
+        "vendor": {
+          "ts_code": "688182.SH",
+          "ann_date": "20211028",
+          "f_ann_date": "20211028",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20211028决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 215044718.97,
+          "vendor_ann_dates": [
+            20211028
+          ]
+        }
+      }
+    }
+  ]
+}

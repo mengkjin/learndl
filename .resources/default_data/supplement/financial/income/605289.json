@@ -1,0 +1,41 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 605289,
+        "end_date": 20200630,
+        "ann_date": 20210317
+      },
+      "published_at": "2021-03-16",
+      "source": {
+        "filing": "罗曼股份首次公开发行股票招股意向书附录",
+        "filing_url": "https://static.sse.com.cn/disclosure/disclosure/listedinfo/announcement/c/2021-03-16/605289_20210316_2.pdf",
+        "evidence": "两组差93398.02，等于净利息−93398.02取反。扣净利息得到较高组，本地原行与2019年报、2020年一季度的同公司口径支持它。",
+        "vendor": {
+          "ts_code": "605289.SH",
+          "ann_date": "20210316",
+          "f_ann_date": "20210316",
+          "report_type": "1",
+          "comp_type": "1",
+          "update_flag": "1"
+        },
+        "reviewed_on": "2026-12-19",
+        "publication_evidence": "仅核实公告日期，无法确认20210316决策截点前已公开。仅隔离该日该字段，公开次日起采用原候选。"
+      },
+      "fields": {
+        "ebit": {
+          "value": 32371672.14,
+          "vendor_ann_dates": [
+            20210316
+          ]
+        },
+        "ebitda": {
+          "value": 33729384.9,
+          "vendor_ann_dates": [
+            20210316
+          ]
+        }
+      }
+    }
+  ]
+}

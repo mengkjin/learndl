@@ -128,8 +128,14 @@ class EarningsReviewTest(TestCase):
               patch.object(fin.CF, 'get', return_value=pd.DataFrame()),
               patch.object(fin.INFO, 'get_desc', return_value=pd.DataFrame()),
               patch.object(fin, '_warn_pit_conflict')):
+            # Keep the issuer mapping active while replaying the unresolved originals.
+            assert fin.IS.supplements is not None
+            with patch.object(fin.IS.supplements, 'field_rows', return_value=pd.DataFrame()):
+                previous = review_disclosure('income', 'ebit', 688287, 20210930, 20211029)
             result = review_disclosure('income', 'ebit', 688287, 20210930, 20211029)
-        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(previous['status'], 'blocked')
+        self.assertEqual(result['status'], 'observed')
+        self.assertEqual(previous['rows'], result['rows'])
         self.assertIsInstance(result['rows'], list)
         rows = result['rows']
         assert isinstance(rows, list)
@@ -137,6 +143,9 @@ class EarningsReviewTest(TestCase):
         pit = result['pit']
         assert isinstance(pit, dict)
         self.assertEqual(pit['20211028']['values'], {})
+        self.assertEqual(pit['20211029']['secid'], 832317)
+        for day in ('20211029', '20220524', '20220525'):
+            self.assertEqual(pit[day]['values'], {'ebit': 66416813.04})
         self.assertEqual(pit['20220524']['secid'], 832317)
         self.assertEqual(pit['20220525']['secid'], 688287)
 
