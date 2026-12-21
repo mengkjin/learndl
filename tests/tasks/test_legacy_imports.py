@@ -1,12 +1,24 @@
 """Check the production import boundary and preserved task interfaces."""
 from importlib import import_module
+from importlib.machinery import all_suffixes
 from importlib.util import find_spec
+from pathlib import Path
 import unittest
 
 
 class LegacyImportTest(unittest.TestCase):
-    def test_removed_ops_compatibility_package_is_not_importable(self):
-        self.assertIsNone(find_spec('src.automation'))
+    def test_removed_ops_compatibility_package_has_no_loadable_modules(self):
+        # Git leaves ignored caches behind on upgrades. An empty namespace
+        # is harmless, but a package initializer or any old module is not.
+        spec = find_spec('src.automation')
+        if spec is not None:
+            self.assertIsNone(spec.origin)
+            for root in spec.submodule_search_locations or ():
+                modules = [path for path in Path(root).rglob('*') if path.is_file()
+                           and '__pycache__' not in path.parts and path.suffix in all_suffixes()]
+                self.assertEqual(modules, [])
+        with self.assertRaises(ModuleNotFoundError):
+            import_module('src.automation.watchdog')
         self.assertIsNotNone(import_module('src.api.cli.launcher').DirectCallHub)
 
     def test_legacy_app_imports_cannot_be_used(self):

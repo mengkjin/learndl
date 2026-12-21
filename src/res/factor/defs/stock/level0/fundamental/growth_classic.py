@@ -169,6 +169,7 @@ class npro_qoq(GrowthFactor):
         return get_qoq_latest('npro@qtr' , date)
     
 class npro_yoy(GrowthFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度归母净利润同比变化率'
     
@@ -183,6 +184,7 @@ class npro_ttm_yoy(GrowthFactor):
         return get_yoy_latest('npro@ttm' , date)
 
 class roe_yoy(GrowthFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度净资产收益率同比变化率'
     
@@ -197,6 +199,7 @@ class roe_ttm_yoy(GrowthFactor):
         return get_yoy_latest('npro@ttm / equ@ttm' , date)
 
 class roa_yoy(GrowthFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度总资产收益率同比变化率'
     
@@ -232,6 +235,7 @@ class sales_qoq(GrowthFactor):
         return get_qoq_latest('sales@qtr' , date)
     
 class sales_yoy(GrowthFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度营业收入同比变化率'
     

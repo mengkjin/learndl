@@ -7,6 +7,8 @@
 `data.json`，实际模型参数见 `configs/algo/nn/factorseq_*.yaml`。
 M3（历史情境注意力）、M4（快慢分支）、M5（股票图）仅登记，不可运行。
 
+V4 Graph、V5 Events 的非生产跟踪和数据日频核查见[标准化迁移计划](STANDARD_MIGRATION.md)。
+
 ## 服务器一键验证：2017 年至最新
 
 在项目根目录执行：

@@ -132,6 +132,7 @@ class pead_alg(MomentumFactor):
         return pead_df.iloc[:,-1]
 
 class pead_aog_rank(MomentumFactor):
+    update_step = 1
     init_date = 20110101
     description = '盈余公告次日开盘跳空超额当日排名分位'
     preprocess = False
@@ -141,6 +142,7 @@ class pead_aog_rank(MomentumFactor):
         return pead_df.iloc[:,-1]
 
 class pead_alg_rank(MomentumFactor):
+    update_step = 1
     init_date = 20110101
     description = '盈余公告次日最低价超额当日排名分位'
     preprocess = False

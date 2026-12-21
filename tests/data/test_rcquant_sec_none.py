@@ -285,7 +285,7 @@ class MigrationTest(unittest.TestCase):
         for output in prepared['outputs']:
             self.assertTrue(Path(output['target']).is_file())
         self.assertTrue((self.job.factor_dir / f'{date}.feather').is_file())
-        self.assertEqual(self.job.read('manifest', 'history')['missing'], [])
+        self.assertEqual(self.job.require_record('manifest', 'history')['missing'], [])
         rebuild.assert_not_called()
 
     def test_factor_path_publishes_without_a_minute_download(self):
@@ -318,7 +318,9 @@ class MigrationTest(unittest.TestCase):
             self.assertFalse(self.job.migrate_date(self.date, self.events))
         download.assert_not_called()
         self.assertEqual(migration.fingerprint(self.raw_path), source['raw'])
-        self.assertIn('mixes native', self.job.read(self.job.repair_stage('blocked'), self.date))
+        reason = self.job.read(self.job.repair_stage('blocked'), self.date)
+        assert isinstance(reason, str)
+        self.assertIn('mixes native', reason)
 
     def test_split_volume_roundtrip_requires_bar_precision_and_daily_total(self):
         from src.data.download.other_source.rcquant.sec_history_polars import daily_reference, restore_factors

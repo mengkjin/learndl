@@ -4,7 +4,7 @@
 
 ## v0.8.0
 
-以最后一个正式的 0.7.x 版本 `v0.7.34` 为升级基线。基线已交付的功能见下方 v0.7.34 条目。已合入 v0.7.34 正式发布及其后的 master 修复。
+本版从 `v0.7.34` 升级。首次跨版本切换涉及调度进程和持久化契约，请先阅读下方的「兼容与迁移部署」，在维护窗口内排空旧进程并核验迁移回执。
 
 ### 架构与框架
 
@@ -52,7 +52,8 @@
 
 ### 日更、数据回滚与因子
 
-- 日更在公告下载部分失败时保留成功分区并报告缺口，其余步骤继续运行。按交易所和时段复用已经写入的公告分区，重试只处理缺项。代理发现轮换候选并填充空余并发位置。[每日更新](doc/workflows/daily_update.md)
+- 日更在公告下载部分失败时保留成功分区并报告缺口，其余步骤继续运行。按交易所和日期补抓缺项，共用公告下载锁。若日更先结束，按汇总提示核对补抓最终回执及分区。代理发现轮换候选并填充空余并发位置。[每日更新](doc/workflows/daily_update.md#announcement-recovery)
+- 恢复则成电子的证券代码映射，按实际披露版本补充已复核的财务数据。暂用值单独留档并继续跟踪，财务回放优先处理直接依赖的因子。[财务取证与验收](doc/workflows/financial_pit_review.md)
 - 承接 v0.7.34 财务补充与同级披露判断规则。财务回放沿用 v0.7.34 的 `fcfe_values` v2、`reviewed_values` v3 和 `exposure` v3，按原回执继续验证并接续。[持续维护](configs/automation/README.md#continuous-data-maintenance)
 - 统一回滚、重算和发布校验。回滚日期为最后一个可信交易日，冻结日历、范围和计划，分阶段处理源数据、附属数据、市场及股票因子、组合权重、统计、年度组合输入与 fit、predict DataBlock。写入前核对依赖和冻结范围，拒绝会影响窗口外上市或退市参考数据的变更。阶段回执和 DataBlock 分片进度可接续，验收后解除相关任务暂停。[回滚、暂停与恢复](configs/automation/README.md#回滚暂停与恢复)
 - 因子名称继续作为唯一身份和数据库键。同文件与跨模块重名都会列出两处定义，优化模式同样校验。退役 `FactorAPI.rollback_stock_factors`、`rollback_market_factors`、`rollback_affiliate_factors`、`rollback_pooling_factors`、`rollback_factor_stats` 和 `recalculate_all_factors`，改由统一回滚、指定因子修复或单个市场因子的历史重算处理。[因子计划与发布](doc/modules/factor_engine.md#batch-and-rollback-validation)
@@ -60,6 +61,9 @@
 
 ### 模型管理与训练溯源
 
+- FactorSeq 的 33 个股票输入和三个市场事件统一按日更新。持续维护在中信行业修复后、财务回放前补齐事件并发布标准 `factormarket` 的 fit 和 predict 数据块。15 项数值各带有效性标记，旧实验仍可读取冻结数据包。本次只交付迁移第一阶段，V4 Graph 和 V5 Events 暂未加入训练队列。[迁移与验收](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
+- 新增独立的 Stock JEPA V3，结合多周期目标、金融先验修正和股票截面交互。六组配对计划通过独立闲时清单按 sparse 步长 4 首训。旧 Full 和 Rank 权重保留原格式。[实验配置与排期](doc/modules/stock_jepa_v3.md)
+- 新增模型对比报告技能与示例，统一对照已归档的模型结果和生成离线 HTML 的步骤。[模型对比](src/res/model/analytic/compare/README.md)
 - v0.7.34 随代码发布的 [ASTGNN P0 三组](doc/modules/nn_models.md#daily-astgnn-p0-checkpoint-comparison)、[MASTER 八组](doc/modules/master.md#第一轮后续实验)及 [JEPA Rank 两组](doc/modules/stock_jepa.md#独立排序模型)达到最低代码版本门槛，可按工作清单及其依赖条件进入闲时训练。ASTGNN P0 三组仍须等待财务回放完成及修复后的 `style` 数据发布。[训练与更新](doc/workflows/training_run.md)
 - 终端模型工单与控制台共用模型管理上下文和操作约定。模型配置解析记录实际生效值、来源层、输入文件和运行时派生或校验调整。训练历史同时记录 Git 提交、计划文件版本、运行环境和实际配置。[模型配置及恢复优先级](doc/workflows/training_run.md#effective-configuration-and-resume-precedence)
 - 续训优先读取已归档训练值和算法参数，归档计划补齐缺项。保存的阶段计划与预算成组恢复，并对历史 ASTGNN 缺省参数做兼容比对。正式续训复核旧权重及检查点，历史配置和模型验收身份沿用原格式。[训练与更新](doc/workflows/training_run.md)

@@ -212,6 +212,7 @@ class ff_mom_12m(MomentumFactor):
         return ff3.resid_mom()
     
 class ff_r2_1m(CorrelationFactor):
+    update_step = 1
     init_date = 20110101
     description = '1个月ff3模型R2'
 

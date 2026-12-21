@@ -119,6 +119,7 @@ class dedt_ta_ttm(EarningFactor):
         return DATAVENDOR.get_fin_latest('dedt@ttm / ta@ttm' , date)
 
 class roe_qtr(EarningFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度归母净利润/净资产(ROE)'
     
@@ -140,6 +141,7 @@ class roe_zscore(EarningFactor):
     
 
 class roa_qtr(EarningFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度归母净利润/总资产(ROA)'
     

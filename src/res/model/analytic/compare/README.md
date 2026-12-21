@@ -5,6 +5,8 @@
 同时保存 `compare_parameters.json`，记录完整配置、模型来源与 hidden 副本编号、
 各模板实际日期范围与样本数、统计口径、导出时间和目录，方便核对与复用参数。
 
+撰写模型训练复盘、Top50 历史走势或融合增量的独立 HTML 时，使用[模型对比报告技能](../../../../../.agents/skills/learndl-model-compare-report/SKILL.md)。
+
 ## CLI 菜单
 
 CLI 菜单入口：运行 `python cli.py`，选择 **Research Operations → Compare Models**。

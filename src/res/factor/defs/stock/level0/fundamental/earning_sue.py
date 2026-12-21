@@ -68,6 +68,7 @@ class sue_gp_reg(EarningFactor):
         return sue_reg('gp@qtr' , date)
 
 class sue_npro(EarningFactor):
+    update_step = 1
     init_date = 20110101
     description = '预期外归母净利润'
     
@@ -110,6 +111,7 @@ class sue_tp_reg(EarningFactor):
         return sue_reg('total_np@qtr' , date)
 
 class sue_sales(EarningFactor):
+    update_step = 1
     init_date = 20110101
     description = '预期外营业收入'
     

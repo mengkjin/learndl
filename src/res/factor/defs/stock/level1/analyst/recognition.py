@@ -14,6 +14,7 @@ from src.res.factor.defs.stock.level0.analyst.coverage import (
 __all__ = ['analyst_recognition']
 
 class analyst_recognition(CoverageFactor):
+    update_step = 1
     init_date = 20110101
     description = '分析师覆盖4因子复合'
     

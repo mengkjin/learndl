@@ -128,6 +128,7 @@ def valuation_rank3y(numerator: str, denominator: DenominatorType, date: int, qt
 
 
 class btop(ValueFactor):
+    update_step = 1
     init_date = 20110101
     description = '市净率倒数'
     
@@ -149,6 +150,7 @@ class btop_rank3y(ValueFactor):
         return valuation_rank3y('equ@qtr' , 'mv' , date)
     
 class dtop(ValueFactor):
+    update_step = 1
     init_date = 20110101
     description = '滚动分红率'
     
@@ -263,6 +265,7 @@ class etop_dedt_ttm_rank3y(ValueFactor):
         return valuation_rank3y('dedt@ttm' , 'mv' , date)
 
 class etop(ValueFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度市盈率倒数'
     
@@ -434,6 +437,7 @@ class stop_ttm_rank3y(ValueFactor):
         return valuation_rank3y('sales@ttm' , 'mv' , date)
 
 class stop(ValueFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度市销率倒数'
     

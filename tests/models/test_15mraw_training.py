@@ -1,5 +1,5 @@
 """Raw volume survives preprocessing; empty datasets fail before any training."""
-from types import SimpleNamespace
+from typing import Literal
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
 
@@ -40,7 +40,7 @@ class Raw15mTest(TestCase):
         torch.testing.assert_close(block.values[..., -1], values[..., features.index('volume')])
         torch.testing.assert_close(block.values[..., 0], values[..., features.index('open')])
 
-        config = SimpleNamespace(module_type='nn', seq_steps={'15mraw': 1}, input_verify_x_max_nan_ratio=.1)
+        config = Mock(spec=[], module_type='nn', seq_steps={'15mraw': 1}, input_verify_x_max_nan_ratio=.1)
         operator = DataOperator(config, DataloaderParam(seqlens={'15mraw': 30}))
         indices = torch.tensor([29])
         self.assertTrue(operator.finite_position('15mraw', block.values, indices).all())
@@ -53,7 +53,7 @@ class Raw15mTest(TestCase):
 
 class EmptyFitTest(TestCase):
     def data(self, stage, counts):
-        data = DataModule(config=SimpleNamespace(input_keys_all={'data': ['15mraw']}, module_type='nn'))
+        data = DataModule(config=Mock(spec=[], input_keys_all={'data': ['15mraw']}, module_type='nn'))
         data.loader_param = DataloaderParam(stage=stage, model_date=20170103, seqlens={'15mraw': 30})
         data.loader_dict.update({key: [object()] * count for key, count in counts.items()})
         return data
@@ -71,7 +71,8 @@ class EmptyFitTest(TestCase):
                         data.setup('fit')
 
     def test_nonempty_fit_and_empty_prediction_are_allowed(self):
-        for stage, counts in [('fit', {'train': 1, 'valid': 1}), ('predict', {'predict': 0})]:
+        cases: list[tuple[Literal['fit', 'predict'], dict[str, int]]] = [('fit', {'train': 1, 'valid': 1}), ('predict', {'predict': 0})]
+        for stage, counts in cases:
             data = self.data(stage, counts)
             with patch.object(data, 'setup_new_param', return_value=False):
                 data.setup(stage)

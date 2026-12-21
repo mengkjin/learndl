@@ -10,6 +10,8 @@ import torch
 import yaml
 
 from src.res.algo.boost.booster.general import GeneralBoostModel
+from src.res.algo.boost.booster.lgbm import Lgbm
+from src.res.algo.boost.booster.xgboost import XgBoost
 from src.res.algo.boost.util import BoostInput
 
 
@@ -26,6 +28,7 @@ class BoostParameterTest(unittest.TestCase):
         }, override_boost={'param': {'objective': 'rank', 'rank_target_size': 50}},
             cuda=False, seed=42)
         model.fit(self.data(1), self.data(2), silent=True)
+        assert isinstance(model.boost, Lgbm)
         native = model.boost.model
         self.assertEqual(native.params['lambdarank_truncation_level'], 50)
         self.assertNotIn('lambdarank_truncation_target', native.params)
@@ -38,6 +41,7 @@ class BoostParameterTest(unittest.TestCase):
             'num_boost_round': 2, 'early_stopping': 0,
         }, cuda=False, seed=42)
         model.fit(self.data(1), self.data(2), silent=True)
+        assert isinstance(model.boost, Lgbm)
         self.assertNotIn('lambdarank_truncation_level', model.boost.model.params)
         self.assertTrue(np.isfinite(model.predict('valid').pred.numpy()).all())
 
@@ -49,6 +53,7 @@ class BoostParameterTest(unittest.TestCase):
         model = GeneralBoostModel('xgboost', params=params,
             override_boost=schedule['train']['boost'], cuda=False, seed=42)
         model.fit(self.data(1), self.data(2), silent=True)
+        assert isinstance(model.boost, XgBoost)
         native = json.loads(model.boost.model.save_config())
         values = {}
 

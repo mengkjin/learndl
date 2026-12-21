@@ -20,6 +20,7 @@ def atr_classic(date , n_months : int , lag_months : int = 0):
     return quotes.groupby('secid')['tr'].mean()
 
 class atr_1m(VolatilityFactor):
+    update_step = 1
     init_date = 20110101
     description = '1个月日内真实波幅均值'
     preprocess = False

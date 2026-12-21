@@ -77,6 +77,7 @@ class HuayuanBackfillTest(unittest.TestCase):
             raw = pd.DataFrame({'TRADE_DT': ['2026-09-18'], 'S_INFO_WINDCODE': ['000001.SZ'],
                                 'FACTOR_VALUE': [0.5]})
             data = downloader.df_process(raw)
+            assert data is not None
             self.assertIn(key.split('.')[1], data.columns)
 
 

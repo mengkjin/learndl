@@ -41,7 +41,7 @@ class CompareStatisticsTest(unittest.TestCase):
     def test_gap_not_multi_day_return_or_missing_zero(self):
         curve = self.curve.drop(20231229)
         restored = recover_returns(curve, self.dates)
-        self.assertTrue(restored.loc[20240102, ['pf', 'bm', 'excess']].isna().all())
+        self.assertTrue(restored.loc[[20240102], ['pf', 'bm', 'excess']].isna().to_numpy().all())
         self.assertFalse(top_stats(restored)['complete'])
         self.assertAlmostEqual(top_stats(restored)['pf_return'], self.curve.pf.iloc[-1])
         self.assertTrue(np.isnan(top_stats(restored)['ir']))
@@ -53,7 +53,7 @@ class CompareStatisticsTest(unittest.TestCase):
             recover_returns(self.curve, self.dates[:-1])
         curve = self.curve.copy()
         curve.loc[20231228, 'pf'] = -1
-        self.assertTrue(np.isnan(recover_returns(curve, self.dates).loc[20231229, 'pf']))
+        self.assertTrue(pd.isna(recover_returns(curve, self.dates).at[20231229, 'pf']))
 
     def test_periods_and_common_dates(self):
         config = CompareConfig(periods=('all', 'year', 'quarter', 'month', 'recent_year'),
@@ -69,9 +69,9 @@ class CompareStatisticsTest(unittest.TestCase):
     def test_correlations_use_finite_pairs_and_constants_are_na(self):
         df = pd.DataFrame({'a': [1, 2, 3, 4, np.inf], 'b': [2, 4, 6, np.nan, 8], 'c': [1] * 5})
         values, counts, reasons = correlation_matrix(df)
-        self.assertAlmostEqual(values.loc['a', 'b'], 1)
+        self.assertAlmostEqual(values['b'].loc['a'].item(), 1)
         self.assertEqual(counts.loc['a', 'b'], 3)
-        self.assertTrue(np.isnan(values.loc['c', 'c']))
+        self.assertTrue(pd.isna(values.at['c', 'c']))
         pd.testing.assert_frame_equal(values, values.T)
         self.assertTrue(reasons)
         self.assertEqual(ic_stats(pd.Series([1, 0, np.nan, -1]))['n'], 3)
@@ -121,6 +121,7 @@ class CompareInputTest(unittest.TestCase):
 
     def test_identity_fill_does_not_fill_ic(self):
         loaded = load_inputs(self.paths, CompareConfig(trade_dates=tuple(self.dates)))
+        assert loaded[0].ic is not None and loaded[0].top is not None
         self.assertTrue(np.isnan(loaded[0].ic.loc[20240103]))
         self.assertEqual(len(loaded[0].top), 4)
 
@@ -248,14 +249,15 @@ class CompareOutputsTest(unittest.TestCase):
         models = [self.model, ModelInput('b', self.root / 'b.xlsx', self.root, 0)]
         calls = []
 
-        class Provider:
+        class Provider(ArchivedOutputProvider):
             def __init__(self, model, config):
                 self.name = model.name
 
             def available_dates(self, kind, dates):
                 return dates
 
-            def get(self, date, pred, hidden):
+            def get(self, date, want_pred, want_hidden):
+                pred, hidden = want_pred, want_hidden
                 calls.append((self.name, date, pred, hidden))
                 if self.name == 'b' and date == 5:
                     return None, None, {}, {'pred': 'test failure', 'hidden': 'test failure'}

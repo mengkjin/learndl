@@ -9,6 +9,7 @@ import yaml
 
 from src.res.algo.nn.api import get_nn_module
 from src.res.algo.nn.model.gnn import AstgnnLegacy
+from src.res.algo.nn.model.resnet_gru import resnet_gru
 from src.res.algo.nn.model.CNN import (
     _resnet_block_1d, _resnet_block_2d, mod_resnet_1d, mod_resnet_2d,
 )
@@ -160,6 +161,7 @@ class ResNetTest(unittest.TestCase):
         self.assertIsNone(params['dim_med'])
         params.update(dim_med=11, act_type='gelu', inday_dim=8)
         model = get_nn_module('resnet_gru')(input_dim=5, **params)
+        assert isinstance(model, resnet_gru)
         self.assertEqual(model.fc_enc_in.blocks[0].dim_med, 11)
         self.assertIsInstance(model.fc_enc_in.blocks[0].act, nn.GELU)
 

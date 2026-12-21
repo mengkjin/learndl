@@ -87,6 +87,13 @@
     - configs/algo/opt_portfolio/
     - scripts/3_factor/
 
+- doc: configs/experience/model/factor_sequence/STANDARD_MIGRATION.md
+  sources:
+    - configs/automation/continuous.yaml
+    - src/data/preprocess/factor_sequence/
+    - src/ops/maintenance_jobs/citic_industry.py
+    - src/res/factor/defs/market/level0/market/event.py
+
 - doc: doc/workflows/financial_pit_review.md
   sources:
     - .resources/default_data/mapping/financial/issuer_history.csv

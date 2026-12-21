@@ -9,6 +9,7 @@ import pandas as pd
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/2_data/.repair_day_limit.py'
 spec = importlib.util.spec_from_file_location('repair_day_limit_script', SCRIPT)
+assert spec is not None and spec.loader is not None
 repair = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(repair)
 

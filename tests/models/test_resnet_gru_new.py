@@ -45,6 +45,7 @@ class ResnetGRUNewTests(unittest.TestCase):
         module = config['model']['module']
         params = {key: value[0] for key, value in config['algo'][module].items()}
         model = get_nn_module(module)(6, inday_dim=16, **params)
+        assert isinstance(model, resnet_gru_new)
         self.assertEqual(model.inday_resnet.dim_in, 16)
         self.assertEqual(model.inday_resnet.dim_out, 32)
         self.assertEqual(model.fc_rnn.gru.input_size, 32)

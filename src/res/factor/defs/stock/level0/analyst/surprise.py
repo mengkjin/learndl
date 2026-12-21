@@ -87,6 +87,7 @@ class outperform_title(SurpriseFactor):
         return get_title_outperform(date , type = 'num')
     
 class outperform_titlepct(SurpriseFactor):
+    update_step = 1
     init_date = 20110101
     description = '研报标题超预期比例'
 
@@ -94,6 +95,7 @@ class outperform_titlepct(SurpriseFactor):
         return get_title_outperform(date , type = 'pct')
     
 class outperform_npro(SurpriseFactor):
+    update_step = 1
     init_date = 20110101
     description = '单季度净利润超预期幅度'
 

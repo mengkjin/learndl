@@ -1,7 +1,7 @@
 """Fill missing CITIC index quotes and publish publication-aware market event history."""
 from __future__ import annotations
 
-__all__ = ['run']
+__all__ = ['run', 'build_market_block']
 
 import hashlib
 import json
@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
-from src.ops.maintenance_stages import namespace, progress, stage
+from src.ops.maintenance_stages import namespace, progress, rebuild_data_block, stage
 from src.ops.nightly_factor_repair import Repair
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.data.download.tushare.task.t04_index import ZXIndexDaily
@@ -23,9 +23,11 @@ from src.data.preprocess.factor_sequence.bundle import file_digest, write_json
 from src.data.preprocess.factor_sequence.context_audit import event_channels
 from src.data.preprocess.factor_sequence.numeric import pack
 from src.data.preprocess.factor_sequence.repaired_bundle import load_repaired_manifest
+from src.data.preprocess.factor_sequence.schema import EVENTS
+from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Load, Logger, MACHINE, PATH
 from src.proj.db.io.output_lock import output_lock
-from src.res.factor.defs.market.level0.market.event import high_level_switch
+from src.res.factor.defs.market.level0.market.event import high_level_switch, platform_breakout, selloff_rebound
 
 REVISION = 'citic_daily_launch_v1'
 EVENT = 'high_level_switch'
@@ -248,3 +250,87 @@ def run(guard, _slot: float) -> tuple[str, str]:
         detail = json.dumps(ledger.read('factormarket', 'complete'))
         Logger.stdout(detail)
         return 'complete', detail
+
+
+MARKET_BLOCK_REVISION = 'factorseq_market_daily_v1'
+MARKET_BLOCK_START = 20110101
+
+
+def _verify_market_history(stored: pd.DataFrame, calculated: pd.DataFrame) -> None:
+    """Verify the dates and validity the standard market processor will actually read."""
+    flags = stored.set_index('date')
+    effective = flags[EVENT]
+    if 'source_valid' in flags:
+        effective = effective.where(flags.source_valid.eq(1))
+    if _verify(effective) != _verify(calculated.set_index('date')[EVENT]):
+        raise ValueError(f'{EVENT}: stored trigger dates differ from recalculated history')
+
+
+def _backfill_event_days(ledger: Repair, end: int) -> bool:
+    days = CALENDAR.range(MARKET_BLOCK_START, end, 'td')
+    for index, event_type in enumerate((selloff_rebound, platform_breakout, high_level_switch), 1):
+        name = event_type.factor_name
+        ledger.guard(stage='events', item=name)
+        if ledger.read('events', name):
+            continue
+        calc = event_type()
+        fresh = calc.validate_value(calc.calc_history(end), end)
+        new = fresh.loc[fresh.date.isin(days)]
+        if new.date.duplicated().any() or not np.array_equal(new.date.to_numpy(), days):
+            raise ValueError(f'{name}: event source does not cover the requested trading calendar')
+        with output_lock(calc.target_path()):
+            old = DB.load(calc.db_src, calc.db_key, vb_level='never')
+            if not old.empty and old.date.duplicated().any():
+                raise ValueError(f'{name}: duplicate stored event dates')
+            missing = new if old.empty else new.loc[~new.date.isin(old.date)]
+            result = pd.concat([old, missing], ignore_index=True).sort_values('date').reset_index(drop=True)
+            if name == EVENT:
+                _verify_market_history(result, new)
+            if not missing.empty:
+                ledger.publish(result, calc.db_src, calc.db_key, guard=False)
+        ledger.mark('events', name, {'added': len(missing), 'through': end})
+        progress(ledger.guard, index, f'{name}: {len(missing)} missing dates published through {end}')
+    ledger.mark('events', 'complete', {'through': end})
+    return True
+
+
+def build_market_block(guard, _slot: float) -> tuple[str, str]:
+    """Backfill the events and build standard fit and predict DataBlocks."""
+    root = PATH.local / MACHINE.name / MARKET_BLOCK_REVISION
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / 'progress.sqlite')) as db:
+        reserve = disk_reserve_gib() * (1 << 30)
+        base = Repair(db, guard, reserve, revision=MARKET_BLOCK_REVISION)
+        scope = base.read('run', 'scope')
+        if scope is None:
+            end = int(CALENDAR.updated())
+            if end < MARKET_BLOCK_START:
+                return 'waiting on data', 'No daily stock trading data available for the market block'
+            quote = DB.load('index_daily', '000985.CSI', vb_level='never')
+            if quote.empty or pd.to_numeric(quote.trade_date).max() < end:
+                return 'waiting on data', f'Benchmark missing through {end}'
+            scope = {'end': end}
+            base.mark('run', 'scope', scope)
+        event_ledger = Repair(db, guard, reserve, revision=namespace(guard, 'events', MARKET_BLOCK_REVISION),
+                              scoped=True)
+        if not stage(guard, 'events', 'events', MARKET_BLOCK_REVISION,
+                     partial(event_ledger.read, 'events', 'complete'),
+                     partial(_backfill_event_days, event_ledger, scope['end'])):
+            return 'waiting on data', 'Market event history incomplete'
+
+        source_paths = [DB.path('market_factor', name) for name in EVENTS]
+        source_paths.extend((DB.path('market_daily', 'risk'), DB.path('index_daily', '000985.CSI')))
+        if missing := [str(path) for path in source_paths if not path.is_file()]:
+            return 'waiting on data', f'Missing market block sources {missing}'
+        stamps = {str(path): path.stat().st_mtime_ns for path in source_paths}
+        for frame in ('fit', 'predict'):
+            name = f'blocks/{frame}'
+            revision = namespace(guard, name, MARKET_BLOCK_REVISION)
+            ledger = Repair(db, guard, reserve, revision=revision, scoped=True)
+            path = DataBlock.path_preprocess('factormarket', frame)
+            if not stage(guard, name, name, MARKET_BLOCK_REVISION,
+                         lambda: path.is_dir() and ledger.read(f'{revision}_block', f'{frame}/factormarket'),
+                         partial(rebuild_data_block, ledger, revision, frame, 'factormarket',
+                                 source_stamps=stamps)):
+                return 'waiting on data', f'{frame} factormarket publication pending'
+        return 'complete', f'Market events checked through {scope["end"]}; fit and predict factormarket published'

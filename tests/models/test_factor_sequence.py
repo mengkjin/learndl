@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import TypedDict
 import unittest
 from unittest.mock import Mock, patch
 import numpy as np
@@ -16,7 +17,7 @@ from src.data.preprocess.factor_sequence.numeric import (
     performance_block,
 )
 from src.data.preprocess.factor_sequence.bundle import build, load, audit
-from src.data.preprocess.factor_sequence.processors import load_block
+from src.data.preprocess.factor_sequence.processors import PrePro_factorperf, load_block
 from src.res.algo.nn.model.factor_sequence import MODELS as ALL_MODELS
 from src.res.model.experiment.factor_sequence.schedule_training import variants
 from src.res.model.runtime.data.operations import DataOperator
@@ -26,7 +27,16 @@ from src.res.model.runtime.data.data_module import DataModule
 MODELS = {key: ALL_MODELS[key] for key, _ in variants()}
 
 
-def fixture(t=150):
+class FactorFixture(TypedDict):
+    raw: np.ndarray
+    returns: np.ndarray
+    dates: np.ndarray
+    secids: np.ndarray
+    market: pd.DataFrame
+    events: pd.DataFrame
+
+
+def fixture(t=150) -> FactorFixture:
     rng = np.random.default_rng(7)
     dates = np.arange(20200101, 20200101 + t)
     raw = rng.normal(size=(60, t, 2))
@@ -39,7 +49,7 @@ def fixture(t=150):
     for event in EVENTS:
         market[event] = 0.0
     market.loc[dates[10], EVENTS[0]] = 1.0
-    return dict(
+    return FactorFixture(
         raw=raw,
         returns=rng.normal(0, 0.01, (60, t)),
         dates=dates,
@@ -147,7 +157,7 @@ class TransformTests(unittest.TestCase):
         np.testing.assert_array_equal(ms, m[:, :80])
         # History for z-score excludes the value currently being standardized.
         changed = d["market"].copy()
-        changed.iloc[100, changed.columns.get_loc("atr")] = 99
+        changed.at[changed.index[100], "atr"] = 99
         mc, n = market_block(changed, self.cfg)
         self.assertEqual(mc[0, 100, 0, n.index("atr")], 5)
         np.testing.assert_array_equal(mc[:, :100], m[:, :100])
@@ -197,6 +207,7 @@ class TransformTests(unittest.TestCase):
             from src.data.preprocess import PrePros
 
             processor = PrePros.get_processor("factorperf", "fit", vb_level=0)
+            assert isinstance(processor, PrePro_factorperf)
             self.assertFalse(processor.ENABLED)
             loaded = processor.load(d["dates"], secid=np.arange(5000), dataset=a)
             torch.testing.assert_close(loaded.values, shared.values)
@@ -327,7 +338,7 @@ class ModelTests(unittest.TestCase):
             batch_size=100,
             Param={"train.dataloader.purge_horizon": 3},
         )
-        proxy = SimpleNamespace(config=config, stage="fit")
+        proxy = Mock(spec=[], config=config, stage="fit")
         result = DataOperator.split_sample(
             proxy,
             torch.ones(3, 20, dtype=torch.bool),
@@ -392,9 +403,9 @@ class ModelTests(unittest.TestCase):
         self.assertIn("base_lr", cyclic.trainer_scheduler["param"])
         Optimizer(MODELS["factorseq_mlp"]([20, 10, 9], hidden_dim=8), cyclic)
 
-        self.assertTrue(
-            config.Param["input.factor_sequence.dataset"].endswith("/fs_test")
-        )
+        dataset = config.Param["input.factor_sequence.dataset"]
+        assert isinstance(dataset, str)
+        self.assertTrue(dataset.endswith("/fs_test"))
         self.assertRaises(ValueError, purged_split, np.arange(100), np.arange(100) + 11)
         result = purged_split(np.arange(700), np.arange(700) + 11)
         self.assertLess(max(result["train"]) + 11, min(result["valid"]))
@@ -483,7 +494,7 @@ class ModelTests(unittest.TestCase):
             def rolling_rotation(key, data, i, j):
                 return data[i[0] : i[0] + 1, j[0] - 2 : j[0] + 1, 0]
 
-        proxy = SimpleNamespace(config=config, data_operator=Operator())
+        proxy = Mock(spec=[], config=config, data_operator=Operator())
         p = torch.randn(1, 20, 1, 5)
         batch = DataModule.batch_data_x(
             proxy, {"factorperf": p}, torch.arange(1000), torch.full((1000,), 10)

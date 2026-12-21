@@ -387,6 +387,15 @@ dataset path, the 2,319 valid test dates and the 14 trigger dates for
 used by their original experiments. Both staged and reused bundles must pass
 full file checksum verification before this stage can record completion.
 
+The independent `factorseq_market_block` task runs after the CITIC repair and
+before financial replay. It fills missing trading dates in the three event
+histories and publishes the standard `factormarket` fit and predict DataBlocks
+with 15 values and 15 validity channels. The daily factor update explicitly
+schedules all three events and the 31 calculated FactorSeq stock inputs before
+model data preparation. The two CNE5 exposures retain their daily risk source.
+Daily predict and weekly fit preparation extend the market block through the
+regular processor registry. Immutable research bundles keep their own loader.
+
 Task Center shows recent reports, delivery status and log previews for both
 channels. Both maintenance emails put the result, key counts, and retry
 reason in the body and attach an offline report in the standard `HtmlCatcher`

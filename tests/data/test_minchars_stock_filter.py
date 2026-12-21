@@ -17,6 +17,7 @@ from src.data.update.custom.min_chars import daily, rolling, tagged
 from src.data.update.custom.min_chars import _common
 
 spec = importlib.util.spec_from_file_location('clean_min_chars', Path(__file__).resolve().parents[2] / 'scripts/0_check/.clean_min_chars.py')
+assert spec is not None and spec.loader is not None
 clean = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(clean)
 
@@ -83,7 +84,10 @@ class CleanupTest(unittest.TestCase):
                 result = clean.clean_file(path, {1, 2}, mapper, apply=True, backup=backup)
                 self.assertEqual(result['status'], 'cleaned')
                 self.assertEqual(backup.read_bytes(), original_bytes)
-                self.assertTrue(pl.from_arrow(reader(path)).equals(pl.from_arrow(original.slice(0, 1))))
+                actual = pl.from_arrow(reader(path))
+                expected = pl.from_arrow(original.slice(0, 1))
+                assert isinstance(actual, pl.DataFrame) and isinstance(expected, pl.DataFrame)
+                self.assertTrue(actual.equals(expected))
                 self.assertTrue(reader(path).schema.equals(original.schema, check_metadata=True))
                 self.assertEqual(clean.clean_file(path, {1, 2}, mapper, apply=True, backup=backup)['status'], 'unchanged')
 

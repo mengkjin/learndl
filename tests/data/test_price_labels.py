@@ -1,7 +1,6 @@
 """Open/VWAP returns always start on the trading day after the label date."""
-from types import SimpleNamespace
 from unittest import TestCase, main
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -30,8 +29,9 @@ class PriceLabelsTest(TestCase):
                         result = calc_price_labels(20240105, days, price)
                     read.assert_called_once_with(expected_start, expected_end, price)
                     self.assertEqual(expected_start, 20240108)
+                    assert result is not None
                     self.assertEqual(list(result.columns), ['secid', f'rtn_{days}_{price}'])
-                    self.assertAlmostEqual(result.iloc[0, 1], 0.1)
+                    self.assertAlmostEqual(result.to_numpy(dtype=float)[0, 1].item(), 0.1)
                     self.assertTrue(pd.isna(result.iloc[1, 1]))
 
     def test_empty_and_invalid_requests(self):
@@ -92,12 +92,12 @@ class PriceLabelsTest(TestCase):
             name = f'y_{price}@std_10_{price}'
             self.assertEqual(LabelSpec.parse(name).horizon, (1, 10))
             self.assertEqual(DataOperator.parse_label_horizon(name), (1, 10))
-            config = SimpleNamespace(sample_method='sequential', labels=[name, 'std_lag1_5'], skip_horizon=12)
+            config = Mock(spec=[], sample_method='sequential', labels=[name, 'std_lag1_5'], skip_horizon=12)
             ModelConfig.check_astgnn_config(config)
             config.skip_horizon = 11
             with self.assertRaises(ValueError):
                 ModelConfig.check_astgnn_config(config)
-            op = DataOperator(SimpleNamespace())
+            op = DataOperator(Mock(spec=[]))
             with patch('src.data.loader.RISK.get_res', return_value=pd.DataFrame({'secid': [1]})) as residual:
                 result = op.fill_y_zero_no_trade(torch.full((1, 1, 1), torch.nan), np.array([20240105]), np.array([1]), [name])
             residual.assert_called_once_with(CALENDAR.td(20240105, 11).as_int())

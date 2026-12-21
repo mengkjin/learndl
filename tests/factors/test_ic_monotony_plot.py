@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import matplotlib
 matplotlib.use('Agg')
@@ -24,10 +24,11 @@ class MonotonyPlotTest(unittest.TestCase):
     def draw(self, frame):
         fig = plt.figure()
         plotter = Plotter()
-        plotter.plot_iter = SimpleNamespace(
+        iterator = SimpleNamespace(
             set_args=Mock(), iter=lambda: iter([(frame, fig)]), figs={'test': fig},
         )
-        plotter.plot_ic_monotony(frame)
+        with patch.object(plotter, 'plot_iter', iterator):
+            plotter.plot_ic_monotony(frame)
         return fig
 
     def test_one_observation_per_group_drops_ir_but_plot_survives(self):
@@ -52,5 +53,5 @@ class MonotonyPlotTest(unittest.TestCase):
             'stats_value': [.1, .2, .5, 1.5],
         })
         fig = self.draw(frame)
-        np.testing.assert_allclose(fig.axes[1].lines[0].get_ydata(), [.5, 1.5])
+        np.testing.assert_allclose(np.asarray(fig.axes[1].lines[0].get_ydata()), [.5, 1.5])
         self.assertFalse(fig.axes[1].texts)

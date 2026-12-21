@@ -17,6 +17,21 @@ from src.res.factor.defs.market.level0.market.event import _publication_dates, h
 
 
 class CiticRepairTest(unittest.TestCase):
+    def test_market_block_checks_validity_and_trigger_dates_not_only_counts(self):
+        dates = np.asarray(pd.bdate_range('2017-01-03', periods=2319).strftime('%Y%m%d'), dtype=int)
+        flags = np.zeros(len(dates), dtype=int)
+        flags[:14] = 1
+        fresh = pd.DataFrame({'date': dates, job.EVENT: flags, 'source_valid': 1})
+        with patch.object(job.CALENDAR, 'range', return_value=dates):
+            job._verify_market_history(fresh, fresh)
+            stale = fresh.assign(high_level_switch=np.roll(flags, 1))
+            with self.assertRaisesRegex(ValueError, 'trigger dates'):
+                job._verify_market_history(stale, fresh)
+            invalid = fresh.copy()
+            invalid.loc[15, 'source_valid'] = 0
+            with self.assertRaisesRegex(ValueError, '2318 valid days'):
+                job._verify_market_history(invalid, fresh)
+
     def test_partial_catalog_uses_local_dates_then_verified_snapshot(self):
         catalog = pd.DataFrame({'ts_code': ['CI005001.CI', 'NEW.CI', 'CI005030.CI'],
                                 'list_date': ['20100421', '20240102', None]})

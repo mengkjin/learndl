@@ -21,6 +21,7 @@ def turnover_classic(date , n_months : int , lag_months : int = 0 , min_finite_r
     return turns
 
 class turn_1m(LiquidityFactor):
+    update_step = 1
     init_date = 20110101
     description = '1个月换手率'
     
@@ -35,6 +36,7 @@ class turn_2m(LiquidityFactor):
         return turnover_classic(date , 2)
 
 class turn_3m(LiquidityFactor):
+    update_step = 1
     init_date = 20110101
     description = '3个月换手率'
     

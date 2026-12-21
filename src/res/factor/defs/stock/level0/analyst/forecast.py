@@ -74,6 +74,7 @@ def valtop_pct(date : int , val : ValType, pct_month : int ,
     return (v0 - v1) / v1.abs()
 
 class etop_est(ForecastFactor):
+    update_step = 1
     init_date = 20110101
     description = '归母净利润/市值一致预期值'
 
@@ -174,6 +175,7 @@ class npro_cagr2y_est(ForecastFactor):
         return val_cagr(date , 'np' , 2 , 12)
     
 class epg_est(ForecastFactor):
+    update_step = 1
     init_date = 20110101
     description = 'PEG一致预期值'
 

@@ -59,6 +59,7 @@ class high_level_switch(MarketEventFactor):
     2. 市场下跌幅度超过ATR60
     """
     init_date = 20110101
+    update_step = 1
     description = '高位出现切换'
 
     def history_sources(self) -> tuple[Path, ...]:
@@ -165,6 +166,7 @@ class selloff_rebound(MarketEventFactor):
     3. 基于过去60天TR均值,放大和缩小反弹与下跌幅度的阈值
     """
     init_date = 20110101
+    update_step = 1
     description = '暴跌反弹,过去交易日大跌环境下,当日反弹'
 
     singal_columns = ['selloff' , 'rebound' , 'selloff_start' , 'rebound_start' , 'minimum_rebound' , 'minimum_selloff' , 'tr' , 'atr' , 'parameter_magnifier']
@@ -252,6 +254,7 @@ class platform_breakout(MarketEventFactor):
     3. 当日大涨超过1%
     """
     init_date = 20110101
+    update_step = 1
     description = '横盘突破,过去交易日通道宽度收缩环境下,当日大涨'
 
     @classmethod

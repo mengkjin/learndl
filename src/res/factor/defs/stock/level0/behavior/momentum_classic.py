@@ -22,6 +22,7 @@ def mom_classic(date , n_months : int , lag_months : int = 0 , return_type : Ret
     return mom
 
 class mom_1m(MomentumFactor):
+    update_step = 1
     init_date = 20110101
     description = '1个月动量因子'
 
@@ -36,6 +37,7 @@ class mom_2m(MomentumFactor):
         return mom_classic(date , 2)
     
 class mom_3m(MomentumFactor):
+    update_step = 1
     init_date = 20110101
     description = '3个月动量因子'
 

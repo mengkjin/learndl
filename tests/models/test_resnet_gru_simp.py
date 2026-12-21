@@ -114,6 +114,7 @@ class SimpTests(unittest.TestCase):
         self.assertEqual(config.criterion_loss, {'mse_hcorr': {'alpha': .01}})
         params = dict(config.model_param[0])
         model = get_nn_module(config.model_module)(input_dim=6, inday_dim=16, **params)
+        assert isinstance(model, resnet_gru_simp)
         self.assertEqual(model.fc_rnn.gru.num_layers, 1)
         self.assertIsInstance(model.fc_enc_in, nn.Identity)
         x, labels = torch.randn(4, 30, 16, 6), torch.randn(4, 1)

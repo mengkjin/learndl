@@ -65,6 +65,7 @@ class CrossSectionalStandardizeTest(unittest.TestCase):
                         torch.testing.assert_close(out, layer(x.float()).to(dtype), atol=0, rtol=0)
                     (out * torch.randn_like(out)).sum().backward()
                     self.assertTrue(torch.isfinite(out).all())
+                    assert x.grad is not None
                     self.assertTrue(torch.isfinite(x.grad).all())
         with self.assertRaises(ValueError):
             layer(torch.zeros(2, 3, 4))
@@ -146,8 +147,12 @@ class RNNHiddenStandardizeTest(unittest.TestCase):
         params = algo.params[0]
         self.assertEqual(params['hidden_norm'], 'std')
         model = RNN.gru(input_dim=3, **params)
-        self.assertIsInstance(model.decoder.mod_list[0].fc_hid_out[1], Layer.CrossSectionalStandardize)
-        self.assertIsInstance(model.mapping.mod_list[0].fc_map_out[-1], nn.BatchNorm1d)
+        decoder = model.decoder.mod_list[0]
+        mapping = model.mapping.mod_list[0]
+        assert isinstance(decoder, RNN.uni_rnn_decoder) and isinstance(mapping, RNN.uni_rnn_mapping)
+        assert isinstance(decoder.fc_hid_out, nn.Sequential)
+        self.assertIsInstance(decoder.fc_hid_out[1], Layer.CrossSectionalStandardize)
+        self.assertIsInstance(mapping.fc_map_out[-1], nn.BatchNorm1d)
 
 
 if __name__ == '__main__':

@@ -60,6 +60,7 @@ class rec_npro_6m(AdjustmentFactor):
         return get_npro_adjustment(date , 6 , 'rec')
     
 class rec_npro_3m(AdjustmentFactor):
+    update_step = 1
     init_date = 20110101
     description = '3个月盈利预测上调幅度'
     
@@ -116,6 +117,7 @@ class uppct_npro_6m(AdjustmentFactor):
         return get_npro_adjustment(date , 6 , 'uppct')
     
 class uppct_npro_3m(AdjustmentFactor):
+    update_step = 1
     init_date = 20110101
     description = '3个月分析师盈利上修占比'
     
