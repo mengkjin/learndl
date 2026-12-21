@@ -64,9 +64,16 @@ class DataAPI:
         from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
         from src.data.crawler.announcement.recovery import current_recovery
+        from src.ops.maintenance_jobs.market_ticker_alias import prepare_daily
+        from src.proj import CALENDAR
         from src.res.factor.api import RiskModelUpdater
 
+        recovery = current_recovery.get()
+        target = CALENDAR.update_to() if recovery is not None else None
+        repair_ready = target is None or prepare_daily(target, allow_missing_sources=True)
         wrap_update(CoreDataUpdater.update , 'download core data')
+        if target is not None and not repair_ready:
+            prepare_daily(target)
 
         # download sellside data
         wrap_update(SellsideDataUpdater.update , 'download sellside data' , skip = not sellside)
@@ -77,7 +84,6 @@ class DataAPI:
         # update other datas , include labels , so must be after RiskModelUpdater
         wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
 
-        recovery = current_recovery.get()
         announcement_error = None
         try:
             announcement_status = wrap_update(AnnouncementAgent.update, 'update announcement data', recovery=recovery)

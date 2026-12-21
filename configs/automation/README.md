@@ -222,7 +222,11 @@ eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
 `holding_disclosures_v1/progress.sqlite`.
 
-The first job, `financial_filings`, verifies the four core tables. It reuses
+The `market_ticker_alias` job verifies and removes the old 837821.BJ carry
+from the frozen adjusted-price and return-label partitions. Daily update
+can use the same receipts before it reads those inputs.
+
+The `financial_filings` job verifies the four core tables. It reuses
 the original recent and history stages. The coverage stage accepts their
 published receipts, strips any legacy appended disclosures and fills every
 intervening quarter through the last closed period at plan creation. Start

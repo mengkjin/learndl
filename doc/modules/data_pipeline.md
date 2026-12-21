@@ -285,6 +285,14 @@ listed on the Beijing exchange on 2022-07-06. The shared DB reader aligns the
 security ID in historical factors, trades and filings while preserving the
 original source ticker. Check the old and new listing records before adding a mapping.
 
+Daily quote publication checks for duplicate securities after applying ticker aliases.
+For the 837821.BJ to 920821.BJ transition, the `market_ticker_alias` maintenance job
+checks the stale adjusted-price row against the last old-ticker session and verifies
+the current row against each session's source quote. It also checks the affected
+three-day and open/VWAP labels against the corrected price endpoints before
+removing the stale zero-return rows. The repair records individual file receipts
+and keeps the originals in the partition backup directories.
+
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 
 Financial accessors append supplemental rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.

@@ -75,6 +75,16 @@ A skipped `already completed` invocation performs no downloads.
 
 Tushare financial updates verify pagination and coverage before replacing each period. See [financial download checks](../modules/data_pipeline.md#tushare-downloadtushare). Historical corrections run through [continuous maintenance](../../configs/automation/README.md#continuous-data-maintenance).
 
+For the 837821.BJ to 920821.BJ transition, daily update checks the verified
+collision before starting downloads. If continuous maintenance has yet to finish,
+daily update resumes the same repair from its shared partition receipts. Each
+old row must match the known carry and the current row must match its source
+before publication. An absent partition remains with its normal updater. Daily
+update can fetch a missing quote for a colliding predecessor before publishing
+newer sessions. It checks other missing sources again after core downloads and
+before dependent risk and custom updaters. A source mismatch or a collision
+outside the frozen price window stops daily update and reports the partition.
+
 The later AdjPriceUpdater checks source/output receipts and normally skips.
 Only the first trading date on/after the fixed `START_DATE=19970101` can omit a
 previous price panel. Missing predecessor prices trigger backward discovery and

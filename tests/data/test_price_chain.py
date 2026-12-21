@@ -133,6 +133,13 @@ class PriceChainTest(unittest.TestCase):
                 prices.publish_day(pd.DataFrame({'secid':[1]}),20041230)
             write.assert_not_called()
 
+    def test_publication_rejects_ticker_alias_collision_before_any_write(self):
+        frame = self.raw(20041230, (837821, 920821), (10., 11.))
+        with patch.object(prices, 'atomic_frame') as write:
+            with self.assertRaisesRegex(ValueError, 'duplicate daily securities.*920821'):
+                prices.publish_day(frame, 20041230)
+            write.assert_not_called()
+
     def test_raw_publish_failure_cannot_trigger_derived_writes(self):
         frame = self.raw(20041230)
         path = self.path('trade', 'day', 20041230)

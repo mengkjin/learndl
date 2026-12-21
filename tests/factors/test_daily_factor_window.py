@@ -10,6 +10,43 @@ from src.proj import Base
 
 
 class DailyFactorWindowTest(unittest.TestCase):
+    def test_daily_verifies_legacy_prices_before_starting_the_updates(self):
+        from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
+        from src.data.crawler import AnnouncementAgent
+        from src.res.factor.api import RiskModelUpdater
+
+        target = 20261221
+        events = []
+
+        def prepare(date, *, allow_missing_sources=False):
+            events.append(('repair', date))
+            return not allow_missing_sources
+
+        with (
+            patch.object(update, 'MACHINE', SimpleNamespace(updatable=True)),
+            patch.object(update.CALENDAR, 'update_to', return_value=target),
+            patch.object(update.DiskTTLCache, 'get', return_value=SimpleNamespace(valid_value=target)),
+            patch('src.ops.maintenance_jobs.market_ticker_alias.prepare_daily', side_effect=prepare) as repair,
+            patch('src.api.pkgs.data.wrap_update', side_effect=lambda fn, label, **kw: fn()),
+            patch.object(CoreDataUpdater, 'update', side_effect=lambda: events.append(('core', target))) as core,
+            patch.object(SellsideDataUpdater, 'update'),
+            patch.object(RiskModelUpdater, 'update', side_effect=lambda: events.append(('risk', target))),
+            patch.object(CustomDataUpdater, 'update', side_effect=lambda: events.append(('custom', target))),
+            patch.object(AnnouncementAgent, 'update', return_value=Base.UpdateFlag.SUCCESS),
+            patch.object(update.UpdateAPI, '_after_data_update',
+                         side_effect=lambda: events.append(('downstream', target))) as downstream,
+        ):
+            update.UpdateAPI.daily()
+            self.assertEqual([name for name, _ in events], ['repair', 'core', 'repair', 'risk', 'custom', 'downstream'])
+
+            core.reset_mock()
+            downstream.reset_mock()
+            repair.side_effect = ValueError('source mismatch')
+            with self.assertRaisesRegex(ValueError, 'source mismatch'):
+                update.UpdateAPI.daily()
+            core.assert_not_called()
+            downstream.assert_not_called()
+
     def test_daily_passes_two_calendar_year_window_to_every_factor_stage(self):
         for target, expected in [(20261116, 20241116), (20240229, 20220228)]:
             with self.subTest(target=target), ExitStack() as stack:

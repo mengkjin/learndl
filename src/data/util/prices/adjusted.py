@@ -226,8 +226,12 @@ def validate_day(day: pd.DataFrame | None, date: int) -> None:
     for column in ('date', 'trade_date'):
         if column in day and not pd.to_numeric(day[column], errors='coerce').eq(date).all():
             raise ValueError(f'Cannot calculate adjprice at {date}: mismatched quote dates')
-    if day.secid.isna().any() or day.secid.duplicated().any():
-        raise ValueError(f'Cannot calculate adjprice at {date}: duplicate or missing securities')
+    if day.secid.isna().any():
+        raise ValueError(f'Cannot calculate adjprice at {date}: missing daily securities')
+    secid = DB.secid2secid(day.secid)
+    if secid.duplicated().any():
+        duplicates = secid[secid.duplicated()].unique()[:5].tolist()
+        raise ValueError(f'Cannot calculate adjprice at {date}: duplicate daily securities {duplicates}')
     factor = day.adjfactor.fillna(1.).to_numpy(float)
     if not (np.isfinite(factor) & (factor > 0)).all():
         raise ValueError(f'Cannot calculate adjprice at {date}: invalid adjustment factor')

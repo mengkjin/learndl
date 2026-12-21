@@ -1,5 +1,11 @@
 mechanism: 1
 tasks:
+  - id: market_ticker_alias
+    revision: market_ticker_alias_v1
+    handler: src.ops.maintenance_jobs.market_ticker_alias:run
+    stages:
+      prices: {revision: v1}
+      labels: {revision: v1, after: [prices]}
   - id: financial_filings
     revision: financial_filings_v1
     handler: src.ops.maintenance_jobs.financial_filings:run
