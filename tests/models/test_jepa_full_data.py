@@ -14,6 +14,7 @@ from src.proj import CALENDAR
 from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.stock_jepa_full import StockJEPAFull
+from src.res.algo.nn.model.stock_jepa_v3 import StockJEPAV3
 from src.res.model.runtime import BatchOutput, DataModule, ModelConfig
 from src.res.model.runtime.data.jepa import JEPAPanel
 from src.res.model.runtime.data.module_data import ModuleData
@@ -45,10 +46,10 @@ class FullPanelTest(TestCase):
         self.enterContext(patch('src.res.model.runtime.data.jepa.load_benchmark',
                                 side_effect=lambda dates: self.levels[np.searchsorted(self.dates, dates)]))
 
-    def _module(self, start=0, stop=None, *, inference=False):
+    def _module(self, start=0, stop=None, *, inference=False, name='stock_jepa_full'):
         days = slice(start, stop)
         dates = self.dates[days]
-        cfg = _config()
+        cfg = _config(name)
         data = DataModule(cfg, use_data='fit', vb_level='never')
         blocks = {
             'day': DataBlock(self.day[:, days].clone(), np.arange(len(self.day)), dates, list(TRADE_FEAT)),
@@ -145,6 +146,38 @@ class FullPanelTest(TestCase):
                 snapshot = RidgeSnapshot.unpack(first['jepa_reference'])
                 explicit = restored(snapshot.standardize(replay.x), jepa_prior=snapshot.prior(replay.x[:, -1]))
                 torch.testing.assert_close(result.pred, explicit[0])
+
+    def test_v3_entry_alignment_and_archived_prediction(self):
+        data = self._module(name='stock_jepa_v3')
+        param, = data.config.model_param
+        data.setup('fit', param, self.node)
+        batch = data.train_dataloader()[0]
+        t = int(np.searchsorted(self.dates, batch.date0))
+        closes = self.day[batch.i[:, 0], t + 1:t + 22, 0, 1]
+        torch.testing.assert_close(batch['jepa_path'][:, :, 0], closes.log().diff(dim=1))
+        self.assertEqual(batch['jepa_valid'].shape, (len(self.day), 21))
+        self.assertTrue(batch.y[-1].isnan().all())
+        self.assertLess(int(CALENDAR.td(data.train_dataloader()[-1].date0, 21)), data.val_dataloader()[0].date0)
+        self.assertLess(int(CALENDAR.td(data.val_dataloader()[-1].date0, 21)), self.node)
+        net = AlgoModule.get_nn('stock_jepa_v3', param)
+        assert isinstance(net, StockJEPAV3)
+        net.set_phase('representation')
+        net.train()
+        net(batch)
+        restored = AlgoModule.get_nn('stock_jepa_v3', param, state_dict=net.state_dict())
+        short = self._module(len(self.dates) - 189, inference=True, name='stock_jepa_v3')
+        date = int(self.dates[-1])
+        with patch.object(JEPAPanel, 'calibration', side_effect=AssertionError('inference refit')):
+            short.setup('retrospective', param, self.node, retro_start_date=date, retro_end_date=date)
+            replay = short.get_batch_input_of_date(date)
+            self.assertEqual(replay.kwargs, {})
+            assert isinstance(replay.x, torch.Tensor)
+            snap = RidgeSnapshot.unpack(batch['jepa_reference'])
+            with torch.no_grad():
+                explicit = restored(snap.standardize(replay.x), jepa_prior=snap.prior(replay.x[:, -1]))
+                result = restored(replay)
+                torch.testing.assert_close(result, explicit)
+                self.assertTrue(result[0].isfinite().all())
 
     def test_observability_and_missing_market(self):
         self.day[0, -1, 0, 5] = 0

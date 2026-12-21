@@ -101,12 +101,17 @@ def check_master_config(config: BaseModelConfig) -> None:
 
 def check_stock_jepa_config(config: BaseModelConfig) -> None:
     """Keep return labels and the training-only future path inside the fit split."""
-    if config.model_module == 'stock_jepa_full':
+    if config.model_module in ('stock_jepa_full', 'stock_jepa_v3'):
         from src.data.preprocess.jepa_full import HISTORY_DAYS, FUTURE_DAYS
-        if [p['name'] for p in config.training_phases] != ['representation', 'readout']:
-            raise ValueError('stock_jepa_full requires representation followed by readout')
+        phases = ['representation', 'readout']
+        if config.model_module == 'stock_jepa_v3':
+            phases.append('refine')
+            if config.labels != ['std_lag1_10']:
+                raise ValueError('stock_jepa_v3 requires std_lag1_10')
+        if [p['name'] for p in config.training_phases] != phases:
+            raise ValueError(f'{config.model_module} requires phases {phases}')
         if config.label_normalization != 'standardize_first' or config.criterion_loss != {'mse': {}}:
-            raise ValueError('stock_jepa_full requires standardize_first and MSE on observed labels')
+            raise ValueError(f'{config.model_module} requires standardize_first and MSE on observed labels')
     elif config.model_module == 'stock_jepa_rank':
         from src.data.preprocess.jepa import RANK_HISTORY_DAYS as HISTORY_DAYS, RANK_FUTURE_DAYS as FUTURE_DAYS
         if config.labels != ['std_lag1_10'] or config.label_normalization != 'standardize_first':

@@ -182,7 +182,7 @@ class DataModule(Base.BoundLogger):
             factor_sequence_label_snapshot=self.config.Param.get('input.factor_sequence.label_snapshot'),
             factor_sequence_dataset=self.config.Param.get('input.factor_sequence.dataset'),
             require_observed_risk=self.config.model_module == 'astgnn_base',
-            use_day_universe=self.config.model_module == 'stock_jepa_full',
+            use_day_universe=self.config.model_module in ('stock_jepa_full', 'stock_jepa_v3'),
             factor_sequence_view=self.config.Param.get('input.factor_sequence.view','full'))
 
         self._memory_mark(
@@ -531,7 +531,7 @@ class DataModule(Base.BoundLogger):
         if self.day_len == 0:
             self.emptry_dataloader()
             return
-        if getattr(self.config, 'model_module', None) == 'stock_jepa_full':
+        if getattr(self.config, 'model_module', None) in ('stock_jepa_full', 'stock_jepa_v3'):
             from .jepa import setup_jepa_loaders
             setup_jepa_loaders(self, self.jepa_panel)
             return

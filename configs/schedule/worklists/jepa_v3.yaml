@@ -1,0 +1,18 @@
+min_code_version: '0.8.0'
+
+fit:
+  - stock_jepa/stock_jepa_v3
+  - stock_jepa/stock_jepa_v3_no_jepa
+  - stock_jepa/stock_jepa_v3_history
+  - stock_jepa/stock_jepa_v3_prior
+  - stock_jepa/stock_jepa_v3_revision
+  - stock_jepa/stock_jepa_v3_peers
+
+mode: sparse
+lifecycle: {step: 4}
+start: 20170103
+end: 20261216
+stage: 0
+short_test: false
+resume: false
+force: false

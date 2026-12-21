@@ -11,7 +11,7 @@ from torch import Tensor
 
 from src.data.preprocess.core import TRADE_FEAT
 from src.data.preprocess.jepa_full import (
-    CONTEXT_DAYS, FUTURE_DAYS, HISTORY_DAYS, build_features, load_benchmark,
+    CONTEXT_DAYS, FEATURE_NAMES, FUTURE_DAYS, HISTORY_DAYS, build_features, load_benchmark,
 )
 from src.data.preprocess.jepa_ridge import ExpandingRidge, RidgeSnapshot
 from src.proj import CALENDAR
@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from .module_data import ModuleData
 
 __all__ = ['JEPAPanel', 'setup_jepa_loaders']
+
+_STATE_FIELDS = tuple(FEATURE_NAMES.index(k) for k in ('ret_1', 'range', 'log_turnover'))
 
 
 def _complete_windows(mask: Tensor, length: int, minimum: int) -> Tensor:
@@ -40,7 +42,7 @@ class JEPAPanel:
     def __init__(self, data: ModuleData):
         block = data.x['day']
         if tuple(block.feature) != TRADE_FEAT or block.values.shape[2:] != (1, len(TRADE_FEAT)):
-            raise ValueError(f'stock_jepa_full requires ordered daily fields {TRADE_FEAT}')
+            raise ValueError(f'Stock JEPA panel requires ordered daily fields {TRADE_FEAT}')
         self.dates = np.asarray(data.date, dtype=int)
         if len(self.dates) < HISTORY_DAYS:
             raise ValueError(f'Full JEPA requires at least {HISTORY_DAYS} sessions of daily history')
@@ -57,7 +59,8 @@ class JEPAPanel:
         self.eligible = _complete_windows(observed, HISTORY_DAYS, 180)
         self.eligible[:, HISTORY_DAYS - 1:] &= observed[:, :len(self.dates) - HISTORY_DAYS + 1]
         self.eligible &= observed & (bars[..., 5] > 0) & self.history_ok[None]
-        self.target_ok = _complete_windows(observed & market_ok[None], FUTURE_DAYS, FUTURE_DAYS)
+        self.observed = observed & market_ok[None]
+        self.target_ok = _complete_windows(self.observed, FUTURE_DAYS, FUTURE_DAYS)
         self._prefixes: dict[int, ExpandingRidge] = {FUTURE_DAYS: ExpandingRidge()}
 
     def calibration(self, stop: int) -> RidgeSnapshot:
@@ -88,6 +91,7 @@ class _JEPALoader(StoredTorchFileLoader):
                  snapshots: dict[int, RidgeSnapshot], reference: Tensor | None):
         super().__init__(data.storage, keys, data.config.shuffle_option if split == 'train' else 'static')
         self.panel = panel
+        self.multi_horizon = data.config.model_module == 'stock_jepa_v3'
         self.offset = data.d0
         self.snapshots = snapshots
         self.reference = reference
@@ -102,12 +106,18 @@ class _JEPALoader(StoredTorchFileLoader):
         snapshot = self.snapshots[t]
         end = t + FUTURE_DAYS
         future = self.panel.sequence(rows, t + 1, end + 1)
-        kwargs = {
+        kwargs: dict[str, Tensor] = {
             'jepa_prior': snapshot.prior(history[:, -1]),
             'jepa_reference': self.reference,
-            'jepa_future': snapshot.standardize(future),
-            'jepa_valid': self.panel.target_ok[rows, end],
         }
+        if self.multi_horizon:
+            # Entry at T+1 close. Preserve the raw units of subsequent daily
+            # moves for the economic targets and keep shorter paths independent.
+            kwargs['jepa_path'] = future[:, 1:, _STATE_FIELDS]
+            kwargs['jepa_valid'] = self.panel.observed[rows, t + 1:end + 1]
+        else:
+            kwargs['jepa_valid'] = self.panel.target_ok[rows, end]
+        kwargs['jepa_future'] = snapshot.standardize(future)
         return replace(batch, x=snapshot.standardize(history), kwargs=kwargs)
 
     def __getitem__(self, i):
@@ -150,7 +160,12 @@ def setup_jepa_loaders(data: DataModule, panel: JEPAPanel) -> None:
                 end = t + FUTURE_DAYS
                 if end >= limit:
                     raise ValueError(f'JEPA {split} target crosses its split boundary')
-                if panel.target_ok[indices[:, 0], end].sum() < 2:
+                if data.config.model_module == 'stock_jepa_v3':
+                    # A five-day path only needs the entry and five subsequent closes.
+                    enough = panel.observed[indices[:, 0], t + 1:t + 7].all(1).sum() >= 4
+                else:
+                    enough = panel.target_ok[indices[:, 0], end].sum() >= 2
+                if not enough:
                     raise ValueError(f'Insufficient observed JEPA targets for {panel.dates[t]}')
                 year = int(panel.dates[t]) // 10000
                 stop = int(np.searchsorted(panel.dates, year * 10000 + 101)) if split == 'train' else boundary

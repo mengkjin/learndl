@@ -1,0 +1,45 @@
+env:
+  random_seed: 42
+
+model:
+  module: stock_jepa_v3
+  window: 1000
+  labels: [std_lag1_10]
+  submodels: [best]
+  special: {paired_fit_seed: true}
+
+input:
+  type: data
+  data.types: day
+  data.prenorm.day: {divlast: false, histnorm: false, channelnorm: false}
+  sequence.lens: {day: 189}
+  sequence.steps: {day: 1}
+
+train:
+  max_epoch: 18
+  phases:
+    - {name: representation, max_epochs: 8, min_epochs: 4, patience: 3}
+    - {name: readout, max_epochs: 6, min_epochs: 3, patience: 3}
+    - {name: refine, max_epochs: 4, lr_multiplier: 0.2}
+  fitting_step: 5
+  trainer.transfer: false
+  trainer.optimizer: {name: AdamW, param: {weight_decay: 0.01}}
+  trainer.scheduler: {name: step, param: {step_size: 10, gamma: 0.5}}
+  trainer.learn_rate.base: 0.0003
+  trainer.gradient.clip_value: 1.0
+  torch_compile: false
+  label_normalization: standardize_first
+  skip_horizon: 22
+  dataloader.purge_horizon: 21
+  dataloader.sample_method: sequential
+  dataloader.shuffle_option: epoch
+  criterion.loss: {mse: {}}
+  criterion.weight: {fit: equal, test: equal}
+
+callbacks:
+  BadAttemptRetrain: {max_attempt: 1}
+  ActivationCheckpointing: {enabled: true}
+
+algo:
+  stock_jepa_v3:
+    variant: history

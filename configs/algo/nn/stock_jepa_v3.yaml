@@ -1,0 +1,11 @@
+variant: top
+hidden_dim: 96
+heads: 4
+layers: 2
+slots: 32
+chunk_size: 512
+dropout: 0.1
+ema_decay: 0.99
+top_weight: 0.05
+bf16: true
+num_output: [1]
