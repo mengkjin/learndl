@@ -15,6 +15,7 @@ import pandas as pd
 from typing import Literal , TypeAlias
 
 from src.proj import CALENDAR , DB , Base , Dates
+from src.proj.db.io.output_lock import output_lock
 from src.data.loader import TRADE , RISK
 
 from src.data.update.custom.basic import BasicCustomUpdater
@@ -94,7 +95,10 @@ class ClassicLabelsUpdater(BasicCustomUpdater):
     def update_one(cls , date : int , days : int , lag1 : bool , label_name : str, *, price_type: PriceType = 'close'):
         """Compute and save labels for a single ``date``."""
         label = cls.calculate(date, days, lag1, price_type)
-        DB.save(label , cls.DB_SRC , label_name , date , indent = cls.logger.indent + 2 , vb_level = cls.logger.vb_level + 2)
+        if label is not None and not label.empty and DB.secid2secid(label['secid']).duplicated().any():
+            raise ValueError(f'{label_name}/{date}: duplicate securities after ticker mapping')
+        with output_lock(DB.path(cls.DB_SRC, label_name, date)):
+            DB.save(label, cls.DB_SRC, label_name, date, indent=cls.logger.indent + 2, vb_level=cls.logger.vb_level + 2)
 
 
 def calc_price_labels(date: int, days: int, price_type: Literal['open', 'vwap'] | str) -> pd.DataFrame | None:

@@ -46,7 +46,8 @@ class ReplayTest(unittest.TestCase):
         existing = {j.key: ('complete', '', 0) for j in jobs if j.identity not in new}
         ready = _remaining(jobs, existing)
         self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], ['financial_filings'])
-        existing[jobs[0].key] = ('complete', '', 0)
+        filings = next(j for j in jobs if j.identity == 'financial_filings')
+        existing[filings.key] = ('complete', '', 0)
         ready = _remaining(jobs, existing)
         self.assertEqual({j.identity for j in jobs if ready.get(j.key) == 0}, {'financial_replay'})
         inventory = [name for names in job._groups(False).values() for name in names]

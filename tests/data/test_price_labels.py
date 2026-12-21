@@ -1,4 +1,8 @@
 """Open/VWAP returns always start on the trading day after the label date."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
 
@@ -7,6 +11,7 @@ import pandas as pd
 import torch
 
 from src.proj import CALENDAR, Dates
+from src.proj.db.io.output_lock import output_lock
 from src.data import DataBlock
 from src.data.update.custom.labels import ClassicLabelsUpdater, calc_price_labels
 from src.data.preprocess.processors import PrePro_y, PrePro_y_lag0, PrePro_y_open, PrePro_y_vwap
@@ -61,12 +66,45 @@ class PriceLabelsTest(TestCase):
             update.assert_not_called()
 
     def test_update_writes_new_key_without_close_residuals(self):
+        self.enterContext(patch('src.data.update.custom.labels.output_lock'))
         for price in ('open', 'vwap'):
             raw = pd.DataFrame({'secid': [1], f'rtn_10_{price}': [0.1]})
             with patch('src.data.update.custom.labels.calc_price_labels', return_value=raw) as calc, patch('src.data.update.custom.labels.DB.save') as save, patch('src.data.update.custom.labels.calc_classic_labels', side_effect=AssertionError('No close residuals')):
                 ClassicLabelsUpdater.update_one(20240102, 10, True, f'ret10_{price}', price_type=price)
                 calc.assert_called_once_with(20240102, 10, price)
                 self.assertEqual(save.call_args.args[1:], ('labels', f'ret10_{price}', 20240102))
+
+    def test_normal_publication_waits_for_repair_of_the_same_partition(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / 'ret3_lag.feather'
+        ready = Event()
+        published = Event()
+
+        def destination(*args):
+            ready.set()
+            return path
+
+        with (
+            patch.object(ClassicLabelsUpdater, 'calculate', return_value=pd.DataFrame({'secid': [920821]})),
+            patch('src.data.update.custom.labels.DB.path', side_effect=destination) as target,
+            patch('src.data.update.custom.labels.DB.save', side_effect=lambda *a, **kw: published.set()),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            with output_lock(path):
+                future = pool.submit(ClassicLabelsUpdater.update_one, 20261214, 3, True, 'ret3_lag')
+                self.assertTrue(ready.wait(2))
+                self.assertFalse(published.wait(.1))
+            future.result(timeout=2)
+            target.assert_called_once_with('labels', 'ret3_lag', 20261214)
+            self.assertTrue(published.is_set())
+
+    def test_stale_recalculation_cannot_restore_duplicate_labels(self):
+        with (
+            patch.object(ClassicLabelsUpdater, 'calculate', return_value=pd.DataFrame({'secid': [837821, 920821]})),
+            patch('src.data.update.custom.labels.DB.save') as save,
+        ):
+            with self.assertRaisesRegex(ValueError, 'duplicate securities'):
+                ClassicLabelsUpdater.update_one(20261214, 3, True, 'ret3_lag')
+            save.assert_not_called()
 
     def test_preprocessor_transforms_match_existing_labels(self):
         torch.manual_seed(7)

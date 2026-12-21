@@ -79,11 +79,21 @@ For the 837821.BJ to 920821.BJ transition, daily update checks the verified
 collision before starting downloads. If continuous maintenance has yet to finish,
 daily update resumes the same repair from its shared partition receipts. Each
 old row must match the known carry and the current row must match its source
-before publication. An absent partition remains with its normal updater. Daily
-update can fetch a missing quote for a colliding predecessor before publishing
+before publication. An absent target partition remains with its normal updater.
+If the 2025-09-30 adjusted price is absent, the repair verifies the carry
+against the single matching raw quote times its adjustment factor in memory.
+This leaves earlier price files untouched. Daily update can fetch a missing
+quote for a colliding predecessor before publishing
 newer sessions. It checks other missing sources again after core downloads and
 before dependent risk and custom updaters. A source mismatch or a collision
 outside the frozen price window stops daily update and reports the partition.
+
+Check the machine-local `market_ticker_alias_v1/progress.sqlite` receipts for
+`prices` and `labels`. A null file version means the target was absent.
+On the affected server, verify 293 price files and 154 label files, then
+check the next session's prices, portfolio returns and label loading.
+Original files are kept in each affected directory's
+`.market_ticker_alias_v1_backup` folder for the initial revision.
 
 The later AdjPriceUpdater checks source/output receipts and normally skips.
 Only the first trading date on/after the fixed `START_DATE=19970101` can omit a

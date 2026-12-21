@@ -290,8 +290,11 @@ For the 837821.BJ to 920821.BJ transition, the `market_ticker_alias` maintenance
 checks the stale adjusted-price row against the last old-ticker session and verifies
 the current row against each session's source quote. It also checks the affected
 three-day and open/VWAP labels against the corrected price endpoints before
-removing the stale zero-return rows. The repair records individual file receipts
-and keeps the originals in the partition backup directories.
+removing the stale zero-return rows. It reads the original security ID from
+either a column or a named index. Routine label publication checks mapped IDs
+and shares a per-partition writer lock with the repair. The repair records
+individual file receipts and keeps the originals in the partition backup
+directories. See the [daily verification steps](../workflows/daily_update.md).
 
 Financial downloads that call `secid_adjust(..., drop_old=False)` retain the source symbol alongside the mapped security ID. Historical partitions can contain a numeric ID in both columns. The [financial snapshot reader](factor_engine.md) checks mapped Beijing aliases and reconciles disputed fields with consolidated statements visible at the cutoff. It leaves the vendor rows intact.
 

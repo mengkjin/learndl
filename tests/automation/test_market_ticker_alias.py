@@ -11,17 +11,34 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from src.data.loader import TRADE
+from src.data.util.prices import adjusted
 from src.ops.maintenance_jobs import market_ticker_alias as repair
+from src.ops.maintenance_work import _continuous, _remaining
 from src.proj import Dates
+from tests.calendar_fixture import historical_calendar
 
 
 class MarketTickerAliasTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(historical_calendar())
+        self.enterContext(patch.object(repair.DB, 'dates', return_value=Dates()))
         self.frame = pd.DataFrame(
             {'secid': [837821, 920821, 600000], 'close': [121.38378, 33.9612, 10.0]},
         ).set_index('secid')
         self.current = pd.Series({'close': 33.9612})
         self.stale = pd.Series({'close': 121.38378})
+
+    def test_price_repair_precedes_financial_jobs_without_changing_their_dependencies(self):
+        jobs = _continuous()
+        ready = _remaining(jobs, {})
+        first = next(job for job in jobs if ready.get(job.key) == 0)
+        self.assertEqual(first.identity, 'market_ticker_alias')
+        self.assertEqual(first.handler, f'{repair.__name__}:run')
+        self.assertEqual(first.revision, repair._REVISION)
+        assert first.stages is not None
+        self.assertEqual(first.stages['labels']['after'], ['prices'])
+        self.assertEqual(first.stages['prices']['after'], [])
+        self.assertFalse(any(first.identity in job.after for job in jobs if job.identity.startswith('financial_')))
 
     def test_removes_only_the_verified_old_row_and_can_be_retried(self):
         result = repair._remove_carry(self.frame, self.current, self.stale, 'adjprice')
@@ -42,6 +59,19 @@ class MarketTickerAliasTest(unittest.TestCase):
         self.assertEqual(len(repair._sessions(20261113, 20261214, 22)), 22)
         with self.assertRaisesRegex(ValueError, 'Unexpected trading calendar'):
             repair._sessions(20261113, 20261214, 21)
+
+    def test_older_calendar_cannot_add_holidays_to_the_verified_scope(self):
+        dates = repair._sessions(20251009, 20261218, 293)
+        with patch.object(repair.CALENDAR, 'range', return_value=sorted([*dates, *repair._EXTRA_CLOSURES])):
+            self.assertEqual(repair._sessions(20251009, 20261218, 293), dates)
+
+    def test_indexed_legacy_partition_preserves_unmapped_codes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'panel.feather'
+            self.frame.to_feather(path)
+            with patch.object(repair.DB, 'path', return_value=path):
+                self.assertTrue(repair._has_carry('trade', 'adjprice', 20261218))
+                pd.testing.assert_frame_equal(repair._read('trade', 'adjprice', 20261218), self.frame)
 
     def test_raw_partition_load_preserves_both_tickers_for_evidence(self):
         with TemporaryDirectory() as directory:
@@ -102,6 +132,58 @@ class MarketTickerAliasTest(unittest.TestCase):
                 checkpoints.touch()
                 repair.prepare_daily(20261221)
                 self.assertEqual(run.call_count, 2)
+
+    def test_daily_resumes_interrupted_repair_and_builds_the_next_session(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = repair.DB
+        self.enterContext(patch.object(db.DBPath, 'Parent', side_effect=lambda src, key: root / src / key))
+        self.enterContext(patch.object(repair, '_ledger_path', return_value=root / 'progress.sqlite'))
+        self.enterContext(patch.object(repair, 'disk_reserve_gib', return_value=0))
+        self.enterContext(patch.object(db, 'dates', return_value=Dates([20261215, 20261218])))
+
+        def save(frame, src, key, day):
+            path = db.path(src, key, day)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            frame.to_feather(path)
+            return path
+
+        def prices(ids, values):
+            return pd.DataFrame({'secid': ids, **{col: values for col in repair.PRICE_COLS}})
+
+        save(prices([837821], [9.]), 'trade', 'adjprice', 20250926)
+        save(prices([837821], [9.]).assign(adjfactor=1.), 'trade', 'day', 20250929)
+        save(prices([837821], [5.]).assign(adjfactor=2.), 'trade', 'day', 20250930)
+        save(prices([920821], [16.]), 'trade', 'adjprice', 20261215)
+        prev = save(prices([837821, 920821], [10., 16.8]), 'trade', 'adjprice', 20261218)
+        for day, value in [(20261218, 16.8), (20261221, 17.1)]:
+            save(prices([920821], [value]).assign(adjfactor=1.), 'trade', 'day', day)
+        columns = ['rtn_lag1_3', 'rtn_lag1_3_open', 'rtn_lag1_3_vwap']
+        labels = pd.DataFrame({'secid': [837821, 920821], **{col: [0., .05] for col in columns}})
+        label = save(labels, 'labels', 'ret3_lag', 20261214)
+        with self.assertRaisesRegex(ValueError, 'duplicate previous securities'):
+            adjusted.ensure_adjprice(20261221)
+
+        def interrupt(*, stage, item):
+            if stage == 'labels':
+                raise InterruptedError(item)
+
+        with self.assertRaises(InterruptedError):
+            repair.run(interrupt, 0.)
+        for day in (20250929, 20250930):
+            self.assertFalse(db.path('trade', 'adjprice', day).exists())
+        stamp = repair._version(prev)
+        self.assertEqual(pd.read_feather(prev).secid.tolist(), [920821])
+        pd.testing.assert_frame_equal(pd.read_feather(label), labels)
+        self.assertTrue(repair.prepare_daily(20261221))
+        self.assertEqual(repair._version(prev), stamp)
+        pd.testing.assert_frame_equal(pd.read_feather(label), labels.iloc[[1]].reset_index(drop=True))
+        self.assertTrue(adjusted.ensure_adjprice(20261221))
+        current = db.load('trade', 'adjprice', 20261221, vb_level='never')
+        self.assertEqual(current.secid.tolist(), [920821])
+        self.assertAlmostEqual(current.close.item(), 17.1)
+        with patch.object(repair.Repair, 'publish') as publish:
+            self.assertTrue(repair.prepare_daily(20261221))
+            publish.assert_not_called()
 
     def test_daily_waits_for_verification_before_continuing(self):
         with (
@@ -185,6 +267,7 @@ class MarketTickerAliasTest(unittest.TestCase):
             labels.side_effect = lambda ledger: clear.assert_called_once_with()
             self.assertEqual(repair.run(lambda **_: None, 0.)[0], 'complete')
             labels.assert_called_once()
+
     def test_daily_reports_a_collision_published_after_the_frozen_cutoff(self):
         with (
             closing(sqlite3.connect(':memory:')) as db,

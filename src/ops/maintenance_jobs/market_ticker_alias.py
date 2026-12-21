@@ -22,6 +22,8 @@ from src.proj.db.io.output_lock import output_lock
 _REVISION = 'market_ticker_alias_v1'
 _OLD, _CURRENT = 837821, 920821
 _ANCHOR, _FIRST, _LAST = 20250930, 20251009, 20261218
+# The bundled calendar predates five closures in the verified repair interval.
+_EXTRA_CLOSURES = frozenset({20260102, 20260223, 20260406, 20260504, 20260505})
 _LABEL_WINDOWS = {
     3: (20261113, 20261214),
     5: (20261111, 20261210),
@@ -38,12 +40,21 @@ class _MissingSource(FileNotFoundError):
         self.target = (source, key, day)
 
 
-def _read(source: str, key: str, day: int) -> pd.DataFrame:
+def _raw(path: Path) -> pd.DataFrame:
     # Raw IDs distinguish the discontinued carry row from the live quote.
+    frame = dfIOHandler.load_pandas(path, missing_ok=False)
+    if 'secid' in frame.columns:
+        return frame.set_index('secid')
+    if frame.index.name == 'secid':
+        return frame
+    raise ValueError(f'{path}: expected a secid column or index')
+
+
+def _read(source: str, key: str, day: int) -> pd.DataFrame:
     path = DB.path(source, key, day)
     if not path.is_file():
         raise _MissingSource(source, key, day)
-    frame = dfIOHandler.load_pandas(path, missing_ok=False).set_index('secid')
+    frame = _raw(path)
     if not frame.index.is_unique or frame.index.hasnans:
         raise ValueError(f'{source}/{key}/{day}: duplicate or missing raw securities')
     return frame
@@ -65,7 +76,7 @@ def _row(frame: pd.DataFrame, secid: int) -> pd.Series:
 
 
 def _sessions(start: int, end: int, count: int) -> list[int]:
-    dates = list(map(int, CALENDAR.range(start, end, 'td', until_today=False)))
+    dates = [int(day) for day in CALENDAR.range(start, end, 'td', until_today=False) if day not in _EXTRA_CLOSURES]
     if len(dates) != count or dates[0] != start or dates[-1] != end:
         raise ValueError(f'Unexpected trading calendar for repair window {start}..{end}')
     return dates
@@ -91,11 +102,13 @@ def _publish(ledger: Repair, frame: pd.DataFrame, source: str, key: str, day: in
 
 def _quote_prices(day: int) -> pd.Series:
     quotes = _read('trade', 'day', day)
-    if _OLD in quotes.index or _CURRENT not in quotes.index:
-        raise ValueError(f'trade/day/{day}: expected a verified current-ticker quote')
-    row = _row(quotes, _CURRENT)
+    eligible = [_OLD, _CURRENT] if day == _ANCHOR else [_CURRENT]
+    matches = quotes.index.intersection(eligible)
+    if len(matches) != 1 or (day != _ANCHOR and _OLD in quotes.index):
+        raise ValueError(f'trade/day/{day}: expected one verified ticker quote')
+    row = _row(quotes, int(matches[0]))
     factor = 1.0 if pd.isna(row.adjfactor) else row.adjfactor
-    return row[list(PRICE_COLS)] * factor
+    return row[list(PRICE_COLS)].astype(float) * float(factor)
 
 
 def _version(path: Path) -> list[int] | None:
@@ -109,7 +122,12 @@ def _version(path: Path) -> list[int] | None:
 def _prices(ledger: Repair) -> None:
     @cache
     def anchor() -> pd.Series:
-        boundary = _read('trade', 'adjprice', _ANCHOR)
+        try:
+            boundary = _read('trade', 'adjprice', _ANCHOR)
+        except _MissingSource:
+            # Verify only this traded row. Rebuilding a missing price chain
+            # here could publish unrelated dates before the frozen window.
+            return _quote_prices(_ANCHOR)
         anchors = boundary.loc[boundary.index.isin([_OLD, _CURRENT]), list(PRICE_COLS)]
         if len(anchors) != 1:
             raise ValueError(f'trade/adjprice/{_ANCHOR}: expected one ticker anchor')
@@ -199,8 +217,8 @@ def _has_carry(source: str, key: str, day: int) -> bool:
     path = DB.path(source, key, day)
     if not path.is_file():
         return False
-    ids = dfIOHandler.load_pandas(path, missing_ok=False)['secid']
-    return bool(ids.eq(_OLD).any() and ids.eq(_CURRENT).any())
+    ids = _raw(path).index
+    return _OLD in ids and _CURRENT in ids
 
 
 def _has_frozen_carry() -> bool:
