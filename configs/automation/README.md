@@ -327,9 +327,19 @@ overlapping plans without erasing receipts or changing denominators.
 If a replay reports an incomplete universe, compare the missing ID sample
 with the listing history and the [security ID mapping](../../.resources/default_data/mapping/code/secid.json).
 The 2022-07-06 `anndt_phigh` replay needs the 837821 to 920821 mapping.
-Resume in a process that has loaded the updated mapping. Verify that all
-original IDs resolve uniquely in the recalculation and inspect the receipt
-for the failed date. A missing or duplicate security still blocks publication.
+Resume in a process that has loaded the updated mapping. Duplicate IDs and
+unexplained gaps still block publication. During a full replay, an obsolete
+row can be removed only when a unique listing in the security description
+has a valid listing interval ending on or before the factor date. The remaining
+IDs and the recalculation must both match the entire listed universe for
+that date. Targeted repairs retain their original coverage checks.
+
+For example, 600898 was delisted on 2025-02-10. Check the original
+`anndt_phigh/20250213` backup and the scoped `writes` receipt. Its
+`delisted` map records the removed security ID and effective date. A removal
+alone invalidates statistics and blocks in the existing rebuild plan.
+Confirm the `values` receipt and dependent rebuilds separately. Keep the
+same task ID, inventory, progress database and revision when resuming.
 
 The `reviewed_values` stage folds the December 14 leverage-factor
 corrections and the inventory and R&D supplement effects into the same replay.

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
+from src.ops import nightly_factor_repair
 from src.ops.maintenance_jobs import financial_indicators as job
 from src.ops.maintenance_work import _continuous
 
@@ -17,6 +18,84 @@ __all__ = []
 
 
 class FinancialIndicatorsTest(unittest.TestCase):
+    def test_delisted_only_change_is_backed_up_and_resumes_after_replace(self):
+        from src.proj import Load, Save
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / 'anndt_phigh.20250213.feather'
+        day, name = 20250213, 'anndt_phigh'
+        old = pd.DataFrame({'secid': [5, 600898, 3], name: [0.4, -0.051, 0.2]})
+        Save.df(old, path, overwrite=True)
+        current = old.iloc[[2, 0]].reset_index(drop=True)
+        factor = Mock(factor_name=name, return_value=current)
+        factor.target_path.return_value = path
+        factor.load_factor.side_effect = lambda _: Load.df(path)
+        factor.validate_value.side_effect = lambda frame, *args, **kwargs: frame
+        listing = pd.DataFrame(dict(secid=[600898], list_dt=[19960418], delist_dt=[20250210], exchange_name=['SSE']))
+        db = self.enterContext(closing(sqlite3.connect(':memory:')))
+        ledger = job.Repair(db, Mock(), 0, revision='test', scoped=True)
+        item = f'{name}/{day}'
+        with (patch.object(job.DB, 'load', return_value=listing) as desc,
+              patch.object(job.DATAVENDOR, 'secid', return_value=[3, 5]),
+              patch.object(nightly_factor_repair, 'DBPath') as descriptor):
+            descriptor.return_value.path_exact.return_value = path
+            descriptor.return_value.clear_date_cache.side_effect = InterruptedError()
+            with self.assertRaises(InterruptedError):
+                job._repair(ledger, factor, day, None)
+            self.assertIsNone(ledger.read('values', item))
+            self.assertEqual(ledger.read('writes', item),
+                             dict(missing=0, revised=0, filled=0, delisted={'600898': 20250210}))
+            pd.testing.assert_frame_equal(Load.df(root / '.test_backup' / path.name), old)
+            pd.testing.assert_frame_equal(Load.df(path), old.iloc[[0, 2]].reset_index(drop=True))
+            job._repair(ledger, factor, day, None)
+            self.assertIs(ledger.read('values', item), True)
+            descriptor.assert_called_once()
+            desc.assert_called_once()
+
+    def test_only_confirmed_exits_in_an_otherwise_complete_universe_can_be_removed(self):
+        day, name = 20250210, 'anndt_phigh'
+        path = Path(self.enterContext(TemporaryDirectory())) / 'fixture.feather'
+        path.touch()
+        old = pd.DataFrame({'secid': [600898, 2, 3], name: [0.5, 0.2, 0.3]})
+        factor = Mock(factor_name=name)
+        factor.target_path.return_value = path
+        factor.load_factor.return_value = old
+        factor.validate_value.side_effect = lambda frame, *a, **kw: frame
+        valid = dict(secid=600898, list_dt=19960418, delist_dt=day, exchange_name='SSE')
+        for label, listings, ids, pool in [
+            ('still listed', [dict(valid, delist_dt=99991231)], [2, 3], [2, 3, 600898]),
+            ('future delisting', [dict(valid, delist_dt=20250211)], [2, 3], [2, 3]),
+            ('unknown', [dict(valid, secid=99)], [2, 3], [2, 3]),
+            ('duplicate history', [valid, valid], [2, 3], [2, 3]),
+            ('invalid delisting', [dict(valid, delist_dt=20250200)], [2, 3], [2, 3]),
+            ('short date', [dict(valid, delist_dt=2025011)], [2, 3], [2, 3]),
+            ('missing listing', [dict(valid, list_dt=-1)], [2, 3], [2, 3]),
+            ('invalid interval', [dict(valid, list_dt=day)], [2, 3], [2, 3]),
+            ('mixed gap', [valid], [2], [2, 3]),
+            ('missing live member', [valid], [2, 3], [2, 3, 4]),
+            ('unexpected replacement', [valid], [2, 3, 4], [2, 3, 4]),
+            ('duplicate result', [valid], [2, 3, 3], [2, 3]),
+        ]:
+            factor.return_value = pd.DataFrame({'secid': ids, name: 0.1})
+            ledger = Mock()
+            with (self.subTest(label=label),
+                  patch.object(job.DB, 'load', return_value=pd.DataFrame(listings)),
+                  patch.object(job.DATAVENDOR, 'secid', return_value=pool)):
+                with self.assertRaisesRegex(ValueError, 'universe|listed securities|duplicate securities'):
+                    job._repair(ledger, factor, day, None)
+                ledger.mark.assert_not_called()
+                ledger.publish.assert_not_called()
+        factor.return_value = pd.DataFrame({'secid': [3, 2], name: [0.31, 0.2]})
+        ledger = Mock()
+        with (patch.object(job.DB, 'load', return_value=pd.DataFrame([valid])),
+              patch.object(job.DATAVENDOR, 'secid', return_value=[2, 3])):
+            job._repair(ledger, factor, day, None)
+            self.assertEqual(ledger.publish.call_args.args[0][name].tolist(), [0.2, 0.31])
+            self.assertEqual(ledger.mark.call_args_list[0].args[2]['revised'], 1)
+            with self.assertRaisesRegex(ValueError, 'missing securities'):
+                job._repair(ledger, factor, day, [600898])
+            ledger.publish.assert_called_once()
+
     def test_beijing_alias_replay_guards_against_collisions_and_real_gaps(self):
         from src.proj import DB, Load, Save
 
@@ -30,6 +109,8 @@ class FinancialIndicatorsTest(unittest.TestCase):
         factor.load_factor.side_effect = lambda day: Load.df(path)
         factor.validate_value.side_effect = lambda frame, *args, **kwargs: frame
         factor.return_value = pd.DataFrame({'secid': [920821, 1], name: [0.5, 1.]})
+        empty = pd.DataFrame(columns=['secid', 'list_dt', 'delist_dt', 'exchange_name'])
+        self.enterContext(patch.object(job.DB, 'load', return_value=empty))
         for code, error in [(837821, None), (555555, '555555'), (1, 'duplicate securities')]:
             ledger.reset_mock()
             Save.df(pd.DataFrame({'secid': [code, 1], name: [0.5, 1.]}), path, overwrite=True)

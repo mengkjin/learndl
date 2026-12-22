@@ -16,6 +16,7 @@ from src.data.loader import BS, CF, INDI, IS, financial_observation_cache
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.util import DataBlock
 from src.proj import MACHINE, PATH
+from src.proj.db import DB
 from src.proj.db.io.output_lock import output_lock
 from src.res.factor.calculator import FactorCalculator
 
@@ -97,6 +98,33 @@ def _freeze(guard):
     return {'affected': affected, 'values': values, 'blocks': blocks}
 
 
+def _confirmed_delistings(item: str, day: int, missing: pd.Series, current: pd.Index) -> dict[str, int]:
+    """Only a unique, dated listing can explain an old row outside the complete daily universe."""
+    # INFO normalizes pre-calendar dates (including unknown list dates). Check the raw interval.
+    desc = DB.load('information', 'description', missing_ok=False)
+    rows = desc.loc[desc.secid.isin(missing), ['secid', 'list_dt', 'delist_dt', 'exchange_name']]
+
+    def dates(values: pd.Series) -> pd.Series:
+        text = values.astype('string')
+        return pd.to_datetime(text.where(text.str.fullmatch(r'[0-9]{8}')), format='%Y%m%d', errors='coerce')
+
+    listed = dates(rows.list_dt)
+    delisted = dates(rows.delist_dt)
+    verified = rows.loc[
+        ~rows.secid.duplicated(keep=False) & rows.exchange_name.isin(['SSE', 'SZSE', 'BSE'])
+        & listed.lt(delisted) & delisted.le(pd.Timestamp(str(day)))
+    ]
+    unresolved = missing.loc[~missing.isin(verified.secid)]
+    if not unresolved.empty:
+        raise ValueError(f'{item} incomplete financial replay universe '
+                         f'({len(unresolved)} missing, sample={unresolved.head(8).tolist()})')
+    expected = pd.Index(DATAVENDOR.secid(day))
+    if expected.empty or not expected.is_unique or len(current) != len(expected) or not expected.isin(current).all():
+        raise ValueError(f'{item} incomplete financial replay universe after checking delistings')
+    codes = verified.secid.astype('int64').astype(str).tolist()
+    return dict(zip(codes, verified.delist_dt.astype('int64').tolist(), strict=True))
+
+
 def _repair(ledger, factor, day, targets, *, allow_create=False):
     name = factor.factor_name
     item = f'{name}/{day}'
@@ -114,13 +142,16 @@ def _repair(ledger, factor, day, targets, *, allow_create=False):
         original = factor.load_factor(day)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
+        delisted: dict[str, int] = {}
         if targets is None:
             if not original.secid.is_unique or not current.index.is_unique:
                 raise ValueError(f'{item} duplicate securities in financial replay')
             missing = original.loc[~original.secid.isin(current.index), 'secid']
             if not missing.empty:
-                raise ValueError(f'{item} incomplete financial replay universe '
-                                 f'({len(missing)} missing, sample={missing.head(8).tolist()})')
+                delisted = _confirmed_delistings(item, day, missing, current.index)
+                original = original.loc[~original.secid.isin(missing)].reset_index(drop=True)
+                if len(original) != len(current):
+                    raise ValueError(f'{item} original partition also lacks listed securities')
         mask = original.secid.isin(current.index if cross_section else targets)
         selected = original.loc[mask, 'secid']
         if not selected.isin(current.index).all():
@@ -128,16 +159,17 @@ def _repair(ledger, factor, day, targets, *, allow_create=False):
         previous = original.loc[mask, name]
         updated = selected.map(current)
         same = previous.eq(updated).fillna(False) | (previous.isna() & updated.isna())
-        if not same.all():
+        if delisted or not same.all():
             original.loc[mask, name] = updated
+            validated = factor.validate_value(original, day, strict=True)
             # A restart after the atomic replace must still refresh statistics and blocks.
             ledger.mark('writes', item, {
                 'missing': int((previous.notna() & updated.isna()).sum()),
                 'filled': int((previous.isna() & updated.notna()).sum()),
                 'revised': int((~same & previous.notna() & updated.notna()).sum()),
+                **({'delisted': delisted} if delisted else {}),
             })
-            ledger.publish(factor.validate_value(original, day, strict=True),
-                           factor.db_src, factor.db_key, day, guard=False)
+            ledger.publish(validated, factor.db_src, factor.db_key, day, guard=False)
         ledger.mark('values', item, bool(ledger.read('writes', item)))
 
 
