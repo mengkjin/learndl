@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Learndl · 故障经验库分类图解</title>
+<style>
+:root{--paper:#f4f5f2;--ink:#172d37;--muted:#586e74;--line:#dce4e2;--jade:#007965;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1220px;margin:auto;padding:0 32px 48px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,3.5vw,42px);letter-spacing:-1px;line-height:1.28}h2{font-size:19px;letter-spacing:-.35px}small,.sub{color:var(--muted);font-size:13px}b{font-weight:650}button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:8px;min-width:0;padding:8px 12px}
+button,select,summary{cursor:pointer}button:hover,summary:hover{background:#f0f6f4}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #007565;outline-offset:2px}button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--jade);background:#edf8f3}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+header,.between,.brand,nav,.legend,.metric,footer{display:flex;align-items:center}header,.between,footer{justify-content:space-between}header{height:60px;border-bottom:1px solid #cfdad7;color:#435b63;font-size:13px}.brand{gap:11px;font:700 15px var(--mono);letter-spacing:1px;color:#183d42}.mark{display:flex;gap:3px;align-items:end}.mark i{width:6px;border-radius:2px;background:#058775;height:11px}.mark i:nth-child(2){height:21px}.mark i:last-child{height:15px}nav{gap:24px}nav a{font-weight:600}.hero{padding:26px 0 22px;align-items:end;gap:14px}.hero p{margin-top:9px;color:#4c646a}.date{text-align:right;font:13px var(--mono);color:#52676c;line-height:1.85}.date span{font:12px system-ui}
+#top{background:var(--paper);padding:0 3px 3px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);background:#123944;border-radius:16px;padding:18px 0;overflow:hidden}.metric{color:white;background:transparent;border:none;border-right:1px solid #41616a;border-radius:0;padding:0 24px;display:block;text-align:left}.metric:last-child{border:0}.metric:hover,.metric[aria-pressed=true]{background:#224e54;box-shadow:none}.metric[aria-pressed=true] span:after{content:' ✓';color:#7ae6c7}.metric span{font-size:14px;color:#d2e9e7}.metric strong{display:block;font:600 36px/1.32 var(--mono);letter-spacing:-1.6px}.metric small{display:block;color:#b9d1d2;font-size:12px}.metric strong i{font:400 15px system-ui;color:#a2e6cd;margin-left:10px;letter-spacing:0}
+.two{display:grid;grid-template-columns:1fr 1.14fr;gap:16px;margin-top:16px}.panel{border:1px solid var(--line);border-radius:16px;background:#fff;padding:22px 24px;min-width:0}.cap{gap:12px;margin-bottom:6px}.index{color:#08746b;font:600 13px var(--mono);margin-right:10px}.cut{padding:4px 10px;font-size:12px;color:#365d5e;border-radius:20px}.pie{position:relative;width:194px;aspect-ratio:1;margin:12px auto}.pie svg{width:100%;height:100%;transform:rotate(-90deg)}.pie circle{cursor:pointer;transition:opacity .15s}.pie circle:hover{opacity:.75}.center{position:absolute;inset:23%;border:none;background:none;border-radius:50%;padding:0}.center strong{display:block;font:600 35px/1.2 var(--mono);letter-spacing:-1px}.center span{color:var(--muted);font-size:13px}
+.catgrid{display:grid;grid-template-columns: 44% 1fr;align-items:center;gap:14px;min-height:253px}.legend{flex-direction:column;align-items:stretch;gap:4px}.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;vertical-align:1px}.cat{display:grid;grid-template-columns:1fr 34px 60px;gap:8px;align-items:center;padding:10px 7px;border:none;text-align:right}.cat span{text-align:left}.cat b{font:600 18px var(--mono)}.cat small{font:13px var(--mono)}.insight{background:#f0f6f4;padding:12px 15px;border-radius:9px;color:#335b58;font-size:14px}.insight b{color:#006756}.sector{display:grid;grid-template-columns:109px 1fr 26px;gap:10px;width:100%;border:0;align-items:center;padding:6px 6px;font-size:14px;text-align:left}.sector b{text-align:right;font:600 14px var(--mono)}.track,.stack{display:flex;height:13px;border-radius:4px;overflow:hidden}.track{background:#eff3f3}.stack i{display:block;border-right:1px solid white}.stack i:last-child{border:0}#bars{margin:12px -6px 8px}.mini{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:12px}.mini .key{margin-right:5px;width:9px;height:9px}
+#analysis,#library{margin:14px 3px 0;scroll-margin-top:16px}.matrixWrap{display:grid;grid-template-columns:1.9fr 1fr;gap:26px;align-items:center;margin-top:18px}.grid{display:grid;gap:5px;align-items:stretch;min-width:0}.grid>span{font-size:13px;align-self:center;text-align:center;color:#486369}.grid button{padding:9px 3px;border:none;line-height:1.5}.grid .rowlabel{font-size:13px;text-align:left}.grid .cell{font:600 17px var(--mono);min-height:43px}.cell:hover{outline:2px solid #369683}.cell[aria-pressed=true]{outline:3px solid #172d37;box-shadow:inset 0 0 0 2px white}.grid .cell:disabled{cursor:default;outline:none}.side{display:grid;gap:8px}.choice{display:grid;grid-template-columns:1fr auto;text-align:left;align-items:center;padding:12px 14px;gap:0 12px}.choice b{font-size:15px}.choice small{grid-row:2}.choice strong{grid-column:2;grid-row:1/3;color:#126f64;font:600 22px var(--mono)}.notes{border-top:1px solid var(--line);padding-top:13px;margin-top:16px}.toolbar,.chips{display:flex;gap:8px;flex-wrap:wrap}.toolbar{margin-top:16px}.toolbar input{flex:1;min-width:185px}.toolbar>*{font-size:14px}.chips{align-items:center;margin:12px 0}.chips button{font-size:13px;padding:4px 9px;border-radius:20px;background:#e2f1ec;border-color:#cde5dc;color:#0d6555}
+details{border-top:1px solid var(--line)}summary{display:grid;grid-template-columns:96px 78px minmax(0,1fr) 120px 60px 52px 102px 17px;align-items:center;gap:8px;padding:15px 5px;list-style:none;overflow-wrap:anywhere}summary::-webkit-details-marker{display:none}summary:after{content:'＋';color:#3b6464}details[open] summary:after{content:'−'}summary code,time{font:13px var(--mono);color:var(--muted)}summary .kind{font-size:14px}summary b{line-height:1.45}.tag{font:600 13px var(--mono);justify-self:start;padding:4px 7px;background:#edf3f2;border-radius:5px}.R3{color:#94460b;background:#fff0e0}.detail{padding:18px 20px;background:#f5f8f7;border-radius:10px;margin-bottom:14px;overflow-wrap:anywhere}.detail p{margin-top:8px;display:grid;grid-template-columns:110px 1fr;gap:12px}.detail p b{font-size:14px;color:#296461}.empty{text-align:center;padding:30px 0}.pager{display:flex;justify-content:center;align-items:center;gap:16px;padding-top:18px;border-top:1px solid var(--line)}.pager button{font-size:13px}button:disabled{opacity:.55;cursor:default}.pager[hidden]{display:none}footer{padding:20px 4px;color:var(--muted);font-size:12px;gap:16px}footer a{white-space:nowrap}
+@media(max-width:1120px){.catgrid{grid-template-columns:40% 1fr;gap:8px}.pie{width:100%}.panel{padding:18px}.metric{padding:0 18px}.cat{gap:4px;grid-template-columns:1fr 27px 48px}.matrixWrap{gap:16px}summary{grid-template-columns:74px 64px 1fr 94px 42px 42px 85px 17px}.sector{grid-template-columns:98px 1fr 25px}}
+@media(max-width:930px){.two,.matrixWrap{grid-template-columns:1fr}.catgrid{grid-template-columns:1fr 1.2fr;min-height:215px;gap:18px}.pie{max-width:200px}.cat{padding:11px 14px;gap:18px}.metric{padding:0 13px}.metric small{font-size:11px}.hero{align-items:start;flex-direction:column}.date{text-align:left}.date br{display:none}.date span{margin-right:12px}.side{grid-template-columns:1fr 1fr}.matrixWrap{gap:12px}.toolbar input{flex-basis:100%}summary{grid-template-columns:69px 64px 1fr 45px 45px 18px}summary time,summary small{display:none}main{padding:0 16px 20px}}
+@media(max-width:620px){main{padding:0 9px 20px}header{height:50px}nav{gap:12px;font-size:12px}.brand{font-size:13px;gap:7px}nav a:nth-child(2){display:none}.hero{padding:20px 2px 14px;gap:6px}.hero p{font-size:13px}.date{font-size:12px}.metrics{grid-template-columns:1fr 1fr;padding:0}.metric{padding:12px 11px;border-bottom:1px solid #41616a}.metric:nth-child(2n){border-right:none}.metric strong{font-size:28px}.metric strong i{font-size:12px;margin-left:6px}.metric span{font-size:13px}.metric small{font-size:10px}.two{gap:10px;margin-top:10px}.panel{padding:14px}.catgrid{grid-template-columns:39% 1fr;gap:9px;min-height:180px}.center strong{font-size:23px}.center span{font-size:11px}.cat{grid-template-columns:1fr 25px 45px;gap:4px;padding:9px 4px;font-size:13px}.cat b{font-size:15px}.cat small{font-size:12px}.key{margin-right:5px;width:8px;height:8px}.insight{font-size:13px}.sector{font-size:13px;grid-template-columns:94px 1fr 23px;gap:6px}.mini{gap:11px}.grid{gap:3px}.grid .cell{font-size:15px}.grid .rowlabel,.grid>span,.grid button{font-size:11px}.grid button{padding:5px 1px}.grid button span{display:block}.side{grid-template-columns:1fr}.index{margin-right:5px}h2{font-size:17px}.sub{font-size:12px}.toolbar select{flex:1 1 42%}.toolbar input{font-size:16px}.cap{gap:5px}.cut{white-space:nowrap}.detail{padding:12px;font-size:14px}.detail p{display:block}.detail p b{display:block}summary{grid-template-columns:64px 1fr 34px 34px 18px;gap:6px;padding:12px 2px}summary b{grid-row:2;grid-column:1/-1;font-size:15px}summary:after{grid-column:5;grid-row:1}.tag{font-size:12px}.pager{gap:8px}.pager button{padding:6px 10px}#analysis,#library{margin-top:9px}}
+</style>
+</head>
+<body><main>
+<div id="top">
+<header><div class="brand"><span class="mark"><i></i><i></i><i></i></span>LEARNDL</div><nav><a href="#top">分类总览</a><a href="#analysis">验证与风险</a><a href="#library">案例检索 ↓</a></nav></header>
+<div class="between hero"><div><h1>故障经验库 <span style="color:#088273">/</span> 分类图解</h1><p id="lead"></p></div><div class="date"><span>历史记录范围</span><br><b id="dates"></b></div></div>
+<div id="metrics" class="metrics"></div>
+<div class="two">
+<section class="panel"><div class="between cap"><h2><span class="index">01</span>故障主类</h2><button class="cut" id="reset">重置筛选</button></div>
+<div class="sub">按首先需要排查的原因归类，证据不足的归入待查。</div>
+<div class="catgrid"><div class="pie"><svg viewBox="0 0 200 200" id="ring" aria-hidden="true"></svg><button id="center" class="center" title="查看筛选结果"></button></div><div id="legend" class="legend"></div></div>
+<p class="insight" id="hint"></p></section>
+<section class="panel"><div class="between cap"><h2><span class="index">02</span>业务环节</h2><span class="sub" id="scope"></span></div>
+<div class="sub">条长表示案例数，颜色对应故障主类。点击业务行筛选。</div>
+<div id="bars"></div><div class="mini" id="mini"></div></section>
+</div></div>
+<section id="analysis" class="panel"><div class="between cap"><h2><span class="index">03</span>验证程度 × 操作风险</h2><a href="#library" class="cut" id="jump"></a></div>
+<p class="sub">点击数字查看对应案例。颜色越深，案例越多。成熟度取历史验证记录，风险衡量执行操作的影响。</p>
+<div class="matrixWrap"><div class="grid" id="matrix"></div><div id="shortcuts" class="side"></div></div>
+<p class="notes sub">L0 尚未定因，L1 已定位，L2 已在本机验证，L3 已有实际验收，L4 已跨场景复用并验证反例。历史状态和成熟度分别记录，任务恢复后仍可能需要核查根因。所有案例仅供诊断。</p>
+</section>
+<section id="library" class="panel"><div class="between cap"><h2><span class="index">04</span>案例检索 <span id="count" aria-live="polite"></span></h2><button class="cut" id="clear">清除全部</button></div>
+<div class="toolbar"><input type="search" id="query" placeholder="搜索编号、原因、处理办法或原始领域" aria-label="搜索案例">
+<select id="cat" aria-label="故障主类"></select><select id="sector" aria-label="业务环节"></select><select id="level" aria-label="成熟度"></select><select id="risk" aria-label="操作风险"></select>
+<select id="sort" aria-label="排序"><option value="date">日期从新到旧</option><option value="risk">风险从高到低</option><option value="level">成熟度从高到低</option><option value="id">案例编号</option></select></div>
+<div class="chips" id="chips"></div><div id="cards"></div><div class="pager" id="pages"><button id="prev">← 上一页</button><span id="page"></span><button id="next">下一页 →</button></div>
+</section>
+<footer><span>仅统计已整理的独立案例。相同故障的多轮追问合并计算，数量不代表线上故障率。</span><a href="#top">回到顶部 ↑</a></footer>
+</main>
+<script type="application/json" id="data">@@CASES@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const colors={'软件':'#087e72','运维':'#466bb9','数据':'#bb7218','待查':'#8964ae'};
+const groups={
+ '升级与安装':'迁移 安装 版本补丁 Git',
+ '训练与预测':'训练 模型预测 分钟模型 快照',
+ '行情与财务':'行情 财务 财务_PIT 分钟 Tushare_日更 公告',
+ '因子与回测':'回测 回测归档 组合 组合收益 因子 因子统计 CNE5_因子 卖方因子',
+ '调度与维护':'调度 维护 Autofix 日更',
+ '界面与报告':'终端 控制台 报告 可视化',
+ '邮件与投递':'邮件 通知 任务通知 投递 同步',
+ '监控与资源':'监控 内存 网络'
+};
+const mapping=new Map(Object.entries(groups).flatMap(([s,items])=>items.split(' ').map(x=>[x.replaceAll('_',' '),s])));
+const cases=JSON.parse($('data').textContent).map(r=>({...r,cat:r.category,sector:mapping.get(r.domain)||r.domain}));
+const cats=Object.keys(colors),sectors=[...new Set(cases.map(r=>r.sector))].sort((a,b)=>cases.filter(r=>r.sector===b).length-cases.filter(r=>r.sector===a).length);
+const levels={L0:'待证',L1:'定位',L2:'本机验证',L3:'实际验收',L4:'复用验证'},risks={R0:'只读',R1:'局部修改',R2:'任务资源',R3:'高影响'};
+const levelsHere=Object.keys(levels).filter(l=>cases.some(r=>r.level===l)),risksHere=Object.keys(risks).filter(k=>cases.some(r=>r.risk===k));
+const keys=['cat','sector','level','risk','query','extra'];
+const f={}, names={cat:'主类',sector:'环节',level:'成熟度',risk:'风险',query:'搜索',extra:'条件'};
+const predicates={'含截图':r=>r.image,'已定位及以上':r=>r.level>='L1','本机验证及以上':r=>r.level>='L2','局部且已验证':r=>r.level>='L2'&&r.risk==='R1','高风险待查':r=>r.cat==='待查'&&r.risk==='R3'};
+const esc=s=>String(s??'').replace(/[<>"'&]/g,x=>'&#'+x.charCodeAt(0)+';');
+const n=(a,k,v)=>a.filter(r=>r[k]===v).length;
+const pct=(x,y)=>y?(x*100/y).toFixed(1)+'%':'—';
+const key=c=>'<i class="key" style="background:'+colors[c]+'"></i>'+esc(c);
+const pressed=on=>' aria-pressed="'+Boolean(on)+'"';
+const sorted=cases.map(x=>x.date).sort();
+$('dates').textContent=sorted.length?sorted[0]+' — '+sorted.at(-1):'暂无日期';
+$('lead').textContent='共 '+cases.length+' 个独立案例，覆盖 '+new Set(cases.map(x=>x.domain)).size+' 个原始领域。点击图表，可联动筛选并查看处理经验。';
+$('mini').innerHTML=cats.map(c=>'<span>'+key(c)+'</span>').join('');
+for(const [field,label,values] of [['cat','全部主类',cats],['sector','全部环节',sectors],['level','全部成熟度',levelsHere],['risk','全部风险',risksHere]]){
+ const sel=$(field);
+ sel.add(new Option(label,''));
+ values.forEach(v=>sel.add(new Option(v+(field==='level'?' · '+levels[v]:field==='risk'?' · '+risks[v]:''),v)));
+ sel.onchange=()=>set(field,sel.value);
+}
+let page=0,shown=[],pageSize=12;
+function subset(...ignore){
+ const tokens=(f.query||'').toLowerCase().split(/\s+/);
+ return cases.filter(r=>keys.every(k=>{
+  if(ignore.includes(k)||!f[k])return true;
+  if(k==='query')return tokens.every(t=>Object.values(r).join(' ').toLowerCase().includes(t));
+  if(k==='extra')return predicates[f.extra](r);
+  return r[k]===f[k];
+ }));
+}
+function go(id='library'){$(id).scrollIntoView({block:'start'})}
+function set(k,v){
+ f[k]=v;
+ render();
+}
+function toggle(k,v){set(k,f[k]===v?'':v)}
+function reset(extra=''){
+ for(const k of keys) f[k]='';
+ f.extra=extra;
+ $('query').value='';$('sort').value='date';
+ render();
+}
+function render(){
+ page=0;shown=subset();
+ for(const k of ['cat','sector','level','risk'])$(k).value=f[k];
+ const total=cases.length;
+ $('metrics').innerHTML=[['','全部案例','按事件去重'],['已定位及以上','已定位及以上','L1 至 L4'],['本机验证及以上','本机验证及以上','L2 至 L4'],['含截图','含截图的案例','至少一轮含截图']].map(([k,label,desc])=>{
+  const count=k?cases.filter(predicates[k]).length:total;
+  return '<button class="metric" data-preset="'+k+'"'+pressed(k&&f.extra===k)+'><span>'+label+'</span><strong>'+count+'<i>'+(k?pct(count,total):'案')+'</i></strong><small>'+desc+'</small></button>';
+ }).join('');
+ const a=subset('cat');
+ let pos=0;
+ $('ring').innerHTML='<circle cx="100" cy="100" r="82" fill="none" stroke="#eef3f2" stroke-width="24"/>'+cats.map(c=>{
+  const count=n(a,'cat',c),w=a.length?100*count/a.length:0,start=pos;pos+=w;
+  if(!count)return '';
+  const arc=w===100?100:w-Math.min(.64,w*.08);
+  return '<circle data-cat="'+c+'" cx="100" cy="100" r="82" pathLength="100" stroke="'+colors[c]+'" fill="none" opacity="'+(f.cat&&f.cat!==c?.19:1)+'" stroke-width="24" stroke-dasharray="'+arc+' '+(100-arc)+'" stroke-dashoffset="-'+start+'"><title>'+c+' · '+count+' 案</title></circle>';
+ }).join('');
+ $('center').innerHTML='<strong>'+shown.length+'</strong><span>'+(f.cat||'当前案例')+'</span>';
+ $('legend').innerHTML=cats.map(c=>'<button class="cat" data-cat="'+c+'"'+pressed(f.cat===c)+'><span>'+key(c)+'</span><b>'+n(a,'cat',c)+'</b><small>'+pct(n(a,'cat',c),a.length)+'</small></button>').join('');
+ const tips={'软件':'核对外部异常发生后，程序在哪个环节扩大了影响。','运维':'先看实际运行版本、任务状态、锁与资源占用。','数据':'对照原始输入、披露版本和实际可用日期。','待查':'优先补齐能区分不同原因的证据，保留不确定性。'};
+ const rank=[...cats].sort((c,d)=>n(a,'cat',d)-n(a,'cat',c));
+ $('hint').innerHTML=f.cat?'<b>'+f.cat+' · </b>'+tips[f.cat]:a.length?'<b>'+rank[0]+'类占 '+pct(n(a,'cat',rank[0]),a.length)+'</b>，其中 '+a.filter(r=>r.cat===rank[0]&&r.level>='L2').length+' 案已有本机验证或更高等级记录。':'暂无匹配结果，可清除筛选重新查看。';
+ const b=subset('sector');
+ $('scope').textContent=(f.cat||'全部主类')+' · '+b.length+' 案';
+ const max=Math.max(1,...sectors.map(s=>n(b,'sector',s)));
+ $('bars').innerHTML=[...sectors].sort((x,y)=>n(b,'sector',y)-n(b,'sector',x)).map(s=>{
+  const arr=b.filter(r=>r.sector===s),parts=cats.map(c=>[c,n(arr,'cat',c)]).filter(x=>x[1]);
+  const title=s+' · '+parts.map(([c,v])=>c+' '+v).join(' / ');
+  return '<button class="sector" data-sector="'+esc(s)+'" title="'+esc(title)+'" aria-label="'+esc(title)+'"'+pressed(f.sector===s)+'><span>'+esc(s)+'</span><span class="track"><span class="stack" style="width:'+100*arr.length/max+'%">'+parts.map(([c,v])=>'<i style="width:'+100*v/arr.length+'%;background:'+colors[c]+'"></i>').join('')+'</span></span><b>'+arr.length+'</b></button>';
+ }).join('');
+ const m=subset('risk','level');
+ const value=(r,l)=>m.filter(x=>x.risk===r&&x.level===l).length;
+ const peak=Math.max(1,...risksHere.flatMap(r=>levelsHere.map(l=>value(r,l))));
+ $('matrix').style.gridTemplateColumns='1.25fr repeat('+levelsHere.length+',minmax(0,1fr))';
+ $('matrix').innerHTML='<span>风险 / 成熟度</span>'+levelsHere.map(l=>'<button data-level="'+l+'"'+pressed(l===f.level)+'>'+l+' <span>'+levels[l]+'</span></button>').join('')+risksHere.map(r=>'<button class="rowlabel" data-risk="'+r+'"'+pressed(r===f.risk)+'>'+r+' <span>'+risks[r]+'</span></button>'+levelsHere.map(l=>{
+   const v=value(r,l),intensity=v/peak;
+   return '<button class="cell" data-cell="'+r+l+'"'+pressed(f.risk===r&&f.level===l)+' title="'+risks[r]+' · '+levels[l]+' · '+v+' 案" style="background:'+(v?'rgba(0,113,100,'+(.09+.91*intensity)+')':'#f1f3f3')+';color:'+(intensity>.55?'white':'#153b3a')+'"'+(v?'':' disabled')+'>'+v+'</button>';
+ }).join('')).join('');
+ $('shortcuts').innerHTML=[['局部且已验证','优先复用验证方法','全库 · R1 且至少本机验证'],['高风险待查','优先补齐证据','全库 · R3 且根因待查']].map(([k,t,d])=>'<button class="choice" data-preset="'+k+'"'+pressed(k===f.extra)+'><b>'+t+'</b><small>'+d+'</small><strong>'+cases.filter(predicates[k]).length+' ↗</strong></button>').join('');
+ $('jump').textContent='查看 '+shown.length+' 案 ↓';
+ $('count').textContent='· '+shown.length;
+ $('chips').innerHTML=keys.filter(k=>f[k]).map(k=>'<button data-remove="'+k+'">'+names[k]+' · '+esc(f[k])+' ×</button>').join('')||'<small>展开案例查看原因、处理与验收。可用空格组合多个关键词。</small>';
+ draw();
+}
+function draw(){
+ const sort=$('sort').value;
+ shown.sort((a,b)=>sort==='id'?a.id.localeCompare(b.id):String(b[sort]).localeCompare(String(a[sort]))||b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+ $('cards').innerHTML=shown.slice(page*pageSize,(page+1)*pageSize).map(r=>'<details><summary><code>'+esc(r.id)+'</code><span class="kind">'+key(r.cat)+'</span><b>'+esc(r.title)+'</b><small>'+esc(r.domain)+'</small><span class="tag">'+esc(r.level)+'</span><span class="tag '+esc(r.risk)+'">'+esc(r.risk)+'</span><time>'+esc(r.date)+'</time></summary><div class="detail"><small>'+[r.date,r.sector,r.domain,'历史状态 · '+r.status,r.image?'含截图问答':''].filter(Boolean).map(esc).join('　/　')+'</small><p><b>原因与证据</b><span>'+esc(r.cause)+'</span></p><p><b>处理与验收</b><span>'+esc(r.action)+'</span></p><p><b>验证与风险</b><span>'+esc(r.level)+' '+esc(levels[r.level])+'　/　'+esc(r.risk)+' '+esc(risks[r.risk])+'</span></p></div></details>').join('')||'<div class="empty">没有符合当前条件的案例。<button data-preset="">清除筛选</button></div>';
+ $('pages').hidden=shown.length<=pageSize;
+ $('page').textContent='第 '+(page+1)+' / '+Math.ceil(shown.length/pageSize)+' 页';
+ $('prev').disabled=page===0;$('next').disabled=(page+1)*pageSize>=shown.length;
+}
+$('query').oninput=()=>set('query',$('query').value.trim());
+$('sort').onchange=()=>{page=0;draw()};
+$('prev').onclick=()=>{page--;draw();go()};
+$('next').onclick=()=>{page++;draw();go()};
+$('reset').onclick=$('clear').onclick=()=>reset();
+$('center').onclick=()=>go();
+document.addEventListener('click',e=>{
+ const el=e.target.closest('button,circle[data-cat]');
+ if(!el)return;
+ const d=el.dataset;
+ if('preset' in d){reset(f.extra===d.preset?'':d.preset);if(el.classList.contains('choice'))go();return}
+ if(d.remove){if(d.remove==='query')$('query').value='';f[d.remove]='';render();return}
+ if(d.cell){
+   const r=d.cell.slice(0,2),l=d.cell.slice(2),off=r===f.risk&&l===f.level;
+   f.risk=off?'':r;f.level=off?'':l;render();go();return
+ }
+ for(const k of ['sector','cat','risk','level'])if(d[k]){toggle(k,d[k]);return}
+});
+reset();
+</script></body></html>

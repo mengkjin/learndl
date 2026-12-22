@@ -260,6 +260,8 @@ def execute(store, root, row):
         argv = [sys.executable, '-u', '-m', 'src.ops.scheduling.autofix', '_child',
                 str(root / spec['script']), '--source=autofix', *spec['args']]
         invocation = command(root, request, argv)
+        from src.ops.tasks.launch import capture_launch
+        launch = capture_launch(root)
         store.update(key, effective=spec, log_path=str(log), nonce=nonce, channel=str(channel))
         if time.monotonic() >= deadline:
             raise TimeoutError('Autofix startup exceeded the execution timeout')
@@ -271,7 +273,7 @@ def execute(store, root, row):
             invocation[separator:separator] = ['--info-fd', str(info.fileno())]
             process = subprocess.Popen(invocation, cwd=root, env=env, stdin=subprocess.DEVNULL,
                                        stdout=output, stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(info.fileno(),))
-            store.update(key, pid=process.pid, process_created=psutil.Process(process.pid).create_time(), phase='running',
+            store.update(key, launch=launch, pid=process.pid, process_created=psutil.Process(process.pid).create_time(), phase='running',
                          runner_pid=os.getpid(), uid=os.getuid(), boot_id=boot_id(), cgroup=scope['cgroup'] if scope else None)
             while process.poll() is None:
                 if not (channel / 'host.json').exists():

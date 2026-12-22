@@ -43,6 +43,16 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 日更公告首轮失败后仅补抓未完成的交易所日期分区。所有公告下载共用独立互斥锁，补抓不继承日更执行锁。按[日更流程](doc/workflows/daily_update.md#announcement-recovery)核对主进程汇总。若日更先结束，按“仍在进行”提示中的路径检查最终回执和分区。任务成功或重复调用跳过均不能证明全部分区完整。
 
+## 真实故障经验
+
+维护[故障经验库](doc/debug/README.md)时仅收录自然发生的故障，排除预防性审查、加固及专门构造的审查失败。截图优先核对问答中的实际现象。原文及证据索引只留本机，历史授权不得沿用。财务 PIT 可自主取证和建议选值，取证结果不自动改写或核销生产数据。
+
+故障分流按[分流步骤](doc/debug/README.md#收录和分流)分别说明触发条件与实际阻断，检查依赖、转换前后数据和同一任务的有效状态。证据不足时列出最小只读核查，保留待查。
+
+[旁路观察和隔离试修](doc/debug/shadow.md)不得接管日报或发布。仅同因可复现的 R1 辅助改动可在副本试修，逐项和合批独立复判。历史缩小样本只用于演练，缺少原任务验收时不得核销。
+
+核查任务版本时以[各进程启动记录](doc/modules/interactive_app.md)为准。保留父子差异、工作区改动和未采集项，不以当前 Git 提交回填历史。固定观察期用同一起点的最新累计快照，不叠加各批次。
+
 ## Historical data maintenance
 
 - Register local historical repairs in `configs/automation/continuous.yaml`. Keep the task ID, stage IDs and explicit data revision stable across code-only updates. Freeze the repair scope, persist item receipts and mark finished stages.

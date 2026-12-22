@@ -470,6 +470,8 @@ class IdleTest(unittest.TestCase):
         request = self.store.owned(idle.OWNER)[0]
         popen = subprocess.Popen
         def probe(command, **kwargs):
+            if command[0] == 'git':
+                return popen(command, **kwargs)
             # A real process can produce output only after its identity is durable.
             code = ('import os; fd=int(os.environ["LEARNDL_GATE_FD"]); '
                     'assert os.read(fd,1)==b"1"; os.close(fd); print("fit done", flush=True)')
@@ -478,6 +480,7 @@ class IdleTest(unittest.TestCase):
             self.assertEqual(idle._launch(request, self.store, fd), 0)
         runtime.inspect_timeouts(self.store)
         self.assertEqual(self.store.get(request['id'])['phase'], 'complete')
+        self.assertEqual(self.store.get(request['id'])['launch'], request['launch'])
         self.assertIn('fit done', Path(request['log_path']).read_text())
         with patch('src.ops.tasks.task.TaskDatabase'):
             send = Mock(return_value=False)
@@ -496,6 +499,8 @@ class IdleTest(unittest.TestCase):
         children = []
 
         def start_child(command, **kwargs):
+            if command[0] == 'git':
+                return popen(command, **kwargs)
             with self.assertRaises(idle.version_patch.CodeBusy), idle.version_patch.code_lease(self.root):
                 self.fail('Patch entered during training startup')
             kwargs['stdin'] = subprocess.PIPE

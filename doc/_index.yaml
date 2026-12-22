@@ -10,6 +10,49 @@
   sources:
     - AGENTS.md
 
+- doc: doc/debug/README.md
+  sources:
+    - src/ops/debug_knowledge/
+    - .agents/skills/learndl-debug-knowledge/
+    - tests/automation/test_debug_knowledge.py
+
+- doc: doc/debug/shadow.md
+  sources:
+    - src/ops/debug_knowledge/
+    - src/ops/tasks/launch.py
+    - tests/task_monitor/test_task_launch.py
+    - tests/automation/test_debug_shadow.py
+    - tests/data/test_debug_announcement_replay.py
+    - tests/data/test_announcement_async_race.py
+    - src/api/task_monitor/remote_archive.py
+    - src/api/task_monitor/remote_reader.py
+
+- doc: doc/debug/plan.md
+  sources:
+    - src/ops/debug_knowledge/
+    - src/data/crawler/announcement/
+    - src/ops/scheduling/git_update.py
+    - src/ops/scheduling/training_scheduler.py
+    - src/ops/scheduling/maintenance_gate.py
+    - src/shared/experimental_version.py
+    - src/proj/env/proj.py
+    - src/api/task_monitor/patch_progress.py
+    - src/api/learndl_monitor/archive/version_status.py
+    - src/api/learndl_monitor/archive/project_status.js
+    - tests/automation/test_channels.py
+    - tests/automation/test_version_patch.py
+    - src/ops/scheduling/channels.py
+    - src/ops/scheduling/training_maintenance.py
+    - src/ops/scheduling/data_maintenance.py
+    - src/ops/nightly_maintenance.py
+    - tests/data/test_announcement_async_race.py
+
+- doc: doc/debug/pit.md
+  sources:
+    - doc/workflows/financial_pit_review.md
+    - src/data/loader/financial_reconciliation.py
+    - configs/automation/financial_pit_20261219.csv
+
 - doc: doc/architecture.md
   sources:
     - doc/references/architecture_inventory.tsv
@@ -254,6 +297,10 @@
 
 - doc: doc/modules/interactive_app.md
   sources:
+    - src/ops/scheduling/runner.py
+    - src/ops/scheduling/idle_worklist.py
+    - src/ops/scheduling/autofix.py
+    - tests/task_monitor/test_task_launch.py
     - src/ops/scheduling/host_status.py
     - src/api/learndl_monitor/
     - src/res/model_names.py

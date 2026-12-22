@@ -224,6 +224,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                     nightly_env['LEARNDL_NIGHTLY_MANUAL'] = '1' if manual else '0'
             nightly_env.update(LEARNDL_NIGHTLY_SLOT=str(slot), LEARNDL_NIGHTLY_CUTOFF=str(window.cutoff))
         script = str(resolve_entrypoint(task['entrypoint'], PATH.main))
+        from src.ops.tasks.launch import capture_launch
+        launch = capture_launch(PATH.main)
         store.put(run_record)
         read_fd, write_fd = os.pipe()
         lock_fd = lock.acquired_locks[0].fileno()
@@ -240,7 +242,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         os.close(read_fd)
         try:
             from .runtime import process_cgroup
-            run_record.update(pid=child.pid, runner_pid=os.getpid(), runner_created=psutil.Process().create_time(), process_created=psutil.Process(child.pid).create_time(), phase='running', started_at=time.time())
+            run_record.update(launch=launch, pid=child.pid, runner_pid=os.getpid(), runner_created=psutil.Process().create_time(), process_created=psutil.Process(child.pid).create_time(), phase='running', started_at=time.time())
             cgroup = process_cgroup(child.pid)
             if cgroup and cgroup.endswith((f'/learndl-schedule-{task_id}.service', f'/learndl-lane-{task_id}.service', '/learndl-deferred.service')):
                 run_record['cgroup'] = cgroup

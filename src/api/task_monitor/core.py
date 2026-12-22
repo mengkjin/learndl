@@ -16,6 +16,7 @@ from src.shared.model_update_activity import MODEL_UPDATE, MODEL_UPDATE_COMMAND
 from src.api.task_monitor.output import parse_live_output
 from src.api.task_monitor.training_titles import is_production_update_script, is_schedule_script
 from src.ops.tasks.contracts import ACTIVE_STATUSES as RUN_ACTIVE, FINISHED_STATUSES as RUN_FINISHED
+from src.ops.tasks.launch import Launch, parse_launch
 from src.ops.tasks.task import TaskDatabase
 
 TaskStatus: TypeAlias = Literal['running', 'complete', 'error', 'killed', 'skipped', 'paused']
@@ -70,6 +71,7 @@ class TaskSnapshot:
     scheduler_events: tuple[tuple[str, float], ...] = ()
     linked_ids: tuple[str, ...] = ()
     parts: tuple[dict, ...] = ()
+    launch: Launch | None = None
 
     @property
     def is_active(self) -> bool:
@@ -226,6 +228,13 @@ class TaskMonitorRepository:
         return connection
 
     @staticmethod
+    def launch_column(connection: sqlite3.Connection) -> str:
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_launch'").fetchone():
+            return 'NULL AS launch'
+        return ('(SELECT data FROM task_launch WHERE task_launch.task_id=task_records.task_id '
+                'AND task_launch.start_time=task_records.start_time) AS launch')
+
+    @staticmethod
     def _database_statuses(statuses: set[TaskStatus]) -> tuple[str, ...]:
         result: list[str] = []
         for status in ('running', 'complete', 'error', 'killed', 'skipped', 'paused'):
@@ -258,6 +267,7 @@ class TaskMonitorRepository:
         status = record['monitor_status']
         pid = record['pid']
         return TaskSnapshot(
+            launch=parse_launch(record['launch']) if 'launch' in record.keys() else None,
             task_id=record['task_id'], script=record['script'], cmd=record['cmd'],
             create_time=record['create_time'], status=status, source=record['source'], pid=pid,
             start_time=record['start_time'], end_time=record['end_time'], exit_code=record['exit_code'],
@@ -392,7 +402,7 @@ class TaskMonitorRepository:
         where_sql = ' AND '.join(where)
         query = f"""
             SELECT task_id, script, cmd, create_time, {MONITOR_STATUS} AS monitor_status, source, pid, start_time,
-                   end_time, exit_code, exit_message, exit_error
+                   end_time, exit_code, exit_message, exit_error, {{launch_column}}
             FROM task_records
             WHERE {where_sql}
             ORDER BY {order_time} DESC, task_id DESC
@@ -404,7 +414,8 @@ class TaskMonitorRepository:
                 if filters.category is not None:
                     filters.bind_category(connection)
                 total = int(connection.execute(count_query, count_params).fetchone()[0])
-                records = connection.execute(query, (*params, limit + 1)).fetchall()
+                records = connection.execute(query.format(launch_column=self.launch_column(connection)),
+                                             (*params, limit + 1)).fetchall()
         except sqlite3.Error:
             return TaskPage((), 0, None, False)
         has_more = len(records) > limit
@@ -424,7 +435,7 @@ class TaskMonitorRepository:
             return None
         try:
             with self._connect() as connection:
-                record = connection.execute(f'SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
+                record = connection.execute(f'SELECT *, {self.launch_column(connection)}, {MONITOR_STATUS} AS monitor_status FROM task_records WHERE task_id = ?', (task_id,)).fetchone()
                 if record is None:
                     return None
                 files = tuple(

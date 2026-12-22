@@ -401,6 +401,8 @@ def _launch(request: dict, store: RunStore, code_fd: int) -> int:
                    script_email_enabled=request.get('script_email_enabled', not request.get('no_email', False)),
                    invocation_id=os.environ.get('INVOCATION_ID'),
                    runner_pid=os.getpid(), runner_created=psutil.Process().create_time(), boot_id=boot_id())
+    from src.ops.tasks.launch import capture_launch
+    launch = capture_launch(PATH.main)
     store.put(request)
     read_fd, write_fd = os.pipe()
     child = None
@@ -412,7 +414,7 @@ def _launch(request: dict, store: RunStore, code_fd: int) -> int:
             child = subprocess.Popen([sys.executable, '-u', '-m', 'src.ops.scheduling.idle_worklist', '_child', request['id']],
                                      cwd=PATH.main, env=env, start_new_session=True, pass_fds=(read_fd, code_fd, *pass_fds()),
                                      stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-        request.update(pid=child.pid, process_created=psutil.Process(child.pid).create_time(), phase='running')
+        request.update(launch=launch, pid=child.pid, process_created=psutil.Process(child.pid).create_time(), phase='running')
         cgroup = process_cgroup(child.pid)
         if cgroup and cgroup.endswith('/learndl-idle-worklist.service'):
             request['cgroup'] = cgroup

@@ -24,7 +24,7 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
     if repository.db_path.exists():
         with repository._connect() as db:
             records = db.execute(
-                f"SELECT *, {MONITOR_STATUS} AS monitor_status FROM task_records "
+                f"SELECT *, {repository.launch_column(db)}, {MONITOR_STATUS} AS monitor_status FROM task_records "
                 "WHERE status IN ('starting','running') OR end_time >= ? OR task_id IN (SELECT value FROM json_each(?))",
                 (since, json.dumps([key for key in pending_ids if not key.startswith('managed:')])),
             ).fetchall()
@@ -50,6 +50,8 @@ def collect(repository, *, now: float, pending_ids=(), since=None, hidden=None) 
                            end_time=task.end_time, log=str(log) if log else None,
                            phase=task.managed_phase, linked_ids=list(task.linked_ids),
                            exit_code=task.exit_code, scheduler_events=task.scheduler_events))
+        if task.launch is not None:
+            result[-1]['launch'] = task.launch
     return result
 
 

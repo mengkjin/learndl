@@ -225,7 +225,7 @@ class Publisher:
         summaries.sort(key=lambda task: task['key'])
         index_tasks = [{name: value for name, value in task.items() if name in
                        {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive',
-                        'linked_ids', 'expires_at', 'cleanup'}}
+                        'linked_ids', 'launch', 'expires_at', 'cleanup'}}
                        for task in summaries]
         metadata(Path('index.json'), dict(version=2, host=self.host, tasks=index_tasks))
         for path, receipt in releases:

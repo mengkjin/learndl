@@ -57,6 +57,7 @@ def group_status(parent, parts):
 
 
 def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None, tracked_ids=()):
+    from src.ops.tasks.launch import parse_launch
     from .core import MONITOR_STATUS, TaskSnapshot
     scheduler = repository.runtime_dir/'scheduling/runs.sqlite'
     links = {}
@@ -135,7 +136,7 @@ def snapshots(repository, *, detail=False, task_id=None, since=None, hidden=None
                     if evidence:
                         failure = json.loads(evidence[0]).get('model_update_failure')
                 result.append(TaskSnapshot(
-                    task_id=identity,
+                    task_id=identity, launch=parse_launch(doc.get('launch')),
                     script=doc.get('script') or item.get('script') or doc.get('task') or doc['id'],
                     cmd=task_command(doc, kind),
                     create_time=float(queued), status=status, source='watchdog', pid=pid,

@@ -1,5 +1,6 @@
 """SQLite storage and transactional state changes for tasks."""
 from __future__ import annotations
+import json
 import time
 import sqlite3
 import psutil
@@ -15,6 +16,7 @@ from src.shared import process
 from .contracts import ACTIVE_STATUSES, FAILURE_STATUSES, FINISHED_STATUSES, RunStatus
 
 from .identity import timestamp
+from .launch import Launch, capture_launch
 from .item import TaskItem
 
 __all__ = ['TaskDatabase', 'TaskSubmissionConflict']
@@ -88,6 +90,12 @@ class TaskDatabase:
                     exit_error TEXT
                 )
                 """)
+            # Keep task_records unchanged for older TaskItem(**row) readers.
+            cursor.execute("""CREATE TABLE IF NOT EXISTS task_launch (
+                task_id TEXT PRIMARY KEY, start_time REAL NOT NULL, data TEXT NOT NULL
+            )""")
+            cursor.execute("""CREATE TRIGGER IF NOT EXISTS remove_task_launch AFTER DELETE ON task_records
+                BEGIN DELETE FROM task_launch WHERE task_id=OLD.task_id; END""")
             cursor.execute('CREATE INDEX IF NOT EXISTS ix_task_records_script ON task_records(script)')
             cursor.execute('CREATE INDEX IF NOT EXISTS ix_task_records_status ON task_records(status)')
             cursor.execute('''
@@ -337,7 +345,8 @@ class TaskDatabase:
             journal_path(task_id, 'completion').unlink(missing_ok=True)
 
     def _update_task_once(self, task_id: str, backend_updated: bool = False, *,
-                          observed: TaskItem | None = None, claim: bool = False, **kwargs) -> bool:
+                          observed: TaskItem | None = None, claim: bool = False,
+                          launch: Launch | None = None, **kwargs) -> bool:
         if not kwargs or not task_id or (observed is not None and observed.status not in ACTIVE_STATUSES):
             return False
         if 'status' in kwargs:
@@ -369,6 +378,9 @@ class TaskDatabase:
                 if observed is not None and cursor.rowcount == 0:
                     return False
 
+            if launch is not None:
+                cursor.execute("INSERT OR REPLACE INTO task_launch VALUES (?, ?, ?)",
+                               (task_id, kwargs['start_time'], json.dumps(launch)))
             if exit_files:
                 cursor.execute("DELETE FROM task_exit_files WHERE task_id = ?", (task_id,))
                 for file_path in exit_files:
@@ -402,7 +414,8 @@ class TaskDatabase:
 
     def record_start(self, task_id: str, *, pid: int, start_time: float, claim: bool = False) -> None:
         """Require a persisted execution and optionally claim a pending launch."""
-        if not self._update_task(task_id, True, status='running', pid=pid, start_time=start_time, claim=claim):
+        if not self._update_task(task_id, True, status='running', pid=pid, start_time=start_time, claim=claim,
+                                 launch=capture_launch(PATH.main)):
             raise KeyError(f'No persisted task for recorder: {task_id}')
 
     def record_operator_stop(

@@ -17,6 +17,7 @@
 
 ## 工作流与参考
 
+- [真实故障经验库与历史盲测](debug/README.md)、[每日自动 Debug 计划](debug/plan.md)、[旁路观察和隔离试修](debug/shadow.md)和[财务 PIT 取证手册](debug/pit.md)
 - [每日更新](workflows/daily_update.md)、[训练运行](workflows/training_run.md)与 [策略开发](workflows/strategy_dev.md)
 - [财务数据冲突处理与 PIT 补充](workflows/financial_pit_review.md)
 - [百度网盘备份与恢复](../runs/baidu_backup/README.md)

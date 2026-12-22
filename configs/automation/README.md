@@ -756,6 +756,11 @@ Queue, attempts, notifications and logs live under `PATH.runtime/scheduling`
 `idle_worklist.enabled: false` and apply. Running work finishes and remains
 supervised; do not disable `task_timeouts` while automatic work is running.
 
+For [task launch evidence](../../doc/modules/interactive_app.md), compare each run's
+`launch` record with its linked script records and archived manifest. New starts
+sample the checkout again, including after a retry or resume. Missing metadata on
+older runs stays unknown. The current checkout cannot establish a past launch.
+
 ## Automatic master updates
 
 `git_auto_update` runs at its configured interval (currently 60 seconds), on server platforms only.

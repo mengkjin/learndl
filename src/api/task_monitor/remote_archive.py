@@ -188,7 +188,7 @@ def _summary(archive, task):
     from . import training_titles
     from .managed import SCHEDULE_LOG_PREFIX_BYTES, captured_script
 
-    fields = {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive', 'linked_ids'}
+    fields = {'task_id', 'script', 'cmd', 'status', 'start_time', 'end_time', 'key', 'phase', 'pid_alive', 'linked_ids', 'launch'}
     summary = {name: value for name, value in task.items() if name in fields}
     cache = RemoteCache()
     end = task['offset']
