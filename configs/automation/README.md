@@ -324,6 +324,16 @@ Continue `fcfe_values`, `values` and subsequent stages with their original
 inventories. Count dates already compared by the priority stage toward
 overlapping plans without erasing receipts or changing denominators.
 
+The December 22 v3 review merges [23 logged keys](financial_pit_20261222.csv)
+with the earlier inventory. Six replace legacy entries without logged
+candidates, leaving 461 distinct keys before filtering to the frozen bounds.
+Keep all effective dates in the filing JSON. A missing value on an early
+vendor date can be intentional. Inspect the actual disclosure boundary.
+The priority stage now compares 65 factors on existing dates, retaining
+the earlier 13. Include `income_review` in the exposure dependencies for
+direct leverage inputs. Keep the original broad inventory, revision and
+receipts. Check downstream completion independently.
+
 If a replay reports an incomplete universe, compare the missing ID sample
 with the listing history and the [security ID mapping](../../.resources/default_data/mapping/code/secid.json).
 The 2022-07-06 `anndt_phigh` replay needs the 837821 to 920821 mapping.

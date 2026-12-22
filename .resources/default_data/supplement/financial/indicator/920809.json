@@ -44,6 +44,24 @@
           ]
         }
       }
+    },
+    {
+      "scope": {
+        "secid": 920809,
+        "end_date": 20220930,
+        "ann_date": 20231028
+      },
+      "published_at": "2023-10-27",
+      "fields": {
+        "profit_dedt": {
+          "value": 711655593.3
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9603085&stockid=920809",
+        "filing": "安达科技 2023 年三季报",
+        "evidence": "取年初至报告期末上年同期扣非归母净利润，仅从本次披露次日起使用。"
+      }
     }
   ]
 }

@@ -1,0 +1,22 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920405,
+        "end_date": 20240331,
+        "ann_date": 20240427
+      },
+      "published_at": "2024-04-26",
+      "fields": {
+        "profit_dedt": {
+          "value": 29338388.13
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10130796&stockid=920405",
+        "filing": "海希通讯 2024 年一季报",
+        "evidence": "首版一季报直接列示扣非归母净利润。后续年报分季比较列未确认属于一季报更正，暂不覆盖。"
+      }
+    }
+  ]
+}

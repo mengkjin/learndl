@@ -7,15 +7,46 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from src.ops.debug_knowledge.knowledge import search_cases, search_pit, validate
+from src.ops.debug_knowledge.knowledge import archive_confirmed, search_cases, search_pit, validate
 from src.ops.debug_knowledge.pipeline import KnowledgeStore, batches, ingest, inventory, read_jsonl, screen, write_jsonl
 from src.ops.debug_knowledge.routing import diagnose, question_sheet, score_routes
 from src.ops.debug_knowledge.screening import screen_turn, scrub
-from src.ops.debug_knowledge.sources import CodexHistory
+from src.ops.debug_knowledge.sources import CodexHistory, Thread, Turn
 
 
 class DebugKnowledgeTest(unittest.TestCase):
+    def test_confirmed_archive_checks_origin_and_merges_retries(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = CodexHistory(root, root)
+            store = KnowledgeStore(root, source)
+            case: dict[str, object] = dict(id='LD-001', title='任务中断', date='2026-12-22',
+                                          domain='维护', category='软件', cause='版本冲突', action='修正判断',
+                                          status='本地', level='L2', risk='R2', image=False)
+            turn = Turn('round', '2026-12-22', users=['同意上述修正'], final_reply='已通过验收')
+            refs = dict(confirmation='codex:project:round', excerpt='同意上述修正',
+                        repair='git:abc', verification='local:test')
+            with (patch.object(source, 'discover', return_value=([Thread('project', turn.date)], {})),
+                  patch.object(source, 'turns', return_value=[turn])):
+                for bad in (dict(excerpt='已通过验收'), dict(confirmation='codex:child:round'),
+                            dict(verification=''), dict(repair='local:test')):
+                    with self.assertRaises(ValueError):
+                        archive_confirmed(store, case, **(refs | bad))
+                path = root / 'cases.jsonl'
+                self.assertFalse(path.exists())
+                self.assertTrue(archive_confirmed(store, case, **refs))
+                self.assertFalse(archive_confirmed(store, case, **refs))
+                with self.assertRaises(ValueError):
+                    archive_confirmed(store, {**case, 'title': '另一故障'}, **refs)
+                self.assertTrue(archive_confirmed(store, {**case, 'level': 'L3'},
+                                                  **(refs | dict(verification='task:receipt'))))
+                row, = read_jsonl(path)
+                self.assertEqual(row['evidence'], ['codex:project:round', 'git:abc', 'local:test', 'task:receipt'])
+                self.assertEqual(row['level'], 'L3')
+                self.assertNotIn('同意上述修正', path.read_text())
+
     def test_category_report_embeds_only_safe_summary_fields(self) -> None:
         from src.ops.debug_knowledge.report import _atlas
 

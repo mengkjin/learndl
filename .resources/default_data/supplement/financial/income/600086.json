@@ -1,0 +1,22 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 600086,
+        "end_date": 20221231,
+        "ann_date": 20230428
+      },
+      "published_at": "2023-04-27",
+      "fields": {
+        "sell_exp": {
+          "value": 0.0
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=9141443&stockid=600086",
+        "filing": "金钰3 2022 年报",
+        "evidence": "合并现金流量表投资活动现金流入小计与合并利润表销售费用均明确列零。"
+      }
+    }
+  ]
+}

@@ -1,0 +1,256 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20231231,
+        "ann_date": 20240427
+      },
+      "published_at": "2024-04-26",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.1733
+        },
+        "ca_to_assets": {
+          "value": 66.0553
+        },
+        "current_ratio": {
+          "value": 1.791
+        },
+        "debt_to_assets": {
+          "value": 53.9875
+        },
+        "debt_to_eqt": {
+          "value": 1.1733
+        },
+        "eps": {
+          "value": 0.65
+        },
+        "gross_margin": {
+          "value": 113491094.58
+        },
+        "profit_dedt": {
+          "value": 48861182.42
+        },
+        "quick_ratio": {
+          "value": 1.4439
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10127725&stockid=920469",
+        "filing": "富恒新材2023 年报原报",
+        "evidence": "合并报表，金额为元。资产 993124885.98，负债 536162949.69，流动资产 656012050.12，存货 127130127.10，流动负债 366290803.05。权益含少数股东，速动资产扣存货。扣非取归母口径。基本每股收益取披露值。毛利额为 579614366.49 减 466123271.91。"
+      }
+    },
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20231231,
+        "ann_date": 20250430
+      },
+      "published_at": "2025-04-29",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.203
+        },
+        "ca_to_assets": {
+          "value": 65.4636
+        },
+        "current_ratio": {
+          "value": 1.7548
+        },
+        "debt_to_assets": {
+          "value": 54.6067
+        },
+        "debt_to_eqt": {
+          "value": 1.203
+        },
+        "eps": {
+          "value": 0.61
+        },
+        "gross_margin": {
+          "value": 113491094.58
+        },
+        "profit_dedt": {
+          "value": 45433513.28
+        },
+        "quick_ratio": {
+          "value": 1.4077
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11082121&stockid=920469",
+        "filing": "富恒新材2023 年报第一次更正",
+        "evidence": "合并报表，金额为元。资产 981862688.10，负债 536162949.69，流动资产 642762405.56，存货 127130127.10，流动负债 366290803.05。权益含少数股东，速动资产扣存货。扣非取归母口径。基本每股收益取披露值。毛利额为 579614366.49 减 466123271.91。"
+      }
+    },
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20231231,
+        "ann_date": 20260430
+      },
+      "published_at": "2026-04-29",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.2682
+        },
+        "ca_to_assets": {
+          "value": 64.305
+        },
+        "current_ratio": {
+          "value": 1.6909
+        },
+        "debt_to_assets": {
+          "value": 55.9121
+        },
+        "debt_to_eqt": {
+          "value": 1.2682
+        },
+        "eps": {
+          "value": 0.19
+        },
+        "gross_margin": {
+          "value": 81740841.47
+        },
+        "profit_dedt": {
+          "value": 18544143.14
+        },
+        "quick_ratio": {
+          "value": 1.4212
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12281993&stockid=920469",
+        "filing": "富恒新材2023 年报第二次更正",
+        "evidence": "合并报表，金额为元。资产 949944567.58，负债 531134199.31，流动资产 610861640.04，存货 97427661.58，流动负债 361262052.67。权益含少数股东，速动资产扣存货。扣非取归母口径。基本每股收益取披露值。毛利额为 344480692.83 减 262739851.36。"
+      }
+    },
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20240630,
+        "ann_date": 20240829
+      },
+      "published_at": "2024-08-28",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.5115
+        },
+        "ca_to_assets": {
+          "value": 70.4055
+        },
+        "current_ratio": {
+          "value": 1.6639
+        },
+        "debt_to_assets": {
+          "value": 60.1826
+        },
+        "debt_to_eqt": {
+          "value": 1.5115
+        },
+        "eps": {
+          "value": 0.244
+        },
+        "profit_dedt": {
+          "value": 27808141.59
+        },
+        "quick_ratio": {
+          "value": 1.2896
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10434781&stockid=920469",
+        "filing": "富恒新材2024 中报原报",
+        "evidence": "合并报表，金额为元。资产 1196902148.07，负债 720327160.53，流动资产 842684475.22，存货 189554408.13，流动负债 506440616.71。权益含少数股东，速动资产扣存货。扣非取归母口径。归母净利 34386732.48 除以资本公积转增后股数 140946000，按指标精度取四位。原报每股收益披露至两位。",
+        "references": [
+          "https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46247.htm"
+        ]
+      }
+    },
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20240630,
+        "ann_date": 20250430
+      },
+      "published_at": "2025-04-29",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.5572
+        },
+        "ca_to_assets": {
+          "value": 69.8462
+        },
+        "current_ratio": {
+          "value": 1.6314
+        },
+        "debt_to_assets": {
+          "value": 60.8951
+        },
+        "debt_to_eqt": {
+          "value": 1.5572
+        },
+        "eps": {
+          "value": 0.2245
+        },
+        "profit_dedt": {
+          "value": 25067165.12
+        },
+        "quick_ratio": {
+          "value": 1.2571
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11082119&stockid=920469",
+        "filing": "富恒新材2024 中报第一次更正",
+        "evidence": "合并报表，金额为元。资产 1182898973.72，负债 720327160.53，流动资产 826210152.46，存货 189554408.13，流动负债 506440616.71。权益含少数股东，速动资产扣存货。扣非取归母口径。归母净利 31645756.01 除以资本公积转增后股数 140946000，按指标精度取四位。原报每股收益披露至两位。",
+        "references": [
+          "https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46247.htm"
+        ]
+      }
+    },
+    {
+      "scope": {
+        "secid": 920469,
+        "end_date": 20240630,
+        "ann_date": 20260430
+      },
+      "published_at": "2026-04-29",
+      "fields": {
+        "assets_to_eqt": {
+          "value": 2.7593
+        },
+        "ca_to_assets": {
+          "value": 68.1637
+        },
+        "current_ratio": {
+          "value": 1.5252
+        },
+        "debt_to_assets": {
+          "value": 63.7583
+        },
+        "debt_to_eqt": {
+          "value": 1.7593
+        },
+        "eps": {
+          "value": 0.0178
+        },
+        "profit_dedt": {
+          "value": -4064300.49
+        },
+        "quick_ratio": {
+          "value": 1.2081
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12281987&stockid=920469",
+        "filing": "富恒新材2024 中报第二次更正",
+        "evidence": "合并报表，金额为元。资产 1121777953.79，负债 715226976.34，流动资产 764645766.15，存货 158951452.38，流动负债 501340432.52。权益含少数股东，速动资产扣存货。扣非取归母口径。归母净利 2514290.41 除以资本公积转增后股数 140946000，按指标精度取四位。原报每股收益披露至两位。",
+        "references": [
+          "https://kjs.mof.gov.cn/zt/kjzzss/kuaijizhunzeshishi/200806/t20080618_46247.htm"
+        ]
+      }
+    }
+  ]
+}

@@ -30,6 +30,17 @@ def _inventory(path: Path, first: int, last: int) -> dict[str, dict[str, str]]:
     return targets
 
 
+def _review_inventory(first: int, last: int) -> dict[str, dict[str, str]]:
+    """Retain the frozen December 19 cases, enriching only unlogged legacy entries."""
+    folder = PATH.conf / 'automation'
+    targets = _inventory(folder / 'financial_pit_20261219.csv', first, last)
+    for key, row in _inventory(folder / 'financial_pit_20261222.csv', first, last).items():
+        if key in targets and (targets[key]['review'] != 'legacy' or targets[key]['candidates']):
+            raise ValueError(f'Conflicting financial review entry: {key}')
+        targets[key] = {**targets.get(key, {}), **row}
+    return targets
+
+
 def _candidate_check(entry: dict[str, str], targets: dict[str, dict[str, str]],
                      evidence: dict[str, object]) -> dict[str, str]:
     """Compare vendor rows at the logged priority, independently of any PIT correction."""
@@ -69,7 +80,7 @@ def audit_conflicts(ledger: Repair) -> None:
     targets = ledger.read('scope', 'disclosures')
     if targets is None:
         first, last = bounds(guard, 0, 99991231)
-        targets = _inventory(PATH.conf / 'automation' / 'financial_pit_20261219.csv', first, last)
+        targets = _review_inventory(first, last)
         ledger.mark('scope', 'disclosures', targets)
     done = ledger.receipts('disclosures')
     counts = Counter(str(done[key]['status']) for key in targets if key in done)

@@ -3,6 +3,69 @@
     {
       "scope": {
         "secid": 920030,
+        "end_date": 20231231,
+        "ann_date": 20240423
+      },
+      "published_at": "2024-04-22",
+      "fields": {
+        "quick_ratio": {
+          "value": 0.3888
+        }
+      },
+      "source": {
+        "filing_url": "https://notice.10jqka.com.cn/api/pdf/d9a713d9be160df3_1724842954/%E5%BE%B7%E4%BC%97%E6%B1%BD%E8%BD%A6%3A%E4%BC%9A%E8%AE%A1%E5%B7%AE%E9%94%99%E6%9B%B4%E6%AD%A3%E5%8F%8A%E5%AE%9A%E6%9C%9F%E6%8A%A5%E5%91%8A%E6%9B%B4%E6%AD%A3%E5%85%AC%E5%91%8A.pdf#page=1",
+        "filing": "德众汽车 2023 年报速动比率",
+        "evidence": "按合并表可用版本复算 (1263464290.38 - 799667922.62) / 1192822637.11。原始存货按更正对照表还原，之后先重分类，再调整流动资产。",
+        "references": [
+          "https://static.cninfo.com.cn/finalpage/2024-08-28/1221033114.PDF"
+        ]
+      }
+    },
+    {
+      "scope": {
+        "secid": 920030,
+        "end_date": 20231231,
+        "ann_date": 20240829
+      },
+      "published_at": "2024-08-28",
+      "fields": {
+        "quick_ratio": {
+          "value": 0.6559
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=10439390&stockid=838030",
+        "filing": "德众汽车 2023 年报速动比率",
+        "evidence": "按合并表可用版本复算 (1263464290.38 - 481065857.20) / 1192822637.11。原始存货按更正对照表还原，之后先重分类，再调整流动资产。",
+        "references": [
+          "https://static.cninfo.com.cn/finalpage/2024-08-28/1221033114.PDF"
+        ]
+      }
+    },
+    {
+      "scope": {
+        "secid": 920030,
+        "end_date": 20231231,
+        "ann_date": 20251225
+      },
+      "published_at": "2025-12-24",
+      "fields": {
+        "quick_ratio": {
+          "value": 0.6566
+        }
+      },
+      "source": {
+        "filing_url": "https://www.bse.cn/disclosure/2025/2025-12-24/f6b230db7fba431686a78696f0c73731.pdf#page=5",
+        "filing": "德众汽车 2023 年报速动比率",
+        "evidence": "按合并表可用版本复算 (1264219671.89 - 481065857.20) / 1192822637.11。原始存货按更正对照表还原，之后先重分类，再调整流动资产。",
+        "references": [
+          "https://static.cninfo.com.cn/finalpage/2024-08-28/1221033114.PDF"
+        ]
+      }
+    },
+    {
+      "scope": {
+        "secid": 920030,
         "end_date": 20241231,
         "ann_date": 20250426
       },

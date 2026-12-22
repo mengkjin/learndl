@@ -1,0 +1,28 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 920519,
+        "end_date": 20220930,
+        "ann_date": 20221220
+      },
+      "published_at": "2022-12-19",
+      "fields": {
+        "profit_dedt": {
+          "value": 36695887.88,
+          "vendor_ann_dates": [
+            20221208
+          ]
+        }
+      },
+      "source": {
+        "filing_url": "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=8735842&stockid=836419",
+        "filing": "万德股份申报稿 1-1-341",
+        "evidence": "按归母净利 39414681.94 减供应商非经常性损益 2718794.06，保留供应商候选。申报稿直接披露 36695887.89，相差一分，保留待核。合并净利润含少数股东损益，不选。12 月 9 日报送、19 日受理，12 月 8 日无可核实依据。",
+        "references": [
+          "https://static.cninfo.com.cn/finalpage/2023-07-19/1217331858.PDF"
+        ]
+      }
+    }
+  ]
+}

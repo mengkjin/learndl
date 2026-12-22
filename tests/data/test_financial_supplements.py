@@ -28,6 +28,61 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_disclosure_boundaries_and_later_vendor_updates(self):
+        versions = {
+            'assets_to_eqt': (2.1733, 2.203, 2.2682, 2.5115, 2.5572, 2.7593),
+            'ca_to_assets': (66.0553, 65.4636, 64.305, 70.4055, 69.8462, 68.1637),
+            'current_ratio': (1.791, 1.7548, 1.6909, 1.6639, 1.6314, 1.5252),
+            'debt_to_assets': (53.9875, 54.6067, 55.9121, 60.1826, 60.8951, 63.7583),
+            'debt_to_eqt': (1.1733, 1.203, 1.2682, 1.5115, 1.5572, 1.7593),
+            'eps': (.65, .61, .19, .2440, .2245, .0178),
+            'gross_margin': (113491094.58, 113491094.58, 81740841.47),
+            'profit_dedt': (48861182.42, 45433513.28, 18544143.14, 27808141.59, 25067165.12, -4064300.49),
+            'quick_ratio': (1.4439, 1.4077, 1.4212, 1.2896, 1.2571, 1.2081),
+        }
+        expected: dict[tuple[int, int, str], dict[int, float]] = {
+            (920030, 20231231, 'quick_ratio'): {20240423: .3888, 20240829: .6559, 20251225: .6566},
+            (920405, 20240331, 'profit_dedt'): {20240427: 29338388.13},
+            (920519, 20220930, 'profit_dedt'): {20221220: 36695887.88},
+            (920809, 20220930, 'profit_dedt'): {20231028: 711655593.30},
+            (600086, 20221231, 'sell_exp'): {20230428: 0.},
+            (600086, 20221231, 'stot_inflows_inv_act'): {20230428: 0.},
+        }
+        for field, values in versions.items():
+            expected[920469, 20231231, field] = dict(zip((20240427, 20250430, 20260430), values[:3], strict=True))
+            if len(values) == 6:
+                expected[920469, 20240630, field] = dict(zip((20240829, 20250430, 20260430), values[3:], strict=True))
+        accessors = {'income': financial_data.IS, 'cashflow': financial_data.CF, 'indicator': financial_data.INDI}
+        with (PATH.conf / 'automation' / 'financial_pit_20261222.csv').open(encoding='utf-8') as stream:
+            cases = list(csv.DictReader(stream))
+        self.assertEqual(len(cases), 23)
+        for case in cases:
+            table, field = case['table'], case['field']
+            access = accessors[table]
+            secid, period, logged = (int(case[k]) for k in ('secid', 'end_date', 'ann_date'))
+            with self.subTest(secid=secid, period=period, field=field):
+                timeline = expected.pop((secid, period, field))
+                raw = pd.DataFrame({
+                    'secid': [secid, secid, secid, 600000], 'end_date': period, 'update_flag': '1',
+                    access.ANN_DATA_COL: [logged, logged, 20261223, logged],
+                    field: [*map(float, case['candidates'].replace('null', 'nan').split('|')), 19., 7.],
+                }).set_index('end_date')
+                with patch.object(access, 'gets', return_value=raw):
+                    rows = financial_data._prepare_filings(access, (period,), table, field)
+                previous = None
+                for effective, value in timeline.items():
+                    before = int((date.fromisoformat(str(effective)) - timedelta(days=1)).strftime('%Y%m%d'))
+                    for day, target in ((before, previous), (effective, value)):
+                        selected = financial_data._select_pit_rows(rows, field, day, table)[field]
+                        self.assertEqual(selected.get((secid, period)), target)
+                        if day >= logged:
+                            self.assertEqual(selected[(600000, period)], 7.)
+                    previous = value
+                for day, target in ((20261222, previous), (20261223, 19.)):
+                    selected = financial_data._select_pit_rows(rows, field, day, table)[field]
+                    self.assertEqual(selected.get((secid, period)), target)
+        self.assertFalse(expected)
+
     def test_december_vendor_selections_and_provisional_boundaries(self):
         path = PATH.conf / 'automation' / 'financial_pit_20261219.csv'
         with path.open(encoding='utf-8', newline='') as stream:

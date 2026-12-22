@@ -68,16 +68,19 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(task.stages['values']['revision'], 'v1')
         self.assertEqual(task.stages['fcfe_values']['revision'], 'v2')
         self.assertEqual(task.stages['reviewed_values']['revision'], 'v3')
-        self.assertEqual(task.stages['pit_review']['revision'], 'v2')
-        self.assertEqual(task.stages['income_review']['revision'], 'v2')
+        self.assertEqual(task.stages['pit_review']['revision'], 'v3')
+        self.assertEqual(task.stages['income_review']['revision'], 'v3')
         self.assertEqual(task.stages['pit_review']['after'], [])
         self.assertEqual(task.stages['income_review']['after'], ['pit_review'])
         self.assertIn('income_review', task.stages['statistics']['after'])
-        self.assertEqual(len(job._INCOME_REVIEW_START), 13)
+        self.assertEqual(len(job._INCOME_REVIEW_START), 65)
+        self.assertEqual(job._INCOME_REVIEW_START['dedt_acce'], 20221208)
+        self.assertEqual(job._INCOME_REVIEW_START['ratio_quick'], 20240423)
+        self.assertEqual(job._INCOME_REVIEW_START['gp_margin_qtr'], 20240427)
         for name in job._INCOME_REVIEW_START:
             self.assertEqual(job.FactorCalculator.get(name).factor_name, name)
         self.assertEqual(task.stages['exposure']['revision'], 'v3')
-        self.assertEqual(task.stages['exposure']['after'], ['fcfe_values', 'reviewed_values'])
+        self.assertEqual(task.stages['exposure']['after'], ['fcfe_values', 'income_review', 'reviewed_values'])
         self.assertEqual(task.stages['reviewed_values']['after'], ['composite'])
         self.assertEqual(task.stages['residuals']['after'], ['exposure'])
         self.assertEqual(task.stages['datablocks']['after'], ['labels', 'risk', 'statistics'])
@@ -123,12 +126,17 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(items['income/ebit/301178/20210630/20211028']['preferred_candidate'], '5801194.77')
         self.assertEqual(items['indicator/roic/920249/20220331/20220624']['preferred_candidate'], '4.7828')
         self.assertEqual(len(conflicts._inventory(path, 20220609, 20220609)), 2)
+        merged = conflicts._review_inventory(0, 99991231)
+        self.assertEqual(len(merged), 461)
+        self.assertEqual(sum(row['review'] == 'dated_supplement' for row in merged.values()), 23)
+        self.assertEqual(merged['indicator/assets_to_eqt/920469/20231231/20240427']['candidates'], '2.203|2.2682')
+        self.assertTrue(all(key.endswith('/20221208') for key in conflicts._review_inventory(20221208, 20221208)))
 
     def test_disclosure_evidence_resumes_without_promoting_a_preference(self):
         ledger = job.Repair(self.db, self.guard, 0, revision='pit', scoped=True)
         targets = {str(i): dict(table='income', field='ebit', secid=str(i), end_date='20200331',
                                 ann_date='20200501', preferred_candidate='3', candidates='3|null') for i in (1, 2)}
-        with (patch.object(conflicts, '_inventory', return_value=targets) as inventory,
+        with (patch.object(conflicts, '_review_inventory', return_value=targets) as inventory,
               patch.object(conflicts, 'review_disclosure', side_effect=[
                   {'status': 'blocked'}, InterruptedError, {'status': 'missing'}]) as replay):
             with self.assertRaises(InterruptedError):

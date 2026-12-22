@@ -7,10 +7,11 @@ import json
 from math import log
 from pathlib import Path
 import re
+from typing import cast
 
-from .pipeline import KnowledgeStore, candidate_revision, objects, read_jsonl
+from .pipeline import KnowledgeStore, candidate_revision, objects, read_jsonl, write_jsonl
 
-__all__ = ['search_cases', 'search_pit', 'validate']
+__all__ = ['archive_confirmed', 'search_cases', 'search_pit', 'validate']
 
 _TERM = re.compile(r'[a-z0-9_]+(?:[.-][a-z0-9_]+)*|[\u3400-\u9fff]+')
 _HAN = re.compile(r'[\u3400-\u9fff]')
@@ -127,6 +128,64 @@ def _validate_cases(cases: list[dict[str, object]]) -> list[str]:
         if not _iso_date(case.get('date')):
             errors.append(f'{loc}: expected an ISO date (YYYY-MM-DD)')
     return errors
+
+
+def archive_confirmed(store: KnowledgeStore, case: dict[str, object], *, confirmation: str,
+                      excerpt: str, repair: str, verification: str) -> bool:
+    """Check provenance after semantic review. Never persist the user's quoted words."""
+    parts = confirmation.split(':', 2)
+    if (len(parts) != 3 or parts[0] != 'codex' or not excerpt.strip()
+            or not repair.strip() or not verification.strip() or len({confirmation, repair, verification}) != 3):
+        raise ValueError('Separate confirmation, fix and verification references required')
+    threads, _ = store.history.discover()
+    thread = next((t for t in threads if t.id == parts[1]), None)
+    if thread is None or not any(
+        excerpt in user for turn in store.history.turns(thread) if turn.id == parts[2] for user in turn.users
+    ):
+        raise ValueError('Confirmation not found in a project user message')
+    if (case.get('level') not in ('L2', 'L3', 'L4') or case.get('risk') not in ('R1', 'R2', 'R3')
+            or not isinstance(case.get('image'), bool)):
+        raise ValueError('Record tested fixes with explicit maturity, risk and image flag')
+    path = store.root / 'cases.jsonl'
+    with store.writing():
+        cases = read_jsonl(path)
+        errors = _validate_cases(cases)
+        if errors:
+            raise ValueError(errors[0])
+        prior = next((r for r in cases if r['id'] == case.get('id')), None)
+        if prior is not None and (prior['title'], prior['date']) != (case.get('title'), case.get('date')):
+            raise ValueError('Case ID conflict. Preserve the original title and date')
+        if prior is None and any(r['title'] == case.get('title') for r in cases):
+            raise ValueError('Duplicate case title. Check the existing case first')
+        original = prior or {}
+        refs = [*_references(original), *_references(case)]
+        receipt = {'confirmation': confirmation, 'repair': repair, 'verification': verification}
+        history = objects(original.get('confirmations'))
+        if receipt not in history:
+            history.append(dict(receipt))
+        updated = {**original, **case, 'confirmations': history,
+                   'evidence': list(dict.fromkeys([*refs, *receipt.values()]))}
+        errors = _validate_cases([updated])
+        if errors:
+            raise ValueError(errors[0])
+        if prior == updated:
+            return False
+        if prior is None:
+            cases.append(updated)
+        else:
+            prior.update(updated)
+        write_jsonl(path, cases)
+        return True
+
+
+def _references(row: dict[str, object]) -> list[str]:
+    refs = row.get('evidence', [])
+    if not isinstance(refs, list):
+        raise ValueError('Expected a list of evidence references')
+    items = cast(list[object], refs)
+    if any(not _nonempty(ref) for ref in items):
+        raise ValueError('Invalid evidence reference')
+    return cast(list[str], items)
 
 
 def validate(store: KnowledgeStore) -> dict[str, object]:

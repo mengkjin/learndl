@@ -151,12 +151,12 @@ def _publish(root: Path, folder: Path, cases: list[_Record], pit: list[_Record],
     columns = [('id','披露键'), ('choice','取值意见'), ('evidence','依据与反证'),
                ('locator','定位'), ('effective','可用边界'), ('verified','本次核实'), ('gap','待查')]
     _page(folder, 'pit', '财务 PIT 取证复核', '对照原始披露与同版候选。点击展开算式、证据限制和可用日期。原件链接仅用于联网复查。',
-          {'涉及公司':len({r['company'] for r in pit}), '复核字段':len(pit), '生产写入':0},
+          {'涉及公司':len({r['company'] for r in pit}), '复核字段':len(pit), '仍待核销':sum(r['status'] != 'accepted' for r in pit)},
           dict(Counter(str(r['choice']).split('。')[0][:2] if str(r['choice']).startswith('首选') else
                        str(r['choice']).split('。')[0] for r in pit)), '本轮取证意见', [
               _card(str(r['period']), f"{r['company']} · {str(r['field']).upper()}", str(r['status']),
                     [(k,str(r[f])) for f,k in columns], str(r['url'])) for r in pit], [
-              '基线为 12 月 19 日的 58 项重点冲突。50 项已有正式补充，以下仅检查其余 8 项。',
+              '按证券、报告期、字段与披露版本整理。已补充的字段仍须检查实际可用边界和下游验收。',
               '暂用值仍有争议。优先对照同一披露版本的原始行，自算只用于排查。存在多解时保留分歧，不把后来披露的数值提前生效。'])
     by_id = {r['id']: r for r in cases}
     notes = cast(list[str], _read(root, 'evaluation_notes.json'))

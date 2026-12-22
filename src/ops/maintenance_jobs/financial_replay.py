@@ -35,6 +35,24 @@ _INCOME_REVIEW_START = {
     'ebit_tangible_ttm': 20180930,
     **{f'{measure}ev_ttm{suffix}': 20180930 for measure in ('ebit', 'ebitda')
        for suffix in ('', '_rank1y', '_rank3y')},
+    # Earliest corrected filing per input family. Gross profit first changes
+    # at the original report boundary, even when two later versions agree.
+    **dict.fromkeys((
+        'dedt_acce', 'dedt_accv', 'dedt_equ_ttm', 'dedt_equ_ttm_yoy', 'dedt_equ_yoy',
+        'dedt_qoq', 'dedt_rank_delta', 'dedt_sales_ttm', 'dedt_ta_ttm', 'dedt_ttm_yoy',
+        'dedt_yoy', 'dedt_yoy_zscore', 'etop_dedt_ttm', 'etop_dedt_ttm_rank1y', 'etop_dedt_ttm_rank3y',
+    ), 20221208),
+    **dict.fromkeys(('cfo_cf_qtr', 'expense_sales_qtr', 'expense_sales_ttm', 'expense_sales_zscore'), 20230428),
+    'ratio_quick': 20240423,
+    **dict.fromkeys((
+        'assetcur_asset', 'liab_equ', 'liab_ta', 'ratio_current', 'ta_equ',
+        'eps_acce', 'eps_accv', 'eps_rank_delta', 'eps_yoy_zscore',
+        'gp_acce', 'gp_accv', 'gp_margin_acce', 'gp_margin_accv', 'gp_margin_qtr',
+        'gp_margin_rank_delta', 'gp_margin_ttm', 'gp_margin_ttm_yoy', 'gp_margin_yoy',
+        'gp_margin_yoy_zscore', 'gp_margin_zscore', 'gp_qoq', 'gp_rank_delta',
+        'gp_ta_qoq_trend', 'gp_ta_qtr', 'gp_ta_ttm', 'gp_ta_yoy_trend', 'gp_ta_zscore',
+        'gp_ttm_yoy', 'gp_yoy', 'gp_yoy_zscore', 'sue_gp', 'sue_gp_reg',
+    ), 20240427),
 }
 _REVIEWED_START = {
     'liab_equ': 20220315, 'liab_ta': 20220315,
