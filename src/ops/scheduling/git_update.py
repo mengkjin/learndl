@@ -36,6 +36,7 @@ from .config import runtime_dir
 from .runtime import RunStore
 
 from src.ops.console import logger
+from src.ops.mail_policy import routine_git
 
 if TYPE_CHECKING:
     from src.ops.version_patch import AttemptRecord
@@ -201,7 +202,8 @@ def _publish_verified_update(root, state, head):
         if not data.get('archive_retained'):
             subject, body = _updated_message(data)
             message = Email.message(subject, body, local_only=not MACHINE.emailable)
-            if not Email.retain_notification(message, notification_id=delivery_id, smtp=MACHINE.emailable):
+            if not Email.retain_notification(message, notification_id=delivery_id,
+                                              smtp=MACHINE.emailable and not routine_git(data)):
                 return
             data['archive_retained'] = True
             with store.connect() as db:
@@ -214,7 +216,7 @@ def _publish_verified_update(root, state, head):
 
 
 def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> bool:
-    """Retry pending notices each watchdog tick; only mark delivered after SMTP success."""
+    """Retry until the required archive or SMTP delivery has been confirmed."""
     store = _mail_store()
     delivered = notice_id is not None or _queue_completed_patch_mail(store)
     with store.connect() as connection:
@@ -260,6 +262,8 @@ def deliver_update_emails(sender: Callable, *, notice_id: str | None = None) -> 
             subject, body = _updated_message(data)
             if data.get('archive_retained'):
                 mail_options['already_retained'] = True
+        if routine_git(data):
+            mail_options['archive_only'] = True
         try:
             sent = sender(subject, body,
                           confirmation_message='Learndl automatic Git update', queue_on_failure=False,

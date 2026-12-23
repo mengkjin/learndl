@@ -439,25 +439,41 @@ class Email(BoundLogger, metaclass=NoInstance):
              confirmation_message: str = '', queue_on_failure: bool = True,
              delivery_id: str | None = None, mail_sync: bool | None = None,
              archive_task: bool = False, already_retained: bool = False,
-             archive_metadata: dict[str, str] | None = None) -> bool:
-        """Prepare bounded mail; True only when all parts have SMTP acceptance.
+             archive_metadata: dict[str, str] | None = None, archive_only: bool = False) -> bool:
+        """Confirm SMTP acceptance, or durable retention for an explicit archive-only request.
 
         Automatic mail has a single durable outbox owner. External callers use
         queue_on_failure=False and a stable delivery_id to retry only unsent parts.
         """
-        smtp = MACHINE.emailable
-        if not smtp:
+        if already_retained and not delivery_id:
+            raise ValueError('An already retained notification requires its delivery ID')
+        if archive_only and delivery_id:
+            from src.ops.artifact_exchange.mail_spool import retained_notification
+
+            saved = retained_notification(PATH.email_outbox, delivery_id)
+            if saved is not None:
+                original, requested = saved
+                if not requested:
+                    return True
+                # An older worker may already have submitted part of this event.
+                sent = cls.send_with_smtplib(original, recipient, confirmation_message,
+                                             delivery_id=delivery_id, archive=False)
+                cls.record_notification_smtp(delivery_id, 'sent' if sent else 'pending')
+                return sent
+            already_retained = False
+        smtp = MACHINE.emailable and not archive_only
+        if not smtp and not archive_only:
             from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
 
             if not publisher_wants_mail(mail_sync):
                 return False
         message = cls.message(title, body, recipient, attachments=attachments, project_attachments=project_attachments,
-                              title_prefix=title_prefix, local_only=not smtp)
-        if already_retained and not delivery_id:
-            raise ValueError('An already retained notification requires its delivery ID')
+                              title_prefix=title_prefix, local_only=not MACHINE.emailable)
         notice = delivery_id if already_retained else cls.retain_notification(
             message, override=mail_sync, main_task=archive_task, notification_id=delivery_id, smtp=smtp,
             metadata_fields=archive_metadata)
+        if archive_only:
+            return bool(notice)
         if not smtp:
             return False
         if archive_metadata:

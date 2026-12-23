@@ -41,6 +41,8 @@ from typing import TYPE_CHECKING, Any
 
 import psutil
 
+from src.ops.mail_policy import routine_run
+
 from .config import runtime_dir
 
 if TYPE_CHECKING:
@@ -606,6 +608,8 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             continue
         if event['kind'] == OPERATOR_STOP_EVENT:
             try:
+                if not mail_options.get('recipient'):
+                    mail_options['archive_only'] = True
                 sent = _send_operator_stop(sender, event_id, event, mail_options)
             except Exception:
                 sent = False
@@ -690,6 +694,8 @@ def deliver_timeout_events(sender: Any, store: RunStore | None = None) -> bool:
             with store.connect() as connection:
                 connection.execute('UPDATE events SET body=? WHERE id=?', (json.dumps(event), event_id))
         message = event['delivery_message']
+        if not mail_options.get('recipient') and routine_run(event['kind'], run, current, details):
+            mail_options['archive_only'] = True
         if sender(title, message,
                   attachments=list(dict.fromkeys(attachments)),
                   confirmation_message='Learndl production training' if production_batch else 'Learndl timeout alert',

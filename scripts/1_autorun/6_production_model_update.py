@@ -10,7 +10,7 @@ from src.proj.util.script import ScriptResult
 from src.ops.tasks import ScriptTool
 
 
-@ScriptTool('production_model_update', lock_name='daily_update', email=False)
+@ScriptTool('production_model_update', lock_name='daily_update', email=False, mail_sync=True)
 def main():
     import psutil
 
@@ -42,7 +42,7 @@ def main():
             store.event(run, f'production_{kind}', message)
         else:
             from src.proj.util.web.emailer import Email
-            Email.send(f'Production Model Update - {kind}', message)
+            Email.send(f'Production Model Update - {kind}', message, archive_only=kind in {'waiting', 'training'})
 
     return ModelTrainer.update_models(production_notice=notify)
 

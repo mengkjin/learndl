@@ -64,8 +64,9 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.attempt('2026-12-02T21:10', ('complete', 'published 10'))
         nights.observe(self.config, stamp('2026-12-03T19:00'))
         nights.observe(self.config, stamp('2026-12-08T09:00'))
-        actual = [item for item in self.notices(NIGHT) if item[2]]
-        self.assertEqual([row[0] for row in actual], ['2026-12-01 incomplete', '2026-12-02 incomplete', '2026-12-02 complete'])
+        actual = self.notices(NIGHT)
+        self.assertEqual([(row[0], row[2]) for row in actual], [
+            ('2026-12-01 incomplete', 1), ('2026-12-02 incomplete', 1), ('2026-12-02 complete', 0), ('complete', 0)])
         self.assertIn('published 0', actual[1][1])
 
     def test_offline_backfill_each_missed_night_and_after_midnight(self):
@@ -80,8 +81,9 @@ class MaintenanceReportingTest(unittest.TestCase):
         nights.observe(self.config, stamp('2026-12-01T23:20'))
         self.attempt('2026-12-04T21:00', ('complete', 'published remaining inputs'))
         nights.observe(self.config, stamp('2026-12-05T00:20'))
-        self.assertEqual({row[0] for row in self.notices(NIGHT) if row[2]}, {'2026-12-04 complete', *(
-            f'2026-12-0{day} window missed' for day in (1, 2, 3))})
+        self.assertEqual({row[0] for row in self.notices(NIGHT) if row[2]},
+                         {f'2026-12-0{day} window missed' for day in (1, 2, 3)})
+        self.assertEqual([row[0] for row in self.notices(NIGHT) if not row[2]], ['2026-12-04 complete', 'complete'])
 
     def test_forced_stop_deduplicates_and_pending_without_download_reports(self):
         self.attempt('2026-12-01T21:00', ('deadline deferred', 'no download started'))
@@ -106,11 +108,10 @@ class MaintenanceReportingTest(unittest.TestCase):
         nights.begin(slot, slot + 11400, jobs, 'night')
         execute = Mock(side_effect=[('complete', 'published 6'), ('complete', 'published 7')])
         work.run_work(NIGHT, jobs, execute, Mock(), night=slot)
-        smtp = [row for row in self.notices(NIGHT) if row[2]]
-        self.assertEqual(len(smtp), 1)
-        self.assertEqual(smtp[0][0], '2026-12-01 complete')
-        self.assertIn('published 6', smtp[0][1])
-        self.assertIn('published 7', smtp[0][1])
+        [(status, detail, smtp, _)] = [row for row in self.notices(NIGHT) if row[0] != 'complete']
+        self.assertEqual((status, smtp), ('2026-12-01 complete', 0))
+        self.assertIn('published 6', detail)
+        self.assertIn('published 7', detail)
 
     def test_completed_legacy_night_is_archive_only_and_disabled_windows_stay_quiet(self):
         self.attempt('2026-12-01T21:00', ('complete', 'no work, all historical gaps resolved'))
@@ -310,7 +311,7 @@ class MaintenanceReportingTest(unittest.TestCase):
             Logger.info('only the second segment', vb_level=0)
             work.run_work(control.TASK, [job], Mock(return_value=('complete', 'changed=2')), Mock(), stages=reports)
         [(status, detail, smtp, segment)] = self.notices(control.TASK)
-        self.assertEqual((status, smtp), ('stage and worklist complete', 1))
+        self.assertEqual((status, smtp), ('stage and worklist complete', 0))
         self.assertIn('changed=2', detail)
         sealed = (reports.folder / segment).read_text()
         self.assertIn('only the first segment', sealed)
@@ -396,6 +397,7 @@ class MaintenanceReportingTest(unittest.TestCase):
 
         def execute():
             Logger.stdout('Completed values <literal> & verified at $HOME')
+            reports._record('Financial PIT conflict income/ebit secid=920799 end=20200331 ann=20200501\n')
             reports.progress(4, '4 factor values verified')
             return True
 
@@ -416,9 +418,31 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.assertIn('Completed values &lt;literal&gt; &amp; verified at $HOME', report)
         self.assertNotIn('Only the next segment', report)
         body = body_text(messages[0])
+        self.assertIn('Financial PIT conflicts', body)
         self.assertIn('Key results', body)
         self.assertIn('Durable work units recorded: 4', body)
         self.assertIn('4 factor values verified', body)
+
+    def test_routine_maintenance_preserves_html_without_smtp(self):
+        from src.ops.artifact_exchange.mail_spool import retained_message
+
+        self.attempt('2026-12-01T21:00', ('complete', 'published 6'))
+        with closing(work._db()) as db, db:
+            for status in ('stage complete', 'worklist changed', 'stage progress'):
+                work._event(db, control.TASK, status, 'verified', True, status)
+            work._event(db, control.TASK, 'worklist changed', 'Financial PIT conflict scan unavailable.',
+                        True, 'scan')
+        ok, [alert] = self.mail_messages(Mock(return_value=True))
+        self.assertTrue(ok)
+        self.assertIn('scan unavailable', body_text(alert))
+        with closing(work._db()) as db:
+            archived = db.execute('SELECT id FROM notices WHERE sent=-1 AND smtp=0').fetchall()
+        self.assertEqual(len(archived), 5)  # Includes the separate worklist completion.
+        for identity, in archived:
+            message = retained_message(self.root / 'outbox', identity)
+            self.assertIsNotNone(message)
+            assert isinstance(message, EmailMessage)
+            self.assertTrue(attachment_bytes(next(message.iter_attachments())))
 
     def test_nightly_result_includes_key_counts_and_html_console(self):
         from src.ops.maintenance_logs import capture_night

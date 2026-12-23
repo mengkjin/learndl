@@ -158,9 +158,12 @@ script interface and runbook.
 
 Keep Watchdog focused on process supervision, admission, durable scheduling
 protocols and installed resources. Apply ordinary reporting, mail, model and
-worklist changes in the script or worker's business code. For example, a
-skipped script can archive its outcome before SMTP with the same result and
-receipt interfaces. A missing installed bootstrap or policy needs a verified
+worklist changes in the script or worker's business code. Follow the
+[mail delivery policy](../../../configs/automation/README.md#邮件归档与实际发送).
+Keep MIME, original attachments, sync and stable IDs when suppressing SMTP.
+Check actual failure evidence and explicit recipients before archiving only.
+Never record an archive-only task result as SMTP acceptance.
+A missing installed bootstrap or policy needs a verified
 installer repair.
 
 Before changing Watchdog, name the affected host artifact or cross-process

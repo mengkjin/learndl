@@ -475,12 +475,13 @@ SMTP retries reuse that notice and attachment. Priority-lane waits alone send
 no mail. The final stage report includes worklist completion when the whole
 worklist finishes with it. Later idle checks remain quiet.
 
-Nightly maintenance sends one result for each Beijing maintenance night with
+Nightly maintenance archives one result for each Beijing maintenance night with
 outstanding work, including startup quota exhaustion with zero downloads,
 disk deferral and missed windows. The night is keyed by its scheduled date,
 including work in the grace period after midnight. Multiple attempts that
-night share the result, with a separate follow-up if a later attempt completes
-the worklist. Upon recovery from an outage, the scheduler reports each
+night share the result, with a separate archived follow-up if a later attempt completes
+the worklist. Incomplete, interrupted and missed nights still trigger SMTP.
+Upon recovery from an outage, the scheduler reports each
 missed enabled night individually based on the last recorded plan. It begins
 tracking at the rollout baseline. Completed or disabled windows stay quiet.
 
@@ -790,17 +791,16 @@ a later watchdog tick if necessary. Business output renews the deadline; watchdo
 heartbeats do not. A repeatedly logging application deadlock cannot be detected
 by this policy. Only the verified automatic session/cgroup is targeted.
 
-The training script sends its own success and handled-error reports, including
-its usual attachments. Watchdog sends the start notification and acts as a
+The training script archives successful scheduled runs with their attachments
+and sends handled-error reports. Watchdog archives the start notification and acts as a
 fallback for abnormal exits (signals, timeout, reboot, launcher failure, or a
 Python failure whose script error email was not delivered). A successful SMTP
 send records an error-mail receipt, preventing a duplicate watchdog error report.
 A success report cannot suppress a later abnormal failure. Successful completion
 and deferred/skipped work do not generate watchdog finish mail for new workers.
 For rolling upgrades, workers record `script_email_enabled: true` at launch.
-Older runs without that marker retain watchdog success mail unless a script
-success-mail receipt exists, so a training already running with `email=False`
-keeps its result notification without restart.
+Older runs without that marker retain a watchdog result in the archive unless a
+script success-mail receipt exists. A confirmed normal exit needs no additional SMTP delivery.
 
 Watchdog notifications are durable and retry failed delivery. They include the
 schedule, version/Git file commits, log path and available training-history IDs.
@@ -824,8 +824,10 @@ With scheduler version 2 it is attempted before new data work; older installatio
 retain Git-last behavior until installer apply. Enable/configure it in
 `maintenance.yaml` and publish that configuration with installer plan/apply.
 The discovery and checkout phases each have a bounded Git command budget (45 seconds by default). The remote patch catalog has a separate short deadline. Errors wait until the next poll.
-Only the existing `origin` remote's `master` is fetched. A successful update queues one email for the independent mail worker containing the host,
+Only the existing `origin` remote's `master` is fetched. A successful update queues one notification for the independent mail worker containing the host,
 update time, before/after commit hashes, changed files and required follow-up.
+The worker only archives the notification when the sole follow-up is `Watchdog installation: current`.
+Other follow-up and unknown installation state still trigger SMTP.
 Failed delivery is retried by the mail worker from a persistent outbox
 in `runs.sqlite`; already delivered commit transitions are not mailed again.
 Unchanged, deferred and failed pulls do not produce success mail.
@@ -970,10 +972,28 @@ python scripts/4_train/.3_train_rl_experiment.py --config_path configs/strategy/
 跨手动调用继续 `screen`/`quarters` 阶段，请使用已有 JSON 及其固定输出目录；新的
 自动请求刻意使用新目录，不继承另一版本的筛选结果。
 
-正常完成或 Python 异常由任务发送一封 HTML 日志和 ZIP/JSON 附件邮件。
-watchdog 发送一次启动通知，脚本接手执行后的收尾邮件由脚本负责；启动准备或导入失败
+默认收件人的 RL 实验启动和训练成功通知只归档，保留 HTML 日志和 ZIP/JSON 附件。
+显式收件人沿用原投递方式。脚本接手后负责收尾，Python 异常仍发信。启动准备或导入失败
 由 watchdog 提醒。`no_email: true` 关闭这些通知。运行详情及失败记录可在上述 status 中查看。手动运行不消耗 Git 自动请求。
 
+
+## 邮件归档与实际发送
+
+项目通知保留原始 EML、正文和附件，沿用原通知 ID 和邮件档案同步设置。
+以下规则只调整个人通知的 SMTP 投递。明确指定的收件人、因子 CSV 交付、手动发信和未列类型沿用原设置。
+
+| 来源 | 只归档 | 继续发信并归档 |
+|---|---|---|
+| 数据与交易 | 已跳过的任务 | 日更和周更报告，包括成功日更的交易组合 CSV |
+| 研究训练 | 空闲训练启动、确认正常结束、计划训练成功、恢复测试成功、RL 训练成功 | 配置错误、异常结束、超时及训练失败 |
+| 模型更新 | 非生产更新成功批次、生产训练等待和开训、生产脚本成功报告 | 生产批次完成明细、扫描错误和模型故障 |
+| 数据维护 | 阶段进度、阶段完成、清单变更、夜间完成 | 财务 PIT 冲突或扫描不可用、等待数据、夜间未完成、错过窗口和故障 |
+| 系统运维 | Git 更新且唯一后续检查为安装已是最新、版本补丁完成、安装成功、操作员主动停止 | 安装待授权、检查不可用、维护阻塞、补丁失败和其他告警 |
+
+按任务结果、退出证据和维护摘要分流，规则见 [mail_policy.py](../../src/ops/mail_policy.py)。
+只归档的调度通知在服务器存档成功后才完成队列处理。队列处理标记不能证明 SMTP 已接受。
+用[邮件档案说明](../../runs/artifact_exchange/README.md#9-邮件档案和项目控制台)核对原件、同步回执和服务器发件状态。
+已有 SMTP 队列和已保留的发件请求按原决定重试。此次变更不修改队列格式、通知 ID、已安装的服务或定时器。
 
 ## Pending email retry
 
@@ -1187,7 +1207,7 @@ Git 更新另行检查[跨进程协议版本](process_contracts.json)。自动�
 
 安装清单协议 2 首次需要一次经授权的迁移。预览和巡检使用相同的
 `differences`，包含实际值、期望值、动作和通道。安装器验证生效配置、unit、
-timer、仓库外 bootstrap、policy 及 worker 设置后才发送成功通知，其中
+timer、仓库外 bootstrap、policy 及 worker 设置后才归档安装成功通知，其中
 包含批准的 Git HEAD 和配置代次。已安装服务文件的执行入口发生漂移时，修复需全局独占。缺失的 policy 可由安装器恢复，Autofix
 执行前仍必须检查实际 policy 文件。回滚保存旧安装清单和原副本。
 已有协议 2 的安装可以直接沿用。旧清单中的源码哈希无需刷新，历史登记表保留供旧版本读取。
@@ -1598,10 +1618,10 @@ RL 实验、非生产模型更新的顺序调度。
 `non_production_updates.include_short_test` 默认为 `false`。已有 short-test 自动请求和维护续跑票据
 按资格变更取消。后续重新打开开关时，工作由新一轮扫描发现。手工调用继续接受明确指定的模型。
 
-非生产自动更新无启动邮件。成功按每台主机 10 个不同 build 发一封，每行记录模型全名和实际
+非生产自动更新无启动邮件。成功按每台主机 10 个不同 build 归档一份通知，每行记录模型全名和实际
 落盘的 fit/test 节点数。阶段回执按 `model_date × model_num` 去重，跨续跑和重试合并。
 暂时无资源、维护抢占或扫描失败时保留尾批。一次完整扫描确认无可执行候选且无在途更新，或
-首条待报成功已满 24 小时，即发送尾批。成功补算指标但未重新推理时记为 0/0。
+首条待报成功已满 24 小时，即归档尾批。成功补算指标但未重新推理时记为 0/0。
 每个模型的独立故障只在首次打开时告警，重试及耗尽记录可在任务中心查看。
 
 任务中心使用 `non_production_model_update` 分类，邮件档案使用同一分类关键字。任务中心的强化学习训练与续跑归入 `rl_experiment`。
