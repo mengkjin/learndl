@@ -1,10 +1,5 @@
 fit:
 
-  - name: factorseq_v3_temporal
-    mode: sparse
-    resume: True
-  - name: factorseq_v3_contextual
-    mode: sparse
   - name: resnet_gru_simp_15m_learned_swa
     mode: sparse
   - name: resnet_gru_simp_15m_pearson_swa

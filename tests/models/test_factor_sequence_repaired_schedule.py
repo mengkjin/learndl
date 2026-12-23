@@ -138,15 +138,9 @@ class RepairedScheduleTests(unittest.TestCase):
                     ScheduleConfig,
                 )
 
-                if mode.startswith("contextual_v4"):
-                    archive = PATH.sched_archive / f"{name}.yaml"
-                    self.assertIsNone(ScheduleConfig.find_path(name=name))
-                    # An archived stub still resolves to the same legacy weights/config.
-                    with patch.object(
-                        ScheduleConfig, "find_path", return_value=archive
-                    ):
-                        effective = ScheduleConfig(schedule_name=name)
-                else:
+                archive = PATH.sched_archive / f"{name}.yaml"
+                self.assertIsNone(ScheduleConfig.find_path(name=name))
+                with patch.object(ScheduleConfig, "find_path", return_value=archive):
                     effective = ScheduleConfig(schedule_name=name)
                 self.assertEqual(
                     effective["input.factor_sequence.dataset"], str(dataset.resolve())
@@ -207,13 +201,13 @@ class RepairedScheduleTests(unittest.TestCase):
                     self.assertEqual(lens, {"factorseq": 60, "factorperf": 60})
                     self.assertEqual(tuple(inputs[1].shape), (1, 60, 1, 132))
                     model_config = ModelConfig(
-                        schedule_name=name,
+                        schedule_name=name + "_tracking",
                         stage=0,
                         resume=0,
                         selection=0,
                         vb_level="never",
                     )
-                    self.assertEqual(model_config.base_path.model_clean_name, name)
+                    self.assertEqual(model_config.base_path.model_clean_name, name + "_tracking")
                     data_module = DataModule(model_config)
                     data_module.datas = data
                     with patch.object(
@@ -306,7 +300,7 @@ class RepairedScheduleTests(unittest.TestCase):
         sources = []
         for name in expected:
             config = yaml.safe_load(
-                (root / f"configs/schedule/current/factorseq/{name}.yaml").read_text()
+                (root / f"configs/schedule/archive/{name}.yaml").read_text()
             )
             sources.append(config["factor_sequence_source"])
         self.assertEqual(len(set(sources)), 1)

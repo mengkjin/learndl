@@ -456,6 +456,13 @@ model data preparation. The two CNE5 exposures retain their daily risk source.
 Daily predict and weekly fit preparation extend the market block through the
 regular processor registry. Immutable research bundles keep their own loader.
 
+`factorseq_stock_blocks` waits for `financial_replay`, checks the daily partitions,
+then publishes both frames of `factorseq` and `factorperf`. Normal updates skip
+each absent frame until initial publication. `factorseq_tracking_ready` checks
+the stock and market task receipts and verifies the event history. Neither
+task starts training. The [tracking template](../experience/model/factor_sequence/tracking.worklist.yaml)
+stays outside the idle queue until explicitly enabled.
+
 Task Center shows recent reports, delivery status and log previews for both
 channels. Both maintenance emails put the result, key counts, and retry
 reason in the body and attach an offline report in the standard `HtmlCatcher`
@@ -1385,7 +1392,7 @@ installed worker and timer need to be updated.
 
 Schedule YAML under `configs/schedule/current/` and `configs/schedule/linear/` can
 live at the root or in nested folders. Use a reference such as
-`factorseq/factorseq_v3_temporal` in a worklist or CLI. A bare filename stem still
+`factorseq/factorseq_v4_graph_tracking` in a worklist or CLI. A bare filename stem still
 works when it matches a single schedule. Ambiguous names list the conflicting
 paths. The archive is excluded from discovery.
 

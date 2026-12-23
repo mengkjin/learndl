@@ -339,7 +339,10 @@ class LegacyScheduleTest(unittest.TestCase):
         generated = {
             'model.module': 'gru', 'input.type': 'data', 'input.factor_sequence.dataset': str(dataset),
         }
-        with patch('src.res.model.experiment.factor_sequence.worklist.resolve_schedule', return_value=generated):
+        with self.assertRaisesRegex(ValueError, 'archive-only'):
+            ModelConfig(schedule_name='gru_day_new_rtn', short_test=False, vb_level='never')
+        with patch.object(PATH, 'sched_archive', self.source.parent), patch(
+                'src.res.model.experiment.factor_sequence.worklist.resolve_schedule', return_value=generated):
             cfg = ModelConfig(schedule_name='gru_day_new_rtn', short_test=False, vb_level='never')
         record = cfg.effective_configuration()
         self.assertEqual(record['schedule_inputs']['declaration'], str(self.source))

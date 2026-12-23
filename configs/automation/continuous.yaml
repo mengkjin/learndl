@@ -110,6 +110,23 @@ tasks:
       residuals: {revision: v1, after: [exposure]}
       statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
+  - id: factorseq_stock_blocks
+    revision: factorseq_stock_daily_v1
+    handler: src.ops.maintenance_jobs.factor_sequence:build
+    after: [financial_replay]
+    stages:
+      sources: {revision: v1}
+      blocks/fit/factorseq: {revision: v1, after: [sources]}
+      blocks/fit/factorperf: {revision: v1, after: [sources]}
+      blocks/predict/factorseq: {revision: v1, after: [blocks/fit/factorseq]}
+      blocks/predict/factorperf: {revision: v1, after: [blocks/fit/factorperf]}
+      verify: {revision: v1, after: [blocks/predict/factorseq, blocks/predict/factorperf]}
+  - id: factorseq_tracking_ready
+    revision: factorseq_tracking_ready_v1
+    handler: src.ops.maintenance_jobs.factor_sequence:verify
+    after: [factorseq_stock_blocks, factorseq_market_block]
+    stages:
+      verify: {revision: v1}
   - id: fund_holding_repair
     revision: holding_disclosures_v1
     handler: src.ops.maintenance_jobs.holding:run

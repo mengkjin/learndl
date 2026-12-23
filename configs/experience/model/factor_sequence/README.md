@@ -1,4 +1,8 @@
-# 因子时序模型 v1
+# 因子时序模型
+
+当前入口为 `configs/schedule/current/factorseq/*_tracking.yaml` 和 `ModelAPI.schedule_model`。首次历史构建由持续维护负责。训练前先查看[数据就绪检查和启用顺序](STANDARD_MIGRATION.md)。本目录中的实验脚本、冻结清单和比较命令保留原实验口径。
+
+## V1 及后续冻结实验记录
 
 数据变换和 bundle 位于 `src/data/preprocess/factor_sequence`，训练与源适配位于
 `src/res/model/experiment/factor_sequence`，诊断位于 `src/res/model/analytic/factor_sequence`，
@@ -9,7 +13,7 @@ M3（历史情境注意力）、M4（快慢分支）、M5（股票图）仅登�
 
 V4 Graph、V5 Events 的非生产跟踪和数据日频核查见[标准化迁移计划](STANDARD_MIGRATION.md)。
 
-## 服务器一键验证：2017 年至最新
+## 旧版服务器验证流程（已退役）
 
 在项目根目录执行：
 

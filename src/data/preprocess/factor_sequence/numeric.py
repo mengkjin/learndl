@@ -59,7 +59,7 @@ def cross_section(raw, eligible, cfg):
     return out, degenerate
 
 
-def stock_block(raw, eligible, cfg, state=None):
+def stock_block(raw, eligible, cfg, state=None, *, compact=False):
     x = clean(raw)
     directions = np.array([-1 if f.startswith('-') else 1 for f in cfg.factors])
     x *= directions
@@ -83,6 +83,10 @@ def stock_block(raw, eligible, cfg, state=None):
         last = np.where(ok, t+offset, last)
     if state is not None:
         state.update(last=last, previous=previous, offset=offset+x.shape[1])
+    if compact:
+        names = [f'{c}__{f}' for c in ('value', 'valid', 'gap', 'never') for f in cfg.factors]
+        values = np.concatenate((np.nan_to_num(z), np.isfinite(z), gap, never), axis=-1)
+        return values[:, :, None, :].astype('float32'), names, x
     dz, _ = cross_section(delta, eligible, cfg)
     channels = (np.nan_to_num(z), np.isfinite(z), observed, gap, never,
                 np.nan_to_num(dz), np.isfinite(dz), np.zeros_like(x),

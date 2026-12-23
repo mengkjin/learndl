@@ -62,6 +62,8 @@ FACTOR_SEQUENCE_MODULES = {
     'factorseq_gate': 'FactorValueGate',
 }
 
+NN_MODULES.update({name: f'factor_sequence.{constructor}' for name, constructor in FACTOR_SEQUENCE_MODULES.items()})
+
 BOOST_MODULES = {
     'ada': 'ada.AdaBoost',
     'lgbm': 'lgbm.Lgbm',
@@ -104,9 +106,6 @@ class _ConstructorMap(Mapping[str, type]):
 _NN_ENTRIES = {
     name: (f'src.res.algo.nn.model.{path}', 'torch.nn.Module')
     for name, path in NN_MODULES.items()
-} | {
-    name: (f'src.res.algo.nn.model.factor_sequence.{constructor}', 'torch.nn.Module')
-    for name, constructor in FACTOR_SEQUENCE_MODULES.items()
 }
 _BOOST_ENTRIES = {
     name: (f'src.res.algo.boost.booster.{path}', 'src.res.algo.boost.util.basic_model.BasicBoostModel')

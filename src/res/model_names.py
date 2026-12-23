@@ -5,7 +5,7 @@ import json
 import re
 
 from src.proj.bases.enums.research import ModuleType
-from src.res.algo.registry import BOOST_MODULES, FACTOR_SEQUENCE_MODULES, NN_MODULES
+from src.res.algo.registry import BOOST_MODULES, NN_MODULES
 
 __all__ = [
     "split_digits_suffix",
@@ -101,7 +101,7 @@ def model_module_type(module_name: str) -> ModuleType:
     else:
         if module_name in BOOST_MODULES:
             return ModuleType.BOOST
-        if module_name in NN_MODULES or module_name in FACTOR_SEQUENCE_MODULES:
+        if module_name in NN_MODULES:
             return ModuleType.NN
         return check_null_module_type(module_name)
 

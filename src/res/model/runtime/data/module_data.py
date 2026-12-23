@@ -62,7 +62,7 @@ class ModuleDataConfig:
 
     @property
     def fit_for_cache(self):
-        return (self.factor_sequence_dataset is None and bool(self.data_type_list) and
+        return (self.factor_sequence_dataset is None and 'factorseq' not in self.data_type_list and bool(self.data_type_list) and
             self.filter_secid is None and
             self.filter_date is None and
             self.use_data in ['fit' , 'both']
@@ -163,10 +163,10 @@ class ModuleData(Base.BoundLogger):
         )
         if factor_sequence_label_snapshot and (not factor_sequence_dataset or config.y_labels != ["std_lag1_10"]):
             raise ValueError("Graph label snapshot requires a factor-sequence dataset and std_lag1_10")
-        if factor_sequence_dataset:
+        if factor_sequence_dataset or 'factorseq' in config.data_type_list:
             from src.data.preprocess.factor_sequence.schema import KEYS
             streams = set(config.data_type_list)
-            compact_subset = factor_sequence_view == "compact" and streams in (
+            compact_subset = (not factor_sequence_dataset or factor_sequence_view == "compact") and streams in (
                 {"factorseq"}, {"factorseq", "factorperf"},
             )
             if streams != set(KEYS) and not compact_subset:
@@ -306,6 +306,9 @@ class ModuleData(Base.BoundLogger):
             if self.use_data == "fit"
             else CALENDAR.updated()
         )
+        if 'factorseq' in self.data_type_list:
+            from src.data.preprocess.factor_sequence.daily import START
+            start = CALENDAR.td(end, -119).td if self.use_data == 'predict' else START
         if 'alpha158' in self.data_type_list:
             from src.data.update.custom.alpha158 import Alpha158Updater
             start = max(start, Alpha158Updater.START_DATE)
@@ -375,6 +378,8 @@ class ModuleData(Base.BoundLogger):
         use_prices = (self.config.use_day_universe or self.config.require_observed_risk
                       or {'day', 'market63'}.issubset(self.data_type_list))
         price_key = next((k for k in ('alpha158', 'dayohlcv') if k in self.data_type_list), 'day')
+        if 'factorseq' in self.data_type_list and not self.config.factor_sequence_dataset:
+            price_key = 'factorseq'
         price_grid = self.load_one(price_key, dates=date) if use_prices or price_key != 'day' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)
         sources = {}
@@ -426,9 +431,22 @@ class ModuleData(Base.BoundLogger):
                 if not block.initiated or block.shape != (1, len(date), 1, 63) or not np.array_equal(block.date, date):
                     raise ValueError('market63 requires one shared 63-feature row per requested date')
                 continue
-            if key in ('factorseq', 'factorperf', 'factormarket'):
-                from src.data.preprocess.factor_sequence.processors import load_block
-                self.blocks[key] = load_block(self.config.factor_sequence_dataset, key, date, secid, view=self.config.factor_sequence_view)
+            if key in ('factorperf', 'factormarket'):
+                if block.shape[:3] != (1, len(date), 1) or not np.array_equal(block.date, date):
+                    raise ValueError(f'{key} requires one shared row per requested date')
+                continue
+            if key == 'factorseq':
+                block = block.align_secid_date(secid, date, inplace=True)
+                # Listings absent from earlier shards have no prior observations.
+                for chunk in block.values.split(128, dim=0):
+                    holes = ~torch.isfinite(chunk).any(dim=-1)
+                    if holes.any():
+                        chunk.nan_to_num_(nan=0., posinf=0., neginf=0.)
+                        compact = block.shape[-1] == 132 or self.config.factor_sequence_view == 'compact'
+                        n = block.shape[-1] // (4 if compact else 10)
+                        col = (3 if compact else 4) * n
+                        chunk[..., col:col+n].masked_fill_(holes[..., None], 1.)
+                self.blocks[key] = block
                 continue
             if (
                 key == 'market' and block.initiated and len(block.secid) == 1
@@ -491,7 +509,7 @@ class ModuleData(Base.BoundLogger):
                             and int(requested.min()) >= self.resume_bounds[0] and int(requested.max()) <= self.resume_bounds[1])
         type = "predict" if self.use_data == "predict" or in_resume_window else "fit"
         vb_level = kwargs.pop('vb_level', self.vb_level + 2)
-        if key in ('factorseq','factorperf','factormarket'):
+        if self.config.factor_sequence_dataset and key in ('factorseq','factorperf','factormarket'):
             kwargs = {**kwargs, 'dataset': self.config.factor_sequence_dataset, 'view': self.config.factor_sequence_view}
         block = PrePros.get_processor(key, type, self.indent + 1, vb_level).load(dates, secid=secid, **kwargs)
         return block
@@ -628,7 +646,9 @@ class ModuleData(Base.BoundLogger):
             return min(max(dates, default=int(ready[-1])), int(ready[-1]))
         if len(dates) == 0:
             return None
-        return CALENDAR.td(max(dates), backward=True).as_int()
+        # Standard FactorSeq streams are required together, including on incremental tests.
+        through = min(dates) if 'factorseq' in data_type_list else max(dates)
+        return CALENDAR.td(through, backward=True).as_int()
 
 
 class SecidFilter:

@@ -40,7 +40,7 @@
 
 ## 架构与代码优化
 
-- **FactorSeq 标准化迁移**。将 33 个因子的日度产出纳入常规更新，独立构建市场数据块，接入 V4 Graph 和 V5 Events 的非生产跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
+- **FactorSeq 标准化迁移**。~~33 个输入日更、市场块、股票与表现处理器、常规滚动配置~~。待服务器完成股票块验收、旧构建归档和 V4 Graph／V5 Events 首训、续测及非生产 Top 50 跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
 - **拆分 Project Console 请求入口**。下一次相关功能改动时，逐步将 `experiments.py` 中的页面组装、服务代理和 API 路由拆到各自模块。[当前入口](src/api/learndl_monitor/experiments.py)
 
 ## 待真机或实网验收

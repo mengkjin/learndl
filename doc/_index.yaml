@@ -136,6 +136,9 @@
     - configs/automation/continuous.yaml
     - src/data/preprocess/factor_sequence/
     - src/ops/maintenance_jobs/citic_industry.py
+    - src/ops/maintenance_jobs/factor_sequence.py
+    - configs/schedule/current/factorseq/
+    - src/res/algo/nn/model/factor_sequence/
     - src/res/factor/defs/market/level0/market/event.py
 
 - doc: doc/workflows/financial_pit_review.md

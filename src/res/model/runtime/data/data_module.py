@@ -141,7 +141,7 @@ class DataModule(Base.BoundLogger):
                 raise ValueError('market63 requires one shared row at the signal date')
         if 'alpha158' in self.input_keys_data and self.config.model_module != 'master':
             raise ValueError('Raw alpha158 rows require MASTER cross-sectional scaling')
-        if self.config.Param.get('input.factor_sequence.dataset'):
+        if 'factorseq' in self.input_keys_data:
             keys = tuple(self.input_keys)
             if keys not in (
                 ('factorseq',), ('factorseq', 'factorperf'), ('factorseq', 'factorperf', 'factormarket')
@@ -599,7 +599,8 @@ class DataModule(Base.BoundLogger):
         assert all(x == self.y_std.shape[:2] for x in x_shapes) , (x_shapes , self.y_std.shape)
 
         x_input = self.data_operator.model_x_input(x_full)
-        check_targets = (self.is_fitting and not master) or ('factorseq' in x_full and self.stage == 'test')
+        check_targets = (self.is_fitting and not master) or (
+            'factorseq' in x_full and self.stage == 'test' and self.config.Param.get('input.factor_sequence.dataset'))
         y_to_check = self.y_std if check_targets else None
 
         eff_mask = self.data_operator.effective_samples(
@@ -853,7 +854,7 @@ class DataModule(Base.BoundLogger):
             shuf_opt = self.config.shuffle_option if set_key == 'train' else 'static'
             batch_keys : list[str] = []
             for bnum , b_i in enumerate(set_samples):
-                if 'factorseq' in x and len(b_i) <= 50:
+                if 'factorseq' in x and self.config.Param.get('input.factor_sequence.dataset') and len(b_i) <= 50:
                     raise ValueError(f'Factor sequence {set_key} batch {bnum} has at most 50 valid stocks')
                 if len(b_i) == 0:
                     continue

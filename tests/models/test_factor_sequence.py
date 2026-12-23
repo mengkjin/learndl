@@ -208,7 +208,7 @@ class TransformTests(unittest.TestCase):
 
             processor = PrePros.get_processor("factorperf", "fit", vb_level=0)
             assert isinstance(processor, PrePro_factorperf)
-            self.assertFalse(processor.ENABLED)
+            self.assertTrue(processor.ENABLED)
             loaded = processor.load(d["dates"], secid=np.arange(5000), dataset=a)
             torch.testing.assert_close(loaded.values, shared.values)
             stocks = load_block(a, "factorseq", d["dates"], np.array([0, 999]))
