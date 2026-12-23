@@ -170,33 +170,18 @@ class V5ScheduleTests(unittest.TestCase):
         )
         from src.res.model.runtime.config.config import ModelConfig
 
-        def resolve_fixture(source, model, name, mode):
-            self.assertEqual(source, "repaired_20261117")
-            return residual_config("/dataset", name, model, folds, mode)
-
-        with patch(
-            "src.res.model.experiment.factor_sequence.worklist.resolve_schedule",
-            side_effect=resolve_fixture,
-        ):
-            config_v5 = ModelConfig(
-                schedule_name="factorseq_v5_graph_market_events",
-                stage=0,
-                override={"env.short_test": False},
-            )
-            config_probe = ModelConfig(
-                schedule_name="factorseq_v4_graph_lr_probe",
-                stage=1,
-                override={"env.short_test": False},
-            )
+        config_v5 = ModelConfig(
+            schedule_name="factorseq_v5_events_tracking", stage=0, override={"env.short_test": False}
+        )
+        config_probe = ModelConfig(
+            schedule_name="factorseq_v4_graph_lr_probe_tracking", stage=1, override={"env.short_test": False}
+        )
         self.assertEqual(config_v5.seq_lens, v5["input.sequence.lens"])
         self.assertEqual(config_v5.trainer_learn_rate["base"], 0.001)
         self.assertEqual(config_probe.trainer_learn_rate["base"], 0.0003)
         config_probe.parser_stage(1)
         self.assertEqual(config_probe.queue_of_stages, ["data", "fit"])
-        self.assertEqual(
-            config_probe.Param.get("train.factor_sequence.fit_nodes"),
-            list(GRAPH_LR_PROBE_NODES),
-        )
+        self.assertFalse(config_probe.Param.get("train.factor_sequence.fit_nodes"))
         config = SimpleNamespace(Param=probe, queue_of_stages=["data", "fit"])
         loaded = np.array([dates[0], *[d + 1 for d in dates]])
         with (

@@ -199,20 +199,32 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
 
     shards = []
     fixed_targets = {}
+    shard_versions: list[str] = []
     hooks.display('prepare_shards', 0, len(plan), 'shards')
     for done, (path, dates_part) in enumerate(plan, 1):
         unit = f'{item}/{path.stem}'
         hooks.checkpoint(unit)
         fixed_targets[unit] = (dates_part[0], dates_part[-1])
         record = job.read(stage, unit)
+        if key in ('factorseq', 'factorperf'):
+            from .factor_sequence.daily import shard_version
+            previous = shard_versions[-1] if shard_versions else ''
+            version = shard_version(key, list(dates_part), previous)
+            shard_versions.append(version)
+            if job.read(stage, f'{unit}/inputs') != version:
+                record = None
         if record is None or (record and not path.is_dir()):
-            block = processor.pre_process(dates_part[0], dates_part[-1])
+            # Seed causal observation ages from the last durable shard, including after restart.
+            options = {'previous_shard': shards[-1]} if key == 'factorseq' and shards else {}
+            block = processor.pre_process(dates_part[0], dates_part[-1], **options)
             record = not block.empty
             if record:
                 job.check_space(path.parent, block.values.numel() * block.values.element_size() + (1 << 20),
                                 operation=f'DataBlock {item} {dates_part[0]}–{dates_part[-1]}')
                 Save.mmap(block.values, path, index={'date': block.date, 'secid': block.secid,
                                                     'feature': block.feature})
+            if shard_versions:
+                job.mark(stage, f'{unit}/inputs', shard_versions[-1])
             job.mark(stage, unit, record)
             Logger.stdout(f'Maintenance DataBlock {item}: prepared through {dates_part[-1]}')
             hooks.progress(done, f'{done} DataBlock shards verified or prepared')
@@ -243,6 +255,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     finished_bundle = ArrayMemoryMap(canonical)
     # Older scoped layouts could retain copy receipts across a truncated bundle.
     layout = {'version': 3 if job.prefix else 2, 'bounds': bounds, 'shape': list(shape)}
+    if shard_versions:
+        layout.update(inputs=sha256(''.join(shard_versions).encode()).hexdigest())
     if repair_bounds is not None:
         layout.update(live=live_identity, fixed=True,
                       coordinates={axis: sha256(np.ascontiguousarray(index.astype(str)).tobytes()).hexdigest()

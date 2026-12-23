@@ -24,16 +24,18 @@ class FactorSequence(nn.Module):
                  use_market=True, gate_scale=.5, **kwargs):
         super().__init__()
         dims = [input_dim] if isinstance(input_dim, int) else list(input_dim)
-        if len(dims) != 3 or dims[0] % len(CHANNELS):
+        channels = ('value', 'valid', 'gap', 'never') if dims and dims[0] == 132 else CHANNELS
+        stock_only = self.mode in ('mlp', 'mask', 'gru') and len(dims) == 1
+        if (not stock_only and len(dims) != 3) or dims[0] % len(channels):
             raise ValueError('Expected factorseq/factorperf/factormarket in that order')
         self.input_dim = dims
-        self.factor_count = dims[0]//len(CHANNELS)
+        self.factor_count = dims[0]//len(channels)
         self.use_performance, self.use_market = use_performance, use_market
         self.modulation = modulation
         if not 0 < gate_scale < 1:
             raise ValueError('gate_scale must keep the residual factor gate positive')
         self.gate_scale = gate_scale
-        self.diagnostic_indices = [c*self.factor_count+k for c,n in enumerate(CHANNELS)
+        self.diagnostic_indices = [c*self.factor_count+k for c,n in enumerate(channels)
                                    if n in DIAGNOSTIC for k in range(self.factor_count)]
         if self.mode in ('mlp','mask'):
             width = dims[0] if self.mode == 'mlp' else len(self.diagnostic_indices)
@@ -72,13 +74,12 @@ class FactorSequence(nn.Module):
         return torch.cat((stock[...,:self.factor_count]*gate,stock[...,self.factor_count:]),dim=-1),gate
 
     def forward(self, x):
-        if not isinstance(x,(tuple,list)) or len(x) != 3:
-            raise ValueError('Require three ordered streams')
-        stock,p,m = [v.squeeze(2) if v.ndim == 4 and v.shape[2] == 1 else v for v in x]
-        if any(v.ndim != 3 or v.shape[-1] != d for v,d in zip((stock,p,m),self.input_dim)):
+        streams = list(x) if isinstance(x, (tuple, list)) else [x]
+        streams = [v.squeeze(2) if v.ndim == 4 and v.shape[2] == 1 else v for v in streams]
+        if len(streams) != len(self.input_dim) or any(
+                v.ndim != 3 or v.shape[-1] != d for v, d in zip(streams, self.input_dim)):
             raise ValueError('Invalid stream dimensions')
-        if p.shape[0] != 1 or m.shape[0] != 1 or p.shape[1] != m.shape[1]:
-            raise ValueError('Context must be shared by a single-date batch with identical calendars')
+        stock = streams[0]
         if self.mode == 'mlp':
             hidden = self.head(stock[:,-1])
         elif self.mode == 'mask':
@@ -87,6 +88,9 @@ class FactorSequence(nn.Module):
             z = self.project(stock)
             context = None
             if self.mode in ('m1','m2','gate'):
+                p, m = streams[1:]
+                if p.shape[0] != 1 or m.shape[0] != 1 or p.shape[1] != m.shape[1]:
+                    raise ValueError('Context must be shared by a single-date batch with identical calendars')
                 ph = self.performance(p)[0]
                 mh = self.market(m)[0]
                 # A disabled branch contributes no bias/hidden-state information either.
@@ -139,6 +143,8 @@ CATALOG = {name: {'status':'implemented','version':1,'mode':model.mode,
                   'config':f'configs/algo/nn/{name}.yaml',
                   'experiment':'configs/experience/model/factor_sequence/README.md'}
            for name,model in MODELS.items()}
+for _name in ('factorseq_mlp', 'factorseq_gru', 'factorseq_mask'):
+    CATALOG[_name].update(streams=['factorseq'], windows=[60 if _name == 'factorseq_gru' else 1], shared_streams=[])
 CATALOG['factorseq_residual'].update(version=2, channels=['value','valid','gap','never'])
 CATALOG['factorseq_residual']['variants'] = {
     'contextual_v4': {
@@ -176,13 +182,13 @@ CATALOG['factorseq_contextual_v4'].update(
     windows=[60, 60], shared_streams=['factorperf'],
     defaults={'hidden_dim':32,'rnn_layers':2,'dropout':.1,'context_dropout':.1,
               'min_observations':20,'context_penalty':.01},
-    variants={variant: {'parameters': count, 'schedule': f'factorseq_v4_{variant}'}
+    variants={variant: {'parameters': count, 'schedule': f'factorseq_v4_{variant}_tracking'}
               for variant, count in [('shared', 23979), ('private', 28003), ('graph', 24975)]},
     experiment='configs/experience/model/factor_sequence/contextual_v4_sequence.md')
 CATALOG['factorseq_contextual_v5'].update(
     version=5, mode='market', windows=[60, 60, 1],
     defaults=CATALOG['factorseq_contextual_v4']['defaults'].copy(),
-    variants={variant: {'parameters': count, 'schedule': f'factorseq_v5_graph_{variant}'}
+    variants={variant: {'parameters': count, 'schedule': f'factorseq_v5_{variant.removeprefix("market_")}_tracking'}
               for variant, count in [('market', 25141), ('market_events', 25186)]},
     experiment='configs/experience/model/factor_sequence/contextual_v5.md')
 CATALOG['factorseq_gate'].update(gate_target='factor levels only',

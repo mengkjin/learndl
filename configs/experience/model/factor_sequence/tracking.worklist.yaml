@@ -1,0 +1,14 @@
+# Dormant template. Keep outside configs/schedule/worklists until training is approved.
+fit:
+  - name: factorseq_v4_graph_tracking
+    after_maintenance: factorseq_stock_blocks
+  - name: factorseq_v5_events_tracking
+    after: factorseq_v4_graph_tracking
+    after_maintenance: factorseq_tracking_ready
+mode: sparse
+lifecycle: {step: 2}
+stage: 0
+short_test: false
+resume: false
+force: false
+rerun_mark: 1

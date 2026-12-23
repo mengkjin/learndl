@@ -80,6 +80,144 @@ class MailNotificationTest(unittest.TestCase):
             self.assertEqual(self.smtp.call_count, 2)
             self.assertEqual(len(self.records()), 2)
 
+    def test_clean_git_publish_and_patch_success_only_archive(self):
+        from src.ops.scheduling import git_update
+
+        with (patch.object(git_update, 'runtime_dir', return_value=self.root / 'runtime'),
+              patch('src.proj.PATH', SimpleNamespace(email_outbox=self.outbox))):
+            result = dict(before='a' * 40, after='b' * 40, follow_up=['Watchdog installation: current'])
+            key = git_update.queue_update_email(result, self.root)
+            git_update._publish_verified_update(self.root, result, result['after'])
+            item, = self.received()
+            self.assertEqual(item['metadata']['smtp_status'], 'disabled')
+            self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+            success = dict(kind='version_patch_success', patches=['a'], host='server', commit_hash='head',
+                           finished_at=1, source_version='1', target_version='2', attempts_dir='attempts')
+            with git_update._mail_store().connect() as db:
+                db.execute('INSERT INTO git_update_mail VALUES (?,?,0)', ('success', json.dumps(success)))
+            self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id='success'))
+            self.smtp.assert_not_called()
+            for index, follow_up in enumerate([['Watchdog installation: authorization required'],
+                                               ['dependency change', 'Watchdog installation: current']]):
+                key = git_update.queue_update_email(dict(result, after=str(index) * 40, follow_up=follow_up), self.root)
+                self.assertTrue(git_update.deliver_update_emails(Email.send, notice_id=key))
+            self.assertEqual(self.smtp.call_count, 2)
+            self.assertEqual(len(self.records()), 4)
+
+    def test_policy_uses_actual_task_result_and_keeps_original_attachments(self):
+        report = self.root / 'result.html'
+        report.write_bytes(b'task html')
+        original = self.root / 'analysis.csv'
+        original.write_bytes(b'original analysis')
+        for index, (task_name, status, recipient, archive) in enumerate([
+            ('train_schedule_model', 'Success', None, True),
+            ('resume_testing', 'Success', None, True),
+            ('train_rl_experiment', 'Success', None, True),
+            ('production_model_update', 'Success', None, True),
+            ('train_schedule_model', 'Error', None, False),
+            ('train_rl_experiment', 'Success', 'external@example.test', False),
+            ('daily_update', 'Success', None, False),
+            ('weekly_update', 'Success', None, False),
+            ('new_script', 'Success', None, False),
+        ]):
+            task = AutoRunTask(task_name, email=True, email_recipient=recipient)
+            task.status = status
+            task.end_time = datetime.now()
+            task.task_run_id = f'task-{index}'
+            task.exit_message = 'result summary'
+            task.exit_files = [report]
+            setattr(task, '_mail_original', [(original.name, original)])
+            if task_name == 'train_rl_experiment' and archive:
+                task.email_sender = Mock(side_effect=AssertionError('custom SMTP should be bypassed'))
+            token = CURRENT_TASK.set(task)
+            try:
+                with patch('src.ops.scheduling.runtime.record_script_email') as receipt:
+                    task.send_email()
+                self.assertEqual(receipt.called, not archive)
+                self.assertEqual(self.smtp.called, not archive)
+                self.smtp.reset_mock()
+            finally:
+                CURRENT_TASK.reset(token)
+        self.assertEqual(self.run_archive_worker()['published'], 9)
+        rows = self.received()
+        self.assertEqual(len(rows), 9)
+        for row in rows:
+            metadata = row['metadata']
+            self.assertEqual(metadata['notification_id'], metadata['task_run_id'])
+            self.assertEqual({path.read_bytes() for _, path in row['files'][2:]}, {b'task html', b'original analysis'})
+            self.assertIn('result summary', row['files'][0][1].read_text())
+        self.assertEqual(sum(row['metadata']['smtp_status'] == 'disabled' for row in rows), 4)
+
+    def test_scheduler_archive_failure_retries_and_abnormal_finish_still_sends(self):
+        from src.ops.scheduling import runtime
+
+        store = runtime.RunStore(self.root / 'runs.sqlite')
+        run = dict(id='legacy', task='sample', owner='idle_worklist', phase='running',
+                   started_at=1, timeout_seconds=None)
+        store.put(run)
+        store.event(run, 'started', 'started')
+        with (patch('src.ops.tasks.task.TaskDatabase'), patch('src.ops.scheduling.idle_worklist.settings', return_value={}),
+              patch('src.ops.scheduling.recovery.recovery_plan', return_value={})):
+            with patch.object(Email, 'retain_notification', return_value=None):
+                self.assertFalse(runtime.deliver_timeout_events(Email.send, store))
+            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            for kind in ('production_waiting', 'production_training'):
+                store.event(run, kind, kind)
+            complete = dict(run, phase='complete', returncode=0)
+            store.put(complete)
+            store.event(complete, 'finished', 'done')
+            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            self.smtp.assert_not_called()
+            self.assertFalse(Email._pending_outbox())
+            self.assertEqual(len(self.records()), 4)
+            failed = dict(run, id='failure', phase='error', returncode=1)
+            store.put(failed)
+            store.event(failed, 'finished', 'error')
+            store.event(run, 'production_finished', 'batch summary')
+            self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+            self.assertEqual(self.smtp.call_count, 2)
+            self.assertEqual(self.run_archive_worker()['published'], 6)
+
+    def test_existing_smtp_intent_survives_archive_only_change(self):
+        self.assertTrue(Email.retain_notification(Email.message('Original', 'First'), notification_id='prior'))
+        self.assertTrue(Email.send('Rebuilt', 'Later', delivery_id='prior', queue_on_failure=False, archive_only=True))
+        self.smtp.assert_called_once()
+        self.assertEqual(self.run_archive_worker()['published'], 1)
+        item, = self.received()
+        self.assertIn('Original', item['label'])
+        self.assertEqual(item['metadata']['smtp_status'], 'sent')
+
+    def test_model_update_batches_installation_and_operator_stop(self):
+        from src.ops.scheduling import install_request, model_update_notifications, runtime
+
+        store = runtime.RunStore(self.root / 'runs.sqlite')
+        config = dict(id='update', task='test', owner='idle_worklist', task_kind='non_production_model_update',
+                      model_update_work_id='work', phase='complete', finished_at=1)
+        model_update_notifications.finish(store, config, {'script_outcome': 'success'}, 'done')
+        model_update_notifications.scan_finished(store)
+        model_update_notifications.record_input_issues(store, {
+            'model': 'test', 'build': 'different', 'input_issues': [{'code': 'missing_source'}]})
+        log = self.root / 'stopped.log'
+        log.write_text('shutdown')
+        store.event(dict(id='stop', task='test', finished_at=1, pid=123,
+                         operator_crash_logs={'test': [str(log)]}), runtime.OPERATOR_STOP_EVENT, 'stopped')
+        self.assertTrue(runtime.deliver_timeout_events(Email.send, store))
+        with patch.object(install_request, 'directory', return_value=self.root / 'installation'):
+            for phase in ('success', 'failed'):
+                install_request.save({'id': phase, 'phase': phase})
+                self.assertTrue(install_request.deliver(Email.send))
+                self.assertTrue(install_request.current()['notified'])
+        self.assertEqual(self.smtp.call_count, 2)
+        self.assertEqual(self.run_archive_worker()['published'], 5)
+        rows = self.received()
+        stopped, = [row for row in rows if 'Stopped by operator' in row['label']]
+        self.assertEqual(stopped['files'][2][1].read_text(), 'shutdown')
+        self.assertEqual(stopped['metadata']['smtp_status'], 'disabled')
+        updates = {m['status']: m['smtp_status'] for m in (row['metadata'] for row in rows)
+                   if m['task'] == 'non_production_model_update'}
+        self.assertEqual(updates, {'success': 'disabled', 'error': 'sent'})
+
     def test_autofix_failure_retains_original_and_worker_recovers_after_publisher_failure(self):
         original = self.root / 'report.pdf'
         original.write_bytes(b'original attachment')

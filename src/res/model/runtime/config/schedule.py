@@ -57,6 +57,8 @@ class ScheduleConfig(Base.BoundLogger , Base.CacheProps):
         manifest = None
         config = get_config_dict(path)
         if source := config.get('factor_sequence_source'):
+            if not saved and (path is None or not path.is_relative_to(PATH.sched_archive)):
+                raise ValueError('Frozen FactorSeq declarations are archive-only. Use a standard tracking schedule.')
             from src.res.model.experiment.factor_sequence.worklist import resolve_schedule
             config = get_config_dict(resolve_schedule(
                 source, config['model.module'], schedule_stem(schedule_name) if schedule_name else None,

@@ -321,6 +321,8 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
   服务器更新时用新版 `scripts/_miscellaneous/startup_notifier.py` 替换该副本，保留原服务的权限和环境配置。
 - `ScriptTool` 原有邮件通知默认同步。脚本头部、装饰器或调用参数可以组合
   `email: false` 和 `mail_sync: true` 生成仅归档通知。`Skipped` 结果始终仅归档。
+  [个人邮件发送规则](../../configs/automation/README.md#邮件归档与实际发送)只调整 SMTP 投递。
+  只归档的通知同样保留 EML、正文、任务附件及交接前的原件，通知记录的 `smtp_status` 为 `disabled`。
   实际发送的邮件始终在服务器留档，
   `mail_sync: false` 关闭其 Syncthing 投递。已有档案继续使用原来的接收目录和控制台。
 - 服务器更新后通过 `doctor` 核对 publisher 配置，再确认现有邮件 worker 正常运行。
@@ -345,7 +347,7 @@ CLI 或控制进程入口（8500）会启动并打开项目控制台（8505）�
   找到模型运行章节，并从模型预览与「项目管理 → 服务维护」中的实例列表打开同一个 TensorBoard 或 Optuna 标签。
 
 自动 Git 快进更新由新进程核对提交后、执行版本迁移前，优先将该次 Git 通知发布到 Syncthing 共享目录。
-SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通知仅更新本机 SMTP 状态。
+安装已是最新且无其他后续事项时只归档。需要发信时，SMTP 由原通知队列按同一投递 ID 独立重试。已提前留存的通知仅更新本机 SMTP 状态。
 共享目录临时不可用时，已有的归档 worker 会重试。接收端的到达时间仍取决于 Syncthing 同步和导入周期。
 
 ### 日更 trading_ports 附件交付

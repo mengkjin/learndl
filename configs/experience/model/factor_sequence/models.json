@@ -4,19 +4,12 @@
     "version": 1,
     "mode": "mlp",
     "streams": [
-      "factorseq",
-      "factorperf",
-      "factormarket"
+      "factorseq"
     ],
     "windows": [
-      60,
-      120,
-      120
+      1
     ],
-    "shared_streams": [
-      "factorperf",
-      "factormarket"
-    ],
+    "shared_streams": [],
     "defaults": {
       "hidden_dim": 32,
       "rnn_layers": 2,
@@ -31,19 +24,12 @@
     "version": 1,
     "mode": "gru",
     "streams": [
-      "factorseq",
-      "factorperf",
-      "factormarket"
+      "factorseq"
     ],
     "windows": [
-      60,
-      120,
-      120
+      60
     ],
-    "shared_streams": [
-      "factorperf",
-      "factormarket"
-    ],
+    "shared_streams": [],
     "defaults": {
       "hidden_dim": 32,
       "rnn_layers": 2,
@@ -112,19 +98,12 @@
     "version": 1,
     "mode": "mask",
     "streams": [
-      "factorseq",
-      "factorperf",
-      "factormarket"
+      "factorseq"
     ],
     "windows": [
-      60,
-      120,
-      120
+      1
     ],
-    "shared_streams": [
-      "factorperf",
-      "factormarket"
-    ],
+    "shared_streams": [],
     "defaults": {
       "hidden_dim": 32,
       "rnn_layers": 2,
@@ -278,15 +257,15 @@
     "variants": {
       "shared": {
         "parameters": 23979,
-        "schedule": "configs/schedule/current/factorseq_v4_shared.yaml"
+        "schedule": "configs/schedule/current/factorseq/factorseq_v4_shared_tracking.yaml"
       },
       "private": {
         "parameters": 28003,
-        "schedule": "configs/schedule/current/factorseq_v4_private.yaml"
+        "schedule": "configs/schedule/current/factorseq/factorseq_v4_private_tracking.yaml"
       },
       "graph": {
         "parameters": 24975,
-        "schedule": "configs/schedule/current/factorseq_v4_graph.yaml"
+        "schedule": "configs/schedule/current/factorseq/factorseq_v4_graph_tracking.yaml"
       }
     }
   },
@@ -312,11 +291,11 @@
     "variants": {
       "market": {
         "parameters": 25141,
-        "schedule": "configs/schedule/current/factorseq/factorseq_v5_graph_market.yaml"
+        "schedule": "configs/schedule/current/factorseq/factorseq_v5_market_tracking.yaml"
       },
       "market_events": {
         "parameters": 25186,
-        "schedule": "configs/schedule/current/factorseq/factorseq_v5_graph_market_events.yaml"
+        "schedule": "configs/schedule/current/factorseq/factorseq_v5_events_tracking.yaml"
       }
     }
   }

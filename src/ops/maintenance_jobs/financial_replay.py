@@ -603,8 +603,28 @@ def _execute(db, guard, reserve, revision):
     def blocks(ledger):
         targets = ledger.read('scope', 'blocks')
         if targets is None:
+            from src.data.preprocess.factor_sequence.schema import FACTORS
+
+            # A changed exposure or daily factor also changes next-session IC/spread.
+            # Refresh stock ages through the tail as 'never' may change indefinitely.
+            revised = set(by_category['style'])
+            for factor in FACTORS:
+                revised.update(changed.get(factor.lstrip('+-'), ()))
             targets = {}
             for frame in _FRAMES:
+                if revised:
+                    for key in ('factorseq', 'factorperf'):
+                        guard(item=f'inventory/{frame}/{key}')
+                        with DataBlock.preprocess_lock(key, frame):
+                            if not DataBlock.path_preprocess(key, frame).exists():
+                                continue  # The initial build waits for this task.
+                            live = set(map(int, DataBlock.preprocess_dates(key, frame)))
+                        if key == 'factorseq':
+                            affected = {d for d in live if d >= min(revised)}
+                        else:
+                            affected = {int(CALENDAR.td(d, 1)) for d in revised} & live
+                        if affected:
+                            targets[f'{frame}/{key}'] = sorted(affected)
                 carried: dict[str, set[int]] = {}
                 for inventory in (manifest, free_manifest):
                     for name, dates in inventory.get('pending_blocks', {}).items():

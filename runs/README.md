@@ -8,34 +8,9 @@
 
 在项目根目录使用 `.venv/bin/python -m runs.check_project`。入口运行 unittest、浏览器脚本的 Node 语法检查、Ruff、Pyright 和 Python 模块声明检查。各项检查均会运行，任一项失败即返回非零。可用 `--tests tests.factors.test_factor_groups` 只筛选 Python 测试范围。
 
-## 手动训练六个因子时序模型
+## FactorSeq 标准入口
 
-六个 `factorseq_*_verify` 已直接登记到 `configs/schedule/worklist.yaml`，由普通闲时训练启动，无需准备脚本。对应 schedule 在训练启动时读取服务器 `results/custom/factor_sequence/20261031_factor_sequence_verify_01` 的已审计数据和冻结历史切分，每个候选一个模型根目录，固定种子 17、每期 3 epoch。缺少源数据、审计或切分时明确失败。日期沿用该运行，不自动延长至今天。已有其他 worklist 项保留。
-
-以下是另行手动运行整套验证的旧入口，worklist 路线不需要执行：
-
-在服务器项目根目录运行：
-
-```bash
-bash runs/train_factor_sequence.sh
-```
-
-默认从 2017 年验证到最新成熟标签，按服务器发现的最早因子日期加载历史。
-先运行离线测试、数据构建、审计，再依次训练 MLP、GRU、M1、M2、Mask、Gate。
-默认固定种子 17，每个历史训练周期 3 epoch；这是流程验证预算。
-所有训练复用 `2_schedule_model.py`，每个候选模型一个根目录，邮件沿用普通 schedule 的完整模型训练结果粒度。
-任一步失败即停止，日志及配置保存在 `results/custom/factor_sequence/<run_id>/`；本入口不删除旧目录，不重试旧 autofix，也不修改 worklist。
-
-脚本前台执行；远程长时间运行可在 tmux 会话内启动。可选参数：
-
-```bash
-bash runs/train_factor_sequence.sh --run-id fs_manual_20261105
-bash runs/train_factor_sequence.sh --resume-from fs_manual_20261105
-bash runs/train_factor_sequence.sh --help
-```
-
-每次执行使用新的 run ID（省略则自动生成）。`--resume-from` 仅接受新版 `schedule_model` 流程的已有运行，复用其数据、日期和已完成模型；不能接旧版逐折运行。
-邮件默认启用，也可传 `--recipient` 或 `--no-email`。本入口固定六个候选，不接受会扩大任务数的 `--research`、`--ablations`。
+在 Train Schedule Model 中使用 `factorseq_v4_graph_tracking` 和 `factorseq_v5_events_tracking`。训练前核对[迁移验收和启用顺序](../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)。闲时清单目前只是模板。旧 `train_factor_sequence.sh` 仅供追溯早期实验，不能用于新跟踪构建。
 
 ## 项目磁盘占用报告
 

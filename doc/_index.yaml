@@ -136,6 +136,9 @@
     - configs/automation/continuous.yaml
     - src/data/preprocess/factor_sequence/
     - src/ops/maintenance_jobs/citic_industry.py
+    - src/ops/maintenance_jobs/factor_sequence.py
+    - configs/schedule/current/factorseq/
+    - src/res/algo/nn/model/factor_sequence/
     - src/res/factor/defs/market/level0/market/event.py
 
 - doc: doc/workflows/financial_pit_review.md
@@ -350,6 +353,15 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/ops/mail_policy.py
+    - src/ops/maintenance_work.py
+    - src/ops/tasks/autorun.py
+    - src/ops/scheduling/git_update.py
+    - src/ops/scheduling/model_update_notifications.py
+    - src/ops/scheduling/runtime.py
+    - src/proj/util/web/emailer.py
+    - tests/automation/test_mail_notifications.py
+    - tests/automation/test_maintenance_reporting.py
     - runs/migrate_training_queue_v3.py
     - src/ops/scheduling/cutover_calendar.py
     - src/ops/scheduling/pause_state.py
@@ -373,6 +385,13 @@
     - src/ops/scheduling/task_pause.py
     - src/ops/scheduling/training_maintenance.py
     - src/ops/rollback/transaction.py
+
+- doc: runs/artifact_exchange/README.md
+  sources:
+    - src/ops/mail_policy.py
+    - src/ops/artifact_exchange/mail_archive.py
+    - src/ops/artifact_exchange/mail_spool.py
+    - src/proj/util/web/emailer.py
 
 - doc: doc/workflows/daily_update.md
   sources:
@@ -408,6 +427,7 @@
 - doc: doc/workflows/training_run.md
   sources:
     - src/res/model/runtime/config/
+
     - src/res/model/runtime/training_history.py
     - src/res/model/runtime/storage/checkpoint.py
     - scripts/2_data/0_train_data.py

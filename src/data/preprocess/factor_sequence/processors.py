@@ -1,4 +1,4 @@
-"""Load FactorSeq experiments and build the standard shared market DataBlock."""
+"""Standard FactorSeq DataBlocks and read-only access to historical experiments."""
 from __future__ import annotations
 
 __all__ = [
@@ -18,6 +18,7 @@ from .schema import EVENTS, KEYS, SHARED_KEYS, STOCK_CHANNELS
 from .bundle import load as load_manifest
 from .context_audit import MARKET_NAMES, RISK_NAMES, candidate_market
 from .numeric import pack
+from . import daily
 
 
 def load_block(dataset, key, dates=None, secid=None, view="full"):
@@ -77,21 +78,53 @@ def load_block(dataset, key, dates=None, secid=None, view="full"):
     return block
 
 
-class _BundleProcessor(MicellaneousPreProcessor):
-    ENABLED = False  # opt-in experiment; never included in daily bulk updates
-    AllowInactive = True
+class _DailyProcessor(MicellaneousPreProcessor):
+    """Keep missing source partitions local to the affected block."""
 
-    def pre_process(self, *args, **kwargs):
-        raise ValueError('Build all three blocks together with the factor_sequence build stage')
+    fit_start = daily.START
 
-    def load(self, dates=None, secid=None, *, dataset=None, view="full", **kwargs):
-        return load_block(dataset,self.key,dates,secid,view=view)
+    def _build_locked(self, force_build, reconstruct, rollback_date):
+        if self.key != 'factormarket' and not self.dump_exists():
+            self.logger.skipping(f'{self.key}/{self.frame} awaiting factorseq_stock_blocks')
+            return Base.UpdateFlag.SKIPPED
+        try:
+            return super()._build_locked(force_build, reconstruct, rollback_date)
+        except FileNotFoundError as exc:
+            self.logger.warning(f'{self.key}/{self.frame} deferred until source arrives: {exc}')
+            return Base.UpdateFlag.SKIPPED
 
-class PrePro_factorseq(_BundleProcessor):
-    pass
+    def load(self, dates=None, *, secid=None, dataset=None, view='full', **kwargs):
+        if dataset is not None:
+            return load_block(dataset, self.key, dates, secid, view=view)
+        if not self.dump_exists():
+            task = 'factorseq_market_block' if self.key == 'factormarket' else 'factorseq_stock_blocks'
+            raise FileNotFoundError(f'{self.key}/{self.frame} awaiting {task}')
+        block = super().load(dates, secid=secid if self.key == 'factorseq' else None)
+        if list(block.feature) != daily.features(self.key):
+            raise ValueError(f'Incompatible {self.key} feature order')
+        return block
 
-class PrePro_factorperf(_BundleProcessor):
-    pass
+    def save_norm(self, block: DataBlock) -> None:
+        """Already scaled before publication."""
+
+
+class PrePro_factorseq(_DailyProcessor):
+    predict_start = -119
+
+    def pre_process(self, start=None, end=None, *, previous_shard=None, **kwargs):
+        paths = [previous_shard] if previous_shard else []
+        paths.append(DataBlock.path_preprocess(self.key, self.frame))
+        if self.frame == 'predict':
+            paths.append(DataBlock.path_preprocess(self.key, 'fit'))
+        return daily.stocks(start or self.load_start, end or self.load_end, paths)
+
+
+class PrePro_factorperf(_DailyProcessor):
+    predict_start = -119
+
+    def pre_process(self, start=None, end=None, **kwargs):
+        return daily.performance(start or self.load_start, end or self.load_end)
+
 
 def _dated_source(frame: pd.DataFrame, key: str) -> pd.DataFrame:
     if frame.empty:
@@ -102,7 +135,7 @@ def _dated_source(frame: pd.DataFrame, key: str) -> pd.DataFrame:
     return frame.set_index(dates.astype(int)).sort_index()
 
 
-class PrePro_factormarket(MicellaneousPreProcessor):
+class PrePro_factormarket(_DailyProcessor):
     """Store causal market context once per trade date with per-channel validity."""
 
     fit_start = 20110101
@@ -121,6 +154,10 @@ class PrePro_factormarket(MicellaneousPreProcessor):
             name: _dated_source(DB.load('market_factor', name, missing_ok=True), 'date')
             for name in EVENTS
         }
+        if end == self.load_end:
+            for label, frame in {'market_daily.risk': risk, '000985.CSI': quote, **events}.items():
+                if end not in frame.index:
+                    raise FileNotFoundError(f'Missing market partition {label}@{end}')
         # Keep event history for ages and reindex to trading sessions before
         # computing rolling risk statistics. Missing source dates stay unknown.
         early = min([start, *(int(x.index.min()) for x in (risk, quote, *events.values()) if not x.empty)])
@@ -140,14 +177,3 @@ class PrePro_factormarket(MicellaneousPreProcessor):
         values, features = pack({name: channels[name].to_numpy() for name in MARKET_NAMES})
         return DataBlock(torch.from_numpy(values[None, :, None, :]), date=channels.index.to_numpy(),
                          secid=np.array([0]), feature=np.asarray(features))
-
-    def load(
-        self, dates: Base.alias.DateType = None, *, secid: Base.alias.SecidType = None,
-        dataset: str | Path | None = None, view: str = 'full',
-    ) -> DataBlock:
-        if dataset is not None:
-            return load_block(dataset, self.key, dates, view=view)
-        return super().load(dates)
-
-    def save_norm(self, block: DataBlock) -> None:
-        """Features are standardized causally during construction."""

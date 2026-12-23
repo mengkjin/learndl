@@ -1,5 +1,7 @@
 # Contextual v4 因子表现时序实验
 
+> 本页记录冻结实验及当时的对照口径。当前训练使用 [标准滚动入口](STANDARD_MIGRATION.md)，旧名称仅用于读取历史结果。
+
 三个普通 schedule 共用注册模块 `factorseq_contextual_v4`，采用同一冻结
 `repaired_20261117` 数据、标签和历史切分。从头联合训练，复用 Temporal 的
 60 日双层股票 GRU、当前因子原值旁路和预测头。因子表现读取 60 个交易日，
@@ -28,10 +30,7 @@ FiLM 初始恒等。表现和个股当前值任一无效时，该因子修正为
 逐因子修正每股约新增 5,800 次矩阵乘加，股票 Temporal 主干每股约 99.6 万。
 这些估算未计偏置、激活和反向传播。33 个独立 GRU 的实际调用开销需在服务器验证。
 
-闲时队列 `configs/schedule/worklists/factorseq_v4.yaml` 按 shared、private、
-graph 排列，采用 `resume: false`、`mode: sparse`、步长 2，与已有
-v3 Temporal 的训练日期网格一致。手动使用 CLI 的 Train Schedule Model 时，
-可选择对应的 `resume=False`、`training_mode=sparse`、`training_step=2`。
+原队列按 shared、private、graph 排列，采用首次不恢复、稀疏步长 2，与当时的 V3 Temporal 共用训练日期网格。
 三者各自使用一个模型目录，
 每个任务覆盖整段历史并沿用普通模型级报告、邮件与投递。
 种子 17、最多 30 epoch、验证 Rank IC 耐心 5，开启 DetailedAlphaAnalysis 的

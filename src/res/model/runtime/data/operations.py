@@ -297,7 +297,8 @@ class DataOperator:
                     effs.append(eff)
         if 'factorseq' in x:
             stock = x['factorseq']
-            k = stock.shape[-1] // (4 if self.config.Param.get('input.factor_sequence.view') == 'compact' else 10)
+            compact = stock.shape[-1] == 132 or self.config.Param.get('input.factor_sequence.view') == 'compact'
+            k = stock.shape[-1] // (4 if compact else 10)
             effs.append((stock[:,index1,...,k:2*k] > 0).flatten(2).any(-1))
         final_keys = getattr(self.config, 'input_final_types', [])
         if final_keys:
@@ -485,7 +486,12 @@ class DataOperator:
 
         sample_index = {}
         if self.stage == 'fit':
-            if getattr(self.config, 'model_module', None) == 'ht_master' and not self.config.short_test:
+            valid_days = int(getattr(self.config, 'Param', {}).get('train.dataloader.valid_days', 0))
+            if valid_days and not self.config.short_test:
+                if valid_days < 0 or valid_days + purge >= l1 or (index1[1:] - index1[:-1] != 1).any():
+                    raise ValueError('Fixed validation requires enough consecutive daily samples')
+                sep = l1 - valid_days
+            elif getattr(self.config, 'model_module', None) == 'ht_master' and not self.config.short_test:
                 sep = l1 - 240
                 if sep - purge < 720:
                     raise ValueError('HTM requires three training years and one validation year')

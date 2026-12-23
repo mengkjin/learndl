@@ -1,0 +1,44 @@
+env:
+  random_seed: 17
+  mem_storage: false
+
+model:
+  module: factorseq_residual
+  labels: [std_lag1_10]
+  beg_date: 20161230
+  interval: 63
+  window: 1522
+  submodels: [best]
+  special.global2top: false
+
+input:
+  type: data
+  data.types: factorseq
+  sequence.lens: {factorseq: 60}
+  sequence.steps: {factorseq: 1}
+  verify.x.max_nan_ratio: 0.0
+
+train:
+  max_epoch: 30
+  fitting_step: 1
+  skip_horizon: 10
+  dataloader.sample_method: sequential
+  dataloader.valid_days: 252
+  dataloader.purge_horizon: 11
+  trainer.transfer: false
+  trainer.optimizer: {name: Adam, param: {}}
+  trainer.learn_rate.base: 0.001
+  trainer.scheduler: {name: step, param: {step_size: 1000, gamma: 1.0}}
+  criterion.loss: {mse: {}}
+  criterion.accuracy: {spearman: {which_output: [0], which_label: [0]}}
+  criterion.weight: {fit: equal, test: equal}
+  callbacks: [StatusLogger, SummaryWriter, BasicTestResult, EarlyStoppage, CallbackTimer,
+              DetailedAlphaAnalysis, FactorResidualDiagnostics]
+
+callbacks:
+  EarlyStoppage: {peak_patience: 5, converge_patience: 100}
+  DetailedAlphaAnalysis: {tasks: [factor, t50]}
+
+algo:
+  factorseq_residual:
+    mode: [temporal]

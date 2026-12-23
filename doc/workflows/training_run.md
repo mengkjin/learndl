@@ -24,6 +24,8 @@ For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the ex
 
 For [full Stock JEPA](../modules/stock_jepa_full.md), check `day`, `y@std_lag1_20` and the local `000300.SH` series in `index_daily`. Allow prior years for calibration. Run `stock_jepa/stock_jepa_full` and `stock_jepa/stock_jepa_full_no_revision` over the same dates with the same phase budgets.
 
+[FactorSeq tracking](../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md) uses the standard rolling schedule. A positive `train.dataloader.valid_days` reserves consecutive trading dates at the end of the daily sample before applying the label purge. The default zero retains the existing split policy. Frozen experiments remain available for historical comparison. The tracking template is inactive.
+
 The [JEPA Rank worklist](../../configs/schedule/worklists/jepa_rank.yaml) starts at version 0.8.0 and uses `full` mode for the paired experiment. Both new builds use the same date bounds, seed, and training and evaluation settings. The control sets the JEPA loss weight to zero. See the [JEPA Rank guide](../modules/stock_jepa.md#独立排序模型).
 
 The [Stock JEPA V3 worklist](../../configs/schedule/worklists/jepa_v3.yaml) requires 0.8.0 and schedules six fresh runs with sparse stride 4. Use the Full market panel and `std_lag1_10`. Check the [V3 guide](../modules/stock_jepa_v3.md) for the three phases, controls, validation metrics and CUDA check.

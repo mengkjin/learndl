@@ -240,6 +240,7 @@ def deliver(sender, store: RunStore) -> bool:
             continue
         try:
             sent = sender(event['title'], event['detail'], queue_on_failure=False, delivery_id=identity,
+                          archive_only=event['kind'] == 'model_update_success' and event['status'] == 'success',
                           archive_metadata={'task': MODEL_UPDATE, 'mail_type': MODEL_UPDATE, 'status': event['status']})
         except (OSError, ValueError):
             sent = False

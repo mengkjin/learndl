@@ -421,6 +421,7 @@ class AutoRunTask(BoundLogger):
             if configured():
                 return
         from src.ops.artifact_exchange.mail_archive import enabled
+        from src.ops.mail_policy import routine_task
         skipped = self.execution_status == 'Skipped'
         archive_only = self.kwargs.get('mail_sync') is not None and enabled(self)
         if skipped or self.email or archive_only:
@@ -457,6 +458,11 @@ class AutoRunTask(BoundLogger):
             }
             if skipped or not self.email:
                 Email.archive_only(title, body, **options)
+                return
+            if (routine_task(self.task_name, self.execution_status) and not options['recipient']
+                    and not getattr(self, '_autofix_primary', False)):
+                if not Email.send(title, body, archive_task=True, archive_only=True, **options):
+                    raise OSError(f'Could not retain task mail for {self.task_name}')
                 return
             sender = getattr(self, 'email_sender', None)
             if sender is None or sender == Email.send:

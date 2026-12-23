@@ -19,6 +19,7 @@ from typing import NamedTuple, TYPE_CHECKING, TypedDict
 
 import yaml
 
+from src.ops.mail_policy import routine_maintenance
 from src.ops.paths import ROOT
 from src.ops.scheduling.config import read_yaml, runtime_dir
 from src.ops.scheduling.data_maintenance import TASK, Checkpoint, MaintenanceYield, checkpoint, report
@@ -178,6 +179,8 @@ def _event(db, channel, status, detail, smtp, key, *, log=None, started=None, so
         summary = conflict_summary(runtime_dir() / 'data-maintenance' / 'segments' / log)
         if summary:
             detail = f'{summary}\n{detail}'
+    if routine_maintenance(channel, status, detail):
+        smtp = False
     identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
     db.execute('INSERT OR IGNORE INTO notices(id,channel,status,detail,smtp) VALUES (?,?,?,?,?)',
                (identity, channel, status, detail, int(smtp)))

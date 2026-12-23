@@ -4,6 +4,7 @@
 
 ## 待开发功能
 
+- ~~**邮件归档与发送分级**。保留通知正文和附件，按收件人、事件及实际结果区分例行进度、需处理的告警和对外交付。见[发送规则](configs/automation/README.md#邮件归档与实际发送)。~~
 - ~~**真实故障与财务取证经验库首轮建设**。建立本机案例索引、历史盲测、公开披露取证与离线报告，见[排查手册](doc/debug/README.md)。~~
 - ~~**本机故障分流与复测**。区分外部触发条件与软件阻断原因，独立对照新题与历史回测。~~
 - ~~**每日故障旁路分流与隔离试修演练**。按[自动 Debug 计划](doc/debug/plan.md)完成首轮观察、历史试修、独立复判和竞速反例回归。~~
@@ -40,7 +41,7 @@
 
 ## 架构与代码优化
 
-- **FactorSeq 标准化迁移**。将 33 个因子的日度产出纳入常规更新，独立构建市场数据块，接入 V4 Graph 和 V5 Events 的非生产跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
+- **FactorSeq 标准化迁移**。~~33 个输入日更、市场块、股票与表现处理器、常规滚动配置~~。待服务器完成股票块验收、旧构建归档和 V4 Graph／V5 Events 首训、续测及非生产 Top 50 跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
 - **拆分 Project Console 请求入口**。下一次相关功能改动时，逐步将 `experiments.py` 中的页面组装、服务代理和 API 路由拆到各自模块。[当前入口](src/api/learndl_monitor/experiments.py)
 
 ## 待真机或实网验收

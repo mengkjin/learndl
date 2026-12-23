@@ -165,6 +165,7 @@ def deliver(sender) -> bool:
                           f'Request: {row["id"]}\nStatus: {row["phase"]}\n{row.get("reason", "")}\n'
                           f'Service: {row.get("unit", "")}\n' + extra,
                           confirmation_message='Learndl installation notification', queue_on_failure=False,
+                          archive_only=row['phase'] == 'success',
                           delivery_id=delivery, attachments=files)
         except Exception:
             sent = False
