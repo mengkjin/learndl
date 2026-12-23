@@ -13,10 +13,11 @@ from urllib.parse import urlsplit
 from src.proj.env.path import PATH
 from src.proj.log import Logger
 
+from .grading import decision_state, reliance
 from .pipeline import KnowledgeStore, objects, read_jsonl
 from .routing import score_routes
 
-__all__ = ['run']
+__all__ = ['refresh', 'run']
 
 _Record = dict[str, object]
 
@@ -63,10 +64,29 @@ def _snapshot(root: Path, groups: dict[str, list[_Record]]) -> None:
     with closing(sqlite3.connect(db_file)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS records(kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id))')
         for kind, rows in groups.items():
+            if kind == 'case':
+                rows = [{**r, 'state': decision_state(r), 'use': reliance(r)} for r in rows]
             db.execute('DELETE FROM records WHERE kind=?', (kind,))
             db.executemany('INSERT INTO records VALUES (?,?,?)', (
                 (kind, str(r['id']), json.dumps(r, ensure_ascii=False)) for r in rows
             ))
+
+
+def refresh(store: KnowledgeStore) -> dict[str, object]:
+    """Rebuild only the local incident and PIT projections after daily review."""
+    from .knowledge import _validate_cases
+
+    with store.writing():
+        root = store.root
+        cases = read_jsonl(root / 'cases.jsonl')
+        errors = _validate_cases(cases)
+        if not cases or errors:
+            raise ValueError(errors[0] if errors else 'Missing incident library')
+        pit = objects(_read(root, 'pit.json'))
+        if not pit or len({row['id'] for row in pit}) != len(pit):
+            raise ValueError('Missing or duplicate PIT records')
+        _snapshot(root, {'case': cases, 'pit': pit})
+        return {'cases': len(cases), 'pit': len(pit)}
 
 
 def _card(label: str, title: str, group: str, lines: list[tuple[str, str]], url: str = '') -> str:

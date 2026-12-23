@@ -23,11 +23,18 @@ def diagnose(path: Path, query: str, limit: int = 3) -> _Record:
     """Return a read-only Agent task with minimal precedents and no source references."""
     if not query.strip():
         raise ValueError('Missing incident')
-    fields = ('id', 'title', 'cause', 'action', 'status', 'level', 'risk')
+    fields = ('id', 'title', 'cause', 'status', 'level', 'risk', 'state', 'checks')
+
+    def group(use: str, detail: str) -> list[_Record]:
+        return [{**{k: r.get(k) for k in fields}, detail: r.get('action'), '否决依据': r.get('reason')}
+                for r in search_cases(path, query, limit=limit, use=use, topic=query if use == 'reference' else '')]
+
     return {
         '现象': query, '分流指引': _RULES, '主类候选': _CATEGORIES,
         '输出': ['触发条件', '实际阻断或误报', '主类', '依据和反证', '最小只读核查', '禁止操作', '原任务验收'],
-        '仅供比对的旧案': [{k: r.get(k) for k in fields} for r in search_cases(path, query, limit=limit)],
+        '反例，禁止复用': group('avoid', '被否决或已失效的方案'),
+        '仅供比对的旧案': group('diagnosis', '未经采信的线索'),
+        '已验证参考，仍需同因复核': group('reference', '已验证做法'),
     }
 
 

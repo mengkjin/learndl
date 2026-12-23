@@ -9,17 +9,19 @@ from pathlib import Path
 import re
 from typing import cast
 
+from .grading import check_decision, decision_state, make_decision, reliance
 from .pipeline import KnowledgeStore, candidate_revision, objects, read_jsonl, write_jsonl
 
-__all__ = ['archive_confirmed', 'search_cases', 'search_pit', 'validate']
+__all__ = ['archive_case', 'archive_confirmed', 'search_cases', 'search_pit', 'validate']
 
 _TERM = re.compile(r'[a-z0-9_]+(?:[.-][a-z0-9_]+)*|[\u3400-\u9fff]+')
 _HAN = re.compile(r'[\u3400-\u9fff]')
 _CASE_FIELDS = ('id', 'title', 'category', 'cause', 'action', 'status', 'date', 'domain')
 _WEIGHTS = {
     'title': 5, 'symptoms': 4, 'keywords': 4, 'category': 2, 'cause': 2,
-    'action': 1, 'domain': 1,
+    'action': 1, 'domain': 1, 'reason': 4, 'checks': 2,
 }
+_GENERIC_HINTS = frozenset({'财务', '完成', '分区', '输入', '证券', '冲突', '数据', '重复', '失败', '缺失', '发布', '错误'})
 _PIT_WEIGHTS = {'company': 5, 'period': 5, 'field': 4, 'choice': 3, 'evidence': 2, 'gap': 1}
 
 
@@ -69,13 +71,26 @@ def _search(
 
 def search_cases(
     path: Path, query: str, *, limit: int = 5, category: str = '', domain: str = '',
+    state: str = '', use: str = '', topic: str = '',
 ) -> list[dict[str, object]]:
     """Rank manually recorded cases without reading conversation excerpts."""
-    cases = [
-        case for case in read_jsonl(path)
-        if (not category or str(case.get('category', '')).casefold() == category.casefold())
-        and (not domain or str(case.get('domain', '')).casefold() == domain.casefold())
-    ]
+    cases: list[dict[str, object]] = []
+    terms = set(_terms(topic))
+    anchors = (terms - _GENERIC_HINTS) or terms
+    for case in read_jsonl(path):
+        if category and str(case.get('category', '')).casefold() != category.casefold():
+            continue
+        if domain and str(case.get('domain', '')).casefold() != domain.casefold():
+            continue
+        allowed = reliance(case)
+        if (state and decision_state(case) != state) or (use and allowed != use):
+            continue
+        # Automatic hints need topical overlap outside generic causes and checks.
+        if anchors and str(case.get('id', '')).casefold() != topic.casefold():
+            fields = ('title', 'domain', 'keywords', 'symptoms')
+            if anchors.isdisjoint(_terms(' '.join(str(case.get(k, '')) for k in fields))):
+                continue
+        cases.append({**case, 'state': decision_state(case), 'use': allowed})
     normalized = query.strip().casefold()
     exact = [case for case in cases if str(case.get('id', '')).casefold() == normalized]
     if exact or re.fullmatch(r'(?:ld|ex)-\d+', normalized):
@@ -114,6 +129,10 @@ def _validate_cases(cases: list[dict[str, object]]) -> list[str]:
     seen: set[str] = set()
     for number, case in enumerate(cases, 1):
         loc = f'cases.jsonl line {number}'
+        try:
+            check_decision(case)
+        except ValueError as error:
+            errors.append(f'{loc}: {error}')
         for field in _CASE_FIELDS:
             if not _nonempty(case.get(field)):
                 errors.append(f'{loc}: missing {field}')
@@ -131,21 +150,25 @@ def _validate_cases(cases: list[dict[str, object]]) -> list[str]:
 
 
 def archive_confirmed(store: KnowledgeStore, case: dict[str, object], *, confirmation: str,
-                      excerpt: str, repair: str, verification: str) -> bool:
-    """Check provenance after semantic review. Never persist the user's quoted words."""
-    parts = confirmation.split(':', 2)
-    if (len(parts) != 3 or parts[0] != 'codex' or not excerpt.strip()
-            or not repair.strip() or not verification.strip() or len({confirmation, repair, verification}) != 3):
-        raise ValueError('Separate confirmation, fix and verification references required')
-    threads, _ = store.history.discover()
-    thread = next((t for t in threads if t.id == parts[1]), None)
-    if thread is None or not any(
-        excerpt in user for turn in store.history.turns(thread) if turn.id == parts[2] for user in turn.users
-    ):
-        raise ValueError('Confirmation not found in a project user message')
-    if (case.get('level') not in ('L2', 'L3', 'L4') or case.get('risk') not in ('R1', 'R2', 'R3')
-            or not isinstance(case.get('image'), bool)):
-        raise ValueError('Record tested fixes with explicit maturity, risk and image flag')
+                      excerpt: str, repair: str, verification: str, acceptance: str = '') -> bool:
+    """Archive a verified repair. Higher maturity needs a separate original task receipt."""
+    if case.get('level') not in ('L2', 'L3', 'L4'):
+        raise ValueError('Expected a verified repair')
+    return archive_case(store, case, state='accepted' if acceptance else 'confirmed', confirmation=confirmation,
+                        excerpt=excerpt, repair=repair, verification=verification, acceptance=acceptance)
+
+
+def archive_case(store: KnowledgeStore, case: dict[str, object], *, state: str,
+                 confirmation: str = '', excerpt: str = '', repair: str = '', verification: str = '',
+                 acceptance: str = '', reason: str = '', counterevidence: str = '') -> bool:
+    """Record a reviewed real incident or advance one solution without erasing its history."""
+    if not isinstance(case.get('image'), bool):
+        raise ValueError('Missing image flag')
+    if state in ('pending', 'rejected') and not _references(case):
+        raise ValueError('Missing original incident evidence')
+    entry = make_decision(store, case, state=state, confirmation=confirmation, excerpt=excerpt,
+                          repair=repair, verification=verification, acceptance=acceptance,
+                          counterevidence=counterevidence, reason=reason)
     path = store.root / 'cases.jsonl'
     with store.writing():
         cases = read_jsonl(path)
@@ -159,12 +182,18 @@ def archive_confirmed(store: KnowledgeStore, case: dict[str, object], *, confirm
             raise ValueError('Duplicate case title. Check the existing case first')
         original = prior or {}
         refs = [*_references(original), *_references(case)]
-        receipt = {'confirmation': confirmation, 'repair': repair, 'verification': verification}
-        history = objects(original.get('confirmations'))
-        if receipt not in history:
-            history.append(dict(receipt))
-        updated = {**original, **case, 'confirmations': history,
-                   'evidence': list(dict.fromkeys([*refs, *receipt.values()]))}
+        refs.extend(ref for ref in (confirmation, repair, verification, acceptance, counterevidence) if ref)
+        history = objects(original.get('decisions'))
+        if history and entry in history[:-1] and entry != history[-1]:
+            return False
+        if not history or entry != history[-1]:
+            history.append(entry)
+        # Only copy case fields. In particular, never accept incoming decision history or quoted text.
+        fields = (*_CASE_FIELDS, 'level', 'risk', 'image', 'keywords', 'symptoms', 'checks', 'related')
+        updated = {**original, **{k: case[k] for k in fields if k in case}, 'decisions': history,
+                   'state': state, 'reason': reason, 'evidence': list(dict.fromkeys(refs))}
+        if original and 'decisions' not in original:
+            updated['prior_review'] = {k: original[k] for k in fields if k in original}
         errors = _validate_cases([updated])
         if errors:
             raise ValueError(errors[0])
@@ -254,6 +283,9 @@ def validate(store: KnowledgeStore) -> dict[str, object]:
                         or any(not isinstance(k, str) or k not in case_ids for k in links)):
                     errors.append(f'Invalid case link for {key}')
         return {
+            'states': dict(Counter(decision_state(r) for r in cases)),
+            'use': dict(Counter(reliance(r) for r in cases)),
+            'follow_up': [r.get('id') for r in cases if decision_state(r) in ('pending', 'confirmed')],
             'cases': len(cases), 'candidates': len(candidates), 'rounds': len(index), 'errors': errors,
             'matched': decisions['matched'], 'excluded': decisions['exclude'], 'pending': decisions['pending'],
             'unreviewed': len(current.keys() - reviewed),

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from .gates import Assessment, Risk, Trial, decision
+from .grading import reliance
 from .pipeline import read_jsonl
 from .scope import Scope, inspect_candidate
 
@@ -51,6 +52,9 @@ def audit(root: Path, name: str) -> dict[str, object]:
     if len(matches) != 1:
         raise ValueError('Missing or ambiguous precedent')
     precedent = matches[0]
+    if reliance(precedent) != 'reference':
+        return dict(packet=name, case=plan['case'], route='撤下候选', publication=False,
+                    reasons=['缺少已确认、已验证且未失效的修复依据'])
     scope = Scope(plan['path'], plan['owner'], plan['method'], frozenset(plan['allowed_calls']), tuple(plan['outputs']))
     case = Assessment(_risk(plan['impact']), _risk(plan['proposal']), _risk(str(precedent['risk'])),
                       str(precedent['level']), plan['same_cause'] is True, plan['reproduced'] is True,

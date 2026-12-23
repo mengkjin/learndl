@@ -29,12 +29,29 @@
 
 ### 每日确认归档
 
-每日归档独立于日报和固定期旁路观察。只写本机 `KnowledgeStore.local().root`，不更新盲测答案或旁路人工标签。首次从启用日开始，按纽约日期与上次成功日重叠一天。漏跑时补齐间隔。
+**全量归档，分级采信。** 核实真实故障后立即建案。没收到答复也记录现象、根因或待验证假设、方案、风险、证据、验收条件和缺口。尚无方案时标明待查和最小只读核查。模拟失败、预防性审查、单纯需求和无故障证据的猜测仍排除。归档与日报、固定期旁路观察独立，限本机，不变更生产、工单、盲测或人工对照标签。
 
-1. 运行 `ingest`、`screen`，核对来源计数和新增短片段。对照 `index.jsonl` 中的低信号轮次，按需用 `store.history.discover()` 和 `store.history.turns(thread)` 查看对应用户短答和相邻修复结论。索引日期可能是 UTC，跨日按原消息时间核实。截图先看公开回复开头。回查 `daily.json` 的未决引用和后补的验收。
-2. 逐案确认用户本人明确同意所指的具体修正、已实际实施、有相应验证。短答必须能唯一指向具体方案。排除任务提示、转述、助手自述和沉默。仅同意排查、只提交代码、只通过模拟或者指代不清都不足以入库。确认方案后完成验证可记 L2，L3 另需同一原任务验收。失败和撤回需保留反证。
-3. 搜索同因案例，保留原 ID、标题和日期，合并新增证据、适用条件与回退边界。新根因使用未占用 ID。按上方字段构造完整案例，在锁外调用 `src.ops.debug_knowledge.knowledge.archive_confirmed(store, case, confirmation=source, excerpt=phrase, repair=fix_ref, verification=test_ref)`。确认来源形如 `codex:<thread>:<turn>`，短句取自对应用户消息，仅用于内存核对。调用者负责判断语义，工具校验出处并原子合并。相同输入返回 False。修复和验证分别引用提交或实际变更、回执或测试记录。
-4. 逐版财务证据在 `store.writing()` 内按披露键合并到 `pit.json` 数组，保留未决和暂用状态。用 `write_jsonl(path, [records])` 原子替换。运行 `validate`、`search` 和有变更时的 `search --pit` 复查。仅在成功后用 `store.write_receipt('daily', ...)` 在锁内保存 `last_success` 及 `pending` 稳定引用、缺口和待验收项。异常时保留进度并报告。仓库仅在明确授权的项目变更中更新脱敏规则。
+| 状态 | 必要证据 | 允许用途 |
+|---|---|---|
+| `pending` 待确认 | 实际故障和本机来源，允许只有截图 | 排查线索，持续跟踪。即使有测试也不能推定同意 |
+| `confirmed` 已确认 | 本人明确同意该方案。已实施和已验证分别记录 | L0、L1 仅排查。确有修复和验证后才可作为 L2 参考 |
+| `accepted` 已验收 | 同上，另有对应原任务验收凭据 | L3 或 L4 成熟参考，限已验收范围 |
+| `rejected` 反例 | 明确否决、撤回或实际退化，列明原因和证据 | 提示禁止复用的具体做法与风险。即使此前已验收也立即停止采信 |
+| `legacy` 历史资料 | 旧库保留原等级、原文摘要和证据 | 可查。补核确认和验证后再采信，不据旧级别倒推授权 |
+
+状态与 L 级、R 级相互独立。检索按用途分为 `diagnosis` 排查、`reference` 已验证参考、`avoid` 反例。参考仍须复核同因、适用范围及风险，不能据此直接执行。反例优先复核触犯的约束，不扩大到不同方案。新方案用独立 ID 并以 `related` 关联旧案，旧案保留否决原因。
+
+```bash
+.venv/bin/python -m src.ops.debug_knowledge search "公告" --state rejected
+.venv/bin/python -m src.ops.debug_knowledge search "回放" --use reference
+.venv/bin/python -m src.ops.debug_knowledge diagnose "公告下载超时"
+```
+
+1. 自启用日开始，按纽约日期重叠上次成功日向前一天，补齐漏跑时段。用 `ingest`、`screen` 核对来源计数和新增短片段。查看 `index.jsonl` 中低信号短答、截图及公开回复开头，必要时用 `store.history.discover()`、`store.history.turns(thread)` 核对相邻轮次。索引日期可能是 UTC。结合 `validate` 的 `follow_up` 与 `daily.json` 未决项回查跨日确认、后补验收和反证。新证据也要比对已验收案例。
+2. 区分故障、确认具体方案、实施、测试、原任务验收及否决。用户短答须唯一指向目标方案，主动指令只适用于其指定范围。排除任务提示、助手自述、引用、转述和沉默。自动化提示可能也以用户消息出现，须人工语义判断。对方案未表态就保留待确认，不因超时升级。原任务仍失败或后来退化时记录反证，不以无关成功抵销。
+3. 在锁外调用 `src.ops.debug_knowledge.knowledge.archive_case(store, case, state=...)`。使用上方案例字段，`evidence` 记录故障来源，`checks` 写验收办法与剩余缺口。确认另传 `confirmation='codex:<thread>:<turn>'` 和对应用户短句 `excerpt`，短句仅用于内存核对。L2 另传不同的 `repair` 与 `verification` 引用，L3、L4 再传独立 `acceptance`。反例传 `reason` 和 `counterevidence`，不要求此前同意。工具校验出处与字段关系，调用者核实意图和证据内容。已验证的旧调用可用 `archive_confirmed`，L3 以上也须单列原任务凭据。
+4. 同一故障、同一方案复用 ID、标题、首次日期，保留既有反证。在本机锁内原子合并，保留历次决策。重复事件返回 False，禁止回退覆盖或复活已否决方案。财务证据在 `store.writing()` 内按披露键合并到 `pit.json`，使用 `write_jsonl(path, [records])` 原子替换。暂用及未决值不自动核销。
+5. 运行 `validate`、`search`、`diagnose` 和必要的 `search --pit`。其中 `states.pending` 统计已归档待确认方案，顶层 `pending` 仅统计候选分拣。用 `refresh` 重建本机 SQLite 的案例与财务索引，不重算盲测或生成报告。成功后在锁内用 `store.write_receipt('daily', ...)` 保存 `last_success`、`pending` 引用和缺口，异常时保留进度。只有未确定是否真实发生的候选才只留索引。
 
 ### 分类图解
 

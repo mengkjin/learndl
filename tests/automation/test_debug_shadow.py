@@ -59,7 +59,11 @@ class GateTest(TestCase):
     def test_audit_binds_evidence_and_review_to_one_candidate(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write_jsonl(root / 'cases.jsonl', [dict(id='case', risk='R1', level='L2')])
+            entry = dict(state='confirmed', status='已验证', level='L2', risk='R1', cause='图例缺失',
+                         action='补齐图例', reason='', confirmation='codex:project:turn', repair='git:fix',
+                         verification='test:verified')
+            record = dict(id='case', **entry, decisions=[entry], evidence=['codex:project:turn', 'git:fix', 'test:verified'])
+            write_jsonl(root / 'cases.jsonl', [record])
             folder = root / 'phase2' / 'trials' / 'plot'
             plan = dict(case='case', path='writer.py', owner='Writer', method='plot', allowed_calls=[], outputs=['emit'],
                         impact='R1', proposal='R1', same_cause=True, reproduced=True, reversible=True, acceptance=True,
@@ -75,6 +79,10 @@ class GateTest(TestCase):
                           cumulative='R1', passed=dict.fromkeys(self.trial.passed, 'receipt'), effects=[], agreed=True)
             write_jsonl(folder / 'review.json', [review])
             self.assertEqual(audit(root, 'plot')['route'], '离线验收通过')
+            for state in ('pending', 'rejected', 'legacy'):
+                write_jsonl(root / 'cases.jsonl', [dict(id='case', state=state, level='L3', risk='R1')])
+                self.assertEqual(audit(root, 'plot')['route'], '撤下候选')
+            write_jsonl(root / 'cases.jsonl', [record])
             (folder / 'evidence' / 'receipt').write_text('changed')
             self.assertEqual(audit(root, 'plot')['route'], '撤下候选')
             with self.assertRaises(ValueError):
@@ -187,6 +195,20 @@ class ObservationTest(TestCase):
         group = classify(self.read()[0], self.base / 'absent')[0]
         self.assertEqual(sorted(group['receipts'].values()), ['', 'bse/day=direct'])
         self.assertEqual(group['recovery'], '待核补抓回执及分区')
+
+    def test_similar_and_rejected_proposals_cannot_mix(self):
+        self.add('download', 'Announcement update incomplete', 'complete')
+        path = self.base / 'cases.jsonl'
+        entry = dict(state='confirmed', status='验证通过', level='L2', risk='R2', cause='公告分区未齐',
+                     action='核对回执', reason='', confirmation='codex:p:t', repair='git:fix', verification='test:ok')
+        record = dict(id='verified', title='公告抓取', **entry, decisions=[entry], evidence=['codex:p:t', 'git:fix', 'test:ok'])
+        write_jsonl(path, [record, dict(record, id='rejected', state='rejected'),
+                           dict(id='old', title='公告分区未齐', level='L3'),
+                           dict(record, id='unrelated', title='财务分区缺失', domain='财务')])
+        group = classify(self.read()[0], path)[0]
+        self.assertEqual(group['similar'], ['verified'])
+        self.assertEqual(group['avoid'], ['rejected'])
+        self.assertEqual(group['leads'], ['old'])
 
     def test_parent_log_cannot_hide_missing_child_or_an_unreported_incident(self):
         self.add('parent', 'parent complete', 'complete', links=['child'])

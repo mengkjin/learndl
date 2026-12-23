@@ -219,7 +219,7 @@ def collect(shared: Path, mail: Path, start: float, end: float, archives: tuple[
 def classify(rows: list[dict], cases: Path) -> list[dict]:
     """Index similar symptoms together without claiming incident or recovery equivalence."""
     groups: dict[tuple, dict] = {}
-    hints: dict[str, list[str]] = {}
+    hints: dict[str, dict[str, list[str]]] = {}
     for row in rows:
         text = row['text']
         hits = []
@@ -240,8 +240,11 @@ def classify(rows: list[dict], cases: Path) -> list[dict]:
                    row.get('identity'), row.get('dirty'), title, scope)
             if key not in groups:
                 if title not in hints:
-                    known = search_cases(cases, f'{title} {cause}', limit=2) if cases.is_file() else []
-                    hints[title] = [str(r['id']) for r in known]
+                    hints[title] = {
+                        use: [str(r['id']) for r in search_cases(
+                            cases, f'{title} {cause}', limit=2, use=use, topic=title)]
+                        for use in ('reference', 'diagnosis', 'avoid')
+                    }
                 pending = title in ('未归类失败', '警告待核')
                 outcome = decision(Assessment(risk, Risk.R0 if pending else risk))
                 if pending:
@@ -254,7 +257,9 @@ def classify(rows: list[dict], cases: Path) -> list[dict]:
                                    source=row['source'], task=row['task'], mode=row['mode'], version=row['version'],
                                    identity=row.get('identity'), dirty=row.get('dirty'),
                                    commit=row['commit'], title=title, scope=scope, blocker=cause, check=check,
-                                   acceptance=verify, similar=hints[title], category=category, attempts=[],
+                                   acceptance=verify, similar=hints[title]['reference'],
+                                   leads=hints[title]['diagnosis'], avoid=hints[title]['avoid'],
+                                   category=category, attempts=[],
                                    recovery='未验收', receipts={}, later_success=[], **outcome)
             group = groups[key]
             if row['id'] not in group['attempts']:

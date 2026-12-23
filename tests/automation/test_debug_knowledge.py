@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from src.ops.debug_knowledge.knowledge import archive_confirmed, search_cases, search_pit, validate
+from src.ops.debug_knowledge.knowledge import archive_case, archive_confirmed, search_cases, search_pit, validate
 from src.ops.debug_knowledge.pipeline import KnowledgeStore, batches, ingest, inventory, read_jsonl, screen, write_jsonl
 from src.ops.debug_knowledge.routing import diagnose, question_sheet, score_routes
 from src.ops.debug_knowledge.screening import screen_turn, scrub
@@ -41,11 +41,83 @@ class DebugKnowledgeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     archive_confirmed(store, {**case, 'title': '另一故障'}, **refs)
                 self.assertTrue(archive_confirmed(store, {**case, 'level': 'L3'},
-                                                  **(refs | dict(verification='task:receipt'))))
+                                                  acceptance='task:receipt', **refs))
                 row, = read_jsonl(path)
                 self.assertEqual(row['evidence'], ['codex:project:round', 'git:abc', 'local:test', 'task:receipt'])
                 self.assertEqual(row['level'], 'L3')
                 self.assertNotIn('同意上述修正', path.read_text())
+
+    def test_full_archive_preserves_negative_evidence_and_never_promotes_by_silence(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = CodexHistory(root, root)
+            store = KnowledgeStore(root, source)
+            path = root / 'cases.jsonl'
+            case: dict[str, object] = dict(id='LD-101', title='公告下载超时', date='2026-12-21',
+                domain='公告', category='运维', cause='代理超时', action='串行下载', level='L1',
+                status='已定位', risk='R2', image=True, evidence=['log:original'], checks='对比吞吐和分区')
+            with self.assertRaises(ValueError):
+                archive_case(store, {**case, 'evidence': []}, state='pending')
+            self.assertTrue(archive_case(store, case, state='pending'))
+            self.assertFalse(archive_case(store, case, state='pending'))
+            self.assertFalse(search_cases(path, 'LD-101', use='reference'))
+            self.assertEqual(search_cases(path, '公告', state='pending')[0]['checks'], '对比吞吐和分区')
+            self.assertEqual(validate(store)['follow_up'], ['LD-101'])
+            turn = Turn('answer', '2026-12-22', users=['明确同意上述方案'])
+            refs = dict(confirmation='codex:project:answer', excerpt='同意上述方案')
+            proof = dict(repair='git:fix', verification='tests:passed')
+            with (patch.object(source, 'discover', return_value=([Thread('project', turn.date)], {})),
+                  patch.object(source, 'turns', return_value=[turn])):
+                self.assertTrue(archive_case(store, case, state='confirmed', **refs))
+                self.assertFalse(search_cases(path, '公告', use='reference'))
+                verified = {**case, 'level': 'L2'}
+                self.assertTrue(archive_case(store, verified, state='confirmed', **refs, **proof))
+                self.assertEqual(search_cases(path, '公告', use='reference')[0]['level'], 'L2')
+                accepted = {**case, 'level': 'L3'}
+                for missing in ('', 'tests:passed'):
+                    with self.assertRaises(ValueError):
+                        archive_case(store, accepted, state='accepted', acceptance=missing, **refs, **proof)
+                self.assertTrue(archive_case(store, accepted, state='accepted', acceptance='task:ok', **refs, **proof))
+                self.assertEqual(validate(store)['follow_up'], [])
+                with self.assertRaises(ValueError):
+                    archive_case(store, accepted, state='rejected', reason='吞吐退化')
+                self.assertTrue(archive_case(store, accepted, state='rejected', reason='吞吐退化',
+                                             counterevidence='task:regression'))
+                self.assertFalse(archive_case(store, verified, state='confirmed', **refs, **proof))
+                with self.assertRaises(ValueError):
+                    archive_case(store, verified, state='confirmed', repair='git:other', verification='test:x', **refs)
+            row, = search_cases(path, '退化', use='avoid')
+            self.assertEqual(len(read_jsonl(path)), 1)
+            self.assertEqual(row['evidence'], ['log:original', 'codex:project:answer', 'git:fix', 'tests:passed',
+                                               'task:ok', 'task:regression'])
+            self.assertFalse(search_cases(path, '公告', use='reference'))
+            self.assertEqual(validate(store)['states'], {'rejected': 1})
+            task = diagnose(path, '公告')
+            self.assertIn('吞吐退化', str(task['反例，禁止复用']))
+            self.assertNotIn('task:regression', str(task))
+            self.assertFalse(task['已验证参考，仍需同因复核'])
+            self.assertNotIn('同意上述方案', path.read_text())
+            write_jsonl(path, [{**row, 'state': 'accepted'}])
+            self.assertFalse(search_cases(path, '公告', use='reference'))
+            self.assertTrue('Decision' in str(validate(store)['errors']))
+
+    def test_snapshot_keeps_legacy_diagnostic_and_blind_data_separate(self) -> None:
+        from src.ops.debug_knowledge.report import refresh
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = KnowledgeStore(root, CodexHistory(root, root))
+            case = dict(id='EX-100', title='分区缺失', date='2026-12-22', level='L3', category='数据',
+                        domain='日更', cause='超时', action='复查', status='恢复', evidence=['log:1'])
+            write_jsonl(root / 'cases.jsonl', [case])
+            write_jsonl(root / 'pit.json', [[dict(id='disclosure')]])
+            self.assertEqual(refresh(store), {'cases': 1, 'pit': 1})
+            self.assertFalse(search_cases(root / 'cases.jsonl', 'EX-100', use='reference'))
+            with closing(sqlite3.connect(root / 'knowledge.sqlite')) as db:
+                self.assertEqual(db.execute("SELECT json_extract(data,'$.use') FROM records WHERE kind='case'").fetchone(),
+                                 ('diagnosis',))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM records WHERE kind='blind'").fetchone(), (0,))
+            self.assertFalse((root / 'evaluation.json').exists())
 
     def test_category_report_embeds_only_safe_summary_fields(self) -> None:
         from src.ops.debug_knowledge.report import _atlas

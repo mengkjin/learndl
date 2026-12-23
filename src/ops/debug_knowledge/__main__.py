@@ -7,6 +7,7 @@ import sqlite3
 
 from src.proj.log import Logger
 
+from .grading import STATES
 from .knowledge import search_cases, search_pit, validate
 from .pipeline import KnowledgeStore, batches, ingest, inventory, screen
 
@@ -27,11 +28,14 @@ def _parser() -> argparse.ArgumentParser:
     search_parser.add_argument('--limit', type=int, default=5)
     search_parser.add_argument('--category', default='')
     search_parser.add_argument('--domain', default='')
+    search_parser.add_argument('--state', choices=(*STATES, 'legacy'), default='')
+    search_parser.add_argument('--use', choices=('diagnosis', 'reference', 'avoid'), default='')
     search_parser.add_argument('--pit', action='store_true', help='Search the local financial evidence register')
     route = subcommands.add_parser('diagnose', help='Prepare a read-only Agent diagnosis with related cases')
     route.add_argument('query')
     route.add_argument('--limit', type=int, default=3)
     subcommands.add_parser('validate', help='Validate local cases and the candidate index')
+    subcommands.add_parser('refresh', help='Refresh local case and PIT snapshots without publishing reports')
     subcommands.add_parser('report', help='Render the troubleshooting report')
     shadow = subcommands.add_parser('shadow', help='Observe locally synced evidence without scheduling work')
     shadow.add_argument('--hours', type=int, default=24)
@@ -76,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
                     write_jsonl(store.root / 'phase2' / 'replay.json', [report])
             Logger.stdout(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
+        if command == 'refresh':
+            from .report import refresh
+
+            Logger.stdout(json.dumps(refresh(store), ensure_ascii=False))
+            return 0
         if command in ('report', 'evaluate'):
             from .report import run
 
@@ -86,12 +95,14 @@ def main(argv: list[str] | None = None) -> int:
             Logger.stdout(json.dumps(diagnose(store.root / 'cases.jsonl', args.query, args.limit), ensure_ascii=False, indent=2))
             return 0
         if command == 'search':
+            if args.pit and (args.state or args.use):
+                raise ValueError('PIT evidence is graded separately from incident cases')
             if args.pit:
                 matches = search_pit(store.root / 'pit.json', args.query, limit=args.limit)
             else:
                 matches = search_cases(
                     store.root / 'cases.jsonl', args.query, limit=args.limit,
-                    category=args.category, domain=args.domain,
+                    category=args.category, domain=args.domain, state=args.state, use=args.use,
                 )
             Logger.stdout(json.dumps(matches, ensure_ascii=False, indent=2))
             return 0
