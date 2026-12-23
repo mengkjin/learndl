@@ -97,7 +97,9 @@ class StandardInputs(unittest.TestCase):
 
     def test_resume_rechecks_revised_sessions_and_carries_stock_state_only(self):
         stamps = {20110104: [10], 20110105: [11], 20110106: [12]}
+        listings = pd.DataFrame({'list_dt': [20110101], 'delist_dt': [99991231]}, index=[1])
         with (closing(sqlite3.connect(':memory:')) as db,
+              patch.object(daily, '_universe', return_value=listings),
               patch.object(CALENDAR, 'range', return_value=list(stamps)),
               patch.object(daily, 'partition_stamps', side_effect=stamps.__getitem__),
               patch.object(daily, 'read_partition') as read,
@@ -110,6 +112,9 @@ class StandardInputs(unittest.TestCase):
             read.assert_not_called()
             first = daily.shard_version('factorseq', [20110104], '')
             second = daily.shard_version('factorseq', [20110105], first)
+            listings.loc[1, 'delist_dt'] = 20110104
+            self.assertNotEqual(first, daily.shard_version('factorseq', [20110104], ''))
+            listings.loc[1, 'delist_dt'] = 99991231
             stamps[20110106] = [13]
             self.assertEqual(second, daily.shard_version('factorseq', [20110105], first))
             stamps[20110104] = [15]
@@ -147,6 +152,50 @@ class StandardSchedules(unittest.TestCase):
         with patch.object(DataBlock, 'max_data_date', side_effect=lambda key, frame: ends[key]):
             self.assertEqual(ModuleData.max_data_date(list(KEYS)), 20261217)
             self.assertEqual(ModuleData.max_data_date(list(KEYS[:2])), 20261218)
+
+    def test_archived_fit_only_resumes_its_own_paused_worklist(self):
+        from src.ops.scheduling.training_maintenance import configure_resume
+        from src.res.model.runtime import training_history
+        from src.res.model.workflow.execution import ScheduleWorklist
+        from src.res.model.workflow.worklist_state import AutomaticDeferred
+        from unittest.mock import Mock
+
+        name = 'factorseq_v3_temporal'
+        with (TemporaryDirectory() as root, patch.object(PATH, 'lc_machine', Path(root)),
+              patch.object(PATH, 'sched_worklists', Path(root))):
+            state = WorklistState(name)
+            archived = training_history.file_revision(PATH.sched_archive / f'{name}.yaml')
+            revisions = {'schedule': archived, 'worklist': {'git_commit': 'old'}}
+            ticket = dict(id='paused-fit', model_path=root, config_files={}, stage=1, short_test=False,
+                          start=20160101, end=20260101, schedule_name=name,
+                          worklist=dict(name=name, revisions=revisions, remaining=[], automatic_source=True))
+            state.save(status='paused', maintenance_resume_id=ticket['id'], revisions=revisions)
+            runner = ScheduleWorklist(automatic=True, maintenance_ticket=ticket)
+            self.assertNotIn(name, runner.get_schedules())
+
+            def train(main, **kwargs):
+                config = {}
+                configure_resume(config, {})
+                self.assertEqual(config['base_path'], Path(root))
+                self.assertIsNone(config['schedule_name'])
+                self.assertTrue(kwargs['resume'])
+                runs = training_history._RUNS.get()
+                assert runs is not None
+                runs.append(dict(run_id='child', status='success', model_path=root))
+                return Mock(success=True, execution_success=True, result=None)
+
+            with patch.object(runner, '_train_one_schedule', side_effect=train) as run:
+                with self.assertRaises(AutomaticDeferred):
+                    ScheduleWorklist(automatic=True, maintenance_ticket=ticket | {'id': 'other'})._run()
+                with patch.object(PATH, 'sched_archive', Path(root)), self.assertRaises(AutomaticDeferred):
+                    runner._run()
+                ticket['schedule_name'] = f'factorseq/{name}'
+                runner._run()
+                self.assertEqual(run.call_args.kwargs['schedule_name'], ticket['schedule_name'])
+                self.assertEqual((state.read() or {})['status'], 'success')
+                with self.assertRaises(AutomaticDeferred):
+                    runner._run()
+                run.assert_called_once()
 
     def test_dormant_queue(self):
         jobs = {job.identity: job for job in _continuous()}

@@ -369,6 +369,16 @@ class WorklistExecutionTest(TestCase):
         WorklistState('two').request_training('request-1')
         self.assertTrue(WorklistState('two').request_path.is_file())
 
+    def test_retired_factorseq_pause_does_not_drop_current_batch_entries(self):
+        name = 'factorseq_v3_temporal'
+        ticket = dict(id='paused', schedule_name=name,
+                      worklist=dict(name=name, automatic_source=False, remaining=['two'],
+                                    revisions={'schedule': {'sha256': 'stale'}}))
+        ScheduleWorklist(automatic=True, maintenance_ticket=ticket).run()
+        self.main.assert_called_once()
+        self.assertEqual(self.main.call_args.kwargs['schedule_name'], 'two')
+        self.assertFalse(self.main.call_args.kwargs['resume'])
+
     def test_manual_batch_continues_active_item_then_remaining_items(self):
         from src.ops.scheduling import training_maintenance as maintenance
 

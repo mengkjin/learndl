@@ -34,7 +34,7 @@ result5 = ModelAPI.evaluate_ht_master(builds=all_builds)
 
 - 单路可传 `branches='htm_pv1+htm_a158_master'`，数据可传 `datasets='htpv1+hta158'`。每个种子依次跑所选支路。使用 `ModelAPI.schedule_model`，以 `resume_selection='latest'` 匹配训练定义和种子，明确选 `full` 预算。中断后可重跑相同命令，缺少可恢复节点的构建可能另开目录。单独通过通用训练脚本启动时也需选择 full。
 - 特定编号通过 `builds={'htm_pv1': [1, 3], 'htm_mf93_gru': [2]}` 指定。每支路内不允许重复随机种子。评估读取指定目录 0 号模型的 best 权重、第一列预测。没有早于信号日的节点时该路留空。缺失模型目录列入构建表并告警，损坏的配置或推理异常会中止。必须至少有一路样本外预测。
-- 两条默认模型基准是 `master@master_day_alpha158@1` 与 `gru@gru_day_new@2`。可传 `baselines={'master_dense':'master@master_day_dense@1'}` 替换，空映射关闭额外模型对照。回放前检查这些归档是否在本机可用。回放通过项目 FinalSource 读取或补算归档的预测缓存，修订过历史输入时传 `refresh=True`，变更训练输入后也要重新训练。
+- 两条默认模型基准是 `master@master_day_alpha158@1` 与 `gru@gru_day_new@2`。可传 `baselines={'master_dense':'master@master_day_dense@1'}` 替换，空映射关闭额外模型对照。回放前检查这些归档是否在本机可用。回放默认通过项目 FinalSource 重新推理，只有确认历史面板和市场输入未变时才可传 `refresh=False` 复用预测缓存，变更训练输入后也要重新训练。
 - 手动追加日线后调用 `DataAPI.prepare_ht_master()`，默认只检查最近 20 个交易日并跳过已有合法分区。更长缺口显式给起点。补齐旧分钟、财报、分析师或风险数据后，对受影响日期指定 `overwrite=True`。修订日线时检查后续最多 480 日的滚动影响，先修复已存在的原始 Alpha158。
 
 ## 数据与覆盖

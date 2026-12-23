@@ -51,6 +51,8 @@ def partition_stamps(day: int) -> list[int]:
 def shard_version(key: str, days: list[int], previous: str) -> str:
     """Only stock ages carry state. Performance needs one prior close and factor cross-section."""
     digest = sha256(CFG.fingerprint.encode())
+    listings = _universe()[['list_dt', 'delist_dt']]
+    digest.update(pd.util.hash_pandas_object(listings, index=True).to_numpy().tobytes())
     if key == 'factorseq':
         digest.update(previous.encode())
         dates = days

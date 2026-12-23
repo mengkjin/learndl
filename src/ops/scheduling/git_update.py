@@ -173,6 +173,8 @@ def _updated_message(data):
             f'Branch: master (origin/master)\nUpdated at: {data["updated_at"]}\n'
             f'Before: {data["before"]}\nAfter: {data["after"]}\n'
             f'Changed files ({len(files)}):\n' + '\n'.join(files[:100]))
+    if data.get('full_version'):
+        body += f'\nCode version: {data["full_version"]}'
     if len(files) > 100:
         body += f'\n... {len(files) - 100} more; see watchdog state for the full list.'
     body += '\nFollow-up: ' + ('; '.join(data.get('follow_up', [])) or 'none detected')
@@ -482,7 +484,7 @@ def check_and_update(options: dict, *, root: Path | None = None) -> dict:
         return {'status': 'deferred', 'reason': 'execution/code lease occupied; Git retains priority'}
 
 
-def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordinary_git: bool = False):
+def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordinary_git: bool = False, full_version=None):
     from . import priority
     if not priority.enabled():
         return _update(root, options)
@@ -498,11 +500,20 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordin
             head = _git(root, ['rev-parse', 'HEAD'], deadline)
             if reason or head != state.get('target'):
                 raise GitUpdateError(reason or 'checkout HEAD differs from the intended target')
+            if expected := state.get('full_version'):
+                from .experimental_upgrade import verify_checkout
+                from src.ops.version_patch import MigrationError
+                try:
+                    verify_checkout(root, expected)
+                except (MigrationError, SyntaxError, ValueError) as exc:
+                    raise GitUpdateError(str(exc)) from exc
         except (OSError, GitUpdateError) as exc:
             priority.write(store, dict(state, phase='blocked', reason=str(exc), version_verified=False))
             return {'status': 'blocked', 'reason': str(exc)}
         _publish_verified_update(root, state, head)
         result = {'status': 'verified', 'after': head}
+        if state.get('full_version'):
+            result['full_version'] = state['full_version']
         if migrate is not None:
             # The mail worker can now load the verified checkout even if a
             # migration fails. Business workers still see checkout/blocked.
@@ -525,7 +536,8 @@ def _admitted_update(root, options, *, target_snapshot=None, migrate=None, ordin
         if target_snapshot is None:
             result = _update(root, options)
         else:
-            result = _update(root, options, target_snapshot=target_snapshot, ordinary_git=ordinary_git)
+            result = _update(root, options, target_snapshot=target_snapshot, ordinary_git=ordinary_git,
+                             full_version=full_version)
     except Exception as exc:
         # Even a notice/database error after merge must end this Python process.
         result = {'status': 'error', 'reason': f'{type(exc).__name__}: {exc}',
@@ -562,7 +574,7 @@ def _installation_summary(root: Path, deadline: float) -> str:
     return unavailable
 
 
-def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bool = False) -> dict:
+def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bool = False, full_version=None) -> dict:
     deadline = time.monotonic() + options.get('max_seconds', 45)
     result: dict = {}
     check_training = partial(training_blocker, allow_exited_continuous=True) if ordinary_git else training_blocker
@@ -607,10 +619,17 @@ def _update(root: Path, options: dict, *, target_snapshot=None, ordinary_git: bo
         if priority.enabled():
             from .autofix_store import Store, state_dir
             store = Store(state_dir())
+            if target_snapshot is not None and not ordinary_git:
+                from . import channels, upgrade_window
+                if (_git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) != target
+                        or not upgrade_window.active(channels.request(store, 'git'), time.time())):
+                    return dict(result, status='deferred', reason='Git upgrade changed or expired before checkout')
             # Intent precedes the first write to the checkout; crashes remain
             # blocked until a new process verifies the exact intended commit.
             priority.write(store, dict(priority.read(store), phase='checkout', target=target, before=before,
-                                       version_verified=False, ordinary_git=ordinary_git))
+                                       version_verified=False, ordinary_git=ordinary_git, full_version=full_version))
+        if full_version:
+            result['full_version'] = full_version
         result['checkout_attempted'] = True
         _git(root, ['-c', 'merge.autostash=false', 'merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', target], deadline)
         after = _git(root, ['rev-parse', 'HEAD'], deadline)
@@ -651,20 +670,6 @@ def _automatic_patch_retry(root, runtime, deadline, head=None):
     return None
 
 
-def _upgrades_version(root, before, target, deadline):
-    from src.ops.version_patch import VERSION_FILE, MigrationError, parse_code_version, version_key
-
-    if not _git(root, ['diff', '--name-only', before, target, '--', VERSION_FILE], deadline):
-        return False
-    try:
-        old, new = (parse_code_version(_git(root, ['show', f'{ref}:{VERSION_FILE}'], deadline))
-                    for ref in (before, target))
-    except (GitUpdateError, MigrationError, SyntaxError) as exc:
-        logger.warning('Cannot classify Git update as a version upgrade: %s', exc)
-        return False
-    return version_key(new) > version_key(old)
-
-
 def _failed_patch_for_remote_check(root, runtime, state, deadline):
     """A verified failed attempt at HEAD can look for a fix before execution admission."""
     from src.ops import version_patch
@@ -695,7 +700,7 @@ def _failed_patch_for_remote_check(root, runtime, state, deadline):
 
 def _channel_update(root, options, *, verify_only=False):
     """Reconcile data and check for a fast-forward or a repair for a failed patch."""
-    from . import channels, priority, remote_upgrade
+    from . import channels, priority, remote_upgrade, experimental_upgrade, upgrade_window
     from .worker_bootstrap import pending_install_git_check
     from .autofix_store import Store, state_dir
     from .maintenance_gate import permit, MaintenanceBusy, MaintenanceLockBusy, pass_fds
@@ -727,13 +732,14 @@ def _channel_update(root, options, *, verify_only=False):
                 target = _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline)
             except (OSError, GitUpdateError) as exc:
                 fetch_error = exc
-            source = None
+            source = manifest = None
             if target:
                 try:
                     source = _git(root, ['show', f'{target}:{version.VERSION_FILE}'], deadline)
+                    manifest = experimental_upgrade.manifest_at(lambda args: _git(root, args, deadline), target)
                 except (OSError, GitUpdateError):
-                    pass  # Preview metadata is not used to authorize checkout.
-            remote_upgrade.record(root, directory, target, source)
+                    source = None  # Preview metadata is not used to authorize checkout.
+            remote_upgrade.record(root, directory, target, source, manifest)
 
         store = Store(state_dir())
         state = priority.read(store)
@@ -832,6 +838,7 @@ def _channel_update(root, options, *, verify_only=False):
                 raise GitUpdateError('No upstream commit was fetched')
             before = _git(root, ['rev-parse', 'HEAD'], deadline)
             if target == before:
+                upgrade_window.target_changed(store)
                 result = result or {'status': 'up_to_date'}
                 return result
             if _git(root, ['merge-base', before, target], deadline, allow_failure=True) != before:
@@ -842,22 +849,40 @@ def _channel_update(root, options, *, verify_only=False):
                 return result
             if result.get('attempt_id'):
                 result['repair_head'] = target
-            confirmed_git = _upgrades_version(root, before, target, deadline)
+            try:
+                change = experimental_upgrade.classify(lambda args: _git(root, args, deadline), before, target)
+            except (ValueError, SyntaxError, version.MigrationError) as exc:
+                result = dict(result, status='blocked', reason=str(exc))
+                return result
+            confirmed_git = change.kind != 'ordinary'
+
+            def unchanged():
+                return (_git(root, ['rev-parse', 'HEAD'], deadline) == before
+                        and _git(root, ['rev-parse', 'refs/learndl/watchdog-master^{commit}'], deadline) == target)
+
             if confirmed_git:
-                publish_request('git', target, directory=directory, interval=interval)
+                reason = upgrade_window.reserve(store, directory, before, target, change.kind, interval, unchanged)
             else:
                 publish_request('git', directory=directory)
+                upgrade_window.target_changed(store)
+                reason = None if channels.reserve(store, 'git', channels.GROUPS, version_upgrade=False) else (
+                    'maintenance occupied or cooling down')
             keep_reservation = True
-            if not channels.reserve(store, 'git', channels.GROUPS, version_upgrade=confirmed_git):
-                result = dict(result, status='deferred', reason='maintenance occupied or cooling down')
+            if reason:
+                result = dict(result, status='deferred', reason=reason)
                 return result
             check_training = training_blocker if confirmed_git else partial(training_blocker, allow_exited_continuous=True)
             with _checkout_leases(store, directory, version_upgrade=confirmed_git):
                 if reason := check_training():
                     result = dict(result, status='deferred', reason=reason)
                     return result
-                channels.running(store, 'git')
-                result = _admitted_update(root, options, target_snapshot=(before, target), ordinary_git=not confirmed_git)
+                # The exclusive leases already prevent admission. Keep a bounded
+                # waiting record until checkout intent is durable, even on SIGKILL.
+                if not confirmed_git:
+                    channels.running(store, 'git')
+                result = _admitted_update(root, options, target_snapshot=(before, target), ordinary_git=not confirmed_git,
+                                          full_version=change.full_version)
+                result['upgrade_kind'] = change.kind
                 keep_reservation = False
                 return result
         except (portalocker.LockException, MaintenanceBusy, version.CodeBusy) as exc:
@@ -879,11 +904,15 @@ def _channel_update(root, options, *, verify_only=False):
             if not (confirmed_patch and result.get('status') == 'deferred'):
                 publish_request('patch', directory=directory)
             if not (result.get('checkout_attempted') or
-                    (confirmed_git and result.get('status') == 'deferred')):
+                    (keep_reservation and confirmed_git and result.get('status') == 'deferred')):
                 publish_request('git', directory=directory)
             if (not keep_reservation and not result.get('checkout_attempted')
                     and priority.read(store)['phase'] not in {'checkout', 'blocked'}):
-                channels.release(store, 'git')
+                if (result.get('status') not in {'deferred', 'error', 'blocked'}
+                        or not upgrade_window.withdraw(store, str(result.get('reason', 'Git upgrade interrupted')))):
+                    channels.release(store, 'git')
+            if window := channels.request(store, 'git').get('window'):
+                result['upgrade_window'] = window
             if installation_id:
                 result['post_install_request_id'] = installation_id
                 if result.get('status') == 'disabled' or (checked_repository and not keep_reservation):

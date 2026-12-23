@@ -321,6 +321,25 @@ class WorklistState:
                 names.append(cls(name).schedule_name)
         return names
 
+    def archived_factorseq_revisions(self, ticket: dict, worklist: dict) -> dict:
+        """Verify a retired worklist fit without making the archive a schedule search root."""
+        from src.proj.env.schedules import find_schedule_path
+
+        name = self.schedule_name
+        paused = ticket['worklist']
+        revisions = paused['revisions']
+        archive = PATH.sched_archive / f'{name}.yaml'
+        reset = self.root / 'reset.json'
+        generation = {'generation': json.loads(reset.read_text())['generation']} if reset.exists() else None
+        if (not name.startswith('factorseq_') or paused['name'] != name
+                or ticket.get('schedule_name') not in (name, f'factorseq/{name}')
+                or name in worklist['_blocked'] or name in worklist['_sources'] or find_schedule_path(name)
+                or self.request_path.exists() or 'training_request' in revisions
+                or generation != revisions.get('reset_generation') or not archive.is_file()
+                or hashlib.sha256(archive.read_bytes()).hexdigest() != revisions['schedule']['sha256']):
+            raise AutomaticDeferred('Retired FactorSeq checkpoint no longer matches its archived schedule')
+        return revisions
+
     @staticmethod
     def revisions(schedule_name: str, *, worklist=None):
         from src.res.model.runtime.config.config import ScheduleConfig

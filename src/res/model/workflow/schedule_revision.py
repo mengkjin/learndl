@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 
 from src.proj import PATH
-from src.res.model.runtime.training_history import file_revision, git
+from src.res.model.runtime import training_history
 
 __all__ = ['schedule_revision']
 
 
 def schedule_revision(path: Path) -> dict:
-    revision = file_revision(path)
+    revision = training_history.file_revision(path)
+    git = training_history.git
     root = PATH.main.resolve()
     manifest = root / 'configs/schedule/layout_migration.json'
     if not manifest.is_file() or not path.resolve().is_relative_to(root):

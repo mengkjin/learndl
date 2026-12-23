@@ -147,8 +147,12 @@ class ScheduleWorklist:
                     raise AutomaticDeferred(f'Schedule [{only_schedule}] is no longer eligible')
                 raise ValueError(f'Schedule [{only_schedule}] is no longer in worklist')
             schedules = [only_schedule]
+        archived = None
         if ticket:
             paused = ticket['worklist']
+            if paused['name'].startswith('factorseq_') and paused['name'] not in schedules:
+                archived = paused['name']
+                schedules.append(archived)
             schedules = [name for name in [paused['name'], *paused['remaining']] if name in schedules]
             if not schedules:
                 raise AutomaticDeferred('Paused worklist entries were removed')
@@ -185,7 +189,17 @@ class ScheduleWorklist:
                         continue
                     previous = state.read()
                     try:
-                        revisions = state.revisions(schedule_name, worklist=worklist)
+                        if schedule_name == archived and resume_ticket:
+                            revisions = state.archived_factorseq_revisions(resume_ticket, worklist)
+                            if not previous or previous.get('status') != 'paused' or previous.get('revisions') != revisions:
+                                raise AutomaticDeferred('Retired FactorSeq pause was superseded')
+                        else:
+                            revisions = state.revisions(schedule_name, worklist=worklist)
+                    except AutomaticDeferred as exc:
+                        if schedule_name != archived or len(schedules) == 1:
+                            raise
+                        Logger.warning(f'Skip [{schedule_name}]: {exc}')
+                        continue
                     except ValueError as exc:
                         if not state.pending_remote_request():
                             raise
@@ -226,8 +240,10 @@ class ScheduleWorklist:
                                                  self.kwargs['expected_version'])
                         effective_resume, reason = True, 'abnormal exit recovery'
                     Logger.note(f'Run [{schedule_name}]: {reason}; requested_resume={effective_resume}')
+                    reference = (resume_ticket['schedule_name'] if schedule_name == archived and resume_ticket
+                                 else reference_for(worklist, schedule_name))
                     details: dict[str, Any] = {'revisions': revisions, 'reason': reason, 'resume': effective_resume,
-                               'schedule_reference': reference_for(worklist, schedule_name),
+                               'schedule_reference': reference,
                                'force': force, 'model_path': model_path, 'training_run_ids': [], 'options': entry}
                     state.save(status='running', **details)
                     def record_progress(run):
@@ -246,14 +262,14 @@ class ScheduleWorklist:
                         try:
                             metadata = {'name': schedule_name, 'revisions': revisions, 'remaining': schedules[index + 1:],
                                         'automatic_source': automatic_source,
-                                        'reference': reference_for(worklist, schedule_name)}
+                                        'reference': reference}
                             mail_options = {'email': True}
                             if resume_ticket:
                                 mail_options.update({key: resume_ticket[key] for key in ('email', 'mail_sync')
                                                      if key in resume_ticket})
                             with worklist_entry(metadata), continuation(resume_ticket):
                                 task = self._train_one_schedule(
-                                    main, schedule_name=reference_for(worklist, schedule_name), short_test=entry.get('short_test'),
+                                    main, schedule_name=reference, short_test=entry.get('short_test'),
                                     resume=effective_resume, start=entry.get('start'), end=entry.get('end'),
                                     **mail_options,
                                     **({'stage': entry['stage']} if 'stage' in entry else {}),
@@ -268,7 +284,12 @@ class ScheduleWorklist:
                                     and all(run['status'] == 'success' for run in runs)):
                                 raise RuntimeError(f'Schedule [{schedule_name}] did not complete successfully')
                             # A pull/edit during training must not certify the new configuration.
-                            if state.revisions(schedule_name) != revisions:
+                            if schedule_name == archived and resume_ticket:
+                                current = state.archived_factorseq_revisions(
+                                    resume_ticket, load_worklists(automatic=automatic_source)[0])
+                            else:
+                                current = state.revisions(schedule_name)
+                            if current != revisions:
                                 raise RuntimeError('Worklist or schedule changed during training; completion not cached')
                         except TrainingCudaUnavailable as exc:
                             state.save(status='deferred', error=str(exc), **details)

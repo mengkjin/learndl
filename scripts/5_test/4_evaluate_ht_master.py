@@ -21,7 +21,7 @@
 #   refresh:
 #       type: bool
 #       desc: 重新推理，不读取已有分数缓存
-#       default: False
+#       default: True
 
 """合成逐股研究分数并输出覆盖、相似度与扣费回放表。"""
 from __future__ import annotations
@@ -33,7 +33,7 @@ __all__ = ['main']
 
 
 @ScriptTool('evaluate_ht_master')
-def main(start: int = 20170103, end: int = 0, builds: str | int | tuple[int, ...] | list[int] = '1', refresh: bool = False) -> None:
+def main(start: int = 20170103, end: int = 0, builds: str | int | tuple[int, ...] | list[int] = '1', refresh: bool = True) -> None:
     from src.api.pkgs.model import ModelAPI
     from src.res.model.analytic.ht_master import BRANCHES
 

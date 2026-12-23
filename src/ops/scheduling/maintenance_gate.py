@@ -219,6 +219,10 @@ def permit(*, exclusive=False, blocking=True, directory=None, priority=False, in
                     if not modern and not exclusive and not priority and pending(
                             directory, include_autofix=not paused(directory, scope='system', admission_locked=True)):
                         raise MaintenanceBusy('Autofix is waiting for maintenance access')
+                    if modern_channels and automatic:
+                        from .upgrade_window import blocker as upgrade_blocker
+                        if reason := upgrade_blocker(store, task_class):
+                            raise MaintenanceBusy(reason)
                     preferred = channels.preferred_maintenance(store, task_class) if modern_channels else None
                     if preferred:
                         raise MaintenanceBusy(preferred)

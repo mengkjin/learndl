@@ -12,6 +12,7 @@ from typing import Required, TypedDict
 import portalocker
 
 from src.ops import version_patch
+from src.shared.experimental_version import display_version, local_revision
 from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.console import logger
 from src.ops.scheduling import remote_upgrade
@@ -39,6 +40,7 @@ class PatchSummary(TypedDict, total=False):
     status: Required[str]
     applied: str | None
     target: str
+    full_version: str
     remaining: int
     sampled_at: Required[float]
     patch: str
@@ -156,6 +158,11 @@ def project_snapshot(root: Path, runtime: Path) -> PatchSummary:
             result['target'] = version_patch.code_version(root)
         except (version_patch.MigrationError, OSError, ValueError, SyntaxError):
             pass
+    if 'target' in result:
+        try:
+            result['full_version'] = display_version(result['target'], local_revision(root, result['target']))
+        except (OSError, ValueError):
+            result['full_version'] = 'invalid experiment manifest'
     if git := _git_snapshot(root):
         result['git'] = git
     if upstream := remote_upgrade.read(runtime / 'scheduling'):

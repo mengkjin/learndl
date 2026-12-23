@@ -17,7 +17,7 @@ from src.shared.file_ops import atomic_json
 from .config import installed_config, runtime_dir
 
 __all__ = [
-    'MODES', 'PRIORITY', 'available', 'policy', 'bind', 'current', 'active_idle_runs',
+    'MODES', 'PRIORITY', 'available', 'policy', 'bind', 'current', 'active_idle_runs', 'active_admissions',
     'automatic_kind', 'request_kind', 'admit', 'managed_context', 'pause_request', 'discover_promotion', 'status', 'main',
 ]
 
@@ -157,6 +157,12 @@ def bind(row):
 
 def current():
     return _current.get()
+
+
+def active_admissions(directory):
+    """Snapshot live fits without entering a scheduler transaction under admission.lock."""
+    state = _read(directory / 'training-scheduler.json')
+    return tuple(row for row in state['requests'].values() if row['phase'] == 'active' and _alive(row))
 
 
 def active_idle_runs():

@@ -65,9 +65,10 @@ For a failed worklist fit, verify the configuration revision and retry eligibili
 
 - Daily/weekly/RCQuant lanes are independent; automatic research is single-lane
   across its full process lifecycle. Consult `channels.py` for maintenance scope.
-- Waiting Git, installation and blocking-autofix requests are passive; never
-  reserve business lanes before all execution leases are available. Cooldown
-  belongs to the request, not the scheduler.
+- Ordinary Git, installation and blocking-autofix waits stay passive. Formal and
+  manifest-verified experimental upgrades share a [one-hour admission window](../../../configs/automation/README.md#upgrade-priority).
+  Respect in-flight work, keep queued identities, and preserve the fixed deadline
+  across polls. Require fresh-process verification after checkout starts.
 - Blocking autofix execution and maintenance admission are separately bounded;
   do not release a lease while surviving child processes still hold it.
 - Managed launchers acquire the code read lock before business imports. Git

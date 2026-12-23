@@ -19,6 +19,14 @@ __all__ = []
 
 
 class ProjectStatusTest(unittest.TestCase):
+    def test_invalid_manifest_does_not_break_project_import(self):
+        import runpy
+        from src.proj.env import proj
+        with patch('src.shared.experimental_version.local_revision', side_effect=ValueError('invalid')):
+            loaded = runpy.run_path(str(proj.__file__), run_name='src.proj.env._probe')['Proj']
+        self.assertIsNone(loaded.experimental_revision)
+        self.assertEqual(loaded.full_version, loaded.version + '.invalid')
+
     def test_publisher_adds_git_and_full_patch_list_to_version_snapshot(self):
         with TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -55,7 +63,7 @@ class ProjectStatusTest(unittest.TestCase):
             scheduling = root / 'scheduling'
             scheduling.mkdir()
             document = {
-                'status': 'stale', 'version': '0.7.30', 'revision': 'e' * 40, 'applied': '0.7.28',
+                'status': 'stale', 'version': '0.7.30', 'full_version': '0.7.30.1', 'revision': 'e' * 40, 'applied': '0.7.28',
                 'sampled_at': 100., 'checked_at': 120., 'private': '/local/private',
                 'pending_patches': [{'id': '0.7.30/001', 'script': '001_upgrade.py', 'private': '/local'}],
             }
@@ -68,6 +76,8 @@ class ProjectStatusTest(unittest.TestCase):
             upstream = result['upstream']
             assert isinstance(upstream, dict)
             self.assertEqual(upstream['version'], '0.7.30')
+            self.assertEqual(upstream['full_version'], '0.7.30.1')
+            self.assertEqual(result['full_version'], '0.7.29')
             self.assertEqual(upstream['sampled_at'], 100.)
             self.assertEqual(upstream['checked_at'], 120.)
             self.assertEqual(upstream['pending_patches'], [{'id': '0.7.30/001', 'script': '001_upgrade.py'}])

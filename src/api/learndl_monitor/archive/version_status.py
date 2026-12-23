@@ -25,7 +25,7 @@ class HostVersion(TypedDict):
 
 
 def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
-    fields = ('status', 'applied', 'target', 'remaining', 'sampled_at', 'patch', 'script',
+    fields = ('status', 'applied', 'target', 'full_version', 'remaining', 'sampled_at', 'patch', 'script',
               'attempt', 'started', 'finished', 'last_applied_patch', 'last_patch_at')
     result = {key: data[key] for key in fields if key in data and
               (data[key] is None or type(data[key]) in (str, int)
@@ -44,7 +44,7 @@ def _visible_fields(data: dict, guest: bool) -> dict[str, object]:
     upstream = data.get('upstream')
     if isinstance(upstream, dict):
         details: dict[str, object] = {
-            key: upstream[key] for key in ('status', 'version', 'revision', 'applied')
+            key: upstream[key] for key in ('status', 'version', 'full_version', 'revision', 'applied')
             if isinstance(upstream.get(key), str)
         }
         for key in ('sampled_at', 'checked_at'):

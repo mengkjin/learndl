@@ -243,7 +243,9 @@ def _system_request():
     request = channels.request(store, 'git')
     # A durable request from an older updater may be a version upgrade even
     # after its short-lived training request has expired.
-    if request.get('phase') == 'waiting' and request.get('version_upgrade') is not False:
+    from .upgrade_window import active as window_active
+    if (request.get('phase') == 'waiting' and request.get('version_upgrade') is not False
+            and ('window' not in request or window_active(request, time.time()))):
         return 'Git update'
     if git_handoff.ready_to_yield(store, runtime_dir()):
         return git_handoff.REQUEST

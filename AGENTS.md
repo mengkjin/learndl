@@ -64,6 +64,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 
 ## Model training
 - 自动更新非生产模型前检查 `non_production_updates.exclude_modules` 与构建的正式 fit 完成凭据。[华泰 MASTER](doc/modules/ht_master.md) 默认手动启动。修复训练异常后逐项核查失败的 worklist 和重试资格，见[首次训练与更新](doc/workflows/training_run.md#非生产模型的首次训练与更新)。
+- [FactorSeq 跟踪配置](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)须等待对应的数据块验收。旧工作清单中已暂停的训练只凭匹配票据续跑，归档目录不参与新任务发现。
 - 通过[模型管理工单](runs/artifact_exchange/README.md#服务器模型管理工单)按构建指纹管理停更、归档、作废与删除。完整恢复后默认停更。作废不可恢复，保留删除凭据，避免旧同步包重建副本。
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.
 - For idle training that needs a historical repair, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](configs/automation/continuous.yaml). See [worklist prerequisites](configs/automation/README.md#idle-worklist-training).
@@ -124,6 +125,8 @@ Ask the human before any new external scrape or introducing a new data provider.
 Do not suggest committing paths under `.local_resources/` or `.secret/` to git.
 
 Watchdog 手动安装按生效任务、监视配置和实际安装目标的差异判定。Git 邮件与定期巡检共用同一判定。更改租约、队列、账本或恢复票据时，检查新旧进程和持久状态的兼容性；破坏兼容性的变更需更新 `configs/automation/process_contracts.json` 并提供迁移步骤。
+
+正式版本保留三段赋值。实验清单仅影响完整显示版本与自动更新优先级。正式升级时核对累计修改并移除清单。按[版本清单与撤销演练](doc/debug/plan.md#phase-2c-版本清单与撤销演练)检查连续修订、人工修改与前向撤销。正式升级和已核验的实验升级共享[一小时优先窗口](configs/automation/README.md#upgrade-priority)，普通提交不请求训练退出。切换开始后必须由新进程核验。
 
 服务器手动清理拉取并更新 Watchdog 时，使用 `bash runs/install_schedules.sh upgrade`。手动 Git Pull、Project Upgrade 及其 SSH 远程入口默认在业务任务运行时也直接拉取，不以任务中心状态、维护锁或代码租约作为拉取条件。Watchdog 自动拉取继续遵守任务准入和锁。两个 Project Upgrade 入口拉取后立即检查 Watchdog 安装差异，没有新提交也照常检查。无差异即报告成功；有差异时显示精简 diff，按主机策略重新进行 sudo 密码认证，无需输入 y，登记延时安装后退出。前台不等待空闲、版本补丁或实际安装。版本补丁由后台 Git 维护按账本和原有准入规则执行，空补丁版本可在共享代码租约和账本事务下自动推进。变更此行为须有明确需求并同步维护回归测试及运维文档。SSH 调用与版本补丁时序见[升级说明](configs/automation/README.md#一条命令升级服务器)。
 

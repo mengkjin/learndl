@@ -19,7 +19,7 @@ never direct `print`. Preserve flushing and supervised progress visibility.
 
 Check the build fingerprint and automatic update pause before resuming non-production automation. Restored builds start paused. A retired build requires a fresh training run. See [model management](../../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
-For the [Huatai MASTER experiment](../../../doc/modules/ht_master.md), use the manual panel, training and replay entries. The `ht_master` module is excluded from non-production updates by default.
+For the [Huatai MASTER experiment](../../../doc/modules/ht_master.md), use the manual panel, training and replay entries. Keep replay refresh enabled after rebuilding historical panels. The `ht_master` module is excluded from non-production updates by default.
 
 Use the build's formal fit evidence when checking automatic update eligibility. Verify the original node and member coverage for a resumed fit. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
 
@@ -32,7 +32,7 @@ Choose a remedy from the observed cause. Activation recomputation can reduce ten
 ## Entry points and model contracts
 
 - Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
-- For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments.
+- For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments. Resume a retired worklist fit only through its matching maintenance ticket. Keep archive paths outside schedule discovery.
 - Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/runtime/config/config.py`.
 - Training entry: `src/res/model/model_module/application/trainer.py`; NN training: `src/res/model/model_module/module/nn.py`.
 - For multi-phase NN fits, use `TrainingPhaseMixin` in `src/res/algo/nn/phase.py`. Implement `phase_specs()`, idempotent `set_phase(name)` and optional `phase_ready(context)` in the model. The schedule's `train.phases` selects order and budgets. The shared `PhaseController` handles switching and excludes Global2Top. Check the effective plan, freezing after `train()`, retry reset and final-phase selection. See `doc/workflows/training_run.md#training-phase-schedules`.

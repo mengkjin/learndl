@@ -162,8 +162,8 @@ The worker checks for work every minute and has no time window. The numbered
 `8_continuous_maintenance.py` script uses the same supervisor. When daily,
 weekly or nightly work is ready, continuous maintenance waits at the next
 safe checkpoint. Its process and in-memory state remain alive, and it resumes
-after the priority workers release their compute leases. Version upgrades,
-version patches and Watchdog installation request an exit at a checkpoint.
+after the priority workers release their compute leases. Formal upgrades and verified experimental revisions use the [one-hour priority window](#upgrade-priority).
+Version patches and Watchdog installation retain their own checkpoint requests.
 An ordinary Git update stays pending while other business tasks hold their
 leases. The Git worker requests a checkpoint exit only after verifying that
 continuous maintenance holds the remaining leases. The handoff ends when the
@@ -1157,15 +1157,28 @@ Autofix 顶层可设置 `blocking: none | research | research_and_data`，默认
 源码、配置、依赖和调度控制文件只读，仅 data/results/models/.local_resources/.logs/.cache 业务目录可写；
 不自动推断业务数据冲突，需由作者选择 blocking 类型。更改已有任务声明仍要求新 ID；未声明 blocking 的历史记录不会因此重跑。
 
-Git 由独立 `learndl-git-update.service` 检查，fetch 无需等待业务任务。
-确认有可应用的新版本才登记维护请求；等待时日程、研究和辅助任务继续运行。
+<a id="upgrade-priority"></a>
+
+### 自动 Git 升级优先窗口
+
+Git 由独立 `learndl-git-update.service` 检查，fetch 无需等待业务任务。普通 Git 等待不阻止新日程和训练。正式升级与[清单核验通过的实验修订](../../doc/debug/plan.md#phase-2c-版本清单与撤销演练)共用以下 v3 准入规则。
+
+1. 固定 master 目标，核对工作区、快进、进程契约和版本。已在运行的日更、周更、夜间维护等不强停。先等待不可中断任务结束，再在准入锁下重新确认目标和占用。
+2. 窗口从首次登记起最多一小时。请求可恢复训练和持续维护在各自安全断点退出。暂缓新自动日更、周更、夜间维护、持续维护、训练和续训。保留原请求与去重身份，仍按原时段和过期规则执行。手动拉取、Watchdog 状态核对、独立版本补丁不受此窗口控制。
+3. 每轮检查刷新存活期限，取 180 秒与三倍轮询间隔中的较长者，且不超过原窗口截止时间。目标改变、检查失败、心跳失效或到期时解除本轮优先，检测到中断后退避 15 分钟。研究任务已取得执行锁、尚未登记可中断状态时也需等待。目标改为普通提交时，原有退避截止时间单独保存在调度元数据 `git_upgrade_retry_at`，普通提交仍可按原规则拉取。查看 `git-channel.json` 的 `reason` 与 `upgrade_window` 中的目标、类型、起止时间、心跳期限和重试时间。超时提醒沿用现有机制。
+4. 独占租约下再次检查目标、活动任务和窗口。写入切换意图后，超时不能解锁。新进程核验工作区、HEAD 及预期版本，通过后按原账本规则放行。实验序号只供显示和追踪，升级补丁仍按三段正式版本判定。核验不符时先核查固定目标与清单，禁止直接删除切换状态。
+
+该规则沿用原有锁和票据。旧记录没有窗口字段时按原规则读取。先让各服务器取得支持清单的更新器，再发布首个实验版。本地实验清单损坏时，`Proj.full_version` 显示 `.invalid` 后缀，邮件进程仍可加载。自动切换核验仍拒绝损坏的清单。无需因新增可选字段重建账本或安装引导脚本。
+
+### 安装后的 Git 检查
+
 同时具备执行条件时优先安装、其次 Git、再其次阻塞型 autofix；未就绪请求不拦截其他可执行工作。
 启用自动 Git 更新时，直接安装或延迟安装验证成功后，下一轮自动训练先让 Git worker 检查远端。
 本地已是最新、工作树有修改、历史分叉或网络检查失败时，自动训练可在下一次轮询启动。
 存在可快进的提交时，Git 优先尝试更新；若其他使用者占锁或 Git worker 未能运行，
 这次安装给 Git 的优先窗口从安装完成起最多 3 分钟。已开始的代码切换仍须由新进程核验。
 此窗口只影响自动研究 worker 的新启动，日历任务、手动训练和已运行的训练按原有规则执行。
-Git 请求等待满一小时会发提醒并继续重试；代码切换必须取得独占代码锁，独立任务也参与保护。
+普通 Git 请求等待满一小时会发提醒并继续重试。代码切换必须取得独占代码锁，独立任务也参与保护。
 新进程核验切换结果后开放任务；失败核验不会因等待超时而自动放行。
 watchdog 在 Git 等待期间继续检查任务生命周期，避免已结束的进程记录阻塞维护；实际代码切换时同样遵守代码读锁。
 v3 Git 检查结果位于 `PATH.runtime/scheduling/git-channel.json`，安装后优先检查会附上 `post_install_request_id`。失败由独立 Git 服务返回非零退出码。

@@ -33,6 +33,8 @@
     - src/data/crawler/announcement/
     - src/ops/scheduling/git_update.py
     - src/ops/scheduling/training_scheduler.py
+    - src/ops/scheduling/upgrade_window.py
+    - src/ops/scheduling/experimental_upgrade.py
     - src/ops/scheduling/maintenance_gate.py
     - src/shared/experimental_version.py
     - src/proj/env/proj.py
@@ -137,6 +139,9 @@
     - src/data/preprocess/factor_sequence/
     - src/ops/maintenance_jobs/citic_industry.py
     - src/ops/maintenance_jobs/factor_sequence.py
+    - src/res/model/workflow/execution.py
+    - src/res/model/workflow/worklist_state.py
+    - tests/models/test_factor_sequence_standard.py
     - configs/schedule/current/factorseq/
     - src/res/algo/nn/model/factor_sequence/
     - src/res/factor/defs/market/level0/market/event.py
@@ -427,7 +432,6 @@
 - doc: doc/workflows/training_run.md
   sources:
     - src/res/model/runtime/config/
-
     - src/res/model/runtime/training_history.py
     - src/res/model/runtime/storage/checkpoint.py
     - scripts/2_data/0_train_data.py

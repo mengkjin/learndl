@@ -755,7 +755,7 @@ class ChannelsTest(unittest.TestCase):
                   patch.object(git_update, 'runtime_dir', return_value=self.base),
                   patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control),
                   patch.object(git_update, 'repository_blocker', return_value=dirty),
-                  patch.object(git_update, '_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", 'local', 'other'])):
+                  patch.object(git_update, '_git', side_effect=failure or ['', 'remote', "__version__ = '0.7.3'", '', 'local', 'other'])):
                 channels.set_install_git_check(self.store, 'installation')
                 self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], status)
                 self.assertIsNone(channels.pending_install_git_check(self.control))
@@ -768,6 +768,8 @@ class ChannelsTest(unittest.TestCase):
         def git(root, args, deadline, **kwargs):
             if args[:2] == ['rev-parse', 'HEAD'] or args[0] == 'merge-base':
                 return 'old'
+            if args[0] in ('log', 'ls-tree'):
+                return ''
             if args[0] == 'diff':
                 return VERSION_FILE if versions else ''
             if args[0] == 'show':
@@ -793,7 +795,11 @@ class ChannelsTest(unittest.TestCase):
             self.assertEqual(channels.read(self.store)['phase'], 'idle')
             compatibility.return_value = None
             channels.set_install_git_check(self.store, 'installation')
-            for new, stop in [('0.7.3', True), ('0.7.2', False), ('0.7.1', False), (None, False)]:
+            versions['new'] = '0.7.1'
+            self.assertEqual(git_update._channel_update(self.root, {'enabled': True})['status'], 'blocked')
+            self.assertFalse(marker.exists())
+            channels.set_install_git_check(self.store, 'installation')
+            for new, stop in [('0.7.3', True), ('0.7.2', False), (None, False)]:
                 with self.subTest(version=new):
                     if new is None:
                         versions.clear()
@@ -805,9 +811,156 @@ class ChannelsTest(unittest.TestCase):
                     self.assertEqual(marker.exists(), stop)
                     if stop:
                         self.assertIn('"id": "new"', marker.read_text())
+            # Releasing an ordinary request must not erase the previous upgrade cooldown.
+            channels.release(self.store, 'git')
+            versions.update(old='0.7.2', new='0.7.4')
+            result = git_update._channel_update(self.root, {'enabled': True})
+            self.assertIn('target changed', result['reason'])
+            self.assertFalse(marker.exists())
             update.assert_not_called()
         self.assertEqual(channels.request(self.store, 'git')['phase'], 'waiting')
         self.assertEqual(channels.read(self.store)['phase'], 'idle')
+
+    def _window(self, *, target='pinned', kind='experimental'):
+        from src.ops.scheduling import upgrade_window
+        return upgrade_window.reserve(self.store, self.base, 'head', target, kind, 60, lambda: True)
+
+    def _automatic(self, lane):
+        return maintenance_gate.permit(task_class=lane, directory=self.control, blocking=False, automatic=True)
+
+    def test_release_and_experiment_priority_keep_one_calendar_request_and_resume(self):
+        from src.ops.scheduling import data_maintenance, training_maintenance as training, idle_worklist
+        self.enterContext(patch('src.ops.scheduling.autofix_store.state_dir', return_value=self.control))
+        self.enterContext(patch.object(maintenance_gate, 'state_dir', return_value=self.control))
+        self.enterContext(patch.object(runner.version_patch, 'admission_reason', return_value=None))
+        for module in (data_maintenance, training, calendar_lanes):
+            self.enterContext(patch.object(module, 'runtime_dir', return_value=self.base))
+        self.enterContext(patch.object(calendar_lanes, 'eligibility', return_value=('ready', '')))
+        self.enterContext(patch('src.ops.scheduling.task_pause.paused', return_value=False))
+        self.enterContext(patch('src.ops.scheduling.research_pause.blocks_kind', return_value=False))
+        for index, kind in enumerate(('formal', 'experimental')):
+            self.runs.put(dict(id='fit', phase='running', owner='idle_worklist'))
+            self.runs.put(dict(id='maintenance', phase='running', owner=data_maintenance.TASK))
+            self.assertIsNone(self._window(kind=kind))
+            with (patch.dict(os.environ, {'LEARNDL_SCHEDULE_SLOT': str(100 + index)}),
+                  patch.object(runner, '_run', return_value=runner.CalendarExit(0)) as run):
+                calendar_lanes.register('daily_update')
+                calendar_lanes.worker('daily_update')
+                run.assert_not_called()
+                key = f'daily_update:{100 + index}'
+                self.assertEqual(self.store.scheduled(), [(key, 'daily_update')])
+                for lane in ('research', 'data', 'independent', 'calendar'):
+                    with self.assertRaisesRegex(maintenance_gate.MaintenanceBusy, 'Git upgrade'), self._automatic(lane):
+                        self.fail('new business admitted')
+                with self.permit('manual'), self._automatic('git'):
+                    pass
+                guard = data_maintenance.checkpoint()
+                try:
+                    with self.assertRaisesRegex(data_maintenance.MaintenanceYield, 'git maintenance'):
+                        guard()
+                finally:
+                    guard.close()
+                request = training.maintenance_request('research')
+                assert request is not None
+                self.assertEqual(request['id'], 'pinned')
+                ticket = dict(id=kind, maintenance=request, worklist=None, managed_parent=None,
+                              schedule_name='model', email=False)
+                training.enqueue(training.TrainingPaused(ticket))
+                self.runs.put(dict(id='fit', phase='finished'))
+                self.runs.put(dict(id='maintenance', phase='finished'))
+                channels.release(self.store, 'git')
+                training.publish_request('git', directory=self.base)
+                for _ in range(2):
+                    calendar_lanes.worker('daily_update')
+                run.assert_called_once_with('daily_update', code_fd=ANY, request_id=key, config_snapshot=self.config)
+                with self._automatic('research'):
+                    candidate = next(training.candidates(self.runs))
+                    self.assertEqual(candidate['id'], kind)
+                    idle_worklist._queue(candidate, self.runs, {})
+                    self.assertEqual(list(training.candidates(self.runs)), [])
+
+    def test_window_waits_for_nightly_daily_and_non_checkpointable_tasks(self):
+        marker = self.base / 'training-git-request.json'
+        for task in ('daily_update', 'weekly_update', 'nightly_maintenance', 'rcquant_sec_backfill', 'other'):
+            self.runs.put(dict(id='run', task=task, phase='running'))
+            self.assertIn(task, str(self._window()))
+            self.assertFalse(marker.exists())
+            with self._automatic('research'):
+                pass
+        self.runs.put(dict(id='run', owner='idle_worklist', task_kind='factor_sequence', phase='running'))
+        self.assertIn('non-interruptible', str(self._window()))
+        self.runs.put(dict(id='run', phase='finished'))
+        self.assertIsNone(self._window())
+        self.assertTrue(marker.exists())
+
+    def test_training_admission_distinguishes_resumable_manual_fit_from_production(self):
+        import psutil
+        state = self.base / 'training-scheduler.json'
+        row = dict(pid=os.getpid(), process_created=psutil.Process().create_time(), phase='active',
+                   kind='production', checkpointable=False)
+        with channels.leases(self.store, 'manual'):
+            state.write_text(json.dumps({'requests': {'fit': row}}))
+            self.assertIn('non-interruptible training', str(self._window()))
+            row.update(kind='manual', checkpointable=True)
+            state.write_text(json.dumps({'requests': {'fit': row}}))
+            self.assertIsNone(self._window())
+        self.assertTrue((self.base / 'training-git-request.json').exists())
+
+    def test_upgrade_respects_inflight_lease_and_failed_probe_backoff(self):
+        from src.ops.scheduling import upgrade_window, worker_bootstrap
+        marker = self.base / 'training-git-request.json'
+        with channels.leases(self.store, 'research'):
+            self.assertIn('lease', str(self._window()))
+            self.assertFalse(marker.exists())
+            self.runs.put(dict(id='fit', phase='running', owner='idle_worklist'))
+            self.assertIsNone(self._window())
+            self.runs.put(dict(id='fit', phase='finished'))
+        channels.release(self.store, 'git')
+        with channels.leases(self.store, 'independent'):
+            self.assertIn('lease', str(self._window()))
+            self.assertFalse(marker.exists())
+        self.assertIsNone(self._window())
+        self.assertFalse(worker_bootstrap.code_pending(self.control))
+        self.assertIn('changed', str(upgrade_window.reserve(
+            self.store, self.base, 'head', 'pinned', 'formal', 60, lambda: False)))
+        self.assertFalse(marker.exists())
+        self.assertIn('changed', str(self._window()))
+        with self._automatic('data'):
+            pass
+        self.assertFalse(channels.request(self.store, 'git')['version_upgrade'])
+
+    def test_window_deadline_lost_worker_changed_target_and_cooldown(self):
+        from src.ops.scheduling import upgrade_window
+        marker = self.base / 'training-git-request.json'
+        start = time.time()
+        with patch('time.time', return_value=start) as clock:
+            self.assertIsNone(self._window())
+            for offset in range(60, 3600, 60):
+                clock.return_value = start + offset
+                self.assertIsNone(self._window())
+            self.assertEqual(json.loads(marker.read_text())['expires_at'], start + 3600)
+            with self.assertRaises(maintenance_gate.MaintenanceBusy), self._automatic('data'):
+                self.fail()
+            clock.return_value = start + 3600
+            with self._automatic('data'):
+                pass
+            self.assertIn('timed out', str(self._window()))
+            self.assertFalse(marker.exists())
+            clock.return_value += 899
+            self.assertIn('timed out', str(self._window()))
+            clock.return_value += 1
+            self.assertIsNone(self._window())
+            clock.return_value += 181
+            self.assertFalse(upgrade_window.active(channels.request(self.store, 'git'), clock.return_value))
+            with self._automatic('research'):
+                pass
+            self.assertIn('heartbeat', str(self._window()))
+            clock.return_value += 900
+            self.assertIsNone(self._window())
+            self.assertIn('target changed', str(self._window(target='other')))
+            self.assertFalse(marker.exists())
+            with self._automatic('data'):
+                pass
 
     def test_scoped_autofix_does_not_wait_for_independent_channel(self):
         with channels.leases(self.store, 'independent'):

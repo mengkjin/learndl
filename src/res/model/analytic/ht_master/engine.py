@@ -117,7 +117,7 @@ def _inputs(sources: dict[str, list[FinalSource]], dates: list[int], refresh: bo
 
 
 def evaluate(start: int = 20170103, end: int = 0, *, builds: Mapping[str, Sequence[int]] | None = None,
-             baselines: dict[str, str] | None = None, refresh: bool = False) -> Path:
+             baselines: dict[str, str] | None = None, refresh: bool = True) -> Path:
     """Read only strictly prior checkpoints, with separately versioned research outputs."""
     last = int(DB.max_date('trade', 'day', use_alt=True))
     end = end or last

@@ -147,7 +147,7 @@ def _expire(store, state, now):
     return state
 
 
-def reserve(store, owner, groups, now=None, *, version_upgrade: bool | None = None):
+def reserve(store, owner, groups, now=None, *, version_upgrade: bool | None = None, window: dict | None = None):
     """Record an independent waiting request, without reserving business admission."""
     now = time.time() if now is None else now
     with portalocker.Lock(str(store.directory / 'reservation.lock'), timeout=0):
@@ -158,6 +158,12 @@ def reserve(store, owner, groups, now=None, *, version_upgrade: bool | None = No
                          requested_at=now, deadline=now + WAIT_SECONDS)
         if version_upgrade is not None:
             state = dict(state, version_upgrade=version_upgrade)
+            if window is None:
+                state.pop('window', None)
+            else:
+                state['window'] = window
+                if window.get('start') == now:
+                    state['deadline'] = window['end']
         state = _expire(store, state, now)
         save_request(store, state)
         if active['phase'] != 'running' and not _ordinary_git_wait(state):

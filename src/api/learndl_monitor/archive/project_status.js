@@ -186,7 +186,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
     const fields = element('dl');
     const field = (label, value) => fields.append(element('dt', label), element('dd', value ?? '—'));
     const git = version.git || {};
-    field(tr('项目代码版本','Project code version'), version.target);
+    field(tr('项目代码版本','Project code version'), version.full_version ?? version.target);
     field(tr('Git 分支','Git branch'), git.revision ? (git.branch ?? tr('分离 HEAD','Detached HEAD')) : null);
     field(tr('Git 提交','Git commit'), git.revision?.slice(0,12));
     if (git.revision) fields.lastChild.title = git.revision;
@@ -238,7 +238,7 @@ function mountArchiveProjectStatus(root, {api, language, overview, overviewHeadi
       const heading = element('h4', tr('远端版本 · origin/master','Upstream version · origin/master'));
       const fields = element('dl');
       const field = (label, value) => fields.append(element('dt', label), element('dd', value ?? '—'));
-      field(tr('远端版本','Upstream version'), upstream.version);
+      field(tr('远端版本','Upstream version'), upstream.full_version ?? upstream.version);
       field(tr('远端提交','Upstream commit'), upstream.revision?.slice(0,12));
       if (upstream.revision) fields.lastChild.title = upstream.revision;
       field(tr('远端采样时间','Upstream sample time'), date(upstream.sampled_at));

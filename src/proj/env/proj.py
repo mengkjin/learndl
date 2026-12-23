@@ -4,6 +4,8 @@ from typing import Any , Literal , TypeAlias
 
 from src.__version__ import __version__
 from src.proj.core import Silence , NoInstanceMeta
+from src.shared.experimental_version import display_version, local_revision
+from .path import PATH
 from .machine import MACHINE
 from .debug_mode import DebugMode
 from .verbosity import Verbosity , VerbosityLevel
@@ -27,6 +29,14 @@ class Proj(metaclass=ProjMeta):
     email_attachments = UniqueFileList('email_attachments')
     exit_files = UniqueFileList('exit_files')
     version = __version__
+    experimental_revision: int | None
+    try:
+        experimental_revision = local_revision(PATH.main, version)
+    except (OSError, ValueError):
+        # Keep mail and diagnostics available. Checkout verification still reads the manifest strictly.
+        experimental_revision = None
+    full_version = (display_version(version, experimental_revision)
+                    if experimental_revision is not None else f'{version}.invalid')
 
     @classmethod
     def verbose(cls , vb_level : VerbosityLevel | None = 1):
@@ -35,7 +45,8 @@ class Proj(metaclass=ProjMeta):
     @classmethod
     def info(cls, *, include_device: bool = True) -> dict[str, Any]:
         """Merge ``MACHINE.info()`` with verbosity and log-writer summary."""
-        return {**MACHINE.info(include_device=include_device), 'Proj Verbosity' : cls.vb, 'Proj Log File' : cls.log_writer}
+        return {**MACHINE.info(include_device=include_device), 'Proj Version': cls.full_version,
+                'Proj Verbosity' : cls.vb, 'Proj Log File' : cls.log_writer}
 
     @classmethod
     def check_server_cuda(cls, once_type: StartupCheckScope = None) -> None:

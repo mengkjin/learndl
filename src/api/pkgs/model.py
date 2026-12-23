@@ -57,7 +57,7 @@ class ModelAPI:
     @classmethod
     def evaluate_ht_master(cls, start: int = 20170103, end: int = 0, *,
                            builds: dict[str, list[int]] | None = None,
-                           baselines: dict[str, str] | None = None, refresh: bool = False):
+                           baselines: dict[str, str] | None = None, refresh: bool = True):
         """Evaluate independent archived predictions and save research tables locally."""
         from src.res.model.analytic.ht_master import evaluate
         return evaluate(start, end, builds=builds, baselines=baselines, refresh=refresh)

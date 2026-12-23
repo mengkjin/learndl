@@ -119,8 +119,9 @@ class HTMReplayTest(unittest.TestCase):
                 patch.object(engine, 'cached_listing_description', return_value=bars.assign(list_dt=20240101)), \
                 patch.object(engine, '_resolve', return_value=({}, pd.DataFrame({'seed':[42]}))), \
                 patch.object(engine, '_regimes', return_value=dict.fromkeys(dates,'up')), \
-                patch.object(engine, '_inputs', return_value={'htm_pv1':dict.fromkeys(dates,sample)}):
+                patch.object(engine, '_inputs', return_value={'htm_pv1':dict.fromkeys(dates,sample)}) as inputs:
             path = ModelAPI.evaluate_ht_master(dates[0], dates[-1], baselines={})
+            self.assertIs(inputs.call_args.args[2], True)
             daily = Load.df(path / 'daily.csv')
             group = daily.loc[daily.signal == 'htm_combined']
             self.assertTrue(group.rank_ic10.isna().all())

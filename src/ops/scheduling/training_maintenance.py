@@ -54,13 +54,14 @@ def available():
                                                   for name in ('idle_worklist', 'rl_experiment')))
 
 
-def publish_request(kind, identity=None, *, directory=None, interval=60):
+def publish_request(kind, identity=None, *, directory=None, interval=60, until=None):
     """Called by the maintenance worker after its normal validation."""
     path = (directory or runtime_dir()) / f'training-{kind}-request.json'
     if identity is None:
         path.unlink(missing_ok=True)
     else:
-        atomic_json(path, {'kind': kind, 'id': identity, 'expires_at': time.time() + max(180, interval * 3)})
+        expires = time.time() + max(180, interval * 3)
+        atomic_json(path, {'kind': kind, 'id': identity, 'expires_at': min(expires, until) if until else expires})
 
 
 def maintenance_request(group):

@@ -448,6 +448,174 @@ def verify(ctx): return True
         self.enterContext(patch('src.ops.scheduling.config.installed_config', return_value=config))
         self.enterContext(patch.object(priority, 'enabled', return_value=True))
 
+    def _experiment(self, origin, name, filename, body, *, undo=None, tamper=False):
+        from src.shared.experimental_version import MANIFEST
+
+        def git(*args):
+            return self.git('-C', str(origin), *args).decode().strip()
+
+        path = origin / MANIFEST
+        data = json.loads(path.read_text()) if path.exists() else {
+            'base_version': version.code_version(origin), 'history': []}
+        (origin / filename).write_text(body)
+        git('add', filename)
+        entry = dict(id=name, parent=git('rev-parse', 'HEAD'), changes={filename: git('rev-parse', ':' + filename)})
+        if undo:
+            entry['reverts'] = undo
+        if tamper:
+            (origin / filename).write_text(body + 'unexpected')
+        data['history'].append(entry)
+        data['experimental_revision'] = len(data['history'])
+        path.write_text(json.dumps(data))
+        return self.commit_upstream(origin)
+
+    def test_experimental_release_rehearsal_and_forward_undo(self):
+        from src.api.task_monitor.patch_progress import project_snapshot
+        from src.shared.experimental_version import MANIFEST
+        self.git_worker(self.control())
+        self.release('0.8.2')
+        self.write('original.txt', 'before')
+        self.commit()
+        self.apply()
+        origin = self.desktop_upstream()
+        options = {'enabled': True}
+        self.enterContext(patch.object(git_update, '_installation_summary', return_value='unchanged'))
+        self.enterContext(patch.object(git_update, 'queue_update_email', return_value='test'))
+
+        def pull(kind, full, base='0.8.2'):
+            updated = git_update._channel_update(self.root, options)
+            self.assertEqual(updated['status'], 'updated', updated)
+            self.assertEqual(updated['upgrade_kind'], kind)
+            verified = git_update._channel_update(self.root, options, verify_only=True)
+            self.assertEqual(verified['status'], 'verified', verified)
+            self.assertEqual(verified['full_version'], full)
+            state = version.status(self.root, self.runtime)
+            self.assertEqual((state['applied'], state['target'], state['pending']), (base, base, []))
+            snapshot = project_snapshot(self.root, self.runtime)
+            self.assertEqual(snapshot.get('full_version'), full)
+            upstream = snapshot.get('upstream')
+            assert upstream is not None
+            self.assertEqual(upstream.get('full_version'), full)
+            self.assertEqual(upstream.get('version'), base)
+
+        self._experiment(origin, 'one', 'original.txt', 'changed')
+        pull('experimental', '0.8.2.1')
+        self._experiment(origin, 'two', 'second.txt', 'preserve second')
+        pull('experimental', '0.8.2.2')
+        (origin / 'human.txt').write_text('manual change')
+        manual = self.commit_upstream(origin)
+        pull('ordinary', '0.8.2.2')
+        self._experiment(origin, 'undo-one', 'original.txt', 'before', undo='one')
+        pull('experimental', '0.8.2.3')
+        self.assertEqual(self.git('rev-parse', 'HEAD^').decode().strip(), manual)
+        self.assertEqual((self.root / 'original.txt').read_text(), 'before')
+        self.assertEqual((self.root / 'human.txt').read_text(), 'manual change')
+        self.assertEqual((self.root / 'second.txt').read_text(), 'preserve second')
+        (origin / MANIFEST).unlink()
+        (origin / version.VERSION_FILE).write_text("__version__ = '0.8.3'\n")
+        self.commit_upstream(origin)
+        pull('formal', '0.8.3', '0.8.3')
+        (origin / version.VERSION_FILE).write_text("__version__ = '0.8.4'\n")
+        self.commit_upstream(origin)
+        self._experiment(origin, 'next', 'next.txt', 'next')
+        pull('formal', '0.8.4.1', '0.8.4')
+        self._experiment(origin, 'another', 'next.txt', 'another revision')
+        self._experiment(origin, 'final', 'next.txt', 'final revision')
+        pull('experimental', '0.8.4.3', '0.8.4')
+
+    def test_experiment_rejects_unverified_changes_before_training_request(self):
+        from src.shared.experimental_version import MANIFEST
+        self.git_worker(self.control())
+        origin = self.desktop_upstream()
+        before = self.git('rev-parse', 'HEAD')
+        self.enterContext(patch.object(git_update, 'queue_update_email', side_effect=AssertionError))
+        for mode in ('mixed', 'tamper', 'extra', 'missing', 'baseline', 'downgrade', 'reset', 'parent', 'migration'):
+            with self.subTest(mode=mode):
+                self.git('-C', str(origin), 'reset', '--hard', before.decode().strip())
+                if mode == 'mixed':
+                    (origin / 'unrelated').write_text('human')
+                    self.commit_upstream(origin)
+                if mode == 'extra':
+                    (origin / 'unrelated').write_text('extra')
+                name = f'{version.PATCH_DIRECTORY}/0.7.1/001_test.py' if mode == 'migration' else 'test.txt'
+                (origin / name).parent.mkdir(exist_ok=True, parents=True)
+                self._experiment(origin, 'one', name, 'one', tamper=mode == 'tamper')
+                path = origin / MANIFEST
+                data = json.loads(path.read_text())
+                if mode == 'missing':
+                    data['experimental_revision'] = 3
+                if mode == 'baseline':
+                    data['base_version'] = '0.7.5'
+                if mode == 'parent':
+                    data['history'][0]['parent'] = '0' * 40
+                if mode in ('missing', 'baseline', 'parent'):
+                    path.write_text(json.dumps(data))
+                    self.commit_upstream(origin)
+                if mode in ('reset', 'downgrade'):
+                    path.unlink()
+                    if mode == 'downgrade':
+                        (origin / version.VERSION_FILE).write_text("__version__ = '0.7.0'\n")
+                    self.commit_upstream(origin)
+                result = git_update._channel_update(self.root, {'enabled': True})
+                self.assertEqual(result['status'], 'blocked', result)
+                self.assertFalse((self.scheduling / 'training-git-request.json').exists())
+                self.assertEqual(self.git('rev-parse', 'HEAD'), before)
+
+    def test_experimental_undo_does_not_overwrite_a_manual_edit(self):
+        self.git_worker(self.control())
+        origin = self.desktop_upstream()
+        options = {'enabled': True}
+        with patch.object(git_update, 'queue_update_email', return_value='test'):
+            self._experiment(origin, 'one', 'file.txt', 'first')
+            self.assertEqual(git_update._channel_update(self.root, options)['status'], 'updated')
+            self.assertEqual(git_update._channel_update(self.root, options, verify_only=True)['status'], 'verified')
+            (origin / 'file.txt').write_text('manually corrected')
+            self.commit_upstream(origin)
+            self.assertEqual(git_update._channel_update(self.root, options)['status'], 'updated')
+            self.assertEqual(git_update._channel_update(self.root, options, verify_only=True)['status'], 'verified')
+            self._experiment(origin, 'undo-one', 'file.txt', 'wrong', undo='one')
+            result = git_update._channel_update(self.root, options)
+        self.assertEqual(result['status'], 'blocked', result)
+        self.assertIn('conflicts', result['reason'])
+        self.assertEqual((self.root / 'file.txt').read_text(), 'manually corrected')
+
+    def test_experimental_checkout_requires_matching_version_after_restart(self):
+        store = self.control()
+        self.git_worker(store)
+        origin = self.desktop_upstream()
+        self._experiment(origin, 'one', 'one.txt', 'one')
+        options = {'enabled': True}
+        with patch.object(git_update, 'queue_update_email', return_value='test'):
+            result = git_update._channel_update(self.root, options)
+        self.assertEqual(result['status'], 'updated', result)
+        pending = priority.read(store)
+        priority.write(store, dict(pending, full_version='0.7.1.99'))
+        with patch('time.time', return_value=time.time() + 7200):
+            self.assertEqual(git_update._channel_update(self.root, options, verify_only=True)['status'], 'blocked')
+        self.assertIsNotNone(channels.checkout_blocker(store, 'data'))
+        priority.write(store, pending)
+        verifier = '''
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from src.ops.scheduling import git_update, priority
+root, runtime, control = map(Path, sys.argv[1:])
+with (patch.object(git_update, 'runtime_dir', return_value=runtime),
+      patch.object(git_update, 'training_blocker', return_value=None),
+      patch.object(git_update, '_publish_verified_update'),
+      patch('src.ops.scheduling.autofix_store.state_dir', return_value=control),
+      patch('src.ops.scheduling.maintenance_gate.state_dir', return_value=control),
+      patch('src.ops.scheduling.config.installed_config', return_value={'scheduler_version': 3}),
+      patch('src.ops.scheduling.install_request.reconcile', return_value={}),
+      patch.object(priority, 'enabled', return_value=True)):
+    result = git_update._channel_update(root, {'enabled': True}, verify_only=True)
+    assert result['status'] == 'verified' and result['full_version'] == '0.7.1.1', result
+'''
+        subprocess.run([sys.executable, '-c', verifier, self.root, self.scheduling, store.directory],
+                       check=True, timeout=35)
+        self.assertEqual(priority.read(store)['phase'], 'idle')
+        self.assertIsNone(channels.checkout_blocker(store, 'data'))
+
     def test_model_rename_and_data_move_across_versions(self):
         self.release('0.7.11')
         self.write('models/example.json', '{"old": 4}')
@@ -1144,6 +1312,10 @@ sys.stdin.buffer.read()
         children = []
 
         def start_child(command, **kwargs):
+            # Launch attribution also runs Git. Simulate a runner exit only
+            # for the calendar worker, leaving the Git probes untouched.
+            if command[0] == 'git':
+                return popen(command, **kwargs)
             child = popen(command, **kwargs, stdin=subprocess.PIPE)
             children.append(child)
             return Mock(pid=child.pid, wait=Mock(side_effect=SystemExit))
