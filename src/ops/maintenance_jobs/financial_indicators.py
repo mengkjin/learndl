@@ -98,11 +98,14 @@ def _freeze(guard):
     return {'affected': affected, 'values': values, 'blocks': blocks}
 
 
-def _confirmed_delistings(item: str, day: int, missing: pd.Series, current: pd.Index) -> dict[str, int]:
-    """Only a unique, dated listing can explain an old row outside the complete daily universe."""
-    # INFO normalizes pre-calendar dates (including unknown list dates). Check the raw interval.
+class ReplayUniverseError(ValueError):
+    """A reproducible security-set mismatch, detected before writing."""
+
+
+def _listing_changes(item, day, removed, added, current):
+    """Verify both sides even when the partition row count did not change."""
     desc = DB.load('information', 'description', missing_ok=False)
-    rows = desc.loc[desc.secid.isin(missing), ['secid', 'list_dt', 'delist_dt', 'exchange_name']]
+    rows = desc.loc[desc.secid.isin(removed.union(added)), ['secid', 'list_dt', 'delist_dt', 'exchange_name']]
 
     def dates(values: pd.Series) -> pd.Series:
         text = values.astype('string')
@@ -110,22 +113,27 @@ def _confirmed_delistings(item: str, day: int, missing: pd.Series, current: pd.I
 
     listed = dates(rows.list_dt)
     delisted = dates(rows.delist_dt)
-    verified = rows.loc[
-        ~rows.secid.duplicated(keep=False) & rows.exchange_name.isin(['SSE', 'SZSE', 'BSE'])
-        & listed.lt(delisted) & delisted.le(pd.Timestamp(str(day)))
-    ]
-    unresolved = missing.loc[~missing.isin(verified.secid)]
-    if not unresolved.empty:
-        raise ValueError(f'{item} incomplete financial replay universe '
-                         f'({len(unresolved)} missing, sample={unresolved.head(8).tolist()})')
+    valid = ~rows.secid.duplicated(keep=False) & rows.exchange_name.isin(['SSE', 'SZSE', 'BSE'])
+    today = pd.Timestamp(str(day))
+    exits = rows.loc[valid & listed.lt(delisted) & delisted.le(today) & rows.secid.isin(removed)]
+    entries = rows.loc[valid & listed.eq(today) & (delisted.gt(today) | rows.delist_dt.eq(99991231))
+                       & rows.secid.isin(added)]
+    unresolved = removed.difference(exits.secid)
+    unexpected = added.difference(entries.secid)
+    if len(unresolved) or len(unexpected):
+        raise ReplayUniverseError(f'{item} incomplete financial replay universe '
+                                  f'(unexplained exits={unresolved[:8].tolist()}, entries={unexpected[:8].tolist()})')
     expected = pd.Index(DATAVENDOR.secid(day))
     if expected.empty or not expected.is_unique or len(current) != len(expected) or not expected.isin(current).all():
-        raise ValueError(f'{item} incomplete financial replay universe after checking delistings')
-    codes = verified.secid.astype('int64').astype(str).tolist()
-    return dict(zip(codes, verified.delist_dt.astype('int64').tolist(), strict=True))
+        raise ReplayUniverseError(f'{item} incomplete financial replay universe after checking listings')
+    changes = {}
+    for key, frame, column in [('delisted', exits, 'delist_dt'), ('listed', entries, 'list_dt')]:
+        if not frame.empty:
+            changes[key] = dict(zip(frame.secid.astype('int64').astype(str), frame[column].astype('int64'), strict=True))
+    return changes
 
 
-def _repair(ledger, factor, day, targets, *, allow_create=False):
+def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listings=False):
     name = factor.factor_name
     item = f'{name}/{day}'
     calculated = factor.validate_value(factor(day), day, strict=True)
@@ -142,24 +150,31 @@ def _repair(ledger, factor, day, targets, *, allow_create=False):
         original = factor.load_factor(day)
         # Only ranks and standardized composites can transmit a change to peers.
         cross_section = targets is None or name.endswith('_rank_delta') or name in _AUGMENT
-        delisted: dict[str, int] = {}
-        if targets is None:
-            if not original.secid.is_unique or not current.index.is_unique:
-                raise ValueError(f'{item} duplicate securities in financial replay')
-            missing = original.loc[~original.secid.isin(current.index), 'secid']
-            if not missing.empty:
-                delisted = _confirmed_delistings(item, day, missing, current.index)
-                original = original.loc[~original.secid.isin(missing)].reset_index(drop=True)
-                if len(original) != len(current):
-                    raise ValueError(f'{item} original partition also lacks listed securities')
+        changes = {}
+        if not original.secid.is_unique or not current.index.is_unique:
+            raise ReplayUniverseError(f'{item} duplicate securities in financial replay')
+        old = pd.Index(original.secid)
+        added = current.index.difference(old)
+        removed = old.difference(current.index)
+        if (targets is None or reconcile_listings) and (len(removed) or len(added)):
+            # A targeted filing update is valid only on a stable universe.
+            # Use the already calculated full result for a listing transition.
+            cross_section = True
+            changes = _listing_changes(item, day, removed, added, current.index)
+            original = original.loc[~original.secid.isin(removed)].reset_index(drop=True)
+            if len(added):
+                # Use the actual strict result, including a legitimate first-day NaN.
+                original = pd.concat([original, calculated.loc[calculated.secid.isin(added)]], ignore_index=True)
+        elif targets is not None and (added.isin(targets).any() or (cross_section and (len(added) or len(removed)))):
+            raise ReplayUniverseError(f'{item} missing securities in the replay')
         mask = original.secid.isin(current.index if cross_section else targets)
         selected = original.loc[mask, 'secid']
         if not selected.isin(current.index).all():
-            raise ValueError(f'{item} missing securities in the replay')
+            raise ReplayUniverseError(f'{item} missing securities in the replay')
         previous = original.loc[mask, name]
         updated = selected.map(current)
         same = previous.eq(updated).fillna(False) | (previous.isna() & updated.isna())
-        if delisted or not same.all():
+        if changes or not same.all():
             original.loc[mask, name] = updated
             validated = factor.validate_value(original, day, strict=True)
             # A restart after the atomic replace must still refresh statistics and blocks.
@@ -167,7 +182,7 @@ def _repair(ledger, factor, day, targets, *, allow_create=False):
                 'missing': int((previous.notna() & updated.isna()).sum()),
                 'filled': int((previous.isna() & updated.notna()).sum()),
                 'revised': int((~same & previous.notna() & updated.notna()).sum()),
-                **({'delisted': delisted} if delisted else {}),
+                **changes,
             })
             ledger.publish(validated, factor.db_src, factor.db_key, day, guard=False)
         ledger.mark('values', item, bool(ledger.read('writes', item)))

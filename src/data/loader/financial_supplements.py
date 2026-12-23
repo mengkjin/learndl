@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 from collections.abc import Iterator
 from datetime import date, datetime
@@ -207,6 +208,20 @@ class FinancialSupplements:
             if frame[column].dtype.kind == 'f':
                 supplemental[column] = supplemental[column].astype(frame[column].dtype)
         return pd.concat([frame, supplemental], ignore_index=True)
+
+    def replay_inputs(self) -> dict[str, str]:
+        """Snapshot the loaded PIT inputs, excluding editorial changes to citations."""
+        result = {'aliases': json.dumps(sorted(self._aliases))}
+        for (table, field), frame in self._fields.items():
+            columns = ['secid', 'end_date', 'ann_date', field]
+            for code, period, day, value in frame[columns].itertuples(index=False, name=None):
+                result[f'{table}/{field}/{code}/{period}/{day}'] = str(float(value))
+        for (table, field), excluded in self._vendor_exclusions.items():
+            for code, period, day in excluded:
+                result[f'{table}/{field}/{code}/{period}/{day}/exclude'] = 'excluded'
+        for (table, period), rows in self._rows.items():
+            result[f'{table}/rows/{period}'] = json.dumps(rows, sort_keys=True)
+        return result
 
     def reviewed_fields(self, table: str, fields: tuple[str, ...]) -> Iterator[str]:
         """Skip unreviewed inputs when constructing multi-field snapshots."""

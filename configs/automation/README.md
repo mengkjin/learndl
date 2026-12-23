@@ -334,15 +334,51 @@ the earlier 13. Include `income_review` in the exposure dependencies for
 direct leverage inputs. Keep the original broad inventory, revision and
 receipts. Check downstream completion independently.
 
+Preserve the current v3 revision and the frozen denominator. Inspect
+`scope/priority` for the loaded filing snapshot, reused dates and issuer
+targets. The initial bridge verifies the old v2 input snapshot and completed
+stage under matching dependencies. It also checks the security sets on
+disk for all inherited dates, including in-flight v3 receipts. An old v3 date listed in
+`scope/priority.recheck` requires a new `universe_verified` receipt.
+For a whole job already marked complete by a legacy worker, opt in to a
+one-time check by adding `priority_evidence: {revision: v1, after: [income_review]}`
+under its stages in continuous.yaml. This declaration reopens the job on
+reconciliation without changing its existing stage namespaces. Check the
+new stage receipt and the original correction dates. Leave the declaration
+in place. Active jobs already run these checks without a declaration.
+If that stage was already sealed by a legacy worker and a recheck is
+outstanding, advance only the priority stage revision to reopen its
+descendants. Keep the original ledger. Valuation rank windows use the
+production 252/756-session calendar.
+Subsequent priority revisions compare
+both snapshots, including withdrawals and excluded vendor dates. Review
+the dependency map, start dates and [acceptance steps](../../doc/workflows/financial_pit_review.md)
+before adding a batch. Advance the comparison contract as well for changed
+formulas or a new raw-data baseline. A `corrections` receipt covers the
+intersection of the half-open windows with the frozen dates. Verify writes
+and downstream publication separately.
+
 If a replay reports an incomplete universe, compare the missing ID sample
 with the listing history and the [security ID mapping](../../.resources/default_data/mapping/code/secid.json).
 The 2022-07-06 `anndt_phigh` replay needs the 837821 to 920821 mapping.
 Resume in a process that has loaded the updated mapping. Duplicate IDs and
 unexplained gaps still block publication. During a full replay, an obsolete
 row can be removed only when a unique listing in the security description
-has a valid listing interval ending on or before the factor date. The remaining
-IDs and the recalculation must both match the entire listed universe for
-that date. Targeted repairs retain their original coverage checks.
+has a valid listing interval ending on or before the factor date. A missing row may be
+added only on its verified listing date. Use the actual strict result even
+if null. Verify both the repaired and recomputed IDs against the entire
+listed universe. For 2025-12-05 check `delisted` for 603388 and `listed` for
+688795, including the missing first-day value in `anndt_phigh` and the
+numeric value in `liab_equ`. Check both the backup and the final partition.
+
+Match `universe_errors` against `values` in the same namespace. Two identical
+pre-publication universe failures park that partition while independent
+comparisons continue. Pending partitions prevent dependent publication.
+A changed partition, description, mapping or replay implementation allows
+a fresh attempt. After a repair outside these inputs, a new worker may use
+a distinct `LEARNDL_FINANCIAL_RETRY` environment token to retry parked
+partitions. Keep the token stable between attempts. Never clear receipts.
+Writer failures and interruptions still stop the pass.
 
 For example, 600898 was delisted on 2025-02-10. Check the original
 `anndt_phigh/20250213` backup and the scoped `writes` receipt. Its

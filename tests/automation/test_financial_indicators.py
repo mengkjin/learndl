@@ -52,6 +52,41 @@ class FinancialIndicatorsTest(unittest.TestCase):
             descriptor.assert_called_once()
             desc.assert_called_once()
 
+    def test_symmetric_listing_changes_preserve_first_day_nan_and_actual_values(self):
+        day, name = 20251205, 'liab_equ'
+        path = Path(self.enterContext(TemporaryDirectory())) / 'panel.feather'
+        path.touch()
+        factor = Mock(factor_name=name)
+        factor.target_path.return_value = path
+        factor.validate_value.side_effect = lambda frame, *a, **kw: frame
+        listings = pd.DataFrame(dict(secid=[603388, 688795], list_dt=[20170324, day],
+                                     delist_dt=[day, 99991231], exchange_name='SSE'))
+        with (patch.object(job.DB, 'load', return_value=listings) as desc,
+              patch.object(job.DATAVENDOR, 'secid', return_value=[1, 688795])):
+            for ids, value in [([603388, 1], float('nan')), ([603388, 1], 0.7122), ([1], 0.7122)]:
+                with self.subTest(ids=ids, value=value):
+                    ledger = Mock()
+                    factor.load_factor.return_value = pd.DataFrame({'secid': ids, name: 0.2})
+                    factor.return_value = pd.DataFrame({'secid': [1, 688795], name: [0.2, value]})
+                    job._repair(ledger, factor, day, None)
+                    pd.testing.assert_frame_equal(ledger.publish.call_args.args[0], factor.return_value)
+                    receipt = ledger.mark.call_args_list[0].args[2]
+                    self.assertEqual(receipt['listed'], {'688795': day})
+                    self.assertEqual(receipt.get('delisted'), {'603388': day} if len(ids) == 2 else None)
+            for targets in ([1], [688795], [603388]):
+                ledger = Mock()
+                factor.load_factor.return_value = pd.DataFrame({'secid': [603388, 1], name: [0.3, -1.]})
+                job._repair(ledger, factor, day, targets, reconcile_listings=True)
+                pd.testing.assert_frame_equal(ledger.publish.call_args.args[0], factor.return_value)
+            for invalid in [listings.assign(list_dt=20251204), listings.assign(exchange_name='UNKNOWN'),
+                            listings.assign(delist_dt=day), pd.concat([listings, listings])]:
+                desc.return_value = invalid
+                ledger = Mock()
+                with self.assertRaises(job.ReplayUniverseError):
+                    job._repair(ledger, factor, day, None)
+                ledger.mark.assert_not_called()
+                ledger.publish.assert_not_called()
+
     def test_only_confirmed_exits_in_an_otherwise_complete_universe_can_be_removed(self):
         day, name = 20250210, 'anndt_phigh'
         path = Path(self.enterContext(TemporaryDirectory())) / 'fixture.feather'

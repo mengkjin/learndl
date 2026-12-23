@@ -38,7 +38,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Respect existing cleaning choices: forward-fill → winsorize → industry neutralize → z-score.
 - Point-in-time discipline for fundamental data: use `BS.qtr()` / `BS.ttm()`, never period-end raw values.
 - 财务冲突按证券、报告期、字段和实际披露版本取证。人工修正写入对应的 `<table>/<secid>.json`，并验证修正前后的 PIT 查询。每日核对持续维护的完整分段日志，按实际披露版本去重，未经验收的冲突继续跟踪。取证、入库要求和历史验收见[财务数据冲突处理](doc/workflows/financial_pit_review.md)。
-- `financial_replay` 先逐项取证，再优先回放直接相关的财务因子。候选建议仅供核查，`pit_review` 完成或查到数值均不能自动核销冲突。
+- `financial_replay` 先逐项取证，再优先回放直接相关的财务因子。核对 `scope/priority` 的复用范围和 `corrections` 的实际生效区间。检查 `universe_errors` 时同时查同阶段的 `values`，未解决分区阻止阶段验收。候选建议仅供核查，`pit_review` 完成或查到数值均不能自动核销冲突。
 - 用户明确指定暂用的争议候选在补充来源标为 `provisional`，另记入[暂用值记录](.resources/default_data/supplement/financial/PROVISIONAL.md)。该文件仅供人工查阅，不参与程序读取。暂用项仍待证据核销。
 
 日更公告首轮失败后仅补抓未完成的交易所日期分区。所有公告下载共用独立互斥锁，补抓不继承日更执行锁。按[日更流程](doc/workflows/daily_update.md#announcement-recovery)核对主进程汇总。若日更先结束，按“仍在进行”提示中的路径检查最终回执和分区。任务成功或重复调用跳过均不能证明全部分区完整。
