@@ -22,6 +22,7 @@ from src.res.model.runtime.core import BatchInput
 from src.res.model.runtime.config import ModelConfig
 from src.res.model.runtime.storage import TorchFileStorage , StoredTorchFileLoader
 from src.res.model.runtime.trainer import BaseTrainer
+from src.shared.numeric.ht_master import COLUMNS as HT_KEYS
 from .module_data import ModuleData, SHARED_INPUT_KEYS
 from .dynamic_buffer import DynamicDataBuffer
 from .batch_input_loader import DataloaderParam , BatchInputLoader
@@ -40,12 +41,14 @@ if TYPE_CHECKING:
 __all__ = ['DataModule']
 
 
-class _Alpha158Loader(StoredTorchFileLoader):
+class _IndexedRowLoader(StoredTorchFileLoader):
     """Expand the stored row numbers only for the batch being consumed."""
 
     rows: torch.Tensor
 
     def _expand(self, batch: BatchInput) -> BatchInput:
+        if isinstance(batch.x, torch.Tensor):
+            return replace(batch, x=self.rows[batch.x.squeeze(-1).long()])
         indices, market = batch.x
         return replace(batch, x=[self.rows[indices.squeeze(-1).long()], market])
 
@@ -139,6 +142,9 @@ class DataModule(Base.BoundLogger):
                 raise ValueError('market63 requires a sequential, single-date neural network batch')
             if self.config.seq_lens.get('market63') != 1 or self.config.seq_steps.get('market63') != 1:
                 raise ValueError('market63 requires one shared row at the signal date')
+        if self.config.model_module != 'ht_master' and any(
+                k in HT_KEYS or k == 'market84' for k in self.input_keys_data):
+            raise ValueError('Huatai stock and market histories require ht_master')
         if 'alpha158' in self.input_keys_data and self.config.model_module != 'master':
             raise ValueError('Raw alpha158 rows require MASTER cross-sectional scaling')
         if self.config.Param.get('input.factor_sequence.dataset'):
@@ -221,6 +227,9 @@ class DataModule(Base.BoundLogger):
         if self.datas.alpha158_rows is not None:
             # Infer feature width from the observation table, not its compact row index.
             inputs = inputs | {'alpha158': self.datas.alpha158_rows[:, None, None, :]}
+        if self.datas.ht_rows is not None:
+            key = next(k for k in inputs if k in HT_KEYS)
+            inputs = inputs | {key: self.datas.ht_rows[:, None, None, :]}
         self.config.update_data_param(inputs)
         
         self.set_critical_dates()
@@ -428,6 +437,9 @@ class DataModule(Base.BoundLogger):
         y_keys = [k for k in self.seq_lens.keys() if k not in self.input_keys]
         y_extend = max([self.seq_lens[y] for y in y_keys]) if y_keys else 1
         x_extend = max([self.seq_lens[x] * self.seq_steps[x] for x in self.input_keys]) if self.input_keys else 1
+        if getattr(self.config, 'model_module', None) == 'ht_master':
+            # History is gathered from the full date grid, with explicit missing tokens.
+            x_extend = 1
         d_extend = x_extend + y_extend - 1
 
         match self.stage:
@@ -548,7 +560,7 @@ class DataModule(Base.BoundLogger):
         x_full = {k: v.values[:,self.d0:self.d1].clone() for k , v in self.datas.x.items()}
         self._memory_mark('loader_static_clone_end')
         for k , v in x_full.items():
-            if k == 'alpha158':
+            if k == 'alpha158' or k in HT_KEYS:
                 continue  # Exact float64 row numbers or NaN. Values are already validated.
             if v.dtype != torch.float32:
                 v = v.to(dtype = torch.float32)
@@ -581,7 +593,7 @@ class DataModule(Base.BoundLogger):
 
         # Peers are selected using information available at the close. An
         # unobserved forward return is neither a zero nor a reason to drop a peer.
-        master = model_module == 'master'
+        master = model_module in ('master', 'ht_master')
         # JEPA also keeps unobserved labels missing, without querying the risk
         # universe at a future date during prediction.
         if 'factorseq' in x_full or master or daily_jepa:
@@ -602,10 +614,19 @@ class DataModule(Base.BoundLogger):
         check_targets = (self.is_fitting and not master) or ('factorseq' in x_full and self.stage == 'test')
         y_to_check = self.y_std if check_targets else None
 
-        eff_mask = self.data_operator.effective_samples(
-            x_input , y_to_check , self.step_idx , x_finite = x_finite ,
-        )
-        if master or daily_jepa:
+        if model_module == 'ht_master':
+            key = next(k for k in x_input if k in HT_KEYS)
+            eff_mask = x_finite[key][:, self.step_idx, 0, 0].clone()
+            if 'market84' in x_finite:
+                eff_mask &= x_finite['market84'][0, self.step_idx].flatten(1).all(-1)
+            if self.is_fitting:
+                observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
+                eff_mask &= observed.sum(dim=0) > 50
+        else:
+            eff_mask = self.data_operator.effective_samples(
+                x_input , y_to_check , self.step_idx , x_finite = x_finite ,
+            )
+        if model_module == 'master' or daily_jepa:
             assert eff_mask is not None
             # A longer replay must never supply a pre-window fill for a peer
             # that would be absent from a single-date forecast.
@@ -675,7 +696,7 @@ class DataModule(Base.BoundLogger):
                 'Year' : count_dates // 10000,
                 'Effective Count' : eff_mask.sum(dim=0).cpu().numpy(),
             })
-            if getattr(self.config, 'model_module', None) == 'master':
+            if getattr(self.config, 'model_module', None) in ('master', 'ht_master'):
                 # Price-only peers need not belong to the risk model universe.
                 # Report the fraction of peers that actually supervise the loss.
                 labeled = eff_mask & torch.isfinite(self.y_std[:, self.step_idx, 0])
@@ -882,10 +903,11 @@ class DataModule(Base.BoundLogger):
                 if set_key in ['predict' , 'test' , 'retrospective']:
                     self.loader_dates[set_key].append(self.y_date[int(xindex1[0].item())])
                 
-            if 'alpha158' in x:
-                assert self.datas.alpha158_rows is not None
-                loader = _Alpha158Loader(self.storage, batch_keys, shuf_opt)
-                loader.rows = self.datas.alpha158_rows
+            if 'alpha158' in x or any(k in HT_KEYS for k in x):
+                rows = self.datas.alpha158_rows if 'alpha158' in x else self.datas.ht_rows
+                assert rows is not None
+                loader = _IndexedRowLoader(self.storage, batch_keys, shuf_opt)
+                loader.rows = rows
                 self.loader_dict[set_key] = loader
             else:
                 self.loader_dict[set_key] = StoredTorchFileLoader(self.storage , batch_keys , shuf_opt)
@@ -924,6 +946,24 @@ class DataModule(Base.BoundLogger):
         index0 : torch.Tensor | np.ndarray , 
         index1 : torch.Tensor | np.ndarray
     ) -> list[torch.Tensor]:
+        if getattr(self.config, 'model_module', None) == 'ht_master':
+            if not (index1 == index1[0]).all():
+                raise ValueError('HTM requires a single close')
+            key = next(k for k in x if k in HT_KEYS)
+            assert self.datas.ht_positions is not None
+            positions = self.datas.ht_positions[self.d0 + int(index1[0])]
+            idx = positions.clamp_min(0)
+            grid = self.datas.x[key].values[:, :, 0, 0]
+            rows = grid[torch.as_tensor(index0)[:, None], idx].nan_to_num(0.).int()
+            rows[:, positions < 0] = 0
+            streams = [rows.unsqueeze(-1)]
+            if 'market84' in x:
+                market = self.datas.x['market84'].values[:, idx, 0].float()
+                absent = (positions < 0) | ~market.isfinite().all(dim=(0, 2))
+                market[:, absent] = 0
+                rows[:, absent] = 0
+                streams.append(market)
+            return streams
         datas = []
         for model_data_type , data in x.items():
             if model_data_type in SHARED_INPUT_KEYS:
@@ -1037,6 +1077,9 @@ class DataModule(Base.BoundLogger):
     def input_keys_subkeys(self) -> dict[str,str]:
         try:
             subkeys = {f'{key}.{subkey}' : str(list(self.datas.x[subkey].feature)) for key , value in self.input_keys_all.items() for subkey in value if subkey in self.datas.x}
+            for key, fields in HT_KEYS.items():
+                if f'data.{key}' in subkeys:
+                    subkeys[f'data.{key}'] = str(list(fields))
             if 'data.alpha158' in subkeys:
                 from src.shared.numeric.qlib import ALPHA158
                 subkeys['data.alpha158'] = str(list(ALPHA158))

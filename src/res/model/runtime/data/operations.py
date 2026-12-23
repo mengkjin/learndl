@@ -485,7 +485,12 @@ class DataOperator:
 
         sample_index = {}
         if self.stage == 'fit':
-            sep = int(l1 * train_ratio)
+            if getattr(self.config, 'model_module', None) == 'ht_master' and not self.config.short_test:
+                sep = l1 - 240
+                if sep - purge < 720:
+                    raise ValueError('HTM requires three training years and one validation year')
+            else:
+                sep = int(l1 * train_ratio)
             assert sep > 0 and sep < l1 , (sep , l1 , train_ratio)
             if purge:
                 effective = effective.clone()

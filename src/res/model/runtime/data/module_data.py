@@ -32,11 +32,12 @@ from src.proj import CALENDAR , DB , Base , Const , Logger
 
 from src.res.model.runtime.label_spec import LabelSpec, parse_labels
 from src.data import DataBlock
+from src.shared.numeric.ht_master import COLUMNS as HT_KEYS
 from src.data.preprocess import PreProHistNorm , SpecialDataSet
 
 __all__ = ["ModuleData", "SHARED_INPUT_KEYS"]
 
-SHARED_INPUT_KEYS = ('factorperf', 'factormarket', 'market63')
+SHARED_INPUT_KEYS = ('factorperf', 'factormarket', 'market63', 'market84')
 
 
 @dataclass
@@ -283,6 +284,8 @@ class ModuleData(Base.BoundLogger):
     resume_bounds: tuple[int, int] | None = None
     observed_risk: torch.Tensor | None = None
     alpha158_rows: torch.Tensor | None = None
+    ht_rows: torch.Tensor | None = None
+    ht_positions: torch.Tensor | None = None
 
     def target_start_end(self) -> tuple[int, int]:
         """
@@ -309,6 +312,16 @@ class ModuleData(Base.BoundLogger):
         if 'alpha158' in self.data_type_list:
             from src.data.update.custom.alpha158 import Alpha158Updater
             start = max(start, Alpha158Updater.START_DATE)
+        for key in self.data_type_list:
+            if key in HT_KEYS:
+                first, last = DB.min_date('exposure', key), DB.max_date('exposure', key)
+                if not last or first > last:
+                    raise FileNotFoundError(f'Prepare {key} using DataAPI.prepare_ht_master first')
+                end = min(end, last)
+                if self.use_data == 'predict':
+                    # Retrospective inference can request the last 100 closes, plus 460 days of PV history.
+                    start = CALENDAR.td(end, -560).as_int()
+                start = max(start, first)
         return start, end
 
     def load(self) -> ModuleData:
@@ -328,7 +341,7 @@ class ModuleData(Base.BoundLogger):
         self._load_norms()
         self._load_factor()
         from src.data.preprocess import DIRECT_FFILL_DATABLOCK_KEYS
-        exclude = ["y", "factorseq", "alpha158", *SHARED_INPUT_KEYS]
+        exclude = ["y", "factorseq", "alpha158", *HT_KEYS, *SHARED_INPUT_KEYS]
         if self.config.require_observed_risk:
             exclude.append('indus')
         DataBlock.blocks_ffill(
@@ -359,6 +372,7 @@ class ModuleData(Base.BoundLogger):
         self.__dict__.pop("label_coverage", None)
         self.observed_risk = None
         self.alpha158_rows = None
+        self.ht_rows = self.ht_positions = None
         self.blocks.clear()
         self.norms.clear()
         return self
@@ -375,6 +389,7 @@ class ModuleData(Base.BoundLogger):
         use_prices = (self.config.use_day_universe or self.config.require_observed_risk
                       or {'day', 'market63'}.issubset(self.data_type_list))
         price_key = next((k for k in ('alpha158', 'dayohlcv') if k in self.data_type_list), 'day')
+        price_key = next((k for k in self.data_type_list if k in HT_KEYS), price_key)
         price_grid = self.load_one(price_key, dates=date) if use_prices or price_key != 'day' else None
         specs = None if self.y_labels is None else parse_labels(self.y_labels)
         sources = {}
@@ -422,9 +437,10 @@ class ModuleData(Base.BoundLogger):
         date = self.date_filter(CALENDAR.range(*self.target_start_end()))
         secid = self.secid
         for key , block in self.blocks.items():
-            if key == 'market63':
-                if not block.initiated or block.shape != (1, len(date), 1, 63) or not np.array_equal(block.date, date):
-                    raise ValueError('market63 requires one shared 63-feature row per requested date')
+            if key in ('market63', 'market84'):
+                width = 84 if key == 'market84' else 63
+                if not block.initiated or block.shape != (1, len(date), 1, width) or not np.array_equal(block.date, date):
+                    raise ValueError(f'{key} requires one shared {width}-feature row per requested date')
                 continue
             if key in ('factorseq', 'factorperf', 'factormarket'):
                 from src.data.preprocess.factor_sequence.processors import load_block
@@ -459,6 +475,11 @@ class ModuleData(Base.BoundLogger):
         secid = Base.ensure_secid(secid , np.array([]))
         if len(dates) == 0:
             return DataBlock()
+        if key in HT_KEYS:
+            from src.data.preprocess.ht_master.reader import load_rows, positions
+            block, self.ht_rows = load_rows(key, dates)
+            self.ht_positions = positions(key, dates)
+            return block.align_secid(secid, inplace=True)
         if key == 'alpha158':
             from src.data.preprocess.alpha158 import load_alpha158_rows
             block, self.alpha158_rows = load_alpha158_rows(dates)
@@ -509,7 +530,7 @@ class ModuleData(Base.BoundLogger):
         """Load ``PreProHistNorm`` objects for all X block types from disk (no-op if already loaded)."""
         if self.norms:
             return
-        keys = [key for key in self.data_type_list if key not in ('alpha158', 'factorseq', *SHARED_INPUT_KEYS)]
+        keys = [key for key in self.data_type_list if key not in ('alpha158', 'factorseq', *HT_KEYS, *SHARED_INPUT_KEYS)]
         norms = PreProHistNorm.load_keys(keys, dtype = self.config.dtype) if keys else {}
         self.norms.update(norms)
 
@@ -536,13 +557,17 @@ class ModuleData(Base.BoundLogger):
         return DataBlock.data_type_abbr(data_type)
 
     @staticmethod
-    def _market63_dates() -> np.ndarray:
+    def _market_dates(key: str) -> np.ndarray:
         """On-demand index features have no fit or predict dump to query."""
         from src.data.preprocess import PrePros
-        block = SpecialDataSet.load('market63', start=PrePros.start_date('fit'), end=CALENDAR.updated())
+        block = SpecialDataSet.load(key, start=PrePros.start_date('fit'), end=CALENDAR.updated())
         if not block.initiated:
             return np.array([], dtype=int)
         return block.date[torch.isfinite(block.values[0, :, 0]).all(-1).numpy()]
+
+    @staticmethod
+    def _market63_dates() -> np.ndarray:
+        return ModuleData._market_dates('market63')
 
     @classmethod
     def min_data_date(
@@ -560,8 +585,8 @@ class ModuleData(Base.BoundLogger):
         if label_dates:
             dates.append(min(label_dates))
         for data_type in data_type_list:
-            if data_type == 'alpha158':
-                first = DB.min_date('exposure', 'alpha158')
+            if data_type == 'alpha158' or data_type in HT_KEYS:
+                first = DB.min_date('exposure', data_type)
                 if first == 99991231:
                     return None
                 dates.append(first)
@@ -572,8 +597,8 @@ class ModuleData(Base.BoundLogger):
                     return None
                 dates.append(first)
                 continue
-            if data_type == 'market63':
-                ready = cls._market63_dates()
+            if data_type in ('market63', 'market84'):
+                ready = cls._market63_dates() if data_type == 'market63' else cls._market_dates(data_type)
                 if not len(ready):
                     return None
                 dates.append(int(ready[0]))
@@ -599,8 +624,8 @@ class ModuleData(Base.BoundLogger):
 
         dates: list[int] = []
         for data_type in data_type_list:
-            if data_type == 'alpha158':
-                last = DB.max_date('exposure', 'alpha158')
+            if data_type == 'alpha158' or data_type in HT_KEYS:
+                last = DB.max_date('exposure', data_type)
                 if not last:
                     return None
                 dates.append(last)
@@ -611,7 +636,7 @@ class ModuleData(Base.BoundLogger):
                     return None
                 dates.append(last)
                 continue
-            if data_type == 'market63':
+            if data_type in ('market63', 'market84'):
                 continue
             fit_max_date = DataBlock.max_data_date(data_type, "fit")
             predict_max_date = DataBlock.max_data_date(data_type, "predict")
@@ -621,8 +646,8 @@ class ModuleData(Base.BoundLogger):
         if factor_names:
             for factor_name in factor_names:
                 dates.append(StockFactorHierarchy.get_factor(factor_name).max_date)
-        if 'market63' in data_type_list:
-            ready = cls._market63_dates()
+        if market := next((k for k in data_type_list if k in ('market63', 'market84')), None):
+            ready = cls._market63_dates() if market == 'market63' else cls._market_dates(market)
             if not len(ready):
                 return None
             return min(max(dates, default=int(ready[-1])), int(ready[-1]))

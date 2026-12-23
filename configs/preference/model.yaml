@@ -11,3 +11,4 @@ non_production_updates:
   end_date: 20261231
   include_short_test: false
   exclude: [] # exact ModelPath full names
+  exclude_modules: [ht_master] # manual research panels and all seed builds

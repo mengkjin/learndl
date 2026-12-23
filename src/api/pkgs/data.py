@@ -12,6 +12,13 @@ __all__ = ['DataAPI']
 class DataAPI:
     """API for data operations of this project."""
     @classmethod
+    def prepare_ht_master(cls, start: int = 0, end: int = 0, *, datasets: str = 'all',
+                          overwrite: bool = False) -> int:
+        """Prepare Huatai research panels on demand. Return the number of partitions written."""
+        from src.data.preprocess.ht_master.panels import prepare
+        return prepare(start, end, datasets=datasets, overwrite=overwrite)
+
+    @classmethod
     def backfill_alpha158(
         cls, start: int = 20100101, end: int = 0, *, workers: int = 0,
         batch_days: int = 4, overwrite: bool = False,

@@ -19,6 +19,8 @@ never direct `print`. Preserve flushing and supervised progress visibility.
 
 Check the build fingerprint and automatic update pause before resuming non-production automation. Restored builds start paused. A retired build requires a fresh training run. See [model management](../../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
+For the [Huatai MASTER experiment](../../../doc/modules/ht_master.md), use the manual panel, training and replay entries. The `ht_master` module is excluded from non-production updates by default.
+
 Use the build's formal fit evidence when checking automatic update eligibility. Verify the original node and member coverage for a resumed fit. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
 
 Build correct models that can train within the available memory budget while preserving the intended modeling semantics and existing-weight compatibility where required.

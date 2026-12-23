@@ -1,0 +1,12 @@
+dataset: hta158
+backbone: master
+gate: attention
+hidden_dim: 64
+temporal_heads: 4
+spatial_heads: 2
+dropout: 0.1
+temperature: 3.0
+peer_mode: dense
+slots: 32
+query_chunk: 256
+num_output: [1]

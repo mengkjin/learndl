@@ -239,6 +239,35 @@
     - tests/models/test_jepa_prior.py
     - tests/models/test_stock_jepa_rank.py
 
+- doc: doc/modules/ht_master.md
+  sources:
+    - configs/algo/nn/ht_master.yaml
+    - configs/schedule/current/ht_master/
+    - configs/preference/model.yaml
+    - scripts/2_data/4_prepare_ht_master.py
+    - scripts/4_train/4_train_ht_master.py
+    - scripts/5_test/4_evaluate_ht_master.py
+    - src/api/pkgs/data.py
+    - src/api/pkgs/model.py
+    - src/shared/numeric/ht_master.py
+    - src/data/preprocess/ht_master/
+    - src/data/preprocess/special_dataset.py
+    - src/res/algo/nn/model/ht_master.py
+    - src/res/model/analytic/ht_master/
+    - src/res/model/runtime/config/validation.py
+    - src/res/model/runtime/data/
+    - src/res/model/runtime/model_update.py
+    - tests/models/test_ht_master.py
+    - tests/models/test_ht_master_replay.py
+
+- doc: doc/references/ht_master_features.md
+  sources:
+    - src/shared/numeric/ht_master.py
+    - src/shared/numeric/qlib.py
+    - src/data/preprocess/ht_master/
+    - src/data/preprocess/special_dataset.py
+    - tests/models/test_ht_master_data.py
+
 - doc: doc/modules/master.md
   sources:
     - configs/automation/continuous.yaml

@@ -267,6 +267,8 @@ See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服
 
 ## 非生产模型的首次训练与更新
 
+[模型偏好](../../configs/preference/model.yaml)中的 `non_production_updates.exclude_modules` 对指定架构的所有编号目录生效。[华泰 MASTER](../modules/ht_master.md) 依赖手动准备的研究数据，默认排除在自动追赶之外。
+
 首次 fit 由训练任务负责。Watchdog 自动追赶只接收已有成功 fit 凭据的构建。训练中途落盘的权重只证明部分节点完成。即使一次增量更新补齐当前日期的所有缺口，原 worklist 的失败记录仍需独立处理。
 
 训练器在构建的 `property.jsonl` 中保留 `initial_training` 和最近一次完整重训 `latest_full_training` 的结果。正式续训成功并覆盖原节点日期和成员后，`initial_training.completed_by` 记录完成该次恢复的运行 ID，后续增量更新可以继续刷新 `resume_training`。维护恰好在最后一个节点后暂停时，正式续训核验已有节点并完成 fit 收尾也可取得凭据。

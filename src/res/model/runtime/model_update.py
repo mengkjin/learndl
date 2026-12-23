@@ -283,6 +283,7 @@ def automatic_model_policy(model: ModelPath) -> bool:
     policy = Const.Model.non_production_updates
     return (model.module_type in ('nn', 'boost')
             and (not model.is_short_test or bool(policy.get('include_short_test', False)))
+            and model.model_module not in policy.get('exclude_modules', ())
             and model.full_name not in policy.get('exclude', ()))
 
 

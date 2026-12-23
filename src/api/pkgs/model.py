@@ -31,6 +31,38 @@ __all__ = ['ModelAPI']
 class ModelAPI:
     """API for model operations of this project."""
     @classmethod
+    def train_ht_master(cls, *, branches: str = 'all', seeds: tuple[int, ...] = (42,),
+                        start: int | None = None, end: int | None = None) -> dict[str, list[int]]:
+        """Run one schedule at a time. Only resume builds matching the effective definition and seed."""
+        from src.proj import Logger
+        from src.res.model.analytic.ht_master import BRANCHES
+
+        names = list(BRANCHES) if branches == 'all' else branches.split('+')
+        if set(names) - set(BRANCHES) or len(names) != len(set(names)):
+            raise ValueError(f'Expected all or unique + separated HTM names from {BRANCHES}')
+        if not seeds or len(set(seeds)) != len(seeds) or any(not 0 <= s < 2**32 for s in seeds):
+            raise ValueError('Expected distinct unsigned 32-bit seeds')
+        builds: dict[str, list[int]] = {key: [] for key in names}
+        for seed in seeds:
+            for key in names:
+                trainer = cls.schedule_model(f'ht_master/{key}', short_test=False, stage=0, resume=1,
+                                             resume_selection='latest', start=start, end=end,
+                                             lifecycle_options={'mode': 'full'},
+                                             override={'env.random_seed': seed})
+                builds[key].append(trainer.base_path.model_name_index)
+                Logger.stdout(f'HTM seed {seed} finished {trainer.base_path.full_name}')
+                del trainer
+        return builds
+
+    @classmethod
+    def evaluate_ht_master(cls, start: int = 20170103, end: int = 0, *,
+                           builds: dict[str, list[int]] | None = None,
+                           baselines: dict[str, str] | None = None, refresh: bool = False):
+        """Evaluate independent archived predictions and save research tables locally."""
+        from src.res.model.analytic.ht_master import evaluate
+        return evaluate(start, end, builds=builds, baselines=baselines, refresh=refresh)
+
+    @classmethod
     def scan_model_updates(cls, models: list[str] | None = None, *, target: int | None = None):
         """Inspect saved model cutoff and update gaps without starting a trainer."""
         from src.res.model.runtime.model_update import scan_model_updates

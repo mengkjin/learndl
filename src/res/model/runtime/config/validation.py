@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from .config import BaseModelConfig
 
 __all__ = [
-    'check_astgnn_config', 'check_astgnn_base_config', 'check_master_config',
+    'check_astgnn_config', 'check_astgnn_base_config', 'check_master_config', 'check_ht_master_config',
     'check_phase_config', 'check_stock_jepa_config',
 ]
 
@@ -78,6 +78,28 @@ def check_astgnn_base_config(config: BaseModelConfig) -> None:
         raise ValueError(f'Cannot validate astgnn_base label horizon: {config.labels[0]}')
     if config.skip_horizon <= sum(horizon) or config['train.dataloader.purge_horizon'] < sum(horizon):
         raise ValueError('astgnn_base requires the entire forward return to precede validation and testing')
+
+
+def check_ht_master_config(config: BaseModelConfig) -> None:
+    """Daily, signal-date peers. The compact row loader owns all history alignment."""
+    from src.shared.numeric.ht_master import WINDOWS
+    keys = config.input_data_types
+    if config.input_type != 'data' or not keys or keys[0] not in WINDOWS:
+        raise ValueError('Invalid HTM daily inputs')
+    key = keys[0]
+    length, step = WINDOWS[key]
+    expected = [key] if key.startswith('htpv') else [key, 'market84']
+    if (keys != expected or config.seq_lens != dict.fromkeys(expected, length)
+            or config.seq_steps != dict.fromkeys(expected, step)
+            or config.sample_method != 'sequential' or config.input_verify_x_max_nan_ratio != 0
+            or any(any(config.input_data_prenorm.get(k, {}).values()) for k in keys)):
+        raise ValueError('HTM requires unmodified, sequential stock and market sequences')
+    days = 20 if key == 'htf64' else 10
+    if (config.labels != [f'std_lag1_{days}'] or config.label_normalization != 'standardize_first'
+            or config.skip_horizon <= days + 1
+            or config['train.dataloader.purge_horizon'] < days + 1
+            or config.criterion_loss != {'neg_ic': {}} or config.fitting_step != 1):
+        raise ValueError('Invalid HTM target, loss or temporal isolation')
 
 
 def check_master_config(config: BaseModelConfig) -> None:

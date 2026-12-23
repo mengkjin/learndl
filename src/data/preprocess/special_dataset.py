@@ -23,7 +23,7 @@ class SpecialDataSet:
     Call ``SpecialDataSet.load(key, ...)`` to obtain a ``DataBlock`` for the
     given dataset key.
     """
-    candidates = ('dfl2', 'market63')
+    candidates = ('dfl2', 'market63', 'market84')
 
     @classmethod
     def load(
@@ -53,6 +53,8 @@ class SpecialDataSet:
         """
         if key == 'dfl2':
             return cls.load_dfl2(dates = dates , secid = secid, start = start , end = end , dtype = dtype , vb_level = vb_level)
+        if key == 'market84':
+            return cls._market(Dates(dates, start, end), dtype=dtype, all_share=True)
         if key == 'market63':
             return cls.load_market63(Dates(dates, start, end), dtype=dtype)
         raise ValueError(f'SpecialModelDataSet {key} is not supported')
@@ -65,24 +67,32 @@ class SpecialDataSet:
         and population standard deviation divided by today's amount, with the
         mean ratio centered at one. The rolling windows include today.
         """
+        return SpecialDataSet._market(dates, dtype=dtype, all_share=False)
+
+    @staticmethod
+    def _market(dates: Dates, *, dtype: torch.dtype, all_share: bool) -> DataBlock:
         if not dates:
             return DataBlock()
         windows = (5, 10, 20, 30, 60)
         first = CALENDAR.td(dates.min, 1 - max(windows)).as_int()
         calendar = CALENDAR.range(first, dates.max)
         features: dict[str, pd.Series] = {}
-        for name, code in (('csi300', '000300.SH'), ('csi500', '000905.SH'), ('csi1000', '000852.SH')):
+        key = 'market84' if all_share else 'market63'
+        indices = [('csi300', '000300.SH'), ('csi500', '000905.SH'), ('csi1000', '000852.SH')]
+        if all_share:
+            indices.append(('allshare', '000985.CSI'))
+        for name, code in indices:
             frame = DB.load('index_daily', code)
             date_key = 'trade_date' if 'trade_date' in frame else 'date'
             missing = {date_key, 'pct_chg', 'amount'} - set(frame.columns)
             if missing:
-                raise ValueError(f'market63: {code} missing columns {sorted(missing)}')
+                raise ValueError(f'{key}: {code} missing columns {sorted(missing)}')
             # Reindex before rolling so a missing session invalidates the entire
             # affected history, even for sparse queries and single-day inference.
             frame = frame.set_index(frame[date_key].astype(int))
             frame = frame.loc[frame.index.isin(calendar), ['pct_chg', 'amount']]
             if not frame.index.is_unique:
-                raise ValueError(f'market63: duplicate trading date in {code}')
+                raise ValueError(f'{key}: duplicate trading date in {code}')
             frame = frame.reindex(calendar).astype(float).replace([np.inf, -np.inf], np.nan)
             ret = frame['pct_chg']
             amount = frame['amount'].where(frame['amount'] > 0)
@@ -92,7 +102,7 @@ class SpecialDataSet:
                 amounts = amount.rolling(days)
                 features[f'{name}_ret_mean{days}'] = returns.mean()
                 features[f'{name}_ret_std{days}'] = returns.std(ddof=0)
-                features[f'{name}_amount_mean{days}'] = amounts.mean() / amount - 1
+                features[f'{name}_amount_mean{days}'] = amounts.mean() / amount - (0 if all_share else 1)
                 features[f'{name}_amount_std{days}'] = amounts.std(ddof=0) / amount
         panel = pd.DataFrame(features).reindex(dates.dates)
         values = torch.as_tensor(panel.to_numpy(), dtype=dtype)[None, :, None, :]

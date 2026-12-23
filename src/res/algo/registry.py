@@ -33,6 +33,7 @@ NN_MODULES = {
     'ple_gru': 'PLE.ple_gru',
     'moe_gru': 'MoE.moe_gru',
     'master': 'master.MASTER',
+    'ht_master': 'ht_master.HuataiMaster',
     'tft': 'TFT.TemporalFusionTransformer',
     'astgnn': 'gnn.Astgnn',
     'astgnn_base': 'astgnn_base.AstgnnBase',
