@@ -4,13 +4,15 @@ from __future__ import annotations
 from contextlib import closing
 from itertools import chain
 import json
+import os
+from pathlib import Path
 import sqlite3
 from typing import Literal
 
 import numpy as np
 
-from src.ops.maintenance_stages import bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
-from src.ops.nightly_factor_repair import Repair, _factor_groups, _INTRADAY, _stats
+from src.ops.maintenance_stages import StageReports, bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
+from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
@@ -21,7 +23,8 @@ from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
 from .financial_conflicts import audit_conflicts
-from .financial_indicators import _repair
+from .financial_delta import pending_rechecks, priority_plan, record_corrections
+from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
 __all__ = ['run']
@@ -152,9 +155,24 @@ def _freeze(guard, recovery):
     return {'groups': groups, 'values': values, 'pending_stats': stats, 'pending_blocks': blocks}
 
 
-def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=()):
+def _universe_inputs(factor, day):
+    """Retry a parked date only when a relevant file or operator token changes."""
+    paths = (factor.target_path(day), DB.path('information', 'description'),
+             PATH.resource / 'default_data' / 'mapping' / 'code' / 'secid.json',
+             Path(__file__), Path(__file__).with_name('financial_indicators.py'),
+             PATH.srcs / 'res' / 'factor' / 'calculator' / 'factor_calc.py')
+    return [*map(_fingerprint, paths), os.environ.get('LEARNDL_FINANCIAL_RETRY', '')]
+
+
+def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=(),
+             targets=None, pending=None, recheck=()):
+    # Only known pre-publication universe errors can be isolated. In particular,
+    # a writer error, a pause or a programming error must unwind immediately.
+    pending = set() if pending is None else pending
+    errors = ledger.receipts('universe_errors')
+    blocked = set()
     items = sorted((day, n) for n in names for day in values[n])
-    done = set(ledger.receipts('values')).union(covered)
+    done = set(ledger.receipts('values')).union(covered).difference(recheck)
     count = sum(f'{n}/{day}' in done for day, n in items)
     show_progress(guard, 'factor_values', count, len(items), 'factor_dates')
     active = None
@@ -163,14 +181,33 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
             item = f'{name}/{day}'
             if item in done:
                 continue
+            if item in pending:
+                blocked.add(item)
+                continue
             guard(item=item)
+            prior = errors.get(item)
+            if prior and prior['attempts'] >= 2 and prior['inputs'] == _universe_inputs(factors[name], day):
+                blocked.add(item)
+                continue
             if active != day:
                 DATAVENDOR.data_storage_control()
                 active = day
-            for source in _INPUTS.get(name, ()):
-                if factors[source].load_factor(day).empty:
-                    return False
-            _repair(ledger, factors[name], day, None, allow_create=allow_create)
+            if any(factors[source].load_factor(day).empty for source in _INPUTS.get(name, ())):
+                blocked.add(item)
+                continue
+            try:
+                selected = targets.get(item) if targets else None
+                _repair(ledger, factors[name], day, selected, allow_create=allow_create, reconcile_listings=True)
+            except ReplayUniverseError as exc:
+                inputs = _universe_inputs(factors[name], day)
+                repeated = prior and prior['inputs'] == inputs and prior['error'] == str(exc)
+                attempts = prior['attempts'] + 1 if repeated else 1
+                ledger.mark('universe_errors', item, dict(inputs=inputs, error=str(exc), attempts=attempts))
+                Logger.warning(f'Financial replay pending | {exc} | attempt={attempts}')
+                blocked.add(item)
+                continue
+            if item in recheck:
+                ledger.mark('universe_verified', item)
             count += 1
             show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
             progress(guard, count, f'{count}/{len(items)} factor dates compared')
@@ -179,9 +216,12 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
               for key in ('missing', 'filled', 'revised')}
     detail = (f'{count} factor dates compared, {len(writes)} changed. Stock values newly missing '
               f'{totals["missing"]}, filled {totals["filled"]}, revised {totals["revised"]}')
+    if blocked:
+        pending.update(blocked)
+        detail += f'. Pending {len(blocked)}, sample={sorted(blocked)[:5]}'
     Logger.info(detail, vb_level=0)
     progress(guard, count, detail)
-    return True
+    return not blocked
 
 
 def _latest_receipts(db: sqlite3.Connection, stage: str) -> dict[int, int]:
@@ -433,11 +473,23 @@ def _execute(db, guard, reserve, revision):
     prior_writes = _published_items(db, 'writes')
     priority_items: set[str] = set()
 
-    def compare(phase, names, values):
+    pending: set[str] = set()
+    stale: set[str] = set()
+
+    def waiting(phase):
+        return 'waiting on data', f'{phase}: {len(pending)} pending factor dates, sample={sorted(pending)[:5]}'
+
+    def compare(phase, names, values, *, delta=None):
         # Preserve the original inventory, denominator and pre-upgrade receipts.
-        covered = priority_items if phase in ('values', 'reviewed_values') else ()
-        if not run_stage(phase, lambda ledger: _compare(ledger, guard, names, values, factors,
-                                                       allow_create=phase == 'fcfe_values', covered=covered)):
+        def verify(ledger):
+            covered = priority_items if phase in ('values', 'reviewed_values') else ()
+            if delta is not None:
+                covered = delta['reused']
+            return _compare(ledger, guard, names, values, factors, allow_create=phase == 'fcfe_values',
+                             covered=covered, targets=delta['targets'] if delta else None, pending=pending,
+                             recheck=pending_rechecks(ledger, delta) if delta else ())
+
+        if not run_stage(phase, verify):
             return False
         # Older stages may already have replaced the factor while statistics
         # and DataBlocks are still pending. Limit carryover to this frozen plan.
@@ -461,14 +513,30 @@ def _execute(db, guard, reserve, revision):
                                 list(map(int, factor.stored_dates(start=start, end=last))))
             reviewed.mark('scope', 'reviewed', values)
         factors.update({name: FactorCalculator.get(name) for name in values})
-        if not compare(phase, list(values), values):
-            return False
+        delta = priority_plan(reviewed, ledger_for('values'), guard, values) if phase == 'income_review' else None
+        ready = compare(phase, list(values), values, delta=delta)
+        if delta is not None:
+            # Even a sealed stage with one stale date can prove independent
+            # corrections. Outstanding checks still prohibit publication.
+            record_corrections(reviewed, delta, values)
+            if ready:
+                stale.update(pending_rechecks(reviewed, delta))
+                if stale:
+                    return False
+                reporter = getattr(guard, 'stage_reports', None)
+                if isinstance(reporter, StageReports) and 'priority_evidence' in (reporter.job.stages or {}):
+                    run_stage('priority_evidence', lambda audit: audit.mark(
+                        'scope', 'verified', {'revision': reviewed.revision,
+                                              'corrections': len(reviewed.receipts('corrections'))}))
         if phase == 'income_review':
-            priority_items.update(f'{name}/{day}' for name, days in values.items() for day in days)
-        return True
+            priority_items.update(f'{name}/{day}' for name, days in values.items() for day in days
+                                  if f'{name}/{day}' not in pending)
+        return ready
 
-    if not review('income_review', _INCOME_REVIEW_START):
-        return 'waiting on data', 'priority financial factors missing stored input'
+    priority_ready = review('income_review', _INCOME_REVIEW_START)
+    if stale:
+        return ('waiting on data', f'Completed income_review has {len(stale)} unresolved universe checks. '
+                f'Advance income_review revision before publication, sample={sorted(stale)[:5]}')
 
     plan = ledger_for('values')
     manifest = plan.read('scope', 'manifest')
@@ -481,17 +549,18 @@ def _execute(db, guard, reserve, revision):
         free_manifest = _freeze(guard, True)
         free_cash.mark('scope', 'manifest', free_manifest)
     factors.update({name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']})
-    if not compare('fcfe_values', free_manifest['groups']['values'], free_manifest['values']):
-        return 'waiting on data', 'free cash flow factors missing stored input'
+    cash_ready = compare('fcfe_values', free_manifest['groups']['values'], free_manifest['values'])
 
     for phase, names in manifest['groups'].items():
         if phase == 'residuals':
             continue
         names = [name for name in names if not name.startswith('fcfetop_')]
         if not compare(phase, names, manifest['values']):
-            return 'waiting on data', f'{phase} missing stored input'
+            return waiting(phase)
+        if phase == 'values' and not (priority_ready and cash_ready):
+            return waiting('financial inputs')
     if not review('reviewed_values', _REVIEWED_START):
-        return 'waiting on data', 'reviewed financial factors missing stored input'
+        return waiting('reviewed_values')
 
     by_category['style'] = _risk_stages(guard, run_stage, ledger_for)
     DATAVENDOR.RISK.clear_all()
@@ -516,7 +585,7 @@ def _execute(db, guard, reserve, revision):
             residual_dates[name] = sorted(set(manifest['values'][name]).union(map(int, stored)))
         residuals.mark('scope', 'residuals', residual_dates)
     if not compare('residuals', list(residual_dates), residual_dates):
-        return 'waiting on data', 'residual factors missing stored input'
+        return waiting('residuals')
     pending_stats = {name: dates for name, dates in manifest.get('pending_stats', {}).items()
                      if not name.startswith('fcfetop_')}
     pending_stats.update(free_manifest.get('pending_stats', {}))

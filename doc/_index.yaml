@@ -149,6 +149,7 @@
     - src/data/loader/financial_review.py
     - src/ops/maintenance_jobs/financial_conflicts.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_delta.py
     - configs/automation/financial_pit_20261219.csv
     - configs/automation/financial_pit_20261222.csv
     - tests/automation/test_financial_replay.py
@@ -357,6 +358,7 @@
     - src/ops/scheduling/installer.py
     - src/ops/scheduling/install_request.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_delta.py
     - src/ops/maintenance_jobs/financial_conflicts.py
     - src/ops/maintenance_jobs/financial_indicators.py
     - .resources/default_data/mapping/code/secid.json

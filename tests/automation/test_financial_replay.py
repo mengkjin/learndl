@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.ops import nightly_factor_repair as formula
-from src.ops.maintenance_jobs import financial_conflicts as conflicts
+from src.ops.maintenance_jobs import financial_conflicts as conflicts, financial_delta as delta
 from src.ops.maintenance_jobs import financial_filings as source, financial_replay as job
 from src.ops.maintenance_work import _continuous, _remaining
 from src.proj import Dates
@@ -165,6 +165,270 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(conflicts._candidate_check(entry, partner, {'rows': rows[1:]}),
                          {'candidate_check': 'changed', 'preferred_pair': 'present'})
         self.assertEqual(conflicts._candidate_check({'candidates': ''}, {}, {}), {'candidate_check': 'unlogged'})
+
+    def test_v2_baseline_with_and_without_stage_epochs(self):
+        reports = object.__new__(delta.StageReports)
+        reports.scope = None
+        reports.parents = {}
+        job_spec = next(task for task in _continuous() if task.identity == 'financial_replay')
+        reports.job = job_spec
+        self.guard.stage_reports = reports
+        stages = dict(job_spec.stages or {})
+        pair = ('pit_review', 'income_review')
+        for name in pair:
+            stages[name] = {'revision': 'v2', 'after': stages[name]['after']}
+        for generation in (0, 14):
+            with self.subTest(generation=generation):
+                reports.job = job_spec._replace(stages=stages)
+                reports.epochs = {job_spec.identity: dict.fromkeys(pair, generation)} if generation else {}
+                old = job.Repair(self.db, self.guard, 0, revision=reports.namespace('income_review', ''), scoped=True)
+                item = f'lpnp/{20240101 + generation}'
+                old.mark('values', item, False)
+                old.mark('complete', 'income_review')
+                reports.job = job_spec
+                reports.epochs = {job_spec.identity: dict.fromkeys(pair, generation + 1)}
+                new = job.Repair(self.db, self.guard, 0, revision=reports.namespace('income_review', ''), scoped=True)
+                self.assertEqual(delta._legacy_receipts(new, self.guard), {item})
+                reports.parents = {'financial_filings': ['other']}
+                self.assertEqual(delta._legacy_receipts(new, self.guard), set())
+                reports.parents = {}
+
+    def test_legacy_missing_ipo_requires_recalculation_even_with_a_v3_receipt(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        ledger = job.Repair(self.db, self.guard, 0, revision='v3', scoped=True)
+        name = 'ratio_cash'
+        days = [20251205, 20251208, 20251209]
+        values = {name: days}
+        items = [f'{name}/{day}' for day in days]
+        ledger.mark('values', items[0], False)
+        factor = Mock(factor_name=name)
+        factor.load_factor.side_effect = lambda day: pd.DataFrame({'secid': [1, 2] if day == days[2] else [1]})
+        with (patch.object(delta, '_legacy_receipts', return_value=set(items)),
+              patch.object(delta, '_v2_inputs', return_value={}),
+              patch.object(delta, 'INDI') as data,
+              patch.object(delta.FactorCalculator, 'get', return_value=factor),
+              patch.object(delta.DATAVENDOR, 'secid', return_value=[1, 2])):
+            data.supplements.replay_inputs.return_value = {}
+            plan = delta.priority_plan(ledger, anchor, self.guard, values)
+            self.assertEqual(plan['reused'], items[2:])
+            self.assertEqual(delta.pending_rechecks(ledger, plan), {items[0]})
+            self.assertIs(ledger.read('values', items[0]), False)
+            with patch.object(job, '_repair') as repair:
+                self.assertTrue(job._compare(ledger, self.guard, [name], values, {name: factor},
+                                             covered=plan['reused'], recheck=delta.pending_rechecks(ledger, plan)))
+                self.assertEqual([call.args[2] for call in repair.call_args_list], days[:2])
+            self.assertFalse(delta.pending_rechecks(ledger, plan))
+            self.assertEqual(delta.priority_plan(ledger, anchor, self.guard, values), plan)
+            self.assertEqual(factor.load_factor.call_count, 3)
+
+    def test_snapshot_and_pointer_roll_back_together_on_interruption(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        ledger = job.Repair(self.db, self.guard, 0, revision='new', scoped=True)
+        anchor.mark('priority', 'latest', {'revision': 'prior'})
+        self.db.execute("CREATE TRIGGER stop BEFORE INSERT ON checkpoints WHEN NEW.item='latest' "
+                        "BEGIN SELECT RAISE(ABORT, 'injected interruption'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'interruption'):
+            delta.priority_plan(ledger, anchor, self.guard, {})
+        self.assertIsNone(ledger.read('scope', 'priority'))
+        self.assertEqual(anchor.read('priority', 'latest'), {'revision': 'prior'})
+
+    def test_opt_in_evidence_stage_preserves_existing_namespaces(self):
+        reports = object.__new__(delta.StageReports)
+        reports.scope = None
+        reports.parents = {}
+        reports.epochs = {}
+        reports.job = next(task for task in _continuous() if task.identity == 'financial_replay')
+        stages = dict(reports.job.stages or {})
+        before = {n: reports.namespace(n, '') for n in stages}
+        stages['priority_evidence'] = {'revision': 'v1', 'after': ['income_review']}
+        reports.job = reports.job._replace(stages=stages)
+        reports.epochs = {reports.job.identity: {'priority_evidence': 1}}
+        self.assertEqual(before, {n: reports.namespace(n, '') for n in before})
+
+    def test_completed_legacy_stage_cannot_skip_an_outstanding_universe_check(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision=job._REVISION + '_income_review', scoped=True)
+        ledger.mark('complete', 'income_review')
+        ledger.mark('scope', 'reviewed', {'lpnp': [20251205], 'ratio_cash': [20251205]})
+        ledger.mark('values', 'ratio_cash/20251205', False)
+        key = 'indicator/cash_ratio/1/20250930/20251030'
+        plan = {'recheck': ['lpnp/20251205'], 'reused': [], 'inputs': {key: '0.4'},
+                'changes': {key: {'ratio_cash': [20251030, 20260101]}}}
+        ledger.mark('values', 'lpnp/20251205', False)
+        with (patch.object(job, 'audit_conflicts'), patch.object(job, '_risk_stages') as risk,
+              patch.object(job, 'priority_plan', return_value=plan),
+              patch.object(job, '_freeze') as freeze):
+            status, detail = job._execute(self.db, self.guard, 0, job._REVISION)
+            self.assertEqual(status, 'waiting on data')
+            self.assertIn('lpnp/20251205', detail)
+            self.assertEqual(ledger.read('corrections', key), {'value': '0.4', 'dates': {'ratio_cash': [20251205]}})
+            freeze.assert_not_called()
+            risk.assert_not_called()
+
+    def test_completed_priority_recovers_correction_evidence_from_actual_receipts(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision=job._REVISION + '_income_review', scoped=True)
+        ledger.mark('complete', 'income_review')
+        ledger.mark('scope', 'reviewed', {'ratio_cash': [20251205]})
+        ledger.mark('values', 'ratio_cash/20251205', False)
+        key = 'indicator/cash_ratio/1/20250930/20251030'
+        plan = {'recheck': [], 'reused': [], 'inputs': {key: '0.4'}, 'changes': {key: {'ratio_cash': [20251030, 20260101]}}}
+        with (patch.object(job, 'audit_conflicts'), patch.object(job, 'priority_plan', return_value=plan),
+              patch.object(job, '_freeze', side_effect=InterruptedError), self.assertRaises(InterruptedError)):
+            job._execute(self.db, self.guard, 0, job._REVISION)
+        self.assertEqual(ledger.read('corrections', key), {'value': '0.4', 'dates': {'ratio_cash': [20251205]}})
+
+    def test_new_revision_rechecks_inherited_dates_after_listing_change(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        old = job.Repair(self.db, self.guard, 0, revision='old', scoped=True)
+        new = job.Repair(self.db, self.guard, 0, revision='new', scoped=True)
+        anchor.mark('priority', 'latest', {'revision': old.revision})
+        old.mark('scope', 'priority', dict(inputs={}, contract=delta._CONTRACT, changes={}, reused=['lpnp/20251205'], recheck=[]))
+        old.mark('values', 'lpnp/20251208', False)
+        factor = Mock()
+        factor.load_factor.return_value = pd.DataFrame({'secid': [1]})
+        with (patch.object(delta, 'INDI') as data, patch.object(delta.FactorCalculator, 'get', return_value=factor),
+              patch.object(delta.DATAVENDOR, 'secid', return_value=[1, 2])):
+            data.supplements.replay_inputs.return_value = {}
+            plan = delta.priority_plan(new, anchor, self.guard, {'lpnp': [20251205, 20251208]})
+            self.assertEqual(plan['reused'], [])
+            self.assertEqual(plan['targets'], {})
+            self.assertEqual(factor.load_factor.call_count, 2)
+
+    def test_rank_lookback_uses_trading_sessions_after_late_december_restatement(self):
+        key = 'income/ebit/1/20221231/20230428'
+        next_key = 'income/ebit/1/20221231/20231229'
+        filings = Mock()
+        filings.issuer_transition.return_value = None
+        dates = [20250102, 20250205, 20270205]
+        values = {name: dates for name in ('ebitev_ttm_rank1y', 'ebitev_ttm_rank3y')}
+        with patch.object(delta.CALENDAR, 'td_start_end', side_effect=lambda day, years, freq: (
+                {1: {20250102: 20231219, 20250205: 20240118}, 3: {
+                    20250102: 20211123, 20250205: 20211222, 20270205: 20240103}}[years][day], day)):
+            windows = delta._windows({key: '1', next_key: '2'}, {key: '3', next_key: '2'}, filings, values)
+        assert windows is not None
+        stops = {w.name: w.stop for w in windows}
+        self.assertEqual(stops['ebitev_ttm_rank1y'], 20250205)
+        self.assertEqual(stops['ebitev_ttm_rank3y'], 20270205)
+
+    def test_priority_inputs_resume_delta_and_do_not_reuse_an_unfinished_write(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        first = job.Repair(self.db, self.guard, 0, revision='first', scoped=True)
+        second = job.Repair(self.db, self.guard, 0, revision='second', scoped=True)
+        key = 'indicator/quick_ratio/920030/20231231/20240423'
+        later = 'indicator/quick_ratio/920030/20231231/20240829'
+        values = {'ratio_quick': [20240422, 20240423, 20240829, 20240903], 'lpnp': [20240829]}
+        with (patch.object(delta, 'INDI') as data,
+              patch.object(delta, '_incomplete_dates', return_value=set())):
+            filings = data.supplements
+            filings.issuer_transition.return_value = None
+            filings.replay_inputs.return_value = {key: '0.4', later: '0.65'}
+            delta.priority_plan(first, anchor, self.guard, values)
+            for day in values['ratio_quick']:
+                first.mark('values', f'ratio_quick/{day}', False)
+            first.mark('writes', 'lpnp/20240829')
+            filings.replay_inputs.return_value = {key: '0.38', later: '0.65'}
+            plan = delta.priority_plan(second, anchor, self.guard, values)
+            self.assertEqual(plan['targets'], {'ratio_quick/20240423': [920030]})
+            self.assertEqual(set(plan['reused']), {'ratio_quick/20240422', 'ratio_quick/20240829', 'ratio_quick/20240903'})
+            self.assertEqual(plan, delta.priority_plan(second, anchor, self.guard, values))
+            delta.record_corrections(second, plan, values)
+            self.assertIsNone(second.read('corrections', key))
+            second.mark('values', 'ratio_quick/20240423', False)
+            delta.record_corrections(second, plan, {'ratio_quick': [20240422]})
+            self.assertIsNone(second.read('corrections', key))
+            delta.record_corrections(second, plan, values)
+            receipt = second.read('corrections', key)
+            assert receipt is not None
+            self.assertEqual(receipt['dates'], {'ratio_quick': [20240423]})
+            filings.replay_inputs.return_value = {}
+            with self.assertRaisesRegex(RuntimeError, 'frozen'):
+                delta.priority_plan(second, anchor, self.guard, values)
+            third = job.Repair(self.db, self.guard, 0, revision='third', scoped=True)
+            removed = delta.priority_plan(third, anchor, self.guard, values)
+            self.assertEqual(removed['reused'], ['ratio_quick/20240422'])
+            self.assertEqual(set(removed['targets']), {'ratio_quick/20240423', 'ratio_quick/20240829', 'ratio_quick/20240903'})
+
+    def test_cross_section_vendor_exclusions_aliases_and_unknown_dependency(self):
+        first = job.Repair(self.db, self.guard, 0, revision='first', scoped=True)
+        second = job.Repair(self.db, self.guard, 0, revision='second', scoped=True)
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        values = {'dedt_rank_delta': [20221208], 'dedt_yoy': [20221208], 'lpnp': [20221208]}
+        key = 'indicator/profit_dedt/920519/20220930/20221208/exclude'
+        with (patch.object(delta, 'INDI') as data,
+              patch.object(delta, '_incomplete_dates', return_value=set())):
+            filings = data.supplements
+            filings.issuer_transition.return_value = (836419, 920519, 20230915)
+            filings.replay_inputs.return_value = {}
+            delta.priority_plan(first, anchor, self.guard, values)
+            for name in values:
+                first.mark('values', f'{name}/20221208', False)
+            filings.replay_inputs.return_value = {key: 'excluded'}
+            plan = delta.priority_plan(second, anchor, self.guard, values)
+            self.assertEqual(plan['targets'], {'dedt_yoy/20221208': [836419, 920519]})
+            self.assertEqual(plan['reused'], ['lpnp/20221208'])
+            self.assertIn('dedt_rank_delta', plan['changes'][key])
+            self.assertIsNone(delta._windows({}, {'aliases': 'new'}, filings, values))
+            self.assertIsNone(delta._windows({}, {'income/new/1/20221231/20230301': '1'}, filings, values))
+
+    def test_park_only_repeated_universe_errors_and_wake_on_changed_input(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='test', scoped=True)
+        days = [20251205, 20251208]
+        name = 'liab_equ'
+        factor = Mock(factor_name=name)
+        factor.target_path.return_value = self.path
+        attempts = []
+
+        def repair(ledger, factor, day, *args, **kwargs):
+            attempts.append(day)
+            if day == days[0] and self.path.stat().st_size == 0:
+                raise job.ReplayUniverseError('unexplained exit')
+            ledger.mark('values', f'{name}/{day}', False)
+
+        def verify():
+            return job._compare(ledger, self.guard, [name], {name: days}, {name: factor})
+
+        with (patch.object(job, '_repair', side_effect=repair),
+              patch.object(job.DB, 'path', return_value=self.path)):
+            for _ in range(3):
+                self.assertFalse(verify())
+            self.assertEqual(attempts, [*days, days[0]])
+            failure = ledger.read('universe_errors', 'liab_equ/20251205')
+            assert failure is not None
+            self.assertEqual(failure['attempts'], 2)
+            self.assertIsNone(ledger.read('values', 'liab_equ/20251205'))
+            self.path.write_bytes(b'repaired')
+            self.assertTrue(verify())
+            self.assertTrue(verify())
+            self.assertEqual(attempts, [*days, days[0], days[0]])
+        with (patch.object(job, '_repair', side_effect=ValueError('unexpected')), self.assertRaisesRegex(ValueError, 'unexpected')):
+            job._compare(ledger, self.guard, [name], {name: [20251209]}, {name: factor})
+
+    def test_pending_priority_continues_broad_but_blocks_downstream(self):
+        name = 'liab_equ'
+        days = [20251205, 20251208]
+        plan = {'groups': {'values': [name]}, 'values': {name: days}}
+        cash = {'groups': {'values': []}, 'values': {}}
+        factor = Mock(factor_name=name, init_date=20110101)
+        factor.target_path.return_value = self.path
+        factor.stored_dates.return_value = days[:1]
+
+        def repair(ledger, factor, day, *args, **kwargs):
+            if day == days[0]:
+                raise job.ReplayUniverseError('missing row')
+            ledger.mark('values', f'{name}/{day}', False)
+
+        with (patch.object(job, 'audit_conflicts'), patch.object(job, '_freeze', side_effect=[plan, cash]),
+              patch.object(job, '_INCOME_REVIEW_START', {name: 20240427}),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, '_repair', side_effect=repair) as calls,
+              patch.object(job.DB, 'path', return_value=self.path), patch.object(job, '_risk_stages') as risk):
+            for _ in range(3):
+                status, detail = job._execute(self.db, self.guard, 0, job._REVISION)
+                self.assertEqual(status, 'waiting on data')
+                self.assertIn('liab_equ/20251205', detail)
+            self.assertEqual([call.args[2] for call in calls.call_args_list], [*days, days[0]])
+            risk.assert_not_called()
+            self.assertFalse(self.db.execute("SELECT 1 FROM checkpoints WHERE stage LIKE '%/complete' "
+                                             "AND item IN ('income_review','values')").fetchall())
 
     def test_priority_dates_do_not_repeat_or_erase_current_plan(self):
         name = 'ebitev_ttm'

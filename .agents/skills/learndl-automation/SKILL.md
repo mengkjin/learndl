@@ -27,7 +27,10 @@ Before project initialization/code-lock admission, use the lightweight standard-
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
   In financial_replay, inspect pit_review receipts before income_review and
-  the broad replay. Keep candidate hints separate from PIT selection and
+  the broad replay. Check scope/priority, corrections and values together.
+  Match universe_errors against completed values before retrying. Preserve
+  the original ledger and verify affected downstream outputs.
+  Keep candidate hints separate from PIT selection and
   keep items open until their source rows and downstream effects are verified.
   Keep user-authorized provisional selections open even after a successful
   replay. The [dispute notes](../../../.resources/default_data/supplement/financial/PROVISIONAL.md)
