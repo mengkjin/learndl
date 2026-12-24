@@ -20,7 +20,9 @@ from src.ops import watchdog
 from src.ops.artifact_exchange import core, mail_spool
 from src.ops.artifact_exchange.research import CURRENT_TASK
 from src.ops.tasks.autorun import AutoRunTask
+from src.ops.tasks.database import TaskDatabase
 from src.ops.tasks.script_tool import ScriptTool
+from src.proj.util.script import task_journal
 from src.proj.util.web import emailer
 from src.proj.util.web.emailer import Email
 from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
@@ -29,6 +31,8 @@ from src.proj.util.web.task_mail import TaskResultMail, retry_delivery
 class MailNotificationTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(TaskDatabase, 'get_db_path', return_value=self.root / 'tasks.db'))
+        self.enterContext(patch.object(task_journal, 'PATH', SimpleNamespace(runtime=self.root / 'runtime')))
         self.outbox = self.root / 'email_outbox'
         self.share = self.root / 'share'
         self.share.mkdir()
@@ -513,14 +517,22 @@ class MailNotificationTest(unittest.TestCase):
         tool = ScriptTool('training', email=True)
         with patch('sys.argv', ['train.py', '--email=0', '--mail_sync=true']):
             recorder = BackendTaskRecorder(**tool._recorder_kwargs)
-        with patch.object(BackendTaskRecorder, '__enter__'), patch.object(BackendTaskRecorder, '__exit__'), \
-                patch.object(recorder, '_func_return'):
+        with patch.object(recorder, '_func_return'):
             @recorder
             def notification_settings(email, mail_sync, **kwargs):
                 return email, mail_sync
 
             self.assertEqual(notification_settings(), (False, True))
             self.assertEqual(notification_settings(email=True, mail_sync=False), (True, False))
+
+        db = TaskDatabase()
+        self.assertEqual(db.db_path, self.root / 'tasks.db')
+        self.assertEqual(db.task_count(), 1)
+        task = db.get_task(recorder.task_id)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertEqual((task.status, task.pid), ('complete', os.getpid()))
+        self.assertIsNotNone(task.end_time)
 
     def test_split_mail_keeps_one_complete_message_and_retries_only_missing_parts(self):
         attachments = [self.root / f'report-{index}.bin' for index in range(4)]
