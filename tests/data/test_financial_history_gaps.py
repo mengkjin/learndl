@@ -32,8 +32,8 @@ class FinancialHistoryGapsTest(unittest.TestCase):
                     acc = fin.IS.acc('revenue', day, 4, ffill=True)
                     np.testing.assert_allclose(acc.xs(20240630, level='end_date').revenue.to_numpy(), [expected])
                     self.assertEqual((1, 20240630) in acc.attrs.get(fin._ESTIMATED, ()), day == 20241001)
-            self.assertTrue(pd.isna(fin.IS.qtr_latest('revenue', 20241001).at[1]))
-            self.assertTrue(pd.isna(fin.IS.qtr('revenue', 20241001).iloc[0, 0]))
+            self.assertEqual(fin.IS.qtr_latest('revenue', 20241001).at[1], 40.)
+            self.assertEqual(fin.IS.qtr('revenue', 20241001).iloc[0, 0], 40.)
             self.assertEqual(fin.IS.qtr_latest('revenue', 20241015).at[1], 38.)
 
     def test_no_cross_security_extrapolation_or_filling_multi_quarter_gaps(self):
@@ -87,7 +87,7 @@ class FinancialHistoryGapsTest(unittest.TestCase):
             np.testing.assert_allclose(qtr.xs(1).revenue.to_numpy(), [np.nan, 40., 40., 30., 40., 50., 40.])
             self.assertTrue(pd.isna(acc.at[(2, 20241231), 'revenue']))
 
-    def test_historical_ttm_can_recover_both_years_without_fabricating_latest(self):
+    def test_latest_ttm_accepts_estimated_basis_with_real_current_filing(self):
         periods = [20230630, 20230930, 20231231, 20240331, 20240930, 20241231, 20250331, 20250630, 20250930]
         raw = _rows(periods, [50., 90., 130., 20., 100., 140., 10., 70., 120.])
         with patch.object(fin.IS, 'gets', return_value=raw):
@@ -97,9 +97,72 @@ class FinancialHistoryGapsTest(unittest.TestCase):
             self.assertEqual(ttm.at[(1, 20250630), 'revenue'], 150.)
             self.assertEqual(ttm.at[(1, 20250930), 'revenue'], 160.)
         with patch.object(fin.IS, 'gets', return_value=raw.iloc[:-1]):
-            self.assertTrue(pd.isna(fin.IS.ttm_latest('revenue', 20250701).at[1]))
-            self.assertTrue(pd.isna(fin.IS.ttm('revenue', 20250701, 6, ffill=True).iloc[-1, 0]))
+            self.assertEqual(fin.IS.ttm_latest('revenue', 20250701).at[1], 150.)
+            self.assertEqual(fin.IS.ttm('revenue', 20250701).iloc[-1, 0], 150.)
+            history = fin.IS.ttm('revenue', 20250701, 6, ffill=True)
+            self.assertEqual(history.iloc[-1, 0], 150.)
+            self.assertIn((1, 20250630), history.attrs[fin._ESTIMATED])
+            with fin.strict_financial_history():
+                self.assertTrue(pd.isna(fin.IS.ttm_latest('revenue', 20250701).at[1]))
             self.assertTrue(pd.isna(fin.IS.yoy_latest('revenue', 20250701, yoy_method='acc').at[1]))
+
+    def test_consecutive_gaps_use_same_year_anchors_only(self):
+        raw = _rows([20231231, 20240331, 20241231, 20250331, 20250630],
+                    [60., 20., 110., 35., 70.], announced=[20240301, 20240430, 20250331, 20250430, 20250701])
+        with patch.object(fin.IS, 'gets', return_value=raw):
+            self.assertEqual(fin.IS.qtr_latest('revenue', 20250330).at[1], 20.)
+            year = fin.IS.qtr('revenue', 20250331, 4)
+            np.testing.assert_allclose(year.revenue, [20., 30., 30., 30.])
+            self.assertEqual(fin.IS.ttm_latest('revenue', 20250701).at[1], 130.)
+            self.assertEqual(fin.IS.ttm('revenue', 20250701, 9).iloc[-1, 0], 130.)
+
+    def test_latest_panel_observes_late_filing_without_revising_earlier_dates(self):
+        raw = _rows([20240331, 20240930, 20241231, 20250331, 20250630, 20240630],
+                    [20., 100., 140., 10., 70., 65.],
+                    announced=[20240430, 20241031, 20250430, 20250430, 20250710, 20250715])
+        days = pd.Index([20250709, 20250710, 20250714, 20250715, 20250716])
+        with patch.object(fin.IS, 'gets', return_value=raw), fin.financial_observation_cache():
+            panel = fin.FinData.latest_panel('sales@ttm', days)
+            direct = [fin.IS.ttm_latest('revenue', int(day)).at[1] for day in days]
+        np.testing.assert_allclose(panel[1].to_numpy(), [130., 150., 150., 145., 145.])
+        np.testing.assert_allclose(panel[1].to_numpy(), np.asarray(direct, dtype=float))
+
+    def test_latest_blank_or_excluded_filing_cannot_be_replaced_by_earlier_value(self):
+        raw = _rows([20240331, 20240930, 20241231, 20250331, 20250630],
+                    [20., 100., 140., 10., np.nan])
+        with patch.object(fin.IS, 'gets', return_value=raw):
+            self.assertTrue(pd.isna(fin.IS.ttm_latest('revenue', 20250701).at[1]))
+            self.assertTrue(pd.isna(fin.IS.qtr_latest('revenue', 20250701).at[1]))
+        prepared = raw.iloc[:-1].reset_index().rename(columns={'f_ann_date': 'ann_date', 'update_flag': '_flag'})
+        prepared.attrs[fin._EXCLUDED_DATES] = ((1, 20250630, 20250701),)
+        with patch.object(fin, '_prepare_filings', return_value=prepared):
+            self.assertEqual(fin.IS.ttm_latest('revenue', 20250630).at[1], 130.)
+            h = fin.IS.ttm('revenue', 20250701, 6)
+            self.assertTrue(fin.financial_disclosure_blocked(h).at[(1, 20250630)])
+            self.assertTrue(pd.isna(fin.IS.ttm_latest('revenue', 20250701).at[1]))
+
+    def test_annual_only_disclosures_do_not_create_interim_ttm(self):
+        raw = _rows([20231231, 20241231], [140., 180.])
+        with patch.object(fin.IS, 'gets', return_value=raw):
+            view = fin.IS.ttm('revenue', 20250101, 9)
+        self.assertEqual(view.revenue.dropna().tolist(), [140., 180.])
+
+    def test_latest_composite_matches_report_period_when_a_basis_is_estimated(self):
+        sales = _rows([20240331, 20240930], [20., 100.])
+        gp = _rows([20240331, 20240630, 20240930], [5., 15., 35.], field='gross_margin',
+                   announced=[20240430, 20240831, 20241031]).rename(columns={'f_ann_date': 'ann_date'})
+        ratio = fin.FinData('gp@qtr / sales@qtr')
+        with patch.object(fin.IS, 'gets', return_value=sales), patch.object(fin.INDI, 'gets', return_value=gp):
+            self.assertTrue(pd.isna(ratio.get_latest(20241001).at[1]))
+            self.assertEqual(ratio.get_latest(20241101).at[1], .5)
+
+    def test_growth_keeps_disputed_base_provenance(self):
+        raw = _rows([20240331, 20240331, 20250331], [10., 12., 30.])
+        with patch.object(fin.IS, 'gets', return_value=raw):
+            for method in ('acc', 'qtr', 'ttm'):
+                change = fin.IS.yoy('revenue', 20250401, 3, yoy_method=method)
+                self.assertTrue(fin.financial_disclosure_blocked(change).at[(1, 20250331)])
+                self.assertTrue(pd.isna(change.at[(1, 20250331), 'revenue']))
 
     def test_exact_annual_and_semiannual(self):
         raw = _rows([20231231, 20240630, 20241231], [10., 50., 100.], field='total_assets')
@@ -183,3 +246,48 @@ class FinancialHistoryGapsTest(unittest.TestCase):
                 self.assertEqual(fin.BS.qtr('total_assets', 20250101, 4).at[(1, 20240630), 'total_assets'], 10.)
             self.assertIs(fin._observation_cache.get(), outer)
             self.assertEqual(fin.IS.acc('revenue', 20250101, 4).at[(1, 20240630), 'revenue'], 20.)
+
+    def test_lagged_ttm_reads_earlier_comparables_without_widening_outputs(self):
+        # The nine-period request on 2019-09-11 used to start loading at
+        # 2015Q2. With the latest filing in 2017Q4, 2016Q1 still needs 2015Q1.
+        periods = fin.CALENDAR.qe_within(20150331, 20171231).tolist()
+        values = [-22007515.22, 2., 3., 22765728.30, -2947036.15, *range(6, 13)]
+        raw = pd.concat([_rows(periods, values, secid=300094),
+                         _rows([20150331], [33.], secid=2),
+                         _rows([20150331, 20180331], [11., 22.], secid=3),
+                         _rows([20150331], [999.], secid=300094, announced=[20190912])])
+
+        def load(dates, *args, **kwargs):
+            return raw.loc[raw.index.isin(dates)]
+
+        with patch.object(fin.IS, 'gets', side_effect=load):
+            short = fin.IS.ttm('revenue', 20190911, 9)
+            long = fin.IS.ttm('revenue', 20190911, 10)
+            value = short.xs(20160331, level='end_date').revenue.to_numpy()
+            np.testing.assert_allclose(value, [41826207.37], rtol=1e-12)
+            pd.testing.assert_frame_equal(short.loc[[300094]], long.loc[[300094]].tail(9))
+            self.assertNotIn(2, short.index.get_level_values('secid'))
+            self.assertEqual(short.loc[3].index.tolist(), [20180331])
+            with fin.strict_financial_history():
+                legacy = fin.IS.ttm('revenue', 20190911, 9)
+                self.assertTrue(pd.isna(legacy.at[(300094, 20160331), 'revenue']))
+
+    def test_lagged_ttm_keeps_prior_annual_estimation_anchors(self):
+        periods = fin.CALENDAR.qe_within(20140630, 20170630).tolist()
+        raw = _rows(periods, [20., 30., np.nan, 14., 28., *range(6, 14)])
+        with patch.object(fin.IS, 'gets', side_effect=lambda dates, *a, **kw: raw.loc[raw.index.isin(dates)]):
+            frame = fin.IS.ttm('revenue', 20190911, 9)
+            # Prior annual = 30 + (10 + 14) / 2 = 42. TTM = 28 + 42 - 20.
+            self.assertEqual(frame.at[(1, 20150630), 'revenue'], 50.)
+            self.assertEqual(len(frame), 9)
+            self.assertIn((1, 20150630), frame.attrs[fin._ESTIMATED])
+
+    def test_lagged_comparable_conflict_blocks_and_future_disclosure_is_ignored(self):
+        periods = fin.CALENDAR.qe_within(20150331, 20180331).tolist()
+        raw = pd.concat([_rows(periods, list(range(13))), _rows([20150331], [111.]),
+                         _rows(periods, [400., *range(1, 13)], secid=2, announced=[20190912, *periods[1:]])])
+        with patch.object(fin.IS, 'gets', side_effect=lambda dates, *a, **kw: raw.loc[raw.index.isin(dates)]):
+            frame = fin.IS.ttm('revenue', 20190911, 9, ffill=True)
+            self.assertTrue(pd.isna(frame.at[(1, 20160331), 'revenue']))
+            self.assertTrue(fin.financial_disclosure_blocked(frame).at[(1, 20160331)])
+            self.assertEqual(frame.at[(2, 20160331), 'revenue'], 6.5)

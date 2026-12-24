@@ -17,6 +17,8 @@ from src.res.factor.defs.stock.level0.fundamental import growth_trend, valuation
 from src.res.factor.defs.stock.level0.highfreq import hf_momentum as hf
 from src.shared.numeric.ratios import positive_ratio
 
+__all__ = ['DisclosureTest', 'SessionSamplingTest', 'EnterpriseValueTest', 'ApmTest']
+
 
 class DisclosureTest(unittest.TestCase):
     def setUp(self):
@@ -121,8 +123,8 @@ class DisclosureTest(unittest.TestCase):
         history = pd.DataFrame({'revenue': [40., 50., 10., 20., 30., 40., 50.]},
                                index=pd.MultiIndex.from_tuples(pairs, names=['secid', 'end_date']))
         cumulative = history.groupby(['secid', history.index.get_level_values('end_date') // 10000]).cumsum()
-        with (patch.object(fin.IS, '_get_data_acc_hist', return_value=cumulative),
-              patch.object(fin.IS, '_get_data_qtr_hist', return_value=history)):
+        filings = cumulative.reset_index().assign(f_ann_date=lambda rows: rows.end_date, update_flag=1)
+        with patch.object(fin.IS, 'gets', return_value=filings.set_index('end_date')):
             ttm = fin.IS.ttm('revenue', 20240501, 5)
             yoy = fin.IS.yoy('revenue', 20240501, 5, yoy_method='qtr')
         self.assertEqual(ttm.loc[(2, 20240331), 'revenue'], 140.)

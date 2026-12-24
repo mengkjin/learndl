@@ -7,7 +7,7 @@ import pandas as pd
 import polars as pl
 
 from src.data import DATAVENDOR
-from src.data.loader.financial_data import mask_unresolved_latest
+from src.data.loader.financial_data import mask_unresolved_latest, strict_financial_history
 from src.res.factor.calculator import EarningFactor
 
 
@@ -49,8 +49,9 @@ class npro_core_ratio(EarningFactor):
         expenses = ['biz_tax_surchg', 'sell_exp', 'admin_exp', 'fin_exp', 'core_rd_exp']
         fields = ['npro', 'gp', *(f'is@{item}' for item in expenses)]
         # Align by both issuer and period. A missing expense is not evidence of zero.
-        snapshots = [DATAVENDOR.get_fin_hist(f'{field}@ttm', date, 1).iloc[:, 0].rename(field)
-                     for field in fields]
+        with strict_financial_history():
+            snapshots = [DATAVENDOR.get_fin_hist(f'{field}@ttm', date, 1).iloc[:, 0].rename(field)
+                         for field in fields]
         frame = pd.concat(snapshots, axis=1).sort_index().groupby('secid').tail(1)
         core = frame.gp - frame.iloc[:, 2:].sum(axis=1, min_count=len(expenses))
         return (core / frame.npro.where(frame.npro.ne(0))).droplevel('end_date')
