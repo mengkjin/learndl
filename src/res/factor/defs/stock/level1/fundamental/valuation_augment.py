@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import financial_disclosure_blocked, uses_strict_financial_history
 from src.shared.numeric.transform import winsorize , standard_normal
 
 from src.res.factor.calculator import ValueFactor
@@ -34,6 +35,31 @@ def btop_augment_range(date : int):
     return bp_range
 
 def etop_augment_range(date : int):
+    if not uses_strict_financial_history():
+        limits = {'dedt': 0., 'npro': 0., 'total_np': 0., 'sales': 3e8}
+        values = {}
+        blocked = []
+        for field in limits:
+            history = DATAVENDOR.get_fin_hist(f'{field}@ttm', date, 9)
+            values[field] = history.iloc[:, 0]
+            blocked.append(financial_disclosure_blocked(history))
+        frame = pd.DataFrame(values)
+        if frame.empty:
+            return pd.Series(dtype=bool, name='eligible').rename_axis('secid')
+        # Real and estimated values use the same period grid. A short history
+        # is valid when four complete quarters remain in the nine-quarter span.
+        periods = frame.index.get_level_values('end_date')
+        ordinal = periods // 10000 * 4 + periods % 10000 // 300
+        latest = pd.Series(ordinal, index=frame.index).groupby(level='secid').transform('max')
+        window = ordinal >= latest.to_numpy() - 8
+        frame = frame.loc[window]
+        finite = pd.DataFrame(np.isfinite(frame.to_numpy(dtype=float)), index=frame.index, columns=frame.columns)
+        complete = finite.all(axis=1).groupby(level='secid').sum()
+        fails = (frame.lt(pd.Series(limits)) | np.isinf(frame)).any(axis=1)
+        protected = pd.concat(blocked, axis=1).reindex(frame.index).eq(True).any(axis=1)
+        return (complete.ge(4) & ~(fails | protected).groupby(level='secid').any()).rename('eligible')
+
+    # The live legacy replay keeps its original value and scope contract.
     dedt = (DATAVENDOR.get_fin_hist('dedt@ttm' , date , 9) >= 0).groupby('secid').all()
     npro = (DATAVENDOR.get_fin_hist('npro@ttm' , date , 9) >= 0).groupby('secid').all()
     total_np = (DATAVENDOR.get_fin_hist('total_np@ttm' , date , 9) >= 0).groupby('secid').all()
@@ -90,4 +116,3 @@ class valuation_augment(ValueFactor):
             return pd.Series()
         v = pd.concat([standard_normal(winsorize(calc)) for calc in [bp , ep , cfp]] , axis = 1).mean(axis = 1)
         return v
-    
