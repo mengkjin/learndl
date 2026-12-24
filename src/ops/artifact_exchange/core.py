@@ -155,7 +155,7 @@ def sandboxed():
 
 
 @contextlib.contextmanager
-def _file_lock(path):
+def _file_lock(path, *, production=False):
     if os.name == 'nt':
         import portalocker
 
@@ -163,7 +163,7 @@ def _file_lock(path):
         try:
             lock.acquire()
         except portalocker.exceptions.AlreadyLocked as exc:
-            raise BlockingIOError(f'Artifact lock is busy: {path}') from exc
+            raise BlockingIOError(f'Artifact lock is busy: {path.name if production else path}') from exc
         try:
             yield
         finally:
@@ -172,13 +172,18 @@ def _file_lock(path):
         import fcntl
 
         with path.open('a') as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                if not production:
+                    raise
+                raise BlockingIOError(exc.errno, f'Artifact lock is busy: {path.name}') from exc
             yield
 
 
-def locked(config, name):
+def locked(config, name, *, production=False):
     real_tree(config.state).mkdir(parents=True, exist_ok=True)
-    return _file_lock(config.state / (name + '.lock'))
+    return _file_lock(config.state / (name + '.lock'), production=production)
 
 
 @dataclass(frozen=True)
@@ -330,7 +335,7 @@ def publish_artifacts(task, run_id, artifacts, status='success', *, config=None,
     groups = {}
     for spec in artifacts:
         groups.setdefault((spec.category, spec.experiment or str(task), spec.run_id or str(run_id)), []).append(spec)
-    with locked(config, 'publish'):
+    with locked(config, 'publish', production=production_versions is not None):
         atomic_json(config.state / 'source_host.json', {'source_host': config.source_host})
         for (category, experiment, group_run), specs in groups.items():
             try:
@@ -527,7 +532,7 @@ def retry(config, *, category=None):
     if sandboxed() or not config.enabled or config.role != 'publisher':
         return []
     output = []
-    with locked(config, 'publish'):
+    with locked(config, 'publish', production=category == 'production'):
         pending = []
         for p in sorted((config.state / 'outbox').glob('*/delivery.json')):
             record = json.loads(p.read_text())
@@ -774,8 +779,9 @@ def _receive(archive, config):
                         if inner.testzip() is not None:
                             raise ValueError('Damaged experiment archive')
             if production:
-                result = install(config, manifest, staging, mapped)
-                atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, **result})
+                files = []
+                result = install(config, manifest, staging, mapped, receipt_files=files)
+                atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, 'files': files, **result})
                 return _finish_receive(archive, archive_hash, manifest, result['target']) | result
             if build_update or legacy_update:
                 from .model_builds import adopt_history, apply_update, legacy_target, locate_build

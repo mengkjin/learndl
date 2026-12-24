@@ -407,6 +407,14 @@ Mac 接收器校验整包后按项目相对路径原子落盘，保留源文件�
 `results` 配置路径的父目录，也可通过 `production_root` 指定。同路径有多个版本时，
 迟到的旧包不会覆盖更新的本机文件。接收回执位于私有状态目录，服务器保留原件。
 
+核查日更生产包发布告警时，先看 `attempted` 标出的本次保存文件数和前 3 个项目相对路径。
+锁忙会注明 `production-publish.lock` 或 `publish.lock`。首发和日更对账日志最多列出
+前 5 个包 ID。用 ID 对照发送端私有 `outbox/*/delivery.json` 清单与接收端私有
+`received/<ID>.json`。新版生产回执的 `files` 保存包内各文件的项目相对路径、
+源 `mtime_ns`、大小、SHA-256 及处理结果。`installed` 表示已安装，`identical` 表示
+本机同版本同内容，`newer_local` 表示保留了更新的本机文件。最后一种仍需核对本机版本。
+旧回执只含包级信息，逐文件核实须另查原始发送清单和本机文件。
+
 - 模型权重落到 `models/{nn,boost}/<模型>/archive/<编号>/<日期>/<子模型>/`，
   加载配置落到对应模型的 `configs/`。
 - 预测、跟踪持仓、模型组合和账户分别落到 `data/Export/` 下的

@@ -91,7 +91,7 @@ def finished_report(path):
     return True
 
 
-def install(config, manifest, staging, mapped):
+def install(config, manifest, staging, mapped, *, receipt_files=None):
     """Install verified bytes with per-file atomic replacement and version checks."""
     root = config.production
     updates = []
@@ -104,15 +104,20 @@ def install(config, manifest, staging, mapped):
             raise ValueError(f'Production destination is inside the share: {target}')
         stamp = item['mtime_ns']
         previous = target.stat() if target.exists() else None
+        action = 'installed'
         if previous is not None:
             if not target.is_file():
                 raise ValueError(f'Production destination is not a regular file: {target}')
             if previous.st_mtime_ns >= stamp:
                 if previous.st_mtime_ns == stamp and digest(target) != item['sha256']:
                     raise ValueError(f'Conflicting production versions at {target}')
+                action = 'identical' if previous.st_mtime_ns == stamp else 'newer_local'
                 retained += 1
-                continue
-        updates.append((staging / mapped[name], target, stamp, previous))
+        if action == 'installed':
+            updates.append((staging / mapped[name], target, stamp, previous))
+        if receipt_files is not None:
+            receipt_files.append({'path': targets[name].as_posix(), 'mtime_ns': stamp, 'size': item['size'],
+                                  'sha256': item['sha256'], 'action': action})
 
     from src.ops.scheduling.model_dependency_changes import dependency_change
 
@@ -164,7 +169,7 @@ def publish(paths, config, root):
     root = real_tree(root)
     ledger = config.state / 'production_published.json'
     output = []
-    with locked(config, 'production-publish'):
+    with locked(config, 'production-publish', production=True):
         previous = json.loads(ledger.read_text()) if ledger.exists() else {}
         candidates = {}
         for source in dict.fromkeys(paths):
@@ -206,6 +211,21 @@ def publish(paths, config, root):
     return output
 
 
+def _attempted(files, root):
+    """Identify the save operation even when contention precedes creation of a manifest."""
+    names = []
+    for path in files[:3]:
+        try:
+            names.append(relative_path(Path(path).absolute().relative_to(root).as_posix()).as_posix())
+        except ValueError:
+            names.append('<invalid member>')
+    return f'attempted={len(files)} [{", ".join(names)}]'
+
+
+def _package_ids(outcomes):
+    return ','.join(item['id'] for item in outcomes[:5] if item.get('id'))
+
+
 def _publish_safe(saves, active):
     from .research import delivery_log
 
@@ -216,7 +236,7 @@ def _publish_safe(saves, active):
             if completed:
                 files.append(path)
         except Exception as exc:
-            delivery_log(f'production save failed for {path}: {exc}', failed=True)
+            delivery_log(f'production save failed for {_attempted([path], active[1])}: {exc}', failed=True)
     if not files:
         return
     try:
@@ -224,12 +244,12 @@ def _publish_safe(saves, active):
         outcomes = publish(files, config, root)
         for item in outcomes:
             if item['status'] != 'published':
-                delivery_log(f'production publication {item["status"]}: {item.get("error") or item.get("reason")}',
-                             failed=True)
+                delivery_log(f'production publication {item["status"]}: {item.get("error") or item.get("reason")} '
+                             f'{_attempted(files, root)}', failed=True)
         if outcomes and all(item['status'] == 'published' for item in outcomes):
-            delivery_log(f'published {len(outcomes)} production package(s)')
+            delivery_log(f'published {len(outcomes)} production package(s) ids={_package_ids(outcomes)}')
     except Exception as exc:
-        delivery_log(f'production publication failed: {exc}', failed=True)
+        delivery_log(f'production publication failed: {exc} {_attempted(files, root)}', failed=True)
 
 
 def _publisher_safe():
@@ -349,7 +369,7 @@ def sync_current_safe():
         failed = [item for item in outcomes if item['status'] != 'published']
         if outcomes:
             delivery_log(f'production reconciliation published {len(outcomes) - len(failed)} package(s), '
-                         f'{len(failed)} failed', failed=bool(failed))
+                         f'{len(failed)} failed ids={_package_ids(outcomes)}', failed=bool(failed))
         for item in failed:
             delivery_log(str(item.get('error') or item.get('reason')), failed=True)
     except Exception as exc:
