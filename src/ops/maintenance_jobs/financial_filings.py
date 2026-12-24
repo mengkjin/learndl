@@ -9,12 +9,13 @@ from src.ops.nightly_factor_repair import Repair
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import show_progress
 from src.data.download.tushare.basic import TS
-from src.data.download.tushare.basic.financial import APIS, fetch_period, publish_period
+from src.data.download.tushare.basic.financial import APIS, publish_period
+from src.data.download.tushare.basic.financial_versions import STATEMENTS, fetch_snapshot as fetch_period
 from src.data.loader import DATAVENDOR
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.proj.db import Load
 
-__all__ = ['run', 'main_business', 'dividends']
+__all__ = ['run', 'main_business', 'dividends', 'versions']
 
 _REVISION = 'financial_filings_v1'
 # First affected report for each table. Do not infer the end from filenames:
@@ -41,6 +42,21 @@ def _targets():
                 else:
                     plans[key].append((key, day))
     return plans
+
+
+def _version_targets():
+    """Freeze existing quarters and include missing mature periods in the factor input range."""
+    cutoff = CALENDAR.update_to(key='tushare')
+    mature = CALENDAR.cd(cutoff, -120)
+    targets = []
+    for table in STATEMENTS:
+        periods = {int(p) for p in DB.dates('financial', table)
+                   if 19970331 <= p <= cutoff and p % 10000 in (331, 630, 930, 1231)}
+        if not periods:
+            raise ValueError(f'No stored {table} periods to audit')
+        periods.update(map(int, CALENDAR.qe_within(20050630, mature)))
+        targets.extend((table, period) for period in periods)
+    return sorted(targets, key=lambda item: (-item[1], item[0]))
 
 
 def _refresh(ledger, guard, name, targets, verified):
@@ -80,8 +96,12 @@ def _refresh(ledger, guard, name, targets, verified):
                     return False
             elif not publish_period(key, day, frame, expected=before, expect_absent=before is None):
                 return False
-        ledger.mark('periods', item, {'rows': len(frame), 'securities': int(frame.secid.nunique()) if len(frame) else 0,
-                                     'vendor_only': True})
+        receipt = {'rows': len(frame), 'securities': int(frame.secid.nunique()) if len(frame) else 0,
+                   'vendor_only': True}
+        if name == 'versions':
+            originals = frame.loc[frame.report_type.astype(str).eq('5')]
+            receipt.update(original_rows=len(originals), original_tickers=originals.ts_code.nunique())
+        ledger.mark('periods', item, receipt)
         completed += 1
         show_progress(guard, name, completed, len(targets), 'periods', last_completed=item)
         progress(guard, completed, f'{completed}/{len(targets)} periods verified, {item} {len(frame)} rows')
@@ -89,14 +109,14 @@ def _refresh(ledger, guard, name, targets, verified):
     return True
 
 
-def _execute(db, guard, reserve, stages=('recent', 'history', 'coverage')):
+def _execute(db, guard, reserve, stages=('recent', 'history', 'coverage'), revision=_REVISION):
     verified = {}
     for name in stages:
-        version = namespace(guard, name, _REVISION)
+        version = namespace(guard, name, revision)
         ledger = Repair(db, guard, reserve, revision=version, scoped=True)
         targets = ledger.read('plan', name)
         if targets is None:
-            targets = _targets()[name]
+            targets = _version_targets() if name == 'versions' else _targets()[name]
             if name in ('mainbz', 'dividend'):
                 # The former auxiliary stage shared a database, but had its
                 # own generated namespace. Import only its completed items.
@@ -107,19 +127,19 @@ def _execute(db, guard, reserve, stages=('recent', 'history', 'coverage')):
         else:
             verified.update(targets.get('verified', {}))
             targets = targets['items']
-        if not stage(guard, name, name, _REVISION, lambda: ledger.read('complete', name),
+        if not stage(guard, name, name, revision, lambda: ledger.read('complete', name),
                      lambda: _refresh(ledger, guard, name, targets, verified)):
             return 'waiting on data', f'{name}: period updated during acquisition'
         verified.update(ledger.receipts('periods'))
     return 'complete', 'Audited historical financial reports published'
 
 
-def _run(guard, stages):
-    root = PATH.local / MACHINE.name / _REVISION
+def _run(guard, stages, revision=_REVISION):
+    root = PATH.local / MACHINE.name / revision
     root.mkdir(parents=True, exist_ok=True)
     try:
         with closing(sqlite3.connect(root / 'progress.sqlite')) as db:
-            return _execute(db, guard, disk_reserve_gib() * (1 << 30), stages)
+            return _execute(db, guard, disk_reserve_gib() * (1 << 30), stages, revision)
     finally:
         for access in (DATAVENDOR.IS, DATAVENDOR.BS, DATAVENDOR.CF, DATAVENDOR.INDI, DATAVENDOR.FINA):
             access.clear_all()
@@ -138,3 +158,8 @@ def main_business(guard, _slot: float) -> tuple[str, str]:
 def dividends(guard, _slot: float) -> tuple[str, str]:
     """Check every dividend quarter, including absent intermediate partitions."""
     return _run(guard, ('dividend',))
+
+
+def versions(guard, _slot: float) -> tuple[str, str]:
+    """Acquire both current and pre-adjustment statements with independent progress."""
+    return _run(guard, ('versions',), 'financial_versions_v1')

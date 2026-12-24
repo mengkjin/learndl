@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal , TypeAlias
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import strict_financial_history
 from src.res.factor.calculator import ForecastFactor
 
 __all__ = [
@@ -34,7 +35,8 @@ def val_cagr(
     future_year = real_year + forward_years
 
     real_col = {'sales' : 'revenue' , 'np' : 'n_income_attr_p' , 'tp' : 'total_profit' , 'op' : 'operate_profit'}[val]
-    real_val = DATAVENDOR.IS.acc(real_col , date , 2 , year_only=True).reset_index()
+    with strict_financial_history():
+        real_val = DATAVENDOR.IS.acc(real_col, date, 2, year_only=True).reset_index()
     real_val = real_val[real_val['end_date'] == real_year * 10000 + 1231].set_index('secid')[real_col]
 
     est_val = DATAVENDOR.ANALYST.get_val_est(date , future_year , val , n_month , lag_month)

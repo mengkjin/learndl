@@ -300,6 +300,20 @@ A competing daily publication causes a retry and invalidates any cached
 pages from before that publication. Checkpoints precede each request and
 publication. Daily downloads own subsequent reporting periods.
 
+After the original `financial_replay` finishes under its previous history
+policy, `financial_versions` freezes all stored valid three-statement
+quarters through the Tushare cutoff and includes missing mature quarters
+from 2005 Q2 (at least 120 days old). Check `versions` period receipts in
+`financial_versions_v1/progress.sqlite` for row, original-row and original-ticker
+counts. Never inherit prior single-slice receipts for this pass.
+
+`financial_history_replay` uses `financial_history_replay_v1/progress.sqlite`
+and an independent history contract. Review the 471 disclosure keys and
+priority comparisons, then compare stored dates from inception, excluding
+completed priority comparisons. Check the changed partitions, CNE5 stages,
+statistics, blocks and the [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
+Only changed outputs propagate. Preserve the original database and backups.
+
 `financial_mainbz` (annual from 2002) and `financial_dividend` (quarterly
 from 2014 Q4) independently adopt the former auxiliary receipts. A failed
 query is visible in the maintenance error notification and does not block
@@ -532,7 +546,7 @@ model data preparation. The two CNE5 exposures retain their daily risk source.
 Daily predict and weekly fit preparation extend the market block through the
 regular processor registry. Immutable research bundles keep their own loader.
 
-`factorseq_stock_blocks` waits for `financial_replay`, checks the daily partitions,
+`factorseq_stock_blocks` waits for `financial_history_replay`, checks the daily partitions,
 then publishes both frames of `factorseq` and `factorperf`. Normal updates skip
 each absent frame until initial publication. `factorseq_tracking_ready` checks
 the stock and market task receipts and verifies the event history. Neither

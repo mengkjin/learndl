@@ -38,6 +38,10 @@ Before project initialization/code-lock admission, use the lightweight standard-
   replay. The [dispute notes](../../../.resources/default_data/supplement/financial/PROVISIONAL.md)
   are for human review only. Do not use them as program input.
   Read the [PIT review workflow](../../../doc/workflows/financial_pit_review.md).
+- Keep the original replay ledger intact. Inspect `financial_versions`
+  period receipts and the daily actual-disclosure cursor before accepting
+  `financial_history_replay`. Verify the pre-adjustment and restated values
+  across their effective dates. Estimated history cannot prove a disclosure.
 - For holding rebuilds, distinguish live identity changes from missing dates.
   Check `verified_empty_dates` against live values and monthly recomputation,
   then verify the eligible fund universe and downstream publication.

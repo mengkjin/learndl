@@ -199,7 +199,7 @@ class StandardSchedules(unittest.TestCase):
 
     def test_dormant_queue(self):
         jobs = {job.identity: job for job in _continuous()}
-        self.assertEqual(jobs['factorseq_stock_blocks'].after, ('financial_replay',))
+        self.assertEqual(jobs['factorseq_stock_blocks'].after, ('financial_history_replay',))
         self.assertEqual(set(jobs['factorseq_tracking_ready'].after), {'factorseq_stock_blocks', 'factorseq_market_block'})
         folder = PATH.sched_archive.parent
         template = folder.parent / 'experience/model/factor_sequence/tracking.worklist.yaml'

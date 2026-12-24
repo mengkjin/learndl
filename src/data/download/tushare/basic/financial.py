@@ -33,13 +33,17 @@ _RETAINED = '_retained_disclosure'
 
 def fetch_period(table: str, period: int, request: Callable[..., pd.DataFrame], *,
                  checkpoint: Callable[[], None] | None = None, limit: int | None = None,
-                 expected: os.stat_result | None = None) -> pd.DataFrame:
+                 expected: os.stat_result | None = None, original: bool = False) -> pd.DataFrame:
     """Overlap by one row to verify offsets, including after a short/capped page."""
     if limit is None:
         limit = 10000 if table == 'mainbz' else 2000
     if period % 10000 not in (331, 630, 930, 1231) or limit < 2:
         raise ValueError(f'Invalid report period or page size: {period}, {limit}')
     params = {'end_date' if table in _BY_END else 'period': str(period)}
+    if original:
+        if table not in ('income', 'balance', 'cashflow'):
+            raise ValueError(f'{table} does not support original consolidated statements')
+        params['report_type'] = '5'
     destination = ('absent' if expected is None else
                    f'{expected.st_dev}:{expected.st_ino}:{expected.st_mtime_ns}:{expected.st_size}')
 
@@ -47,6 +51,9 @@ def fetch_period(table: str, period: int, request: Callable[..., pd.DataFrame], 
         if ('ts_code' not in page or 'end_date' not in page or page.ts_code.isna().any()
                 or not pd.to_numeric(page.end_date, errors='coerce').fillna(-1).eq(period).all()):
             raise ValueError(f'{table}/{period}: wrong report period or missing ticker')
+
+        if original and ('report_type' not in page or not page.report_type.astype(str).eq('5').all()):
+            raise ValueError(f'{table}/{period}: original report filter ignored')
 
     def pager(**filters):
         return TushareIterateFetcher(
@@ -165,6 +172,16 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             announced = 'ann_date' if table == 'indicator' else 'f_ann_date'
             if not frame[announced].notna().any():
                 raise ValueError(f'{label}: no usable {announced}')
+        if table in ('income', 'cashflow', 'balance') and 'report_type' in old:
+            original = old.loc[old.report_type.astype(str).eq('5')]
+            if not original.empty:
+                def keys(data):
+                    return set(zip(data.ts_code.astype(str), data.f_ann_date.astype(str)))
+
+                lost = keys(original) - keys(frame)
+                if lost:
+                    raise ValueError(f'{label}: missing {len(lost)} previously verified original filing dates, '
+                                     f'preserving stored period for review: {sorted(lost)[:3]}')
         issues, diagnostics = _coverage(table, frame, old)
         if diagnostics:
             Logger.info(f'{label} vendor statistics: {", ".join(diagnostics)}')

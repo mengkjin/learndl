@@ -488,8 +488,22 @@ has floating-point observations on some pages and only nulls on others,
 pagination retains the floating dtype and preserves the missing rows.
 
 [Financial downloads](../../src/data/download/tushare/basic/financial.py)
-use the latest complete vendor snapshot. No extra historical rows or
-`.filing_history` links are created. Coverage changes are diagnostic.
+use complete vendor responses. For income, balance sheets and cash flow,
+[version acquisition](../../src/data/download/tushare/basic/financial_versions.py)
+reads the default consolidated slice and the pre-adjustment slice
+(`report_type=5`). Retain all candidates earlier than the first default
+filing for the same vendor ticker and period. Do not copy previous local
+snapshots into the result. Missing previously verified original dates block
+replacement and require review. Coverage changes are diagnostic.
+
+In normal daily updates each of these three tables also queries `f_ann_date`
+one calendar day at a time, independently of the rolling report periods.
+The scan overlaps recent days, resumes from a machine-local
+`financial_disclosures/<table>.json` cursor and commits at most seven days
+per step. Reconcile changed rows with their complete report periods and
+retry missing original versions for restatements during the overlap.
+A mismatch or a concurrent publication keeps the affected step pending.
+A bounded manual overwrite only refreshes its selected periods.
 Malformed or unexpectedly empty responses never displace a stored partition.
 The writer checks for a concurrent daily publication before replacement.
 

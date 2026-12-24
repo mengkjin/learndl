@@ -11,6 +11,7 @@ from typing import Literal , TypeAlias
 
 from src.proj import CALENDAR , Base
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import strict_financial_history
 from src.res.factor.calculator import MomentumFactor
 
 __all__ = [
@@ -29,9 +30,12 @@ PeadPriceType : TypeAlias = Literal['open' , 'low']
 
 def get_profit_ann_dt(date : int):
     ann_dt = DATAVENDOR.IS.get_ann_dt(date , 1 , 180)
-    ann_dt = ann_dt['td_forward'].reset_index('end_date' , drop=True).rename('date')
-    positive_yoy = DATAVENDOR.get_fin_yoy('npro@qtr' , date , 4).dropna().groupby('secid').last().iloc[:,0]
-    ann_dt = ann_dt[positive_yoy.reindex(ann_dt.index) > 0]
+    # Require actual growth for this reported period. An older positive
+    # quarter cannot substitute for an unavailable announcement.
+    with strict_financial_history():
+        growth = DATAVENDOR.get_fin_yoy('npro@qtr', date, 4).iloc[:, 0]
+    ann_dt = ann_dt.loc[growth.reindex(ann_dt.index).gt(0), 'td_forward']
+    ann_dt = ann_dt.reset_index('end_date', drop=True).rename('date')
     return ann_dt.reset_index(drop=False)
 
 class PeadCalculator(Base.BoundLogger):

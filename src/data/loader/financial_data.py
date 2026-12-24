@@ -20,9 +20,9 @@ import re
 import numpy as np
 import pandas as pd
 from pandas.api.indexers import BaseIndexer
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from functools import lru_cache
+from functools import lru_cache, wraps
 from collections.abc import Callable
 
 from typing import Any , Literal , TypeAlias , get_args
@@ -42,7 +42,7 @@ from .free_cash_flow import (
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
-    'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
+    'strict_financial_history', 'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
 
 ANN_DATA_COLS : tuple[str,...] = ('f_ann_date' , 'ann_date')
@@ -58,6 +58,14 @@ _PIT_KEYS = ['secid', 'end_date']
 _COMPUTED_EARNINGS = ('computed_ebit', 'computed_ebitda')
 _INCOME_CHECKS = ('ebit', 'ebitda', 'core_rd_exp', 'rd_exp')
 _PIT_BLOCKED = 'financial_pit_blocked'
+_ESTIMATED = 'financial_history_estimated'
+_EXCLUDED_DATES = 'financial_history_exclusions'
+_LEGACY_HISTORY: ContextVar[bool] = ContextVar('legacy_financial_history', default=False)
+# Other indicator levels (e.g. bps and leverage) have no YTD reset.
+_YTD_INDICATORS = frozenset((
+    'profit_dedt', 'gross_margin', 'fcff', 'fcfe', 'ocfps', 'eps', 'diluted2_eps', 'revenue_ps',
+    'total_revenue_ps', 'extra_item', 'ebit', 'ebitda', 'roic',
+))
 _FREE_CASH_FIELDS = frozenset(('fcf', 'fcff', 'fcfe'))
 
 
@@ -187,6 +195,12 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
             selected.loc[key, val] = np.nan
             blocked.add((secid, end_date))
             _warn_pit_conflict(table, val, secid, end_date, int(group.ann_date.iloc[0]), _candidate_values(remaining[val]))
+    if not _LEGACY_HISTORY.get() and selected[val].isna().any() and len(rows) > len(selected):
+        # A later blank superseding a disclosed number may itself be a withdrawal.
+        # It is not an ordinary missing quarter.
+        earlier = rows.loc[rows[val].notna() & rows.duplicated(_PIT_KEYS, keep=False), _PIT_KEYS]
+        missing = selected.index[selected[val].isna()]
+        blocked.update(missing.intersection(pd.MultiIndex.from_frame(earlier)).tolist())
     selected.attrs[_PIT_BLOCKED] = frozenset(blocked)
     return selected
 
@@ -201,6 +215,25 @@ class _BlockedKeys(frozenset):
 
     def __deepcopy__(self, memo):
         return self
+
+
+def _estimated_mask(df: pd.DataFrame) -> pd.Series:
+    keys = df.attrs.get(_ESTIMATED)
+    return pd.Series(df.index.isin(keys) if keys else False, index=df.index)
+
+
+def _track_estimates(df: pd.DataFrame, estimates: pd.Series, source: pd.DataFrame) -> pd.DataFrame:
+    """Keep an estimate in history only. A derived latest value must also have actual inputs."""
+    df.attrs.pop(_ESTIMATED, None)
+    if estimates.any():
+        # The rolling grid can extend beyond an individual issuer's last filing.
+        last_keys = source.index[~source.index.get_level_values('secid').duplicated(keep='last')]
+        last = df.index.isin(last_keys)
+        df = _apply_pit_mask(df, _pit_block_mask(df, df) | (estimates & last))
+        valid = estimates & df.notna().any(axis=1)
+        if valid.any():
+            df.attrs[_ESTIMATED] = _BlockedKeys(df.index[valid].tolist())
+    return df
 
 
 def _apply_pit_mask(df: pd.DataFrame, mask: pd.Series) -> pd.DataFrame:
@@ -245,7 +278,32 @@ def financial_change(history: pd.DataFrame, shift: int, method: DiffMethod | Non
     blocked = _pit_block_mask(aligned, history)
     result = _calc_diff(aligned, shift, method)
     blocked = blocked | blocked.groupby(level='secid').shift(shift, fill_value=False)
-    return _apply_pit_mask(result, blocked)
+    result = _apply_pit_mask(result, blocked)
+    if history.attrs.get(_ESTIMATED):
+        estimated = _estimated_mask(aligned)
+        estimated |= estimated.groupby(level='secid').shift(shift, fill_value=False)
+        result = _track_estimates(result, estimated, history)
+    return result
+
+
+@contextmanager
+def _single_value_policy():
+    """Keep original single-observation semantics even for transforms with long warm-ups."""
+    token = _LEGACY_HISTORY.set(True)
+    try:
+        yield
+    finally:
+        _LEGACY_HISTORY.reset(token)
+
+
+def _history_request(method):
+    """Apply isolated-gap estimation only to a request for a multi-period history."""
+    @wraps(method)
+    def query(self, data_type, val, date, lastn=1, *args, **kwargs):
+        with _single_value_policy() if lastn == 1 else nullcontext():
+            return method(self, data_type, val, date, lastn, *args, **kwargs)
+    return query
+
 
 class FDataAccess(DateDataAccess):
     """
@@ -346,7 +404,7 @@ class FDataAccess(DateDataAccess):
         return ann_calendar[ann_calendar['anndt'] > 0].set_index(['secid','date']).sort_index().astype(bool)
 
     @staticmethod
-    def index_interpolate(df : pd.DataFrame , year_only : bool = False):
+    def index_interpolate(df : pd.DataFrame , year_only : bool = False, *, include_blank: bool = False):
         """
         Fill in missing quarter-end dates in a ``(secid, end_date)`` MultiIndex DataFrame.
 
@@ -354,8 +412,8 @@ class FDataAccess(DateDataAccess):
         full Cartesian grid of quarter-ends (or year-ends when ``year_only=True``),
         then reindexes to introduce NaN for any missing quarters.
         """
-        available = df.notna().any(axis=1) | _pit_block_mask(df, df)
-        old_index = df.index[available].to_frame(index=False)
+        observed = df.index if include_blank else df.index[df.notna().any(axis=1) | _pit_block_mask(df, df)]
+        old_index = observed.to_frame(index=False)
         if old_index.empty:
             return df.iloc[:0]
         min_end_date : pd.Series | Any = old_index.groupby('secid')['end_date'].min()
@@ -369,43 +427,46 @@ class FDataAccess(DateDataAccess):
         return df.reindex(new_index.index)
 
     @staticmethod
-    def value_interpolate(df : pd.DataFrame , method : QtrMethod , year_only : bool = False):
-        """
-        Fill in missing intermediate quarters using proportional interpolation.
+    def value_interpolate(df: pd.DataFrame, method: QtrMethod, year_only: bool = False):
+        """Estimate isolated interior gaps on a regular, PIT-selected, single-field grid.
 
-        ``method='diff'`` (for cumulative flow statements):
-            Missing Q1 is estimated from Q2/2, Q3/3, or Q4/4.
-            Missing Q2 is interpolated from Q1 and Q3.
-            Missing Q3 is interpolated from Q2 and Q4.
-            Missing Q4 falls back to Q3.
-        ``method='exact'`` (for balance sheet or exact reporting):
-            Uses groupby forward-fill within each secid.
+        Read both anchors from the original panel. Cumulative flows reset at January:
+        split the first half evenly for a missing Q1, or estimate a missing Q4 flow
+        from the adjacent single-quarter flows before adding it to the nine-month YTD.
         """
         if df.empty:
             return df
+        if len(df.columns) != 1:
+            raise ValueError('Expected a single financial field')
+        values = df.iloc[:, 0].to_numpy(dtype=float, na_value=np.nan)
+        missing = np.flatnonzero(np.isnan(values))
+        if not len(missing):
+            return df
+        stocks = df.index.get_level_values('secid').to_numpy()
+        blocked = _pit_block_mask(df, df).to_numpy(dtype=bool)
+        valid = np.isfinite(values) & ~blocked
+        gap = missing[(missing > 0) & (missing < len(df) - 1)]
+        gap = gap[~blocked[gap] & valid[gap - 1] & valid[gap + 1]
+                  & (stocks[gap - 1] == stocks[gap]) & (stocks[gap] == stocks[gap + 1])]
+        if not len(gap):
+            return df
+        estimates = (values[gap - 1] + values[gap + 1]) / 2
         if method == 'diff' and not year_only:
-            periods = df.index.get_level_values('end_date').to_numpy(dtype=int)
-            stocks = df.index.get_level_values('secid')
-            groups, stock_years = pd.factorize(pd.MultiIndex.from_arrays([stocks, periods // 10000]))
-            quarters = periods % 10000 // 300 - 1
-            values = np.full((4, len(stock_years), len(df.columns)), np.nan)
-            values[quarters, groups] = df.to_numpy(dtype=float)
-            q1, q2, q3, q4 = values
-            present = np.zeros((4, len(stock_years), 1), dtype=bool)
-            present[quarters, groups] = True
-
-            def fill(slot, *estimates):
-                for estimate in estimates:
-                    np.copyto(values[slot], estimate, where=present[slot] & np.isnan(values[slot]))
-
-            fill(0, q2 / 2, q3 / 3, q4 / 4)
-            fill(1, (q1 + q3) / 2, q3 * 2 / 3, q4 / 2, q1)
-            fill(2, (q2 + q4) / 2, q4 * 3 / 4, q2)
-            fill(3, q3)
-            df = pd.DataFrame(values[quarters, groups], index=df.index, columns=df.columns)
-        elif method == 'exact':
-            df = df.groupby('secid').ffill()
-        return df
+            ends = df.index.get_level_values('end_date').to_numpy(dtype=int)[gap] % 10000
+            estimates[ends == 331] = values[gap[ends == 331] + 1] / 2
+            annual = gap[ends == 1231]
+            estimates[ends == 1231] = np.nan
+            usable = (annual >= 2) & valid[annual - 2] & (stocks[annual - 2] == stocks[annual])
+            q4 = annual[usable]
+            estimates[np.flatnonzero(ends == 1231)[usable]] = (
+                values[q4 - 1] + (values[q4 - 1] - values[q4 - 2] + values[q4 + 1]) / 2)
+        keep = np.isfinite(estimates)
+        filled = values.copy()
+        filled[gap[keep]] = estimates[keep]
+        result = pd.DataFrame(filled, index=df.index, columns=df.columns)
+        result.attrs.update(df.attrs)
+        result.attrs[_ESTIMATED] = _BlockedKeys(df.index[gap[keep]].tolist())
+        return result
 
     def _fin_hist_data_transform(self , df : pd.DataFrame , val : str , benchmark_df : pd.DataFrame | None = None ,
                                  lastn = 1 , pivot = False , ffill = False):
@@ -420,12 +481,17 @@ class FDataAccess(DateDataAccess):
         if benchmark_df is not None:
             df = df.reindex(benchmark_df.index).where(~benchmark_df.isna() , np.nan)
             blocked = blocked.reindex(df.index, fill_value=False) | _pit_block_mask(df, benchmark_df)
-        if ffill: 
+        if ffill:
+            estimates = df.attrs.get(_ESTIMATED)
             sections = blocked.groupby(level='secid').cumsum()
             df = df.groupby(['secid', sections]).ffill()
+            if estimates:
+                df.attrs[_ESTIMATED] = estimates
         df = _apply_pit_mask(df, blocked)
         df = df.groupby('secid').tail(lastn).replace([np.inf , -np.inf] , np.nan)
-        if pivot: 
+        if df.attrs.get(_ESTIMATED):
+            df.attrs[_ESTIMATED] = _BlockedKeys(df.index[_estimated_mask(df)].tolist())
+        if pivot:
             df = df.pivot_table(val , 'end_date' , 'secid').sort_index()
         return df
     
@@ -437,6 +503,7 @@ class FDataAccess(DateDataAccess):
             qtr_method = self.DEFAULT_QTR_METHOD
         return qtr_method
 
+    @_history_request
     def _get_data_acc_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False , qtr_method : QtrMethod | None = None ,
                            year_only = False):
@@ -445,7 +512,7 @@ class FDataAccess(DateDataAccess):
 
         Selects the latest visible disclosure per ``(secid, end_date)`` and
         resolves same-day versions, then aligns quarter-end slots.
-        Missing flows and explicitly withdrawn observations remain unavailable.
+        Estimate isolated historical gaps only. Explicit withdrawals remain unavailable.
         Returns a MultiIndex ``(secid, end_date)`` DataFrame with the ``lastn`` tails.
         """
         assert data_type in ['income' , 'cashflow' , 'balance' , 'indicator'] , \
@@ -473,25 +540,33 @@ class FDataAccess(DateDataAccess):
             return self._fin_hist_data_transform(pd.DataFrame({val: pd.Series(dtype=float)}, index=index),
                                                  val, lastn=lastn, pivot=pivot, ffill=ffill)
         df_acc = _select_pit_rows(raw, val, date, data_type)
-        # Missing cumulative observations cannot stand in for a zero flow. Keep
-        # these slots visible so latest(), changes and ranks cannot skip them.
-        if qtr_method == 'diff' or val == 'inventories':
-            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
-            df_acc = self.index_interpolate(df_acc, year_only=year_only)
-            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
-            return self._fin_hist_data_transform(df_acc, val, None, lastn, pivot, ffill)
-        df_acc = self.index_interpolate(df_acc , year_only = year_only)
-        if df_acc.attrs.get(_PIT_BLOCKED):
+        include_blank = qtr_method == 'diff' or val == 'inventories'
+        df_acc = self.index_interpolate(df_acc, year_only=year_only, include_blank=include_blank)
+        # Do not turn an explicitly quarantined vendor version into a normal gap.
+        # A valid original or later correction still takes precedence.
+        if not _LEGACY_HISTORY.get() and raw.attrs.get(_EXCLUDED_DATES):
+            excluded = pd.DataFrame(raw.attrs[_EXCLUDED_DATES], columns=[*_PIT_KEYS, 'ann_date'])
+            excluded = excluded.loc[excluded.ann_date.le(date)]
+            if self.supplements is not None:
+                excluded = self.supplements.alias(excluded, date)
+            absent = df_acc.index.isin(pd.MultiIndex.from_frame(excluded[_PIT_KEYS])) & df_acc[val].isna()
+            df_acc = _apply_pit_mask(df_acc, _pit_block_mask(df_acc, df_acc) | absent)
+        if _LEGACY_HISTORY.get() and not include_blank:
+            # In-flight legacy replay forward-filled exact levels only for conflict-free issuers.
             blocked = _pit_block_mask(df_acc, df_acc)
-            # Interpolation must not use a conflicting filing or bridge it with earlier values.
             unaffected = ~blocked.groupby(level='secid').transform('any')
-            clean = self.value_interpolate(df_acc.loc[unaffected], method=qtr_method, year_only=year_only)
+            clean = df_acc.loc[unaffected].groupby('secid').ffill()
             df_acc.loc[unaffected, val] = clean[val].to_numpy()
             df_acc = _apply_pit_mask(df_acc, blocked)
         else:
-            df_acc = self.value_interpolate(df_acc, method=qtr_method, year_only=year_only)
-        return self._fin_hist_data_transform(df_acc , val , None , lastn , pivot , ffill)
-    
+            # EBITDA has a semiannual cadence. Do not create Q1/Q3 observations.
+            if not _LEGACY_HISTORY.get() and lastn > 1 and val != 'ebitda':
+                method = 'exact' if data_type == 'indicator' and val not in _YTD_INDICATORS else qtr_method
+                df_acc = self.value_interpolate(df_acc, method, year_only=year_only)
+            df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
+        return self._fin_hist_data_transform(df_acc, val, None, lastn, pivot, ffill)
+
+    @_history_request
     def _get_data_qtr_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False , qtr_method : QtrMethod | None = None):
         """
@@ -505,7 +580,8 @@ class FDataAccess(DateDataAccess):
         """
         qtr_method = self._get_qtr_method(qtr_method)
         if qtr_method == 'exact':
-            return self._get_data_acc_hist(data_type , val , date , lastn , pivot , ffill)
+            return self._get_data_acc_hist(data_type, val, date, lastn, pivot, ffill,
+                                           qtr_method=None if _LEGACY_HISTORY.get() else qtr_method)
 
         df_acc = self._get_data_acc_hist(data_type , val , date , lastn + 4 , pivot = False , qtr_method = qtr_method)
         end = df_acc.index.get_level_values('end_date')
@@ -513,8 +589,13 @@ class FDataAccess(DateDataAccess):
         previous.loc[end % 10000 == 331] = 0.
         df_qtr = df_acc - previous
         df_qtr = _apply_pit_mask(df_qtr, df_qtr[val].isna())
+        if df_acc.attrs.get(_ESTIMATED):
+            estimated = _estimated_mask(df_acc)
+            prior = estimated.groupby(level='secid').shift(fill_value=False)
+            df_qtr = _track_estimates(df_qtr, estimated | (prior & (end % 10000 != 331)), df_acc)
         return self._fin_hist_data_transform(df_qtr, val, df_acc, lastn, pivot, ffill)
 
+    @_history_request
     def _get_data_ttm_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False , qtr_method : QtrMethod | None = None):
         """
@@ -546,6 +627,11 @@ class FDataAccess(DateDataAccess):
                                       + acc[val].reindex(annual[interim]).to_numpy()
                                       - acc[val].reindex(comparable[interim]).to_numpy())
             ttm = _apply_pit_mask(ttm, ttm[val].isna())
+            if acc.attrs.get(_ESTIMATED):
+                estimated = _estimated_mask(acc)
+                dependencies = estimated.reindex(annual, fill_value=False).to_numpy() | (
+                    estimated.reindex(comparable, fill_value=False).to_numpy())
+                ttm = _track_estimates(ttm, estimated | (interim & dependencies), acc)
             return self._fin_hist_data_transform(ttm, val, acc, lastn, pivot, ffill)
         df_qtr = self._get_data_qtr_hist(data_type , val , date , lastn + 8 , pivot = False , ffill = False , qtr_method = qtr_method)
         quarters = df_qtr.index.get_level_values('end_date').unique().sort_values()
@@ -561,8 +647,13 @@ class FDataAccess(DateDataAccess):
             mask = _pit_block_mask(df_ttm, df_qtr)
             blocked = mask.rolling(_QuarterWindow(len(quarters), size), min_periods=1).max().astype(bool)
             df_ttm = _apply_pit_mask(df_ttm, blocked)
+        if df_qtr.attrs.get(_ESTIMATED):
+            estimated = _estimated_mask(df_qtr).reindex(full_index, fill_value=False)
+            window_estimates = estimated.rolling(_QuarterWindow(len(quarters), size), min_periods=1).max()
+            df_ttm = _track_estimates(df_ttm, window_estimates.astype(bool), df_qtr)
         return self._fin_hist_data_transform(df_ttm , val , df_qtr , lastn , pivot , ffill)
     
+    @_history_request
     def _get_data_qoq_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False ,
                            qtr_method : QtrMethod | None = None ,
@@ -589,6 +680,7 @@ class FDataAccess(DateDataAccess):
         df_qoq = financial_change(df_qtr, 1, diff_method)
         return self._fin_hist_data_transform(df_qoq , val , df_qtr , lastn , pivot , ffill)
     
+    @_history_request
     def _get_data_yoy_hist(self , data_type : str , val : str , date : int , lastn = 1 ,
                            pivot = False , ffill = False ,
                            qtr_method : QtrMethod | None = None ,
@@ -619,23 +711,27 @@ class FDataAccess(DateDataAccess):
         visible = df.notna().any(axis=1) | _pit_block_mask(df, df)
         return df.loc[visible].groupby('secid').tail(1)[val].droplevel('end_date')
 
+    @_single_value_policy()
     def _get_data_acc_latest(self , data_type : str , val : str , date : int):
         """Return the latest cumulative value per secid as of ``date``."""
         df_acc = self._get_data_acc_hist(data_type , val , date , 3)
         return self._fin_latest_data_transform(df_acc , val)
 
+    @_single_value_policy()
     def _get_data_qtr_latest(self , data_type : str , val : str , date : int ,
                              qtr_method : QtrMethod | None = None):
         """Return the latest single-quarter value per secid as of ``date``."""
         df_qtr = self._get_data_qtr_hist(data_type , val , date , 3 , ffill = False , qtr_method = qtr_method)
         return self._fin_latest_data_transform(df_qtr , val)
 
+    @_single_value_policy()
     def _get_data_ttm_latest(self , data_type : str , val : str , date : int ,
                              qtr_method : QtrMethod | None = None):
         """Return the latest TTM value per secid as of ``date``."""
         df_ttm = self._get_data_ttm_hist(data_type , val , date , 3 , ffill = False , qtr_method = qtr_method)
         return self._fin_latest_data_transform(df_ttm , val)
 
+    @_single_value_policy()
     def _get_data_qoq_latest(self , data_type : str , val : str , date : int ,
                              qtr_method : QtrMethod | None = None ,
                              qoq_method : QoQMethod | None = None):
@@ -644,6 +740,7 @@ class FDataAccess(DateDataAccess):
                                          qtr_method = qtr_method , qoq_method = qoq_method)
         return self._fin_latest_data_transform(df_qoq , val)
 
+    @_single_value_policy()
     def _get_data_yoy_latest(self , data_type : str , val : str , date : int ,
                              qtr_method : QtrMethod | None = None ,
                              yoy_method : YoyMethod | None = None):
@@ -824,10 +921,17 @@ def _prepare_filings(
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
     rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
+    exclusions = ()
     if supplements is not None:
-        rows = supplements.exclude_vendor_fields(table, source, rows)
+        kept = supplements.exclude_vendor_fields(table, source, rows)
+        if len(kept) < len(rows):
+            dropped = rows.loc[rows.index.difference(kept.index), [*_PIT_KEYS, 'ann_date']]
+            exclusions = tuple(dropped.itertuples(index=False, name=None))
+        rows = kept
     if not extra.empty:
         rows = pd.concat([rows, extra], ignore_index=True)
+    if exclusions:
+        rows.attrs[_EXCLUDED_DATES] = exclusions
     return rows
 
 
@@ -1023,6 +1127,17 @@ _observation_cache: ContextVar[tuple[
 
 
 @contextmanager
+def strict_financial_history():
+    """Use the original policy and private cache for the ongoing replay or actual disclosure events."""
+    cache = _observation_cache.set(None)
+    try:
+        with _single_value_policy(), financial_observation_cache():
+            yield
+    finally:
+        _observation_cache.reset(cache)
+
+
+@contextmanager
 def financial_observation_cache():
     """Share bounded as-of snapshots inside an update attempt."""
     if _observation_cache.get() is not None:
@@ -1160,6 +1275,7 @@ class FinData:
             if isinstance(result, (pd.Series, pd.DataFrame)):
                 result = result.where(np.isfinite(result))
                 if category == 'hist':
+                    estimated = frozenset().union(*(df.attrs.get(_ESTIMATED, ()) for df in dfs))
                     blocked = frozenset().union(*(df.attrs.get(_PIT_BLOCKED, ()) for df in dfs))
                     mask = result.index.isin(blocked) if blocked else None
                     if mask is not None:
@@ -1168,6 +1284,9 @@ class FinData:
                         else:
                             result = result.mask(pd.Series(mask, index=result.index))
                         result.attrs[_PIT_BLOCKED] = blocked
+                    if estimated:
+                        present = result.notna() if isinstance(result, pd.Series) else result.notna().any(axis=1)
+                        result.attrs[_ESTIMATED] = _BlockedKeys(result.index[present & result.index.isin(estimated)])
             if isinstance(result , pd.Series): 
                 result.name = naming_expression
         except Exception as e:
@@ -1241,6 +1360,13 @@ class FinData:
         aligned = {day: series.reindex(columns, fill_value=absent).to_numpy() for day, series in snapshots.items()}
         return pd.DataFrame([aligned[day] for day in cutoffs], index=dates, columns=columns)
     
+    def get_change(self, date: int, lastn: int, shift: int, method: DiffMethod = 'pct') -> pd.DataFrame:
+        """Use the requested history length, not its warm-up, to select the estimation policy."""
+        with _single_value_policy() if lastn == 1 else nullcontext():
+            data = self.get_hist(date, lastn + shift + 1)
+            change = financial_change(data, shift, method).reindex(data.index).where(data.notna())
+            return change.groupby('secid').tail(lastn)
+
     def get_hist(self , date : int , lastn : int = 1 , new_name : str | None = None) -> pd.DataFrame:
         """
         Evaluate the expression and return the trailing ``lastn`` quarterly observations

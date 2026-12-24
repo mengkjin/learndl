@@ -118,10 +118,34 @@ tasks:
       residuals: {revision: v1, after: [exposure]}
       statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
+  # Keep the original ledger and finish its dependent publications first.
+  - id: financial_versions
+    revision: financial_versions_v1
+    handler: src.ops.maintenance_jobs.financial_filings:versions
+    after: [financial_replay]
+    stages:
+      versions: {revision: v1}
+  - id: financial_history_replay
+    revision: financial_history_replay_v1
+    handler: src.ops.maintenance_jobs.financial_replay:run_history
+    after: [financial_versions]
+    stages:
+      pit_review: {revision: v1}
+      income_review: {revision: v1, after: [pit_review]}
+      fcfe_values: {revision: v1}
+      values: {revision: v1}
+      components: {revision: v1, after: [values, fcfe_values, income_review]}
+      composite: {revision: v1, after: [components]}
+      exposure: {revision: v1, after: [composite]}
+      risk: {revision: v1, after: [exposure]}
+      labels: {revision: v1, after: [exposure]}
+      residuals: {revision: v1, after: [exposure]}
+      statistics: {revision: v1, after: [residuals]}
+      datablocks: {revision: v1, after: [statistics, risk, labels]}
   - id: factorseq_stock_blocks
     revision: factorseq_stock_daily_v1
     handler: src.ops.maintenance_jobs.factor_sequence:build
-    after: [financial_replay]
+    after: [financial_history_replay]
     stages:
       sources: {revision: v1}
       blocks/fit/factorseq: {revision: v1, after: [sources]}

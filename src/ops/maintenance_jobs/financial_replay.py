@@ -19,6 +19,7 @@ from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, 
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
+from src.data.loader.financial_data import strict_financial_history
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
@@ -30,9 +31,11 @@ from .financial_delta import pending_rechecks, priority_plan, record_corrections
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['run']
+__all__ = ['run', 'run_history']
 
 _REVISION = 'financial_replay_v1'
+_HISTORY_REVISION = 'financial_history_replay_v1'
+_HISTORY_CONTRACT = 'pit_versions_isolated_gaps_v1'
 _INCOME_REVIEW_START = {
     'lpnp': 20180428,
     'ratio_cash': 20220429,
@@ -136,13 +139,13 @@ def _formula_pending(guard, recovery):
     return stats, {key: sorted(days) for key, days in blocks.items()}
 
 
-def _freeze(guard, recovery):
+def _freeze(guard, recovery, *, inherit_legacy=True):
     # Strict cumulative inputs can change any historical window, even before
     # the first capped period. Compare existing values rather than rewriting ranges.
     groups = _groups(recovery)
     values = {}
     first, last = bounds(guard, None, None)
-    traded = DB.dates('trade', 'day_val').slice(first, last) if recovery else None
+    traded = DB.dates('trade', 'day_val').slice(first, last) if recovery and inherit_legacy else None
     for name in chain.from_iterable(groups.values()):
         guard(stage='values', item=f'inventory/{name}')
         factor = FactorCalculator.get(name)
@@ -154,7 +157,7 @@ def _freeze(guard, recovery):
         if traded is not None:
             stored = stored.union(factor.update_calendar.slice(start, last).intersect(traded))
         values[name] = list(map(int, stored))
-    stats, blocks = _formula_pending(guard, recovery)
+    stats, blocks = _formula_pending(guard, recovery) if inherit_legacy else ({}, {})
     return {'groups': groups, 'values': values, 'pending_stats': stats, 'pending_blocks': blocks}
 
 
@@ -168,7 +171,7 @@ def _universe_inputs(factor, day):
 
 
 def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=(),
-             targets=None, pending=None, recheck=()):
+             targets=None, pending=None, recheck=(), parallel=True):
     # Only known pre-publication universe errors can be isolated. In particular,
     # a writer error, a pause or a programming error must unwind immediately.
     pending = set() if pending is None else pending
@@ -222,7 +225,7 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
     for day, name in items:
         if f'{name}/{day}' not in done:
             waiting[day].append(name)
-    if isinstance(guard, Checkpoint) and guard.position.get('stage') in ('fcfe_values', 'values', 'components', 'composite'):
+    if parallel and isinstance(guard, Checkpoint) and guard.position.get('stage') in ('fcfe_values', 'values', 'components', 'composite'):
         workers = worker_limit(guard, 'financial', len(waiting))
     else:
         workers = 1
@@ -476,6 +479,8 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
 
 
 def _execute(db, guard, reserve, revision):
+    legacy = revision == _REVISION
+
     def ledger_for(name):
         fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values', 'income_review', 'pit_review') else revision
         version = namespace(guard, name, fallback)
@@ -513,7 +518,10 @@ def _execute(db, guard, reserve, revision):
             covered = priority_items if phase in ('values', 'reviewed_values') else ()
             if delta is not None:
                 covered = delta['reused']
-            return _compare(ledger, guard, names, values, factors, allow_create=phase == 'fcfe_values',
+            # A spawned worker uses the current default history formula, not
+            # the parent process's strict history context for the old ledger.
+            return _compare(ledger, guard, names, values, factors, allow_create=legacy and phase == 'fcfe_values',
+                             parallel=not legacy,
                              covered=covered, targets=delta['targets'] if delta else None, pending=pending,
                              recheck=pending_rechecks(ledger, delta) if delta else ())
 
@@ -541,7 +549,10 @@ def _execute(db, guard, reserve, revision):
                                 list(map(int, factor.stored_dates(start=start, end=last))))
             reviewed.mark('scope', 'reviewed', values)
         factors.update({name: FactorCalculator.get(name) for name in values})
-        delta = priority_plan(reviewed, ledger_for('values'), guard, values) if phase == 'income_review' else None
+        delta = None
+        if phase == 'income_review':
+            options = {} if legacy else {'contract': _HISTORY_CONTRACT}
+            delta = priority_plan(reviewed, ledger_for('values'), guard, values, **options)
         ready = compare(phase, list(values), values, delta=delta)
         if delta is not None:
             # Even a sealed stage with one stale date can prove independent
@@ -569,12 +580,12 @@ def _execute(db, guard, reserve, revision):
     plan = ledger_for('values')
     manifest = plan.read('scope', 'manifest')
     if manifest is None:
-        manifest = _freeze(guard, False)
+        manifest = _freeze(guard, False, inherit_legacy=legacy)
         plan.mark('scope', 'manifest', manifest)
     free_cash = ledger_for('fcfe_values')
     free_manifest = free_cash.read('scope', 'manifest')
     if free_manifest is None:
-        free_manifest = _freeze(guard, True)
+        free_manifest = _freeze(guard, True, inherit_legacy=legacy)
         free_cash.mark('scope', 'manifest', free_manifest)
     factors.update({name: FactorCalculator.get(name) for name in manifest['values'] | free_manifest['values']})
     cash_ready = compare('fcfe_values', free_manifest['groups']['values'], free_manifest['values'])
@@ -587,10 +598,12 @@ def _execute(db, guard, reserve, revision):
             return waiting(phase)
         if phase == 'values' and not (priority_ready and cash_ready):
             return waiting('financial inputs')
-    if not review('reviewed_values', _REVIEWED_START):
+    # The old inventory predates some manual corrections. A new full inventory
+    # covers these factors from inception, including both valuation layers.
+    if legacy and not review('reviewed_values', _REVIEWED_START):
         return waiting('reviewed_values')
 
-    by_category['style'] = _risk_stages(guard, run_stage, ledger_for)
+    by_category['style'] = _risk_stages(guard, run_stage, ledger_for, inherit_legacy=legacy)
     DATAVENDOR.RISK.clear_all()
     regressions = ledger_for('exposure').read('scope', 'regression')
     if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
@@ -689,5 +702,11 @@ def _run(guard, revision):
 
 
 def run(guard, _slot: float) -> tuple[str, str]:
-    """Compare the stored financial factor universe after all older repairs finish."""
-    return _run(guard, _REVISION)
+    """Finish the original frozen replay with its original history policy."""
+    with strict_financial_history():
+        return _run(guard, _REVISION)
+
+
+def run_history(guard, _slot: float) -> tuple[str, str]:
+    """Compare stored partitions under restored filings and the new PIT history policy."""
+    return _run(guard, _HISTORY_REVISION)

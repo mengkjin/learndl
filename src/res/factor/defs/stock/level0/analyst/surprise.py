@@ -7,6 +7,7 @@ import numpy as np
 from typing import Literal , TypeAlias
 
 from src.data import DATAVENDOR
+from src.data.loader.financial_data import strict_financial_history
 from src.res.factor.calculator import SurpriseFactor
 
 __all__ = [
@@ -47,21 +48,27 @@ def get_profit_outperform(date : int , val : OutperformValue):
     rp_col = {'tp':'tp' , 'npro':'np' , 'sales':'op_rt' , 'op':'op_pr'}[val]
     is_col = {'tp':'total_np@acc' , 'npro':'npro@acc' , 'sales':'sales@acc' , 'op':'oper_np@acc'}[val]
 
-    anndt = DATAVENDOR.IS.get_ann_dt(date , 0).groupby('secid').tail(2)
-    profit = DATAVENDOR.get_fin_hist(is_col , date , 2, new_name='profit').reset_index()
+    # A gap estimated from the next disclosure is not an announced result.
+    with strict_financial_history():
+        profit = DATAVENDOR.get_fin_hist(is_col, date, 2, new_name='profit')
+    # Match disclosure dates to the exact reporting periods, even for late filings.
+    anndt = DATAVENDOR.IS.get_ann_dt(date, 0).reindex(profit.index)
+    profit = profit.reset_index()
 
     anndt['num'] = anndt.groupby('secid').cumcount().astype(str)
-    anndt = anndt.pivot_table(index = 'secid' , columns = 'num' , values = 'ann_date').dropna().astype(int)
+    anndt = anndt.pivot_table(index='secid', columns='num', values='ann_date').reindex(
+        columns=['0', '1']).dropna().astype(int)
     anndt.columns = ['anndt_1' , 'anndt_2']
 
     profit['num'] = profit.groupby('secid').cumcount().astype(str)
 
-    end = profit.pivot_table(index = 'secid' , columns = 'num' , values = 'end_date').dropna().astype(int)
+    end = profit.pivot_table(index='secid', columns='num', values='end_date').reindex(
+        columns=['0', '1']).dropna().astype(int)
     qtr = end % 10000 // 300
     qtr.columns = ['qtr_1' , 'qtr_2']
     qtr['target_quarter'] = ((end // 10000).iloc[:,-1].astype(str) + 'Q4')
 
-    profit = profit.pivot_table(index = 'secid' , columns = 'num' , values = 'profit')
+    profit = profit.pivot_table(index='secid', columns='num', values='profit').reindex(columns=['0', '1'])
     profit.columns = ['profit_1' , 'profit_2']
 
     df = DATAVENDOR.ANALYST.get_trailing_reports(date , 12)

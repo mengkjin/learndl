@@ -159,6 +159,12 @@
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
     - src/data/loader/financial_review.py
+    - src/data/download/tushare/basic/financial_versions.py
+    - src/data/download/tushare/basic/financial.py
+    - src/data/download/tushare/task/t02_fina.py
+    - src/ops/maintenance_jobs/financial_filings.py
+    - tests/data/test_financial_versions.py
+    - tests/data/test_financial_history_gaps.py
     - src/ops/maintenance_jobs/financial_conflicts.py
     - src/ops/maintenance_jobs/financial_replay.py
     - src/ops/maintenance_jobs/financial_delta.py

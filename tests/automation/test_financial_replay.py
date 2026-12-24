@@ -104,7 +104,8 @@ class ReplayTest(unittest.TestCase):
             order.append(name)
             return execute()
 
-        def risk(guard, run, ledger_for):
+        def risk(guard, run, ledger_for, *, inherit_legacy):
+            self.assertTrue(inherit_legacy)
             run('exposure', lambda ledger: ledger.mark('scope', 'regression', []))
             run('risk', lambda ledger: True)
             return set()
@@ -123,6 +124,71 @@ class ReplayTest(unittest.TestCase):
         replay.assert_called_once()
         self.assertEqual(order, ['pit_review', 'income_review', 'fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
                                  'exposure', 'risk', 'labels', 'residuals', 'statistics', 'datablocks'])
+
+    def test_history_waits_for_both_old_outputs_and_versioned_inputs(self):
+        jobs = _continuous()
+        by_id = {j.identity: j for j in jobs}
+        order = ['financial_replay', 'financial_versions', 'financial_history_replay', 'factorseq_stock_blocks']
+        states = {j.key: ('complete', '', 0) for j in jobs if j.identity not in order}
+        for name in order:
+            ready = _remaining(jobs, states)
+            self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], [name])
+            states[by_id[name].key] = ('complete', '', 0)
+        self.assertEqual(by_id['financial_replay'].revision, job._REVISION)
+        self.assertEqual(by_id['financial_history_replay'].revision, job._HISTORY_REVISION)
+        self.assertNotEqual(job._REVISION, job._HISTORY_REVISION)
+        self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
+
+    def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
+        from src.data.loader import financial_data
+
+        def inspect(guard, revision):
+            self.assertEqual(financial_data._LEGACY_HISTORY.get(), revision == job._REVISION)
+            raise InterruptedError
+
+        with patch.object(job, '_run', side_effect=inspect) as replay:
+            for handler in (job.run, job.run_history):
+                with self.assertRaises(InterruptedError):
+                    handler(self.guard, 0.)
+                self.assertFalse(financial_data._LEGACY_HISTORY.get())
+        self.assertEqual([call.args[1] for call in replay.call_args_list], [job._REVISION, job._HISTORY_REVISION])
+
+    def test_new_history_revisits_every_stored_date_once_without_formula_or_priority_carryover(self):
+        name, day = 'ebitev_ttm', 20220602
+        item = f'{name}/{day}'
+        factor = Mock(factor_name=name, category1='value', init_date=20180930)
+        factor.stored_dates.return_value = [day]
+        contract = job._HISTORY_REVISION
+        groups = {'values': [name], 'components': [], 'composite': [], 'residuals': []}
+        legacy = job.Repair(self.db, self.guard, 0, revision=job._REVISION, scoped=True)
+        legacy.mark('values', item)
+        legacy.mark('complete', 'values')
+
+        def publish(book, calc, date, targets, *, allow_create, **options):
+            self.assertFalse(allow_create)
+            self.assertIsNone(targets)
+            book.mark('values', item, False)
+
+        with (patch.object(job, 'audit_conflicts'),
+              patch.object(job, '_groups', side_effect=lambda cash: {'values': []} if cash else groups),
+              patch.object(job, '_formula_pending', side_effect=AssertionError),
+              patch.object(job, '_INCOME_REVIEW_START', {name: 20180930}),
+              patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job, '_repair', side_effect=publish) as repair,
+              patch.object(delta, '_legacy_receipts', side_effect=AssertionError),
+              patch.object(job, '_risk_stages', return_value=set()) as risk,
+              patch.object(job, '_labels', return_value=True), patch.object(job, '_stats')):
+            for _ in range(2):
+                self.assertEqual(job._execute(self.db, self.guard, 0, contract)[0], 'complete')
+        repair.assert_called_once()
+        self.assertFalse(risk.call_args.kwargs['inherit_legacy'])
+        reviewed = job.Repair(self.db, self.guard, 0, revision=contract + '_income_review', scoped=True)
+        plan = reviewed.read('scope', 'priority')
+        assert plan is not None
+        self.assertEqual(plan['contract'], job._HISTORY_CONTRACT)
+        self.assertEqual(plan['reused'], [])
+        self.assertEqual(reviewed.receipts('values'), {item: False})
+        self.assertEqual(legacy.receipts('values'), {item: True})
 
     def test_disclosure_snapshot_covers_daily_and_late_keys(self):
         path = conflicts.PATH.conf / 'automation' / 'financial_pit_20261219.csv'

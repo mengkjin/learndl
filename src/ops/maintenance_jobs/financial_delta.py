@@ -163,7 +163,7 @@ def pending_rechecks(ledger: Repair, plan: dict) -> set[str]:
     return set(plan['recheck']).difference(ledger.receipts('universe_verified'))
 
 
-def priority_plan(ledger: Repair, anchor: Repair, guard, values) -> dict:
+def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: str = _CONTRACT) -> dict:
     """Freeze reuse and targeting once. Incomplete or unverified dates always get a full pass."""
     supplements = INDI.supplements
     if supplements is None:
@@ -171,7 +171,7 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values) -> dict:
     inputs = supplements.replay_inputs()
     plan = ledger.read('scope', 'priority')
     if plan is not None:
-        if plan['inputs'] != inputs or plan['contract'] != _CONTRACT:
+        if plan['inputs'] != inputs or plan['contract'] != contract:
             raise RuntimeError('Financial inputs changed within a frozen income_review. Advance its stage revision.')
         return plan
     latest = anchor.read('priority', 'latest')
@@ -181,7 +181,7 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values) -> dict:
     if latest and latest['revision'] != ledger.revision:
         prior = Repair(ledger.db, guard, ledger.reserve, revision=latest['revision'], scoped=True)
         snapshot = prior.read('scope', 'priority')
-        if snapshot and snapshot['contract'] == _CONTRACT:
+        if snapshot and snapshot['contract'] == contract:
             windows = _windows(snapshot['inputs'], inputs, supplements, values)
             verified = set(prior.receipts('values')).union(snapshot['reused']) - pending_rechecks(prior, snapshot)
             # An evidence migration may have reopened only the missing dates.
@@ -192,7 +192,8 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values) -> dict:
     elif not latest:
         before = _v2_inputs(inputs)
         if before is not None:
-            verified = _legacy_receipts(ledger, guard)
+            if contract == _CONTRACT:
+                verified = _legacy_receipts(ledger, guard)
             windows = _windows(before, inputs, supplements, values)
     # A corrected listing history can change the universe without a filing
     # edit. Check every inherited partition when freezing a new revision.
@@ -216,7 +217,7 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values) -> dict:
                     reused.append(item)
                 elif not name.endswith(('_rank_delta', '_augment')):
                     targets[item] = sorted(affected)
-    plan = dict(inputs=inputs, contract=_CONTRACT, reused=reused, targets=targets, changes=changes,
+    plan = dict(inputs=inputs, contract=contract, reused=reused, targets=targets, changes=changes,
                 recheck=sorted(recheck))
     # Repair.mark commits individually. Publish this pair in one transaction
     # so a pause cannot advance the baseline without its correction windows.
