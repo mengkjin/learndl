@@ -14,6 +14,11 @@
           "vendor_ann_dates": [
             20250428
           ]
+        },
+        "eps": {
+          "value": -0.3063,
+          "published_at": "2025-04-28",
+          "source": "昆工科技 20241231 归属于母公司普通股股东的净利润，基本每股收益列。https://static.cninfo.com.cn/finalpage/2025-04-28/1223383226.PDF#page=218"
         }
       }
     },
@@ -31,6 +36,11 @@
           "vendor_ann_dates": [
             20260428
           ]
+        },
+        "eps": {
+          "value": -0.3159,
+          "published_at": "2026-04-28",
+          "source": "昆工科技 20241231 归属于母公司普通股股东的净利润，基本每股收益列。https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12265621&stockid=920152"
         }
       }
     },
@@ -48,6 +58,11 @@
           "vendor_ann_dates": [
             20250828
           ]
+        },
+        "eps": {
+          "value": -0.4026,
+          "published_at": "2025-08-28",
+          "source": "昆工科技 20250630 归属于母公司普通股股东的净利润，基本每股收益列。https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11410156&stockid=920152"
         }
       }
     },
@@ -65,6 +80,41 @@
           "vendor_ann_dates": [
             20260428
           ]
+        },
+        "eps": {
+          "value": -0.3432,
+          "published_at": "2026-04-28",
+          "source": "昆工科技 20250630 归属于母公司普通股股东的净利润，基本每股收益列。https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12265549&stockid=920152"
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20250331,
+        "ann_date": 20250429
+      },
+      "published_at": "2025-04-28",
+      "fields": {
+        "profit_dedt": {
+          "value": -26454495.65,
+          "published_at": "2025-04-28",
+          "source": "昆工科技 20250331 原季报第 3 页和 2026-054 更正对照表。https://file.finance.sina.com.cn/211.154.219.97%3A9494/MRGG/CNSEBJ_STOCK/2025/2025-4/2025-04-28/11045930.PDF#page=3"
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920152,
+        "end_date": 20250331,
+        "ann_date": 20260429
+      },
+      "published_at": "2026-04-28",
+      "fields": {
+        "profit_dedt": {
+          "value": -23555851.45,
+          "published_at": "2026-04-28",
+          "source": "昆工科技 20250331 原季报第 3 页和 2026-054 更正对照表。https://www.bse.cn/disclosure/2026/2026-04-28/27dc9730478142e6b670392c20e7ef05.pdf#page=9"
         }
       }
     }

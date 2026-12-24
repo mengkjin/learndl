@@ -29,6 +29,16 @@
 
 复查每股营收时，检查更正公告涵盖的全部年度。供应商新旧代码有时都返回重述后的数，原始值会被提前覆盖，即使没有冲突告警也要核对。参见[科达自控 2023 年的两个版本](../../.resources/default_data/supplement/financial/indicator/920932.json)。仅营业收入重述时，按[每股指标对账规则](../modules/factor_engine.md)检查原股本是否仍可用。
 
+## 2026-12-23 增量核验
+
+[增量清单](../../configs/automation/financial_pit_20261223.csv)保留 10 个日志键。海昌智能 2022 年报两种代码共用同一披露时间线。合并后三批冻结清单共 471 个键，按任务范围过滤，与日志累计数分开统计。
+
+- [昆工科技](../../.resources/default_data/supplement/financial/indicator/920152.json)的两期 EPS 和一期扣非净利润分别登记首报和追溯调整，调整自 2026-04-29 可用。
+- [海昌智能](../../.resources/default_data/supplement/financial/indicator/874519.json)两期合并毛利额按质保费用调整后的成本计算，自 2025-04-29 生效。仅排除旧代码 2025-06-25 两条过时字段，保留其他字段和上市前后的发行人映射。
+- [利尔达](../../.resources/default_data/supplement/financial/indicator/920249.json)及[佳先股份](../../.resources/default_data/supplement/financial/indicator/920489.json)保留原始读值，四期扣非净利润按 2026-01-30 更正公告列示金额，自次日生效。
+
+合计 12 个字段版本和 2 条定向排除。上线时核对供应商原行、首版、更正和后续版本的接替，尤其要复核依赖原行的 6 个首版。新一轮使用 v4 的披露、优先及估值复核阶段。核对已有 v3 计划和未决证券集合，按增量窗口复用已验项。自 2025-04-29 起，在估值复核中先检查扣非筛选影响的 etop_augment，再检查 valuation_augment。以统计、数据块及后续阶段的落地回执验收。
+
 ## 2026-12-22 增量核验
 
 [新增清单](../../configs/automation/financial_pit_20261222.csv)记录 23 个原日志键，其中 6 个补全旧清单中没有候选的历史键，合并后全范围 461 键。原始候选和逐版选值分开保存。核对 59 个字段版本的生效前后，不能把最新值回填到原日志日。供应商日期早于可信披露的字段保留空窗。年报分季比较列须另证属于季报更正。见[逐版复核](../debug/pit.md#逐版复核)。
@@ -37,7 +47,7 @@
 
 ### 增量回放与分区验收
 
-1. 保留原 `progress.sqlite`、任务版本、冻结日期及 `writes`。本次 v3 沿用原阶段。首次接入时按 v2 的任务、依赖和代次核对已完成的日期，检查补充输入快照。每次修订复用前逐日检查已存分区的证券集合，包括在途 v3 回执。列入 `scope/priority.recheck` 的旧回执须另查 `universe_verified`。只把有回执且不受本次修正影响的日期列入 `scope/priority.reused`。没有可用基线的日期全截面比较。当前分母仍按 `scope/reviewed` 统计。旧版若已将整个任务标为完成，可按[维护说明](../../configs/automation/README.md#continuous-data-maintenance)单独登记 `priority_evidence` 复核，运行中的任务保持原配置。
+1. 保留原 `progress.sqlite`、任务版本、冻结日期及 `writes`。12 月 22 日采用 v3，12 月 23 日采用 v4。首次接入时按 v2 的任务、依赖和代次核对已完成的日期，检查补充输入快照。每次修订复用前逐日检查已存分区的证券集合，包括在途 v3 回执。列入 `scope/priority.recheck` 的旧回执须另查 `universe_verified`。只把有回执且不受本次修正影响的日期列入 `scope/priority.reused`。没有可用基线的日期全截面比较。当前分母仍按 `scope/reviewed` 统计。旧版若已将整个任务标为完成，可按[维护说明](../../configs/automation/README.md#continuous-data-maintenance)单独登记 `priority_evidence` 复核，运行中的任务保持原配置。
 2. 后续补充批次须复核[直接依赖和窗口](../../src/ops/maintenance_jobs/financial_delta.py)、优先因子起日及下游依赖，按原流程调整相关阶段修订。改公式、改映射规则或重建供应商原表时更新增量核对契约，不能只比较补充输入。输入按实际披露版本和供应商排除日分别对比，删除及改期同时看旧、新两侧。仅改引用不改变数值快照。无法确定影响终点时保留至冻结范围末尾。
 3. 对有基线的普通分区，保留原因子全截面计算和严格校验，仅比较并更新涉及的证券。行业排名变化和标准化组合必须检查全截面。对同一分区合并多个修正，按 `writes` 汇总下游。核对 `corrections` 对应因子的左闭右开候选区间与冻结日期的交集，另查实际因子写入、统计和 DataBlock。该回执不代表冲突已核销。
 4. 证券集合校验失败时按同阶段同分区检查 `universe_errors` 和 `values`。两次相同失败后，输入未变时跳过该分区的计算，继续独立分区。修复后使用新进程复核。相应 `values` 回执出现后保留原错误供追溯。未解决时阶段保持待处理，禁止以进度百分比代替下游验收。详见[维护说明](../../configs/automation/README.md#continuous-data-maintenance)。

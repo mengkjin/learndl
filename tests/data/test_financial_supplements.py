@@ -28,6 +28,46 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_december_23_restatements_and_issuer_transition(self):
+        # Issuer, period, field, original effective date/value, restatement date/value.
+        versions = (
+            (920152, 20241231, 'eps', 20250429, -.3063, 20260429, -.3159),
+            (920152, 20250630, 'eps', 20250829, -.4026, 20260429, -.3432),
+            (920152, 20250331, 'profit_dedt', 20250429, -26454495.65, 20260429, -23555851.45),
+            (874519, 20221231, 'gross_margin', 20240731, 202489697.67, 20250429, 196379596.19),
+            (874519, 20231231, 'gross_margin', 20240731, 252470654.78, 20250429, 243450122.54),
+            (920249, 20221231, 'profit_dedt', 20230427, 91500012.09, 20260131, 87573494.84),
+            (920249, 20231231, 'profit_dedt', 20240427, -18317077.86, 20260131, -26910536.78),
+            (920489, 20211231, 'profit_dedt', 20220421, 50620089.03, 20260131, 46807902.59),
+            (920489, 20221231, 'profit_dedt', 20230428, 40023952.29, 20260131, 29039198.40),
+        )
+        access = financial_data.INDI
+        filings = access.supplements
+        assert filings is not None
+        for code, period, field, first, original, changed, revised in versions:
+            with self.subTest(code=code, period=period, field=field):
+                new = 920156 if code == 874519 else code
+                source = [(code, first, original), (new, 20261224, 19.)]
+                if code == 874519:
+                    source.extend([(code, 20250625, original), (new, 20250625, revised)])
+                elif code == 920152:
+                    source.append((code, first, revised))
+                raw = pd.DataFrame(source, columns=['secid', 'ann_date', field]).assign(
+                    end_date=period, update_flag='1').set_index('end_date')
+                with patch.object(access, 'gets', return_value=raw):
+                    rows = financial_data._prepare_filings(access, (period,), 'indicator', field)
+                dates = [first, changed]
+                if code == 874519:
+                    dates.extend([20250625, 20260427])
+                checks = [int((date.fromisoformat(str(day)) + timedelta(days=offset)).strftime('%Y%m%d'))
+                          for day in dates for offset in (-1, 0, 1)]
+                for day in [*checks, 20261223, 20261224]:
+                    visible = filings.alias(rows, day)
+                    selected = financial_data._select_pit_rows(visible, field, day, 'indicator')[field]
+                    expected = None if day < first else original if day < changed else revised
+                    self.assertEqual(selected.get((new if day >= 20260427 else code, period)),
+                                     19. if day == 20261224 else expected)
+
     def test_disclosure_boundaries_and_later_vendor_updates(self):
         versions = {
             'assets_to_eqt': (2.1733, 2.203, 2.2682, 2.5115, 2.5572, 2.7593),

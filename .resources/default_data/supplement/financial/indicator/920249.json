@@ -30,6 +30,36 @@
           ]
         }
       }
+    },
+    {
+      "scope": {
+        "secid": 920249,
+        "end_date": 20221231,
+        "ann_date": 20260131
+      },
+      "published_at": "2026-01-30",
+      "fields": {
+        "profit_dedt": {
+          "value": 87573494.84,
+          "published_at": "2026-01-30",
+          "source": "利尔达 20221231 归属于母公司所有者的净利润（扣非后）。https://static.cninfo.com.cn/finalpage/2026-01-30/1224959943.PDF#page=7"
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920249,
+        "end_date": 20231231,
+        "ann_date": 20260131
+      },
+      "published_at": "2026-01-30",
+      "fields": {
+        "profit_dedt": {
+          "value": -26910536.78,
+          "published_at": "2026-01-30",
+          "source": "利尔达 20231231 归属于母公司所有者的净利润（扣非后）。https://static.cninfo.com.cn/finalpage/2026-01-30/1224959943.PDF#page=8"
+        }
+      }
     }
   ]
 }

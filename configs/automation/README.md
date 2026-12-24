@@ -345,7 +345,14 @@ the earlier 13. Include `income_review` in the exposure dependencies for
 direct leverage inputs. Keep the original broad inventory, revision and
 receipts. Check downstream completion independently.
 
-Preserve the current v3 revision and the frozen denominator. Inspect
+The [December 23 inventory](financial_pit_20261223.csv) adds ten keys
+(471 total) across nine disclosure timelines. Advance pit_review,
+income_review and reviewed_values together to v4. Leave the job revision,
+ordinary values, FCFE and their scopes intact. Validate the inherited
+priority receipts against the new input windows and stock universe.
+Check etop_augment from 2025-04-29 before valuation_augment. Downstream
+stage identities follow their declared dependencies. Retain the v3 ledger
+and verify old pending items together with new correction receipts. Inspect
 `scope/priority` for the loaded filing snapshot, reused dates and issuer
 targets. The initial bridge verifies the old v2 input snapshot and completed
 stage under matching dependencies. It also checks the security sets on

@@ -67,9 +67,9 @@ class ReplayTest(unittest.TestCase):
         assert task.stages is not None
         self.assertEqual(task.stages['values']['revision'], 'v1')
         self.assertEqual(task.stages['fcfe_values']['revision'], 'v2')
-        self.assertEqual(task.stages['reviewed_values']['revision'], 'v3')
-        self.assertEqual(task.stages['pit_review']['revision'], 'v3')
-        self.assertEqual(task.stages['income_review']['revision'], 'v3')
+        self.assertEqual(task.stages['reviewed_values']['revision'], 'v4')
+        self.assertEqual(task.stages['pit_review']['revision'], 'v4')
+        self.assertEqual(task.stages['income_review']['revision'], 'v4')
         self.assertEqual(task.stages['pit_review']['after'], [])
         self.assertEqual(task.stages['income_review']['after'], ['pit_review'])
         self.assertIn('income_review', task.stages['statistics']['after'])
@@ -127,8 +127,8 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(items['indicator/roic/920249/20220331/20220624']['preferred_candidate'], '4.7828')
         self.assertEqual(len(conflicts._inventory(path, 20220609, 20220609)), 2)
         merged = conflicts._review_inventory(0, 99991231)
-        self.assertEqual(len(merged), 461)
-        self.assertEqual(sum(row['review'] == 'dated_supplement' for row in merged.values()), 23)
+        self.assertEqual(len(merged), 471)
+        self.assertEqual(sum(row['review'] == 'dated_supplement' for row in merged.values()), 33)
         self.assertEqual(merged['indicator/assets_to_eqt/920469/20231231/20240427']['candidates'], '2.203|2.2682')
         self.assertTrue(all(key.endswith('/20221208') for key in conflicts._review_inventory(20221208, 20221208)))
 
@@ -165,6 +165,49 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(conflicts._candidate_check(entry, partner, {'rows': rows[1:]}),
                          {'candidate_check': 'changed', 'preferred_pair': 'present'})
         self.assertEqual(conflicts._candidate_check({'candidates': ''}, {}, {}), {'candidate_check': 'unlogged'})
+
+    def test_review_does_not_seal_valuation_over_blocked_earnings(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='review', scoped=True)
+        values = {'etop_augment': [20250429], 'valuation_augment': [20250429]}
+        factors = {name: Mock(factor_name=name) for name in (*values, *job._INPUTS['etop_augment'],
+                                                            *job._INPUTS['valuation_augment'])}
+        for factor in factors.values():
+            factor.load_factor.return_value = pd.DataFrame({'secid': [1]})
+        pending = set()
+        with (patch.object(job, '_repair', side_effect=job.ReplayUniverseError('unresolved')) as repair,
+              patch.object(job, '_universe_inputs', return_value=[])):
+            self.assertFalse(job._compare(ledger, self.guard, list(values), values, factors, pending=pending))
+            self.assertEqual(pending, {'etop_augment/20250429', 'valuation_augment/20250429'})
+            repair.assert_called_once()
+            repair.side_effect = None
+            self.assertTrue(job._compare(ledger, self.guard, list(values), values, factors))
+            self.assertEqual([c.args[1].factor_name for c in repair.call_args_list[1:]], list(values))
+
+    def test_v4_reuses_partial_v3_except_new_windows_and_unresolved_universe(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
+        prior = job.Repair(self.db, self.guard, 0, revision='old', scoped=True)
+        latest = job.Repair(self.db, self.guard, 0, revision='new', scoped=True)
+        assert delta.INDI.supplements is not None
+        inputs = delta.INDI.supplements.replay_inputs()
+        self.assertIsNotNone(delta._v2_inputs(inputs))
+        extra = ('indicator/eps/920152/', 'indicator/gross_margin/874519/', 'indicator/profit_dedt/920152/',
+                 'indicator/profit_dedt/920249/', 'indicator/profit_dedt/920489/')
+        before = {key: value for key, value in inputs.items() if not key.startswith(extra)}
+        self.assertEqual(len(inputs) - len(before), 14)
+        values = {'liab_equ': [20241231, 20250102], 'gp_margin_ttm': [20250428, 20250429]}
+        old = {'inputs': before, 'contract': delta._CONTRACT, 'changes': {}, 'recheck': [],
+               'reused': ['gp_margin_ttm/20250428']}
+        prior.mark('scope', 'priority', old)
+        anchor.mark('priority', 'latest', {'revision': prior.revision})
+        prior.mark('values', 'liab_equ/20250102', False)
+        prior.mark('values', 'gp_margin_ttm/20250429', False)
+        prior.mark('universe_errors', 'liab_equ/20241231', {'attempts': 2})
+        with patch.object(delta, '_incomplete_dates', return_value=set()):
+            plan = delta.priority_plan(latest, anchor, self.guard, values)
+        self.assertEqual(set(plan['reused']), {'liab_equ/20250102', 'gp_margin_ttm/20250428'})
+        self.assertEqual(plan['targets'], {'gp_margin_ttm/20250429': [874519, 920156]})
+        self.assertEqual(prior.read('scope', 'priority'), old)
+        self.assertEqual(job._REVIEWED_START['etop_augment'], 20250429)
 
     def test_v2_baseline_with_and_without_stage_epochs(self):
         reports = object.__new__(delta.StageReports)

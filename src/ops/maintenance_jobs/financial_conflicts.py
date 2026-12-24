@@ -38,7 +38,10 @@ def _review_inventory(first: int, last: int) -> dict[str, dict[str, str]]:
         if key in targets and (targets[key]['review'] != 'legacy' or targets[key]['candidates']):
             raise ValueError(f'Conflicting financial review entry: {key}')
         targets[key] = {**targets.get(key, {}), **row}
-    return targets
+    extra = _inventory(folder / 'financial_pit_20261223.csv', first, last)
+    if duplicates := targets.keys() & extra.keys():
+        raise ValueError(f'Duplicate financial review entries: {sorted(duplicates)}')
+    return targets | extra
 
 
 def _candidate_check(entry: dict[str, str], targets: dict[str, dict[str, str]],

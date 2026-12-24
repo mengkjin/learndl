@@ -92,11 +92,13 @@ def _windows(before, after, supplements, values) -> list[_Window] | None:
 
 
 def _v2_inputs(inputs):
-    # Reverse only the reviewed additions of afc1c9df. Require the canonical
+    # Reverse the reviewed December 22 and 23 additions. Require the canonical
     # snapshot of its parent, including all vendor exclusions and issuer aliases.
     additions = ('cashflow/stot_inflows_inv_act/600086/', 'income/sell_exp/600086/',
                  'indicator/quick_ratio/920030/20231231/', 'indicator/profit_dedt/920405/',
-                 'indicator/profit_dedt/920519/', 'indicator/profit_dedt/920809/20220930/')
+                 'indicator/profit_dedt/920519/', 'indicator/profit_dedt/920809/20220930/',
+                 'indicator/eps/920152/', 'indicator/gross_margin/874519/', 'indicator/profit_dedt/920152/',
+                 'indicator/profit_dedt/920249/', 'indicator/profit_dedt/920489/')
     baseline = {key: value for key, value in inputs.items()
                 if not key.startswith(additions) and '/920469/' not in key}
     checksum = sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest()
@@ -106,13 +108,13 @@ def _v2_inputs(inputs):
 
 
 def _legacy_receipts(ledger: Repair, guard) -> set[str]:
-    """One-time v2 -> v3 bridge. Require matching job, parents, scope and both old revisions."""
+    """One-time v2 -> v3/v4 bridge. Require matching job, parents, scope and both old revisions."""
     reports = getattr(guard, 'stage_reports', None)
     if not isinstance(reports, StageReports) or reports.scope is not None:
         return set()
     stages = reports.job.stages or {}
     pair = ('pit_review', 'income_review')
-    if any(stages[name]['revision'] != 'v3' for name in pair):
+    if tuple(stages[name]['revision'] for name in pair) not in (('v3', 'v3'), ('v4', 'v4')):
         return set()
     identity = reports.job.identity
     epochs = reports.epochs.get(identity, {})

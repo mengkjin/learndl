@@ -1,0 +1,40 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 874519,
+        "end_date": 20221231,
+        "ann_date": 20250429
+      },
+      "published_at": "2025-04-28",
+      "fields": {
+        "gross_margin": {
+          "value": 196379596.19,
+          "published_at": "2025-04-28",
+          "source": "海昌智能 20221231 营业收入减营业成本，质保费从销售费用转入成本，招股书第 301 页复核。520299482.08 − (317809784.41 + 6110101.48) = 196379596.19 元。仅排除旧代码 20250625 过时版本。https://pdf.dfcfw.com/pdf/H2_AN202506241696824962_1.pdf#page=301 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11026326&stockid=920156",
+          "vendor_ann_dates": [
+            20250625
+          ]
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 874519,
+        "end_date": 20231231,
+        "ann_date": 20250429
+      },
+      "published_at": "2025-04-28",
+      "fields": {
+        "gross_margin": {
+          "value": 243450122.54,
+          "published_at": "2025-04-28",
+          "source": "海昌智能 20231231 营业收入减营业成本，质保费从销售费用转入成本，招股书第 301 页复核。652281831.36 − (399811176.58 + 9020532.24) = 243450122.54 元。仅排除旧代码 20250625 过时版本。https://pdf.dfcfw.com/pdf/H2_AN202506241696824962_1.pdf#page=301 https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=11026326&stockid=920156",
+          "vendor_ann_dates": [
+            20250625
+          ]
+        }
+      }
+    }
+  ]
+}

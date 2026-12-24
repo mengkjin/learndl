@@ -1,0 +1,11 @@
+table,field,secid,end_date,ann_date,candidates,review,preferred_candidate
+indicator,eps,920152,20241231,20250429,-0.3063|-0.3159,dated_supplement,
+indicator,eps,920152,20250630,20250829,-0.3432|-0.4026,dated_supplement,
+indicator,profit_dedt,920152,20250331,20250429,-23555851.45|-26454495.65,dated_supplement,
+indicator,gross_margin,874519,20221231,20250625,196379596.19|202489697.67,dated_supplement,
+indicator,gross_margin,920156,20221231,20250625,196379596.19|202489697.67,dated_supplement,
+indicator,gross_margin,920156,20231231,20250625,243450122.54|252470654.78,dated_supplement,
+indicator,profit_dedt,920249,20221231,20230427,87573494.84|91500012.09,dated_supplement,
+indicator,profit_dedt,920249,20231231,20240427,-18317077.86|-26910536.78,dated_supplement,
+indicator,profit_dedt,920489,20211231,20220421,46807902.59|50620089.03,dated_supplement,
+indicator,profit_dedt,920489,20221231,20230428,29039198.4|40023952.29,dated_supplement,

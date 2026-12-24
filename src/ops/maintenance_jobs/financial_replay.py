@@ -66,7 +66,7 @@ _REVIEWED_START = {
         'tax_acce', 'tax_accv', 'tax_equ_qtr', 'tax_equ_ttm', 'tax_equ_zscore',
         'tax_qoq', 'tax_yoy', 'tax_ttm_yoy', 'tax_rank_delta', 'tax_yoy_zscore', 'sue_tax', 'sue_tax_reg',
     ), 20220706),
-    'btop_augment': 20250311, 'valuation_augment': 20250311,
+    'btop_augment': 20250311, 'etop_augment': 20250429, 'valuation_augment': 20250311,
 }
 _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
 _ANNOUNCEMENTS = (
@@ -192,7 +192,8 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
             if active != day:
                 DATAVENDOR.data_storage_control()
                 active = day
-            if any(factors[source].load_factor(day).empty for source in _INPUTS.get(name, ())):
+            if any(f'{source}/{day}' in blocked or f'{source}/{day}' in pending
+                   or factors[source].load_factor(day).empty for source in _INPUTS.get(name, ())):
                 blocked.add(item)
                 continue
             try:

@@ -13,6 +13,36 @@
           "value": 640550654.5
         }
       }
+    },
+    {
+      "scope": {
+        "secid": 920489,
+        "end_date": 20211231,
+        "ann_date": 20260131
+      },
+      "published_at": "2026-01-30",
+      "fields": {
+        "profit_dedt": {
+          "value": 46807902.59,
+          "published_at": "2026-01-30",
+          "source": "佳先股份 20211231 归属于母公司所有者的净利润（扣非后）。https://static.cninfo.com.cn/finalpage/2026-01-30/1224959713.PDF#page=3"
+        }
+      }
+    },
+    {
+      "scope": {
+        "secid": 920489,
+        "end_date": 20221231,
+        "ann_date": 20260131
+      },
+      "published_at": "2026-01-30",
+      "fields": {
+        "profit_dedt": {
+          "value": 29039198.4,
+          "published_at": "2026-01-30",
+          "source": "佳先股份 20221231 归属于母公司所有者的净利润（扣非后）。https://static.cninfo.com.cn/finalpage/2026-01-30/1224959713.PDF#page=5"
+        }
+      }
     }
   ]
 }
