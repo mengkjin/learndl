@@ -90,6 +90,14 @@ tasks:
       # Remaining statistics and blocks now have a single owner, financial_replay.
       statistics: {revision: retired}
       datablocks: {revision: retired}
+  # Check the independent holding publication before entering the long financial replay.
+  - id: fund_holding_repair
+    revision: holding_disclosures_v1
+    handler: src.ops.maintenance_jobs.holding:run
+    stages:
+      values: {revision: v1}
+      stats: {revision: v1, after: [values]}
+      blocks: {revision: v1, after: [stats]}
   - id: financial_replay
     revision: financial_replay_v1
     handler: src.ops.maintenance_jobs.financial_replay:run
@@ -127,13 +135,6 @@ tasks:
     after: [factorseq_stock_blocks, factorseq_market_block]
     stages:
       verify: {revision: v1}
-  - id: fund_holding_repair
-    revision: holding_disclosures_v1
-    handler: src.ops.maintenance_jobs.holding:run
-    stages:
-      values: {revision: v1}
-      stats: {revision: v1, after: [values]}
-      blocks: {revision: v1, after: [stats]}
   - id: alpha158_backfill
     revision: alpha158_daily_v1
     handler: src.ops.maintenance_jobs.alpha158:run

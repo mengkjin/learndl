@@ -267,6 +267,8 @@ backup files. The formula repair keeps the v2 value receipts in
 `stock_factor_formulas_v1/progress-v2.sqlite`. It finishes the nonfinancial
 inputs and transfers outstanding statistics and blocks to the unified replay.
 Use `financial_replay` as the completion prerequisite for these derived outputs.
+When both repairs are eligible, the independent fund holding job runs before
+financial replay. Its existing retry deadline and stage receipts still apply.
 The separate fund holding job audits all expected historical dates for the
 12 holding factors, rewrites changed values, fills recoverable gaps, updates
 eligible daily and weekly statistics and refreshes existing `holding` fit and

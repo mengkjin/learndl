@@ -55,6 +55,7 @@
     - src/data/loader/financial_reconciliation.py
     - configs/automation/financial_pit_20261219.csv
     - configs/automation/financial_pit_20261222.csv
+    - configs/automation/financial_pit_20261223.csv
 
 - doc: doc/architecture.md
   sources:
@@ -163,6 +164,7 @@
     - src/ops/maintenance_jobs/financial_delta.py
     - configs/automation/financial_pit_20261219.csv
     - configs/automation/financial_pit_20261222.csv
+    - configs/automation/financial_pit_20261223.csv
     - tests/automation/test_financial_replay.py
     - configs/automation/continuous.yaml
     - tests/data/test_financial_supplements.py
@@ -387,6 +389,7 @@
     - .resources/default_data/mapping/code/secid.json
     - configs/automation/financial_pit_20261219.csv
     - configs/automation/financial_pit_20261222.csv
+    - configs/automation/financial_pit_20261223.csv
     - src/ops/remote_operations/
     - src/ops/maintenance_stages.py
     - src/data/preprocess/nightly_rebuild.py

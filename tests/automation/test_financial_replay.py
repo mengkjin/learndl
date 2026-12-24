@@ -62,6 +62,17 @@ class ReplayTest(unittest.TestCase):
         self.assertNotIn('inday_regain_conf_persist', inventory)
         self.assertNotIn('dtop_stability', inventory)
 
+    def test_due_holding_precedes_replay_without_resetting_the_retry_deadline(self):
+        jobs = _continuous()
+        holding, replay = 'fund_holding_repair', 'financial_replay'
+        current = {j.identity: j for j in jobs}
+        existing = {j.key: ('complete', '', 0) for j in jobs if j.identity not in (holding, replay)}
+        self.assertEqual(current[holding].revision, 'holding_disclosures_v1')
+        existing[current[holding].key] = ('waiting on data', '', 100)
+        ready = _remaining(jobs, existing)
+        self.assertEqual([j.identity for j in jobs if ready.get(j.key, float('inf')) <= 99], [replay])
+        self.assertEqual([j.identity for j in jobs if ready.get(j.key, float('inf')) <= 100], [holding, replay])
+
     def test_finance_stages_finish_before_the_single_cne5_replay(self):
         task = next(j for j in _continuous() if j.identity == 'financial_replay')
         assert task.stages is not None

@@ -176,6 +176,16 @@ class DashboardTest(unittest.TestCase):
                     {'continuous_maintenance': {'status': 'waiting', 'task': 'fund_holding_repair',
                                                 'stage': 'values', 'reason': 'weekly_update',
                                                 'checkpoint_count': 42,
+                                                'factor_replay': {
+                                                    'workers': 2, 'limit': 4, 'coverage': .75, 'throughput': 1.5,
+                                                    'peak_bytes': 2 ** 30, 'remaining_seconds': 120,
+                                                    'ranges': [{'first': 20261202, 'last': 20261204, 'date': 20261203,
+                                                                'remaining_seconds': 60}]},
+                                                'factor_replay_activity': {
+                                                    'workers': [{'pid': 123, 'phase': 'calculating',
+                                                                 'factor': 'holding', 'date': 20261203}],
+                                                    'events': [{'pid': 123, 'level': 'warning',
+                                                                'message': '<script>worker warning</script>'}]},
                                                 'work_progress': {'step': 'factor_values', 'done': 12, 'total': 20,
                                                                   'unit': 'factor_dates', 'last_completed': 'holding/20261202'},
                                                 'notices': [{'id': 'stage-a', 'status': 'stage complete',
@@ -196,6 +206,12 @@ class DashboardTest(unittest.TestCase):
             expect(meter).to_have_attribute('max', '20')
             expect(status).to_contain_text('Last verified item · holding/20261202')
             expect(status).to_contain_text('Checkpoints this run · 42')
+            expect(status).to_contain_text('Compute workers 2/4')
+            expect(status).to_contain_text('Timing coverage 75%')
+            expect(status).to_contain_text('PID 123 · Calculating · holding/20261203')
+            status.get_by_text('Recent worker warnings and errors · 1', exact=True).click()
+            expect(status).to_contain_text('<script>worker warning</script>')
+            expect(status.locator('script')).to_have_count(0)
             status.get_by_text('Recent notices and logs', exact=True).click()
             status.get_by_text('stage complete · sent', exact=True).click()
             expect(status.get_by_text('<script>sealed output</script>')).to_be_visible()
