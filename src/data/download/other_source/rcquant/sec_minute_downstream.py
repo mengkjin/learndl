@@ -15,6 +15,8 @@ from typing import Literal, cast
 
 import pandas as pd
 
+from src.ops.factor_replay import parallel_values, worker_limit
+from src.ops.factor_replay_worker import Profile, Value
 from src.ops.maintenance_stages import (
     bounds as maintenance_bounds, confirm_stage_group, namespace, progress, receipt_revisions, stage as report_stage,
     stat_receipt_dates,
@@ -159,6 +161,33 @@ def _factor_values(job, stage, label, plan):
     done = sum(reused.values())
     total = done + sum(map(len, by_date.values()))
     show_progress(job.guard, 'factor_values', done, total, 'factor_dates')
+    profiles: dict[str, Profile] = {'minute correlations': 'correlations', 'minute factors': 'minute'}
+    profile = profiles.get(label, 'umr')
+    workers = worker_limit(job.guard, profile, len(by_date))
+
+    def publish(factor, day, data):
+        nonlocal done
+        item = f'{factor.factor_name}/{day}'
+        _save_daily(job, data, factor.db_src, factor.db_key, day)
+        job.mark(stage, item)
+        done += 1
+        show_progress(job.guard, 'factor_values', done, total, 'factor_dates', last_completed=item)
+        progress(job.guard, done, f'{done} factor dates persisted')
+        return True
+
+    if workers > 1 and isinstance(job.guard, Checkpoint):
+        factors = {factor.factor_name: factor for group in by_date.values() for factor in group}
+        pending = {day: tuple(factor.factor_name for members in
+                              group_factor_families(group, lambda f: f.factor_name).values() for factor in members)
+                   for day, group in by_date.items()}
+
+        def publish_result(value: Value) -> bool:
+            if value.frame is None:
+                raise RuntimeError(f'Missing calculation for {value.name}/{value.day}')
+            return publish(factors[value.name], value.day, value.frame)
+
+        parallel_values(job.guard, profile, pending, workers, publish_result)
+        return
     try:
         for month, days in groupby(sorted(by_date), key=lambda d: d // 100):
             with _month_progress(label, month) as counts:
@@ -181,12 +210,8 @@ def _factor_values(job, stage, label, plan):
                                     item = f'{factor.factor_name}/{day}'
                                     checkpoint_item(job.guard, item)
                                     data = factor.validate_value(factor(day), day, strict=True)
-                                    _save_daily(job, data, factor.db_src, factor.db_key, day)
-                                    job.mark(stage, f'{factor.factor_name}/{day}')
+                                    publish(factor, day, data)
                                     counts['written'] += 1
-                                    done += 1
-                                    show_progress(job.guard, 'factor_values', done, total, 'factor_dates', last_completed=item)
-                                    progress(job.guard, done, f'{done} factor dates persisted')
                     DATAVENDOR.data_storage_control()
     finally:
         DATAVENDOR.MKLINE.clear_all()

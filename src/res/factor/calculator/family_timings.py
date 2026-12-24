@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS family_samples (
 CREATE INDEX IF NOT EXISTS family_samples_key
 ON family_samples(level, mode, family, members, finished_ns DESC, id DESC);
 """
+_REPLAY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS replay_samples (
+    id INTEGER PRIMARY KEY,
+    scope TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    level TEXT NOT NULL,
+    family TEXT NOT NULL,
+    members TEXT NOT NULL,
+    seconds REAL NOT NULL,
+    finished_ns INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS replay_samples_key
+ON replay_samples(scope, kind, level, family, members, finished_ns DESC, id DESC);
+"""
 
 
 @dataclass(frozen=True)
@@ -107,3 +121,42 @@ class FamilyTimings:
                 )
         except (sqlite3.Error, OSError) as exc:
             Logger.alert1(f'Unable to save stock factor timings: {exc}')
+
+    def replay_estimates(self, scope: str) -> dict[tuple[str, str, str, tuple[str, ...]], float]:
+        """Read stage-specific replay timings without changing the daily samples."""
+        try:
+            if self.path.exists():
+                with self._connect(read_only=True) as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='replay_samples'").fetchone():
+                        rows = db.execute(
+                            'SELECT kind, level, family, members, avg(seconds) FROM replay_samples '
+                            'WHERE scope=? GROUP BY kind, level, family, members', (scope,),
+                        )
+                        return {(kind, level, family, tuple(json.loads(members))): seconds
+                                for kind, level, family, members, seconds in rows}
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            Logger.alert1(f'Unable to load factor replay timings: {exc}')
+        return {}
+
+    def record_replay(self, scope: str, samples: Sequence[tuple[str, TimingSample]]) -> None:
+        """Retain five successful samples per stage, profile and measurement key."""
+        if not samples:
+            return
+        keys = [(scope, kind, sample.key.level, sample.key.family, json.dumps(sample.key.members))
+                for kind, sample in samples]
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self._connect() as db:
+                db.executescript(_REPLAY_SCHEMA)
+                db.executemany(
+                    'INSERT INTO replay_samples(scope, kind, level, family, members, seconds, finished_ns) '
+                    'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [(*key, sample.seconds, sample.finished_ns) for key, (_, sample) in zip(keys, samples, strict=True)],
+                )
+                db.executemany(
+                    'DELETE FROM replay_samples WHERE id IN (SELECT id FROM replay_samples '
+                    'WHERE scope=? AND kind=? AND level=? AND family=? AND members=? '
+                    'ORDER BY finished_ns DESC, id DESC LIMIT -1 OFFSET 5)', sorted(set(keys)),
+                )
+        except (sqlite3.Error, OSError) as exc:
+            Logger.alert1(f'Unable to save factor replay timings: {exc}')

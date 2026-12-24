@@ -3,7 +3,7 @@ from __future__ import annotations
 
 __all__ = ['TASK', 'Checkpoint', 'configured', 'enabled', 'priority_scope', 'checkpoint', 'tick', 'head',
            'read', 'report', 'snapshot', 'priority_fds', 'expired_checkpoint', 'record_timeout', 'MaintenanceYield',
-           'checkpoint_item', 'show_progress']
+           'checkpoint_item', 'show_progress', 'ReplayEvent', 'ReplayWorker', 'timeout_checkpoint']
 
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -44,10 +44,26 @@ class WorkProgress(TypedDict):
     last_completed: str
 
 
+class ReplayWorker(TypedDict):
+    pid: int
+    phase: str
+    date: int | None
+    factor: str
+
+
+class ReplayEvent(TypedDict):
+    pid: int
+    level: str
+    message: str
+    date: int | None
+    factor: str
+
+
 def _report_awaiting(reason):
     previous = read(TASK)
     position = {key: previous[key] for key in
-                ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress') if key in previous}
+                ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress',
+                 'factor_replay_activity') if key in previous}
     report(TASK, status='waiting', reason=reason, **position)
 
 
@@ -267,13 +283,17 @@ class Checkpoint:
         self.last_log = float('-inf')
         self.log_position: tuple[object, ...] = ()
         self.checkpoints = 0
+        self.lease_generation = 0
         self.work_progress: WorkProgress | None = None
         self.stage_reports: StageReports | None = None
+        self.last_replay_report = float('-inf')
 
     def __call__(self, **position):
         changed_scope = any(key in position and position[key] != self.position.get(key) for key in ('task', 'stage'))
         if changed_scope:
             self.work_progress = None
+            self.position.pop('factor_replay_activity', None)
+            self.last_replay_report = float('-inf')
         self.checkpoints += 1
         self.position.update(position)
         self.position.update(checkpoint_count=self.checkpoints, work_progress=self.work_progress)
@@ -297,6 +317,7 @@ class Checkpoint:
             if not reason:
                 try:
                     self.gate.acquire()
+                    self.lease_generation += 1
                     self.acquired = True
                 except portalocker.LockException:
                     reason = 'priority work still holds the compute lease'
@@ -341,6 +362,47 @@ class Checkpoint:
             self.gate.release()
             self.acquired = False
 
+    def parallel_drain_requested(self) -> bool:
+        """Probe priority without releasing the lease or advancing the watchdog."""
+        return bool(_system_request() or _yield_reason())
+
+    def parallel_lease_fd(self) -> int:
+        """Keep the compute lock held if the coordinator dies before its children."""
+        stream = self.gate.fh
+        if stream is None:
+            raise RuntimeError('Factor replay requires the active compute lease')
+        return stream.fileno()
+
+    def parallel_boundary(self, metrics: dict) -> None:
+        """Report a boundary where all workers are parked and no writes are active."""
+        self.checkpoints += 1
+        reached_at = time.time()
+        self.position.update(checkpoint_count=self.checkpoints, checkpoint_at=reached_at, factor_replay=metrics)
+        self._publish('running', reached_at)
+
+    def parallel_observation(self, workers: list[ReplayWorker], events: list[ReplayEvent], *, force=False) -> None:
+        """Refresh worker diagnostics without refreshing the safe-checkpoint clock."""
+        now = time.monotonic()
+        if not force and now - self.last_replay_report < 2:
+            return
+        activity = dict(run=os.environ.get('LEARNDL_MANAGED_RUN'), workers=workers, events=events)
+        self.position['factor_replay_activity'] = activity
+        self.last_replay_report = now
+        try:
+            report(TASK, **(self.position | {'status': 'running'}))
+        except (OSError, ValueError) as exc:
+            from src.proj import Logger
+
+            Logger.warning(f'Unable to report live factor replay activity: {exc}')
+
+    def parallel_finished(self) -> None:
+        if self.position.pop('factor_replay', None) is not None:
+            self._publish('running', time.time(), force=True)
+
+    def parallel_resume(self) -> None:
+        self.last_probe = float('-inf')
+        self()
+
 
 def checkpoint():
     return Checkpoint()
@@ -371,8 +433,22 @@ def expired_checkpoint(run):
     return time.monotonic() - latest >= LIMIT
 
 
+def timeout_checkpoint(run_id: str) -> dict:
+    """Keep the real checkpoint, with live diagnostics from the same run and stage."""
+    last = read('checkpoint-' + run_id)
+    try:
+        live = read(TASK)
+    except (OSError, ValueError):
+        return last
+    activity = live.get('factor_replay_activity')
+    if (isinstance(activity, dict) and activity.get('run') == run_id
+            and all(last.get(key) == live.get(key) for key in ('task', 'stage'))):
+        return last | {'factor_replay_activity': activity}
+    return last
+
+
 def record_timeout(run):
-    last = read('checkpoint-' + run['id'])
+    last = timeout_checkpoint(run['id'])
     report('quarantine', head=run['maintenance_head'], run=run['id'], checkpoint=last)
     report(TASK, **(last | {'status': 'stopped', 'reason': '15 minutes without a safe checkpoint',
                             'head': run['maintenance_head'], 'run': run['id']}))

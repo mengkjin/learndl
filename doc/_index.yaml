@@ -119,6 +119,9 @@
 
 - doc: doc/modules/factor_engine.md
   sources:
+    - src/ops/factor_replay.py
+    - src/ops/factor_replay_worker.py
+    - configs/preference/factor.yaml
     - src/ops/nightly_factor_repair.py
     - src/ops/maintenance_jobs/
     - src/data/loader/financial_data.py
@@ -358,6 +361,9 @@
 
 - doc: configs/automation/README.md
   sources:
+    - src/ops/factor_replay.py
+    - src/ops/scheduling/data_maintenance.py
+    - configs/preference/factor.yaml
     - src/ops/mail_policy.py
     - src/ops/maintenance_work.py
     - src/ops/tasks/autorun.py

@@ -1,6 +1,7 @@
 """Reconcile existing financial outputs after source recovery, persisting only changed dates."""
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import closing
 from itertools import chain
 import json
@@ -11,10 +12,12 @@ from typing import Literal
 
 import numpy as np
 
+from src.ops.factor_replay import parallel_values, worker_limit
+from src.ops.factor_replay_worker import Value
 from src.ops.maintenance_stages import StageReports, bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
 from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
-from src.ops.scheduling.data_maintenance import show_progress
+from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
@@ -175,43 +178,67 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
     done = set(ledger.receipts('values')).union(covered).difference(recheck)
     count = sum(f'{n}/{day}' in done for day, n in items)
     show_progress(guard, 'factor_values', count, len(items), 'factor_dates')
-    active = None
-    with financial_observation_cache():
-        for day, name in items:
-            item = f'{name}/{day}'
-            if item in done:
-                continue
-            if item in pending:
-                blocked.add(item)
-                continue
-            guard(item=item)
-            prior = errors.get(item)
-            if prior and prior['attempts'] >= 2 and prior['inputs'] == _universe_inputs(factors[name], day):
-                blocked.add(item)
-                continue
-            if active != day:
+
+    def ready(day, name):
+        item = f'{name}/{day}'
+        prior = errors.get(item)
+        if (item in pending
+                or (prior and prior['attempts'] >= 2 and prior['inputs'] == _universe_inputs(factors[name], day))
+                or any(f'{source}/{day}' in blocked or f'{source}/{day}' in pending
+                       or factors[source].load_factor(day).empty for source in _INPUTS.get(name, ()))):
+            blocked.add(item)
+            return False
+        return True
+
+    def compare_value(day, name, result=None):
+        nonlocal count
+        item = f'{name}/{day}'
+        prior = errors.get(item)
+        try:
+            selected = targets.get(item) if targets else None
+            options = {'calculated': result} if result is not None else {}
+            _repair(ledger, factors[name], day, selected, allow_create=allow_create, reconcile_listings=True, **options)
+        except ReplayUniverseError as exc:
+            inputs = _universe_inputs(factors[name], day)
+            repeated = prior and prior['inputs'] == inputs and prior['error'] == str(exc)
+            attempts = prior['attempts'] + 1 if repeated else 1
+            ledger.mark('universe_errors', item, dict(inputs=inputs, error=str(exc), attempts=attempts))
+            Logger.warning(f'Financial replay pending | {exc} | attempt={attempts}')
+            blocked.add(item)
+            return False
+        if item in recheck:
+            ledger.mark('universe_verified', item)
+        count += 1
+        show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
+        progress(guard, count, f'{count}/{len(items)} factor dates compared')
+        return True
+
+    def publish(result: Value) -> bool:
+        if result.frame is None:
+            raise RuntimeError(f'Missing calculation for {result.name}/{result.day}')
+        return compare_value(result.day, result.name, result.frame)
+
+    waiting: dict[int, list[str]] = defaultdict(list)
+    for day, name in items:
+        if f'{name}/{day}' not in done:
+            waiting[day].append(name)
+    if isinstance(guard, Checkpoint) and guard.position.get('stage') in ('fcfe_values', 'values', 'components', 'composite'):
+        workers = worker_limit(guard, 'financial', len(waiting))
+    else:
+        workers = 1
+    if workers > 1 and isinstance(guard, Checkpoint):
+        parallel_values(guard, 'financial', waiting, workers, publish, ready=ready)
+    else:
+        with financial_observation_cache():
+            for day, day_names in waiting.items():
                 DATAVENDOR.data_storage_control()
-                active = day
-            if any(f'{source}/{day}' in blocked or f'{source}/{day}' in pending
-                   or factors[source].load_factor(day).empty for source in _INPUTS.get(name, ())):
-                blocked.add(item)
-                continue
-            try:
-                selected = targets.get(item) if targets else None
-                _repair(ledger, factors[name], day, selected, allow_create=allow_create, reconcile_listings=True)
-            except ReplayUniverseError as exc:
-                inputs = _universe_inputs(factors[name], day)
-                repeated = prior and prior['inputs'] == inputs and prior['error'] == str(exc)
-                attempts = prior['attempts'] + 1 if repeated else 1
-                ledger.mark('universe_errors', item, dict(inputs=inputs, error=str(exc), attempts=attempts))
-                Logger.warning(f'Financial replay pending | {exc} | attempt={attempts}')
-                blocked.add(item)
-                continue
-            if item in recheck:
-                ledger.mark('universe_verified', item)
-            count += 1
-            show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
-            progress(guard, count, f'{count}/{len(items)} factor dates compared')
+                for name in day_names:
+                    if f'{name}/{day}' in pending:
+                        blocked.add(f'{name}/{day}')
+                        continue
+                    guard(item=f'{name}/{day}')
+                    if ready(day, name):
+                        compare_value(day, name)
     writes = ledger.receipts('writes')
     totals = {key: sum(row.get(key, 0) for row in writes.values() if isinstance(row, dict))
               for key in ('missing', 'filled', 'revised')}

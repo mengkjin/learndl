@@ -1,0 +1,180 @@
+"""Calculate factor values in an isolated continuous maintenance subprocess."""
+from __future__ import annotations
+
+from contextlib import nullcontext
+from dataclasses import dataclass
+from hashlib import sha256
+from itertools import groupby
+import json
+from multiprocessing.connection import Connection
+from time import perf_counter, time_ns
+from typing import Literal
+
+import pandas as pd
+
+from src.ops.tasks.launch import capture_launch
+from src.res.factor.calculator.family_timings import TimingKey, TimingSample
+
+__all__ = ['ReplayIdentity', 'replay_identity', 'Activity', 'DayTiming', 'Profile', 'Value', 'run_worker']
+
+type Profile = Literal['financial', 'formula', 'formula_minute', 'minute', 'correlations', 'umr', 'holding']
+
+
+@dataclass(frozen=True)
+class ReplayIdentity:
+    commit: str
+    dirty: bool | None
+    inputs: str
+
+
+def replay_identity(profile: Profile) -> ReplayIdentity:
+    """Bind each interpreter to its checkout and the loaded financial inputs."""
+    from src.proj import PATH
+
+    inputs = ''
+    if profile in ('financial', 'formula', 'formula_minute'):
+        from src.data.loader import INDI
+
+        if INDI.supplements is None:
+            raise RuntimeError('Financial supplements unavailable for replay')
+        inputs = sha256(json.dumps(INDI.supplements.replay_inputs(), sort_keys=True).encode()).hexdigest()
+    launch = capture_launch(PATH.main)
+    return ReplayIdentity(launch['commit'], launch['dirty'], inputs)
+
+
+@dataclass(frozen=True)
+class Activity:
+    """Worker location for diagnostics, independent of the acknowledgement protocol."""
+
+    phase: Literal['preparing', 'calculating', 'failed']
+    day: int | None
+    name: str = ''
+    error: str = ''
+
+
+@dataclass(frozen=True)
+class Value:
+    day: int
+    name: str
+    frame: pd.DataFrame | None
+    error: str = ''
+
+
+@dataclass(frozen=True)
+class DayTiming:
+    day: int
+    families: tuple[TimingSample, ...]
+    shared_seconds: float
+    elapsed_seconds: float
+    cold: bool
+    peak_bytes: int
+
+
+class _StopWorker(Exception):
+    """The parent requested a stop at a boundary or closed the connection."""
+
+
+def run_worker(fd: int, profile: Profile, threads: int) -> None:
+    """Read dated plans and acknowledge safe boundaries before advancing."""
+    import torch
+
+    from src.data.loader import DATAVENDOR, financial_observation_cache
+    from src.proj import CALENDAR, Logger
+    from src.res.factor.calculator.factor_calc import existing_factor_inputs
+    from src.res.factor.calculator import FactorCalculator
+    from src.res.factor.calculator.factor_families import factor_family
+    from src.res.factor.defs.stock.level0.highfreq.hf_correlation import shared_correlation_window
+    from src.shared.resource.memory import hwm_bytes, rss_bytes
+
+    torch.set_num_threads(threads)
+    torch.set_num_interop_threads(threads)
+    # Resolve lazy definitions before certifying this checkout to the coordinator.
+    FactorCalculator.import_definitions()
+    identity = replay_identity(profile)
+    Logger.stdout(f'Factor replay worker launch | {identity}', vb_level=0)
+    summaries = {}
+    cold = True
+    waiting = 0.0
+
+    with Connection(fd) as channel:
+        def await_command():
+            nonlocal waiting
+            started = perf_counter()
+            try:
+                command = channel.recv()
+            except (EOFError, ConnectionError) as exc:
+                raise _StopWorker from exc
+            waiting += perf_counter() - started
+            if command is None:
+                raise _StopWorker
+            return command
+
+        def elapsed() -> float:
+            return perf_counter() - waiting
+
+        def boundary(event: object = None) -> None:
+            try:
+                channel.send(event)
+            except (EOFError, ConnectionError) as exc:
+                raise _StopWorker from exc
+            if await_command() is not True:
+                raise RuntimeError('Invalid factor replay work acknowledgement')
+
+        day: int | None = None
+        name = ''
+        try:
+            channel.send(identity)
+            with existing_factor_inputs(), financial_observation_cache():
+                while True:
+                    day, names = await_command()
+                    if not isinstance(day, int):
+                        raise RuntimeError('Invalid factor replay work date')
+                    name = ''
+                    channel.send(Activity('preparing', day))
+                    started = elapsed()
+                    factors = [FactorCalculator.get(name) for name in names]
+                    if profile in ('minute', 'formula_minute', 'formula'):
+                        keep = set(map(int, CALENDAR.trailing(day, 20, 'td')))
+                        for collection in DATAVENDOR.MKLINE.pl_collections.values():
+                            collection.retain_dates(keep)
+                    DATAVENDOR.data_storage_control()
+                    window = (shared_correlation_window(summaries, day, factors, boundary)
+                              if profile == 'correlations' else nullcontext())
+                    timings = []
+                    with window:
+                        shared_seconds = elapsed() - started
+                        # Preserve callers' existing factor order within each date.
+                        for family, members in groupby(factors, lambda factor: factor_family(factor.factor_name)):
+                            group = list(members)
+                            selected = tuple(factor.factor_name for factor in group)
+                            family_start = elapsed()
+                            success = True
+                            with family.context(day, selected):
+                                for factor in group:
+                                    name = factor.factor_name
+                                    channel.send(Activity('calculating', day, name))
+                                    try:
+                                        frame = factor.validate_value(factor(day), day, strict=True)
+                                    except (FileNotFoundError, ValueError) as exc:
+                                        if profile != 'holding':
+                                            raise
+                                        success = False
+                                        boundary(Value(day, factor.factor_name, None, str(exc)))
+                                    else:
+                                        boundary(Value(day, factor.factor_name, frame))
+                                        del frame
+                            if success:
+                                key = TimingKey.for_family(group[0].level, 'process', family, selected)
+                                timings.append(TimingSample(key, elapsed() - family_start, time_ns()))
+                    channel.send(DayTiming(day, tuple(timings), shared_seconds, elapsed() - started, cold,
+                                           hwm_bytes() or rss_bytes()))
+                    cold = False
+                    day, name = None, ''
+        except (_StopWorker, BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            try:
+                channel.send(Activity('failed', day, name, f'{type(exc).__name__}: {exc}'[:1000]))
+            except ConnectionError:
+                pass
+            raise

@@ -17,6 +17,43 @@ from src.proj import Dates
 
 
 class NightlyFormulaRepairTest(unittest.TestCase):
+    def test_parallel_replacement_and_stale_handoff_cannot_seal(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = self.enterContext(closing(sqlite3.connect(':memory:')))
+        guard = nightly.Checkpoint()
+        guard.lease_generation = 1
+        repair = nightly.Repair(db, guard, 0)
+        factor = Mock(factor_name='btop', category1='value')
+        days = [20250102, 20250103, 20250106]
+        paths = {day: root / f'{day}.feather' for day in days}
+        for path in paths.values():
+            path.write_bytes(b'initial')
+        factor.target_path.side_effect = paths.get
+        repair.mark('factor', 'btop/20250106', nightly._fingerprint(paths[days[-1]]))
+
+        def run(lease, profile, waiting, workers, publish, *, ready):
+            self.assertEqual(set(waiting), set(days[:2]))
+            for day in waiting:
+                self.assertTrue(ready(day, 'btop'))
+                if replace:
+                    paths[day].write_bytes(b'new generation')
+                publish(nightly.Value(day, 'btop', pd.DataFrame({'secid': [1], 'btop': [2.]})))
+            lease.lease_generation += 1
+            paths[days[-1]].write_bytes(b'replaced during handoff')
+
+        with (patch.object(nightly, 'checkpoint_item'), patch.object(nightly, 'worker_limit', return_value=2),
+              patch.object(nightly, 'parallel_values', side_effect=run), patch.object(repair, 'publish') as publish):
+            replace = True
+            with self.assertRaisesRegex(nightly.MaintenanceYield, 'target changed'):
+                nightly._values(repair, [factor], {'btop': days})
+            publish.assert_not_called()
+            self.assertIsNone(repair.read('factor', 'btop/20250102'))
+            replace = False
+            with self.assertRaisesRegex(nightly.MaintenanceYield, 'receipt changed'):
+                nightly._values(repair, [factor], {'btop': days})
+            self.assertEqual(publish.call_count, 2)
+            self.assertEqual(repair.read('factor', 'btop/20250102'), nightly._fingerprint(paths[days[0]]))
+
     def test_guard_before_publication_preserves_original_then_resumes(self):
         with TemporaryDirectory() as work, closing(sqlite3.connect(':memory:')) as db:
             path = Path(work) / 'factor.feather'

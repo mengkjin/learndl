@@ -15,7 +15,9 @@ from src.ops.maintenance_stages import (
     stage_changed,
 )
 from src.ops.nightly_factor_repair import Repair
-from src.ops.scheduling.data_maintenance import show_progress
+from src.ops.factor_replay import parallel_values, worker_limit
+from src.ops.factor_replay_worker import Value
+from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.util import DataBlock
@@ -50,34 +52,48 @@ def _values(repair, guard, manifest, factors):
                 if f'{name}/{day}' in receipts and factors[name].target_path(day).is_file()}
         show_progress(guard, 'factor_values', len(done), total, 'factor_dates')
         unavailable = []
-        for day, names in values:
-            pending = [name for name in names if f'{name}/{day}' not in done]
-            if not pending:
-                continue
-            guard(stage='values', item=str(day), completed=len(done), total=total)
-            with family.context(day, tuple(pending)):
-                for name in pending:
-                    guard(stage='values', item=f'{name}/{day}', completed=len(done), total=total)
-                    factor = factors[name]
-                    try:
-                        current = factor.validate_value(factor(day), day, strict=True)
-                    except (FileNotFoundError, ValueError) as exc:
-                        unavailable.append(f'{name}/{day}: {exc}')
-                        continue
-                    path = factor.target_path(day)
-                    with output_lock(path):
-                        previous = factor.load_factor(day) if path.is_file() else None
-                        intent = repair.read('writes', f'{name}/{day}')
-                        if previous is not None and _same(previous, current):
-                            status = intent or 'checked'
+        waiting = {day: selected for day, names in values
+                   if (selected := [name for name in names if f'{name}/{day}' not in done])}
+
+        def publish(value: Value) -> bool:
+            day, factor = value.day, factors[value.name]
+            item = f'{value.name}/{day}'
+            current = value.frame
+            if current is None:
+                unavailable.append(f'{item}: {value.error}')
+                return False
+            path = factor.target_path(day)
+            with output_lock(path):
+                previous = factor.load_factor(day) if path.is_file() else None
+                intent = repair.read('writes', item)
+                if previous is not None and _same(previous, current):
+                    status = intent or 'checked'
+                else:
+                    status = intent or ('changed' if previous is not None else 'filled')
+                    repair.mark('writes', item, status)
+                    repair.publish(current, factor.db_src, factor.db_key, day, guard=False)
+                repair.mark('values', item, status)
+            done[item] = status
+            show_progress(guard, 'factor_values', len(done), total, 'factor_dates', last_completed=item)
+            progress(guard, len(done), f'{len(done)} holding values verified')
+            return True
+
+        workers = worker_limit(guard, 'holding', len(waiting))
+        if isinstance(guard, Checkpoint) and workers > 1:
+            parallel_values(guard, 'holding', waiting, workers, publish)
+        else:
+            for day, pending in waiting.items():
+                guard(stage='values', item=str(day), completed=len(done), total=total)
+                with family.context(day, tuple(pending)):
+                    for name in pending:
+                        guard(stage='values', item=f'{name}/{day}', completed=len(done), total=total)
+                        factor = factors[name]
+                        try:
+                            current = factor.validate_value(factor(day), day, strict=True)
+                        except (FileNotFoundError, ValueError) as exc:
+                            publish(Value(day, name, None, str(exc)))
                         else:
-                            status = intent or ('changed' if previous is not None else 'filled')
-                            repair.mark('writes', f'{name}/{day}', status)
-                            repair.publish(current, factor.db_src, factor.db_key, day, guard=False)
-                        repair.mark('values', f'{name}/{day}', status)
-                    done[f'{name}/{day}'] = status
-                    show_progress(guard, 'factor_values', len(done), total, 'factor_dates', last_completed=f'{name}/{day}')
-                    progress(guard, len(done), f'{len(done)}/{total} holding values verified')
+                            publish(Value(day, name, current))
         if unavailable:
             Logger.warning(f'{len(unavailable)} holding factor dates remain pending; first {unavailable[:10]}')
             repair.mark('run', 'pending', {'reason': f'{len(unavailable)} pending ({unavailable[0]})'})

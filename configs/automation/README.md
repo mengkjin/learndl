@@ -211,6 +211,57 @@ their own historical outputs. Daily update continues to own dates beyond the
 repair scope. Declare prerequisites in the order the handler can verify them;
 the runner stops a stage if its prerequisites have not reached completion.
 
+### Parallel factor replay
+
+Parallel replay defaults to disabled. Before opting in, compare serial and
+parallel outputs in isolation, including an interrupted day, a priority
+handoff and a worker failure. Verify throughput, memory and training overlap
+on the target host. When enabled, maintenance uses consecutive trading-date ranges for the
+factor-value stages of broad financial replay, formula repair, minute
+consumers and fund holdings. The defaults allow four financial or formula
+workers and two minute, UMR or holding workers. Formula stages containing
+minute factors use the two-worker limit. Each worker keeps its date and family
+caches, and the coordinator publishes validated values under the existing
+output locks. PIT evidence and priority review, factor statistics, risk stages
+and DataBlock publication follow their existing paths.
+
+The next process uses the existing frozen scope, revisions and item receipts,
+including a partial day. Normal priority tasks wait for the pool to drain
+before receiving the compute lease. The coordinator recreates workers after
+reacquiring the lease, so their caches reflect the current data. System
+upgrades use the existing checkpoint handoff.
+
+The `maintenance_replay` settings in [factor.yaml](../preference/factor.yaml)
+control concurrency and the CPU and memory reserved for other work. The worker
+cap is reduced during managed training. Set `enabled: false` or
+`max_workers: 1` to use the serial path on the next process launch. Existing
+receipts work in either direction.
+
+Each pool must match the clean admitted checkout and the coordinator's
+loaded financial input snapshot for financial and formula work. A mismatch
+defers work to a new process. Workers cannot deploy missing dependencies.
+Worker logs are drained before each receipt. A changed formula target
+defers publication. After a lease handoff, the stage rechecks fingerprints
+before sealing. Unchanged dates retain their existing receipts.
+Idle worklist training also limits concurrency. Live resident memory is
+included before the first completed date.
+
+Task Center shows dated ranges, estimated remaining work, throughput and
+observed worker memory peaks when it receives a safe checkpoint. Stage logs
+also record timing coverage, range estimates and drain latency. Use durable
+item counts for completion and stage receipts for downstream admission.
+
+While workers are active, Task Center also shows process IDs, the current
+date and factor, and the latest eight warnings or errors. These observations
+refresh independently of safe checkpoints. The coordinator relays worker
+console output with the process ID to the existing segmented maintenance log,
+which preserves full financial conflict details and tracebacks. Recoverable
+holding errors and worker exits include the affected date and factor when
+available. Checkpoint timeouts retain the most recent activity from the same
+run and stage alongside the last safe checkpoint.
+
+### Task-specific behavior
+
 The minute downstream and formula repairs reuse their existing ledgers and
 backup files. The formula repair keeps the v2 value receipts in
 `stock_factor_formulas_v1/progress-v2.sqlite`. It finishes the nonfinancial

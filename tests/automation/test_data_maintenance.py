@@ -148,6 +148,27 @@ class DataMaintenanceTest(unittest.TestCase):
         self.assertEqual(control.read('quarantine')['head'], 'old')
         self.assertEqual(control.read(control.TASK)['stage'], 'values')
 
+    def test_live_worker_activity_keeps_the_last_safe_checkpoint(self):
+        run = dict(id='a', task=control.TASK, maintenance_head='old', checkpoint_started=20)
+        guard = control.checkpoint()
+        guard.position.update(task='holding', stage='values', checkpoint_at=100, checkpoint_count=1)
+        active = control.ReplayWorker(pid=123, phase='calculating', date=20261203, factor='lncap')
+        event = control.ReplayEvent(pid=123, level='warning', message='fixture warning', date=20261203, factor='lncap')
+        with (patch.dict(os.environ, LEARNDL_MANAGED_RUN='a'),
+              patch.object(control.time, 'monotonic', return_value=20) as clock):
+            control._pulse(guard.position)
+            before = control.read('checkpoint-a')
+            clock.return_value += control.LIMIT
+            guard.parallel_observation([active], [event])
+            self.assertEqual(control.read('checkpoint-a'), before)
+            self.assertTrue(control.expired_checkpoint(run))
+            control.record_timeout(run)
+        stopped = control.snapshot(self.root)[control.TASK]
+        self.assertEqual(stopped['checkpoint_at'], 100)
+        self.assertEqual(stopped['factor_replay_activity']['events'], [event])
+        control.report(control.TASK, task='holding', stage='values', factor_replay_activity={'run': 'new'})
+        self.assertEqual(control.timeout_checkpoint('a'), before)
+
     def test_idle_archive_is_once_and_new_revision_executes(self):
         channel = control.TASK
         first = work.Job('holding', 'v1', '')

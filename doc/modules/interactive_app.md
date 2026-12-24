@@ -53,6 +53,11 @@ Task Center → Running shows the latest 16 KiB of output for each running versi
 
 The collapsible Watchdog business schedule above the Task Center filters in Running follows the selected computers. It shows the last successful completion and next scheduled trigger for daily, weekly, production model and nightly updates. Continuous maintenance and idle model training start when eligible. Expand training for the last completed model or schedule, queued requests and pending worklist entries. Expand maintenance for its checkpoint and recent notices with delivery states and log excerpts. Older publishers still show their maintenance summaries. The Mail Archive retains the full log for notices that include an attachment. See the [maintenance runbook](../../configs/automation/README.md#continuous-data-maintenance).
 
+During parallel factor replay, the expanded maintenance row shows each
+worker's process ID and current calculation, with recent warnings and
+errors. Worker activity can advance between safe checkpoints. Use the
+checkpoint and confirmed item count to check durable progress.
+
 Common bookmarks on Project Console include `/tasks?mode=finished` for finished tasks, `/tasks?computer=remote` for remote tasks, `/mail?mode=manage` for administrator mail management, and `/settings` for settings. Existing source, run and build filters travel with the redirect from the former service address.
 
 Open Project Management from the header or visit `/project-status`. The former `/instances` bookmark opens the same tab. Versions and patches shows the code and applied data versions, Git branch and commit, commit time, last local HEAD reflog change, and pending patch IDs and filenames. The platform server shows its local version directly. On other computers, the server row uses the Syncthing `version-patch.json` snapshot from `remote_monitor`. A sample older than 60 seconds is marked stale. Older publishers still provide the patch summary, with Git and full patch details available when the server publisher runs the updated code.

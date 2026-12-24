@@ -89,11 +89,11 @@ def _matches_month(values, coords, wider: DataBlock) -> bool:
             or len(np.unique(wider.secid)) != len(wider.secid)):
         return False
     present = np.isin(wider.date, coords['date'])
-    if not present.all() and not wider.values[:, ~present].isnan().all():
+    if not present.all() and not np.isnan(wider.values.numpy()[:, ~present]).all():
         return False
     positions = np.searchsorted(coords['date'], wider.date[present])
     aligned = wider.align_secid(coords['secid'])
-    return np.array_equal(values[:, positions], aligned.values[:, present].numpy(), equal_nan=True)
+    return np.array_equal(values[:, positions], aligned.values.numpy()[:, present], equal_nan=True)
 
 
 def _preserve_live(job, frame, key, base, bounds, live, repair_dates=None):

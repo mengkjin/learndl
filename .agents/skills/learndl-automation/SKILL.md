@@ -112,6 +112,15 @@ Use `checkpoint_item` to identify the next safe work item and `show_progress`
 for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
 
+Parallel replay defaults off pending isolated equivalence and host checks.
+Verify worker checkout and financial input identities, live memory, idle
+training limits and formula receipts after handoff. Parallel factor replay keeps the compute lease until all calculators have
+stopped and the coordinator has handled their results. Use the existing
+factor/date receipts when changing process counts or returning to serial.
+Use worker activity for live diagnosis and the segmented log for full
+warnings and tracebacks. Activity does not advance the safe-checkpoint clock.
+See the [parallel replay runbook](../../../configs/automation/README.md#parallel-factor-replay).
+
 For worklists that depend on a continuous repair, put `after_maintenance` on
 the consuming entry and use the stable task ID from `continuous.yaml`. Verify
 the wait reason with `worklist-status` and leave the maintenance ledger to the

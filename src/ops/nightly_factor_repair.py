@@ -22,7 +22,9 @@ from src.ops.maintenance_stages import (
     stat_receipt_dates,
 )
 from src.ops.nightly_maintenance import log_date_plan
-from src.ops.scheduling.data_maintenance import Checkpoint, checkpoint_item, show_progress
+from src.ops.factor_replay import parallel_values, worker_limit
+from src.ops.factor_replay_worker import Profile, Value
+from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, checkpoint_item, show_progress
 from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
@@ -171,42 +173,89 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
     written = 0
     done = 0
     total = sum(len(factors) for factors in by_date.values())
-    show_progress(repair.guard, 'factor_values', done, total, 'factor_dates')
-    with financial_observation_cache():
+    guard = repair.guard
+    show_progress(guard, 'factor_values', done, total, 'factor_dates')
+    profile: Profile = 'formula_minute' if any(f.factor_name in _INTRADAY for f in group) else 'formula'
+    by_name: dict[str, FactorCalculator] = {factor.factor_name: factor for factor in group}
+
+    generation = guard.lease_generation if isinstance(guard, Checkpoint) else None
+    dispatched: dict[tuple[int, str], list[int]] = {}
+
+    def ready(day: int, name: str) -> bool:
+        path = by_name[name].target_path(day)
+        stamp = _fingerprint(path)
+        if not stamp:
+            raise FileNotFoundError(f'Historical factor disappeared: {path}')
+        dispatched[day, name] = stamp
+        return True
+
+    def publish_value(day: int, name: str, frame: pd.DataFrame | None = None) -> bool:
+        nonlocal done, written
+        factor = by_name[name]
+        key = f'{name}/{day}'
+        path = factor.target_path(day)
+        with output_lock(path):
+            if not path.is_file():
+                raise FileNotFoundError(f'Historical factor disappeared: {path}')
+            if frame is None:
+                frame = factor.validate_value(factor(day), day, strict=True)
+            elif _fingerprint(path) != dispatched.pop((day, name)):
+                raise MaintenanceYield(f'Formula target changed during calculation: {key}')
+            if repair.read('factor', key):
+                repair.invalidate_derived(factor, day)
+            repair.publish(frame, factor.db_src, factor.db_key, day, guard=False)
+            repair.mark('factor', key, _fingerprint(path))
+        done += 1
+        written += 1
+        show_progress(guard, 'factor_values', done, total, 'factor_dates', last_completed=key)
+        progress(guard, done, f'{done} formula values persisted')
+        return True
+
+    waiting: dict[int, list[str]] = {}
+    for day, factors in sorted(by_date.items()):
+        checkpoint_item(guard, str(day))
+        for factor in factors:
+            key = f'{factor.factor_name}/{day}'
+            path = factor.target_path(day)
+            if path.is_file() and _fingerprint(path) == repair.read('factor', key):
+                done += 1
+            else:
+                waiting.setdefault(day, []).append(factor.factor_name)
+    show_progress(guard, 'factor_values', done, total, 'factor_dates')
+    workers = worker_limit(guard, profile, len(waiting))
+    if isinstance(guard, Checkpoint) and workers > 1:
+        def publish(value: Value) -> bool:
+            if value.frame is None:
+                raise RuntimeError(f'Missing calculation for {value.name}/{value.day}')
+            return publish_value(value.day, value.name, value.frame)
+
+        parallel_values(guard, profile, waiting, workers, publish, ready=ready)
+    else:
+        with financial_observation_cache():
+            for day, names in waiting.items():
+                checkpoint_item(guard, str(day))
+                minute_dates = set(map(int, CALENDAR.trailing(day, 20, 'td')))
+                for collection in DATAVENDOR.MKLINE.pl_collections.values():
+                    collection.retain_dates(minute_dates)
+                for name in names:
+                    checkpoint_item(guard, f'{name}/{day}')
+                    publish_value(day, name)
+                DATAVENDOR.data_storage_control()
+    if isinstance(guard, Checkpoint) and guard.lease_generation != generation:
+        # Priority work may have replaced either a reused date or an earlier
+        # publication. Recheck without holding a writer lock across checkpoints.
+        generation = guard.lease_generation
         for day, factors in sorted(by_date.items()):
-            checkpoint_item(repair.guard, str(day))
-            pending = []
+            checkpoint_item(guard, f'revalidate/{day}')
+            if generation != guard.lease_generation:
+                raise MaintenanceYield('Formula revalidation interrupted by priority work')
             for factor in factors:
                 key = f'{factor.factor_name}/{day}'
-                path = factor.target_path(day)
-                if _fingerprint(path) != repair.read('factor', key) or not path.is_file():
-                    pending.append(factor)
-            done += len(factors) - len(pending)
-            show_progress(repair.guard, 'factor_values', done, total, 'factor_dates')
-            if not pending:
-                continue
-            minute_dates = set(map(int, CALENDAR.trailing(day, 20, 'td')))
-            for collection in DATAVENDOR.MKLINE.pl_collections.values():
-                collection.retain_dates(minute_dates)
-            for factor in pending:
-                key = f'{factor.factor_name}/{day}'
-                checkpoint_item(repair.guard, key)
-                path = factor.target_path(day)
-                with output_lock(path):
-                    if not path.is_file():
-                        raise FileNotFoundError(f'Historical factor disappeared: {path}')
-                    result = factor.validate_value(factor(day), day, strict=True)
-                    if repair.read('factor', key):
-                        repair.invalidate_derived(factor, day)
-                    repair.publish(result, factor.db_src, factor.db_key, day, guard=False)
-                    repair.mark('factor', key, _fingerprint(path))
-                    written += 1
-                done += 1
-                show_progress(repair.guard, 'factor_values', done, total, 'factor_dates', last_completed=key)
-                progress(repair.guard, done, f'{done} formula values persisted')
-            DATAVENDOR.data_storage_control()
+                stamp = _fingerprint(factor.target_path(day))
+                if not stamp or stamp != repair.read('factor', key):
+                    raise MaintenanceYield(f'Formula receipt changed during handoff: {key}')
     if written:
-        Logger.info(f'Nightly formula repair wrote {written} factor dates through {max(by_date)}', vb_level=0)
+        Logger.info(f'Nightly formula repair wrote {written} factor dates through {max(waiting)}', vb_level=0)
 
 
 def _stats(repair: Repair, factors, manifest: dict[str, list[int]], *,

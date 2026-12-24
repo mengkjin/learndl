@@ -382,7 +382,8 @@ def run_work(channel, jobs, execute: Callable, guard, *, night=None, stages: Sta
         else:
             pending = _states(db, channel)
             position = ({key: guard.position[key] for key in
-                         ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress')
+                         ('task', 'stage', 'item', 'checkpoint_at', 'checkpoint_count', 'work_progress',
+                          'factor_replay_activity')
                          if key in guard.position} if isinstance(guard, Checkpoint) else {})
             report(channel, status='error' if errors else 'pending',
                    completed=len(jobs) - len(remaining), total=len(jobs),

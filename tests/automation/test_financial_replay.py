@@ -445,6 +445,35 @@ class ReplayTest(unittest.TestCase):
         with (patch.object(job, '_repair', side_effect=ValueError('unexpected')), self.assertRaisesRegex(ValueError, 'unexpected')):
             job._compare(ledger, self.guard, [name], {name: [20251209]}, {name: factor})
 
+    def test_serial_receipts_are_reused_by_parallel_and_serial_resume(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='test', scoped=True)
+        name = 'liab_equ'
+        days = [20251205, 20251208, 20251209]
+        factor = Mock(factor_name=name)
+        ledger.mark('values', f'{name}/{days[0]}', False)
+        frame = pd.DataFrame({'secid': [1], name: [0.5]})
+        guard = job.Checkpoint()
+        guard.position['stage'] = 'values'
+
+        def publish(book, calc, day, targets, **options):
+            self.assertIs(calc, factor)
+            book.mark('values', f'{name}/{day}', False)
+
+        def interrupted(active, profile, plan, workers, consume, *, ready):
+            self.assertEqual(list(plan), days[1:])
+            self.assertTrue(ready(days[1], name))
+            self.assertTrue(consume(job.Value(days[1], name, frame)))
+            raise RuntimeError('interrupted after commit')
+
+        with (patch.object(job, 'worker_limit', return_value=2), patch.object(job, 'parallel_values', side_effect=interrupted),
+              patch.object(job, '_repair', side_effect=publish) as repair):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted after commit'):
+                job._compare(ledger, guard, [name], {name: days}, {name: factor})
+            self.assertIs(repair.call_args.kwargs['calculated'], frame)
+            self.assertTrue(job._compare(ledger, self.guard, [name], {name: days}, {name: factor}))
+            self.assertEqual([call.args[2] for call in repair.call_args_list], days[1:])
+        self.assertEqual(ledger.receipts('values'), {f'{name}/{day}': False for day in days})
+
     def test_pending_priority_continues_broad_but_blocks_downstream(self):
         name = 'liab_equ'
         days = [20251205, 20251208]

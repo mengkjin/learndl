@@ -515,9 +515,9 @@ def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
                 continue
             if 'term_at' not in run:
                 if run.get('maintenance_head'):
-                    from .data_maintenance import read, record_timeout
+                    from .data_maintenance import record_timeout, timeout_checkpoint
                     run['checkpoint_timeout'] = True
-                    run['last_checkpoint'] = read('checkpoint-' + run['id'])
+                    run['last_checkpoint'] = timeout_checkpoint(run['id'])
                 run.update(phase='terminating', term_at=now)
                 store.put(run)  # Persist intent before sending any signal.
                 if run.get('checkpoint_timeout'):

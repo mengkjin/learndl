@@ -263,7 +263,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
                 inspect_timeouts(store, run_id=run_id)
                 wait = 1  # Retry verified termination until this session has exited.
         while members(run_record):
-            if hard_deadline is not None and time.time() >= hard_deadline:
+            if maintenance_head is not None or (hard_deadline is not None and time.time() >= hard_deadline):
                 from .runtime import inspect_timeouts
                 inspect_timeouts(store, run_id=run_id)
             time.sleep(1)  # Keep the execution lock while descendants remain.

@@ -16,6 +16,23 @@ update:
     min_workers: 2
   update_jobs_multithreading: false # computational intensive tasks are not suitable for multithreading
 
+maintenance_replay:
+  enabled: false
+  max_workers: 4
+  threads_per_worker: 1
+  reserve_cpu_cores: 4
+  reserve_memory_ratio: 0.25
+  max_workers_during_training: 2
+  dynamic_rebalance: true
+  profiles:
+    financial: 4
+    formula: 4
+    formula_minute: 2
+    correlations: 2
+    minute: 2
+    umr: 2
+    holding: 2
+
 factor_model_portfolio:
   creator:
     generator: 

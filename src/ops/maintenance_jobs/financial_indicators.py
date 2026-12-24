@@ -146,10 +146,11 @@ def _listing_changes(item, day, removed, added, current, *, reconcile_listings=F
     return changes
 
 
-def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listings=False):
+def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listings=False, calculated=None):
     name = factor.factor_name
     item = f'{name}/{day}'
-    calculated = factor.validate_value(factor(day), day, strict=True)
+    if calculated is None:
+        calculated = factor.validate_value(factor(day), day, strict=True)
     current = calculated.set_index('secid')[name]
     path = factor.target_path(day)
     with output_lock(path):

@@ -112,6 +112,17 @@ const words = {
   pending: ['待处理', 'Pending'], stopped: ['已停用', 'Stopped'],
   maintenanceNotices: ['近期通知与日志', 'Recent notices and logs'],
   maintenanceWork: ['断点进度', 'Checkpoint progress'],
+  replayWorkers: ['计算进程', 'Compute workers'],
+  replayCoverage: ['计时命中', 'Timing coverage'],
+  replayPeakMemory: ['进程峰值合计', 'Sum of worker memory peaks'],
+  replayRemaining: ['预计剩余', 'Estimated remaining'],
+  replayActivity: ['计算进程动态', 'Worker activity'],
+  replayEvents: ['近期计算告警', 'Recent worker warnings and errors'],
+  replay_starting: ['启动中', 'Starting'],
+  replay_preparing: ['准备输入', 'Preparing inputs'],
+  replay_calculating: ['计算中', 'Calculating'],
+  replay_parked: ['等待协调进程', 'Waiting for coordinator'],
+  replay_failed: ['计算失败', 'Worker failed'],
   checkpointCount: ['本轮断点数', 'Checkpoints this run'],
   lastConfirmed: ['最近确认项', 'Last verified item'],
   factor_values: ['因子值', 'Factor values'],
@@ -790,6 +801,45 @@ function maintenanceDetail(host, name, run) {
   }
   if (Number.isInteger(run.checkpoint_count)) {
     content.append(element('p', `${t('checkpointCount')} · ${run.checkpoint_count.toLocaleString()}`, 'muted'));
+  }
+  const replay = run.factor_replay;
+  if (replay) {
+    const duration = seconds => Number.isFinite(seconds) ? `${(seconds / 60).toFixed(1)} min` : '—';
+    const metrics = [
+      `${t('replayWorkers')} ${replay.workers}/${replay.limit}`,
+      `${t('replayCoverage')} ${(replay.coverage * 100).toFixed(0)}%`,
+      `${replay.throughput.toFixed(1)} ${t('factor_dates')}/s`,
+      `${t('replayPeakMemory')} ${(replay.peak_bytes / 2 ** 30).toFixed(1)} GiB`,
+      `${t('replayRemaining')} ${duration(replay.remaining_seconds)}`,
+    ];
+    content.append(element('p', metrics.join(' · ')));
+    const ranges = element('ul');
+    for (const range of replay.ranges) {
+      ranges.append(element('li', [`${range.first}–${range.last}`, range.date, duration(range.remaining_seconds)]
+        .filter(Boolean).join(' · ')));
+    }
+    content.append(ranges);
+  }
+  const activity = run.factor_replay_activity;
+  if (activity?.workers?.length) {
+    content.append(element('strong', t('replayActivity')));
+    const workers = element('ul');
+    for (const worker of activity.workers) {
+      workers.append(element('li', [`PID ${worker.pid}`, t(`replay_${worker.phase}`),
+        [worker.factor, worker.date].filter(Boolean).join('/')].filter(Boolean).join(' · ')));
+    }
+    content.append(workers);
+  }
+  if (activity?.events?.length) {
+    const events = businessDetails(host, name, 'factor-replay-events');
+    events.append(element('summary', `${t('replayEvents')} · ${activity.events.length}`));
+    const list = element('ul');
+    for (const event of activity.events) {
+      list.append(element('li', [event.level.toUpperCase(), `PID ${event.pid}`,
+        [event.factor, event.date].filter(Boolean).join('/'), event.message].filter(Boolean).join(' · ')));
+    }
+    events.append(list);
+    content.append(events);
   }
   if (run.notices?.length) {
     const notices = businessDetails(host, name, 'notices');
