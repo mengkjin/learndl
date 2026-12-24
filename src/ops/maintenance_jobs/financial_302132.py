@@ -13,6 +13,7 @@ from src.ops.nightly_factor_repair import Repair, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import show_progress
 from src.data.loader import INDI
+from src.data.loader.financial_data import frozen_financial_replay
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.util import DataBlock
 from src.proj import Logger, MACHINE, PATH
@@ -137,6 +138,7 @@ def _execute(db, guard, reserve):
     return 'complete', f'302132 verified {sum(map(len, dates.values()))} stored factor dates'
 
 
+@frozen_financial_replay()
 def run(guard, _slot: float) -> tuple[str, str]:
     """Resume the independent 302132 factor, statistics and DataBlock repair."""
     root = PATH.local / MACHINE.name / _REVISION

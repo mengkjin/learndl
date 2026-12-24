@@ -147,6 +147,13 @@ class FinancialHistoryGapsTest(unittest.TestCase):
             view = fin.IS.ttm('revenue', 20250101, 9)
         self.assertEqual(view.revenue.dropna().tolist(), [140., 180.])
 
+    def test_supplier_ebit_and_vendor_fcfe_do_not_fill_cumulative_gaps(self):
+        raw = _rows([20240331, 20240930], [20., 110.], field='ebit')
+        vendor = raw.rename(columns={'f_ann_date': 'ann_date', 'ebit': 'fcfe'})
+        with patch.object(fin.IS, 'gets', return_value=raw), patch.object(fin.INDI, 'gets', return_value=vendor):
+            self.assertTrue(pd.isna(fin.IS.acc('ebit', 20241001, 4).at[(1, 20240630), 'ebit']))
+            self.assertTrue(pd.isna(fin.INDI.acc('fcfe', 20241001, 4).at[(1, 20240630), 'fcfe']))
+
     def test_latest_composite_matches_report_period_when_a_basis_is_estimated(self):
         sales = _rows([20240331, 20240930], [20., 100.])
         gp = _rows([20240331, 20240630, 20240930], [5., 15., 35.], field='gross_margin',
@@ -215,6 +222,12 @@ class FinancialHistoryGapsTest(unittest.TestCase):
               patch.object(DATAVENDOR.ANALYST, 'get_trailing_reports', return_value=reports)):
             self.assertTrue(pd.isna(surprise.get_profit_outperform(20241031, 'sales').at[1]))
             np.testing.assert_allclose(surprise.get_profit_outperform(20241101, 'sales').to_numpy(), [12.5 / 130])
+            late = announcements.reset_index().assign(end_date=[20240331, 20240930]).set_index(fin._PIT_KEYS)
+            with patch.object(fin.IS, 'get_ann_dt', return_value=late):
+                self.assertTrue(surprise.get_profit_outperform(20241101, 'sales').dropna().empty)
+                with fin.frozen_financial_replay():
+                    np.testing.assert_allclose(surprise.get_profit_outperform(20241101, 'sales').to_numpy(),
+                                               [12.5 / 130])
 
     def test_forecast_base_must_be_a_reported_annual_result(self):
         raw = _rows([20221231, 20241231], [100., 120.])
@@ -231,7 +244,27 @@ class FinancialHistoryGapsTest(unittest.TestCase):
         with (patch.object(fin.IS, 'gets', return_value=raw),
               patch.object(fin.IS, 'get_ann_dt', return_value=announcements.set_index(fin._PIT_KEYS))):
             self.assertTrue(momentum_pead.get_profit_ann_dt(20250831).empty)
+            with fin.frozen_financial_replay():
+                self.assertEqual(momentum_pead.get_profit_ann_dt(20250831).date.to_list(), [20250801])
             self.assertEqual(momentum_pead.get_profit_ann_dt(20250901).date.to_list(), [20250801])
+
+    def test_pead_cache_separates_frozen_and_current_formula_in_both_orders(self):
+        from contextlib import nullcontext
+
+        calc = momentum_pead.PeadCalculator
+        self.addCleanup(calc._for_date.cache_clear)
+        with (patch.object(calc, 'calc_ann_cal', autospec=True) as calendar,
+              patch.object(calc, 'calc_pead_quotes')):
+            for order in [(True, False), (False, True)]:
+                calc._for_date.cache_clear()
+                instances = []
+                for frozen in order:
+                    with fin.frozen_financial_replay() if frozen else nullcontext():
+                        obj = calc.get(20250831)
+                        self.assertIs(calc.get(20250831), obj)
+                        instances.append(obj)
+                self.assertIsNot(*instances)
+            self.assertEqual(calendar.call_count, 4)
 
     def test_legacy_replay_context_isolates_cache_and_keeps_original_policy(self):
         raw = _rows([20240331, 20240930, 20241231], [10., 30., 80.])

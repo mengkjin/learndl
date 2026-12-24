@@ -152,6 +152,7 @@ class ReplayTest(unittest.TestCase):
 
         def inspect(guard, revision):
             self.assertEqual(financial_data._LEGACY_HISTORY.get(), revision == job._REVISION)
+            self.assertEqual(financial_data.uses_frozen_financial_replay(), revision == job._REVISION)
             raise InterruptedError
 
         with patch.object(job, '_run', side_effect=inspect) as replay:
@@ -159,6 +160,7 @@ class ReplayTest(unittest.TestCase):
                 with self.assertRaises(InterruptedError):
                     handler(self.guard, 0.)
                 self.assertFalse(financial_data._LEGACY_HISTORY.get())
+                self.assertFalse(financial_data.uses_frozen_financial_replay())
         self.assertEqual([call.args[1] for call in replay.call_args_list], [job._REVISION, job._HISTORY_REVISION])
 
     def test_new_history_revisits_every_stored_date_once_without_formula_or_priority_carryover(self):

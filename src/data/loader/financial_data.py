@@ -42,7 +42,8 @@ from .free_cash_flow import (
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
-    'strict_financial_history', 'uses_strict_financial_history', 'financial_disclosure_blocked',
+    'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay',
+    'uses_strict_financial_history', 'financial_disclosure_blocked',
     'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
 
@@ -65,6 +66,7 @@ _EXCLUDED_DATES = 'financial_history_exclusions'
 _LATEST_PERIODS = 'financial_latest_periods'
 _TRACE_LATEST_PERIODS: ContextVar[bool] = ContextVar('trace_financial_latest_periods', default=False)
 _LEGACY_HISTORY: ContextVar[bool] = ContextVar('legacy_financial_history', default=False)
+_FROZEN_REPLAY: ContextVar[bool] = ContextVar('frozen_financial_replay', default=False)
 # Other indicator levels (e.g. bps and leverage) have no YTD reset.
 _YTD_INDICATORS = frozenset((
     'profit_dedt', 'gross_margin', 'fcff', 'fcfe', 'ocfps', 'eps', 'diluted2_eps', 'revenue_ps',
@@ -72,6 +74,7 @@ _YTD_INDICATORS = frozenset((
 ))
 _FREE_CASH_FIELDS = frozenset(('fcf', 'fcff', 'fcfe'))
 _ESTIMABLE_INDICATORS = frozenset(('profit_dedt', 'gross_margin', 'ocfps'))
+_NO_FINANCIAL_INTERPOLATION = frozenset((*_INCOME_CHECKS, *_COMPUTED_EARNINGS, *_FREE_CASH_FIELDS))
 
 
 def _estimate_basis(table: str, field: str, method: QtrMethod) -> bool:
@@ -677,7 +680,7 @@ class FDataAccess(DateDataAccess):
                 df_acc.attrs[_DISCLOSURE_BLOCKED] = _BlockedKeys(df_acc.attrs[_PIT_BLOCKED])
             if estimate_basis:
                 df_acc = self._interpolate_flow_basis(df_acc)
-            elif not _LEGACY_HISTORY.get() and lastn > 1 and val != 'ebitda':
+            elif not _LEGACY_HISTORY.get() and lastn > 1 and val not in _NO_FINANCIAL_INTERPOLATION:
                 method = 'exact' if data_type == 'indicator' and val not in _YTD_INDICATORS else qtr_method
                 df_acc = self.value_interpolate(df_acc, method, year_only=year_only)
             df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
@@ -1291,6 +1294,22 @@ def strict_financial_history():
 def uses_strict_financial_history() -> bool:
     """Identify frozen replay and disclosure-only callers."""
     return _LEGACY_HISTORY.get()
+
+
+@contextmanager
+def frozen_financial_replay():
+    """Pin both input selection and dependent event formulas to the frozen ledger."""
+    token = _FROZEN_REPLAY.set(True)
+    try:
+        with strict_financial_history():
+            yield
+    finally:
+        _FROZEN_REPLAY.reset(token)
+
+
+def uses_frozen_financial_replay() -> bool:
+    """Identify calculations that share receipts with the earlier formula revision."""
+    return _FROZEN_REPLAY.get()
 
 
 @contextmanager

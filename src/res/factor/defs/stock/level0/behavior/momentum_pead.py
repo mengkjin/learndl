@@ -11,7 +11,7 @@ from typing import Literal , TypeAlias
 
 from src.proj import CALENDAR , Base
 from src.data import DATAVENDOR
-from src.data.loader.financial_data import strict_financial_history
+from src.data.loader.financial_data import strict_financial_history, uses_frozen_financial_replay
 from src.res.factor.calculator import MomentumFactor
 
 __all__ = [
@@ -34,7 +34,12 @@ def get_profit_ann_dt(date : int):
     # quarter cannot substitute for an unavailable announcement.
     with strict_financial_history():
         growth = DATAVENDOR.get_fin_yoy('npro@qtr', date, 4).iloc[:, 0]
-    ann_dt = ann_dt.loc[growth.reindex(ann_dt.index).gt(0), 'td_forward']
+    if uses_frozen_financial_replay():
+        growth = growth.dropna().groupby(level='secid').last()
+        positive = growth.reindex(ann_dt.index.get_level_values('secid')).gt(0).to_numpy()
+    else:
+        positive = growth.reindex(ann_dt.index).gt(0).to_numpy()
+    ann_dt = ann_dt.loc[positive, 'td_forward']
     ann_dt = ann_dt.reset_index('end_date', drop=True).rename('date')
     return ann_dt.reset_index(drop=False)
 
@@ -57,12 +62,12 @@ class PeadCalculator(Base.BoundLogger):
         with _pead_lock_keeper:
             lock = _pead_locks[date]
         with lock:
-            return cls._for_date(date)
+            return cls._for_date(date, uses_frozen_financial_replay())
 
     @classmethod
     @lru_cache(maxsize=2)
-    def _for_date(cls, date: int) -> PeadCalculator:
-        """Share quotes across factors without retaining every date of a historical repair."""
+    def _for_date(cls, date: int, _frozen_formula: bool) -> PeadCalculator:
+        """Share quotes only between queries with the same date and formula."""
         return cls(date)
 
     def calc_ann_cal(self):

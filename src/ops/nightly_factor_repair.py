@@ -28,7 +28,7 @@ from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, ch
 from src.data import DATAVENDOR
 from src.data.download.other_source.rcquant.sec_none_migration import sync_directory, write_frame
 from src.data.download.other_source.rcquant.storage import GIB, SpaceDeferred, check_space, frame_bytes
-from src.data.loader.financial_data import financial_observation_cache
+from src.data.loader.financial_data import financial_observation_cache, uses_frozen_financial_replay
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
@@ -222,7 +222,8 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
             else:
                 waiting.setdefault(day, []).append(factor.factor_name)
     show_progress(guard, 'factor_values', done, total, 'factor_dates')
-    workers = worker_limit(guard, profile, len(waiting))
+    # Spawned workers cannot inherit the frozen ledger's formula context.
+    workers = 1 if uses_frozen_financial_replay() else worker_limit(guard, profile, len(waiting))
     if isinstance(guard, Checkpoint) and workers > 1:
         def publish(value: Value) -> bool:
             if value.frame is None:

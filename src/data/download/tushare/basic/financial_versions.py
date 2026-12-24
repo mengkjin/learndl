@@ -75,6 +75,15 @@ def _events(table: str, day: int, request: _Request) -> pd.DataFrame:
         breakpoint=False, validate_page=validate, max_offset=100000, f_ann_date=str(day)).fetch()
 
 
+def _row_hashes(data: pd.DataFrame) -> list[int]:
+    # API pages infer numeric fields separately, including all-null columns.
+    identifiers = {'ts_code', 'end_date', 'ann_date', 'f_ann_date', 'comp_type', 'report_type',
+                   'end_type', 'update_flag'}
+    normalized = pd.DataFrame({key: data[key].astype('string') if key in identifiers else
+                               pd.to_numeric(data[key]).astype('float64') for key in data})
+    return sorted(pd.util.hash_pandas_object(normalized, index=False).tolist())
+
+
 def _matches(frame: pd.DataFrame, events: pd.DataFrame) -> bool:
     """Check full rows, including same-day corrections and candidate multiplicity."""
     if not set(events.columns).issubset(frame):
@@ -84,31 +93,29 @@ def _matches(frame: pd.DataFrame, events: pd.DataFrame) -> bool:
     if len(actual) != len(events):
         return False
 
-    def hashes(data: pd.DataFrame) -> list[int]:
-        # API pages infer numeric fields separately, including all-null columns.
-        identifiers = {'ts_code', 'end_date', 'ann_date', 'f_ann_date', 'comp_type', 'report_type',
-                       'end_type', 'update_flag'}
-        normalized = pd.DataFrame({key: data[key].astype('string') if key in identifiers else
-                                   pd.to_numeric(data[key]).astype('float64') for key in data})
-        return sorted(pd.util.hash_pandas_object(normalized, index=False).tolist())
-
-    return hashes(actual) == hashes(events)
+    return _row_hashes(actual) == _row_hashes(events)
 
 
 def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -> bool:
     path = DB.DBPath('financial', table).path_exact(period)
     before = path.stat() if path.exists() else None
+    matching = False
+    stored = pd.DataFrame()
     if before is not None:
         stored = Load.df(path, key_column=None)
-        if _matches(stored, events):
+        matching = _matches(stored, events)
+        if matching:
             # A type 5 row can arrive later than its corresponding type 1 restatement.
             revised = events.loc[events.ann_date.astype(str).lt(events.f_ann_date.astype(str))]
-            earliest = pd.to_numeric(stored.f_ann_date, errors='coerce').groupby(stored.ts_code).min()
+            originals = stored.loc[stored.report_type.astype(str).eq('5')]
+            earliest = pd.to_numeric(originals.f_ann_date, errors='coerce').groupby(originals.ts_code).min()
             if revised.ts_code.map(earliest).lt(pd.to_numeric(revised.f_ann_date)).all():
                 return False
     frame = fetch_snapshot(table, period, request)
     if not _matches(frame, events):
         raise ValueError(f'{table}/{period}: report period inconsistent with actual disclosure feed')
+    if matching and set(frame.columns).issubset(stored) and _row_hashes(frame) == _row_hashes(stored[frame.columns]):
+        return False
     if not publish_period(table, period, frame, expected=before, expect_absent=before is None):
         raise RuntimeError(f'{table}/{period}: concurrent disclosure refresh, retry required')
     return True

@@ -19,7 +19,7 @@ from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, 
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
-from src.data.loader.financial_data import strict_financial_history
+from src.data.loader.financial_data import frozen_financial_replay
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
@@ -703,7 +703,7 @@ def _run(guard, revision):
 
 def run(guard, _slot: float) -> tuple[str, str]:
     """Finish the original frozen replay with its original history policy."""
-    with strict_financial_history():
+    with frozen_financial_replay():
         return _run(guard, _REVISION)
 
 

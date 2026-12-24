@@ -71,9 +71,11 @@ def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str
 
 
 def run_formula_repair(guard, slot: float) -> tuple[str, str]:
+    from src.data.loader.financial_data import frozen_financial_replay
     from src.ops.nightly_factor_repair import factor_formula_repair
 
-    return factor_formula_repair(guard, slot, _disk_reserve_gib())
+    with frozen_financial_replay():
+        return factor_formula_repair(guard, slot, _disk_reserve_gib())
 
 
 def _rcquant_alt_minutes(guard: Callable[[], None], slot: float, *, revision: str | None = None) -> tuple[str, str]:

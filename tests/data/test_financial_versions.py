@@ -114,6 +114,33 @@ class VersionsTest(unittest.TestCase):
             self.assertEqual(self.refresh(20230701), 0)
             publish.assert_called_once()
 
+    def test_earlier_default_is_not_a_receipt_for_the_original(self):
+        self.current = pd.concat([_filing('20210115', value=175000000.), self.current], ignore_index=True)
+        original = self.original
+        self.original = original.iloc[:0]
+        Save.df(self.current.assign(secid=976), self.path)
+        with (patch.object(DB, 'DBPath', return_value=self.table),
+              patch.object(versions, 'publish_period', return_value=True) as publish):
+            self.assertEqual(self.refresh(), 0)
+            publish.assert_not_called()
+            self.original = original
+            self.assertEqual(self.refresh(20230701), 1)
+            Save.df(publish.call_args.args[2], self.path)
+            self.assertEqual(self.refresh(20230702), 0)
+            publish.assert_called_once()
+
+    def test_matching_event_cannot_hide_a_lost_verified_original(self):
+        old = pd.concat([self.current, self.original.assign(ts_code='000002.SZ')]).assign(secid=[976, 2])
+        Save.df(old, self.path)
+        snapshot = self.current.assign(secid=976)
+        with (patch.object(DB, 'DBPath', return_value=self.table),
+              patch.object(versions, 'fetch_snapshot', return_value=snapshot),
+              patch.object(DB, 'save') as save):
+            with self.assertRaisesRegex(ValueError, 'previously verified original'):
+                self.refresh()
+            save.assert_not_called()
+            self.assertNotIn('through', PATH.read_json(self.cursor))
+
     def test_disclosure_filter_and_complete_period_must_agree(self):
         with self.assertRaises(ValueError):
             versions._events('income', 20230629, lambda offset, limit, **kw: self.current.iloc[offset:offset + limit])

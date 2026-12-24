@@ -7,7 +7,7 @@ import numpy as np
 from typing import Literal , TypeAlias
 
 from src.data import DATAVENDOR
-from src.data.loader.financial_data import strict_financial_history
+from src.data.loader.financial_data import strict_financial_history, uses_frozen_financial_replay
 from src.res.factor.calculator import SurpriseFactor
 
 __all__ = [
@@ -52,7 +52,8 @@ def get_profit_outperform(date : int , val : OutperformValue):
     with strict_financial_history():
         profit = DATAVENDOR.get_fin_hist(is_col, date, 2, new_name='profit')
     # Match disclosure dates to the exact reporting periods, even for late filings.
-    anndt = DATAVENDOR.IS.get_ann_dt(date, 0).reindex(profit.index)
+    anndt = DATAVENDOR.IS.get_ann_dt(date, 0)
+    anndt = anndt.groupby('secid').tail(2) if uses_frozen_financial_replay() else anndt.reindex(profit.index)
     profit = profit.reset_index()
 
     anndt['num'] = anndt.groupby('secid').cumcount().astype(str)
