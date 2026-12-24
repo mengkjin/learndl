@@ -31,6 +31,8 @@ Choose a remedy from the observed cause. Activation recomputation can reduce ten
 
 ## Entry points and model contracts
 
+After manual or automated debugging, follow [training recovery checks](../../../doc/workflows/training_run.md#训练故障修复后的验收). Confirm the original build, fit and detailed tests separately, including actual retry and results. When only testing remains, pin the existing build and use stage 2 within authorization. Keep unresolved entries open.
+
 - Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
 - For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments. Resume a retired worklist fit only through its matching maintenance ticket. Keep archive paths outside schedule discovery.
 - Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/runtime/config/config.py`.

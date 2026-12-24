@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -41,6 +42,7 @@ async def exercise(scenario: str, mutation: str = '') -> Trace:
     requests: Counter[str] = Counter()
     writes: Counter[str] = Counter()
     finished: dict[str, float] = {}
+    peers_published = asyncio.Event()
     overlap = 0
     names = ['bse', 'sse', 'szse']
     tasks = []
@@ -54,7 +56,13 @@ async def exercise(scenario: str, mutation: str = '') -> Trace:
             peak[name] = max(peak[name], active[name])
             overlap = max(overlap, sum(n > 0 for n in active.values()))
             try:
-                await asyncio.sleep(.018 if name == 'bse' and scenario == 'slow' else .002)
+                if name == 'bse' and scenario == 'slow':
+                    # Hold BSE until both peers publish. Bound the wait so a serial driver
+                    # can finish and fail the overlap and publication-order assertions.
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(peers_published.wait(), timeout=.5)
+                else:
+                    await asyncio.sleep(.002)
                 if name == 'bse' and scenario == 'failure':
                     raise TimeoutError('offline')
                 return []
@@ -66,6 +74,8 @@ async def exercise(scenario: str, mutation: str = '') -> Trace:
                 return
             writes[name] += 1
             finished[name] = asyncio.get_running_loop().time() - start
+            if 'sse' in finished and 'szse' in finished:
+                peers_published.set()
 
         return SimpleNamespace(title=f'{name}/{day}', start=day, end=day, exchange=name, url=name,
                                fetch_payload_async=fetch, persist_payload=publish, exporter=Mock())

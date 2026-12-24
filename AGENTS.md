@@ -64,7 +64,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Report durable stage completion with `maintenance_stages.stage`; use `progress` for cumulative persisted work in long stages. Keep report identities stable when extending a historical date range.
 
 ## Model training
-- 自动更新非生产模型前检查 `non_production_updates.exclude_modules` 与构建的正式 fit 完成凭据。[华泰 MASTER](doc/modules/ht_master.md) 默认手动启动。修复训练异常后逐项核查失败的 worklist 和重试资格，见[首次训练与更新](doc/workflows/training_run.md#非生产模型的首次训练与更新)。
+- 自动更新非生产模型前检查 `non_production_updates.exclude_modules` 与构建的正式 fit 完成凭据。[华泰 MASTER](doc/modules/ht_master.md) 默认手动启动。手动和自动 Debug 修复训练异常后按[训练验收](doc/workflows/training_run.md#训练故障修复后的验收)逐构建核实原工单、fit、测试、重试资格和实际启动结果。仅缺测试时锁定原构建补测，禁止直接重置含训练的清单。未恢复须跟踪。
 - [FactorSeq 跟踪配置](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)须等待对应的数据块验收。旧工作清单中已暂停的训练只凭匹配票据续跑，归档目录不参与新任务发现。
 - 通过[模型管理工单](runs/artifact_exchange/README.md#服务器模型管理工单)按构建指纹管理停更、归档、作废与删除。完整恢复后默认停更。作废不可恢复，保留删除凭据，避免旧同步包重建副本。
 - Entry: `ModelAPI.schedule_model(schedule_name)` — schedule configs live in `configs/schedule/current/`.

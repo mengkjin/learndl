@@ -12,8 +12,10 @@ from src.api.task_monitor.remote_transport import task_key
 from src.ops.debug_knowledge.audit import audit
 from src.ops.debug_knowledge.gates import Assessment, Risk, Trial, decision, fingerprint
 from src.ops.debug_knowledge.pipeline import KnowledgeStore, write_jsonl
+from src.ops.debug_knowledge.routing import diagnose
 from src.ops.debug_knowledge.scope import Scope, inspect_candidate
 from src.ops.debug_knowledge.shadow import classify, collect, compare, compare_batch, observe
+from src.ops.debug_knowledge.shadow_history import freeze, rollup
 
 __all__ = ['GateTest', 'ObservationTest']
 
@@ -232,6 +234,148 @@ class ObservationTest(TestCase):
         self.tasks[1].pop('launch')
         (self.host / 'index.json').write_text(json.dumps(dict(tasks=self.tasks, host='test')))
         self.assertEqual(self.read()[0][0]['identity'], 'incomplete')
+
+    def test_training_fix_requires_original_test_and_retry_evidence(self):
+        self.add('test', 'get_quote_ret\nValueError: cannot reindex on an axis with duplicate labels')
+        self.add('other', 'other model completed', 'complete', end=30)
+        path = self.base / 'cases'
+        group, = classify(self.read()[0], path)
+        self.assertEqual(group['risk'], 'R3')
+        self.assertEqual(group['recovery'], '未验收')
+        self.assertIn('补测', group['acceptance'])
+        self.assertIn('实际启动', group['acceptance'])
+        self.assertIn('stage=2', str(diagnose(path, '训练测试失败')['分流指引']))
+
+    def test_equal_size_listing_swap_is_high_risk_and_wait_is_not_cause(self):
+        message = ('fit/holding changed during publication\nRuntimeError: financial_replay: '
+                   'anndt_phigh/20251205 original partition also lacks listed securities')
+        self.add('a', message)
+        self.add('b', message, end=27)
+        rows = self.read()[0]
+        rows.append(dict(rows[0], id='mail', source='mail', status='unknown', text=message.splitlines()[1]))
+        groups = classify(rows, self.base / 'cases')
+        subjects = {r['title']: r for r in rollup(groups)}
+        event = subjects['财务回放缺证券']
+        self.assertEqual(event['counts'], {'task': 2, 'mail': 1})
+        self.assertEqual(event['stops'], 2)
+        self.assertEqual(event['risk'], 'R3')
+        self.assertEqual(subjects['持仓发布等待']['stops'], 0)
+        self.assertTrue(all(g['route'] == '仅建议方向' for g in groups))
+        self.assertTrue(all(g['recovery'] == '未验收' for g in groups))
+
+    def test_stock_differences_are_directional_even_on_nonfailed_tasks(self):
+        pattern = 'Financial replay pending | liab_equ/20241231 incomplete financial replay universe '
+        self.add('a', pattern + '(unexplained exits=[], entries=[1391]) | attempt=1', 'paused')
+        self.add('b', pattern + '(1 missing, sample=[600898])', 'complete')
+        self.add('c', pattern + '(unexplained exits=[603388], entries=[688795])', 'complete')
+        self.add('d', pattern + 'after checking listings', 'complete')
+        groups = classify(self.read()[0], self.base / 'cases')
+        self.assertEqual(len(groups), 4)
+        self.assertTrue(all(g['risk'] == 'R3' and list(g['roles'].values()) == ['分区待处理'] for g in groups))
+        by_scope = {g['scope'].split('|', 1)[1]: g['blocker'] for g in groups}
+        self.assertIn('原分区缺', by_scope['exits=[]|entries=[1391]'])
+        self.assertIn('重算缺', by_scope['[600898]'])
+        self.assertIn('重算缺', by_scope['exits=[603388]|entries=[688795]'])
+        self.assertIn('原分区缺', by_scope['exits=[603388]|entries=[688795]'])
+
+    def test_an_earlier_error_does_not_suppress_unrelated_final_exception(self):
+        self.add('a', 'ValueError: factor/20250101 original partition also lacks listed securities\n'
+                 'RuntimeError: unrelated failure')
+        groups = {g['title']: g for g in classify(self.read()[0], self.base / 'cases')}
+        self.assertIn('unrelated failure', groups['未归类失败']['scope'])
+        self.assertEqual(list(groups['财务回放缺证券']['roles'].values()), ['线索'])
+
+    def test_start_line_exemption_requires_success_and_preserves_subsequent_errors(self):
+        msg = '26-12-23 14:03:14|CRITICAL  |: Training schedule model list example started'
+        self.add('normal', msg, 'complete')
+        self.add('warning', msg + '\nERROR: missing report', 'complete')
+        self.add('failed', msg, 'error')
+        self.add('different', msg + ' with errors', 'complete')
+        self.add('gap', msg, 'complete')
+        rows = self.read()[0]
+        next(row for row in rows if row['id'] == task_key('gap'))['complete'] = False
+        groups = classify(rows, self.base / 'cases')
+        self.assertEqual({i for g in groups for i in g['attempts']},
+                         {task_key(n) for n in ('warning', 'failed', 'different', 'gap')})
+        self.assertIn('ERROR: missing report', [g['scope'] for g in groups])
+
+    def test_group_by_business_day_without_losing_provenance_or_other_hosts(self):
+        self.add('a', 'master_daily unavailable at 20261222', 'complete')
+        row = self.read()[0][0]
+        task = dict(row, task='daily_update')
+        rows = [task, dict(task, id='second', task='daily_update_force', version='0.8.4'),
+                dict(task, id='mail', source='mail'), dict(task, id='remote', host='other'),
+                dict(task, id='next', text='master_daily unavailable at 20261223')]
+        groups = classify(rows, self.base / 'cases')
+        subjects = rollup(groups)
+        self.assertEqual(len(groups), 5)
+        self.assertEqual(len(subjects), 3)
+        self.assertEqual(subjects[0]['counts'], {'task': 2, 'mail': 1})
+        self.assertEqual(len(subjects[0]['groups']), 3)
+
+    def test_legacy_first_judgment_retains_original_risk_and_unknown_hints(self):
+        self.add('a', 'RuntimeError: financial_replay: factor/20251205 original partition also lacks listed securities')
+        rows = self.read()[0]
+        path = self.base / 'cases'
+        groups = classify(rows, path)
+        legacy = self.base / '20261222T064107680640Z'
+        start = '2026-12-22T06:21:47+00:00'
+        write_jsonl(legacy / 'summary.json', [dict(start=start, human=dict(total=1), sources=dict(task=1))])
+        write_jsonl(legacy / 'runs.jsonl', rows)
+        write_jsonl(legacy / 'groups.jsonl', [dict(id='old', title='未归类失败', scope=rows[0]['text'],
+                    risk='R2', route='只读取证', revision='v1', attempts=[rows[0]['id']], similar=[])])
+        first, _ = freeze(self.base / '20261224T060250783555Z', start, groups, {r['id']: r for r in rows}, path)
+        self.assertEqual(first[0]['risk'], 'R2')
+        self.assertIsNone(first[0]['knowledge'])
+        self.assertIsNone(first[0]['avoid'])
+        self.assertIsNone(first[0]['leads'])
+        self.assertEqual(groups[0]['first_revisions'][rows[0]['id']], 'v1')
+        self.assertEqual(groups[0]['risk'], 'R3')
+
+    def test_first_judgment_survives_knowledge_refresh_and_new_evidence(self):
+        store = KnowledgeStore.local()
+        store.root = self.base / 'private'
+        self.add('a', 'Announcement update incomplete', 'complete')
+        row = self.read()[0][0]
+        module = 'src.ops.debug_knowledge.shadow.'
+        folder = store.root / 'phase2' / 'observation'
+        start = '2026-12-22T01:00:00-05:00'
+        write_jsonl(store.root / 'daily.json', [dict(pending=[dict(id='open', gap='待原构建详细测试'),
+                                                              dict(id='other', gap='待发布')])])
+        with (patch(module+'Config.load') as config, patch(module+'TaskArchive'), patch(module+'TASK_LOGS'),
+              patch(module+'collect', side_effect=lambda *args: ([row.copy()], [])), patch(module+'time.time') as clock):
+            config.return_value.results = self.base
+            clock.return_value = 1798005600
+            a = observe(store, hours=336, since=start)
+            self.assertEqual(a['training_follow_up'], ['open'])
+            file = folder / a['batch'] / 'groups.jsonl'
+            before = file.read_bytes()
+            group = json.loads(before)
+            write_jsonl(folder / 'human.jsonl', [dict(revision=group['revision'], risk='R3', route='仅建议方向')])
+            write_jsonl(store.root / 'cases.jsonl', [dict(id='next', title='公告分区未齐', level='L1')])
+            clock.return_value += 30
+            b = observe(store, hours=336, since=start)
+            self.assertNotEqual(a['knowledge'], b['knowledge'])
+            self.assertEqual(b['changes']['hints_only'], 1)
+            self.assertEqual(b['changes']['revised'], 0)
+            self.assertEqual(b['human']['compared'], 1)
+            row.update(digest='new', text='Announcement update incomplete\nnew evidence')
+            clock.return_value += 30
+            c = observe(store, hours=336, since=start)
+            self.assertEqual(c['changes']['revised'], 1)
+            self.assertEqual(file.read_bytes(), before)
+            first = json.loads((folder / c['batch'] / 'first.jsonl').read_text())
+            self.assertEqual(first['batch'], a['batch'])
+            self.assertEqual(first['leads'], [])
+            stats = compare_batch(store.root, c['batch'])
+            self.assertEqual(stats['compared'], 0)
+            self.assertEqual(stats['first']['underestimated'], 1)
+            clock.return_value += 30
+            other = observe(store, hours=336, since='2026-12-22T02:00:00-05:00')
+            self.assertEqual(other['changes']['new_runs'], 1)
+            (folder / c['batch'] / 'first.jsonl').unlink()
+            with self.assertRaises(ValueError):
+                compare_batch(store.root, c['batch'])
 
     def test_fixed_window_catches_late_records_and_stops_at_fourteen_days(self):
         store = KnowledgeStore.local()

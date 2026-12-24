@@ -66,7 +66,7 @@ and resume. Preserve unknown, dirty and conflicting identities through archival.
 
 Recheck automatic update eligibility for queued retries and resumes. A build pause applies only to automatic non-production updates. See [model management](../../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
-For a failed worklist fit, verify the configuration revision and retry eligibility after the fix. Reset only the affected schedules. Non-production updates require a completed fit on the selected build. Check `non_production_updates.exclude_modules` as well as exact model exclusions. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
+After a training fix check the original revision, build fingerprint, fit and test receipts, retry eligibility, actual start and completion. For a completed fit with missing detailed tests, recommend pinned test-only recovery. Never reset a fit-and-test entry just to get a test. Non-production updates require a completed fit on the selected build. Check `non_production_updates.exclude_modules` as well as exact model exclusions. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
 
 - Daily/weekly/RCQuant lanes are independent; automatic research is single-lane
   across its full process lifecycle. Consult `channels.py` for maintenance scope.

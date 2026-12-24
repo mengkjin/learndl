@@ -279,9 +279,14 @@ See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服
 
 只有估算时间或缺少完成证据时，自动更新跳过该构建，候选缓存按小时复查。读取证据发生异常时延后检查，保留维护续跑票据。恢复后分别核查 fit、测试和 worklist 的结果。
 
-修复训练脚本错误后，如果配置版本相同，逐项核对失败任务并用
-`.venv/bin/python -m src.ops.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复调度资格。
-重置保留历史，下一次执行沿用该项的 `resume` 设置。参见[空闲训练调度](../../configs/automation/README.md#idle-worklist-training)。
+### 训练故障修复后的验收
+
+手动和自动 Debug 均须逐项留证。代码修复、原构建成功、工单关闭和自动更新资格分别判定。
+
+1. 按原 worklist、修订、模型名、构建名和指纹核对失败阶段、正式 fit 完成凭据、测试范围和报告。核查重试资格、排队与实际启动。普通脚本错误不会因代码部署自动重试。同指纹的停更限制非生产自动更新，手工操作及 worklist 单独判断。
+2. 正式 fit 完整、仅缺详细测试时，优先锁定原构建补测。执行须在授权范围内，沿用原日期、模式、生命周期及配置，使用 `stage: 2`、`resume: true`、`resume_build` 和 `short_test: false`。指纹、节点或配置不匹配时停下核实，禁止退回新建构建。基础测试通过不能代替详细测试。
+3. 仅当原入口的阶段和恢复参数适用、确需重新执行且已获授权时，才用 `.venv/bin/python -m src.ops.scheduling.idle_worklist reset SCHEDULE_NAME` 恢复该项调度资格。重置保留历史，沿用原参数。`stage: 0` 配合 `resume: false` 可能重新训练。参见[空闲训练调度](../../configs/automation/README.md#idle-worklist-training)。
+4. 按构建确认补测运行 ID、成功终态、报告与原失败路径。独立补测保留原工单失败历史，单列验收证据，不能伪造原运行成功。未启动、缺产物或仍被阻断时保留跨日追踪，并说明缺什么、为什么没启动及下一步。不得自动解除停更。
 
 ## 将已有模型对齐到同一交易日
 
