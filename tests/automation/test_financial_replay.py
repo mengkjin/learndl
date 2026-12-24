@@ -137,6 +137,14 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(by_id['financial_replay'].revision, job._REVISION)
         self.assertEqual(by_id['financial_history_replay'].revision, job._HISTORY_REVISION)
         self.assertNotEqual(job._REVISION, job._HISTORY_REVISION)
+        old_stages = by_id['financial_replay'].stages or {}
+        new_stages = by_id['financial_history_replay'].stages or {}
+        self.assertEqual(old_stages['income_review']['revision'], 'v4')
+        self.assertEqual(old_stages['values']['revision'], 'v1')
+        self.assertEqual(new_stages['pit_review']['revision'], 'v1')
+        self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
+        self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
+                         dict.fromkeys(('income_review', 'values', 'components'), 'v2'))
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):

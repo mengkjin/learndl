@@ -310,7 +310,11 @@ counts. Never inherit prior single-slice receipts for this pass.
 `financial_history_replay` uses `financial_history_replay_v1/progress.sqlite`
 and an independent history contract. Review the 471 disclosure keys and
 priority comparisons, then compare stored dates from inception, excluding
-completed priority comparisons. Check the changed partitions, CNE5 stages,
+completed priority comparisons under the same formula revision. The cumulative
+flow basis and enhanced EP change advance the history replay's `income_review`,
+`values` and `components` stage revisions. Dependents inherit those revisions.
+PIT disclosure checks and the independent FCFE stage retain their receipts.
+Check the changed partitions, CNE5 stages,
 statistics, blocks and the [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
 Only changed outputs propagate. Preserve the original database and backups.
 

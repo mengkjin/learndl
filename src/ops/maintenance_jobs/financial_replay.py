@@ -35,7 +35,7 @@ __all__ = ['run', 'run_history']
 
 _REVISION = 'financial_replay_v1'
 _HISTORY_REVISION = 'financial_history_replay_v1'
-_HISTORY_CONTRACT = 'pit_versions_isolated_gaps_v1'
+_HISTORY_CONTRACT = 'pit_cumulative_basis_v2'
 _INCOME_REVIEW_START = {
     'lpnp': 20180428,
     'ratio_cash': 20220429,
