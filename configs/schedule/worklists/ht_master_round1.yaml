@@ -1,0 +1,20 @@
+min_code_version: '0.8.4'
+after_maintenance: ht_master_backfill
+
+fit:
+  - ht_master/htm_pv1
+  - ht_master/htm_pv5
+  - ht_master/htm_pv20
+  - ht_master/htm_a158_gru
+  - ht_master/htm_a158_master
+  - ht_master/htm_mf93_gru
+  - ht_master/htm_mf93_master
+  - ht_master/htm_f64_gru
+  - ht_master/htm_f64_master
+
+mode: full
+end: 20261223
+stage: 0
+short_test: false
+resume: true
+force: false

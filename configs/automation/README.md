@@ -1711,7 +1711,7 @@ RL 实验、非生产模型更新的顺序调度。
 `model_date × model_num` 在权重及节点清单持久化后也检查请求。Setup 和 Data 的内存数据会在恢复时重新准备。
 非 production 追赶完成 Fit 后让出时，从测试阶段续跑。
 
-`non_production_updates.exclude_modules` 按模型模块名排除各编号目录，默认排除只手动更新的[华泰 MASTER](../../doc/modules/ht_master.md)。显式手动训练仍可用。
+`non_production_updates.exclude_modules` 按模型模块名排除各编号目录，默认排除由独立首轮 worklist 启动的[华泰 MASTER](../../doc/modules/ht_master.md)。显式手动训练仍可用。
 
 `non_production_updates.include_short_test` 默认为 `false`。已有 short-test 自动请求和维护续跑票据
 按资格变更取消。后续重新打开开关时，工作由新一轮扫描发现。手工调用继续接受明确指定的模型。

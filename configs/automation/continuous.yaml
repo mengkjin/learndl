@@ -140,3 +140,8 @@ tasks:
     handler: src.ops.maintenance_jobs.alpha158:run
     stages:
       values: {revision: v1}
+  - id: ht_master_backfill
+    revision: ht_master_panels_v1
+    handler: src.ops.maintenance_jobs.ht_master:run
+    stages:
+      panels: {revision: v1}

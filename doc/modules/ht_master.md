@@ -2,7 +2,7 @@
 
 这套实验检验自建信号能找回多少华泰的截面排序、头部持仓与组合增量。研究依据为[华泰 2025 年 2 月 21 日报告公开副本](https://www.scribd.com/document/973651561/华泰证券-金工深度研究-与时偕行-Ai模型如何应对数据漂移-250221)图表 27–34、53–56、59 和[华泰金工署名转载](https://www.53ai.com/news/AIjinrong/2025030152679.html)。公开材料没有确认 SQL 表 `huatai.master_combined` 对应哪一版模型。这里以九路等权方案为研究假设，原表只进入评估。
 
-全部入口均需手动调用。无 worklist、日更任务、生产注册或交易配置改动。[自动更新策略](../../configs/preference/model.yaml)通过 `non_production_updates.exclude_modules` 排除 `ht_master`，包括后续种子的编号目录。[原 MASTER](master.md) 继续使用原有输入与权重。
+首轮由 [ht_master_round1](../../configs/schedule/worklists/ht_master_round1.yaml) 安排九路 seed 42 训练，要求 v0.8.4，并等待 `ht_master_backfill` 按月完成 2010-01-04 至 2026-12-23 的六张输入表。清单采用完整预算，训练和测试截止 2026-12-23。后续扩种子及回放使用手动入口。[自动更新策略](../../configs/preference/model.yaml)通过 `non_production_updates.exclude_modules` 排除 `ht_master` 的编号目录。
 
 ## 运行顺序
 
