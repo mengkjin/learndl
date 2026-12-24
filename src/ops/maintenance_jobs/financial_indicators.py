@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+import math
 import sqlite3
 from typing import Literal
 
@@ -102,7 +103,12 @@ class ReplayUniverseError(ValueError):
     """A reproducible security-set mismatch, detected before writing."""
 
 
-def _listing_changes(item, day, removed, added, current):
+# Individually reviewed omissions outside the normal first-day rule.
+# Map partition to (security, actual listing date, exchange), never to a factor value.
+_REVIEWED_ENTRIES = {'liab_equ/20241231': (1391, 20241230, 'SZSE')}
+
+
+def _listing_changes(item, day, removed, added, current, *, reconcile_listings=False):
     """Verify both sides even when the partition row count did not change."""
     desc = DB.load('information', 'description', missing_ok=False)
     rows = desc.loc[desc.secid.isin(removed.union(added)), ['secid', 'list_dt', 'delist_dt', 'exchange_name']]
@@ -116,15 +122,22 @@ def _listing_changes(item, day, removed, added, current):
     valid = ~rows.secid.duplicated(keep=False) & rows.exchange_name.isin(['SSE', 'SZSE', 'BSE'])
     today = pd.Timestamp(str(day))
     exits = rows.loc[valid & listed.lt(delisted) & delisted.le(today) & rows.secid.isin(removed)]
-    entries = rows.loc[valid & listed.eq(today) & (delisted.gt(today) | rows.delist_dt.eq(99991231))
-                       & rows.secid.isin(added)]
+    active = valid & (delisted.gt(today) | rows.delist_dt.eq(99991231)) & rows.secid.isin(added)
+    entries = rows.loc[active & listed.eq(today)]
+    reviewed = _REVIEWED_ENTRIES.get(item) if reconcile_listings else None
+    if reviewed and not len(removed) and added.tolist() == [reviewed[0]] and entries.empty:
+        secid, listing, exchange = reviewed
+        value = current.at[secid]
+        if pd.notna(value) and math.isfinite(value):
+            entries = rows.loc[active & listed.eq(pd.Timestamp(str(listing))) & listed.lt(today)
+                               & rows.exchange_name.eq(exchange)]
     unresolved = removed.difference(exits.secid)
     unexpected = added.difference(entries.secid)
     if len(unresolved) or len(unexpected):
         raise ReplayUniverseError(f'{item} incomplete financial replay universe '
                                   f'(unexplained exits={unresolved[:8].tolist()}, entries={unexpected[:8].tolist()})')
     expected = pd.Index(DATAVENDOR.secid(day))
-    if expected.empty or not expected.is_unique or len(current) != len(expected) or not expected.isin(current).all():
+    if expected.empty or not expected.is_unique or len(current) != len(expected) or not expected.isin(current.index).all():
         raise ReplayUniverseError(f'{item} incomplete financial replay universe after checking listings')
     changes = {}
     for key, frame, column in [('delisted', exits, 'delist_dt'), ('listed', entries, 'list_dt')]:
@@ -160,7 +173,7 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
             # A targeted filing update is valid only on a stable universe.
             # Use the already calculated full result for a listing transition.
             cross_section = True
-            changes = _listing_changes(item, day, removed, added, current.index)
+            changes = _listing_changes(item, day, removed, added, current, reconcile_listings=reconcile_listings)
             original = original.loc[~original.secid.isin(removed)].reset_index(drop=True)
             if len(added):
                 # Use the actual strict result, including a legitimate first-day NaN.
@@ -174,6 +187,8 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
         previous = original.loc[mask, name]
         updated = selected.map(current)
         same = previous.eq(updated).fillna(False) | (previous.isna() & updated.isna())
+        if any(date != day for date in changes.get('listed', {}).values()) and not same.all():
+            raise ReplayUniverseError(f'{item} reviewed listing gap also changes existing values')
         if changes or not same.all():
             original.loc[mask, name] = updated
             validated = factor.validate_value(original, day, strict=True)

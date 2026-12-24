@@ -49,6 +49,53 @@ def _identity(path):
     return [stat.st_dev, stat.st_ino, stat.st_mtime_ns]
 
 
+def _live_block(live, key, frame):
+    if live.suffix == '.mmap':
+        return DataBlock(ArrayMemoryMap(live).view(),
+                         **ArrayMemoryMap.load(live, values=False, index=True)['index'])
+    return DataBlock.load_preprocess(key, frame=frame)
+
+
+def _verified_empty_dates(live, identity, frame, processor, groups, candidates, hooks, evidence):
+    """Keep only published all-NaN holding dates independently reproduced in a wider slice."""
+    with DataBlock.preprocess_lock('holding', frame):
+        if _identity(live) != identity:
+            return []
+        block = _live_block(live, 'holding', frame)
+    verified = []
+    for (month, _), days in groups.items():
+        selected = sorted(candidates.intersection(days))
+        if not selected:
+            continue
+        positions = np.flatnonzero(np.isin(block.date, selected))
+        if not len(positions) or not block.values[:, positions].isnan().all():
+            continue
+        hooks.checkpoint(f'{frame}/holding/verify_empty/{month}')
+        wider = processor.pre_process(days[0], days[-1])
+        if (wider.empty or not np.array_equal(wider.date, days)
+                or not np.array_equal(wider.feature, block.feature) or wider.shape[2] != block.shape[2]):
+            continue
+        dates = block.date[positions]
+        if wider.values[:, np.isin(wider.date, selected)].isnan().all():
+            evidence[month] = wider
+            verified.extend(map(int, dates))
+    return verified
+
+
+def _matches_month(values, coords, wider: DataBlock) -> bool:
+    """Compare the staged slice, including resumed copies, with the independent monthly result."""
+    if (not np.array_equal(coords['feature'], wider.feature) or values.shape[2] != wider.shape[2]
+            or not np.isin(wider.secid, coords['secid']).all()
+            or len(np.unique(wider.secid)) != len(wider.secid)):
+        return False
+    present = np.isin(wider.date, coords['date'])
+    if not present.all() and not wider.values[:, ~present].isnan().all():
+        return False
+    positions = np.searchsorted(coords['date'], wider.date[present])
+    aligned = wider.align_secid(coords['secid'])
+    return np.array_equal(values[:, positions], aligned.values[:, present].numpy(), equal_nan=True)
+
+
 def _preserve_live(job, frame, key, base, bounds, live, repair_dates=None):
     """Snapshot published dates outside the repair selection in bounded slices."""
     if not live.exists():
@@ -57,11 +104,7 @@ def _preserve_live(job, frame, key, base, bounds, live, repair_dates=None):
         identity = _identity(live)
         if identity is None:
             return [], None
-        if live.suffix == '.mmap':
-            block = DataBlock(ArrayMemoryMap(live).view(),
-                              **ArrayMemoryMap.load(live, values=False, index=True)['index'])
-        else:
-            block = DataBlock.load_preprocess(key, frame=frame)
+        block = _live_block(live, key, frame)
     path_base = base / ('live-' + '-'.join(map(str, identity)))
     if identity != job.read(f'live/{frame}/{key}', 'identity'):
         for path in base.glob('live-*'):
@@ -199,6 +242,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
 
     shards = []
     fixed_targets = {}
+    empty_candidates: set[int] = set()
     shard_versions: list[str] = []
     hooks.display('prepare_shards', 0, len(plan), 'shards')
     for done, (path, dates_part) in enumerate(plan, 1):
@@ -231,6 +275,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         hooks.display('prepare_shards', done, len(plan), 'shards', last_completed=unit)
         if record:
             shards.append(path)
+        elif key == 'holding' and repair_bounds is not None and repair_dates is None:
+            empty_candidates.update(dates_part)
     if not shards:
         raise RuntimeError(f'Maintenance DataBlock {item}: no output')
     live_path = DataBlock.path_preprocess(key, frame)
@@ -249,12 +295,21 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     }
     if len(coords['date']) == 0 or not np.all(np.diff(coords['date']) > 0):
         raise ValueError(f'Nightly DataBlock {item}: missing or overlapping date shards')
+    evidence: dict[int, DataBlock] = {}
+    empty_dates = []
+    if empty_candidates and live_identity is not None:
+        empty_dates = _verified_empty_dates(live_path, live_identity, frame, processor, groups,
+                                            empty_candidates, hooks, evidence)
+        if empty_dates:
+            coords['date'] = np.union1d(coords['date'], empty_dates)
     meta = ArrayMeta.from_json(ArrayMemoryMap(shards[0]).meta_path)
     shape = (len(coords['secid']), len(coords['date']), meta.shape[2], len(coords['feature']))
     bundle = ArrayMemoryMap(base / 'publish.mmap')
     finished_bundle = ArrayMemoryMap(canonical)
     # Older scoped layouts could retain copy receipts across a truncated bundle.
     layout = {'version': 3 if job.prefix else 2, 'bounds': bounds, 'shape': list(shape)}
+    if empty_dates:
+        layout.update(verified_empty_dates=empty_dates)
     if shard_versions:
         layout.update(inputs=sha256(''.join(shard_versions).encode()).hexdigest())
     if repair_bounds is not None:
@@ -298,6 +353,10 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                         hooks.checkpoint(f'{item}/allocate/{offset >> 20} MiB')
                     allocate(data.fileno(), offset, min(step, size - offset))
         values = np.memmap(bundle.data_path, mode='r+', dtype=meta.dtype, shape=shape)
+        if empty_dates:
+            # A newly allocated mmap reads as zeros. Repeat on resume even if all copies are done.
+            values[:, np.searchsorted(coords['date'], empty_dates)] = np.nan
+            values.flush()
         hooks.display('merge_shards', 0, len(shards), 'shards')
         for copied, (path, index) in enumerate(zip(shards, indexes), 1):
             unit = f'{item}/copy/{path.stem}'
@@ -307,6 +366,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 continue
             start = np.searchsorted(coords['date'], index['date'][0])
             end = start + len(index['date'])
+            if empty_dates and not np.array_equal(coords['date'][start:end], index['date']):
+                raise ValueError(f'Nightly DataBlock {item}: overlapping empty dates at {path.stem}')
             block = DataBlock(ArrayMemoryMap(path).view(), **index)
             if block.shape[2] != shape[2]:
                 raise ValueError(f'Nightly DataBlock {item}: inconsistent intraday axis at {path.stem}')
@@ -323,6 +384,20 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
                 os.fsync(handle.fileno())
             job.mark(stage, unit)
             hooks.display('merge_shards', copied, len(shards), 'shards', last_completed=unit)
+        for month, wider in evidence.items():
+            hooks.checkpoint(f'{item}/compare_month/{month}')
+            if _matches_month(values, coords, wider):
+                continue
+            # Only this month can have stale prepared or copied slices. A coordinate
+            # change on retry will separately invalidate offsets via the layout.
+            units = [unit for unit, (first, _) in fixed_targets.items() if first // 100 == month]
+            with job.db:
+                for unit in units:
+                    job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item IN (?,?)',
+                                   (ledger_stage, unit, f'{item}/copy/{unit.rsplit("/", 1)[1]}'))
+            job.block_wait_reason = f'{item} staged holding values or axes differ from month {month}'
+            Logger.warning(job.block_wait_reason)
+            return False
         del values
     norm = None
     norm_key = frame == 'fit' and key in ('15m', '30m', '30mcont', '15mt', '30mt')
@@ -348,9 +423,13 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         required = live_dates if repair_bounds is not None else live_dates[live_dates >= bounds[0]]
         missing = np.setdiff1d(required, coords['date'])
         if repair_bounds is not None and len(missing):
+            if key == 'holding':
+                job.block_wait_reason = f'{item} missing live dates {missing[:12].tolist()} ({len(missing)} total)'
+                Logger.stdout(job.block_wait_reason)
             with job.db:
                 for unit, (first, last) in fixed_targets.items():
-                    if ((missing >= first) & (missing <= last)).any():
+                    recheck_month = key == 'holding' and repair_dates is None and first // 100 in missing // 100
+                    if recheck_month or ((missing >= first) & (missing <= last)).any():
                         job.db.execute('DELETE FROM checkpoints WHERE stage=? AND item IN (?,?)',
                                        (ledger_stage, unit, f'{item}/copy/{unit.rsplit("/", 1)[1]}'))
             return False

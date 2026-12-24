@@ -73,6 +73,7 @@ class Repair:
         self.guard = guard
         self.reserve = reserve
         self.revision = revision
+        self.block_wait_reason = ''
         self.prefix = f'{revision}/' if scoped else ''
         self.prior_revisions = tuple(prior_revisions)
         db.execute('CREATE TABLE IF NOT EXISTS checkpoints (stage TEXT, item TEXT, value TEXT,'

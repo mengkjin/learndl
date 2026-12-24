@@ -18,6 +18,47 @@ __all__ = []
 
 
 class FinancialIndicatorsTest(unittest.TestCase):
+    def test_reviewed_prior_listing_is_a_single_row_repair_only(self):
+        day, name = 20241231, 'liab_equ'
+        path = Path(self.enterContext(TemporaryDirectory())) / 'fixture.feather'
+        path.touch()
+        old = pd.DataFrame({'secid': [920469, 3], name: [0.4, float('nan')]})
+        current = pd.DataFrame({'secid': [3, 1391, 920469], name: [float('nan'), 0.1398, 0.4]})
+        desc = pd.DataFrame([dict(secid=1391, list_dt=20241230, delist_dt=99991231, exchange_name='SZSE')])
+        factor = Mock(factor_name=name, return_value=current)
+        factor.target_path.return_value = path
+        factor.load_factor.return_value = old
+        factor.validate_value.side_effect = lambda frame, *a, **kw: frame
+        with (patch.object(job.DB, 'load', return_value=desc) as listings,
+              patch.object(job.DATAVENDOR, 'secid', return_value=current.secid) as pool):
+            ledger = Mock()
+            job._repair(ledger, factor, day, [920469], reconcile_listings=True)
+            ledger.mark.assert_any_call('writes', 'liab_equ/20241231', {
+                'missing': 0, 'filled': 0, 'revised': 0, 'listed': {'1391': 20241230}})
+            expected = pd.concat([old, current.iloc[[1]]], ignore_index=True)
+            pd.testing.assert_frame_equal(ledger.publish.call_args.args[0], expected)
+            for history, result, date, enabled in [
+                (desc, current, day, False),
+                (desc, current, 20250102, True),
+                (desc.assign(list_dt=20241227), current, day, True),
+                (desc.assign(exchange_name='SSE'), current, day, True),
+                (desc.assign(delist_dt=day), current, day, True),
+                (pd.concat([desc, desc]), current, day, True),
+                (desc, current.replace(0.1398, float('nan')), day, True),
+                (desc, current.replace(0.1398, float('inf')), day, True),
+                (desc, current.replace(0.4, 0.5), day, True),
+                (desc, current.iloc[1:], day, True),
+                (desc, pd.concat([current, current.iloc[[1]].assign(secid=9)]), day, True),
+            ]:
+                listings.return_value = history
+                factor.return_value = result
+                pool.return_value = result.secid
+                ledger = Mock()
+                with self.assertRaises(job.ReplayUniverseError):
+                    job._repair(ledger, factor, date, None, reconcile_listings=enabled)
+                ledger.mark.assert_not_called()
+                ledger.publish.assert_not_called()
+
     def test_delisted_only_change_is_backed_up_and_resumes_after_replace(self):
         from src.proj import Load, Save
 

@@ -183,6 +183,7 @@ def _execute(repair, guard):
         confirm_stage_group(guard, 'stats')
 
     def publish(blocks, frame):
+        blocks.block_wait_reason = ''
         if not tracked:
             guard(stage='blocks', item=f'{frame}/holding')
         if not rebuild_block(blocks, blocks.revision, frame, 'holding',
@@ -198,7 +199,7 @@ def _execute(repair, guard):
         blocks = ledger('blocks', name)
         if not report_stage(guard, name, 'blocks', REVISION, partial(_block_done, blocks, frame),
                             partial(publish, blocks, frame)):
-            return 'waiting on data', f'{name} changed during publication'
+            return 'waiting on data', blocks.block_wait_reason or f'{name} changed during publication'
     confirm_stage_group(guard, 'blocks')
     detail = ', '.join(f'{key}={list(outcomes.values()).count(key)}' for key in ('checked', 'changed', 'filled'))
     if not tracked:

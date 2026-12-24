@@ -60,6 +60,7 @@ Always use `src.proj.log.Logger` — never `print()` or stdlib `logging` directl
 - Register local historical repairs in `configs/automation/continuous.yaml`. Keep the task ID, stage IDs and explicit data revision stable across code-only updates. Freeze the repair scope, persist item receipts and mark finished stages.
 - Call continuous-maintenance checkpoints outside writer locks. A checkpoint may wait in the same process for daily, weekly or nightly work, or unwind for a code update, version patch or Watchdog installation. See the [maintenance runbook](configs/automation/README.md#continuous-data-maintenance).
 - Route DataBlock repairs through `maintenance_stages.rebuild_data_block` so task identity and shard progress reach Task Center.
+- For holding publication retries, compare the live identity and missing dates separately. Verify retained empty dates against the original block and the frozen monthly slice. Check changed securities and values before accepting the result.
 - Report durable stage completion with `maintenance_stages.stage`; use `progress` for cumulative persisted work in long stages. Keep report identities stable when extending a historical date range.
 
 ## Model training

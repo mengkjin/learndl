@@ -220,7 +220,18 @@ The separate fund holding job audits all expected historical dates for the
 12 holding factors, rewrites changed values, fills recoverable gaps, updates
 eligible daily and weekly statistics and refreshes existing `holding` fit and
 predict DataBlocks. Its receipts are in the machine-local
-`holding_disclosures_v1/progress.sqlite`.
+`holding_disclosures_v1/progress.sqlite`. A fixed-range holding rebuild may
+retain an existing all-NaN date from a completely empty shard only if the
+normal processor reproduces it in the frozen portion of that month with
+matching axes and no values on the empty slice. Check the staged month,
+including resumed copies, against all recomputed securities, features and
+values before publication. A mismatch reopens that month only. Check
+`layout.verified_empty_dates`, the fresh copy receipts and the published
+coordinates. A missing live date still blocks publication. The older
+`changed during publication` message also covered missing dates. Compare
+the original file identity and date sets before attributing a retry to a
+concurrent writer. Verify losses on both common and removed securities
+against source factors and eligible fund disclosures before acceptance.
 
 The `market_ticker_alias` job verifies and removes the old 837821.BJ carry
 from the frozen adjusted-price and return-label partitions. Daily update
@@ -365,8 +376,13 @@ Resume in a process that has loaded the updated mapping. Duplicate IDs and
 unexplained gaps still block publication. During a full replay, an obsolete
 row can be removed only when a unique listing in the security description
 has a valid listing interval ending on or before the factor date. A missing row may be
-added only on its verified listing date. Use the actual strict result even
-if null. Verify both the repaired and recomputed IDs against the entire
+added by the general rule only on its verified listing date. Use the actual
+strict result even if null. One reviewed exception in `financial_replay`
+covers only `liab_equ/20241231` missing SZSE 001391, listed on 2024-12-30.
+It requires a unique active record, a finite recalculation and unchanged
+peer values. No other addition or exit is allowed for this exception.
+Check `writes.listed` for the actual listing date and compare the original
+rows to the backup. Verify both the repaired and recomputed IDs against the entire
 listed universe. For 2025-12-05 check `delisted` for 603388 and `listed` for
 688795, including the missing first-day value in `anndt_phigh` and the
 numeric value in `liab_equ`. Check both the backup and the final partition.
