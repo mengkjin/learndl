@@ -28,6 +28,29 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_300600_early_indicators_stop_at_the_later_vendor_version(self):
+        versions = (
+            (20240930, 20241024, 20241025, (-22983531.55, -725791.78, 47881995.16, -.0427)),
+            (20241231, 20250425, 20250426, (-31560405.49, -6510391.39, 80439667.61, .0022)),
+            (20250331, 20250425, 20250426, (-6248649.11, 1688749.67, 13838375.7, -.0846)),
+            (20250630, 20250825, 20250826, (-28205022.89, 3271995.96, 13534761.49, -.0569)),
+            (20250930, 20251022, 20251023, (-43215219.69, 5233092.63, 22697960.10, -.0797)),
+            (20251231, 20260403, 20260404, (-69712196.07, 14689839.44, 40416680.24, .1122)),
+            (20260331, 20260423, 20260424, (-5438253.13, 1242891.71, 15289410.24, -.1471)),
+        )
+        for period, published, first, values in versions:
+            for field, original in zip(('profit_dedt', 'extra_item', 'gross_margin', 'ocfps'), values, strict=True):
+                with self.subTest(period=period, field=field):
+                    raw = pd.DataFrame({'secid': [300600, 300601], 'ann_date': [20261030, first],
+                                        'update_flag': ['1', '1'], field: [17., 23.]},
+                                       index=pd.Index([period, period], name='end_date'))
+                    with patch.object(financial_data.INDI, 'gets', return_value=raw):
+                        rows = financial_data._prepare_filings(financial_data.INDI, (period,), 'indicator', field)
+                    for day, value in ((published, None), (first, original), (20261029, original), (20261030, 17.)):
+                        selected = financial_data._select_pit_rows(rows, field, day, 'indicator')[field]
+                        self.assertEqual(selected.get((300600, period)), value)
+                        self.assertEqual(selected.get((300601, period)), 23. if day >= first else None)
+
     def test_december_23_restatements_and_issuer_transition(self):
         # Issuer, period, field, original effective date/value, restatement date/value.
         versions = (

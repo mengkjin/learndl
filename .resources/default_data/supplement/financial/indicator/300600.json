@@ -1,0 +1,144 @@
+{
+  "filings": [
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20240930,
+        "ann_date": 20241025
+      },
+      "published_at": "2024-10-24",
+      "source": {
+        "filing": "国瑞科技 2024 年第三季度报告",
+        "vendor_snapshot": "data/DataBase/DB_financial/indicator/2024/indicator.20240930.feather",
+        "publication_evidence": "同期 disclosure 快照 actual_date 和合并三表 f_ann_date 均为 20241024。只能核实公开日期，次日起可用。",
+        "evidence": "恢复本机 2025-06-20 保存的 300600.SZ 原指标行。归母净利润 -23709323.33 减非经常性损益 -725791.78 等于扣非净利润。营收 180746834.88 减营业成本 132864839.72 等于毛利额。经营现金流净额 -12574400.90 除以期末总股本 294234480，按四位小数与原每股值一致。后续供应商版本按各自可用日接替。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -22983531.55 },
+        "extra_item": { "value": -725791.78 },
+        "gross_margin": { "value": 47881995.16 },
+        "ocfps": { "value": -0.0427 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20241231,
+        "ann_date": 20250426
+      },
+      "published_at": "2025-04-25",
+      "source": {
+        "filing": "国瑞科技 2024 年年度报告",
+        "vendor_snapshot": "data/DataBase/DB_financial/indicator/2024/indicator.20241231.feather",
+        "publication_evidence": "同期 disclosure 快照 actual_date 和合并三表 f_ann_date 均为 20250425。只能核实公开日期，次日起可用。",
+        "evidence": "恢复本机 2025-06-20 保存的 300600.SZ 原指标行。归母净利润 -38070796.88 减非经常性损益 -6510391.39 等于扣非净利润。营收 277551344.67 减营业成本 197111677.06 等于毛利额。经营现金流净额 644432.49 除以期末总股本 294234480，按四位小数与原每股值一致。后续供应商版本按各自可用日接替。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -31560405.49 },
+        "extra_item": { "value": -6510391.39 },
+        "gross_margin": { "value": 80439667.61 },
+        "ocfps": { "value": 0.0022 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20250331,
+        "ann_date": 20250426
+      },
+      "published_at": "2025-04-25",
+      "source": {
+        "filing": "国瑞科技 2025 年第一季度报告",
+        "vendor_snapshot": "data/DataBase/DB_financial/indicator/2025/indicator.20250331.feather",
+        "publication_evidence": "同期 disclosure 快照 actual_date 和合并三表 f_ann_date 均为 20250425。只能核实公开日期，次日起可用。",
+        "evidence": "恢复本机 2025-06-20 保存的 300600.SZ 原指标行。归母净利润 -4559899.44 减非经常性损益 1688749.67 等于扣非净利润。营收 56283548.54 减营业成本 42445172.84 等于毛利额。经营现金流净额 -24904216.61 除以期末总股本 294234480，按四位小数与原每股值一致。后续供应商版本按各自可用日接替。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -6248649.11 },
+        "extra_item": { "value": 1688749.67 },
+        "gross_margin": { "value": 13838375.7 },
+        "ocfps": { "value": -0.0846 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20250630,
+        "ann_date": 20250826
+      },
+      "published_at": "2025-08-25",
+      "source": {
+        "filing": "国瑞科技 2025 年半年度报告全文（2025-033）",
+        "url": "https://static.cninfo.com.cn/finalpage/2025-08-25/1224554930.PDF",
+        "publication_evidence": "巨潮披露路径与报告首页均为 2025-08-25，按日期证据于下一日历日生效。",
+        "evidence": "PDF 第 7–8 页列扣非净利润 -28205022.89、非经常性损益 3271995.96，与归母净利润 -24933026.93 之差一致。合并利润表第 36 页营业收入 104710920.46 减营业成本 91176158.97 得毛利额。合并现金流量表第 39 页经营现金流净额 -16737879.74 除以合并资产负债表第 33 页期末股本 294234480，按四位小数取值。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -28205022.89 },
+        "extra_item": { "value": 3271995.96 },
+        "gross_margin": { "value": 13534761.49 },
+        "ocfps": { "value": -0.0569 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20250930,
+        "ann_date": 20251023
+      },
+      "published_at": "2025-10-22",
+      "source": {
+        "filing": "国瑞科技 2025 年第三季度报告",
+        "url": "https://disc.static.szse.cn/disc/disk03/finalpage/2025-10-22/82f5a0f2-35f0-43a3-b94c-1daeb2fd80e4.PDF",
+        "publication_evidence": "深交所披露路径及同日董事会公告确认 2025-10-22 公开，按日期证据于下一日历日生效。",
+        "evidence": "PDF 第 2 页年初至报告期末列扣非净利润 -43215219.69、非经常性损益 5233092.63，与归母净利润 -37982127.06 之差一致。合并利润表第 7 页营业收入 146013296.85 减营业成本 123315336.75 得毛利额。合并现金流量表第 10 页经营现金流净额 -23460543.03 除以合并资产负债表第 7 页期末股本 294234480，按四位小数取值。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -43215219.69 },
+        "extra_item": { "value": 5233092.63 },
+        "gross_margin": { "value": 22697960.10 },
+        "ocfps": { "value": -0.0797 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20251231,
+        "ann_date": 20260404
+      },
+      "published_at": "2026-04-03",
+      "source": {
+        "filing": "国瑞科技 2025 年年度报告全文（2026-012）",
+        "url": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-04-03/7b7f54d0-52f9-467a-84da-ba45f24f61c1.PDF",
+        "publication_evidence": "本机深交所公告索引、交易所披露路径及报告首页均为 2026-04-03，按日期证据于下一日历日生效。",
+        "evidence": "PDF 第 9、11 页列扣非净利润 -69712196.07、非经常性损益 14689839.44，与归母净利润 -55022356.63 之差一致。合并利润表第 67 页营业收入 276898421.27 减营业成本 236481741.03 得毛利额。合并现金流量表第 71 页经营现金流净额 33001663.77 除以合并资产负债表第 64 页期末股本 294234480，按四位小数取值。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -69712196.07 },
+        "extra_item": { "value": 14689839.44 },
+        "gross_margin": { "value": 40416680.24 },
+        "ocfps": { "value": 0.1122 }
+      }
+    },
+    {
+      "scope": {
+        "secid": 300600,
+        "end_date": 20260331,
+        "ann_date": 20260424
+      },
+      "published_at": "2026-04-23",
+      "source": {
+        "filing": "国瑞科技 2026 年第一季度报告（2026-020）",
+        "url": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-04-23/efe3dc5d-6695-4c87-96a3-5113654718d1.PDF",
+        "publication_evidence": "本机深交所公告索引及交易所披露路径确认 2026-04-23 公开，按日期证据于下一日历日生效。",
+        "evidence": "PDF 第 2 页列扣非净利润 -5438253.13、非经常性损益 1242891.71，与归母净利润 -4195361.42 之差一致。合并利润表第 7 页营业收入 64671325.44 减营业成本 49381915.20 得毛利额。合并现金流量表第 9 页经营现金流净额 -43293666.70 除以合并资产负债表第 6 页期末股本 294234480，按四位小数取值。"
+      },
+      "fields": {
+        "profit_dedt": { "value": -5438253.13 },
+        "extra_item": { "value": 1242891.71 },
+        "gross_margin": { "value": 15289410.24 },
+        "ocfps": { "value": -0.1471 }
+      }
+    }
+  ]
+}

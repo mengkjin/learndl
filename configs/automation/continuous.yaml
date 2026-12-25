@@ -132,7 +132,7 @@ tasks:
     after: [financial_versions]
     stages:
       pit_review: {revision: v1}
-      income_review: {revision: v2, after: [pit_review]}
+      income_review: {revision: v3, after: [pit_review]}
       fcfe_values: {revision: v1}
       values: {revision: v2}
       components: {revision: v2, after: [values, fcfe_values, income_review]}

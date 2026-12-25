@@ -25,6 +25,8 @@ _EXPENSE = ('expense_sales_qtr', 'expense_sales_ttm', 'expense_sales_zscore', 'n
 _DIRECT = {
     **{f'indicator/{field}': (name,) for field, name in _LATEST.items()},
     **{f'indicator/{field}': _INPUTS[field] for field in ('eps', 'gross_margin', 'profit_dedt', 'roic', 'tangible_asset')},
+    'indicator/extra_item': _INPUTS['profit_dedt'],  # Evidence for the non-recurring profit adjustment.
+    'indicator/ocfps': (),  # CNE5 earnings_yield is recomputed in the dependent exposure stage.
     **{f'income/{field}': _EXPENSE for field in ('admin_exp', 'sell_exp', 'fin_exp')},
     **{f'income/{field}': ('npro_core_ratio',) for field in ('biz_tax_surchg', 'rd_exp', 'core_rd_exp')},
     'balance/cip': ('lpnp',),

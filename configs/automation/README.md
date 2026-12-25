@@ -317,6 +317,11 @@ completed priority comparisons under the same formula revision. The cumulative
 flow basis and enhanced EP change advance the history replay's `income_review`,
 `values` and `components` stage revisions. Dependents inherit those revisions.
 PIT disclosure checks and the independent FCFE stage retain their receipts.
+For 300600's seven earlier filings, only the history replay's `income_review`
+advances to v3. Keep the v2 `values` anchor and verify inherited universes.
+Recheck affected gross profit and adjusted profit comparisons from 2024-10-25,
+including full rank cross sections. Verify cash flow per share in the dependent
+CNE5 earnings yield stage.
 Check the changed partitions, CNE5 stages, statistics, blocks and the
 [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
 The new job combines outstanding work with changed inputs. Risk receipts

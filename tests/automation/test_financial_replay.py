@@ -147,7 +147,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(new_stages['pit_review']['revision'], 'v1')
         self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
         self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
-                         dict.fromkeys(('income_review', 'values', 'components'), 'v2'))
+                         {'income_review': 'v3', 'values': 'v2', 'components': 'v2'})
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
@@ -358,12 +358,41 @@ class ReplayTest(unittest.TestCase):
             self.assertTrue(job._compare(ledger, self.guard, list(values), values, factors))
             self.assertEqual([c.args[1].factor_name for c in repair.call_args_list[1:]], list(values))
 
+    def test_history_reuses_verified_progress_across_300600_filings(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='values', scoped=True)
+        prior = job.Repair(self.db, self.guard, 0, revision='history_v2', scoped=True)
+        latest = job.Repair(self.db, self.guard, 0, revision='history_v3', scoped=True)
+        assert delta.INDI.supplements is not None
+        inputs = delta.INDI.supplements.replay_inputs()
+        before = {key: value for key, value in inputs.items() if '/300600/' not in key}
+        self.assertEqual(len(inputs) - len(before), 28)
+        old = {'inputs': before, 'contract': job._HISTORY_CONTRACT, 'changes': {}, 'recheck': [], 'reused': []}
+        prior.mark('scope', 'priority', old)
+        anchor.mark('priority', 'latest', {'revision': prior.revision})
+        values = {'gp_margin_ttm': [20241024, 20241025], 'dedt_equ_ttm': [20241025],
+                  'dedt_rank_delta': [20241025], 'liab_equ': [20241024, 20241025, 20241028]}
+        for name, days in values.items():
+            for day in days:
+                if day != 20241028:
+                    prior.mark('values', f'{name}/{day}', False)
+        with patch.object(delta, '_incomplete_dates', return_value={'liab_equ/20241024'}):
+            plan = delta.priority_plan(latest, anchor, self.guard, values, contract=job._HISTORY_CONTRACT)
+        self.assertEqual(set(plan['reused']), {'gp_margin_ttm/20241024', 'liab_equ/20241025'})
+        self.assertEqual(plan['targets'], {'gp_margin_ttm/20241025': [300600], 'dedt_equ_ttm/20241025': [300600]})
+        self.assertIn('dedt_rank_delta', plan['changes']['indicator/profit_dedt/300600/20240930/20241025'])
+        self.assertEqual(prior.read('scope', 'priority'), old)
+        self.assertEqual(anchor.read('priority', 'latest'), {'revision': latest.revision})
+
     def test_v4_reuses_partial_v3_except_new_windows_and_unresolved_universe(self):
         anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
         prior = job.Repair(self.db, self.guard, 0, revision='old', scoped=True)
         latest = job.Repair(self.db, self.guard, 0, revision='new', scoped=True)
         assert delta.INDI.supplements is not None
-        inputs = delta.INDI.supplements.replay_inputs()
+        # This verifies the December 23 v4 bridge using the inputs available at that revision.
+        later_fields = ('extra_item', 'gross_margin', 'ocfps', 'profit_dedt')
+        later = tuple(f'indicator/{field}/300600/' for field in later_fields)
+        inputs = {key: value for key, value in delta.INDI.supplements.replay_inputs().items()
+                  if not key.startswith(later)}
         self.assertIsNotNone(delta._v2_inputs(inputs))
         extra = ('indicator/eps/920152/', 'indicator/gross_margin/874519/', 'indicator/profit_dedt/920152/',
                  'indicator/profit_dedt/920249/', 'indicator/profit_dedt/920489/')
@@ -377,7 +406,8 @@ class ReplayTest(unittest.TestCase):
         prior.mark('values', 'liab_equ/20250102', False)
         prior.mark('values', 'gp_margin_ttm/20250429', False)
         prior.mark('universe_errors', 'liab_equ/20241231', {'attempts': 2})
-        with patch.object(delta, '_incomplete_dates', return_value=set()):
+        with (patch.object(delta.INDI.supplements, 'replay_inputs', return_value=inputs),
+              patch.object(delta, '_incomplete_dates', return_value=set())):
             plan = delta.priority_plan(latest, anchor, self.guard, values)
         self.assertEqual(set(plan['reused']), {'liab_equ/20250102', 'gp_margin_ttm/20250428'})
         self.assertEqual(plan['targets'], {'gp_margin_ttm/20250429': [874519, 920156]})
