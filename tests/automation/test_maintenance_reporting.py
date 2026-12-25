@@ -206,13 +206,18 @@ class MaintenanceReportingTest(unittest.TestCase):
         child = work.Job('child', 'v1', 'src.example:run', (original.identity,),
                          {'values': work.StageContract(revision='v1', after=[]),
                           'stats': work.StageContract(revision='v1', after=['values'])})
+        parent_stages = original.stages or {}
+        previous = original._replace(stages={**parent_stages, 'removed': work.StageContract(revision='v1', after=[])})
+        stages.reconcile([previous, child], 1, 'before-stage-removal')
         stages.reconcile([original, child], 1, 'old')
         reports = stages.StageReports()
         with reports.capture():
             reports.job = child
-            reports.parents = reports.dependency_contract(child, {original.identity: original})
+            # Record the parent identity exactly as it was resolved before adding local-only stages.
+            removed_epochs = reports.epochs[original.identity]
+            self.assertIn('removed', removed_epochs)
+            reports.parents = {original.identity: [original.revision, original.stages, removed_epochs]}
             values, stats = [reports.namespace(name, 'v1') for name in ('values', 'stats')]
-        parent_stages = original.stages or {}
         upgraded = original._replace(stages={**parent_stages, 'handoff': work.StageContract(
             revision='v1', after=['values'], local_only=True)})
         consumer = child._replace(stages={**(child.stages or {}), 'stats': work.StageContract(

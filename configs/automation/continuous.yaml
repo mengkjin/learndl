@@ -118,7 +118,7 @@ tasks:
       residuals: {revision: v1, after: [exposure]}
       statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
-      handoff: {revision: v1, after: [exposure], local_only: true}
+      handoff: {revision: v2, after: [exposure], local_only: true}
   # The original ledger seals pending downstream work for the new replay.
   - id: financial_versions
     revision: financial_versions_v1

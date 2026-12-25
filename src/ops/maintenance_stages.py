@@ -249,9 +249,11 @@ class StageReports:
             parent = by_id[dependency]
             parents.update(self.dependency_contract(parent, by_id))
             # A local stage can seal work without invalidating consumers of the same data.
-            exports = {key: row for key, row in (parent.stages or {}).items() if not row.get('local_only')}
+            local = {key for key, row in (parent.stages or {}).items() if row.get('local_only')}
+            exports = {key: row for key, row in (parent.stages or {}).items() if key not in local}
+            # Retired declarations still contribute their recorded epochs to existing receipt identities.
             epochs = {key: generation for key, generation in self.epochs.get(dependency, {}).items()
-                      if key == 'job' or key in exports}
+                      if key not in local}
             expected = {'minute_downstream': 'historical_minutes_v1'}
             if epochs or (dependency in expected and parent.revision != expected[dependency]) or any(
                     row['revision'] != 'v1' for row in exports.values()):
