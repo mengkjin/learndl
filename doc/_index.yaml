@@ -458,6 +458,10 @@
 
 - doc: doc/workflows/training_run.md
   sources:
+    - src/ops/worklist_analysis.py
+    - src/ops/worklist_evidence.py
+    - src/ops/worklist_origin.py
+    - tests/automation/test_worklist_analysis.py
     - src/res/model/runtime/config/
     - src/res/model/runtime/training_history.py
     - src/res/model/runtime/storage/checkpoint.py

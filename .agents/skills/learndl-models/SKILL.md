@@ -37,6 +37,14 @@ For saved models, follow the [directory and manifest rules](../../../doc/workflo
 
 After manual or automated debugging, follow [training recovery checks](../../../doc/workflows/training_run.md#训练故障修复后的验收). Confirm the original build, fit and detailed tests separately, including actual retry and results. When only testing remains, pin the existing build and use stage 2 within authorization. Keep unresolved entries open.
 
+For a new or revised nonempty worklist, run
+`.venv/bin/python -m src.ops.worklist_analysis origin NAME` in its originating local
+Orca Codex chat. NAME is the filename stem. Write the returned `analysis_origin`
+line at the YAML root in the same edit. Use `analysis_origin: none` for worklists
+without a source chat. Never copy a marker or store chat IDs in Git. Existing
+worklists use [automatic history lookup](../../../doc/workflows/training_run.md#整组完成分析).
+Do not modify a worklist just to backfill metadata or ask users to register it.
+
 - Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
 - For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments. Resume a retired worklist fit only through its matching maintenance ticket. Keep archive paths outside schedule discovery.
 - Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/runtime/config/config.py`.

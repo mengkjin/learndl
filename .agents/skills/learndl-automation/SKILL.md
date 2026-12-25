@@ -223,6 +223,13 @@ and do not authorize the automatic updater to bypass code leases.
 
 ## Validate and deploy
 
+The local [worklist analysis observer](../../../doc/workflows/training_run.md#整组完成分析)
+uses a separate Orca precheck. `scan` reconciles local private origins without
+dispatch. Test delivery in isolated state with a fake transport. A closed verified
+chat keeps its exact session ID for wake-up via agent send. Only `none` routes to
+a new local chat. Never guess a title, overwrite an ambiguous origin or retry
+under a fresh request. Keep Watchdog and training unchanged.
+
 Run relevant tests in `tests/automation`; for monitor interactions also run
 `tests/task_monitor`. Migration coverage is in `test_migration.py`.
 Tests use temporary ledgers and mocked notifications, never real production IDs.

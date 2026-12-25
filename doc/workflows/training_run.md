@@ -299,3 +299,33 @@ See [model ticket setup and recovery](../../runs/artifact_exchange/README.md#服
 的构建。显式目标受项目上限及前一个交易日限制，production 豁免项目上限。省略目标时使用模型
 保存的截止日。查看 [Watchdog 准入和恢复说明](../../configs/automation/README.md#模型统一推进与非-production-追赶)
 以及 [历史归档补投](../../runs/artifact_exchange/README.md#模型最终验收与一次性历史补投)。
+
+## 整组完成分析
+
+本机 Orca 的「Learndl｜训练清单完成分析」每 15 分钟在现有工作区运行预检。预检自己执行 `tick`，退出码 3 让 Orca 跳过额外的模型会话。手动 Run now 会绕过预检，仅用于查看状态。服务器通过已登记的 SSH 主机和项目路径读取，不安装任务。机器休眠、Orca 停运、SSH 不通或本地代码缺失会延迟核验。用本机账本的快照时间和错误核对实际进度，单看 `skipped_precheck` 无法判断是否成功。
+
+**新建和改版**　由生成清单的助手在本机 Orca 原对话运行 `.venv/bin/python -m src.ops.worklist_analysis origin NAME`。NAME 是 YAML 文件名去掉扩展名。将返回的 `analysis_origin` 行作为本次清单的顶层字段。每次改版重新生成，不能跨清单或跨提交复用。随机编号仅指向本机私有记录，真实会话、工作区和 Codex 线程 ID 均不进 Git。没有来源对话时写 `analysis_origin: none`，仍参与完成分析。
+
+**自动补录**　首次看到无来源字段的非空清单，scan 和 tick 在本机按服务器文件提交和内容校验 Git 版本，再查项目范围内的 Orca 对话索引。核对提交时间、助手提交说明和创建路径或 Codex 提交回执。允许 24 小时内同内容分支导入及只改维护、版本门槛的前一版。仅提及提交号或标题同名不能作为归属证据。优先保留已有显式登记。补录只写本机账本，避免改变训练修订。
+
+缺字段的 main 默认 none。其他清单查不到来源时，给新提交预留 15 分钟让回复进入索引，之后查询完整仍无匹配才记为 none。搜索关闭、索引异常、候选冲突或来源编号无效时保留原因，下一轮重新核查。确定来源后平时复用结果，不反复搜索。
+
+```bash
+.venv/bin/python -m src.ops.worklist_analysis status NAME
+.venv/bin/python -m src.ops.worklist_analysis scan
+.venv/bin/python -m src.ops.worklist_analysis preview NAME
+.venv/bin/python -m src.ops.worklist_analysis unbind NAME
+.venv/bin/python -m src.ops.worklist_analysis enable NAME
+```
+
+**证据**　scan 只刷新本机观察和来源记录，不派发。与 worklist-status 共用自动发现、修订、等待和决策接口，逐项检查原记录 success、单次正式 fit 和 test、调度来源、当前模型路径和构建、续训完成凭据、同运行号的测试与报告时间。非空整组均通过才可交接。短测、仅 fit 或仅 test、多次调用归属不明、停更、暂停、作废、后续更新覆盖测试凭据、缺报告或配置报错均保留待核查。preview 可只读检查历史清单的 `best / market` IC 摘要，至少两个共同有效日期。日期对齐无法证明股票交集或标签一致。其他评估口径需人工核对。
+
+**派发**　首次部署只做一次 `init`，以服务器快照时间为基线，历史完成不追发。私有目录为 `PATH.lc_machine / 'worklist_analysis'`，不要同步、删除或重置账本。每次最多处理一批。核对本机项目、Orca 会话、近期助手消息与 Codex 线程，旧式显式登记仍检查原登记行。忙碌、身份不明、多处打开或清空后不发送。复核整组和历史后先持久化批次，再按以下规则处理。
+
+- 有原对话时按原 ID 调用 `agent send`。已关闭的原对话也按此 ID 请求唤醒，不等人工打开，不转投其他对话。CLI 没有独立的标签页重开命令，后续只有 `agent show` 实际看到同一会话的唯一窗口时才将 `tab` 从 `closed` 改为 `reopened`。接收消息、启动分析与桌面标签可见分别核验。
+- 来源为 none 时用 `agent launch --surface chat` 在当前本机工作区为该批次开独立对话，核对启动回执和新会话身份。不会重用上批对话。
+- CLI 无原子空闲条件，最后一次检查后仍可能排队。接收端分析前后执行消息中的 verify，重新核验对话、构建、报告和摘要。只读限制也依赖接收对话遵守指令。
+
+**防重与重试**　不带 NAME 的 status 查看全部状态。accepted 表示已接收，launched 表示新对话启动且消息已记录，agent wait 的 turn:success 只表示该轮结束，结论仍需查看原回复。uncertain 且有原请求号或启动操作号时，用 `.venv/bin/python -m src.ops.worklist_analysis retry BATCH` 在同一主机和调用身份下重放原请求，BATCH 取自 deliveries 的键。分别使用 `--retry-request` 和 `--retry-launch`。无编号、已过期或无法证明时保留待核查，禁止换号重发。
+
+**停用**　在本机 Orca Automations 中停用这一项，或按 Orca CLI 指引核对唯一 ID 后执行 `automations edit ID --disabled --json`。恢复用 `--enabled`。单清单用 unbind 停用，enable 恢复自动发现。不会撤回已发送的消息或清除防重账本。不要修改 Watchdog、训练清单或其他排期。
