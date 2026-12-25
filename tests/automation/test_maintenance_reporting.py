@@ -201,6 +201,29 @@ class MaintenanceReportingTest(unittest.TestCase):
                 stages.stage(guard, 'stats', 'stats', 'v1', lambda: False, publish)
             publish.assert_called_once()
 
+    def test_local_handoff_preserves_independent_descendant_namespaces(self):
+        original = self.job(revision='v2')
+        child = work.Job('child', 'v1', 'src.example:run', (original.identity,),
+                         {'values': work.StageContract(revision='v1', after=[]),
+                          'stats': work.StageContract(revision='v1', after=['values'])})
+        stages.reconcile([original, child], 1, 'old')
+        reports = stages.StageReports()
+        with reports.capture():
+            reports.job = child
+            reports.parents = reports.dependency_contract(child, {original.identity: original})
+            values, stats = [reports.namespace(name, 'v1') for name in ('values', 'stats')]
+        parent_stages = original.stages or {}
+        upgraded = original._replace(stages={**parent_stages, 'handoff': work.StageContract(
+            revision='v1', after=['values'], local_only=True)})
+        consumer = child._replace(stages={**(child.stages or {}), 'stats': work.StageContract(
+            revision='v2', after=['values'])})
+        stages.reconcile([upgraded, consumer], 1, 'new')
+        with reports.capture():
+            reports.job = consumer
+            reports.parents = reports.dependency_contract(consumer, {upgraded.identity: upgraded})
+            self.assertEqual(reports.namespace('values', 'v1'), values)
+            self.assertNotEqual(reports.namespace('stats', 'v1'), stats)
+
     def test_contracted_statistics_batch_only_writes_missing_dates(self):
         from src.ops import nightly_factor_repair as formulas
         from src.proj import Dates

@@ -87,7 +87,7 @@ tasks:
       base_formulas: {revision: v1}
       first_dependents: {revision: v1, after: [base_formulas]}
       second_dependents: {revision: v1, after: [first_dependents]}
-      # Remaining statistics and blocks now have a single owner, financial_replay.
+      # Financial replay collects the pending statistics and blocks for handoff.
       statistics: {revision: retired}
       datablocks: {revision: retired}
   # Check the independent holding publication before entering the long financial replay.
@@ -118,7 +118,8 @@ tasks:
       residuals: {revision: v1, after: [exposure]}
       statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
-  # Keep the original ledger and finish its dependent publications first.
+      handoff: {revision: v1, after: [exposure], local_only: true}
+  # The original ledger seals pending downstream work for the new replay.
   - id: financial_versions
     revision: financial_versions_v1
     handler: src.ops.maintenance_jobs.financial_filings:versions
@@ -137,11 +138,11 @@ tasks:
       components: {revision: v2, after: [values, fcfe_values, income_review]}
       composite: {revision: v1, after: [components]}
       exposure: {revision: v1, after: [composite]}
-      risk: {revision: v1, after: [exposure]}
-      labels: {revision: v1, after: [exposure]}
-      residuals: {revision: v1, after: [exposure]}
-      statistics: {revision: v1, after: [residuals]}
-      datablocks: {revision: v1, after: [statistics, risk, labels]}
+      risk: {revision: v2, after: [exposure]}
+      labels: {revision: v2, after: [exposure]}
+      residuals: {revision: v2, after: [exposure]}
+      statistics: {revision: v2, after: [residuals]}
+      datablocks: {revision: v2, after: [statistics, risk, labels]}
   - id: factorseq_stock_blocks
     revision: factorseq_stock_daily_v1
     handler: src.ops.maintenance_jobs.factor_sequence:build

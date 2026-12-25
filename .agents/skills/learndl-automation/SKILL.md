@@ -42,6 +42,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
   period receipts and the daily actual-disclosure cursor before accepting
   `financial_history_replay`. Verify the pre-adjustment and restated values
   across their effective dates. Estimated history cannot prove a disclosure.
+  Verify the original `handoff` receipt and keep obsolete work on the old
+  ledger. Accept shared statistics, CNE5 and block outputs only after the new
+  replay verifies the publication and its current inputs.
 - For holding rebuilds, distinguish live identity changes from missing dates.
   Check `verified_empty_dates` against live values and monthly recomputation,
   then verify the eligible fund universe and downstream publication.

@@ -266,7 +266,7 @@ The minute downstream and formula repairs reuse their existing ledgers and
 backup files. The formula repair keeps the v2 value receipts in
 `stock_factor_formulas_v1/progress-v2.sqlite`. It finishes the nonfinancial
 inputs and transfers outstanding statistics and blocks to the unified replay.
-Use `financial_replay` as the completion prerequisite for these derived outputs.
+Use `financial_history_replay` as the completion prerequisite for these derived outputs.
 When both repairs are eligible, the independent fund holding job runs before
 financial replay. Its existing retry deadline and stage receipts still apply.
 The separate fund holding job audits all expected historical dates for the
@@ -300,8 +300,11 @@ A competing daily publication causes a retry and invalidates any cached
 pages from before that publication. Checkpoints precede each request and
 publication. Daily downloads own subsequent reporting periods.
 
-After the original `financial_replay` finishes under its previous history
-policy, `financial_versions` freezes all stored valid three-statement
+The original `financial_replay` finishes its factor comparisons and causal
+CNE5 exposure and regression stage under the frozen history policy. Its
+`handoff` stage records the original ledger revisions and unpublished work.
+An original job completion now certifies this handoff. Then
+`financial_versions` freezes all stored valid three-statement
 quarters through the Tushare cutoff and includes missing mature quarters
 from 2005 Q2 (at least 120 days old). Check `versions` period receipts in
 `financial_versions_v1/progress.sqlite` for row, original-row and original-ticker
@@ -314,9 +317,17 @@ completed priority comparisons under the same formula revision. The cumulative
 flow basis and enhanced EP change advance the history replay's `income_review`,
 `values` and `components` stage revisions. Dependents inherit those revisions.
 PIT disclosure checks and the independent FCFE stage retain their receipts.
-Check the changed partitions, CNE5 stages,
-statistics, blocks and the [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
-Only changed outputs propagate. Preserve the original database and backups.
+Check the changed partitions, CNE5 stages, statistics, blocks and the
+[PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
+The new job combines outstanding work with changed inputs. Risk receipts
+must cover the latest regressions in their window, and label receipts must
+cover still-current inputs. Statistics reuse surviving rows from verified
+batches. Block dates can be reused while the recorded publication is live.
+Only verified live outputs qualify for reuse. The original database, private
+shards and backups remain available for inspection.
+The handoff is a local stage. It keeps independent filing, PIT review and
+factor ledgers on their existing stage identities. The downstream publishing
+stages use the new handoff revision.
 
 `financial_mainbz` (annual from 2002) and `financial_dividend` (quarterly
 from 2014 Q4) independently adopt the former auxiliary receipts. A failed
@@ -859,7 +870,7 @@ reset or another Git edit. Both prerequisites apply when `after` is also present
 Use `worklist-status` to see the waiting reason. An already admitted fit keeps its
 normal checkpoint continuation. Maintenance alone does not rerun successful fits.
 The three [ASTGNN P0 z5 entries](../schedule/worklists/astgnn_day_p0_z5.yaml) also require
-`financial_replay` to finish and publish the repaired `style` inputs before fitting.
+`financial_history_replay` to finish and publish the repaired `style` inputs before fitting.
 
 For automatic `resume: true`, the trainer scans current directories for the same
 schedule and chooses the highest numeric suffix with a matching effective training

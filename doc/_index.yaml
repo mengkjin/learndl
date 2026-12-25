@@ -167,6 +167,7 @@
     - tests/data/test_financial_history_gaps.py
     - src/ops/maintenance_jobs/financial_conflicts.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_handoff.py
     - src/ops/maintenance_jobs/financial_delta.py
     - configs/automation/financial_pit_20261219.csv
     - configs/automation/financial_pit_20261222.csv
@@ -389,6 +390,7 @@
     - src/ops/scheduling/installer.py
     - src/ops/scheduling/install_request.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_jobs/financial_handoff.py
     - src/ops/maintenance_jobs/financial_delta.py
     - src/ops/maintenance_jobs/financial_conflicts.py
     - src/ops/maintenance_jobs/financial_indicators.py

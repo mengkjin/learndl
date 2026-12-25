@@ -4,6 +4,7 @@ from __future__ import annotations
 __all__ = ['Repair', 'factor_formula_repair']
 
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import closing
 from itertools import batched
 from pathlib import Path
@@ -260,7 +261,8 @@ def _values(repair: Repair, group, manifest: dict[str, list[int]]) -> None:
 
 
 def _stats(repair: Repair, factors, manifest: dict[str, list[int]], *,
-           pending: dict[str, dict[str, list[int]]] | None = None) -> None:
+           pending: dict[str, dict[str, list[int]]] | None = None,
+           reusable: Callable[[str, str], set[int]] | None = None) -> None:
     done = 0
     for factor in factors:
         name = factor.factor_name
@@ -275,6 +277,8 @@ def _stats(repair: Repair, factors, manifest: dict[str, list[int]], *,
             src = f'factor_stats_{period}'
             path = DB.path(src, factor.db_key)
             covered = repair.covered_stats(factor, period)
+            if reusable is not None and path.is_file():
+                covered |= reusable(name, period).intersection(factor.stats_stored_dates().get(period, ()))
             step = f'{name}/{period}'
             completed = 0
             show_progress(repair.guard, step, completed, len(target), 'stat_dates')

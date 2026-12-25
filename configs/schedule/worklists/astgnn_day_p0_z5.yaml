@@ -1,5 +1,5 @@
 min_code_version: '0.8.0'
-after_maintenance: financial_replay
+after_maintenance: financial_history_replay
 fit:
   - astgnn/astgnn_day_p0_z5_no_graph
   - astgnn/astgnn_day_p0_z5_learned

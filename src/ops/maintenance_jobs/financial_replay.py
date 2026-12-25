@@ -28,6 +28,7 @@ from src.res.factor.calculator import FactorCalculator
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
 from .financial_conflicts import audit_conflicts
 from .financial_delta import pending_rechecks, priority_plan, record_corrections
+from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
@@ -257,10 +258,8 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
 
 def _latest_receipts(db: sqlite3.Connection, stage: str) -> dict[int, int]:
     """Compare publication order within the append/replace replay ledger across revisions."""
-    return {int(item): position for item, position in db.execute(
-        'SELECT item, max(rowid) FROM checkpoints WHERE stage=? OR stage GLOB ? GROUP BY item',
-        (stage, f'*/{stage}'),
-    ) if len(item) == 8 and item.isdecimal()}
+    return {int(item): position for item, position in publication_order(db, stage).items()
+            if len(item) == 8 and item.isdecimal()}
 
 
 def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
@@ -295,7 +294,8 @@ def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
     return sorted(exposures), sorted(regressions)
 
 
-def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
+def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False,
+                 handoff: ReplayHandoff | None = None):
     """Replay exposures and next-session regressions in causal date order."""
     model = TuShareCNE5_Calculator()
     start, last = bounds(guard, model.START_DATE, None)
@@ -394,19 +394,34 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
     style_dates = exposure.read('scope', 'style')
     if style_dates is None:
         style_dates = [int(d) for d in exposure.receipts('exposure_writes') if first <= int(d) <= (last or 99991231)]
+        if exposure_only:
+            exposure.mark('scope', 'style', style_dates)
+
+    if exposure_only:
+        return set(style_dates)
 
     def risk(ledger):
         targets = ledger.read('scope', 'risk')
         if targets is None:
             completed = _latest_receipts(ledger.db, 'regression_done')
             published = _latest_receipts(ledger.db, 'risk')
-            affected = set(regressions)
+            donor_regressions = handoff.exposure_scope()[0] if handoff else set()
+            donor_completed = _latest_receipts(handoff.db, 'regression_done') if handoff else {}
+            donor_published = _latest_receipts(handoff.db, 'risk') if handoff else {}
+            current_regressions = set(regressions)
+            affected = current_regressions | donor_regressions
             targets = []
             if affected:
                 for day in inventory(('cov', 'spec'), max(first, min(affected))):
                     lookback = set(map(int, CALENDAR.trailing(day, 504, 'td')))
                     # Legacy regressions predate this ledger. A missing risk receipt still needs a replay.
-                    if any(completed.get(d, 0) > published.get(day, -1) for d in lookback.intersection(affected)):
+                    current_due = any(completed.get(d, 0) > published.get(day, -1)
+                                      for d in lookback.intersection(current_regressions))
+                    prior_due = any(
+                        donor_completed.get(d, 0) > donor_published.get(day, -1)
+                        for d in lookback.intersection(donor_regressions)
+                    )
+                    if current_due or prior_due:
                         targets.append(day)
             ledger.mark('scope', 'risk', targets)
 
@@ -423,22 +438,28 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True):
 def _label_dates(regressions, days, lag, key):
     if not regressions:
         return []
+    dates = sorted(regressions)
     affected = {int(day) for offset in range(days + 1)
-                for day in CALENDAR.offset(regressions, -offset - int(lag), 'td')}
+                for day in CALENDAR.offset(dates, -offset - int(lag), 'td')}
     return sorted(affected.intersection(map(int, DB.dates('labels', key))))
 
 
-def _labels(ledger, guard, regressions):
+def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None):
     """Update just the residual column using the production label's inclusive return window."""
     plan = ledger.read('scope', 'labels')
     if plan is None:
         plan = {}
         first, last = bounds(guard, 0, 99991231)
+        donor_regressions = handoff.exposure_scope()[0] if handoff else set()
         for days, lag in ClassicLabelsUpdater.LABEL_TYPES:
             if days >= 5:
                 key = f'ret{days}' + ('_lag' if lag else '')
                 guard(item=f'inventory/{key}')
-                selected = [day for day in _label_dates(regressions, days, lag, key) if first <= day <= last]
+                targets = set(_label_dates(regressions, days, lag, key))
+                if handoff:
+                    targets.update(day for day in _label_dates(donor_regressions, days, lag, key)
+                                   if not handoff.label_checked(f'{key}/{day}'))
+                selected = sorted(day for day in targets if first <= day <= last)
                 plan[key] = [days, lag, selected]
         ledger.mark('scope', 'labels', plan)
     done = ledger.receipts('labels')
@@ -478,7 +499,7 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
     )}
 
 
-def _execute(db, guard, reserve, revision):
+def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = None):
     legacy = revision == _REVISION
 
     def ledger_for(name):
@@ -603,10 +624,39 @@ def _execute(db, guard, reserve, revision):
     if legacy and not review('reviewed_values', _REVIEWED_START):
         return waiting('reviewed_values')
 
-    by_category['style'] = _risk_stages(guard, run_stage, ledger_for, inherit_legacy=legacy)
+    reporter = getattr(guard, 'stage_reports', None)
+    seal = legacy and isinstance(reporter, StageReports) and 'handoff' in (reporter.job.stages or {})
+    by_category['style'] = _risk_stages(guard, run_stage, ledger_for, inherit_legacy=legacy,
+                                        exposure_only=seal, handoff=handoff)
+
+    if seal:
+        def record(ledger):
+            pending_stats: dict[str, dict[str, list[int]]] = {}
+            pending_blocks: dict[str, list[int]] = {}
+            for inventory in (manifest, free_manifest):
+                for name, periods in inventory.get('pending_stats', {}).items():
+                    selected = pending_stats.setdefault(name, {})
+                    for period, days in periods.items():
+                        selected[period] = sorted(set(selected.get(period, ())).union(days))
+                for name, days in inventory.get('pending_blocks', {}).items():
+                    pending_blocks[name] = sorted(set(pending_blocks.get(name, ())).union(days))
+            transfer: HandoffScope = {
+                'bounds': list(bounds(guard, 0, 99991231)),
+                'revisions': {name: ledger_for(name).revision
+                              for name in ('exposure', 'labels', 'statistics', 'datablocks')},
+                'pending_stats': pending_stats,
+                'pending_blocks': pending_blocks,
+            }
+            ledger.mark('scope', 'handoff', transfer)
+            Logger.info('Financial replay handed outstanding risk, labels, statistics and DataBlocks to history replay')
+
+        run_stage('handoff', record)
+        return 'complete', 'Original financial calculations verified; downstream work transferred to history replay'
+
     DATAVENDOR.RISK.clear_all()
     regressions = ledger_for('exposure').read('scope', 'regression')
-    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
+    label_options = {'handoff': handoff} if handoff else {}
+    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, **label_options)):
         return 'waiting on data', 'incomplete residual return window'
     first, last = bounds(guard, 0, 99991231)
     for item in _published_items(db, 'label_writes'):
@@ -631,11 +681,37 @@ def _execute(db, guard, reserve, revision):
                      if not name.startswith('fcfetop_')}
     pending_stats.update(free_manifest.get('pending_stats', {}))
 
+    donor_values: dict[str, set[int]] = {}
+    donor_categories: dict[str, set[int]] = {}
+    if handoff:
+        donor_categories['style'] = {day for day in handoff.exposure_scope()[1] if first <= day <= last}
+        for item in _published_items(handoff.db, 'writes'):
+            name, date = item.split('/')
+            day = int(date)
+            if first <= day <= last:
+                donor_values.setdefault(name, set()).add(day)
+        for name, dates in donor_values.items():
+            donor_categories.setdefault(FactorCalculator.get(name).category1, set()).update(dates)
+        for item in _published_items(handoff.db, 'label_writes'):
+            key, date = item.split('/')
+            day = int(date)
+            if first <= day <= last:
+                donor_categories.setdefault('y' if key.endswith('_lag') else 'y_lag0', set()).add(day)
+        for name, periods in handoff.plan['pending_stats'].items():
+            carried = pending_stats.setdefault(name, {})
+            for period, dates in periods.items():
+                carried[period] = sorted(set(carried.get(period, ())).union(day for day in dates if first <= day <= last))
+
     def statistics(ledger):
-        selected = {name: days for name, days in changed.items() if days}
+        selected = {name: sorted(set(changed.get(name, ())).union(donor_values.get(name, ())))
+                    for name in set(changed) | set(donor_values) if changed.get(name) or donor_values.get(name)}
         for name in pending_stats:
             selected.setdefault(name, [])
-        _stats(ledger, [FactorCalculator.get(n) for n in selected], selected, pending=pending_stats)
+        def reusable(name, period):
+            return handoff.stat_dates(name, period).difference(changed.get(name, ())) if handoff else set()
+
+        options = {'reusable': reusable} if handoff else {}
+        _stats(ledger, [FactorCalculator.get(n) for n in sorted(selected)], selected, pending=pending_stats, **options)
 
     run_stage('statistics', statistics)
     for name, days in changed.items():
@@ -649,36 +725,45 @@ def _execute(db, guard, reserve, revision):
             # A changed exposure or daily factor also changes next-session IC/spread.
             # Refresh stock ages through the tail as 'never' may change indefinitely.
             revised = set(by_category['style'])
+            donor_revised = set(donor_categories.get('style', ()))
             for factor in FACTORS:
                 revised.update(changed.get(factor.lstrip('+-'), ()))
+                donor_revised.update(donor_values.get(factor.lstrip('+-'), ()))
+            carried: dict[str, set[int]] = {}
+            for inventory in (manifest, free_manifest):
+                for name, dates in inventory.get('pending_blocks', {}).items():
+                    carried.setdefault(name, set()).update(dates)
+            if handoff:
+                for inventory in (handoff.plan['pending_blocks'], handoff.block_plan()):
+                    for name, dates in inventory.items():
+                        carried.setdefault(name, set()).update(day for day in dates if first <= day <= last)
             targets = {}
             for frame in _FRAMES:
-                if revised:
-                    for key in ('factorseq', 'factorperf'):
-                        guard(item=f'inventory/{frame}/{key}')
-                        with DataBlock.preprocess_lock(key, frame):
-                            if not DataBlock.path_preprocess(key, frame).exists():
-                                continue  # The initial build waits for this task.
-                            live = set(map(int, DataBlock.preprocess_dates(key, frame)))
-                        if key == 'factorseq':
-                            affected = {d for d in live if d >= min(revised)}
-                        else:
-                            affected = {int(CALENDAR.td(d, 1)) for d in revised} & live
-                        if affected:
-                            targets[f'{frame}/{key}'] = sorted(affected)
-                carried: dict[str, set[int]] = {}
-                for inventory in (manifest, free_manifest):
-                    for name, dates in inventory.get('pending_blocks', {}).items():
-                        carried.setdefault(name, set()).update(dates)
-                categories = set(by_category) | {name.split('/')[1] for name in carried}
+                categories = set(by_category) | set(donor_categories) | {name.split('/')[1] for name in carried}
+                if revised or donor_revised:
+                    categories.update(('factorseq', 'factorperf'))
                 for key in sorted(categories):
-                    selected = by_category.get(key, set()).union(carried.get(f'{frame}/{key}', []))
-                    if not selected:
-                        continue
-                    guard(item=f'inventory/{frame}/{key}')
+                    item = f'{frame}/{key}'
+                    current = set(by_category.get(key, ()))
+                    previous = set(donor_categories.get(key, ())).union(carried.get(item, ()))
+                    guard(item=f'inventory/{item}')
                     with DataBlock.preprocess_lock(key, frame):
-                        if DataBlock.path_preprocess(key, frame).exists():
-                            targets[f'{frame}/{key}'] = sorted(selected.intersection(map(int, DataBlock.preprocess_dates(key, frame))))
+                        if not DataBlock.path_preprocess(key, frame).exists():
+                            continue  # The initial build waits for this task.
+                        live = set(map(int, DataBlock.preprocess_dates(key, frame)))
+                    if key == 'factorseq':
+                        if revised:
+                            current.update(d for d in live if d >= min(revised))
+                        if donor_revised:
+                            previous.update(d for d in live if d >= min(donor_revised))
+                    elif key == 'factorperf':
+                        current.update(int(CALENDAR.td(d, 1)) for d in revised)
+                        previous.update(int(CALENDAR.td(d, 1)) for d in donor_revised)
+                    if handoff and previous:
+                        previous -= handoff.published_block(frame, key)
+                    selected = live.intersection(current | previous)
+                    if selected:
+                        targets[item] = sorted(selected)
             ledger.mark('scope', 'blocks', targets)
         for identity, days in targets.items():
             frame, key = identity.split('/')
@@ -698,11 +783,16 @@ def _run(guard, revision):
     root.mkdir(parents=True, exist_ok=True)
     DATAVENDOR.clear_all()
     with closing(sqlite3.connect(root / 'progress.sqlite')) as db:
+        if revision == _HISTORY_REVISION and isinstance(getattr(guard, 'stage_reports', None), StageReports):
+            donor = root.parent / _REVISION / 'progress.sqlite'
+            with closing(sqlite3.connect(f'{donor.as_uri()}?mode=ro', uri=True)) as source:
+                handoff = ReplayHandoff(source, bounds(guard, 0, 99991231))
+                return _execute(db, guard, disk_reserve_gib() * (1 << 30), revision, handoff=handoff)
         return _execute(db, guard, disk_reserve_gib() * (1 << 30), revision)
 
 
 def run(guard, _slot: float) -> tuple[str, str]:
-    """Finish the original frozen replay with its original history policy."""
+    """Finish the original factor comparisons and hand over downstream work."""
     with frozen_financial_replay():
         return _run(guard, _REVISION)
 

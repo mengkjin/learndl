@@ -104,8 +104,10 @@ class ReplayTest(unittest.TestCase):
             order.append(name)
             return execute()
 
-        def risk(guard, run, ledger_for, *, inherit_legacy):
+        def risk(guard, run, ledger_for, *, inherit_legacy, exposure_only, handoff):
             self.assertTrue(inherit_legacy)
+            self.assertFalse(exposure_only)
+            self.assertIsNone(handoff)
             run('exposure', lambda ledger: ledger.mark('scope', 'regression', []))
             run('risk', lambda ledger: True)
             return set()
@@ -141,6 +143,7 @@ class ReplayTest(unittest.TestCase):
         new_stages = by_id['financial_history_replay'].stages or {}
         self.assertEqual(old_stages['income_review']['revision'], 'v4')
         self.assertEqual(old_stages['values']['revision'], 'v1')
+        self.assertEqual(old_stages['handoff']['after'], ['exposure'])
         self.assertEqual(new_stages['pit_review']['revision'], 'v1')
         self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
         self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
@@ -199,6 +202,91 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(plan['reused'], [])
         self.assertEqual(reviewed.receipts('values'), {item: False})
         self.assertEqual(legacy.receipts('values'), {item: True})
+
+    def test_old_replay_seals_handoff_at_exposure_without_reopening_publications(self):
+        task = next(j for j in _continuous() if j.identity == 'financial_replay')
+        self.guard.stage_reports = Mock(spec=job.StageReports, job=task, scope=None, epochs={})
+        self.guard.stage_reports.namespace.return_value = 'pre-handoff'
+        name, day = 'ratio_cash', 20250901
+        scope = {'groups': {'values': [name]}, 'values': {name: [day]},
+                 'pending_stats': {name: {'daily': [day]}}, 'pending_blocks': {'fit/quality': [day]}}
+        cash = {'groups': {'values': []}, 'values': {}}
+
+        def risk(guard, run, ledger_for, *, inherit_legacy, exposure_only, handoff):
+            self.assertTrue(exposure_only)
+            ledger = ledger_for('exposure')
+            ledger.mark('scope', 'regression', [day])
+            ledger.mark('scope', 'style', [day])
+            return {day}
+
+        with (patch.object(job, 'namespace', side_effect=lambda guard, phase, fallback: phase),
+              patch.object(job, 'receipt_revisions', return_value=[]),
+              patch.object(job, 'stage', side_effect=lambda guard, phase, contract, rev, recorded, execute: execute()),
+              patch.object(job, '_freeze', side_effect=[scope, cash]), patch.object(job, 'audit_conflicts'),
+              patch.object(job, '_compare', return_value=True), patch.object(job, '_risk_stages', side_effect=risk),
+              patch.object(job, '_INCOME_REVIEW_START', {}), patch.object(job, '_REVIEWED_START', {}),
+              patch.object(job.FactorCalculator, 'get'),
+              patch.object(job, '_labels') as labels, patch.object(job, '_stats') as stats,
+              patch.object(job, 'rebuild_block') as blocks):
+            self.assertEqual(job._execute(self.db, self.guard, 0, job._REVISION)[0], 'complete')
+        labels.assert_not_called()
+        stats.assert_not_called()
+        blocks.assert_not_called()
+        handoff = job.ReplayHandoff(self.db, (0, 99991231))
+        self.assertEqual(handoff.exposure_scope(), ({day}, {day}))
+        self.assertEqual(handoff.plan['pending_stats'], scope['pending_stats'])
+        self.assertEqual(handoff.plan['pending_blocks'], scope['pending_blocks'])
+
+    def test_history_combines_old_debt_with_new_changes_and_reuses_live_publications(self):
+        name = 'ratio_cash'
+        days = [20250901, 20250902, 20250903]
+        source = self.enterContext(closing(sqlite3.connect(':memory:')))
+        old = job.Repair(source, self.guard, 0, revision='old', scoped=True)
+        old.mark('scope', 'handoff', {'bounds': [0, 99991231], 'revisions': dict.fromkeys(
+            ('exposure', 'labels', 'statistics', 'datablocks'), 'old'),
+            'pending_stats': {}, 'pending_blocks': {}})
+        with self.assertRaisesRegex(ValueError, 'not sealed'):
+            job.ReplayHandoff(source, (0, 99991231))
+        old.mark('complete', 'handoff')
+        for day in days:
+            old.mark('writes', f'{name}/{day}')
+        old.mark('stats-plan', name, {'daily': days})
+        old.mark('stats', f'{name}/daily/{days[0]}-{days[1]}')
+        old.mark('scope', 'blocks', {'fit/quality': days[:2]})
+        self.path.unlink()
+        self.path.mkdir()
+        (self.path / 'stats.feather').touch()
+        old.mark('old_block', 'fit/quality/publish_ready', {'inode': self.path.stat().st_ino})
+        old.mark('old_block', 'fit/quality')
+        handoff = job.ReplayHandoff(source, (0, 99991231))
+        scope = {'groups': {'values': [name]}, 'values': {name: days}}
+        factor = Mock(factor_name=name, category1='quality', db_key=name)
+        factor.stats_stored_dates.return_value = {'daily': Dates(days)}
+
+        def compare(ledger, _guard, names, *args, **kwargs):
+            if name in names:
+                ledger.mark('writes', f'{name}/{days[1]}')
+            return True
+
+        live = self.path
+        with (patch.object(job, '_freeze', side_effect=[scope, {'groups': {'values': []}, 'values': {}}]),
+              patch.object(job, 'audit_conflicts'), patch.object(job, '_compare', side_effect=compare),
+              patch.object(job, '_risk_stages', return_value=set()), patch.object(job, '_labels', return_value=True),
+              patch.object(job, '_INCOME_REVIEW_START', {}), patch.object(job.FactorCalculator, 'get', return_value=factor),
+              patch.object(job.DataBlock, 'preprocess_lock', return_value=nullcontext()),
+              patch.object(job.DataBlock, 'path_preprocess', side_effect=lambda key, frame:
+                           live if (key, frame) == ('quality', 'fit') else live / 'absent'),
+              patch.object(job.DataBlock, 'preprocess_dates', return_value=days),
+              patch.object(job, 'rebuild_block', return_value=True) as blocks,
+              patch.object(formula.DB, 'path', return_value=live / 'stats.feather')):
+            self.assertEqual(job._execute(self.db, self.guard, 0, job._HISTORY_REVISION, handoff=handoff)[0], 'complete')
+            self.assertEqual(handoff.published_block('fit', 'quality'), set(days[:2]))
+        factor.update_periodic_stats.assert_called_once()
+        self.assertEqual(factor.update_periodic_stats.call_args.args, ('daily', days[1:]))
+        blocks.assert_called_once()
+        self.assertEqual(blocks.call_args.args[2:], ('fit', 'quality'))
+        self.assertEqual(blocks.call_args.kwargs['repair_dates'], set(days[1:]))
+        self.assertEqual(old.receipts('writes'), dict.fromkeys((f'{name}/{day}' for day in days), True))
 
     def test_disclosure_snapshot_covers_daily_and_late_keys(self):
         path = conflicts.PATH.conf / 'automation' / 'financial_pit_20261219.csv'
@@ -891,6 +979,56 @@ class ReplayTest(unittest.TestCase):
                 job._risk_stages(self.guard, lambda name, action: action(ledger(name)), ledger, inherit_legacy=False)
         model.calc_common_risk.assert_called_once_with(20250902)
         model.calc_specific_risk.assert_called_once_with(20250902)
+
+    def test_risk_handoff_runs_only_uncovered_windows_across_the_two_ledgers(self):
+        source = self.enterContext(closing(sqlite3.connect(':memory:')))
+        old = job.Repair(source, self.guard, 0, revision='old', scoped=True)
+        old.mark('scope', 'handoff', {'bounds': [0, 99991231], 'revisions': dict.fromkeys(
+            ('exposure', 'labels', 'statistics', 'datablocks'), 'old'),
+            'pending_stats': {}, 'pending_blocks': {}})
+        old.mark('complete', 'handoff')
+        old.mark('scope', 'regression', [20250901])
+        old.mark('regression_done', '20250901')
+        for day in (20250902, 20250904):
+            old.mark('risk', str(day))
+        handoff = job.ReplayHandoff(source, (0, 99991231))
+
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        ledger('previous_history').mark('risk', '20250903')
+        ledger('exposure').mark('regression_done', '20250904')
+        model = Mock(START_DATE=20050101)
+        targets = {('exp',): [], ('coef', 'res'): [], ('cov', 'spec'): [20250902, 20250903, 20250904]}
+        with (patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job, '_model_dates', side_effect=lambda keys, first: targets[keys]),
+              patch.object(job, '_publish')):
+            for _ in range(2):
+                job._risk_stages(self.guard, lambda name, execute: execute(ledger(name)), ledger,
+                                 inherit_legacy=False, handoff=handoff)
+        self.assertEqual([c.args[0] for c in model.calc_common_risk.call_args_list], [20250903, 20250904])
+        model.calc_model.assert_not_called()
+
+    def test_label_handoff_uses_trading_windows_and_only_updates_missing_dates(self):
+        source = self.enterContext(closing(sqlite3.connect(':memory:')))
+        old = job.Repair(source, self.guard, 0, revision='old', scoped=True)
+        old.mark('scope', 'handoff', {'bounds': [0, 99991231], 'revisions': dict.fromkeys(
+            ('exposure', 'labels', 'statistics', 'datablocks'), 'old'),
+            'pending_stats': {}, 'pending_blocks': {}})
+        old.mark('complete', 'handoff')
+        old.mark('scope', 'regression', [20250901])
+        old.mark('labels', 'ret5/20250829')
+        handoff = job.ReplayHandoff(source, (0, 99991231))
+        ledger = job.Repair(self.db, self.guard, 0, revision='labels', scoped=True)
+        with (patch.object(job.ClassicLabelsUpdater, 'LABEL_TYPES', [(5, False)]),
+              patch.object(job.DB, 'dates', return_value=Dates([20250829, 20250901, 20250902])),
+              patch.object(job.DB, 'load', return_value=pd.DataFrame({'secid': [1], 'res_lag0_5': [0.]})) as load,
+              patch.object(job.DATAVENDOR.RISK, 'get_exret', return_value=pd.DataFrame({1: [0.1] * 6})),
+              patch.object(job, '_publish') as publish):
+            for _ in range(2):
+                self.assertTrue(job._labels(ledger, self.guard, [], handoff=handoff))
+        load.assert_called_once_with('labels', 'ret5', 20250901)
+        publish.assert_called_once()
 
     def test_contracted_range_reuses_exposure_outputs_without_writing_outside_it(self):
         previous = job.Repair(self.db, self.guard, 0, revision='wide', scoped=True)

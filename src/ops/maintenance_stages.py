@@ -101,6 +101,9 @@ def reconcile(jobs, mechanism, head):
                 raise ValueError(f'Invalid stage ID or revision in {job.identity}: {key}')
             if set(contract.get('after', [])) - (job.stages or {}).keys():
                 raise ValueError(f'Unknown stage dependency in {job.identity}: {key}')
+            if not contract.get('local_only') and any(
+                    (job.stages or {})[parent].get('local_only') for parent in contract.get('after', [])):
+                raise ValueError(f'Stage {job.identity}/{key} inherits a local-only dependency')
             if contract['revision'] != 'retired' and any(
                     (job.stages or {})[parent]['revision'] == 'retired' for parent in contract.get('after', [])):
                 raise ValueError(f'Active stage {job.identity}/{key} depends on a retired stage')
@@ -245,10 +248,15 @@ class StageReports:
         for dependency in job.after:
             parent = by_id[dependency]
             parents.update(self.dependency_contract(parent, by_id))
+            # A local stage can seal work without invalidating consumers of the same data.
+            exports = {key: row for key, row in (parent.stages or {}).items() if not row.get('local_only')}
+            epochs = {key: generation for key, generation in self.epochs.get(dependency, {}).items()
+                      if key == 'job' or key in exports}
             expected = {'minute_downstream': 'historical_minutes_v1'}
-            if (self.epochs.get(dependency) or (dependency in expected and parent.revision != expected[dependency]) or
-                    any(row['revision'] != 'v1' for row in (parent.stages or {}).values())):
-                parents[dependency] = [parent.revision, parent.stages, self.epochs.get(dependency)]
+            if epochs or (dependency in expected and parent.revision != expected[dependency]) or any(
+                    row['revision'] != 'v1' for row in exports.values()):
+                parents[dependency] = [parent.revision, exports if parent.stages is not None else None,
+                                       epochs or None]
         return parents
 
     def work_scopes(self, job):

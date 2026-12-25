@@ -15,7 +15,7 @@ import re
 import sqlite3
 from tempfile import TemporaryDirectory
 import time
-from typing import NamedTuple, TYPE_CHECKING, TypedDict
+from typing import NamedTuple, NotRequired, TYPE_CHECKING, TypedDict
 
 import yaml
 
@@ -35,6 +35,7 @@ _ID = re.compile(r'[a-z][a-z0-9_]*')
 class StageContract(TypedDict):
     revision: str
     after: list[str]
+    local_only: NotRequired[bool]
 
 
 class Job(NamedTuple):
@@ -55,10 +56,16 @@ def _declarations():
 
 
 def _continuous(config=None):
+    def contract(value):
+        stage = StageContract(revision=value['revision'], after=sorted(value.get('after', [])))
+        if value.get('local_only', False):
+            stage['local_only'] = True
+        return stage
+
     rows = (config or _declarations())['tasks']
     jobs = [Job(row['id'], row['revision'], row['handler'], tuple(row.get('after', ())),
-                {key: StageContract(revision=value['revision'], after=sorted(value.get('after', [])))
-                 for key, value in row.get('stages', {}).items()}, row.get('ranges', [])) for row in rows]
+                {key: contract(value) for key, value in row.get('stages', {}).items()},
+                row.get('ranges', [])) for row in rows]
     prior = set()
     for job in jobs:
         if (job.identity in prior or not _ID.fullmatch(job.identity) or not _ID.fullmatch(job.revision)
