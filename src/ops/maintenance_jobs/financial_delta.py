@@ -13,7 +13,7 @@ from src.proj import CALENDAR
 from src.res.factor.calculator import FactorCalculator
 from .financial_indicators import _INPUTS
 
-__all__ = ['priority_plan', 'record_corrections', 'pending_rechecks']
+__all__ = ['priority_plan', 'record_corrections', 'pending_rechecks', 'EARNINGS_FACTORS', 'HISTORY_CONTRACT']
 
 # Keep this independent of the PIT audit CSV. A logged conflict is not a correction.
 _LATEST = {
@@ -36,6 +36,8 @@ _DIRECT = {
 }
 # Change this for a formula or dependency change, not for a filing edit.
 _CONTRACT = 'priority_inputs_v1'
+HISTORY_CONTRACT = 'pit_cumulative_basis_v3'
+EARNINGS_FACTORS = frozenset(_DIRECT['income/ebit'] + _DIRECT['income/ebitda'])
 
 
 class _Window(NamedTuple):
@@ -183,9 +185,15 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: st
     if latest and latest['revision'] != ledger.revision:
         prior = Repair(ledger.db, guard, ledger.reserve, revision=latest['revision'], scoped=True)
         snapshot = prior.read('scope', 'priority')
-        if snapshot and snapshot['contract'] == contract:
+        earnings_upgrade = (contract == HISTORY_CONTRACT and snapshot is not None
+                            and snapshot['contract'] == 'pit_cumulative_basis_v2')
+        if snapshot and (snapshot['contract'] == contract or earnings_upgrade):
             windows = _windows(snapshot['inputs'], inputs, supplements, values)
             verified = set(prior.receipts('values')).union(snapshot['reused']) - pending_rechecks(prior, snapshot)
+            if earnings_upgrade:
+                # Only the seven direct profit factors changed input selection.
+                # Their full comparisons also cover previously unseen ties.
+                verified = {item for item in verified if item.split('/')[0] not in EARNINGS_FACTORS}
             # An evidence migration may have reopened only the missing dates.
             recorded = prior.receipts('corrections')
             for key, affected in snapshot['changes'].items():

@@ -12,8 +12,9 @@ from src.proj.db.io.output_lock import output_lock
 
 from .core import TS
 from .fetcher import TushareIterateFetcher
+from .financial_history import preserve_change
 
-__all__ = ['APIS', 'fetch_period', 'publish_period', 'coverage_issues']
+__all__ = ['APIS', 'INDICATOR_FIELDS', 'fetch_period', 'publish_period', 'coverage_issues']
 
 APIS = {
     'indicator': 'fina_indicator_vip', 'income': 'income_vip',
@@ -21,14 +22,14 @@ APIS = {
     'forecast': 'forecast_vip', 'express': 'express_vip', 'dividend': 'dividend',
     'mainbz': 'fina_mainbz_vip', 'disclosure': 'disclosure_date',
 }
+INDICATOR_FIELDS = ('eps', 'fcff', 'fcfe')
 _CORE = {
     'cashflow': ('n_cashflow_act', 'free_cashflow'),
-    'indicator': ('eps', 'fcff', 'fcfe'),
+    'indicator': INDICATOR_FIELDS,
     'income': ('n_income_attr_p', 'revenue', 'rd_exp'),
     'balance': ('total_assets', 'total_liab'),
 }
 _BY_END = {'dividend', 'disclosure'}
-_RETAINED = '_retained_disclosure'
 
 
 def fetch_period(table: str, period: int, request: Callable[..., pd.DataFrame], *,
@@ -205,6 +206,8 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
         if old.equals(frame):
             return True
+        if table == 'indicator' and not old.empty:
+            preserve_change(table, period, old, frame, source='versions', cutoff=CALENDAR.today())
         if not DB.save(frame, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
         Logger.stdout(f'{label}: {len(frame)} rows, {frame.secid.nunique()} securities', vb_level=0)

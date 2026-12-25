@@ -22,14 +22,14 @@ class _PeriodFetcher(FinaFetcher):
     @classmethod
     def update_missing(cls) -> Base.UpdateFlag:
         # Invoked independently of the ordinary quarter window, even on a same-day retry.
-        if cls.DB_KEY not in STATEMENTS:
+        if cls.DB_KEY not in (*STATEMENTS, 'indicator'):
             return super().update_missing()
         fetcher = cls()
         if fetcher.check_server_down():
             return Base.UpdateFlag.FAILED
         api = getattr(fetcher.api, APIS[cls.DB_KEY])
         changed = refresh_disclosures(cls.DB_KEY, CALENDAR.update_to(key='tushare'),
-                                      lambda **kw: fetcher.locked_fetch(api, **kw))
+                                      lambda **kw: fetcher.locked_fetch(api, **kw), audit=True)
         return Base.UpdateFlag.SUCCESS if changed else Base.UpdateFlag.SKIPPED
 
     def update_dates(self, dates, **kwargs):

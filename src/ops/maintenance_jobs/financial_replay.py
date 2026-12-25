@@ -27,7 +27,7 @@ from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
 from .financial_conflicts import audit_conflicts
-from .financial_delta import pending_rechecks, priority_plan, record_corrections
+from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, pending_rechecks, priority_plan, record_corrections
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
@@ -36,7 +36,7 @@ __all__ = ['run', 'run_history']
 
 _REVISION = 'financial_replay_v1'
 _HISTORY_REVISION = 'financial_history_replay_v1'
-_HISTORY_CONTRACT = 'pit_cumulative_basis_v2'
+_HISTORY_CONTRACT = HISTORY_CONTRACT
 _INCOME_REVIEW_START = {
     'lpnp': 20180428,
     'ratio_cash': 20220429,
@@ -565,6 +565,8 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
             for name, since in starts.items():
                 guard(stage=phase, item=f'inventory/{name}')
                 factor = FactorCalculator.get(name)
+                if not legacy and name in EARNINGS_FACTORS:
+                    since = 0  # The same-filing spread check has no interest-expense start date.
                 start = max(first, factor.init_date, since)
                 values[name] = ([] if last and last < start else
                                 list(map(int, factor.stored_dates(start=start, end=last))))

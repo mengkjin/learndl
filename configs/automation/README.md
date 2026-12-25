@@ -322,6 +322,14 @@ advances to v3. Keep the v2 `values` anchor and verify inherited universes.
 Recheck affected gross profit and adjusted profit comparisons from 2024-10-25,
 including full rank cross sections. Verify cash flow per share in the dependent
 CNE5 earnings yield stage.
+History `income_review` v4 includes the v3 filing changes and rechecks the
+seven EBIT and EBITDA factors from their available history. When the
+previous contract is `pit_cumulative_basis_v2`, the new contract verifies
+the other 58 factors against their original receipts, stock universes and
+changed filing windows. Preserve the old scope, publication intents and
+independent stages. Subsequent resumes keep the new profit comparisons.
+The original 471 disclosure checks describe their frozen inputs. Verify
+new profit decisions separately against the source pairs and actual outputs.
 Check the changed partitions, CNE5 stages, statistics, blocks and the
 [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
 The new job combines outstanding work with changed inputs. Risk receipts

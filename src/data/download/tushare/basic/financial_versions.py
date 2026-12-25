@@ -14,7 +14,8 @@ from src.proj.db.io.output_lock import output_lock
 from src.shared.file_ops import atomic_json
 
 from .fetcher import TushareIterateFetcher
-from .financial import APIS, fetch_period, publish_period
+from .financial import APIS, INDICATOR_FIELDS, fetch_period, publish_period
+from .financial_history import audit_period, preserve_change, row_hashes, snapshot_identity
 
 __all__ = ['STATEMENTS', 'fetch_snapshot', 'refresh_disclosures']
 
@@ -61,39 +62,67 @@ def fetch_snapshot(table: str, period: int, request: _Request, *,
 
 
 def _events(table: str, day: int, request: _Request) -> pd.DataFrame:
+    disclosure = 'ann_date' if table == 'indicator' else 'f_ann_date'
+
     def validate(page: pd.DataFrame):
-        required = {'ts_code', 'end_date', 'f_ann_date', 'report_type', 'ann_date', 'update_flag'}
+        required = {'ts_code', 'end_date', 'ann_date', 'update_flag'}
+        if table in STATEMENTS:
+            required.update(('f_ann_date', 'report_type'))
+        else:
+            required.update(INDICATOR_FIELDS)
         if (not required.issubset(page) or page.ts_code.isna().any()
-                or not page.f_ann_date.astype(str).eq(str(day)).all()
-                or not page.report_type.astype(str).eq('1').all()
+                or not page[disclosure].astype(str).eq(str(day)).all()
+                or (table in STATEMENTS and not page.report_type.astype(str).eq('1').all())
                 or not page.end_date.astype(str).str.fullmatch(r'[0-9]{4}(0331|0630|0930|1231)').all()
                 or page.end_date.astype(str).gt(str(day)).any()):
             raise ValueError(f'{table}/{day}: invalid actual disclosure response')
 
-    return TushareIterateFetcher(
-        f'financial_disclosures_{table}', request, request_name=APIS[table], already_locked=True,
-        breakpoint=False, validate_page=validate, max_offset=100000, f_ann_date=str(day)).fetch()
+    def query(**filters):
+        return TushareIterateFetcher(
+            f'financial_disclosures_{table}', request, request_name=APIS[table], already_locked=True,
+            breakpoint=False, validate_page=validate, max_offset=100000, **filters).fetch()
+
+    return query(**{disclosure: str(day)})
 
 
-def _row_hashes(data: pd.DataFrame) -> list[int]:
-    # API pages infer numeric fields separately, including all-null columns.
-    identifiers = {'ts_code', 'end_date', 'ann_date', 'f_ann_date', 'comp_type', 'report_type',
-                   'end_type', 'update_flag'}
-    normalized = pd.DataFrame({key: data[key].astype('string') if key in identifiers else
-                               pd.to_numeric(data[key]).astype('float64') for key in data})
-    return sorted(pd.util.hash_pandas_object(normalized, index=False).tolist())
-
-
-def _matches(frame: pd.DataFrame, events: pd.DataFrame) -> bool:
+def _matches(table: str, frame: pd.DataFrame, events: pd.DataFrame) -> bool:
     """Check full rows, including same-day corrections and candidate multiplicity."""
     if not set(events.columns).issubset(frame):
         return False
-    actual = frame.loc[frame.report_type.astype(str).eq('1') &
-                       frame.f_ann_date.astype(str).isin(events.f_ann_date.astype(str)), events.columns]
-    if len(actual) != len(events):
-        return False
+    if table == 'indicator':
+        if set(frame).difference({'secid'}) != set(events):
+            return False
+        mask = frame.ann_date.astype(str).isin(events.ann_date.astype(str))
+    else:
+        mask = (frame.report_type.astype(str).eq('1') &
+                frame.f_ann_date.astype(str).isin(events.f_ann_date.astype(str)))
+    actual = frame.loc[mask, events.columns]
+    return len(actual) == len(events) and sorted(row_hashes(actual)) == sorted(row_hashes(events))
 
-    return _row_hashes(actual) == _row_hashes(events)
+
+def _capture_indicator(period: int, events: pd.DataFrame, request: _Request, cutoff: int) -> bool:
+    """Archive verified historical differences without invalidating in-flight replay receipts."""
+    path = DB.DBPath('financial', 'indicator').path_exact(period)
+    with output_lock(path):
+        before = snapshot_identity(path)
+        stored = Load.df(path, key_column=None) if before else pd.DataFrame()
+        if _matches('indicator', stored, events):
+            return False
+    frame = fetch_snapshot('indicator', period, request)
+    if not _matches('indicator', frame, events):
+        raise ValueError(f'indicator/{period}: report period inconsistent with announcement feed')
+    # A complete snapshot can also remove an earlier version or silently
+    # change other issuers. Only the regular period writer publishes live data.
+    with output_lock(path):
+        if snapshot_identity(path) != before:
+            raise RuntimeError(f'indicator/{period}: changed during announcement refresh')
+        days = tuple(sorted(set(map(int, events.ann_date))))
+        receipt = preserve_change('indicator', period, stored, frame, source='pending',
+                                  cutoff=cutoff, event_days=days)
+        if not receipt:
+            raise RuntimeError(f'indicator/{period}: missing historical version evidence')
+    Logger.warning(f'Financial indicator history pending review {period}: {receipt}')
+    return True
 
 
 def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -> bool:
@@ -103,7 +132,7 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
     stored = pd.DataFrame()
     if before is not None:
         stored = Load.df(path, key_column=None)
-        matching = _matches(stored, events)
+        matching = _matches(table, stored, events)
         if matching:
             # A type 5 row can arrive later than its corresponding type 1 restatement.
             revised = events.loc[events.ann_date.astype(str).lt(events.f_ann_date.astype(str))]
@@ -112,17 +141,21 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
             if revised.ts_code.map(earliest).lt(pd.to_numeric(revised.f_ann_date)).all():
                 return False
     frame = fetch_snapshot(table, period, request)
-    if not _matches(frame, events):
+    if not _matches(table, frame, events):
         raise ValueError(f'{table}/{period}: report period inconsistent with actual disclosure feed')
-    if matching and set(frame.columns).issubset(stored) and _row_hashes(frame) == _row_hashes(stored[frame.columns]):
+    if (matching and set(frame).issubset(stored)
+            and sorted(row_hashes(frame)) == sorted(row_hashes(stored[frame.columns]))):
         return False
     if not publish_period(table, period, frame, expected=before, expect_absent=before is None):
         raise RuntimeError(f'{table}/{period}: concurrent disclosure refresh, retry required')
     return True
 
 
-def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: Path | None = None) -> int:
+def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: Path | None = None,
+                        audit: bool = False) -> int:
     """Overlap three calendar days, including weekends. Replay missed days after an interruption."""
+    if table not in (*STATEMENTS, 'indicator'):
+        raise ValueError(f'Unsupported financial disclosure table: {table}')
     cursor = cursor or PATH.local / MACHINE.name / 'financial_disclosures' / f'{table}.json'
     end = datetime.strptime(str(cutoff), '%Y%m%d').date()
     changed = 0
@@ -142,9 +175,21 @@ def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: P
                      for i in range((stop - start).days + 1)]
             groups = [p for p in pages if not p.empty]
             if groups:
+                # Concatenation would silently turn an absent column into a blank.
+                if any(set(page) != set(groups[0]) for page in groups[1:]):
+                    raise ValueError(f'{table}/{start}-{stop}: inconsistent disclosure columns')
                 for period, events in pd.concat(groups, ignore_index=True).groupby('end_date'):
-                    changed += int(_refresh(table, int(str(period)), events, request))
+                    if table == 'indicator':
+                        changed += int(_capture_indicator(int(str(period)), events, request, cutoff))
+                    else:
+                        changed += int(_refresh(table, int(str(period)), events, request))
             atomic_json(cursor, {'through': int(stop.strftime('%Y%m%d'))})
             start = stop + timedelta(days=1)
-    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, refreshed {changed} periods')
+    action = 'staged for review' if table == 'indicator' else 'refreshed'
+    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, {action} {changed} periods')
+    if audit:
+        try:
+            audit_period(table, cutoff, lambda period: fetch_snapshot(table, period, request))
+        except Exception as exc:
+            Logger.warning(f'Financial history audit failed {table}/{cutoff}: {type(exc).__name__}: {exc}')
     return changed

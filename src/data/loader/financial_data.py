@@ -201,11 +201,12 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         if 'comp_type' in group or ('ts_code' in group and group.ts_code.nunique(dropna=False) > 1):
             earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
             remaining = _resolve_pit_tie(group, earlier)
-        if (table == 'income' and val in _INCOME_CHECKS and end_date >= EARNINGS_START
+        if (table == 'income' and val in _INCOME_CHECKS
+                and (end_date >= EARNINGS_START or (val in ('ebit', 'ebitda') and not _FROZEN_REPLAY.get()))
                 and 'report_type' in remaining and remaining[val].nunique(dropna=False) > 1):
             reference = INDI if val in ('core_rd_exp', 'rd_exp') else CF
             evidence = reference.get(end_date, reference.SINGLE_TYPE)
-            remaining = corroborate_income(remaining, val, evidence)
+            remaining = corroborate_income(remaining, val, evidence, frozen=_FROZEN_REPLAY.get())
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:

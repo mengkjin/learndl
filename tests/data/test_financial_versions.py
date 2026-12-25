@@ -10,11 +10,12 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from src.data.download.tushare.basic import financial_versions as versions
-from src.data.download.tushare.task.t02_fina import IncomeStatement
+from src.data.download.tushare.basic import financial_history as history, financial_versions as versions
+from src.data.download.tushare.task.t02_fina import FinaIndicator, IncomeStatement
 from src.data.loader.financial_data import _select_pit_rows
 from src.ops.maintenance_jobs import financial_filings as job
 from src.proj import Base, DB, PATH, Save
+from src.proj.db import Load
 
 __all__ = []
 
@@ -51,6 +52,144 @@ class VersionsTest(unittest.TestCase):
 
     def refresh(self, cutoff=20230630):
         return versions.refresh_disclosures('income', cutoff, self.request, cursor=self.cursor)
+
+    def test_indicator_discovery_keeps_all_versions_and_archives_the_displaced_rows(self):
+        first = pd.DataFrame([dict(ts_code='300600.SZ', ann_date='20250825', end_date='20250630',
+                                   update_flag='1', eps=1., fcfe=None, fcff=3.)])
+        revised = pd.concat([first.assign(ann_date='20261030', eps=2.),
+                             first.assign(ann_date='20261030', eps=None)], ignore_index=True)
+        other = first.assign(ts_code='300601.SZ', eps=9.)
+        Save.df(pd.concat([first, other], ignore_index=True).assign(secid=[300600, 300601]), self.path)
+        fresh = pd.concat([revised, other.assign(eps=8.)], ignore_index=True)
+        calls = []
+
+        def request(offset, limit, **kw):
+            calls.append(kw)
+            if 'ann_date' in kw:
+                rows = revised.loc[revised.ann_date.eq(kw['ann_date'])]
+            else:
+                self.assertEqual(kw, {'period': '20250630'})
+                rows = fresh
+            return rows.iloc[offset:offset + limit].copy()
+
+        def save(df, *args, **kwargs):
+            return Save.df(df, self.path)
+
+        with (patch.object(DB, 'DBPath', return_value=self.table), patch.object(DB, 'load', return_value=pd.DataFrame()),
+              patch.object(history, '_root', return_value=self.root), patch.object(DB, 'save', side_effect=save) as publish):
+            self.assertEqual(versions.refresh_disclosures('indicator', 20261030, request, cursor=self.cursor), 1)
+            self.assertEqual(PATH.read_json(self.cursor), {'through': 20261030})
+            publish.assert_not_called()
+            self.assertEqual(Load.df(self.path).eps.tolist(), [1., 9.])
+            pending, = (self.root / 'pending').rglob('*.json')
+            self.assertEqual(PATH.read_json(pending)['event_days'], [20261030])
+            self.assertEqual(Load.df(pending.parent / 'before.feather').eps.tolist(), [1., 9.])
+            self.assertEqual(PATH.read_json(pending)['added'], 3)
+            self.assertEqual(Load.df(pending.parent / 'after.feather').eps.iloc[-1], 8.)
+            # An independent normal period publication also archives its own delta.
+            self.assertTrue(versions.publish_period('indicator', 20250630, fresh.assign(secid=[300600, 300600, 300601])))
+            snapshot = Load.df(self.path)
+            self.assertEqual(snapshot.ann_date.tolist(), ['20261030', '20261030', '20250825'])
+            self.assertEqual(snapshot.eps.isna().sum(), 1)
+            receipt, = (self.root / 'versions').rglob('*.json')
+            self.assertEqual(Load.df(receipt.parent / 'before.feather').eps.tolist(), [1., 9.])
+            self.assertEqual(PATH.read_json(receipt)['added'], 3)
+            calls.clear()
+            self.assertEqual(versions.refresh_disclosures('indicator', 20261030, request, cursor=self.cursor), 0)
+            self.assertTrue(all('ann_date' in kw for kw in calls))
+            publish.assert_called_once()
+            self.assertFalse(versions._matches('indicator', snapshot, revised.iloc[:1]))
+            self.assertFalse(versions._matches('indicator', snapshot.assign(roic=1.), revised))
+            with self.assertRaises(ValueError):
+                versions._events('indicator', 20261029, lambda **kw: revised)
+            with self.assertRaises(ValueError):
+                versions._events('indicator', 20261030, lambda **kw: revised.drop(columns='eps'))
+            with (patch.object(history, 'Save') as saver, self.assertRaises(OSError)):
+                saver.df.return_value = False
+                versions.publish_period('indicator', 20250630, first.assign(secid=300600))
+            publish.assert_called_once()
+
+    def test_missing_column_across_indicator_days_keeps_the_step_pending(self):
+        first = pd.DataFrame([dict(ts_code='300600.SZ', ann_date='20261028', end_date='20250630',
+                                   update_flag='1', eps=1., fcfe=None, fcff=3.)])
+        later = first.assign(ann_date='20261029', roic=None)
+        with (patch.object(versions, '_events', side_effect=[first, later, later.iloc[:0]]),
+              patch.object(versions, '_capture_indicator') as capture):
+            with self.assertRaisesRegex(ValueError, 'inconsistent disclosure columns'):
+                versions.refresh_disclosures('indicator', 20261030, Mock(), cursor=self.cursor)
+            capture.assert_not_called()
+            self.assertEqual(PATH.read_json(self.cursor), {'start': 20261028})
+
+    def test_repeated_changes_keep_each_observation_and_distinct_snapshot_sizes(self):
+        other = self.current.assign(ts_code='000002.SZ')
+        later = self.current.assign(revenue=3.)
+        with patch.object(history, '_root', return_value=self.root):
+            first = history.preserve_change('income', 20200630, self.current, later, source='audit', cutoff=20261201)
+            again = history.preserve_change('income', 20200630, pd.concat([self.current, other]),
+                                            pd.concat([later, other]), source='audit', cutoff=20261210)
+            assert first is not None and again is not None
+            self.assertEqual(first.parent, again.parent)
+            self.assertNotEqual(first, again)
+            self.assertEqual(PATH.read_json(first)['stored'], 1)
+            self.assertEqual(PATH.read_json(again)['stored'], 2)
+            self.assertEqual(PATH.read_json(again)['observed'], 20261210)
+
+    def test_initial_stat_failure_does_not_stall_rotation(self):
+        with (patch.object(history, '_root', return_value=self.root),
+              patch.object(DB, 'DBPath', return_value=self.table), patch.object(DB, 'dates', return_value=[]),
+              patch.object(history.CALENDAR, 'qe_within', return_value=[20200331, 20200630]),
+              patch.object(history, 'snapshot_identity', side_effect=PermissionError)):
+            for day in (20261201, 20261202):
+                with self.assertRaises(PermissionError):
+                    history.audit_period('income', day, Mock())
+            state = PATH.read_json(self.root / 'audit' / 'income.json')
+            self.assertEqual(set(state['periods']), {'20200331', '20200630'})
+            self.assertEqual(state['periods']['20200630']['status'], 'failed')
+
+    def test_indicator_update_requests_disclosures_and_background_comparison(self):
+        with (patch.object(FinaIndicator, 'api', Mock()),
+              patch('src.data.download.tushare.task.t02_fina.refresh_disclosures', return_value=0) as refresh):
+            self.assertEqual(FinaIndicator.update_missing(), Base.UpdateFlag.SKIPPED)
+            self.assertEqual(refresh.call_args.args[0], 'indicator')
+            self.assertTrue(refresh.call_args.kwargs['audit'])
+
+    def test_rotating_history_check_compares_multiplicity_without_touching_live_inputs(self):
+        old = pd.concat([self.current, self.current], ignore_index=True).assign(secid=976)
+        Save.df(old, self.path)
+        prior = self.path.read_bytes()
+        fetch = Mock(return_value=old.iloc[:1].copy())
+        with (patch.object(history, '_root', return_value=self.root),
+              patch.object(DB, 'DBPath', return_value=self.table), patch.object(DB, 'save') as publish,
+              patch.object(DB, 'dates', return_value=[20200630, 20270331, 20201230]),
+              patch.object(history.CALENDAR, 'qe_within', return_value=[20200331])):
+            for _ in range(2):
+                history.audit_period('income', 20261030, fetch)
+            fetch.assert_called_once_with(20200630)
+            cursor = self.root / 'audit' / 'income.json'
+            result = PATH.read_json(cursor)['periods']['20200630']
+            self.assertEqual(result['status'], 'different')
+            self.assertEqual(PATH.read_json(Path(result['receipt']))['removed'], 1)
+            fetch.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
+                history.audit_period('income', 20261031, fetch)
+            self.assertEqual(fetch.call_args.args, (20200331,))
+            self.assertEqual(PATH.read_json(cursor)['periods']['20200331']['status'], 'failed')
+            fetch.side_effect = None
+            fetch.return_value = old.iloc[::-1, ::-1].assign(revenue=old.revenue.astype('float64'))
+            history.audit_period('income', 20261101, fetch)
+            self.assertEqual(PATH.read_json(cursor)['periods']['20200630']['status'], 'matched')
+            self.assertEqual(self.path.read_bytes(), prior)
+            publish.assert_not_called()
+
+    def test_audit_failure_is_separate_from_disclosure_cursor(self):
+        Save.df(pd.concat([self.current, self.original]).assign(secid=976), self.path)
+        with (patch.object(DB, 'DBPath', return_value=self.table),
+              patch.object(versions, 'audit_period', side_effect=TimeoutError),
+              patch.object(versions.Logger, 'warning') as warning):
+            self.assertEqual(versions.refresh_disclosures('income', 20230630, self.request,
+                                                         cursor=self.cursor, audit=True), 0)
+            self.assertEqual(PATH.read_json(self.cursor)['through'], 20230630)
+            warning.assert_called_once()
 
     def test_pit_dates_and_same_day_priority(self):
         self.original = pd.concat([self.original, _filing(kind='5'), _filing('20230701', '5'),

@@ -162,6 +162,24 @@ class EarningsReviewTest(TestCase):
         self.assertEqual(len(witnesses), 1)
         self.assertEqual(witnesses[0]['use_right_asset_dep'], 20.)
 
+    def test_pre_2018_pair_uses_the_same_disclosure_without_changing_computed_history(self):
+        rows = self.group.assign(end_date=20161231, ann_date=20170505,
+                                 ebit=[np.nan, 32662836.29], ebitda=[np.nan, 63664634.77])
+        cash = self.cash.assign(end_date=20161231, f_ann_date=20170505)
+        with patch.object(fin.CF, 'get', return_value=cash):
+            for field in ('ebit', 'ebitda'):
+                self.assertTrue(fin._select_pit_rows(rows, field, 20170504, 'income').empty)
+                result = fin._select_pit_rows(rows, field, 20170505, 'income')
+                self.assertEqual(result[field].iloc[0], rows[field].iloc[1])
+                with fin.frozen_financial_replay():
+                    old = fin._select_pit_rows(rows, field, 20170505, 'income')
+                    self.assertTrue(fin._pit_block_mask(old, old).iloc[0])
+        for invalid in (cash.assign(f_ann_date=20170506), cash.assign(amort_intang_assets=np.nan),
+                        cash.assign(ts_code='688136.SH'), cash.assign(comp_type='2')):
+            self.assertEqual(len(corroborate_income(rows, 'ebit', invalid)), 2)
+        both = self.group.assign(end_date=20161231, ann_date=20170505)
+        self.assertEqual(len(corroborate_income(both, 'ebit', cash)), 2)
+
     def test_bank_candidate_needs_an_exact_unique_witness(self):
         bank = self.group.assign(secid=601665, ts_code='601665.SH', comp_type='2', operate_profit=2671265000., other_bus_cost=9966000.,
                                  assets_impair_loss=np.nan, ebit=[1602647000., 2681231000.],
@@ -181,6 +199,28 @@ class EarningsReviewTest(TestCase):
         self.assertEqual(len(corroborate_income(annual, 'ebit', cash.assign(prov_depr_assets=3.))), 2)
         both = annual.assign(ebit=[2858907000., 2865525000.], ebitda=[3060174000., 3066792000.])
         self.assertEqual(len(corroborate_income(both, 'ebit', cash)), 2)
+        mixed = annual.assign(assets_impair_loss=[6618000., np.nan], ann_date=20210507)
+        evidence = cash.assign(f_ann_date=20210507)
+        for group in (mixed, mixed.iloc[::-1]):
+            for field in ('ebit', 'ebitda'):
+                match = corroborate_income(group, field, evidence)
+                self.assertEqual(match[['ebit', 'ebitda']].values.tolist(), [[2865525000., 3066792000.]])
+                self.assertEqual(len(corroborate_income(group, field, evidence, frozen=True)), 2)
+                for invalid in (cash, evidence.assign(prov_depr_assets=1.), evidence.assign(prov_depr_assets=np.nan),
+                                evidence.assign(amort_intang_assets=None), evidence.assign(ts_code='601963.SH')):
+                    self.assertEqual(len(corroborate_income(group, field, invalid)), 2)
+        rival = mixed.assign(ebit=[2858907000., 2865525000.], ebitda=[3060174000., 3066792000.])
+        self.assertEqual(len(corroborate_income(rival, 'ebit', evidence)), 2)
+        conflicting = mixed.assign(assets_impair_loss=[6618000., 5500000.])
+        self.assertEqual(len(corroborate_income(conflicting, 'ebit', evidence)), 2)
+        reversal = mixed.assign(secid=601963, ts_code='601963.SH', ann_date=20201222, end_date=20191231,
+                                operate_profit=5600162000., other_bus_cost=1717000., assets_impair_loss=[np.nan, -900000.],
+                                ebit=[5600979000., 3792008000.], ebitda=[5832926000., 4065505000.])
+        cash = evidence.assign(secid=601963, ts_code='601963.SH', f_ann_date=20201222, end_date=20191231,
+                               prov_depr_assets=-900000., **dict(zip(DEPRECIATION, [169042000., 53373000., 9532000.])))
+        for frozen in (True, False):
+            resolved = corroborate_income(reversal, 'ebit', cash, frozen=frozen)
+            self.assertEqual(resolved.ebit.tolist(), [5600979000.])
 
     def test_research_expense_needs_both_ratios_from_same_filing(self):
         rows = self.group.assign(admin_exp=39808387.31, sell_exp=64873075.68, fin_exp=931269.37,

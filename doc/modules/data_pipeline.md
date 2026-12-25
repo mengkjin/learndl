@@ -503,6 +503,28 @@ The scan overlaps recent days, resumes from a machine-local
 per step. Reconcile changed rows with their complete report periods and
 retry missing original versions for restatements during the overlap.
 A mismatch or a concurrent publication keeps the affected step pending.
+Indicators use the same daily cursor policy with `fina_indicator_vip(ann_date=...)`.
+Each changed disclosure triggers a complete report-period download and an exact
+comparison with the announcement response, including ties. Save the historical
+differences and event dates to `financial_disclosures/pending/indicator` for
+review. The announcement scan advances after durable acquisition. It cannot
+publish silent changes or replace inputs used by earlier replay receipts.
+Indicators have no type 5 slice. The regular rolling and explicit period
+downloads remain live writers. Before replacing an indicator partition, save the removed and
+added rows under the machine's `financial_disclosures/versions/indicator`
+directory. These are evidence of the two snapshots. The PIT reader never
+joins archived rows into the live data. A vendor that has already withdrawn
+an earlier version may require independent disclosure evidence.
+
+After the event scan each of the four tables checks one historical quarter
+per cutoff against the complete vendor response. Rotate by oldest attempt,
+starting with recent mature quarters. Include stored quarters from 1997Q1
+and gaps from 2005Q2 through cutoff minus 120 calendar days.
+`financial_disclosures/audit/<table>.json` records each period's last attempt
+and result. Differences include the before/after row counts, schema and
+row changes in a separate receipt directory. Identical deltas share Feather
+files and each observation has a dated JSON receipt. A silent change requires review
+before publication. A failed check warns independently of the daily cursor.
 A bounded manual overwrite only refreshes its selected periods.
 Malformed or unexpectedly empty responses never displace a stored partition.
 The writer checks for a concurrent daily publication before replacement.

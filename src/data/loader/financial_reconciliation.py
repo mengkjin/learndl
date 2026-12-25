@@ -260,7 +260,7 @@ def _same_disclosure(raw: pd.DataFrame, group: pd.DataFrame, fields: tuple[str, 
     return values.iloc[0]
 
 
-def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame) -> pd.DataFrame:
+def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, *, frozen: bool = False) -> pd.DataFrame:
     """Narrow tied vendor rows only with a unique match from the very same disclosure."""
     keys = ['ts_code', 'comp_type', *EARNINGS_EVIDENCE]
     if (not set(keys).issubset(group) or group[keys].isna().any().any()
@@ -268,7 +268,11 @@ def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame) 
         return group
     first = group.iloc[0]
     kind = str(first.comp_type)
-    if str(first.report_type) != '1' or kind not in ('1', '2') or int(first.end_date) < EARNINGS_START:
+    if str(first.report_type) != '1' or kind not in ('1', '2'):
+        return group
+    # Interest-expense coverage limits independent calculation, not verification
+    # of the spread between two observed profits in one consolidated filing.
+    if int(first.end_date) < EARNINGS_START and (frozen or field not in ('ebit', 'ebitda')):
         return group
     if field in ('rd_exp', 'core_rd_exp'):
         costs = ['admin_exp', 'sell_exp', 'fin_exp']
@@ -314,9 +318,30 @@ def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame) 
     if (kind == '2' and int(first.secid) in {1227, 601187, 601528, 601665, 601825, 601963}
             and 20191231 <= int(first.end_date) <= 20211231
             and set(bank).issubset(group) and group.ebit.nunique() > 1
-            and len(group[bank].drop_duplicates()) == 1 and pd.notna(first.other_bus_cost)):
+            and group.other_bus_cost.nunique(dropna=False) == 1 and pd.notna(first.other_bus_cost)):
         base = first.operate_profit + first.other_bus_cost
-        if pd.notna(first.assets_impair_loss):
+        if group.assets_impair_loss.nunique(dropna=False) > 1:
+            # Previously only the spread could settle a mixed-loss group.
+            # Preserve that decision, including a uniquely verified reversal.
+            distinct = len(pairs[['ebit', 'ebitda']].drop_duplicates())
+            if distinct == 1:
+                return pairs
+            if frozen or distinct == 0:
+                return group
+            # A blank and one explicit loss may describe the same provision.
+            # The independent cash-flow amount must agree with the unique
+            # disclosed loss. It can support the profit pair on either row.
+            losses = group.assets_impair_loss.dropna().unique()
+            if len(losses) != 1 or not np.isfinite(losses[0]) or losses[0] <= 0:
+                return group
+            provision = _same_disclosure(evidence, group, ('prov_depr_assets',))
+            if (provision is None or abs(provision.prov_depr_assets - losses[0]) > .005
+                    or group.ebit.sub(base).abs().le(.005).any()):
+                return group
+            match = group.ebit.sub(base + provision.prov_depr_assets).abs().le(.005)
+            if not match.any():
+                return group
+        elif pd.notna(first.assets_impair_loss):
             match = group.ebit.sub(base + first.assets_impair_loss).abs().le(.005)
         else:
             match = group.ebit.sub(base).abs().le(.005)

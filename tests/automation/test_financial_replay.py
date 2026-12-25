@@ -147,7 +147,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(new_stages['pit_review']['revision'], 'v1')
         self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
         self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
-                         {'income_review': 'v3', 'values': 'v2', 'components': 'v2'})
+                         {'income_review': 'v4', 'values': 'v2', 'components': 'v2'})
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
@@ -366,10 +366,11 @@ class ReplayTest(unittest.TestCase):
         inputs = delta.INDI.supplements.replay_inputs()
         before = {key: value for key, value in inputs.items() if '/300600/' not in key}
         self.assertEqual(len(inputs) - len(before), 28)
-        old = {'inputs': before, 'contract': job._HISTORY_CONTRACT, 'changes': {}, 'recheck': [], 'reused': []}
+        old = {'inputs': before, 'contract': 'pit_cumulative_basis_v2', 'changes': {}, 'recheck': [], 'reused': []}
         prior.mark('scope', 'priority', old)
         anchor.mark('priority', 'latest', {'revision': prior.revision})
-        values = {'gp_margin_ttm': [20241024, 20241025], 'dedt_equ_ttm': [20241025],
+        values = {**{name: [20201231] for name in delta.EARNINGS_FACTORS},
+                  'gp_margin_ttm': [20241024, 20241025], 'dedt_equ_ttm': [20241025],
                   'dedt_rank_delta': [20241025], 'liab_equ': [20241024, 20241025, 20241028]}
         for name, days in values.items():
             for day in days:
@@ -382,6 +383,11 @@ class ReplayTest(unittest.TestCase):
         self.assertIn('dedt_rank_delta', plan['changes']['indicator/profit_dedt/300600/20240930/20241025'])
         self.assertEqual(prior.read('scope', 'priority'), old)
         self.assertEqual(anchor.read('priority', 'latest'), {'revision': latest.revision})
+        latest.mark('values', 'ebitev_ttm/20201231', False)
+        following = job.Repair(self.db, self.guard, 0, revision='following', scoped=True)
+        with patch.object(delta, '_incomplete_dates', return_value=set()):
+            resumed = delta.priority_plan(following, anchor, self.guard, values, contract=job._HISTORY_CONTRACT)
+        self.assertIn('ebitev_ttm/20201231', resumed['reused'])
 
     def test_v4_reuses_partial_v3_except_new_windows_and_unresolved_universe(self):
         anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)
