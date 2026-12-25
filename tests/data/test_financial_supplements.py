@@ -28,6 +28,27 @@ def _supplement_row(table: str, secid: int, period: int, announced: int) -> dict
 
 
 class FinancialSupplementsTest(unittest.TestCase):
+    def test_capital_versions_change_roic_inputs_only_from_publication(self):
+        for code, boundaries in (
+            (920489, [(20220420, None), (20220421, 640550654.50), (20260130, 640550654.50),
+                      (20260131, 639806466.37)]),
+            (920249, [(20220427, None), (20220428, 808432405.41), (20230130, 808432405.41)]),
+        ):
+            # Include an unrelated security and a still later original vendor value.
+            raw = pd.DataFrame(dict(secid=[code, code + 1], ann_date=[20260201, 20220120],
+                                    end_date=20211231, update_flag=1, invest_capital=[100., 9.]))
+            with patch.object(financial_data.INDI, 'gets', return_value=raw.set_index('end_date')):
+                for day, expected in [*boundaries, (20260201, 100.)]:
+                    with self.subTest(code=code, day=day):
+                        cases = pd.DataFrame(dict(secid=[code, code + 1]))
+                        result = financial_data._with_opening_capital(cases, day, 20220930)
+                        value = result.opening_capital.iloc[0]
+                        if expected is None:
+                            self.assertTrue(pd.isna(value))
+                        else:
+                            self.assertAlmostEqual(value, expected)
+                        self.assertEqual(result.opening_capital.iloc[1], 9.)
+
     def test_300600_early_indicators_stop_at_the_later_vendor_version(self):
         versions = (
             (20240930, 20241024, 20241025, (-22983531.55, -725791.78, 47881995.16, -.0427)),

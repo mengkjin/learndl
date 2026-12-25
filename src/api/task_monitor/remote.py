@@ -86,6 +86,8 @@ def publish_once() -> int:
                 publish(ROOT, repository.runtime_dir, config)
                 from src.ops.artifact_exchange.share import RUNTIME_STATE
                 from src.ops.scheduling.data_maintenance import snapshot
+                from src.ops.maintenance_jobs.financial_archive import publish_pending
+                publish_pending(config.shared_root, config.source_host)
                 destination = RUNTIME_STATE.root(config.shared_root) / task_key(config.source_host)
                 from src.ops.scheduling.model_update_health import FILENAME, read_health
 

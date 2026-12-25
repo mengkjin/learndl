@@ -26,15 +26,13 @@ Before project initialization/code-lock admission, use the lightweight standard-
   See [announcement recovery](../../../doc/workflows/daily_update.md#announcement-recovery).
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
-  In financial_replay, inspect pit_review receipts before income_review and
-  the broad replay. Check scope/priority, corrections and values together.
-  Match universe_errors against completed values before retrying. Preserve
-  the original ledger and verify affected downstream outputs.
-  A reviewed non-listing-day omission applies only to the specified partition
-  and security. Check a finite recomputed value and unchanged original rows.
-  For history replay, verify pit_focus inputs and selection intervals before
-  income_review. Report the frozen log-key count separately from additional
-  ties and later blocked boundaries. Preserve independent stage receipts.
+  Only financial_history_replay_v2 is active. Keep both earlier ledgers
+  intact for historical checks. Inspect pit_review raw rows, blocked_days,
+  scope/boundary_counts and the frozen inventory before accepting results.
+  Compare universe_errors with values within the same revision. Match the
+  server conflicts.sqlite high water mark to the Mac pages and use
+  `.venv/bin/python -m src.ops.financial_review_archive` on the receiver.
+  Separate confirmed withdrawals, later blocks, new keys and repeated contexts.
   Keep candidate hints separate from PIT selection and
   keep items open until their source rows and downstream effects are verified.
   Keep user-authorized provisional selections open even after a successful
@@ -45,9 +43,8 @@ Before project initialization/code-lock admission, use the lightweight standard-
   period receipts and the daily actual-disclosure cursor before accepting
   `financial_history_replay`. Verify the pre-adjustment and restated values
   across their effective dates. Estimated history cannot prove a disclosure.
-  Verify the original `handoff` receipt and keep obsolete work on the old
-  ledger. Accept shared statistics, CNE5 and block outputs only after the new
-  replay verifies the publication and its current inputs.
+  The prior handoff is historical evidence only. Verify the new CNE5
+  chronology, mature statistics, labels and downstream block publications.
 - For holding rebuilds, distinguish live identity changes from missing dates.
   Check `verified_empty_dates` against live values and monthly recomputation,
   then verify the eligible fund universe and downstream publication.

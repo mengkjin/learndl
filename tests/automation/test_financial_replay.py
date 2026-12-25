@@ -127,7 +127,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(order, ['pit_review', 'income_review', 'fcfe_values', 'values', 'components', 'composite', 'reviewed_values',
                                  'exposure', 'risk', 'labels', 'residuals', 'statistics', 'datablocks'])
 
-    def test_history_waits_for_both_old_outputs_and_versioned_inputs(self):
+    def test_full_replay_retains_input_order_and_retires_old_calculations(self):
         jobs = _continuous()
         by_id = {j.identity: j for j in jobs}
         order = ['financial_replay', 'financial_versions', 'financial_history_replay', 'factorseq_stock_blocks']
@@ -137,19 +137,23 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual([j.identity for j in jobs if ready.get(j.key) == 0], [name])
             states[by_id[name].key] = ('complete', '', 0)
         self.assertEqual(by_id['financial_replay'].revision, job._REVISION)
-        self.assertEqual(by_id['financial_history_replay'].revision, job._HISTORY_REVISION)
-        self.assertNotEqual(job._REVISION, job._HISTORY_REVISION)
+        self.assertTrue(by_id['financial_replay'].handler.endswith(':retired'))
+        with patch.object(job, '_run', side_effect=AssertionError):
+            self.assertEqual(job.retired(self.guard, 0.)[0], 'complete')
+        self.assertEqual(by_id['financial_history_replay'].revision, job._FULL_REVISION)
+        self.assertTrue(by_id['financial_history_replay'].handler.endswith(':run_full'))
+        self.assertNotIn(job._FULL_REVISION, (job._REVISION, job._HISTORY_REVISION))
         old_stages = by_id['financial_replay'].stages or {}
         new_stages = by_id['financial_history_replay'].stages or {}
         self.assertEqual(old_stages['income_review']['revision'], 'v4')
         self.assertEqual(old_stages['values']['revision'], 'v1')
         self.assertEqual(old_stages['handoff']['after'], ['exposure'])
         self.assertEqual(new_stages['pit_review']['revision'], 'v1')
-        self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
-        self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
-                         {'income_review': 'v5', 'values': 'v2', 'components': 'v2'})
-        self.assertEqual(new_stages['income_review']['after'], ['pit_focus'])
-        self.assertEqual(new_stages['pit_focus']['after'], ['pit_review'])
+        self.assertFalse({'fcfe_values', 'income_review', 'pit_focus', 'handoff'}.intersection(new_stages))
+        self.assertEqual(new_stages['inventory']['after'], ['pit_review'])
+        self.assertEqual(new_stages['values']['after'], ['inventory'])
+        self.assertEqual(new_stages['components']['after'], ['values'])
+        self.assertEqual(new_stages['datablocks']['after'], ['labels', 'risk', 'statistics'])
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
@@ -167,6 +171,158 @@ class ReplayTest(unittest.TestCase):
                 self.assertFalse(financial_data._LEGACY_HISTORY.get())
                 self.assertFalse(financial_data.uses_frozen_financial_replay())
         self.assertEqual([call.args[1] for call in replay.call_args_list], [job._REVISION, job._HISTORY_REVISION])
+
+    def test_full_inventory_disjoint_dependencies_and_only_interior_gaps(self):
+        groups = job._full_groups()
+        names = [n for group in groups.values() for n in group]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(len(names), 245)
+        self.assertLessEqual(set(job._groups(True)['values']), set(groups['values']))
+        self.assertTrue(set(job.momentum_umr_new.__all__).issubset(groups['values']))
+        self.assertNotIn('dtop_rank3y', names)
+        self.assertTrue(set(job._RESIDUALS).isdisjoint(groups['values']))
+        for name in names:
+            self.assertEqual(job.FactorCalculator.get(name).factor_name, name)
+        book = job.Repair(self.db, self.guard, 0, revision='inventory', scoped=True)
+        days = [20250901, 20250902, 20250903, 20250904, 20250905, 20250908]
+        calc = Mock(init_date=days[0], final_date=99991231, update_calendar=Dates(days))
+        calc.stored_dates.return_value = Dates([days[1], days[4]])
+        carry = ({'dtop_stability': {'daily': days[:2]}}, {'fit/hf_momentum': days[:2]})
+        with (patch.object(job, '_full_groups', return_value={'values': ['example']}),
+              patch.object(job, '_formula_pending', return_value=carry) as producer,
+              patch.object(job.FactorCalculator, 'get', return_value=calc),
+              patch.object(job.CALENDAR, 'updated', return_value=days[-1]),
+              patch.object(job.DB, 'dates', return_value=Dates(days[:3] + days[4:]))):
+            job._full_inventory(book)
+            job._full_inventory(book)
+        calc.stored_dates.assert_called_once()
+        producer.assert_called_with(self.guard, False, phase='inventory')
+        manifest = book.read('scope', 'manifest')
+        assert manifest is not None
+        self.assertEqual((manifest['pending_stats'], manifest['pending_blocks']), carry)
+        self.assertEqual(book.receipts('inventory')['example'],
+                         {'dates': [days[1], days[2], days[4]], 'gaps': days[2:4], 'missing_trade': [days[3]]})
+
+    def test_full_history_uses_only_its_own_receipts_and_rebuilds_all_downstream(self):
+        days = [20250829, 20250901]
+        groups = {'values': ['liab_equ'], 'components': ['cfev_augment'], 'composite': ['valuation_augment'],
+                  'residuals': ['mom_aaa']}
+        values = {names[0]: days for names in groups.values()}
+        factors = {name: Mock(factor_name=name, category1='quality') for name in values}
+        factors['dtop_stability'] = Mock(factor_name='dtop_stability', category1='quality')
+        intraday = formula._INTRADAY[0]
+        factors[intraday] = Mock(factor_name=intraday, category1='hf_momentum')
+        old = job.Repair(self.db, self.guard, 0, revision=job._HISTORY_REVISION, scoped=True)
+        old.mark('complete', 'values')
+        old.mark('values', f'liab_equ/{days[0]}')
+        compared, published = [], []
+
+        def freeze(book):
+            book.mark('scope', 'manifest', {
+                'groups': groups, 'values': values, 'through': days[-1], 'gaps': {'liab_equ': [days[1]]},
+                'pending_stats': {'dtop_stability': {'daily': days}, intraday: {'weekly': days[:1]},
+                                  'liab_equ': {'daily': days}},
+                'pending_blocks': {'fit/quality': days[:1], 'fit/hf_momentum': days[:1], 'predict/hf_momentum': days},
+            })
+
+        def compare(book, _guard, names, *args, **kwargs):
+            compared.extend(names)
+            self.assertEqual(kwargs['allow_create'], {f'liab_equ/{days[1]}'})
+            self.assertFalse(book.receipts('values'))
+            if names == ['cfev_augment'] and len(compared) == 2:
+                raise InterruptedError
+            return True
+
+        def risk(guard, run, ledger_for, *, inherit_legacy, full_through):
+            self.assertFalse(inherit_legacy)
+            self.assertEqual(full_through, days[-1])
+            run('exposure', lambda book: book.mark('scope', 'regression', days))
+            run('risk', lambda book: True)
+
+        def rebuild(book, revision, frame, key, *, repair_dates):
+            self.assertEqual(repair_dates, set(days[:1] if (frame, key) == ('fit', 'hf_momentum') else days))
+            published.append((frame, key))
+            return True
+
+        with (patch.object(conflicts, 'audit_baseline', create=True) as audit,
+              patch.object(job, '_full_inventory', side_effect=freeze) as inventory,
+              patch.object(job, '_compare', side_effect=compare),
+              patch.object(job.FactorCalculator, 'get', side_effect=factors.__getitem__),
+              patch.object(job, '_risk_stages', side_effect=risk),
+              patch.object(job, '_labels', return_value=True) as labels,
+              patch.object(job, '_stats', side_effect=[InterruptedError, None]) as stats,
+              patch.object(job.CALENDAR, 'updated', return_value=20250908) as updated,
+              patch.object(job, 'rebuild_block', side_effect=rebuild), patch.object(job, 'priority_plan', side_effect=AssertionError),
+              patch.object(job, 'receipt_revisions', side_effect=AssertionError),
+              patch.object(job.DataBlock, 'preprocess_lock', return_value=nullcontext()),
+              patch.object(job.DataBlock, 'path_preprocess', return_value=self.path),
+              patch.object(job.DataBlock, 'preprocess_dates', return_value=days + [20261009])):
+            with self.assertRaises(InterruptedError):
+                job._execute(self.db, self.guard, 0, job._FULL_REVISION)
+            # Five trading days have elapsed since the last factor date. The
+            # first statistics attempt sets both maturity bounds permanently.
+            with self.assertRaises(InterruptedError):
+                job._execute(self.db, self.guard, 0, job._FULL_REVISION)
+            updated.side_effect = AssertionError
+            for _ in range(2):
+                self.assertEqual(job._execute(self.db, self.guard, 0, job._FULL_REVISION)[0], 'complete')
+        self.assertEqual(compared, ['liab_equ', 'cfev_augment', 'cfev_augment', 'valuation_augment', 'mom_aaa'])
+        self.assertTrue(old.read('complete', 'values'))
+        audit.assert_called_once()
+        inventory.assert_called_once()
+        labels.assert_called_once()
+        updated.assert_called_once()
+        self.assertEqual(stats.call_count, 2)
+        self.assertEqual(stats.call_args_list[0].kwargs, stats.call_args_list[1].kwargs)
+        self.assertCountEqual([factor.factor_name for factor in stats.call_args.args[1]], factors.keys())
+        expected = {name: {'daily': days, 'weekly': days} for name in values}
+        expected.update({'dtop_stability': {'daily': days, 'weekly': []}, intraday: {'daily': [], 'weekly': days[:1]}})
+        self.assertEqual(stats.call_args.kwargs['pending'], expected)
+        self.assertCountEqual(published, [(frame, key) for frame in ('fit', 'predict')
+                                          for key in ('quality', 'style', 'y', 'y_lag0', 'hf_momentum')])
+
+    def test_full_cne5_recomputes_all_stored_days_even_if_exposure_is_unchanged(self):
+        days = [20250901, 20250902, 20250903]
+        model = Mock(START_DATE=days[0])
+        frame = pd.DataFrame(dict(secid=[1], leverage=0., earnings_yield=0., growth=0., residual_volatility=0.))
+        for field in ('leverage', 'earnings_yield', 'growth', 'residual_volatility'):
+            getattr(model, 'calc_' + field).return_value = pd.Series([0.], index=[1])
+        model.calc_model.return_value = frame, frame
+        model.calc_growth.side_effect = [InterruptedError, *[pd.Series([0.], index=[1]) for _ in days]]
+
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        def run(name, action):
+            action(ledger(name))
+
+        with (patch.object(job, '_prior_risk', side_effect=AssertionError),
+              patch.object(job, '_model_dates', side_effect=lambda keys, *_: days[::2] if 'exp' not in keys else days),
+              patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job, '_publish'), patch.object(job.DB, 'load', return_value=frame)):
+            with self.assertRaises(InterruptedError):
+                job._risk_stages(self.guard, run, ledger, inherit_legacy=False, full_through=days[-1])
+            result = job._risk_stages(self.guard, run, ledger, inherit_legacy=False, full_through=days[-1])
+        self.assertEqual(result, set(days))
+        self.assertEqual([c.args[0] for c in model.calc_model.call_args_list], days)
+        self.assertEqual([c.args[0] for c in model.calc_common_risk.call_args_list], days)
+        self.assertEqual([c.args[0] for c in model.calc_specific_risk.call_args_list], days)
+        self.assertEqual(ledger('exposure').read('scope', 'regression'), days)
+        self.assertEqual(ledger('exposure').receipts('scope')['chronology']['regression_gaps'], [days[1]])
+        self.assertEqual(ledger('risk').read('scope', 'risk_gaps'), [days[1]])
+
+    def test_full_cne5_blocks_missing_exposure_before_regressing(self):
+        def ledger(name):
+            return job.Repair(self.db, self.guard, 0, revision=name, scoped=True)
+
+        model = Mock(START_DATE=20250901)
+        with (patch.object(job, 'TuShareCNE5_Calculator', return_value=model),
+              patch.object(job, '_model_dates', return_value=[20250901, 20250903]),
+              self.assertRaisesRegex(RuntimeError, 'Missing 1 CNE5 exposures.*20250902')):
+            job._risk_stages(self.guard, lambda name, run: run(ledger(name)), ledger,
+                             inherit_legacy=False, full_through=20250903)
+        model.calc_model.assert_not_called()
+        self.assertIsNone(ledger('exposure').read('scope', 'chronology'))
 
     def test_new_history_revisits_every_stored_date_once_without_formula_or_priority_carryover(self):
         name, day = 'ebitev_ttm', 20220602
@@ -391,21 +547,17 @@ class ReplayTest(unittest.TestCase):
             resumed = delta.priority_plan(following, anchor, self.guard, values, contract=job._HISTORY_CONTRACT)
         self.assertIn('ebitev_ttm/20201231', resumed['reused'])
 
-    def test_pit_focus_preserves_independent_stage_namespaces(self):
+    def test_full_replay_inherits_no_prior_stage_namespaces(self):
         task = next(j for j in _continuous() if j.identity == 'financial_history_replay')
         reports = object.__new__(job.StageReports)
         reports.parents = {'financial_versions': 'unchanged'}
         reports.scope = None
         reports.epochs = {task.identity: {'values': 5, 'income_review': 8}}
-        stages = dict(task.stages or {})
-        del stages['pit_focus']
-        stages['income_review'] = {'revision': 'v4', 'after': ['pit_review']}
-        reports.job = task._replace(stages=stages)
-        prior = {name: reports.namespace(name, task.revision) for name in stages}
+        reports.job = task._replace(revision=job._HISTORY_REVISION)
+        prior = {name: reports.namespace(name, job._HISTORY_REVISION) for name in task.stages or {}}
         reports.job = task
-        reports.epochs[task.identity].update(pit_focus=9, income_review=9)
-        retained = {name for name in stages if reports.namespace(name, task.revision) == prior[name]}
-        self.assertEqual(retained, {'pit_review', 'values', 'fcfe_values'})
+        reports.epochs[task.identity] = {'job': 9}
+        self.assertFalse({reports.namespace(name, task.revision) for name in prior}.intersection(prior.values()))
 
     def test_pit_focus_records_only_changed_intervals_and_resumes(self):
         focus = job.Repair(self.db, self.guard, 0, revision='focus', scoped=True)
@@ -548,7 +700,9 @@ class ReplayTest(unittest.TestCase):
         assert delta.INDI.supplements is not None
         # This verifies the December 23 v4 bridge using the inputs available at that revision.
         later_fields = ('extra_item', 'gross_margin', 'ocfps', 'profit_dedt')
-        later = tuple(f'indicator/{field}/300600/' for field in later_fields)
+        later = (*[f'indicator/{field}/300600/' for field in later_fields],
+                 'indicator/invest_capital/920489/20211231/20260131',
+                 'indicator/invest_capital/920249/20211231/20220428')
         inputs = {key: value for key, value in delta.INDI.supplements.replay_inputs().items()
                   if not key.startswith(later)}
         self.assertIsNotNone(delta._v2_inputs(inputs))

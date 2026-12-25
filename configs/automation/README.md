@@ -300,47 +300,20 @@ A competing daily publication causes a retry and invalidates any cached
 pages from before that publication. Checkpoints precede each request and
 publication. Daily downloads own subsequent reporting periods.
 
-The original `financial_replay` finishes its factor comparisons and causal
-CNE5 exposure and regression stage under the frozen history policy. Its
-`handoff` stage records the original ledger revisions and unpublished work.
-An original job completion now certifies this handoff. Then
-`financial_versions` freezes all stored valid three-statement
-quarters through the Tushare cutoff and includes missing mature quarters
-from 2005 Q2 (at least 120 days old). Check `versions` period receipts in
-`financial_versions_v1/progress.sqlite` for row, original-row and original-ticker
-counts. Never inherit prior single-slice receipts for this pass.
+The original `financial_replay` is retired. Its ID keeps the historical
+dependency chain intact. `financial_versions` retains its independent input
+receipts. Neither retired replay ledger is opened for new factor comparisons.
+The only active replay is `financial_history_replay_v2` under the existing
+`financial_history_replay` task. Keep the old progress databases intact.
 
-`financial_history_replay` uses `financial_history_replay_v1/progress.sqlite`
-and an independent history contract. Review the 471 disclosure keys and
-priority comparisons, then compare stored dates from inception, excluding
-completed priority comparisons under the same formula revision. The cumulative
-flow basis and enhanced EP change advance the history replay's `income_review`,
-`values` and `components` stage revisions. Dependents inherit those revisions.
-PIT disclosure checks and the independent FCFE stage retain their receipts.
-For 300600's seven earlier filings, only the history replay's `income_review`
-advances to v3. Keep the v2 `values` anchor and verify inherited universes.
-Recheck affected gross profit and adjusted profit comparisons from 2024-10-25,
-including full rank cross sections. Verify cash flow per share in the dependent
-CNE5 earnings yield stage.
-History `income_review` v4 includes the v3 filing changes and rechecks the
-seven EBIT and EBITDA factors from their available history. When the
-previous contract is `pit_cumulative_basis_v2`, the new contract verifies
-the other 58 factors against their original receipts, stock universes and
-changed filing windows. Preserve the old scope, publication intents and
-independent stages. Subsequent resumes keep the new profit comparisons.
-The original 471 disclosure checks describe their frozen inputs. Verify
-new profit decisions separately against the source pairs and actual outputs.
-Check the changed partitions, CNE5 stages, statistics, blocks and the
-[PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
-Before history `income_review` v5, `pit_focus` freezes the [705 logged keys](financial_pit_20261225.csv)
-and scans for additional earnings and Beijing capital/ROIC ties. Compare the
-prior selection policy with current PIT results at filing, alias and dependency
-boundaries. Verify the original receipt counts separately from later blocks.
-Check the prior priority contract and the new `scope/selection` intervals.
-An altered tie set or changed issuer evidence prevents reuse. Investigate the
-input change and advance the focus revision if necessary. Keep the original
-ledger and independent stage revisions. Check the selected windows first,
-then unfinished comparisons and their downstream publication receipts.
+Start with the [disclosure baseline](financial_pit_20261225_baseline.csv)
+and the [Mac evidence workflow](../../doc/workflows/financial_pit_review.md#全历史重算与本机验收).
+The `pit_review` stage compares all 1,382 known keys, including later blocked
+boundaries. Inspect `scope/boundary_counts` and individual receipts. The
+`inventory` stage freezes the cutoff, factor groups, stored dates and gaps.
+Inspect unpublished factors and missing trading inputs before acceptance.
+Only this revision can resume from its own per-stage receipts. Compare
+`universe_errors` with completed `values` in the same stage.
 
 A continuous segment records PIT candidates and hit counts by disclosure,
 field and optional check date or factor in the additive `pit_notice_state`
@@ -348,15 +321,10 @@ table. Routine notices with unchanged repeats remain archived. A changed
 candidate, new context or incomplete scan requires review. This state never
 decides selection, completion or replay scope.
 
-The new job combines outstanding work with changed inputs. Risk receipts
-must cover the latest regressions in their window, and label receipts must
-cover still-current inputs. Statistics reuse surviving rows from verified
-batches. Block dates can be reused while the recorded publication is live.
-Only verified live outputs qualify for reuse. The original database, private
-shards and backups remain available for inspection.
-The handoff is a local stage. It keeps independent filing, PIT review and
-factor ledgers on their existing stage identities. The downstream publishing
-stages use the new handoff revision.
+`financial_history_replay_v2/conflicts.sqlite` retains observed events independently
+of log suppression. The existing remote publisher seals numbered pages on
+the runtime share. Verify the published count against the journal before
+closing a review. No event automatically changes history or starts another pass.
 
 `financial_mainbz` (annual from 2002) and `financial_dividend` (quarterly
 from 2014 Q4) independently adopt the former auxiliary receipts. A failed
@@ -365,31 +333,14 @@ core replay. For an OFFSET LIMIT error, inspect the endpoint, filters,
 offset and limit. Add a verified partition strategy before retrying.
 See [download checks](../../doc/modules/data_pipeline.md#tushare-downloadtushare).
 
-`financial_replay` absorbs the previously pending `financial_pit_920985`
-and `financial_indicators_2025` work. The former tasks no longer dispatch.
-The replay waits for core filings, formula inputs and the completed
-600816 and 302132 corrections. It compares existing financial factors,
-announcement signals and composites in dependency order. It merges changed
-dates with unfinished formula statistics by factor and frequency, skipping
-completed batches unless values changed. Existing fit/predict blocks are
-rebuilt once per frame and category for the union of pending and changed
-dates. Previously completed source and formula receipts stay intact.
-
-The exposure stage advances in trading-day order. Recompute leverage, growth
-and earnings yield and, when prior residuals changed, residual volatility
-using the preceding 252 sessions. Publish each changed exposure and the
-next stored session's regression and residuals before closing the date.
-The replay imports the previous 920985 exposure and regression receipts,
-including exposures still awaiting a regression. Additional replay ranges
-limit output dates while retaining historical inputs for calculations.
-Durable write intents survive an interruption between publications. Across
-replay revisions, a new exposure write invalidates the earlier next-session
-regression. A risk receipt remains valid only if it follows all published
-regressions in its 504-session window. Keep the original ledger so a restart
-can compare publication order and skip unaffected dates. Rebuild
-affected 504-session covariance and specific-risk windows, residual factors,
-announcement returns, 5/10/20-session residual labels and corresponding
-`style`, `y` and `y_lag0` blocks. Price returns remain intact.
+The full replay covers existing financial factors, announcement signals,
+dependent composites and residual factors. It fills eligible interior calendar
+gaps. CNE5 regressions use prior trading-day exposures in chronological order.
+Check four exposure components, regression and risk calendars, and residual
+labels. Statistics freeze mature daily and weekly dates when the stage starts.
+Outstanding formula statistics and block dates are merged by identity. Existing
+fit and predict blocks are rebuilt by category, with the dependent factor
+sequence job owning factorseq and factorperf. Price returns remain intact.
 
 Continuous maintenance snapshots include `financial_conflicts` for an
 active segment with warnings. Sealed notices include distinct filing

@@ -16,7 +16,9 @@ from src.ops.nightly_factor_repair import Repair, _fingerprint
 from src.ops.scheduling.data_maintenance import show_progress
 from src.proj import DB, Logger, PATH
 
-__all__ = ['audit_conflicts', 'audit_focus', 'verify_focus']
+from .financial_archive import record_review
+
+__all__ = ['audit_baseline', 'audit_conflicts', 'audit_focus', 'verify_focus']
 
 _FIELDS = {'income': ('ebit', 'ebitda'), 'indicator': ('invest_capital', 'roic')}
 _TABLES = {'income': IS, 'indicator': INDI, 'balance': BS, 'cashflow': CF}
@@ -228,7 +230,48 @@ def audit_focus(ledger: Repair, anchor: Repair) -> None:
     progress(ledger.guard, len(targets), detail)
 
 
-def audit_conflicts(ledger: Repair, *, focus: bool = False, server: bool = False) -> None:
+def _baseline_inventory() -> dict[str, dict[str, str]]:
+    frozen = _inventory(PATH.conf / 'automation' / 'financial_pit_20261225_baseline.csv', 0, 99991231)
+    counts = Counter((row['review'], row['baseline_status']) for row in frozen.values())
+    if (len(frozen) != 1020 or counts['pending', 'blocked'] != 606 or counts['scan', 'blocked'] != 106
+            or any(row['preferred_candidate'] for row in frozen.values())):
+        raise ValueError('Incomplete frozen financial review baseline')
+    # Evidence only. Retain old case labels separately so a previous resolution
+    # cannot silently change a new candidate list or a later withdrawal.
+    targets = _review_inventory(0, 99991231)
+    for key, row in frozen.items():
+        targets[key] = dict(row, earlier_review=targets.get(key, {}).get('review', ''))
+    if len(targets) != 1382:
+        raise ValueError('Financial review baseline changed')
+    return targets
+
+
+def audit_baseline(ledger: Repair) -> None:
+    """Fresh disclosure checks for the complete known set, without inheriting any v1 receipts."""
+    targets = _baseline_inventory()
+    stored = ledger.read('scope', 'disclosures')
+    if stored is None:
+        ledger.mark('scope', 'disclosures', targets)
+    elif stored != targets:
+        raise ValueError('Review inventory differs from the frozen scope')
+    audit_conflicts(ledger, archive=True)
+    results = ledger.receipts('disclosures')
+    groups: dict[str, dict[str, int]] = {}
+    for key, entry in targets.items():
+        row = results[key]
+        blocked = bool(row.get('blocked_days'))
+        cohort = ('original' if entry['review'] == 'pending' else 'extra') if (
+            entry.get('baseline_status') == 'blocked') else 'other'
+        counts = groups.setdefault(cohort, {})
+        status = str(row['status'])
+        if blocked and status != 'blocked':
+            status = 'later_blocked'
+        counts[status] = counts.get(status, 0) + 1
+    ledger.mark('scope', 'boundary_counts', groups)
+    Logger.info(f'Financial review by baseline cohort: {groups}. Awaiting downstream checks.', vb_level=0)
+
+
+def audit_conflicts(ledger: Repair, *, focus: bool = False, server: bool = False, archive: bool = False) -> None:
     """Complete evidence collection only. Open questions must stay visible after a restart."""
     guard = ledger.guard
     targets = ledger.read('scope', 'disclosures')
@@ -263,6 +306,8 @@ def audit_conflicts(ledger: Repair, *, focus: bool = False, server: bool = False
             result.update(previous_pit=before, intervals=_intervals(before, after))
         check = _candidate_check(entry, targets, result)
         result.update(check)
+        if archive:
+            record_review(key, entry, result)
         ledger.mark('disclosures', key, result)
         checks[check['candidate_check']] += 1
         if 'preferred_pair' in check:

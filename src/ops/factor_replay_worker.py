@@ -80,6 +80,7 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
 
     from src.data.loader import DATAVENDOR, financial_observation_cache
     from src.data.loader.financial_data import financial_conflict_context
+    from src.ops.maintenance_jobs.financial_archive import replay_conflict_archive
     from src.proj import CALENDAR, Logger
     from src.res.factor.calculator.factor_calc import existing_factor_inputs
     from src.res.factor.calculator import FactorCalculator
@@ -125,7 +126,8 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
         name = ''
         try:
             channel.send(identity)
-            with existing_factor_inputs(), financial_observation_cache():
+            archive = replay_conflict_archive() if profile == 'financial' else nullcontext()
+            with archive, existing_factor_inputs(), financial_observation_cache():
                 while True:
                     day, names = await_command()
                     if not isinstance(day, int):
@@ -155,7 +157,7 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
                                     name = factor.factor_name
                                     channel.send(Activity('calculating', day, name))
                                     try:
-                                        with financial_conflict_context(name):
+                                        with financial_conflict_context(name, factor_day=day):
                                             frame = factor.validate_value(factor(day), day, strict=True)
                                     except (FileNotFoundError, ValueError) as exc:
                                         if profile != 'holding':

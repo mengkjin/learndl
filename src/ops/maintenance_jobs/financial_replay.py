@@ -19,20 +19,23 @@ from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, 
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
-from src.data.loader.financial_data import frozen_financial_replay
+from src.data.loader.financial_data import financial_conflict_context, frozen_financial_replay
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
+from src.res.factor.calculator.factor_calc import existing_factor_inputs
+from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
+from .financial_archive import REPLAY_REVISION as _FULL_REVISION, replay_conflict_archive
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
 from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, pending_rechecks, priority_plan, record_corrections
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['run', 'run_history']
+__all__ = ['retired', 'run_full', 'run', 'run_history']
 
 _REVISION = 'financial_replay_v1'
 _HISTORY_REVISION = 'financial_history_replay_v1'
@@ -98,7 +101,66 @@ def _groups(recovery):
             'components': list(first), 'composite': list(second)}
 
 
-def _formula_pending(guard, recovery):
+def _full_groups() -> dict[str, list[str]]:
+    """The six FCFE factors share one pass with the rest of the independent calculators."""
+    groups = _groups(False)
+    # DTOP only uses trading data. Event-adjusted UMR reads financial/disclosure.
+    base = set(groups['values']) | set(_groups(True)['values']) | set(momentum_umr_new.__all__)
+    groups['values'] = sorted(base - {'dtop_rank3y'})
+    names = list(chain.from_iterable(groups.values()))
+    if len(names) != len(set(names)) or not set(_INCOME_REVIEW_START).issubset(names):
+        raise RuntimeError('Duplicate or missing financial dependency in full factor replay')
+    return groups
+
+
+def _full_inventory(ledger: Repair) -> None:
+    """Freeze existing history and fill only interior calendar gaps with live trading inputs."""
+    through = ledger.read('scope', 'cutoff')
+    if through is None:
+        through = int(CALENDAR.updated())
+        ledger.mark('scope', 'cutoff', {'day': through})
+    else:
+        through = int(through['day'])
+    trades = set(map(int, DB.dates('trade', 'day_val').slice(end=through)))
+    if not trades:
+        raise RuntimeError('Financial replay requires a nonempty trading calendar')
+    groups = _full_groups()
+    values, gaps, absent = {}, {}, []
+    for name in chain.from_iterable(groups.values()):
+        ledger.guard(item=f'inventory/{name}')
+        row = ledger.read('inventory', name)
+        if row is None:
+            factor = FactorCalculator.get(name)
+            stored = set(map(int, factor.stored_dates(start=factor.init_date, end=through)))
+            expected = set()
+            if stored and through <= factor.final_date:
+                expected = set(map(int, factor.update_calendar.slice(min(stored), max(stored))))
+            missing = expected - stored
+            row = {'dates': sorted(stored | (missing & trades)), 'gaps': sorted(missing),
+                   'missing_trade': sorted(missing - trades)}
+            ledger.mark('inventory', name, row)
+        if row['gaps']:
+            gaps[name] = row['gaps']
+        if not row['dates']:
+            absent.append(name)
+        values[name] = row['dates']
+    if not any(values.values()):
+        raise RuntimeError('No published financial factor history')
+    # The formula job still owns intraday and DTOP values. Its downstream
+    # stages were retired, so collect those obligations from the producer,
+    # without consulting either old financial replay. FCFE is replayed in full.
+    stats, blocks = _formula_pending(ledger.guard, False, phase='inventory')
+    ledger.mark('scope', 'manifest', {'through': through, 'groups': groups, 'values': values,
+                                      'pending_stats': stats, 'pending_blocks': blocks,
+                                      'gaps': gaps, 'unpublished': absent})
+    detail = (f'Full financial inventory through {through}: {len(values)} factors, '
+              f'{sum(map(len, values.values()))} factor dates, {sum(map(len, gaps.values()))} interior gaps, '
+              f'no history: {absent}. See inventory receipts for dates and unavailable trading inputs.')
+    Logger.info(detail, vb_level=0)
+    progress(ledger.guard, len(values), detail)
+
+
+def _formula_pending(guard, recovery, *, phase='values'):
     """Carry outstanding v2 work, using the extension's own inventory when available."""
     first, last = bounds(guard, 0, 99991231)
     path = PATH.local / MACHINE.name / 'stock_factor_formulas_v1' / 'progress-v2.sqlite'
@@ -123,7 +185,7 @@ def _formula_pending(guard, recovery):
             selected = {day for day in dates if first <= day <= last and name.startswith('fcfetop_') == recovery}
             if not selected:
                 continue
-            guard(stage='values', item=f'carry/{name}')
+            guard(stage=phase, item=f'carry/{name}')
             factor = FactorCalculator.get(name)
             if recovery:
                 selected = {day for day in selected if day >= factor.init_date}
@@ -171,7 +233,7 @@ def _universe_inputs(factor, day):
     return [*map(_fingerprint, paths), os.environ.get('LEARNDL_FINANCIAL_RETRY', '')]
 
 
-def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=(),
+def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[str] = False, covered=(),
              targets=None, pending=None, recheck=(), parallel=True, focus=()):
     # Only known pre-publication universe errors can be isolated. In particular,
     # a writer error, a pause or a programming error must unwind immediately.
@@ -202,7 +264,8 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
         try:
             selected = targets.get(item) if targets else None
             options = {'calculated': result} if result is not None else {}
-            _repair(ledger, factors[name], day, selected, allow_create=allow_create, reconcile_listings=True, **options)
+            create = item in allow_create if isinstance(allow_create, set) else allow_create
+            _repair(ledger, factors[name], day, selected, allow_create=create, reconcile_listings=True, **options)
         except ReplayUniverseError as exc:
             inputs = _universe_inputs(factors[name], day)
             repeated = prior and prior['inputs'] == inputs and prior['error'] == str(exc)
@@ -300,10 +363,15 @@ def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
 
 
 def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False,
-                 handoff: ReplayHandoff | None = None):
+                 handoff: ReplayHandoff | None = None, full_through: int | None = None):
     """Replay exposures and next-session regressions in causal date order."""
     model = TuShareCNE5_Calculator()
     start, last = bounds(guard, model.START_DATE, None)
+    full = full_through is not None
+    if full:
+        if handoff or inherit_legacy or exposure_only:
+            raise RuntimeError('Full CNE5 rebuild cannot inherit legacy receipts')
+        last = full_through
     first = max(start, model.START_DATE)
     exposure = ledger_for('exposure')
 
@@ -315,10 +383,20 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
     def replay(ledger):
         scope = ledger.read('scope', 'chronology')
         if scope is None:
-            prior, inherited = _prior_risk(ledger, inherit_legacy=inherit_legacy)
+            prior, inherited = ([], []) if full else _prior_risk(ledger, inherit_legacy=inherit_legacy)
             scope = {'exposures': inventory(('exp',), first),
                      'regressions': inventory(('coef', 'res'), first),
                      'prior': prior, 'inherited': inherited}
+            if full_through is not None:
+                # Both regression outputs may be absent together. Production
+                # CNE5 requires every trading day from START_DATE, including
+                # the first one (its prior exposure is bootstrapped by calc_model).
+                expected = set(map(int, CALENDAR.range(first, full_through, 'td', until_today=False)))
+                missing = sorted(expected.difference(scope['exposures']))
+                if missing:
+                    raise RuntimeError(f'Missing {len(missing)} CNE5 exposures, sample={missing[:5]}')
+                scope['regression_gaps'] = sorted(expected.difference(scope['regressions']))
+                scope['regressions'] = sorted(expected.union(scope['regressions']))
             ledger.mark('scope', 'chronology', scope)
         stored = set(scope['regressions'])
         prior = set(scope['prior'])
@@ -339,7 +417,7 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
 
         # An extension can start on the session immediately after a changed
         # exposure. Only its regression belongs to this new interval.
-        if stored:
+        if stored and not full:
             boundary = min(stored)
             previous = CALENDAR.td(boundary, -1).as_int()
             if previous < first and previous in prior and boundary not in scope['inherited']:
@@ -348,11 +426,12 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
         def update(day):
             frame = DB.load('models', 'tushare_cne5_exp', day).set_index('secid')
             keys = ['leverage', 'earnings_yield', 'growth']
-            if regressions and any(int(d) in regressions for d in CALENDAR.trailing(day, 253, 'td')[:-1]):
+            if full or (regressions and any(int(d) in regressions for d in CALENDAR.trailing(day, 253, 'td')[:-1])):
                 keys.append('residual_volatility')
             for key in keys:
                 guard(item=f'{day}/{key}')
-                series = getattr(model, f'calc_{key}')(day).fillna(0)
+                with financial_conflict_context(f'cne5_{key}', factor_day=day):
+                    series = getattr(model, f'calc_{key}')(day).fillna(0)
                 if not frame.index.isin(series.index).all():
                     raise ValueError(f'CNE5 {key} universe mismatch at {day}')
                 current = series.reindex(frame.index)
@@ -362,17 +441,37 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
             if day in changed:
                 ledger.mark('exposure_writes', str(day))
                 _publish(ledger, frame, 'models', 'tushare_cne5_exp', day)
-            if day in changed or day in prior:
+            if not full and (day in changed or day in prior):
                 following = CALENDAR.td(day, 1).as_int()
                 written = ledger.read('regression_done', str(following))
                 if following in stored and not written and (day in changed or following not in scope['inherited']):
                     regress(following)
             DATAVENDOR.data_storage_control()
 
-        _repair_dates(ledger, guard, 'chronology', scope['exposures'], update)
+        if full:
+            exposures = set(scope['exposures'])
+            if not stored or not exposures:
+                raise RuntimeError('No stored CNE5 history for full replay')
+
+            def full_day(day):
+                # Today's return regression requires yesterday's exposure.
+                # Today's residual-volatility exposure uses strictly earlier regressions.
+                if day in stored and day not in regressions:
+                    previous = CALENDAR.td(day, -1).as_int()
+                    if previous >= first and previous not in exposures:
+                        raise RuntimeError(f'Missing prior exposure {previous} for CNE5 regression {day}')
+                    regress(day)
+                if day in exposures:
+                    update(day)
+
+            _repair_dates(ledger, guard, 'chronology', sorted(stored | exposures), full_day)
+            if regressions != stored:
+                raise RuntimeError('Incomplete full CNE5 regression history')
+        else:
+            _repair_dates(ledger, guard, 'chronology', scope['exposures'], update)
         ledger.mark('scope', 'regression', sorted(regressions))
         ledger.mark('scope', 'new_regression', sorted(map(int, ledger.receipts('regression_done'))))
-        ledger.mark('scope', 'style', sorted(changed | prior.intersection(scope['exposures'])))
+        ledger.mark('scope', 'style', scope['exposures'] if full else sorted(changed | prior.intersection(scope['exposures'])))
 
     run_stage('exposure', replay)
     regressions = exposure.read('scope', 'regression')
@@ -407,6 +506,14 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
 
     def risk(ledger):
         targets = ledger.read('scope', 'risk')
+        if targets is None and full:
+            existing = set(inventory(('cov', 'spec'), first))
+            expected = set(map(int, regressions))
+            if not expected:
+                raise RuntimeError('Missing full CNE5 regression history')
+            targets = sorted(existing | expected)
+            ledger.mark('scope', 'risk_gaps', sorted(expected - existing))
+            ledger.mark('scope', 'risk', targets)
         if targets is None:
             completed = _latest_receipts(ledger.db, 'regression_done')
             published = _latest_receipts(ledger.db, 'risk')
@@ -504,11 +611,108 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
     )}
 
 
+def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
+    """One pass over all financial factor partitions and each dependent publication."""
+    from .financial_conflicts import audit_baseline
+
+    if not run_stage('pit_review', audit_baseline):
+        return 'waiting on data', 'financial disclosure baseline checks pending'
+    run_stage('inventory', _full_inventory)
+    manifest = ledger_for('inventory').read('scope', 'manifest')
+    if manifest is None:
+        raise RuntimeError('Missing independent financial replay inventory')
+    groups, values, through = manifest['groups'], manifest['values'], manifest['through']
+    factors = {name: FactorCalculator.get(name) for name in values}
+    gaps = {f'{name}/{day}' for name, days in manifest['gaps'].items() for day in days}
+    pending: set[str] = set()
+
+    def compare(phase):
+        names = groups[phase]
+
+        def verify(book):
+            with existing_factor_inputs():
+                return _compare(book, guard, names, values, factors, allow_create=gaps, pending=pending)
+
+        return run_stage(phase, verify)
+
+    for phase in ('values', 'components', 'composite'):
+        if not compare(phase):
+            return 'waiting on data', f'{phase}: {len(pending)} pending factor dates, sample={sorted(pending)[:5]}'
+    _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through)
+    DATAVENDOR.RISK.clear_all()
+    regressions = ledger_for('exposure').read('scope', 'regression')
+    if not regressions:
+        raise RuntimeError('Full financial replay lacks a regression scope')
+    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
+        return 'waiting on data', 'incomplete residual return window'
+    if not compare('residuals'):
+        return 'waiting on data', f'Residual factors pending: {sorted(pending)[:5]}'
+
+    def statistics(book):
+        # The original replay could have published a factor without publishing
+        # its statistics. Recompute all mature daily and weekly observations.
+        limits = book.read('scope', 'maturity')
+        if limits is None:
+            # Statistics published while values were being compared may have
+            # consumed the old values. Freeze maturity only at this stage.
+            latest = CALENDAR.updated()
+            limits = {period: min(through, int(CALENDAR.td(latest, -lag)))
+                      for period, lag in (('daily', 1), ('weekly', 5))}
+            book.mark('scope', 'maturity', limits)
+        carry = manifest.get('pending_stats', {})
+        targets = {}
+        for name in sorted(values.keys() | carry.keys()):
+            scheduled = set(values.get(name, ()))
+            targets[name] = {period: sorted(day for day in scheduled.union(carry.get(name, {}).get(period, ()))
+                                            if day <= end) for period, end in limits.items()}
+        calculators = [factors[name] if name in factors else FactorCalculator.get(name) for name in targets]
+        _stats(book, calculators, dict.fromkeys(targets, []), pending=targets)
+
+    run_stage('statistics', statistics)
+
+    def blocks(book):
+        targets = book.read('scope', 'blocks')
+        if targets is None:
+            # The dependent factorseq_stock_blocks job owns factorseq and
+            # factorperf, so neither block is published twice.
+            categories = {factor.category1 for name, factor in factors.items() if values[name]}
+            categories.update(('style', 'y', 'y_lag0'))
+            targets = {}
+            carry = manifest.get('pending_blocks', {})
+            required = {f'{frame}/{key}' for frame in _FRAMES for key in categories}
+            for item in sorted(required.union(carry)):
+                frame, key = item.split('/')
+                if frame not in _FRAMES:
+                    raise ValueError(item)
+                guard(item=f'inventory/{item}')
+                with DataBlock.preprocess_lock(key, frame):
+                    if DataBlock.path_preprocess(key, frame).exists():
+                        live = {int(d) for d in DataBlock.preprocess_dates(key, frame) if d <= through}
+                        dates = live if item in required else live.intersection(carry[item])
+                        if dates:
+                            targets[item] = sorted(dates)
+            book.mark('scope', 'blocks', targets)
+        for item, dates in targets.items():
+            frame, key = item.split('/')
+            if frame not in _FRAMES:
+                raise ValueError(item)
+            if not rebuild_block(book, book.revision, frame, key, repair_dates=set(dates)):
+                return False
+        return True
+
+    if not run_stage('datablocks', blocks):
+        return 'waiting on data', 'live DataBlock updated during full financial publication'
+    return 'complete', f'Full financial replay verified {sum(map(len, values.values()))} factor dates through {through}'
+
+
 def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = None):
     legacy = revision == _REVISION
 
     def ledger_for(name):
         fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values', 'income_review', 'pit_review') else revision
+        if revision == _FULL_REVISION:
+            version = namespace(guard, name, f'{revision}_{name}')
+            return Repair(db, guard, reserve, revision=version, scoped=True)
         version = namespace(guard, name, fallback)
         prior = receipt_revisions(guard, fallback, contract=name)
         return Repair(db, guard, reserve, revision=version, scoped=True, prior_revisions=prior)
@@ -523,6 +727,11 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
             return True
 
         return stage(guard, name, name, revision, lambda: ledger.read('complete', name), finish)
+
+    if revision == _FULL_REVISION:
+        if handoff is not None:
+            raise ValueError('An independent replay does not consume a handoff')
+        return _full_outputs(guard, run_stage, ledger_for)
 
     if not run_stage('pit_review', audit_conflicts):
         return 'waiting on data', 'financial disclosure checks pending'
@@ -820,3 +1029,14 @@ def run(guard, _slot: float) -> tuple[str, str]:
 def run_history(guard, _slot: float) -> tuple[str, str]:
     """Compare stored partitions under restored filings and the new PIT history policy."""
     return _run(guard, _HISTORY_REVISION)
+
+
+def retired(guard, _slot: float) -> tuple[str, str]:
+    """Keep the input dependency identity without opening either retired replay ledger."""
+    return 'complete', 'Original financial replay retired. Outputs now require financial_history_replay_v2.'
+
+
+def run_full(guard, _slot: float) -> tuple[str, str]:
+    """Start or resume the independent full replay with its own conflict evidence."""
+    with replay_conflict_archive():
+        return _run(guard, _FULL_REVISION)

@@ -36,6 +36,7 @@ from .financial_reconciliation import (
     corroborated_values, indicator_candidates, statement_for, uses_period_end_shares,
 )
 from .financial_supplements import FinancialSupplements
+from .financial_templates import STATEMENT_CHECKS, corroborate_statement
 from .free_cash_flow import (
     CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_EVIDENCE, INCOME_FIELDS, free_cash_flow, resolve_input_tie,
 )
@@ -44,7 +45,7 @@ __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
     'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay',
     'uses_strict_financial_history', 'financial_disclosure_blocked', 'prior_financial_selection', 'financial_conflict_context',
-    'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
+    'financial_conflict_recorder', 'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
 
 ANN_DATA_COLS : tuple[str,...] = ('f_ann_date' , 'ann_date')
@@ -100,14 +101,41 @@ def _estimate_basis(table: str, field: str, method: QtrMethod) -> bool:
 _CONFLICT_CONTEXT: ContextVar[tuple[str, int]] = ContextVar('financial_conflict_context', default=('', 0))
 
 
+type _Recorder = Callable[[str, tuple[str, ...], str, int, int, pd.DataFrame], None]
+_RECORDER: ContextVar[_Recorder | None] = ContextVar('financial_conflict_recorder', default=None)
+_FACTOR_DAY: ContextVar[int] = ContextVar('financial_factor_day', default=0)
+
+
 @contextmanager
-def financial_conflict_context(factor: str = '', boundary: int = 0):
+def financial_conflict_recorder(recorder: _Recorder):
+    """Capture actual selection failures independently of warning suppression."""
+    token = _RECORDER.set(recorder)
+    try:
+        yield
+    finally:
+        _RECORDER.reset(token)
+
+
+@contextmanager
+def financial_conflict_context(factor: str = '', boundary: int = 0, *, factor_day: int = 0):
     """Track impacted factor or explicit evidence boundary."""
     token = _CONFLICT_CONTEXT.set((factor, boundary))
+    trading = _FACTOR_DAY.set(factor_day)
     try:
         yield
     finally:
         _CONFLICT_CONTEXT.reset(token)
+        _FACTOR_DAY.reset(trading)
+
+
+def _blocked_candidates(table: str, field: str, secid: int, period: int, day: int, candidates: pd.DataFrame,
+                        cutoff: int) -> None:
+    values = _candidate_values(candidates[field])
+    _warn_pit_conflict(table, field, secid, period, day, values)
+    record = _RECORDER.get()
+    if record is not None and _SELECTION.get() == 'current':
+        factor, _ = _CONFLICT_CONTEXT.get()
+        record(f'{table}/{field}/{secid}/{period}/{day}', values, factor, _FACTOR_DAY.get(), cutoff, candidates)
 
 
 def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int, values: tuple[str, ...]):
@@ -246,7 +274,7 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
     if not ties.empty:
         ties = ties.loc[ties.groupby(_PIT_KEYS, sort=False)[val].transform('nunique', dropna=False).gt(1)]
     if table == 'indicator' and not ties.empty:
-        if val == 'fcfe' and 'ts_code' in ties:
+        if 'ts_code' in ties and (val == 'fcfe' or _RECORDER.get() is not None):
             ties = ties.assign(_vendor_code=ties.ts_code)
         ties = indicator_candidates(ties.reset_index(drop=True))
         if (val != 'invest_capital' or _current_rules()) and (source := statement_for(val)):
@@ -270,11 +298,20 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
                         if 'end_date' not in balance:
                             balance = balance.assign(end_date=end)
                         balance = balance_access.supplements.alias(balance, date)
-                values = corroborated_values(group, val, date, filing, balance=balance)
+                values = corroborated_values(group, val, date, filing, balance=balance, extended=_current_rules())
                 if not values.empty:
                     keys = pd.MultiIndex.from_product([values.index, [period]])
                     selected.loc[keys, val] = values.to_numpy()
                     ties = ties.loc[~(ties.end_date.eq(period) & ties.secid.isin(values.index))]
+
+    evidence_cache: dict[tuple[str, int], pd.DataFrame] = {}
+
+    def evidence_for(access: FDataAccess, end: int) -> pd.DataFrame:
+        source = access.SINGLE_TYPE
+        if (source, end) not in evidence_cache:
+            evidence_cache[source, end] = access.get(end, source)
+        return evidence_cache[source, end]
+
     for key, group in ties.groupby(_PIT_KEYS, sort=False):
         secid, end_date = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
         remaining = group
@@ -285,14 +322,31 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
                 and (end_date >= EARNINGS_START or (val in ('ebit', 'ebitda') and not _original_rules()))
                 and 'report_type' in remaining and remaining[val].nunique(dropna=False) > 1):
             reference = INDI if val in ('core_rd_exp', 'rd_exp') else CF
-            evidence = reference.get(end_date, reference.SINGLE_TYPE)
-            remaining = corroborate_income(remaining, val, evidence, frozen=_original_rules(), prior=not _current_rules())
+            evidence = evidence_for(reference, end_date)
+            indicator = income = None
+            if _current_rules() and val in ('ebit', 'ebitda') and len(remaining) == 2:
+                alias = 920000 <= secid < 930000 and 'ts_code' in remaining and remaining.ts_code.nunique() > 1
+                if 20160331 <= end_date <= 20181231 and 'comp_type' in remaining and remaining.comp_type.astype(str).eq('1').all():
+                    income = evidence_for(IS, end_date)
+                    # A complete same-version expense breakdown needs no indicator lookup.
+                    if 'secid' in evidence:
+                        amounts = evidence.loc[evidence.secid.eq(secid)].reindex(columns=list(DEPRECIATION))
+                        if amounts.isna().any().any():
+                            indicator = evidence_for(INDI, end_date)
+                if alias:
+                    indicator = evidence_for(INDI, end_date)
+            remaining = corroborate_income(remaining, val, evidence, frozen=_original_rules(),
+                                           prior=not _current_rules(), indicator=indicator, income=income)
+        if _current_rules() and (table, val) in STATEMENT_CHECKS and remaining[val].nunique(dropna=False) > 1:
+            comparison = evidence_for(INDI, end_date) if table == 'income' else None
+            remaining = corroborate_statement(remaining, val, evidence_for(_STATEMENTS[table], end_date),
+                                              comparison, FDataAccess.supplements)
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:
             selected.loc[key, val] = np.nan
             blocked.add((secid, end_date))
-            _warn_pit_conflict(table, val, secid, end_date, int(group.ann_date.iloc[0]), _candidate_values(remaining[val]))
+            _blocked_candidates(table, val, secid, end_date, int(group.ann_date.iloc[0]), remaining, date)
     if not _LEGACY_HISTORY.get() and selected[val].isna().any() and len(rows) > len(selected):
         # A later blank superseding a disclosed number may itself be a withdrawal.
         # It is not an ordinary missing quarter.
@@ -1149,6 +1203,12 @@ def _prepare_filings(
     if table == 'income' and field in _INCOME_CHECKS:
         witnesses = (('admin_exp', 'sell_exp', 'fin_exp') if field in ('core_rd_exp', 'rd_exp')
                      else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
+        if field in ('ebit', 'ebitda') and _current_rules():
+            if 'ann_date' in raw and access.ANN_DATA_COL != 'ann_date':
+                raw = raw.rename(columns={'ann_date': 'vendor_ann_date'})
+            witnesses += ('vendor_ann_date', 'fin_exp', 'fin_exp_int_exp', 'fin_exp_int_inc', 'forex_gain',
+                          'invest_income', 'fv_value_chg_gain', 'oper_cost', 'biz_tax_surchg', 'rd_exp',
+                          'sell_exp', 'admin_exp', 'total_cogs', 'revenue', 'n_income_attr_p')
         fields.extend(key for key in (*EARNINGS_EVIDENCE, *witnesses) if key in raw and key != field)
     if table == 'indicator':
         evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital'),
@@ -1243,8 +1303,8 @@ def _earnings_inputs(access: FDataAccess, period: int, date: int, fields: tuple[
                 continue
         for field in columns[1:]:
             if group[field].nunique(dropna=False) > 1:
-                _warn_pit_conflict(access.SINGLE_TYPE, field, int(group.secid.iloc[0]), period,
-                                   int(group.ann_date.iloc[0]), _candidate_values(group[field]))
+                _blocked_candidates(access.SINGLE_TYPE, field, int(group.secid.iloc[0]), period,
+                                    int(group.ann_date.iloc[0]), group, date)
     distinct.loc[ambiguous, list(fields)] = np.nan
     return distinct.drop_duplicates(_PIT_KEYS).set_index(_PIT_KEYS)
 
@@ -1281,7 +1341,7 @@ def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) ->
         row, conflicts = resolve_input_tie(group, fields)
         selected.loc[key, payload] = row[payload].tolist()
         for field in conflicts:
-            _warn_pit_conflict(table, field, secid, period, int(row.ann_date), _candidate_values(group[field]))
+            _blocked_candidates(table, field, secid, period, int(row.ann_date), group, date)
     return selected
 
 

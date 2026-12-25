@@ -100,7 +100,8 @@ def _reference(rows: pd.DataFrame, field: str) -> pd.Series:
     raise ValueError(field)
 
 
-def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: int, columns: list[str]) -> pd.DataFrame:
+def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: int, columns: list[str], *,
+                     originals: bool = False) -> pd.DataFrame:
     required = [*_KEYS, 'f_ann_date', 'report_type', 'update_flag', *columns]
     if 'proc_issue_bonds' in required and 'proc_issue_bonds' not in statement:
         statement = statement.assign(proc_issue_bonds=np.nan)
@@ -112,9 +113,21 @@ def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: in
     if 'end_date' in statement:
         eligible &= pd.to_numeric(statement.end_date, errors='coerce').isin(candidates.end_date)
     filings = statement.loc[eligible, required].reset_index(drop=True)
+    kind = (pd.to_numeric(statement.loc[eligible, 'comp_type'], errors='coerce').reset_index(drop=True)
+            if originals and 'comp_type' in statement and 'ts_code' in filings else None)
     for column in ['ann_date', 'f_ann_date', 'report_type', 'update_flag', *columns]:
         filings[column] = pd.to_numeric(filings[column], errors='coerce')
-    filings = filings.loc[filings.report_type.eq(1) & filings.f_ann_date.between(filings.ann_date, date)]
+    visible = filings.f_ann_date.between(filings.ann_date, date)
+    eligible = filings.report_type.eq(1) & visible
+    if kind is not None:
+        # The pre-adjustment consolidated filing can predate every ordinary
+        # statement. It must never compete with a visible ordinary version.
+        original = filings.report_type.eq(5) & visible
+        invalid = original & (~kind.eq(1) | filings.f_ann_date.ne(filings.ann_date)
+                              | ~filings.update_flag.isin([0, 1]))
+        eligible |= (original & filings.secid.between(920000, 929999)
+                     & ~filings.secid.isin(filings.loc[eligible | invalid, 'secid']))
+    filings = filings.loc[eligible]
     if filings.empty:
         return filings
     filings = indicator_candidates(filings)
@@ -157,9 +170,64 @@ def _capital_matches(candidates: pd.DataFrame, date: int, statement: pd.DataFram
     return hits.loc[~hits.duplicated('secid', keep=False)].set_index('secid').invest_capital
 
 
+def _net_interest_support(joined: pd.DataFrame, date: int, statement: pd.DataFrame) -> pd.Series:
+    """Test the indicator's EBIT convention only for a disputed Beijing closing balance."""
+    no = pd.Series(False, index=joined.index)
+    if 'ts_code' not in joined or 'ts_code' not in statement or joined.empty:
+        return no
+    groups = joined.groupby(_KEYS)
+    disputed = (joined.secid.between(920000, 929999) & joined.ts_code.eq(joined.secid.astype(str) + '.BJ')
+                & groups.ebit.transform('size').eq(2) & groups.ebit.transform('nunique').eq(2)
+                & groups.invest_capital.transform('nunique').eq(2) & joined.invest_capital.eq(joined._closing)
+                & groups.opening_capital.transform('nunique').eq(1) & joined.opening_capital.gt(0))
+    rows = joined.loc[disputed]
+    if rows.empty:
+        return no
+    # Unlike the income table, the indicator uses net interest. Do not replace
+    # either profit series. Both interest lines must be disclosed independently.
+    columns = ['comp_type', 'total_profit', 'income_tax', 'fin_exp_int_exp', 'fin_exp_int_inc']
+    visible = _visible_filings(statement, rows, date, columns)
+    if visible.empty:
+        return no
+    visible = visible.loc[visible.f_ann_date.eq(visible.groupby('secid').f_ann_date.transform('max'))]
+    one = visible.drop_duplicates()
+    one = one.loc[~one.duplicated('secid', keep=False) & one.comp_type.eq(1) & one.update_flag.isin([0, 1])
+                  & one[columns].abs().lt(np.inf).all(axis=1)
+                  & one.fin_exp_int_exp.ge(0) & one.fin_exp_int_inc.ge(0)]
+    expected = one.total_profit + one.fin_exp_int_exp - one.fin_exp_int_inc
+    reference = one.assign(_profit=expected).set_index([*_KEYS, 'ts_code'])._profit
+    aligned = reference.reindex(pd.MultiIndex.from_frame(rows[[*_KEYS, 'ts_code']]))
+    no.loc[disputed] = np.isclose(rows.ebit.to_numpy(dtype=float, na_value=np.nan),
+                                 aligned.to_numpy(dtype=float, na_value=np.nan), atol=.005, rtol=0)
+    return no
+
+
+def _cash_components(candidates: pd.DataFrame, date: int, statement: pd.DataFrame) -> pd.Series:
+    """Check a missing receivables subtotal against its three disclosed line items."""
+    details = ['oth_receiv', 'div_receiv', 'int_receiv']
+    columns = [*_COMPONENTS['cash_ratio'], *details, 'comp_type']
+    filings = _visible_filings(statement, candidates, date, columns)
+    if filings.empty or 'ts_code' not in filings:
+        return pd.Series(dtype=float)
+    filings = filings.loc[filings.f_ann_date.eq(filings.groupby('secid').f_ann_date.transform('max'))]
+    one = filings.drop_duplicates()
+    one = one.loc[~one.duplicated('secid', keep=False) & one.comp_type.eq(1) & one.update_flag.isin([0, 1])
+                  & one.oth_rcv_total.isna() & one.oth_receiv.gt(0) & one.total_cur_liab.gt(0)
+                  & one[details].fillna(0).ge(0).all(axis=1)]
+    components = one.assign(oth_rcv_total=one[details].sum(axis=1, min_count=1))
+    keys = [*_KEYS, 'ts_code']
+    verified = components[keys].assign(_ratio=_reference(components, 'cash_ratio'))
+    matches = candidates.merge(verified, on=keys)
+    matches = matches.loc[matches.secid.between(920000, 929999)
+                          & matches.ts_code.eq(matches.secid.astype(str) + '.BJ')
+                          & matches.cash_ratio.sub(matches._ratio).abs().le(.00005)]
+    hits = matches[['secid', 'cash_ratio']].drop_duplicates()
+    return hits.loc[~hits.duplicated('secid', keep=False)].set_index('secid').cash_ratio
+
+
 def corroborated_values(
     candidates: pd.DataFrame, field: str, date: int, statement: pd.DataFrame, *,
-    balance: pd.DataFrame | None = None,
+    balance: pd.DataFrame | None = None, extended: bool = False,
 ) -> pd.Series:
     """Return only unique matching candidate values, never synthetic replacements."""
     if field == 'invest_capital':
@@ -170,7 +238,8 @@ def corroborated_values(
     if 'ts_code' in candidates:
         by_security = candidates.groupby(_KEYS).ts_code
         candidates = candidates.loc[by_security.transform('nunique', dropna=False).eq(1) & candidates.ts_code.notna()]
-    filings = _visible_filings(statement, candidates, date, columns)
+    original = extended and (field == 'revenue_ps' or (field == 'roic' and '_closing' in candidates))
+    filings = _visible_filings(statement, candidates, date, columns, originals=original)
     if filings.empty:
         return pd.Series(dtype=float)
     if field == 'roic' and '_closing' in candidates:
@@ -223,6 +292,8 @@ def corroborated_values(
             bj = joined.secid.between(920000, 929999)
             same_ebit = joined.groupby(_KEYS).ebit.transform('nunique', dropna=False).eq(1)
             supported = same_ebit | joined._verified_ratio
+            if extended:
+                supported |= _net_interest_support(joined, date, statement)
             expected = expected.where(~bj | (supported & joined.invest_capital.eq(joined._closing)))
     # TuShare publishes these indicators to four decimal places.
     reference = expected.to_numpy(dtype=float, na_value=np.nan)
@@ -254,7 +325,14 @@ def corroborated_values(
                     & groups['_aligned'].transform('all') & ~groups['_exact'].transform('any'))
         match |= fallback.to_numpy(dtype=bool, na_value=False)
     matched = joined.loc[pd.Series(match, index=joined.index), [*_KEYS, field]].drop_duplicates()
-    return matched.loc[~matched.duplicated(subset=_KEYS, keep=False)].set_index('secid')[field]
+    result = matched.loc[~matched.duplicated(subset=_KEYS, keep=False)].set_index('secid')[field]
+    if field == 'cash_ratio' and extended:
+        unresolved = candidates.loc[~candidates.secid.isin(matched.secid)]
+        if not unresolved.empty:
+            components = _cash_components(unresolved, date, statement)
+            if not components.empty:
+                result = pd.concat([result, components])
+    return result
 
 
 # The separate interest-expense line becomes broadly available from 2018Q3.
@@ -281,7 +359,8 @@ def calculated_earnings(income: pd.DataFrame, cash: pd.DataFrame | None = None) 
 
 
 def _same_disclosure(raw: pd.DataFrame, group: pd.DataFrame, fields: tuple[str, ...], *,
-                     indicator: bool = False, optional: tuple[str, ...] = ()) -> pd.Series | None:
+                     indicator: bool = False, optional: tuple[str, ...] = (),
+                     vendor_only: bool = False, same_dates: bool = False) -> pd.Series | None:
     day = 'ann_date' if indicator else 'f_ann_date'
     required = {'secid', 'ts_code', day, 'update_flag', *fields}
     if not indicator:
@@ -295,7 +374,12 @@ def _same_disclosure(raw: pd.DataFrame, group: pd.DataFrame, fields: tuple[str, 
     if 'end_date' in rows:
         rows = rows.loc[rows.end_date.astype(str).eq(str(int(first.end_date)))]
     flags = pd.to_numeric(rows.update_flag, errors='coerce').fillna(-1)
+    if vendor_only and not flags.isin([0, 1]).all():
+        return None
     rows = rows.loc[flags.eq(flags.max())]
+    if same_dates and ('ann_date' not in rows
+                       or set(rows.ann_date.astype(str)) != set(group.vendor_ann_date.astype(str))):
+        return None
     if (rows.empty or rows.ts_code.isna().any() or not rows.ts_code.eq(first.ts_code).all()
             or (not indicator and not rows.comp_type.astype(str).eq(str(first.comp_type)).all())):
         return None
@@ -307,12 +391,231 @@ def _same_disclosure(raw: pd.DataFrame, group: pd.DataFrame, fields: tuple[str, 
     return values.iloc[0]
 
 
+def _profit_evidence(row: pd.Series, income: pd.DataFrame | None, cash: pd.DataFrame,
+                     group: pd.DataFrame) -> bool:
+    """Verify the monetary levels independently of the cost sign or the spread."""
+    columns = ['total_revenue', 'operate_profit', 'total_profit', 'n_income', 'n_income_attr_p', 'total_cogs',
+               'assets_impair_loss', 'ebit', 'ebitda']
+    if (income is None or not {'secid', 'ts_code', 'ann_date', 'f_ann_date', 'report_type', 'comp_type',
+                               'update_flag', *columns}.issubset(income)):
+        return False
+    copies = income.loc[income.secid.eq(row.secid) & income.ts_code.eq(row.ts_code)
+                        & income.f_ann_date.astype(str).eq(str(int(row.ann_date)))
+                        & income.ann_date.astype(str).eq(str(int(row.vendor_ann_date)))
+                        & income.report_type.astype(str).eq('1') & income.comp_type.astype(str).eq('1')]
+    if 'end_date' in copies:
+        copies = copies.loc[copies.end_date.astype(str).eq(str(int(row.end_date)))]
+    flags = pd.to_numeric(copies.update_flag, errors='coerce')
+    if copies.empty or not flags.isin([0, 1]).all() or flags.max() != row['_flag']:
+        return False
+    # A contradictory unpreferred copy vetoes this route even when the
+    # expense subtotal and the depreciation of both pairs agree.
+    if not np.allclose(copies[columns].to_numpy(dtype=float, na_value=np.nan),
+                       row[columns].to_numpy(dtype=float, na_value=np.nan), atol=.005, rtol=0):
+        return False
+    if flags.lt(row['_flag']).any():
+        return True
+    # Without a second copy require an exact, unique profit-level identity.
+    # Historical vendor series can present net interest in either layout.
+    items = ['invest_income', 'fv_value_chg_gain', 'forex_gain']
+    interest = ['fin_exp_int_exp', 'fin_exp_int_inc']
+    if not {*items, *interest}.issubset(group) or len(group[items + interest].drop_duplicates()) != 1:
+        return False
+    disposal = _same_disclosure(cash, group, ('loss_disp_fiolta',), vendor_only=True)
+    if disposal is None:
+        return False
+    base = row.operate_profit + row.fin_exp - row[items].sum() + disposal.loss_disp_fiolta
+    match = group.ebit.sub(base).abs().le(.005)
+    if row[interest].notna().all() and row[interest].ge(0).all():
+        net = base - row.fin_exp_int_exp + row.fin_exp_int_inc
+        match |= group.ebit.sub(net).abs().le(.005)
+    return bool(match.sum() == 1 and group.loc[match, 'ebit'].iloc[0] == row.ebit)
+
+
+def _historical_cost_row(group: pd.DataFrame, cash: pd.DataFrame, indicator: pd.DataFrame | None,
+                         income: pd.DataFrame | None) -> pd.DataFrame:
+    """Resolve opposite signs for impairment inside the pre-2019 consolidated cost subtotal."""
+    costs = ['oper_cost', 'biz_tax_surchg', 'admin_exp', 'fin_exp', 'sell_exp', 'rd_exp']
+    common = ['total_cogs', 'n_income_attr_p', 'revenue', *costs]
+    required = ['total_cogs', 'n_income_attr_p', 'revenue', *costs[:4], 'assets_impair_loss']
+    if (not {*common, *required}.issubset(group) or len(group[common].drop_duplicates()) != 1
+            or not np.isfinite(group[required].to_numpy(dtype=float, na_value=np.nan)).all()):
+        return group
+    first = group.iloc[0]
+    loss = group.assets_impair_loss
+    if (first.total_revenue != first.revenue or first.total_cogs <= 0
+            or abs(loss.sum()) > .005 or loss.abs().min() <= .005):
+        return group
+    # An entirely unreported selling or R&D line cannot explain a residual.
+    # The disclosed lines, including the sign of impairment, must tie to the cent.
+    residual = first.total_cogs - first[costs].sum()
+    hit = group.loc[loss.sub(residual).abs().le(.005)]
+    if len(hit) != 1 or not _profit_evidence(hit.iloc[0], income, cash, group):
+        return group
+    details = _same_disclosure(cash, group, (DEPRECIATION[0],), vendor_only=True,
+                               optional=(*DEPRECIATION[1:], 'use_right_asset_dep', 'prov_depr_assets'))
+    if details is None or details.get('prov_depr_assets', 0.) * residual < 0:
+        return group
+    dep = details.drop(labels=['prov_depr_assets', 'use_right_asset_dep'], errors='ignore')
+    if len(dep) < 2 or dep.lt(0).any() or dep.sum() <= 0 or details.get('use_right_asset_dep', 0.) != 0:
+        return group
+    if len(dep) < 3:
+        # With one omitted line we need an independent same-day aggregate.
+        # Only the spread corroborates D&A. Indicator profit levels differ.
+        if indicator is None:
+            return group
+        other = _same_disclosure(indicator, group, ('ebit', 'ebitda'), indicator=True, vendor_only=True)
+        if other is None or abs(other.ebitda - other.ebit - dep.sum()) > .005:
+            return group
+    return hit if (group.ebitda - group.ebit).sub(dep.sum()).abs().le(.005).all() else group
+
+
+def _historical_bank_row(group: pd.DataFrame, cash: pd.DataFrame) -> pd.DataFrame:
+    """Require a reviewed bank batch, both cash-flow spreads and the independent provision."""
+    first = group.iloc[0]
+    key = int(first.secid), int(first.end_date), int(first.ann_date)
+    if key not in {
+        (1227, 20161231, 20190328), (1227, 20170630, 20171113), (1227, 20181231, 20211207),
+        (2966, 20171231, 20190617), (600908, 20171231, 20180330), (600908, 20181231, 20190330),
+    }:
+        return group
+    fields = ['other_bus_cost', 'assets_impair_loss']
+    if (not set(fields).issubset(group) or len(group[fields].drop_duplicates()) != 1
+            or not np.isfinite(group[fields].to_numpy(dtype=float, na_value=np.nan)).all()
+            or first.other_bus_cost < 0 or first.assets_impair_loss <= 0):
+        return group
+    # Lanzhou's combined amortization is carried on one line in these IPO
+    # statements. A third nonzero component would invalidate this convention.
+    amounts = _same_disclosure(cash, group, ('prov_depr_assets', *DEPRECIATION[:2]),
+                               optional=(DEPRECIATION[2], 'use_right_asset_dep'), vendor_only=True)
+    if (amounts is None or amounts.lt(0).any() or amounts.get('use_right_asset_dep', 0.) != 0
+            or abs(amounts.prov_depr_assets - first.assets_impair_loss) > .005):
+        return group
+    if int(first.secid) == 1227:
+        if amounts.get(DEPRECIATION[2], 0.) != 0:
+            return group
+    elif DEPRECIATION[2] not in amounts:
+        return group
+    spread = amounts.drop(labels=['prov_depr_assets']).sum()
+    if spread <= 0 or not (group.ebitda - group.ebit).sub(spread).abs().le(.005).all():
+        return group
+    profit = first.operate_profit + first.other_bus_cost + first.assets_impair_loss
+    hit = group.loc[group.ebit.sub(profit).abs().le(.005)]
+    return hit if len(hit) == 1 else group
+
+
+def _qilu_first_quarter(group: pd.DataFrame, cash: pd.DataFrame) -> pd.DataFrame:
+    """The three reviewed Q1 comparisons have one reproducible EBIT and no EBITDA."""
+    first = group.iloc[0]
+    fields = ['invest_income', 'fv_value_chg_gain', 'forex_gain', 'n_income_attr_p']
+    if ((int(first.end_date), int(first.ann_date)) not in {
+            (20160331, 20170428), (20170331, 20170428), (20180331, 20180428)}
+            or first.ts_code != '601665.SH' or not set(fields).issubset(group)
+            or len(group[fields].drop_duplicates()) != 1 or group.ebitda.notna().any()
+            or group.ebit.notna().sum() != 1
+            or not np.isfinite(group[fields].to_numpy(dtype=float, na_value=np.nan)).all()):
+        return group
+    # Both raw copies must carry the same three cash-flow totals as well.
+    flow = _same_disclosure(cash, group, ('n_cashflow_act', 'n_cashflow_inv_act', 'n_cash_flows_fnc_act'),
+                            vendor_only=True, same_dates=True)
+    if flow is None:
+        return group
+    reference = first.operate_profit - first.invest_income - first.fv_value_chg_gain - first.forex_gain
+    matched = group.loc[group.ebit.sub(reference).abs().le(.005)]
+    return matched if len(matched) == 1 else group
+
+
+def _historical_rows(group: pd.DataFrame, cash: pd.DataFrame, indicator: pd.DataFrame | None,
+                     income: pd.DataFrame | None) -> pd.DataFrame:
+    """Inspect only intact, same-priority pairs on one actual disclosure day."""
+    first = group.iloc[0]
+    if (len(group) != 2 or 'vendor_ann_date' not in group or not 20160331 <= int(first.end_date) <= 20181231
+            or len(group[['secid', 'end_date', 'ann_date', '_flag']].drop_duplicates()) != 1
+            or not group._flag.isin([0, 1]).all()):
+        return group
+    days = pd.to_numeric(group.vendor_ann_date, errors='coerce')
+    if days.nunique() != 2 or not days.between(int(first.end_date), int(first.ann_date)).all():
+        return group
+    if int(first.secid) == 601665 and str(first.comp_type) == '2' and int(first.end_date) % 10000 == 331:
+        return _qilu_first_quarter(group, cash)
+    if not np.isfinite(group[['ebit', 'ebitda']].to_numpy(dtype=float, na_value=np.nan)).all():
+        return group
+    if str(first.comp_type) == '1':
+        return _historical_cost_row(group, cash, indicator, income)
+    return _historical_bank_row(group, cash)
+
+
+def _complementary_profit_row(group: pd.DataFrame, cash: pd.DataFrame,
+                              indicator: pd.DataFrame | None) -> pd.DataFrame:
+    """Distinguish an omitted profit pair on a second symbol or a specialist template."""
+    common = ['secid', 'ann_date', 'end_date', '_flag', 'n_income_attr_p', *EARNINGS_EVIDENCE]
+    if (len(group) != 2 or not {*common, 'vendor_ann_date', 'ebit', 'ebitda', 'ts_code', 'comp_type'}.issubset(group)
+            or group[common].isna().any().any() or len(group[common].drop_duplicates()) != 1
+            or not group._flag.isin([0, 1]).all() or not group.report_type.astype(str).eq('1').all()
+            or not pd.to_numeric(group.vendor_ann_date, errors='coerce').eq(group.ann_date).all()):
+        return group
+    values = group[['ebit', 'ebitda']]
+    filled = group.loc[values.notna().all(axis=1)]
+    if (len(filled) != 1 or not values.isna().all(axis=1).any()
+            or not np.isfinite(filled[['ebit', 'ebitda']].to_numpy(dtype=float)).all()):
+        return group
+    row = filled.iloc[0]
+    kinds = set(group.comp_type.astype(str))
+    if (str(row.comp_type) != '1' or group.ts_code.isna().any()
+            or not {'secid', 'ts_code', 'report_type', 'comp_type', 'ann_date', 'f_ann_date', 'update_flag'}.issubset(cash)):
+        return group
+    date = str(int(row.ann_date))
+    same = cash.loc[cash.secid.eq(row.secid) & cash.f_ann_date.astype(str).eq(date)
+                    & cash.report_type.astype(str).eq('1')]
+    if 'end_date' in same:
+        same = same.loc[same.end_date.astype(str).eq(str(int(row.end_date)))]
+    flags = pd.to_numeric(same.update_flag, errors='coerce')
+    if not flags.isin([0, 1]).all():
+        return group
+    same = same.loc[flags.eq(flags.max())]
+    if same.empty or not same.ann_date.astype(str).eq(date).all() or not same.comp_type.astype(str).isin(kinds).all():
+        return group
+    if kinds == {'1'}:
+        # Both symbols must map to the same issuer on both statements.
+        if (not 920000 <= int(row.secid) < 930000 or group.ts_code.nunique() != 2
+                or set(same.ts_code) != set(group.ts_code) or indicator is None
+                or not {'secid', 'ts_code'}.issubset(indicator)):
+            return group
+        current = indicator_candidates(group.reset_index(drop=True))
+        if not current.ts_code.eq(f'{int(row.secid)}.BJ').all():
+            return group
+        same = indicator_candidates(same.reset_index(drop=True))
+        ratios = indicator_candidates(indicator.loc[indicator.secid.eq(row.secid)].reset_index(drop=True))
+        other = _same_disclosure(ratios, current, ('ebit', 'ebitda'), indicator=True, vendor_only=True)
+        if other is None or abs(other.ebitda - other.ebit - (row.ebitda - row.ebit)) > .005:
+            return group
+        fields = _same_disclosure(same, current, DEPRECIATION[:2],
+                                  optional=(DEPRECIATION[2], 'use_right_asset_dep'), vendor_only=True)
+    elif kinds in ({'1', '4'}, {'1', '7'}) and group.ts_code.nunique() == 1:
+        # Require the full expense breakdown, including the leased-asset line,
+        # on the template containing the vendor pair. Reject disagreeing copies.
+        components = (*DEPRECIATION, 'use_right_asset_dep')
+        if (not set(components).issubset(same) or len(same[list(components)].drop_duplicates()) != 1
+                or not same.ts_code.eq(row.ts_code).all()):
+            return group
+        general = same.loc[same.comp_type.astype(str).eq('1')]
+        fields = _same_disclosure(general, filled, components, vendor_only=True)
+    else:
+        return group
+    if fields is None or fields.lt(0).any() or fields.sum() <= 0:
+        return group
+    return filled if abs(row.ebitda - row.ebit - fields.sum()) <= .005 else group
+
+
 def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, *,
-                       frozen: bool = False, prior: bool = False) -> pd.DataFrame:
+                       frozen: bool = False, prior: bool = False,
+                       indicator: pd.DataFrame | None = None, income: pd.DataFrame | None = None) -> pd.DataFrame:
     """Narrow tied vendor rows only with a unique match from the very same disclosure."""
     keys = ['ts_code', 'comp_type', *EARNINGS_EVIDENCE]
     if (not set(keys).issubset(group) or group[keys].isna().any().any()
             or len(group[keys].drop_duplicates()) != 1 or group['_flag'].ge(99).any()):
+        if not frozen and not prior and field in ('ebit', 'ebitda'):
+            return _complementary_profit_row(group, evidence, indicator)
         return group
     first = group.iloc[0]
     kind = str(first.comp_type)
@@ -410,4 +713,6 @@ def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, 
                 pairs = pairs.loc[pairs.ebit.eq(matches.ebit.iloc[0])]
     if len(pairs[['ebit', 'ebitda']].drop_duplicates()) == 1:
         return pairs
+    if not frozen and not prior and field in ('ebit', 'ebitda'):
+        return _historical_rows(group, evidence, indicator, income)
     return group

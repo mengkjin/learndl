@@ -151,7 +151,7 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
     name = factor.factor_name
     item = f'{name}/{day}'
     if calculated is None:
-        with financial_conflict_context(name):
+        with financial_conflict_context(name, factor_day=day):
             calculated = factor.validate_value(factor(day), day, strict=True)
     current = calculated.set_index('secid')[name]
     path = factor.target_path(day)

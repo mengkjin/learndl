@@ -181,6 +181,13 @@
     - tests/data/test_financial_versions.py
     - tests/data/test_financial_history_gaps.py
     - src/ops/maintenance_jobs/financial_conflicts.py
+    - configs/automation/financial_pit_20261225_baseline.csv
+    - src/ops/maintenance_jobs/financial_archive.py
+    - src/ops/financial_review_archive.py
+    - src/data/loader/financial_templates.py
+    - tests/automation/test_financial_archive.py
+    - tests/data/test_financial_templates.py
+    - tests/data/test_historical_earnings.py
     - src/ops/maintenance_jobs/financial_replay.py
     - src/ops/maintenance_jobs/financial_handoff.py
     - src/ops/maintenance_jobs/financial_delta.py

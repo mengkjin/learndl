@@ -100,7 +100,8 @@ tasks:
       blocks: {revision: v1, after: [stats]}
   - id: financial_replay
     revision: financial_replay_v1
-    handler: src.ops.maintenance_jobs.financial_replay:run
+    # Retired. Preserve the declaration and already completed input dependencies.
+    handler: src.ops.maintenance_jobs.financial_replay:retired
     after: [financial_filings, factor_formula_repair, financial_pit_600816, financial_pit_302132]
     stages:
       # Recheck 471 unique disclosures before comparing the affected stored factors.
@@ -119,7 +120,7 @@ tasks:
       statistics: {revision: v1, after: [composite, residuals, income_review]}
       datablocks: {revision: v1, after: [statistics, risk, labels]}
       handoff: {revision: v2, after: [exposure], local_only: true}
-  # The original ledger seals pending downstream work for the new replay.
+  # Leave the existing version acquisition independent of any replay reset.
   - id: financial_versions
     revision: financial_versions_v1
     handler: src.ops.maintenance_jobs.financial_filings:versions
@@ -127,23 +128,21 @@ tasks:
     stages:
       versions: {revision: v1}
   - id: financial_history_replay
-    revision: financial_history_replay_v1
-    handler: src.ops.maintenance_jobs.financial_replay:run_history
+    revision: financial_history_replay_v2
+    handler: src.ops.maintenance_jobs.financial_replay:run_full
     after: [financial_versions]
     stages:
       pit_review: {revision: v1}
-      pit_focus: {revision: v1, after: [pit_review]}
-      income_review: {revision: v5, after: [pit_focus]}
-      fcfe_values: {revision: v1}
-      values: {revision: v2}
-      components: {revision: v2, after: [values, fcfe_values, income_review]}
+      inventory: {revision: v1, after: [pit_review]}
+      values: {revision: v1, after: [inventory]}
+      components: {revision: v1, after: [values]}
       composite: {revision: v1, after: [components]}
       exposure: {revision: v1, after: [composite]}
-      risk: {revision: v2, after: [exposure]}
-      labels: {revision: v2, after: [exposure]}
-      residuals: {revision: v2, after: [exposure]}
-      statistics: {revision: v2, after: [residuals]}
-      datablocks: {revision: v2, after: [statistics, risk, labels]}
+      risk: {revision: v1, after: [exposure]}
+      labels: {revision: v1, after: [exposure]}
+      residuals: {revision: v1, after: [exposure]}
+      statistics: {revision: v1, after: [residuals]}
+      datablocks: {revision: v1, after: [statistics, risk, labels]}
   - id: factorseq_stock_blocks
     revision: factorseq_stock_daily_v1
     handler: src.ops.maintenance_jobs.factor_sequence:build
