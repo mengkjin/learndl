@@ -4,7 +4,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
+import uuid
 import zipfile
+from collections import defaultdict
 from concurrent.futures import Future
 from contextlib import nullcontext
 from contextvars import ContextVar
@@ -162,28 +165,50 @@ def publisher(config=None):
     return None
 
 
-def publish(paths, config, root):
+def _file_versions(paths, root):
+    versions: dict[str, list[int]] = {}
+    for source in dict.fromkeys(paths):
+        name = relative_path(Path(source).absolute().relative_to(root).as_posix()).as_posix()
+        try:
+            path = real_tree(source)
+            stat = path.stat()
+            if finished_report(path):
+                versions[name] = [stat.st_mtime_ns, stat.st_size]
+        except FileNotFoundError:
+            continue
+    return versions
+
+
+def publish(paths, config, root, *, versions: dict[str, list[int]] | None = None,
+            reconciled: dict[str, list[int]] | None = None):
     """Send only new file versions, in generation order, using the existing outbox."""
     if sandboxed() or not config.enabled or config.role != 'publisher':
         return []
     root = real_tree(root)
+    if versions is None:
+        versions = _file_versions(paths, root)
     ledger = config.state / 'production_published.json'
     output = []
     with locked(config, 'production-publish', production=True):
         previous = json.loads(ledger.read_text()) if ledger.exists() else {}
-        candidates = {}
-        for source in dict.fromkeys(paths):
-            name = relative_path(Path(source).absolute().relative_to(root).as_posix()).as_posix()
-            try:
-                path = real_tree(source)
-                stat = path.stat()
-                if not finished_report(path):
+        reconciled = dict(reconciled or {})
+        outstanding = {(name, *version) for name, version in versions.items()
+                       if previous.get(name) != version and reconciled.get(name) != version}
+        shipped = _published_matches(config, outstanding)
+        for name, version in versions.items():
+            if checksums := shipped.get((name, *version)):
+                try:
+                    if digest(real_tree(root / name)) in checksums:
+                        reconciled[name] = version
+                except FileNotFoundError:
                     continue
-            except FileNotFoundError:
-                continue
-            version = [stat.st_mtime_ns, stat.st_size]
-            if previous.get(name) != version:
-                candidates[name] = version
+        acknowledged = {name: version for name, version in reconciled.items()
+                        if name not in previous or (version != previous[name] and version[0] >= previous[name][0])}
+        if acknowledged:
+            previous.update(acknowledged)
+            atomic_json(ledger, previous)
+        candidates = {name: version for name, version in versions.items()
+                      if previous.get(name) != version and reconciled.get(name) != version}
 
         def send(batch):
             if not batch:
@@ -191,9 +216,11 @@ def publish(paths, config, root):
             run = sha256(json.dumps(batch, sort_keys=True).encode()).hexdigest()
             spec = ArtifactSpec(root, category=CATEGORY, members=tuple(batch),
                                 experiment=config.source_host, destination=PAYLOAD)
-            result = publish_artifacts('production', run, [spec], config=config,
-                                       production_versions=batch)
-            output.extend(result)
+            try:
+                result = publish_artifacts('production', run, [spec], config=config, production_versions=batch)
+            except BlockingIOError as exc:
+                result = [{'status': 'failed', 'error': str(exc)}]
+            output.extend(record | {'production_versions': dict(batch)} for record in result)
             if result and all(record['status'] == 'published' for record in result):
                 previous.update(batch)
                 atomic_json(ledger, previous)
@@ -223,7 +250,111 @@ def _attempted(files, root):
 
 
 def _package_ids(outcomes):
-    return ','.join(item['id'] for item in outcomes[:5] if item.get('id'))
+    return ','.join(item['id'] for item in outcomes if item.get('id'))
+
+
+def _failure_receipt(config, versions, outcome, *, phase):
+    """Keep the attempted file versions even when contention prevents a manifest."""
+    from .research import delivery_log
+
+    versions = outcome.get('production_versions', versions)
+    manifest_files = _manifest_files(outcome)
+    if not versions:
+        versions = {name: [item['mtime_ns'], item['size']] for name, item in manifest_files.items()}
+    files = [
+        {'path': name, 'mtime_ns': stamp, 'size': size}
+        | ({'sha256': manifest_files[name]['sha256']} if name in manifest_files else {})
+        for name, (stamp, size) in sorted(versions.items())
+    ]
+    receipt = dict(at=time.time(), phase=phase, status=outcome['status'],
+                   package_id=outcome.get('id'), files=files,
+                   reason=str(outcome.get('error') or outcome.get('reason') or 'unknown'))
+    if not files:
+        return f'package={receipt["package_id"] or "-"}; no file versions captured'
+    name = uuid.uuid4().hex + '.json'
+    try:
+        atomic_json(config.state / 'production_attempts' / name, receipt)
+    except OSError as exc:
+        delivery_log(f'production failure receipt unavailable: {exc}', failed=True)
+        reference = 'receipt unavailable'
+    else:
+        reference = f'receipt=production_attempts/{name}'
+    return (f'package={receipt["package_id"] or "-"} {reference} '
+            f'versions={json.dumps(files[:3], separators=(",", ":"))}')
+
+
+def _manifest_files(record):
+    return {item['path'].removeprefix(PAYLOAD + '/'): item
+            for item in record.get('manifest', {}).get('files', [])}
+
+
+def _version_key(item):
+    return item['path'], item['mtime_ns'], item['size']
+
+
+def _published_matches(config, needed):
+    """Index only the relevant versions in durable, published outbox manifests."""
+    from .research import delivery_log
+
+    matches = defaultdict(lambda: defaultdict(set))
+    if not needed:
+        return matches
+    for path in (config.state / 'outbox').glob('*/delivery.json'):
+        try:
+            record = json.loads(path.read_text())
+            if record['status'] != 'published' or record.get('manifest', {}).get('category') != CATEGORY:
+                continue
+            for name, item in _manifest_files(record).items():
+                key = name, item['mtime_ns'], item['size']
+                if key in needed:
+                    matches[key][item['sha256']].add(record['id'])
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            delivery_log(f'production recovery could not read outbox {path.parent.name}: {exc}', failed=True)
+    return matches
+
+
+def _link_recovered_attempts(config):
+    """Recover links from published outbox manifests, including after an interrupted sync."""
+    from .research import delivery_log
+
+    pending = {}
+    for path in (config.state / 'production_attempts').glob('*.json'):
+        folder = config.state / 'production_recovered' / path.stem
+        try:
+            attempt = json.loads(path.read_text())
+            covered = {_version_key(item) for receipt in folder.glob('*.json')
+                       for item in json.loads(receipt.read_text())['files']}
+            remaining = [item for item in attempt['files'] if _version_key(item) not in covered]
+            if remaining:
+                pending[path] = attempt['package_id'], remaining
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            delivery_log(f'production recovery receipt unavailable for {path.name}: {exc}', failed=True)
+    if not pending:
+        return
+
+    needed = {_version_key(item) for _, items in pending.values() for item in items}
+    matches = _published_matches(config, needed)
+
+    for path, (original, remaining) in pending.items():
+        try:
+            links = {}
+            for item in remaining:
+                candidates = matches.get(_version_key(item), {})
+                checksum = item.get('sha256')
+                if checksum is None and len(candidates) == 1:
+                    checksum = next(iter(candidates))
+                if checksum is not None and (packages := candidates.get(checksum)):
+                    package = original if original in packages else min(packages)
+                    links.setdefault(package, []).append(item | {'sha256': checksum})
+            for package, files in links.items():
+                receipt = config.state / 'production_recovered' / path.stem / f'{package}.json'
+                if receipt.is_file():
+                    continue
+                atomic_json(receipt, {'attempt': path.name, 'package_id': package, 'files': files})
+                delivery_log(f'production recovered attempt={path.name} package={package} '
+                             f'receipt=production_recovered/{path.stem}/{receipt.name}')
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            delivery_log(f'production recovery receipt unavailable for {path.name}: {exc}', failed=True)
 
 
 def _publish_safe(saves, active):
@@ -239,17 +370,22 @@ def _publish_safe(saves, active):
             delivery_log(f'production save failed for {_attempted([path], active[1])}: {exc}', failed=True)
     if not files:
         return
+    config, root = active
+    versions = {}
     try:
-        config, root = active
-        outcomes = publish(files, config, root)
+        versions = _file_versions(files, real_tree(root))
+        outcomes = publish(files, config, root, versions=versions)
         for item in outcomes:
             if item['status'] != 'published':
                 delivery_log(f'production publication {item["status"]}: {item.get("error") or item.get("reason")} '
-                             f'{_attempted(files, root)}', failed=True)
+                             f'{_attempted(files, root)} {_failure_receipt(config, versions, item, phase="save")}',
+                             failed=True)
         if outcomes and all(item['status'] == 'published' for item in outcomes):
             delivery_log(f'published {len(outcomes)} production package(s) ids={_package_ids(outcomes)}')
     except Exception as exc:
-        delivery_log(f'production publication failed: {exc} {_attempted(files, root)}', failed=True)
+        outcome = {'status': 'failed', 'error': str(exc)}
+        receipt = _failure_receipt(config, versions, outcome, phase='save')
+        delivery_log(f'production publication failed: {exc} {_attempted(files, root)} {receipt}', failed=True)
 
 
 def _publisher_safe():
@@ -334,7 +470,12 @@ def sync_current(config=None):
     if active is None:
         return []
     config, root = active
-    retries = retry(config, category=CATEGORY)
+    try:
+        retries = retry(config, category=CATEGORY)
+    except BlockingIOError as exc:
+        # Preserve already-prepared batches until the retry owner releases the shared lock.
+        _link_recovered_attempts(config)
+        return [{'status': 'failed', 'error': str(exc), 'attempt_receipt': 'prepared package retry deferred'}]
     from src.proj import PATH
     from src.res.model.runtime.core import ModelPath
     from src.res.model.runtime.lifecycle import ModelLifecycle
@@ -358,7 +499,25 @@ def sync_current(config=None):
             except ValueError:
                 continue
             paths.append(path)
-    return retries + publish(paths, config, root)
+    retried = set()
+    reconciled: dict[str, list[int]] = {}
+    for outcome in retries:
+        for name, item in _manifest_files(outcome).items():
+            version = [item['mtime_ns'], item['size']]
+            retried.add((name, *version))
+            if outcome['status'] == 'published':
+                reconciled[name] = version
+    versions = {name: version for name, version in _file_versions(paths, real_tree(root)).items()
+                if (name, *version) not in retried}
+    try:
+        outcomes = retries + publish(paths, config, root, versions=versions, reconciled=reconciled)
+    except BlockingIOError as exc:
+        outcomes = retries + [{'status': 'failed', 'error': str(exc), 'production_versions': versions}]
+    for item in outcomes:
+        if item['status'] != 'published':
+            item['attempt_receipt'] = _failure_receipt(config, {}, item, phase='reconcile')
+    _link_recovered_attempts(config)
+    return outcomes
 
 
 def sync_current_safe():
@@ -367,10 +526,12 @@ def sync_current_safe():
     try:
         outcomes = sync_current()
         failed = [item for item in outcomes if item['status'] != 'published']
+        published = [item for item in outcomes if item['status'] == 'published']
         if outcomes:
-            delivery_log(f'production reconciliation published {len(outcomes) - len(failed)} package(s), '
-                         f'{len(failed)} failed ids={_package_ids(outcomes)}', failed=bool(failed))
+            delivery_log(f'production reconciliation published {len(published)} package(s), '
+                         f'{len(failed)} failed ids={_package_ids(published)}', failed=bool(failed))
         for item in failed:
-            delivery_log(str(item.get('error') or item.get('reason')), failed=True)
+            delivery_log(f'production reconciliation {item["status"]}: {item.get("error") or item.get("reason")} '
+                         f'{item["attempt_receipt"]}', failed=True)
     except Exception as exc:
         delivery_log(f'production reconciliation failed: {exc}', failed=True)

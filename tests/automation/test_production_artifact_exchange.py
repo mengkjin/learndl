@@ -6,7 +6,9 @@ import tempfile
 import unittest
 import zipfile
 from concurrent.futures import Future
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.ops.artifact_exchange import core, production
@@ -32,6 +34,16 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         path.write_bytes(data)
         os.utime(path, ns=(stamp, stamp))
         return path
+
+    @contextmanager
+    def reconciliation_env(self):
+        missing = self.sender_root / 'missing'
+        paths = SimpleNamespace(pred=self.sender_root / 'data', trade_port=missing,
+                                fmp_port=missing, fmp_acc=missing, rslt_trade=missing)
+        with (patch.object(production, 'publisher', return_value=(self.sender, self.sender_root)),
+              patch('src.res.model.runtime.lifecycle.ModelLifecycle.registrations', return_value=[]),
+              patch('src.proj.PATH', paths)):
+            yield
 
     def test_mixed_outputs_restore_to_native_paths_once(self):
         stamp = 1_700_000_000_123_456_789
@@ -108,13 +120,85 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
                     self.assertIn(name, warning)
                     self.assertNotIn(str(self.root), warning)
                     self.assertFalse((self.sender.state / 'production_published.json').exists())
-            outcomes = production.publish([path], *active)
-            with patch.object(production, 'sync_current', return_value=outcomes):
+            attempts = [json.loads(p.read_text()) for p in (self.sender.state / 'production_attempts').glob('*.json')]
+            self.assertEqual(len(attempts), 2)
+            for attempt in attempts:
+                self.assertIsNone(attempt['package_id'])
+                self.assertEqual(attempt['files'], [{'path': name, 'mtime_ns': path.stat().st_mtime_ns,
+                                                     'size': path.stat().st_size}])
+            with self.reconciliation_env():
                 production.sync_current_safe()
             [received] = core.receive(self.receiver)
             self.assertIn(received['id'], log.call_args.args[0])
             receipt = json.loads((self.receiver.state / 'received' / (received['id'] + '.json')).read_text())
             self.assertEqual(receipt['files'][0]['path'], name)
+            for key in ('path', 'mtime_ns', 'size'):
+                self.assertEqual(receipt['files'][0][key], attempts[0]['files'][0][key])
+            links = [json.loads(p.read_text()) for p in (self.sender.state / 'production_recovered').glob('*/*.json')]
+            self.assertEqual(len(links), 2)
+            for link in links:
+                self.assertEqual(link['package_id'], received['id'])
+                self.assertEqual(link['files'][0]['sha256'], receipt['files'][0]['sha256'])
+
+    def test_reconciliation_does_not_match_a_newer_version_of_the_same_path(self):
+        name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
+        path = self.file(name, b'old', 1_700_000_000_000_000_000)
+        with (patch('src.ops.artifact_exchange.research.delivery_log'),
+              core.locked(self.sender, 'production-publish')):
+            production._publish_safe([(path, True)], (self.sender, self.sender_root))
+        self.file(name, b'new', 1_700_000_000_000_000_001)
+        production.publish([path], self.sender, self.sender_root)
+        production._link_recovered_attempts(self.sender)
+        self.assertFalse((self.sender.state / 'production_recovered').exists())
+
+    def test_recovery_links_survive_completed_publication_in_another_process(self):
+        name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
+        path = self.file(name, b'prediction', 1_700_000_000_000_000_000)
+        with patch('src.ops.artifact_exchange.research.delivery_log'):
+            (self.shared / '.stfolder').rmdir()
+            production._publish_safe([(path, True)], (self.sender, self.sender_root))
+            (self.shared / '.stfolder').mkdir()
+            [published] = production.publish([path], self.sender, self.sender_root)
+            self.assertEqual(production.publish([path], self.sender, self.sender_root), [])
+            production._link_recovered_attempts(self.sender)
+            production._link_recovered_attempts(self.sender)
+        [link] = (self.sender.state / 'production_recovered').glob('*/*.json')
+        receipt = json.loads(link.read_text())
+        self.assertEqual(receipt['package_id'], published['id'])
+        self.assertEqual(receipt['files'][0]['sha256'], core.digest(path))
+
+    def test_reconciliation_retries_each_prepared_version_once_and_keeps_success_on_lock_contention(self):
+        name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
+        path = self.file(name, b'prediction', 1_700_000_000_000_000_000)
+        with self.reconciliation_env(), patch('src.ops.artifact_exchange.research.delivery_log'):
+            marker = self.shared / '.stfolder'
+            marker.rmdir()
+            production._publish_safe([(path, True)], (self.sender, self.sender_root))
+            with patch.object(core, '_send', wraps=core._send) as send:
+                [failed] = production.sync_current()
+                send.assert_called_once()
+            self.assertEqual(failed['status'], 'failed')
+            marker.mkdir()
+            with core.locked(self.sender, 'production-publish'):
+                published, busy = production.sync_current()
+            self.assertEqual(published['id'], failed['id'])
+            self.assertEqual(published['status'], 'published')
+            self.assertIn('production-publish.lock', busy['error'])
+            other = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261125.feather'
+            other_path = self.file(other, b'next day', 1_700_000_000_000_000_001)
+            [next_day] = production.publish([path, other_path], self.sender, self.sender_root)
+            manifest = next_day['manifest']
+            assert isinstance(manifest, dict)
+            self.assertEqual([item['path'] for item in manifest['files']], [f'production/{other}'])
+        links = [json.loads(p.read_text()) for p in (self.sender.state / 'production_recovered').glob('*/*.json')]
+        self.assertEqual([link['package_id'] for link in links], [published['id']] * 2)
+
+    def test_reconciliation_does_not_regroup_when_prepared_retry_is_locked(self):
+        with self.reconciliation_env(), core.locked(self.sender, 'publish'):
+            with patch.object(production, 'publish') as publish:
+                [outcome] = production.sync_current()
+        publish.assert_not_called()
+        self.assertIn('publish.lock', outcome['error'])
 
     def test_already_current_file_is_not_a_new_install(self):
         name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
@@ -134,12 +218,18 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         name = 'data/Export/model_prediction/gru_V1/2026/gru_V1.20261124.feather'
         path = self.file(name, b'complete', 1_700_000_000_000_000_000)
         (self.shared / '.stfolder').rmdir()
-        [failed] = production.publish([path], self.sender, self.sender_root)
-        self.assertEqual(failed['status'], 'failed')
+        with patch('src.ops.artifact_exchange.research.delivery_log') as log:
+            production._publish_safe([(path, True)], (self.sender, self.sender_root))
+        [path_attempt] = (self.sender.state / 'production_attempts').glob('*.json')
+        attempt = json.loads(path_attempt.read_text())
+        self.assertEqual(attempt['status'], 'failed')
+        self.assertIn(attempt['package_id'], log.call_args.args[0])
+        self.assertEqual(attempt['files'][0]['sha256'], core.digest(path))
         self.assertFalse((self.sender.state / 'production_published.json').exists())
         (self.shared / '.stfolder').mkdir()
-        [retried] = production.publish([path], self.sender, self.sender_root)
+        [retried] = core.retry(self.sender, category='production')
         self.assertEqual(retried['status'], 'published')
+        self.assertEqual(retried['id'], attempt['package_id'])
         core.receive(self.receiver)
         self.assertEqual((self.receiver_root / name).read_bytes(), b'complete')
 

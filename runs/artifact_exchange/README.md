@@ -42,7 +42,7 @@ results/external/models/server/nn@modelAAA/<build>/
 同一个包同时含两种格式时优先 TAR。模型预览可以逐表查看。若预发布版接收器已丢弃较新工作簿，
 从发布端原件使用新 run_id 重新投递，即可刷新本机构建和索引。
 
-训练回调通过 [save_report](../../src/res/model/util/trainer/deferred_saves.py) 提交异步写入并跟踪完成状态。
+训练回调通过 [save_report](../../src/res/model/runtime/trainer/deferred_saves.py) 提交异步写入并跟踪完成状态。
 [共享报告模块](../../src/shared/model_report.py) 提供同步读写和格式转换。
 
 项目控制台从模型的 build.json 识别 TensorBoard／Optuna 产物。按模型查找并打开产物的步骤见[邮件档案和项目控制台](#9-邮件档案和项目控制台)。接收器兼容旧版 `reports/<类别>/` 路由和模型包的 `model/`、`model_training/` 路由，旧在途包也归入新归档目录。
@@ -408,8 +408,12 @@ Mac 接收器校验整包后按项目相对路径原子落盘，保留源文件�
 迟到的旧包不会覆盖更新的本机文件。接收回执位于私有状态目录，服务器保留原件。
 
 核查日更生产包发布告警时，先看 `attempted` 标出的本次保存文件数和前 3 个项目相对路径。
-锁忙会注明 `production-publish.lock` 或 `publish.lock`。首发和日更对账日志最多列出
-前 5 个包 ID。用 ID 对照发送端私有 `outbox/*/delivery.json` 清单与接收端私有
+锁忙会注明 `production-publish.lock` 或 `publish.lock`。失败的文件版本记录在发送端
+私有 `production_attempts/`，日志给出回执路径及至多前三件的路径、修改时间和大小。
+已经生成发送包时，回执也包含原包 ID 和 SHA-256。对账从已发布的发送清单查找原文件版本，
+在 `production_recovered/<尝试号>/<补发包 ID>.json` 记录匹配结果。即使补发后进程退出，
+下一轮对账仍可补写关联。按文件路径、修改时间、大小及已有摘要判定匹配。同路径较新版本另行对账。
+用包 ID 对照发送端私有 `outbox/*/delivery.json` 清单与接收端私有
 `received/<ID>.json`。新版生产回执的 `files` 保存包内各文件的项目相对路径、
 源 `mtime_ns`、大小、SHA-256 及处理结果。`installed` 表示已安装，`identical` 表示
 本机同版本同内容，`newer_local` 表示保留了更新的本机文件。最后一种仍需核对本机版本。
@@ -501,7 +505,7 @@ Syncthing 传输同一份带签名的请求和回执，任一路径可独立完�
 
 两端先升级到支持作废和删除回执的版本再开放操作。旧版未执行的精简归档请求需重新按作废流程确认。
 生产登记阻止服务器操作。归档、改名、作废和删除还检查训练清单、固定的构建指纹及活动下游。
-项目台和工单服务共用[实验进程发现逻辑](../../src/automation/experiment_instances.py)和操作锁。
+项目台和工单服务共用[实验进程发现逻辑](../../src/res/experiment_instances.py)和操作锁。
 正在使用的实验需先停止。训练或测试锁占用时工单等待，停更不会中断正在运行的任务。
 服务器发现构建已变化、目标被占用或依赖无法核实时拒绝操作。
 

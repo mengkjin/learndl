@@ -368,10 +368,22 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
         identity = [2, config.source_host, task, run_id, category, experiment, build['fingerprint']]
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     ledger = config.state / 'outbox' / key / 'delivery.json'
+
+    def deliver_prepared(record):
+        if prepare_only:
+            return record
+        try:
+            return _send(record, ledger, config)
+        except Exception as exc:
+            if production_versions is None:
+                raise
+            # The persisted outbox record remains prepared so the same package can retry.
+            return record | {'status': 'failed', 'error': str(exc)}
+
     if ledger.exists():
         record = json.loads(ledger.read_text())
         record['outbox_key'] = key
-        return record if prepare_only else _send(record, ledger, config)
+        return deliver_prepared(record)
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ledger.parent) as tmp:
         work = Path(tmp)
@@ -477,7 +489,7 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
         if build is not None:
             state['files'].update((item['path'], item['sha256']) for item in files)
             atomic_json(state_path, state)
-    return record if prepare_only else _send(record, ledger, config)
+    return deliver_prepared(record)
 
 
 def send_prepared(records, config):
@@ -545,7 +557,10 @@ def retry(config, *, category=None):
             try:
                 output.append(_send(record, p, config))
             except Exception as exc:
-                output.append({'id': record['id'], 'status': 'failed', 'error': str(exc)})
+                failure = {'id': record['id'], 'status': 'failed', 'error': str(exc)}
+                if category == 'production':
+                    failure['manifest'] = record['manifest']
+                output.append(failure)
     return output
 
 

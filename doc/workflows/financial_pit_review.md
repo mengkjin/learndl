@@ -125,7 +125,7 @@
 
 供应商财务数据按报告期分区，因为下载、更新和读取通常以一个报告期的全市场数据为单位。人工补充通常围绕单个发行人取证，因此每张财务表按 `secid` 归档。核对同一发行人的跨期数据时，可以在一份文件里看到首次披露、后续重述和对应证据。
 
-`DATAVENDOR` 初始化时将少量补充文件读入内存。整行补充按表和 `end_date` 追加到对应的原始报告期切片。字段级补充先按表和字段查找，再按查询所需的报告期筛选，随后参与 PIT 版本选择。文件归档粒度只影响维护，`end_date` 决定记录属于哪个报告期，`ann_date` 决定该版本从哪天可见。参见[财务数据管线](../modules/data_pipeline.md#financial-statement-singletons-loaderfinancial_datapy)。
+读取器在首次使用财务补充时将文件读入内存，并在进程内缓存。整行补充按表和 `end_date` 追加到对应的原始报告期切片。字段级补充先按表和字段查找，再按查询所需的报告期筛选，随后参与 PIT 版本选择。文件归档粒度只影响维护，`end_date` 决定记录属于哪个报告期，`ann_date` 决定该版本从哪天可见。参见[财务数据管线](../modules/data_pipeline.md#financial-statement-singletons-loaderfinancial_datapy)。
 
 ### 文件和字段
 

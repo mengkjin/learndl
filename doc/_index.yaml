@@ -402,6 +402,7 @@
     - configs/preference/factor.yaml
     - src/ops/mail_policy.py
     - src/ops/maintenance_work.py
+    - src/ops/maintenance_nights.py
     - src/ops/tasks/autorun.py
     - src/ops/scheduling/git_update.py
     - src/ops/scheduling/model_update_notifications.py
@@ -438,9 +439,14 @@
 
 - doc: runs/artifact_exchange/README.md
   sources:
+    - src/res/model/runtime/trainer/deferred_saves.py
+    - src/res/experiment_instances.py
     - src/ops/mail_policy.py
+    - src/ops/artifact_exchange/core.py
+    - src/ops/artifact_exchange/production.py
     - src/ops/artifact_exchange/mail_archive.py
     - src/ops/artifact_exchange/mail_spool.py
+    - tests/automation/test_production_artifact_exchange.py
     - src/proj/util/web/emailer.py
 
 - doc: doc/workflows/daily_update.md

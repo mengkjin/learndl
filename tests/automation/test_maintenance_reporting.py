@@ -65,9 +65,23 @@ class MaintenanceReportingTest(unittest.TestCase):
         nights.observe(self.config, stamp('2026-12-03T19:00'))
         nights.observe(self.config, stamp('2026-12-08T09:00'))
         actual = self.notices(NIGHT)
-        self.assertEqual([(row[0], row[2]) for row in actual], [
+        self.assertEqual([(row[0], row[2]) for row in actual if not row[0].endswith(' no work')], [
             ('2026-12-01 incomplete', 1), ('2026-12-02 incomplete', 1), ('2026-12-02 complete', 0), ('complete', 0)])
         self.assertIn('published 0', actual[1][1])
+
+    def test_empty_scheduled_windows_export_one_quiet_receipt_each(self):
+        self.attempt('2026-12-23T21:00', ('complete', 'published remaining work'))
+        for when in ('2026-12-24T21:01', '2026-12-25T00:12', '2026-12-25T21:01',
+                     '2026-12-26T00:12', '2026-12-26T00:15'):
+            nights.observe(self.config, stamp(when))
+        with closing(work._db()) as db:
+            self.assertEqual(db.execute("SELECT day,run,result,closed FROM maintenance_nights "
+                                        "WHERE day IN ('2026-12-24','2026-12-25') ORDER BY day").fetchall(),
+                             [('2026-12-24', None, 'skipped', 1), ('2026-12-25', None, 'skipped', 1)])
+        notices = control.snapshot(self.root)[NIGHT]['notices']
+        self.assertEqual([(row['status'], row['delivery']) for row in notices if row['status'].endswith(' no work')],
+                         [('2026-12-25 no work', 'queued'), ('2026-12-24 no work', 'queued')])
+        self.assertEqual([row[2] for row in self.notices(NIGHT) if row[0].endswith(' no work')], [0, 0])
 
     def test_offline_backfill_each_missed_night_and_after_midnight(self):
         nights.observe(self.config, stamp('2026-12-01T20:00'))
@@ -117,6 +131,7 @@ class MaintenanceReportingTest(unittest.TestCase):
         self.attempt('2026-12-01T21:00', ('complete', 'no work, all historical gaps resolved'))
         self.config['tasks'][NIGHT]['enabled'] = False
         nights.observe(self.config, stamp('2026-12-02T10:00'))
+        nights.observe(self.config, stamp('2026-12-02T22:00'))
         nights.observe(self.config, stamp('2026-12-08T10:00'))
         self.assertEqual([row[2] for row in self.notices(NIGHT)], [0])
 

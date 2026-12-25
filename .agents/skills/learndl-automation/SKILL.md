@@ -116,6 +116,8 @@ revision stable across code-only changes. Follow the [maintenance runbook](../..
 - Nightly reporting uses one result per Beijing maintenance night, including
   missed windows. Both channels attach an offline HTML report to the archived
   MIME. Retry delivery from that original MIME.
+  Empty scheduled plans with no run record receive an archive-only `no work`
+  notice at closure. Check the synchronized maintenance summary by Beijing date.
 
 Use `maintenance_stages.rebuild_data_block` for DataBlock repair stages so that work items and shard counts reach the same reporter.
 

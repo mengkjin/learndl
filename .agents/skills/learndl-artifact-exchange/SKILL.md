@@ -58,6 +58,10 @@ stable source_host, not a fresh Wi-Fi-dependent hostname. Server originals remai
 committed package with durable receipt is removed. Existing protocol v1 packets and legacy panel
 ZIPs remain supported. Do not move historical directories when adding a new research producer.
 
+For production contention, use the saved file versions to match the failed
+attempt, resumed package and receiving receipt. See the
+[production handoff runbook](../../../runs/artifact_exchange/README.md#生产权重预测和组合).
+
 The experiment panel advertises only TensorBoard/Optuna payloads identified by committed
 source.json manifests or model build indexes; a report ZIP is not an experiment. Reuse the importer and shared capacity limits.
 

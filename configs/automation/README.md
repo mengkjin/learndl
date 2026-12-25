@@ -573,15 +573,18 @@ SMTP retries reuse that notice and attachment. Priority-lane waits alone send
 no mail. The final stage report includes worklist completion when the whole
 worklist finishes with it. Later idle checks remain quiet.
 
-Nightly maintenance archives one result for each Beijing maintenance night with
-outstanding work, including startup quota exhaustion with zero downloads,
-disk deferral and missed windows. The night is keyed by its scheduled date,
+Nightly maintenance archives the result of each enabled Beijing maintenance night
+with a recorded plan. If the plan was empty and there is no run receipt, the
+observer records a `no work` notice after the window closes. It appears in the
+synchronized maintenance summary and does not send SMTP mail. Outstanding work
+includes startup quota exhaustion with zero downloads, disk deferral and missed
+windows. The night is keyed by its scheduled date,
 including work in the grace period after midnight. Multiple attempts that
 night share the result, with a separate archived follow-up if a later attempt completes
 the worklist. Incomplete, interrupted and missed nights still trigger SMTP.
 Upon recovery from an outage, the scheduler reports each
 missed enabled night individually based on the last recorded plan. It begins
-tracking at the rollout baseline. Completed or disabled windows stay quiet.
+tracking at the rollout baseline. Disabled windows produce no new receipt.
 
 From 2026-11-25, the server's `daily_update` archives the dated RQData stock
 universe and that day's `get_ex_factor` and `get_split` events before the

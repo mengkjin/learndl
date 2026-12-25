@@ -41,7 +41,7 @@ def _observe(db, now, config, jobs):
     task_enabled = _enabled(config)
     plan = _plan(db, jobs) if task_enabled else []
     slots = set().union(*(schedule_slots(schedule) for schedule in (config or {}).get('schedules', {}).values()
-                          if schedule['task'] == _NIGHT))
+                          if task_enabled and schedule['task'] == _NIGHT))
     state = db.execute('SELECT day, slots, pending, tz, cutoff, grace FROM night_clock').fetchone()
     old_day, old_slots, old_plan, tz, boundary, grace = state or (day, '[]', '[]', 'Asia/Shanghai', '00:00', 10)
     zone = ZoneInfo(tz)
@@ -96,6 +96,10 @@ def _observe(db, now, config, jobs):
                       if run else 'No run was recorded for this maintenance window.')
             _event(db, _NIGHT, f'{date} {status}', f'{detail}\nPending at window opening: {", ".join(pending)}',
                    True, f'night:{date}:result', log=night_log(run), source='Nightly schedule')
+        elif run is None:
+            _event(db, _NIGHT, f'{date} no work', 'The recorded maintenance plan was empty for this window.',
+                   False, f'night:{date}:result', source='Nightly schedule')
+            db.execute("UPDATE maintenance_nights SET result='skipped' WHERE day=?", (date,))
         db.execute('UPDATE maintenance_nights SET closed=1 WHERE day=?', (date,))
 
 
