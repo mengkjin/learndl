@@ -332,6 +332,22 @@ The original 471 disclosure checks describe their frozen inputs. Verify
 new profit decisions separately against the source pairs and actual outputs.
 Check the changed partitions, CNE5 stages, statistics, blocks and the
 [PIT examples](../../doc/workflows/financial_pit_review.md#历史序列与估算边界).
+Before history `income_review` v5, `pit_focus` freezes the [705 logged keys](financial_pit_20261225.csv)
+and scans for additional earnings and Beijing capital/ROIC ties. Compare the
+prior selection policy with current PIT results at filing, alias and dependency
+boundaries. Verify the original receipt counts separately from later blocks.
+Check the prior priority contract and the new `scope/selection` intervals.
+An altered tie set or changed issuer evidence prevents reuse. Investigate the
+input change and advance the focus revision if necessary. Keep the original
+ledger and independent stage revisions. Check the selected windows first,
+then unfinished comparisons and their downstream publication receipts.
+
+A continuous segment records PIT candidates and hit counts by disclosure,
+field and optional check date or factor in the additive `pit_notice_state`
+table. Routine notices with unchanged repeats remain archived. A changed
+candidate, new context or incomplete scan requires review. This state never
+decides selection, completion or replay scope.
+
 The new job combines outstanding work with changed inputs. Risk receipts
 must cover the latest regressions in their window, and label receipts must
 cover still-current inputs. Statistics reuse surviving rows from verified

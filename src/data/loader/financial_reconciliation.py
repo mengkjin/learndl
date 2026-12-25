@@ -41,7 +41,7 @@ _KEYS = ['secid', 'ann_date']
 
 
 def statement_for(field: str) -> str | None:
-    if field in _RATIOS or field in ('cash_ratio', 'quick_ratio', 'tangible_asset'):
+    if field in _RATIOS or field in ('cash_ratio', 'quick_ratio', 'tangible_asset', 'invest_capital'):
         return 'balance'
     if field in ('fcfe', 'ocfps'):
         return 'cashflow'
@@ -123,11 +123,47 @@ def _visible_filings(statement: pd.DataFrame, candidates: pd.DataFrame, date: in
     return filings.loc[flags.eq(flags.groupby([filings.secid, filings.ann_date]).transform('max'))]
 
 
+def _capital_matches(candidates: pd.DataFrame, date: int, statement: pd.DataFrame) -> pd.Series:
+    """Resolve two Beijing vendor amounts at the currently visible balance version."""
+    empty = pd.Series(dtype=float)
+    if not {'interestdebt', 'ts_code', '_flag'}.issubset(candidates) or 'ts_code' not in statement:
+        return empty
+    groups = candidates.groupby(_KEYS)
+    eligible = (candidates.secid.between(920000, 929999)
+                & candidates.ts_code.eq(candidates.secid.astype(str) + '.BJ')
+                & groups.ts_code.transform('nunique', dropna=False).eq(1)
+                & candidates._flag.lt(99)
+                & groups.interestdebt.transform('nunique', dropna=False).eq(1)
+                & groups.invest_capital.transform('nunique', dropna=False).eq(2)
+                & groups.invest_capital.transform('count').eq(groups.invest_capital.transform('size'))
+                & candidates.interestdebt.ge(0))
+    candidates = candidates.loc[eligible]
+    if candidates.empty:
+        return empty
+    cols = ['total_assets', 'total_liab', 'total_hldr_eqy_inc_min_int', 'comp_type']
+    filings = _visible_filings(statement, candidates, date, cols)
+    if filings.empty:
+        return empty
+    # Do not resurrect a stale balance with another original announcement date.
+    filings = filings.loc[filings.f_ann_date.eq(filings.groupby('secid').f_ann_date.transform('max'))]
+    unique = filings.drop_duplicates()
+    unique = unique.loc[~unique.duplicated('secid', keep=False) & unique.comp_type.eq(1)
+                        & unique.update_flag.lt(99) & unique[cols].abs().lt(np.inf).all(axis=1)]
+    equity = unique.total_hldr_eqy_inc_min_int
+    unique = unique.loc[(unique.total_assets - unique.total_liab - equity).abs().le(.005)]
+    joined = candidates.merge(unique, on=[*_KEYS, 'ts_code'])
+    delta = joined.invest_capital - (joined.total_hldr_eqy_inc_min_int + joined.interestdebt)
+    hits = joined.loc[delta.abs().le(.005), ['secid', 'invest_capital']].drop_duplicates()
+    return hits.loc[~hits.duplicated('secid', keep=False)].set_index('secid').invest_capital
+
+
 def corroborated_values(
     candidates: pd.DataFrame, field: str, date: int, statement: pd.DataFrame, *,
     balance: pd.DataFrame | None = None,
 ) -> pd.Series:
     """Return only unique matching candidate values, never synthetic replacements."""
+    if field == 'invest_capital':
+        return _capital_matches(candidates, date, statement)
     columns = list(_RATIOS[field][:2]) if field in _RATIOS else _COMPONENTS[field]
     if field == 'profit_dedt' and 'extra_item' not in candidates:
         return pd.Series(dtype=float)
@@ -137,6 +173,12 @@ def corroborated_values(
     filings = _visible_filings(statement, candidates, date, columns)
     if filings.empty:
         return pd.Series(dtype=float)
+    if field == 'roic' and '_closing' in candidates:
+        bj = filings.secid.between(920000, 929999)
+        latest = filings.f_ann_date.eq(filings.groupby('secid').f_ann_date.transform('max'))
+        current = filings.loc[bj & latest].drop_duplicates()
+        current = current.loc[~current.duplicated('secid', keep=False) & current.update_flag.lt(99)]
+        filings = pd.concat([filings.loc[~bj], current], ignore_index=True)
     if field in _PER_SHARE:
         if balance is None:
             return pd.Series(dtype=float)
@@ -177,6 +219,11 @@ def corroborated_values(
             return pd.Series(dtype=float)
         average = (joined.invest_capital + joined.opening_capital) / 2
         expected = joined.ebit.mul(expected).div(average.where(average.gt(0))).mul(100)
+        if '_closing' in joined:
+            bj = joined.secid.between(920000, 929999)
+            same_ebit = joined.groupby(_KEYS).ebit.transform('nunique', dropna=False).eq(1)
+            supported = same_ebit | joined._verified_ratio
+            expected = expected.where(~bj | (supported & joined.invest_capital.eq(joined._closing)))
     # TuShare publishes these indicators to four decimal places.
     reference = expected.to_numpy(dtype=float, na_value=np.nan)
     match = np.isfinite(reference) & np.isclose(observed.to_numpy(dtype=float, na_value=np.nan), reference,
@@ -260,7 +307,8 @@ def _same_disclosure(raw: pd.DataFrame, group: pd.DataFrame, fields: tuple[str, 
     return values.iloc[0]
 
 
-def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, *, frozen: bool = False) -> pd.DataFrame:
+def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, *,
+                       frozen: bool = False, prior: bool = False) -> pd.DataFrame:
     """Narrow tied vendor rows only with a unique match from the very same disclosure."""
     keys = ['ts_code', 'comp_type', *EARNINGS_EVIDENCE]
     if (not set(keys).issubset(group) or group[keys].isna().any().any()
@@ -315,8 +363,14 @@ def corroborate_income(group: pd.DataFrame, field: str, evidence: pd.DataFrame, 
     bank = ['other_bus_cost', 'assets_impair_loss']
     # comp_type=2 also contains futures firms. Restrict the historical
     # convention to reviewed bank filings, including the original IPO codes.
+    historical = (kind == '2' and not frozen and not prior and 20151231 <= int(first.end_date) < 20191231
+                  and 'assets_impair_loss' in group and group.assets_impair_loss.notna().all()
+                  and group.assets_impair_loss.nunique() == 1 and first.assets_impair_loss >= 0
+                  and group[['ebit', 'ebitda']].notna().all().all()
+                  and len(pairs[['ebit', 'ebitda']].drop_duplicates()) == 2
+                  and len(group[['ebit', 'ebitda']].drop_duplicates()) == 2)
     if (kind == '2' and int(first.secid) in {1227, 601187, 601528, 601665, 601825, 601963}
-            and 20191231 <= int(first.end_date) <= 20211231
+            and (historical or 20191231 <= int(first.end_date) <= 20211231)
             and set(bank).issubset(group) and group.ebit.nunique() > 1
             and group.other_bus_cost.nunique(dropna=False) == 1 and pd.notna(first.other_bus_cost)):
         base = first.operate_profit + first.other_bus_cost

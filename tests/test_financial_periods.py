@@ -29,6 +29,10 @@ def _rows(size=7):
 
 
 class DownloadTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch('src.data.download.tushare.basic.financial_history._root', return_value=root))
+
     def test_short_pages_overlap_actual_length_and_probe_eof(self):
         rows = _rows(6401)
         rows.loc[6400, 'ts_code'] = rows.ts_code.iloc[6399]

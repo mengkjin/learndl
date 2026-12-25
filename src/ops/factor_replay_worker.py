@@ -79,6 +79,7 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
     import torch
 
     from src.data.loader import DATAVENDOR, financial_observation_cache
+    from src.data.loader.financial_data import financial_conflict_context
     from src.proj import CALENDAR, Logger
     from src.res.factor.calculator.factor_calc import existing_factor_inputs
     from src.res.factor.calculator import FactorCalculator
@@ -154,7 +155,8 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
                                     name = factor.factor_name
                                     channel.send(Activity('calculating', day, name))
                                     try:
-                                        frame = factor.validate_value(factor(day), day, strict=True)
+                                        with financial_conflict_context(name):
+                                            frame = factor.validate_value(factor(day), day, strict=True)
                                     except (FileNotFoundError, ValueError) as exc:
                                         if profile != 'holding':
                                             raise

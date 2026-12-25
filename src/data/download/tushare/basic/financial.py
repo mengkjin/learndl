@@ -206,7 +206,7 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
         if old.equals(frame):
             return True
-        if table == 'indicator' and not old.empty:
+        if table in _CORE:
             preserve_change(table, period, old, frame, source='versions', cutoff=CALENDAR.today())
         if not DB.save(frame, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')

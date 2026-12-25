@@ -36,7 +36,7 @@ _DIRECT = {
 }
 # Change this for a formula or dependency change, not for a filing edit.
 _CONTRACT = 'priority_inputs_v1'
-HISTORY_CONTRACT = 'pit_cumulative_basis_v3'
+HISTORY_CONTRACT = 'pit_cumulative_basis_v4'
 EARNINGS_FACTORS = frozenset(_DIRECT['income/ebit'] + _DIRECT['income/ebitda'])
 
 
@@ -52,6 +52,36 @@ def _quarter_limit(period: int, count: int) -> int:
     ends = (331, 630, 930, 1231)
     quarter = period // 10000 * 4 + ends.index(period % 10000) + count
     return quarter // 4 * 10000 + ends[quarter % 4]
+
+
+def _selection_windows(changes, supplements, values) -> list[_Window]:
+    """Bound each changed disclosure by its PIT interval, query depth and any historical rank panel."""
+    result = []
+    for item, intervals in changes.items():
+        table, field, stock, period, _ = item.split('/')
+        # Invested capital has no direct consumers. The selector checks each
+        # dependent ROIC separately, including subsequent opening corrections.
+        if (table, field) == ('indicator', 'invest_capital'):
+            continue
+        transition = supplements.issuer_transition(int(stock), int(period))
+        codes = transition[:2] if transition else (int(stock),)
+        for name in _DIRECT[f'{table}/{field}']:
+            if name not in values:
+                continue
+            # Latest reads three outputs. Quarterly and cumulative TTM
+            # queries add 4 lag + 4 padding quarters, EBITDA is semiannual.
+            # ROIC z-score takes 12 outputs, and rolling TTM adds 8 more.
+            depth = {'roic_qtr': 11, 'roic_ttm': 19, 'roic_zscore': 20}.get(name, 14 if field == 'ebitda' else 11)
+            for start, stop in intervals:
+                end = min(stop, _quarter_limit(int(period), depth))
+                if start >= end:
+                    continue
+                if name.endswith(('_rank1y', '_rank3y')):
+                    years = 1 if name.endswith('_rank1y') else 3
+                    end = next((day for day in sorted(values[name])
+                                if day >= end and CALENDAR.td_start_end(day, years, 'y')[0] >= end), 99991231)
+                result.append(_Window(f'{item}/selection/{start}', name, start, end, codes))
+    return result
 
 
 def _windows(before, after, supplements, values) -> list[_Window] | None:
@@ -167,7 +197,8 @@ def pending_rechecks(ledger: Repair, plan: dict) -> set[str]:
     return set(plan['recheck']).difference(ledger.receipts('universe_verified'))
 
 
-def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: str = _CONTRACT) -> dict:
+def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: str = _CONTRACT,
+                  selection: dict | None = None) -> dict:
     """Freeze reuse and targeting once. Incomplete or unverified dates always get a full pass."""
     supplements = INDI.supplements
     if supplements is None:
@@ -185,15 +216,24 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: st
     if latest and latest['revision'] != ledger.revision:
         prior = Repair(ledger.db, guard, ledger.reserve, revision=latest['revision'], scoped=True)
         snapshot = prior.read('scope', 'priority')
-        earnings_upgrade = (contract == HISTORY_CONTRACT and snapshot is not None
-                            and snapshot['contract'] == 'pit_cumulative_basis_v2')
-        if snapshot and (snapshot['contract'] == contract or earnings_upgrade):
+        policy_upgrade = (contract == HISTORY_CONTRACT and snapshot is not None
+                          and snapshot['contract'] in ('pit_cumulative_basis_v2', 'pit_cumulative_basis_v3'))
+        if snapshot and (snapshot['contract'] == contract or policy_upgrade):
             windows = _windows(snapshot['inputs'], inputs, supplements, values)
             verified = set(prior.receipts('values')).union(snapshot['reused']) - pending_rechecks(prior, snapshot)
-            if earnings_upgrade:
-                # Only the seven direct profit factors changed input selection.
-                # Their full comparisons also cover previously unseen ties.
-                verified = {item for item in verified if item.split('/')[0] not in EARNINGS_FACTORS}
+            if policy_upgrade and selection is None:
+                affected = EARNINGS_FACTORS.union(_INPUTS['roic'])
+                verified = {item for item in verified if item.split('/')[0] not in affected}
+            elif policy_upgrade and selection is not None:
+                if selection['contract'] != snapshot['contract']:
+                    raise RuntimeError('Financial PIT audit does not match prior replay contract')
+                if windows is not None:
+                    # Prior v2 priority scope excluded early earnings dates.
+                    # They may already have a full verified broad comparison.
+                    if snapshot['contract'] == 'pit_cumulative_basis_v2':
+                        verified.update(item for item in anchor.receipts('values')
+                                        if item.split('/')[0] in EARNINGS_FACTORS
+                                        and int(item.split('/')[1]) < 20180930)
             # An evidence migration may have reopened only the missing dates.
             recorded = prior.receipts('corrections')
             for key, affected in snapshot['changes'].items():
@@ -205,6 +245,9 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: st
             if contract == _CONTRACT:
                 verified = _legacy_receipts(ledger, guard)
             windows = _windows(before, inputs, supplements, values)
+    focus = _selection_windows(selection['changes'], supplements, values) if selection else []
+    if windows is not None:
+        windows.extend(focus)
     # A corrected listing history can change the universe without a filing
     # edit. Check every inherited partition when freezing a new revision.
     current = set(ledger.receipts('values'))
@@ -212,10 +255,10 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: st
     verified -= incomplete
     recheck = current & incomplete
     reused, targets = [], {}
+    for window in windows if windows is not None else focus:
+        if window.name in values:
+            changes.setdefault(window.key, {})[window.name] = [window.start, window.stop]
     if windows is not None:
-        for window in windows:
-            if window.name in values:
-                changes.setdefault(window.key, {})[window.name] = [window.start, window.stop]
         for name, days in values.items():
             relevant = [w for w in windows if w.name == name]
             for day in days:
@@ -229,6 +272,9 @@ def priority_plan(ledger: Repair, anchor: Repair, guard, values, *, contract: st
                     targets[item] = sorted(affected)
     plan = dict(inputs=inputs, contract=contract, reused=reused, targets=targets, changes=changes,
                 recheck=sorted(recheck))
+    if focus:
+        plan['focus'] = sorted({f'{w.name}/{day}' for w in focus for day in values[w.name]
+                                if w.start <= day < w.stop})
     # Repair.mark commits individually. Publish this pair in one transaction
     # so a pause cannot advance the baseline without its correction windows.
     with ledger.db:

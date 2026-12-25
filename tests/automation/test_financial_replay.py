@@ -147,7 +147,9 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(new_stages['pit_review']['revision'], 'v1')
         self.assertEqual(new_stages['fcfe_values']['revision'], 'v1')
         self.assertEqual({name: new_stages[name]['revision'] for name in ('income_review', 'values', 'components')},
-                         {'income_review': 'v4', 'values': 'v2', 'components': 'v2'})
+                         {'income_review': 'v5', 'values': 'v2', 'components': 'v2'})
+        self.assertEqual(new_stages['income_review']['after'], ['pit_focus'])
+        self.assertEqual(new_stages['pit_focus']['after'], ['pit_review'])
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
@@ -388,6 +390,156 @@ class ReplayTest(unittest.TestCase):
         with patch.object(delta, '_incomplete_dates', return_value=set()):
             resumed = delta.priority_plan(following, anchor, self.guard, values, contract=job._HISTORY_CONTRACT)
         self.assertIn('ebitev_ttm/20201231', resumed['reused'])
+
+    def test_pit_focus_preserves_independent_stage_namespaces(self):
+        task = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        reports = object.__new__(job.StageReports)
+        reports.parents = {'financial_versions': 'unchanged'}
+        reports.scope = None
+        reports.epochs = {task.identity: {'values': 5, 'income_review': 8}}
+        stages = dict(task.stages or {})
+        del stages['pit_focus']
+        stages['income_review'] = {'revision': 'v4', 'after': ['pit_review']}
+        reports.job = task._replace(stages=stages)
+        prior = {name: reports.namespace(name, task.revision) for name in stages}
+        reports.job = task
+        reports.epochs[task.identity].update(pit_focus=9, income_review=9)
+        retained = {name for name in stages if reports.namespace(name, task.revision) == prior[name]}
+        self.assertEqual(retained, {'pit_review', 'values', 'fcfe_values'})
+
+    def test_pit_focus_records_only_changed_intervals_and_resumes(self):
+        focus = job.Repair(self.db, self.guard, 0, revision='focus', scoped=True)
+        anchor = job.Repair(self.db, self.guard, 0, revision='values', scoped=True)
+        previous = job.Repair(self.db, self.guard, 0, revision='previous', scoped=True)
+        previous.mark('scope', 'priority', {'contract': 'pit_cumulative_basis_v2'})
+        anchor.mark('priority', 'latest', {'revision': previous.revision})
+        key = 'indicator/roic/920030/20240331/20240427'
+        row = dict(table='indicator', field='roic', secid='920030', end_date='20240331', ann_date='20240427',
+                   candidates='', preferred_candidate='', review='pending')
+        before = dict.fromkeys(['20240426', '20240427', '20240929', '20240930'], {'blocked': True})
+        after = {**before, '20240427': {'value': 0.4986}, '20240929': {'value': 0.4986}}
+        current = {'status': 'blocked', 'rows': [], 'pit': after}
+        old = {'status': 'blocked', 'rows': [], 'pit': before}
+        with (patch.object(conflicts, '_focus_inventory', return_value={key: row}) as inventory,
+              patch.object(conflicts, 'verify_focus'),
+              patch.object(conflicts, 'prior_financial_selection', return_value=nullcontext()) as prior,
+              patch.object(conflicts, 'review_disclosure', side_effect=[current, InterruptedError, current, old]) as audit):
+            with self.assertRaises(InterruptedError):
+                conflicts.audit_focus(focus, anchor)
+            self.assertFalse(focus.receipts('disclosures'))
+            conflicts.audit_focus(focus, anchor)
+            conflicts.audit_focus(focus, anchor)
+        self.assertEqual(audit.call_count, 4)
+        prior.assert_called_with(server=True)
+        inventory.assert_called_once()
+        self.assertEqual(focus.read('scope', 'selection'), {
+            'contract': 'pit_cumulative_basis_v2', 'changes': {key: [[20240427, 20240930]]}})
+        self.assertEqual(focus.receipts('disclosures')[key]['status'], 'blocked')
+
+    def test_missing_focus_source_does_not_certify_an_unchanged_policy(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='focus', scoped=True)
+        target = dict(table='income', field='ebit', secid='1227', end_date='20161231', ann_date='20190328')
+        ledger.mark('scope', 'disclosures', {'income/ebit': target})
+        with (patch.object(conflicts, 'verify_focus'),
+              patch.object(conflicts, 'review_disclosure', return_value={'status': 'source_missing', 'rows': []}),
+              self.assertRaisesRegex(RuntimeError, 'Missing financial PIT')):
+            conflicts.audit_conflicts(ledger, focus=True)
+        self.assertFalse(ledger.receipts('disclosures'))
+
+    def test_focus_resume_rejects_new_ties_and_changed_opening_evidence(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='focus', scoped=True)
+        target = dict(table='indicator', field='roic', secid='920030', end_date='20240331', ann_date='20240427')
+        rows = {'indicator/roic': target}
+        ledger.mark('scope', 'disclosures', rows)
+        stamp = [1]
+        frame = pd.DataFrame({'secid': [920030, 1], 'equity': [2., 3.]})
+        with (patch.object(conflicts, '_focus_inventory', return_value=rows) as discover,
+              patch.object(conflicts, '_fingerprint', side_effect=lambda path: stamp),
+              patch.object(conflicts.INDI, 'get', return_value=frame),
+              patch.object(conflicts.IS, 'get', return_value=frame),
+              patch.object(conflicts.BS, 'get', side_effect=lambda day, *_args, **_kw: frame if day == 20231231
+                           else pd.DataFrame())):
+            conflicts.verify_focus(ledger)
+            self.assertIn('balance/20231231', ledger.receipts('inputs'))
+            discover.return_value = {**rows, 'extra': target}
+            with self.assertRaisesRegex(RuntimeError, 'tie inventory changed'):
+                conflicts.verify_focus(ledger)
+            discover.return_value = rows
+            frame.loc[1, 'equity'] = 99
+            stamp = [2]
+            conflicts.verify_focus(ledger)
+            frame.loc[0, 'equity'] = 1
+            stamp = [3]
+            with self.assertRaisesRegex(RuntimeError, 'evidence changed'):
+                conflicts.verify_focus(ledger)
+
+    def test_focus_inventory_keeps_frozen_logs_and_checks_unlogged_aliases(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='focus', scoped=True)
+        frame = pd.DataFrame({'secid': [874519, 920156], 'ann_date': [20250625] * 2, 'update_flag': [1] * 2,
+                              'roic': [1., 2.], 'invest_capital': [4., 4.]})
+        with (patch.object(conflicts.DB, 'dates', return_value=[20221231]),
+              patch.object(conflicts.INDI, 'get', return_value=frame),
+              patch.object(conflicts.IS, 'get', return_value=frame.rename(columns={'ann_date': 'f_ann_date'}))):
+            targets = conflicts._focus_inventory(ledger)
+            self.assertEqual(len([r for r in targets.values() if r['review'] == 'pending']), 705)
+            self.assertEqual(targets['indicator/roic/920156/20221231/20250625']['review'], 'scan')
+            self.assertNotIn('indicator/invest_capital/920156/20221231/20250625', targets)
+
+    def test_focus_selection_preserves_prior_verified_dates_outside_real_changes(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='values', scoped=True)
+        prior = job.Repair(self.db, self.guard, 0, revision='v4', scoped=True)
+        current = job.Repair(self.db, self.guard, 0, revision='v5', scoped=True)
+        assert delta.INDI.supplements is not None
+        old = {'inputs': delta.INDI.supplements.replay_inputs(), 'contract': 'pit_cumulative_basis_v3',
+               'changes': {}, 'recheck': [], 'reused': []}
+        prior.mark('scope', 'priority', old)
+        anchor.mark('priority', 'latest', {'revision': prior.revision})
+        values = {'roic_qtr': [20240426, 20240429, 20240930], 'ebitev_ttm': [20240429]}
+        for name, dates in values.items():
+            for day in dates:
+                prior.mark('values', f'{name}/{day}', False)
+        key = 'indicator/roic/920030/20240331/20240427'
+        selection = {'contract': old['contract'], 'changes': {key: [[20240427, 20240930]]}}
+        with patch.object(delta, '_incomplete_dates', return_value=set()):
+            plan = delta.priority_plan(current, anchor, self.guard, values,
+                                       contract=job._HISTORY_CONTRACT, selection=selection)
+        self.assertEqual(plan['focus'], ['roic_qtr/20240429'])
+        self.assertEqual(plan['targets'], {'roic_qtr/20240429': [920030]})
+        self.assertEqual(set(plan['reused']), {'roic_qtr/20240426', 'roic_qtr/20240930', 'ebitev_ttm/20240429'})
+        self.assertEqual(prior.read('scope', 'priority'), old)
+        delta.record_corrections(current, plan, values)
+        self.assertFalse(current.receipts('corrections'))
+        current.mark('values', 'roic_qtr/20240429', False)
+        delta.record_corrections(current, plan, values)
+        self.assertEqual(current.receipts('corrections')[f'{key}/selection/20240427']['dates'],
+                         {'roic_qtr': [20240429]})
+
+    def test_earnings_lag_panel_and_unseen_verified_v2_dates(self):
+        anchor = job.Repair(self.db, self.guard, 0, revision='values', scoped=True)
+        prior = job.Repair(self.db, self.guard, 0, revision='v2', scoped=True)
+        current = job.Repair(self.db, self.guard, 0, revision='v5', scoped=True)
+        assert delta.INDI.supplements is not None
+        old = {'inputs': delta.INDI.supplements.replay_inputs(), 'contract': 'pit_cumulative_basis_v2',
+               'changes': {}, 'recheck': [], 'reused': []}
+        prior.mark('scope', 'priority', old)
+        anchor.mark('priority', 'latest', {'revision': prior.revision})
+        values = {'ebitev_ttm': [20180302, 20180502, 20180903], 'ebitev_ttm_rank1y': [20180903, 20200901],
+                  'roic_qtr': [20180502]}
+        for name, dates in values.items():
+            for day in dates:
+                (anchor if day < 20180930 else prior).mark('values', f'{name}/{day}', False)
+        selection = {'contract': old['contract'], 'changes': {
+            'income/ebit/300853/20161231/20180402': [[20180402, 20180901]]}}
+        with patch.object(delta, '_incomplete_dates', return_value=set()):
+            plan = delta.priority_plan(current, anchor, self.guard, values, contract=job._HISTORY_CONTRACT,
+                                       selection=selection)
+        self.assertEqual(plan['targets'], {'ebitev_ttm/20180502': [300853], 'ebitev_ttm_rank1y/20180903': [300853]})
+        self.assertEqual(set(plan['reused']), {'ebitev_ttm/20180302', 'ebitev_ttm/20180903',
+                                              'ebitev_ttm_rank1y/20200901'})
+        factors = {name: Mock(factor_name=name) for name in values}
+        with patch.object(job, '_repair') as repair:
+            job._compare(current, self.guard, list(values), values, factors, focus=plan['focus'])
+        self.assertEqual([args.args[2] for args in repair.call_args_list[:2]], [20180502, 20180903])
 
     def test_v4_reuses_partial_v3_except_new_windows_and_unresolved_universe(self):
         anchor = job.Repair(self.db, self.guard, 0, revision='base', scoped=True)

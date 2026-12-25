@@ -32,6 +32,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
   the original ledger and verify affected downstream outputs.
   A reviewed non-listing-day omission applies only to the specified partition
   and security. Check a finite recomputed value and unchanged original rows.
+  For history replay, verify pit_focus inputs and selection intervals before
+  income_review. Report the frozen log-key count separately from additional
+  ties and later blocked boundaries. Preserve independent stage receipts.
   Keep candidate hints separate from PIT selection and
   keep items open until their source rows and downstream effects are verified.
   Keep user-authorized provisional selections open even after a successful

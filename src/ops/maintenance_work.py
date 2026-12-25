@@ -96,6 +96,8 @@ def _db():
         CREATE TABLE IF NOT EXISTS maintenance_nights (
             day TEXT PRIMARY KEY, deadline REAL, plan TEXT, run TEXT, result TEXT, closed INT DEFAULT 0);
         CREATE TABLE IF NOT EXISTS night_clock (day TEXT, slots TEXT, pending TEXT, tz TEXT, cutoff TEXT, grace INT);
+        CREATE TABLE IF NOT EXISTS pit_notice_state (
+            scope TEXT PRIMARY KEY, candidates TEXT NOT NULL, hits INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS notice_logs (id TEXT PRIMARY KEY, path TEXT);
         CREATE TABLE IF NOT EXISTS notice_context (
             id TEXT PRIMARY KEY, created REAL, started REAL, source TEXT);
@@ -181,14 +183,14 @@ def continuous_wait_reason(identity: str) -> str | None:
 
 
 def _event(db, channel, status, detail, smtp, key, *, log=None, started=None, source=None):
-    if log and Path(log).name == log:
+    identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
+    if log and Path(log).name == log and not db.execute('SELECT 1 FROM notices WHERE id=?', (identity,)).fetchone():
         from src.ops.maintenance_logs import conflict_summary
-        summary = conflict_summary(runtime_dir() / 'data-maintenance' / 'segments' / log)
+        summary = conflict_summary(runtime_dir() / 'data-maintenance' / 'segments' / log, db=db)
         if summary:
             detail = f'{summary}\n{detail}'
     if routine_maintenance(channel, status, detail):
         smtp = False
-    identity = sha256(f'{channel}:{key}'.encode()).hexdigest()
     db.execute('INSERT OR IGNORE INTO notices(id,channel,status,detail,smtp) VALUES (?,?,?,?,?)',
                (identity, channel, status, detail, int(smtp)))
     db.execute('INSERT OR IGNORE INTO notice_context VALUES (?,?,?,?)', (identity, time.time(), started, source))

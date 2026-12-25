@@ -43,7 +43,7 @@ from .free_cash_flow import (
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
     'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay',
-    'uses_strict_financial_history', 'financial_disclosure_blocked',
+    'uses_strict_financial_history', 'financial_disclosure_blocked', 'prior_financial_selection', 'financial_conflict_context',
     'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
 
@@ -67,6 +67,17 @@ _LATEST_PERIODS = 'financial_latest_periods'
 _TRACE_LATEST_PERIODS: ContextVar[bool] = ContextVar('trace_financial_latest_periods', default=False)
 _LEGACY_HISTORY: ContextVar[bool] = ContextVar('legacy_financial_history', default=False)
 _FROZEN_REPLAY: ContextVar[bool] = ContextVar('frozen_financial_replay', default=False)
+_SELECTION: ContextVar[str] = ContextVar('financial_selection', default='current')
+
+
+def _current_rules() -> bool:
+    return not _FROZEN_REPLAY.get() and _SELECTION.get() == 'current'
+
+
+def _original_rules() -> bool:
+    return _FROZEN_REPLAY.get() or _SELECTION.get() == 'server'
+
+
 # Other indicator levels (e.g. bps and leverage) have no YTD reset.
 _YTD_INDICATORS = frozenset((
     'profit_dedt', 'gross_margin', 'fcff', 'fcfe', 'ocfps', 'eps', 'diluted2_eps', 'revenue_ps',
@@ -86,9 +97,39 @@ def _estimate_basis(table: str, field: str, method: QtrMethod) -> bool:
     )
 
 
-@lru_cache(maxsize=2048)
+_CONFLICT_CONTEXT: ContextVar[tuple[str, int]] = ContextVar('financial_conflict_context', default=('', 0))
+
+
+@contextmanager
+def financial_conflict_context(factor: str = '', boundary: int = 0):
+    """Track impacted factor or explicit evidence boundary."""
+    token = _CONFLICT_CONTEXT.set((factor, boundary))
+    try:
+        yield
+    finally:
+        _CONFLICT_CONTEXT.reset(token)
+
+
 def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int, values: tuple[str, ...]):
-    Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced} candidates={values}')
+    if _SELECTION.get() == 'current':
+        _emit_conflict(table, val, secid, end_date, announced, values, *_CONFLICT_CONTEXT.get())
+
+
+@lru_cache(maxsize=8192)
+def _last_candidates(table: str, field: str, secid: int, period: int, day: int,
+                     factor: str, boundary: int) -> list[str]:
+    return []
+
+
+def _emit_conflict(table: str, val: str, secid: int, end_date: int, announced: int,
+                   values: tuple[str, ...], factor: str, boundary: int) -> None:
+    previous = _last_candidates(table, val, secid, end_date, announced, factor, boundary)
+    if tuple(previous) == values:
+        return
+    previous[:] = values
+    context = (f' asof={boundary}' if boundary else '') + (f' factor={factor}' if factor else '')
+    Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced} '
+                   f'candidates={values}{context}')
 
 
 def _candidate_values(values: pd.Series) -> tuple[str, ...]:
@@ -146,6 +187,43 @@ def _with_opening_capital(group: pd.DataFrame, date: int, period: int) -> pd.Dat
     return group.assign(opening_capital=group.secid.map(visible.invest_capital.droplevel('end_date')))
 
 
+def _with_closing_capital(group: pd.DataFrame, date: int, period: int, income: pd.DataFrame) -> pd.DataFrame:
+    """Check the entire issuer group before testing either ROIC candidate."""
+    if 'invest_capital' not in group or not group.secid.between(920000, 929999).any():
+        return group
+    closing = group.invest_capital.copy()
+    disputed = group.groupby('secid').invest_capital.transform('nunique', dropna=False).gt(1)
+    if INDI.supplements is not None:
+        extra = INDI.supplements.field_rows('indicator', 'invest_capital', (period,))
+        if not extra.empty:
+            disputed |= group.secid.isin(INDI.supplements.alias(extra, date).secid)
+    if disputed.any():
+        rows = _prepare_filings(INDI, (period,), 'indicator', 'invest_capital', missing_field_ok=True)
+        closing.loc[disputed] = np.nan
+        if not rows.empty:
+            if INDI.supplements is not None:
+                rows = INDI.supplements.alias(rows, date)
+            rows = rows.loc[rows.secid.isin(group.loc[disputed, 'secid'])]
+            visible = _select_pit_rows(rows, 'invest_capital', date, 'indicator')
+            closing.loc[disputed] = group.loc[disputed, 'secid'].map(visible.invest_capital.droplevel('end_date'))
+    group = group.assign(_closing=closing, _verified_ratio=False)
+    if 'ebit' in group:
+        # A different EBIT may belong to a restatement. Preserve a previously
+        # unique ratio only if the independent closing balance confirms its row.
+        grouped = group.groupby('secid')
+        mixed = (group.secid.between(920000, 929999) & closing.notna()
+                 & grouped.ebit.transform('nunique').eq(2)
+                 & grouped.invest_capital.transform('nunique').eq(2))
+        if mixed.any():
+            with prior_financial_selection():
+                original = group.loc[mixed].drop(columns=['_closing', 'opening_capital'], errors='ignore')
+                original = _with_opening_capital(original, date, period)
+                known = corroborated_values(original, 'roic', date, income)
+            if not known.empty:
+                group['_verified_ratio'] = group.roic.eq(group.secid.map(known))
+    return group
+
+
 def _latest_filings(rows: pd.DataFrame, date: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Keep all top-priority candidates and the visible history needed to break ties."""
     rows = rows.loc[rows.ann_date.le(date) & rows.secid.ge(0)]
@@ -171,7 +249,7 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
         if val == 'fcfe' and 'ts_code' in ties:
             ties = ties.assign(_vendor_code=ties.ts_code)
         ties = indicator_candidates(ties.reset_index(drop=True))
-        if source := statement_for(val):
+        if (val != 'invest_capital' or _current_rules()) and (source := statement_for(val)):
             access = _STATEMENTS[source]
             for period, group in ties.groupby('end_date', sort=False):
                 end = int(group.end_date.iloc[0])
@@ -182,6 +260,8 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
                     filing = access.supplements.alias(filing, date)
                 if val == 'roic':
                     group = _with_opening_capital(group, date, end)
+                    if _current_rules():
+                        group = _with_closing_capital(group, date, end, filing)
                 balance = None
                 if uses_period_end_shares(val):
                     balance_access = _STATEMENTS['balance']
@@ -202,11 +282,11 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
             earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
             remaining = _resolve_pit_tie(group, earlier)
         if (table == 'income' and val in _INCOME_CHECKS
-                and (end_date >= EARNINGS_START or (val in ('ebit', 'ebitda') and not _FROZEN_REPLAY.get()))
+                and (end_date >= EARNINGS_START or (val in ('ebit', 'ebitda') and not _original_rules()))
                 and 'report_type' in remaining and remaining[val].nunique(dropna=False) > 1):
             reference = INDI if val in ('core_rd_exp', 'rd_exp') else CF
             evidence = reference.get(end_date, reference.SINGLE_TYPE)
-            remaining = corroborate_income(remaining, val, evidence, frozen=_FROZEN_REPLAY.get())
+            remaining = corroborate_income(remaining, val, evidence, frozen=_original_rules(), prior=not _current_rules())
         if remaining[val].nunique(dropna=False) <= 1:
             selected.loc[key, val] = remaining[val].iloc[0]
         else:
@@ -1071,7 +1151,8 @@ def _prepare_filings(
                      else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
         fields.extend(key for key in (*EARNINGS_EVIDENCE, *witnesses) if key in raw and key != field)
     if table == 'indicator':
-        evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital')}
+        evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital'),
+                    'invest_capital': ('interestdebt',)}
         fields.extend(key for key in evidence.get(field, ()) if key in raw)
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
@@ -1295,6 +1376,19 @@ def strict_financial_history():
 def uses_strict_financial_history() -> bool:
     """Identify frozen replay and disclosure-only callers."""
     return _LEGACY_HISTORY.get()
+
+
+@contextmanager
+def prior_financial_selection(*, server: bool = False):
+    """Compare the two preceding selection policies without sharing cached observations."""
+    token = _SELECTION.set('server' if server else 'prior')
+    cache = _observation_cache.set(None)
+    try:
+        with financial_observation_cache():
+            yield
+    finally:
+        _observation_cache.reset(cache)
+        _SELECTION.reset(token)
 
 
 @contextmanager
@@ -1542,8 +1636,12 @@ class FinData:
             events = np.union1d(events, disclosure(INDI, tuple(map(int, quarters))))
         if source == 'cf' and field in ('fcff', 'fcfe'):
             events = np.union1d(events, disclosure(IS, tuple(map(int, quarters))))
-        if source == 'indi' and (statement := statement_for(field)):
+        if source == 'indi' and (field != 'invest_capital' or _current_rules()) and (statement := statement_for(field)):
             events = np.union1d(events, disclosure(_STATEMENTS[statement], tuple(map(int, quarters))))
+            if _current_rules() and field == 'roic':
+                annual = tuple(sorted({(int(period) // 10000 - 1) * 10000 + 1231 for period in quarters}))
+                events = np.union1d(events, disclosure(BS, tuple(map(int, quarters)) + annual))
+                events = np.union1d(events, disclosure(INDI, annual))
             if uses_period_end_shares(field):
                 events = np.union1d(events, disclosure(BS, tuple(map(int, quarters))))
         if len(events) == 0:

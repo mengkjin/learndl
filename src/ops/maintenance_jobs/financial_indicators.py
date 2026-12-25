@@ -15,6 +15,7 @@ from src.ops.scheduling.data_maintenance import show_progress
 from src.data import DATAVENDOR
 from src.data.loader import BS, CF, INDI, IS, financial_observation_cache
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
+from src.data.loader.financial_data import financial_conflict_context
 from src.data.util import DataBlock
 from src.proj import MACHINE, PATH
 from src.proj.db import DB
@@ -150,7 +151,8 @@ def _repair(ledger, factor, day, targets, *, allow_create=False, reconcile_listi
     name = factor.factor_name
     item = f'{name}/{day}'
     if calculated is None:
-        calculated = factor.validate_value(factor(day), day, strict=True)
+        with financial_conflict_context(name):
+            calculated = factor.validate_value(factor(day), day, strict=True)
     current = calculated.set_index('secid')[name]
     path = factor.target_path(day)
     with output_lock(path):

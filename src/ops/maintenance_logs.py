@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from hashlib import sha256
+import sqlite3
 import os
 import re
 from collections import Counter
@@ -23,35 +24,64 @@ from src.shared.file_ops import atomic_bytes
 _CONFLICT = re.compile(
     r'Financial PIT conflict (?P<field>[\w/]+) secid=(?P<secid>\d+) end=(?P<end>\d+) ann=(?P<day>\d+)'
     r'(?: candidates=(?P<values>\([^\n]*?\)))?'
+    r'(?: asof=(?P<boundary>\d{8}))?(?: factor=(?P<factor>\w+))?'
 )
 
 
-def conflict_summary(path: Path) -> str:
+def conflict_summary(path: Path, *, db: sqlite3.Connection | None = None) -> str:
     """Count distinct filing fields in the current segment, including resumed work."""
     fields: dict[tuple[str, str, str, str], set[str]] = {}
     records = 0
+    events: Counter[str] = Counter()
+    latest: dict[str, str] = {}
+    impacts: set[str] = set()
+    incomplete = False
     try:
         with path.open(encoding='utf-8', errors='replace') as stream:
             for line in stream:
                 if 'Financial PIT conflict' not in line:
                     continue
                 line = unescape(re.sub(r'<[^>]*>|\x1b\[[0-9;]*m', '', line))
+                if not _CONFLICT.search(line):
+                    incomplete = True
                 for match in _CONFLICT.finditer(line):
                     key = (match['field'], match['secid'], match['end'], match['day'])
                     candidates = fields.setdefault(key, set())
                     if match['values']:
                         candidates.add(match['values'])
+                    else:
+                        incomplete = True
+                    scope = '/'.join((*key, match['boundary'] or '', match['factor'] or ''))
+                    events[scope] += 1
+                    latest[scope] = match['values'] or ''
+                    if match['factor']:
+                        impacts.add(match['factor'])
                     records += 1
     except OSError:
         return 'Financial PIT conflict scan unavailable. Check the original maintenance log.'
     if not fields:
-        return ''
+        return 'Financial PIT conflict scan incomplete. Check log format.' if incomplete else ''
+    new = 0
+    if db is not None:
+        for scope, hits in events.items():
+            candidates = latest[scope]
+            old = db.execute('SELECT candidates FROM pit_notice_state WHERE scope=?', (scope,)).fetchone()
+            new += int(old is None or old[0] != candidates)
+            db.execute('INSERT INTO pit_notice_state VALUES (?,?,?) ON CONFLICT(scope) DO UPDATE SET '
+                       'candidates=excluded.candidates,hits=hits+excluded.hits', (scope, candidates, hits))
     counts = Counter(key[0] for key in fields)
     stocks = len({key[1] for key in fields})
     changed = sum(len(values) > 1 for values in fields.values())
-    examples = ', '.join(f'{field} {stock}/{end}/{day}' for field, stock, end, day in sorted(fields)[:3])
-    return (f'Financial PIT conflicts in this segment — distinct={len(fields)}, securities={stocks}, '
-            f'warnings={records}, candidate changes={changed}. Review required.\n'
+    filings = {(field.split('/')[0], stock, end, day) for field, stock, end, day in fields}
+    examples = ', '.join(f'{table} {stock}/{end}/{day}' for table, stock, end, day in sorted(filings)[:3])
+    repeat = db is not None and not (new or changed or incomplete)
+    title = 'Repeated PIT observations' if repeat else 'Financial PIT conflicts in this segment'
+    status = f'new or changed contexts={new}' if db is not None else 'active segment'
+    if incomplete:
+        status += ', incomplete parsing'
+    return (f'{title} — distinct={len(fields)}, securities={stocks}, '
+            f'warnings={records}, candidate changes={changed}, filings={len(filings)}, {status}, '
+            f'factor contexts={len(impacts)}. Pending review.\n'
             + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())) + f'\nSamples — {examples}')
 
 

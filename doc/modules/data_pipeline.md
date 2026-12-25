@@ -510,11 +510,26 @@ differences and event dates to `financial_disclosures/pending/indicator` for
 review. The announcement scan advances after durable acquisition. It cannot
 publish silent changes or replace inputs used by earlier replay receipts.
 Indicators have no type 5 slice. The regular rolling and explicit period
-downloads remain live writers. Before replacing an indicator partition, save the removed and
-added rows under the machine's `financial_disclosures/versions/indicator`
-directory. These are evidence of the two snapshots. The PIT reader never
-joins archived rows into the live data. A vendor that has already withdrawn
-an earlier version may require independent disclosure evidence.
+downloads remain live writers. Before replacing any of the four partitions,
+save removed and added rows under the machine's
+`financial_disclosures/versions/<table>` directory. Keep evidence separate
+from live PIT inputs. A vendor that has already withdrawn an earlier version
+may require independent disclosure evidence.
+
+The [candidate check](../../src/data/download/tushare/basic/financial_candidates.py)
+compares highest-priority rows by downloaded security ID and actual disclosure
+date within each period. Loader-only issuer aliases and supplements apply later.
+Each dated JSON observation describes new, changed and disappearing ties,
+including nulls alongside values, differing amounts, reassigned profit pairs,
+vendor code or report type changes and exact duplicates. For EBIT, EBITDA,
+ROIC, invested capital, cash ratio and inventories, flag replacement of a
+number by a blank within a filing without assuming a withdrawal. The batch directory
+keeps `before.feather` and `after.feather` for nonempty deltas. For affected
+disclosures it also keeps the complete top-priority groups, including unchanged
+peers, in `candidates_before.feather` and `candidates_after.feather` when present.
+Initial ties also produce evidence. A new or changed conflict triggers a
+grouped warning. A disappeared tie still needs review. These receipts describe
+downloads and do not verify publication, PIT selection or downstream replay.
 
 After the event scan each of the four tables checks one historical quarter
 per cutoff against the complete vendor response. Rotate by oldest attempt,

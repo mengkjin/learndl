@@ -26,7 +26,7 @@ from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
-from .financial_conflicts import audit_conflicts
+from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
 from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, pending_rechecks, priority_plan, record_corrections
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
@@ -172,12 +172,13 @@ def _universe_inputs(factor, day):
 
 
 def _compare(ledger, guard, names, values, factors, *, allow_create=False, covered=(),
-             targets=None, pending=None, recheck=(), parallel=True):
+             targets=None, pending=None, recheck=(), parallel=True, focus=()):
     # Only known pre-publication universe errors can be isolated. In particular,
     # a writer error, a pause or a programming error must unwind immediately.
     pending = set() if pending is None else pending
     errors = ledger.receipts('universe_errors')
     blocked = set()
+    priority = set(focus)
     items = sorted((day, n) for n in names for day in values[n])
     done = set(ledger.receipts('values')).union(covered).difference(recheck)
     count = sum(f'{n}/{day}' in done for day, n in items)
@@ -222,11 +223,15 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
             raise RuntimeError(f'Missing calculation for {result.name}/{result.day}')
         return compare_value(result.day, result.name, result.frame)
 
+    urgent: dict[int, list[str]] = defaultdict(list)
     waiting: dict[int, list[str]] = defaultdict(list)
     for day, name in items:
-        if f'{name}/{day}' not in done:
-            waiting[day].append(name)
-    if parallel and isinstance(guard, Checkpoint) and guard.position.get('stage') in ('fcfe_values', 'values', 'components', 'composite'):
+        item = f'{name}/{day}'
+        if item not in done:
+            (urgent if item in priority else waiting)[day].append(name)
+    if not urgent and parallel and isinstance(guard, Checkpoint) and guard.position.get('stage') in (
+        'fcfe_values', 'values', 'components', 'composite'
+    ):
         workers = worker_limit(guard, 'financial', len(waiting))
     else:
         workers = 1
@@ -234,7 +239,7 @@ def _compare(ledger, guard, names, values, factors, *, allow_create=False, cover
         parallel_values(guard, 'financial', waiting, workers, publish, ready=ready)
     else:
         with financial_observation_cache():
-            for day, day_names in waiting.items():
+            for day, day_names in chain(urgent.items(), waiting.items()):
                 DATAVENDOR.data_storage_control()
                 for name in day_names:
                     if f'{name}/{day}' in pending:
@@ -521,6 +526,16 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
 
     if not run_stage('pit_review', audit_conflicts):
         return 'waiting on data', 'financial disclosure checks pending'
+    selection = None
+    reports = getattr(guard, 'stage_reports', None)
+    if not legacy and isinstance(reports, StageReports) and 'pit_focus' in (reports.job.stages or {}):
+        if not run_stage('pit_focus', lambda book: audit_focus(book, ledger_for('values'))):
+            return 'waiting on data', 'PIT selection comparison pending'
+        focus = ledger_for('pit_focus')
+        verify_focus(focus)
+        selection = focus.read('scope', 'selection')
+        if selection is None:
+            raise RuntimeError('Missing financial selection audit')
     factors = {}
     by_category: dict[str, set[int]] = {}
     changed = {}
@@ -542,7 +557,7 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
             # A spawned worker uses the current default history formula, not
             # the parent process's strict history context for the old ledger.
             return _compare(ledger, guard, names, values, factors, allow_create=legacy and phase == 'fcfe_values',
-                             parallel=not legacy,
+                             parallel=not legacy, focus=delta.get('focus', ()) if delta else (),
                              covered=covered, targets=delta['targets'] if delta else None, pending=pending,
                              recheck=pending_rechecks(ledger, delta) if delta else ())
 
@@ -567,6 +582,9 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
                 factor = FactorCalculator.get(name)
                 if not legacy and name in EARNINGS_FACTORS:
                     since = 0  # The same-filing spread check has no interest-expense start date.
+                if selection and name.startswith('roic_'):
+                    since = min([since, *(start for key, intervals in selection['changes'].items()
+                                          if key.startswith('indicator/roic/') for start, _ in intervals)])
                 start = max(first, factor.init_date, since)
                 values[name] = ([] if last and last < start else
                                 list(map(int, factor.stored_dates(start=start, end=last))))
@@ -574,7 +592,7 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
         factors.update({name: FactorCalculator.get(name) for name in values})
         delta = None
         if phase == 'income_review':
-            options = {} if legacy else {'contract': _HISTORY_CONTRACT}
+            options = {} if legacy else {'contract': _HISTORY_CONTRACT, 'selection': selection}
             delta = priority_plan(reviewed, ledger_for('values'), guard, values, **options)
         ready = compare(phase, list(values), values, delta=delta)
         if delta is not None:

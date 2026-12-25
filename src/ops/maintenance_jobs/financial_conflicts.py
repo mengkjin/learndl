@@ -3,17 +3,23 @@ from __future__ import annotations
 
 from collections import Counter
 import csv
+from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 
+from src.data.loader import BS, CF, INDI, IS
+from src.data.loader.financial_data import prior_financial_selection
 from src.data.loader.financial_review import review_disclosure
 from src.ops.maintenance_stages import bounds, progress
-from src.ops.nightly_factor_repair import Repair
+from src.ops.nightly_factor_repair import Repair, _fingerprint
 from src.ops.scheduling.data_maintenance import show_progress
-from src.proj import Logger, PATH
+from src.proj import DB, Logger, PATH
 
-__all__ = ['audit_conflicts']
+__all__ = ['audit_conflicts', 'audit_focus', 'verify_focus']
+
+_FIELDS = {'income': ('ebit', 'ebitda'), 'indicator': ('invest_capital', 'roic')}
+_TABLES = {'income': IS, 'indicator': INDI, 'balance': BS, 'cashflow': CF}
 
 
 def _inventory(path: Path, first: int, last: int) -> dict[str, dict[str, str]]:
@@ -77,27 +83,184 @@ def _candidate_check(entry: dict[str, str], targets: dict[str, dict[str, str]],
     return result
 
 
-def audit_conflicts(ledger: Repair) -> None:
+def _policy_ties(table: str, period: int, raw: pd.DataFrame) -> dict[str, dict[str, str]]:
+    """Include previously unlogged ties. Aliases are used only to find possible collisions."""
+    access = INDI if table == 'indicator' else IS
+    if raw.empty:
+        raise RuntimeError(f'Empty financial PIT source: {table}/{period}')
+    fields = [field for field in _FIELDS[table] if field in raw]
+    rows = raw[['secid', access.ANN_DATA_COL, 'update_flag', *fields]].copy()
+    rows = rows.assign(end_date=period, day=pd.to_numeric(rows[access.ANN_DATA_COL], errors='coerce'),
+                       flag=pd.to_numeric(rows.update_flag, errors='coerce').fillna(-1))
+    if access.supplements is not None:
+        rows = access.supplements.alias(rows, 99991231)
+    if table == 'indicator':
+        rows = rows.loc[rows.secid.between(920000, 929999)]
+    rows = rows.loc[rows.day.notna() & rows.secid.ge(0)]
+    groups = ['secid', 'day']
+    top = rows.loc[rows.flag.eq(rows.groupby(groups).flag.transform('max'))]
+    result = {}
+    for field in fields:
+        counts = top.groupby(groups)[field].nunique(dropna=False)
+        for code, day in counts[counts.gt(1)].index:
+            item = f'{table}/{field}/{int(code)}/{period}/{int(day)}'
+            result[item] = dict(table=table, field=field, secid=str(int(code)), end_date=str(period),
+                                ann_date=str(int(day)), candidates='', preferred_candidate='', review='scan')
+    return result
+
+
+def _focus_inventory(ledger: Repair) -> dict[str, dict[str, str]]:
+    # A disclosure before a replay segment may still affect that segment.
+    # Keep the recorded log codes alongside any canonical issuer keys.
+    targets = _inventory(PATH.conf / 'automation' / 'financial_pit_20261225.csv', 0, 99991231)
+    if len(targets) != 705:
+        raise ValueError('Incomplete financial PIT focus inventory')
+    periods = ledger.read('scope', 'periods')
+    if periods is None:
+        periods = {table: [int(p) for p in DB.dates('financial', table)
+                           if p % 10000 in (331, 630, 930, 1231)] for table in _FIELDS}
+        if not all(periods.values()):
+            raise ValueError('Missing financial PIT input partitions')
+        ledger.mark('scope', 'periods', periods)
+    for table, days in periods.items():
+        for period in days:
+            item = f'{table}/{period}'
+            path = DB.DBPath('financial', table).path_exact(period)
+            stamp = _fingerprint(path)
+            record = ledger.read('ties', item)
+            if record is None or stamp != record['stamp']:
+                ledger.guard(stage='pit_focus', item=f'inventory/{item}')
+                raw = _TABLES[table].get(period, table, overwrite=True)
+                record = {'stamp': stamp, 'ties': _policy_ties(table, period, raw)}
+                if _fingerprint(path) != stamp:
+                    raise RuntimeError(f'Concurrent financial PIT publication: {item}')
+                ledger.mark('ties', item, record)
+            for key, row in record['ties'].items():
+                targets.setdefault(key, row)
+    return targets
+
+
+def _dependencies(targets: dict[str, dict[str, str]]) -> dict[tuple[str, int], set[int]]:
+    sources: dict[tuple[str, int], set[int]] = {}
+    for row in targets.values():
+        code, period = int(row['secid']), int(row['end_date'])
+        table, field = row['table'], row['field']
+        partitions = [(table, period)]
+        if table == 'income':
+            partitions.append(('cashflow' if field in _FIELDS['income'] else 'indicator', period))
+        if table == 'indicator':
+            partitions.append(('balance', period))
+            if field == 'roic':
+                annual = (period // 10000 - 1) * 10000 + 1231
+                partitions.extend([('indicator', annual), ('balance', annual), ('income', period)])
+        for source, day in partitions:
+            alias = INDI.supplements.issuer_transition(code, day) if INDI.supplements else None
+            sources.setdefault((source, day), set()).update(alias[:2] if alias else (code,))
+    return sources
+
+
+def verify_focus(ledger: Repair) -> None:
+    """Check the frozen tie set and relevant issuer rows, ignoring unrelated daily appends."""
+    targets = ledger.read('scope', 'disclosures')
+    if targets is None or targets != _focus_inventory(ledger):
+        raise RuntimeError('PIT tie inventory changed. Advance pit_focus before reusing comparisons.')
+    for (table, period), codes in _dependencies(targets).items():
+        item = f'{table}/{period}'
+        path = DB.DBPath('financial', table).path_exact(period)
+        stamp = _fingerprint(path)
+        record = ledger.read('inputs', item)
+        if record is not None and stamp == record['stamp']:
+            continue
+        ledger.guard(stage='pit_focus', item=f'verify/{item}')
+        frame = _TABLES[table].get(period, table, overwrite=True)
+        rows = frame.loc[frame.secid.isin(codes)] if not frame.empty else frame
+        # Include column names and retain multiplicity independently of row order.
+        payload = rows.sort_index(axis=1).to_json(orient='records', lines=True, double_precision=15)
+        digest = sha256('\n'.join(sorted(payload.splitlines())).encode()).hexdigest()
+        if stamp != _fingerprint(path):
+            raise RuntimeError(f'Concurrent financial PIT publication: {item}')
+        if record is not None and record['digest'] != digest:
+            raise RuntimeError(f'Financial evidence changed at {item}. Advance pit_focus before reuse.')
+        ledger.mark('inputs', item, {'stamp': stamp, 'digest': digest})
+
+
+def _intervals(before: dict, after: dict) -> list[list[int]]:
+    """Only changed as-of values or protection states can reopen a verified comparison."""
+    if before.keys() != after.keys():
+        raise ValueError('Financial selection boundaries changed during comparison')
+    dates = sorted(map(int, after))
+    intervals: list[list[int]] = []
+    for start, stop in zip(dates, dates[1:] + [99991231]):
+        if before[str(start)] == after[str(start)]:
+            continue
+        if intervals and intervals[-1][1] == start:
+            intervals[-1][1] = stop
+        else:
+            intervals.append([start, stop])
+    return intervals
+
+
+def audit_focus(ledger: Repair, anchor: Repair) -> None:
+    """Compare the live selector with the exact prior history contract, in a separate ledger."""
+    latest = anchor.read('priority', 'latest')
+    baseline = None
+    if latest:
+        prior = Repair(ledger.db, ledger.guard, ledger.reserve, revision=latest['revision'], scoped=True)
+        plan = prior.read('scope', 'priority')
+        if plan:
+            baseline = plan['contract']
+    audit_conflicts(ledger, focus=True, server=baseline != 'pit_cumulative_basis_v3')
+    verify_focus(ledger)
+    targets = ledger.read('scope', 'disclosures')
+    if targets is None:
+        raise RuntimeError('Missing frozen PIT focus scope')
+    results = ledger.receipts('disclosures')
+    changes = {key: results[key]['intervals'] for key in targets if results[key].get('intervals')}
+    ledger.mark('scope', 'selection', {'contract': baseline, 'changes': changes})
+    logged = [results[key] for key, row in targets.items() if row.get('review') != 'scan']
+    blocked = [row for row in logged if row.get('blocked_days')]
+    later = sum(row['status'] != 'blocked' for row in blocked)
+    detail = (f'PIT focus: {len(logged)} logged keys {dict(Counter(row["status"] for row in logged))}, '
+              f'{len(blocked)} blocked at any boundary ({later} only at additional boundaries), '
+              f'{len(targets) - len(logged)} additional ties scanned, '
+              f'{len(changes)} selection changes. Pending downstream acceptance.')
+    Logger.info(detail, vb_level=0)
+    progress(ledger.guard, len(targets), detail)
+
+
+def audit_conflicts(ledger: Repair, *, focus: bool = False, server: bool = False) -> None:
     """Complete evidence collection only. Open questions must stay visible after a restart."""
     guard = ledger.guard
     targets = ledger.read('scope', 'disclosures')
     if targets is None:
         first, last = bounds(guard, 0, 99991231)
-        targets = _review_inventory(first, last)
+        targets = _focus_inventory(ledger) if focus else _review_inventory(first, last)
         ledger.mark('scope', 'disclosures', targets)
+    if focus:
+        verify_focus(ledger)
     done = ledger.receipts('disclosures')
     counts = Counter(str(done[key]['status']) for key in targets if key in done)
     checks = Counter(str(done[key]['candidate_check']) for key in targets if key in done)
     pairs = Counter(str(done[key]['preferred_pair']) for key in targets if key in done and 'preferred_pair' in done[key])
     total = len(targets)
     count = sum(counts.values())
-    show_progress(guard, 'pit_review', count, total, 'disclosures')
+    phase = 'pit_focus' if focus else 'pit_review'
+    show_progress(guard, phase, count, total, 'disclosures')
     for key, entry in targets.items():
         if key in done:
             continue
-        guard(stage='pit_review', item=key)
-        result = review_disclosure(entry['table'], entry['field'], int(entry['secid']),
-                                   int(entry['end_date']), int(entry['ann_date']))
+        guard(stage=phase, item=key)
+        case = (entry['table'], entry['field'], int(entry['secid']), int(entry['end_date']), int(entry['ann_date']))
+        result = review_disclosure(*case)
+        if focus and entry['field'] in _FIELDS.get(entry['table'], ()):
+            with prior_financial_selection(server=server):
+                previous = review_disclosure(*case)
+            before, after = previous.get('pit', {}), result.get('pit', {})
+            if not isinstance(before, dict) or not isinstance(after, dict) or not before or not after:
+                raise RuntimeError(f'Missing financial PIT selection evidence: {key}')
+            if previous['rows'] != result['rows']:
+                raise ValueError(f'Financial input changed during PIT selection check: {key}')
+            result.update(previous_pit=before, intervals=_intervals(before, after))
         check = _candidate_check(entry, targets, result)
         result.update(check)
         ledger.mark('disclosures', key, result)
@@ -106,7 +269,7 @@ def audit_conflicts(ledger: Repair) -> None:
             pairs[check['preferred_pair']] += 1
         counts[str(result['status'])] += 1
         count += 1
-        show_progress(guard, 'pit_review', count, total, 'disclosures', last_completed=key)
+        show_progress(guard, phase, count, total, 'disclosures', last_completed=key)
         progress(guard, count, f'{count}/{total} financial disclosure checks recorded')
     detail = (f'Financial PIT review: {count}/{total} checked, {dict(counts)}. '
               f'Candidate checks: {dict(checks)}. Preferred pair by key: {dict(pairs)}. Pending acceptance.')
