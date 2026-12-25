@@ -12,6 +12,35 @@ Use **Train Schedule Model** for one model. The installed scheduler runs the aut
 
 v0.8.0 retires the Streamlit workbench, its API, editor and manual worklist screens, and the generic `0.run_api_endpoint.py` launcher. Update old bookmarks and external launchers to the tools above. Task history remains in its SQLite database.
 
+### 脚本头与入口
+
+用 `python -m src.ops.launcher cli` 打开终端菜单，用 `python -m src.api.learndl_monitor` 打开项目控制台和任务中心。选择器列出编号流水线脚本，隐藏以 `.` 或 `_` 开头的文件及目录。自带参数解析器的脚本可在头部声明 `entrypoint: standalone` 并使用专用命令。
+
+向终端菜单开放的每个编号流水线脚本都须以 `#` 注释形式提供 YAML 头，以空行结束，能由 [ScriptHeader.read_from_file()](../../src/ops/tasks/script.py) 解析。用 `@ScriptTool(task_name)` 装饰 `main()`，接入任务跟踪、锁和邮件。下面是使用动态调度选项的示例。
+
+```python
+# coding: utf-8
+# author: 维护者
+# date: 2026-12-25
+# description: 查看调度参数
+# content: 按当前调度名称查询配置
+# email: False
+# mode: shell
+# parameters:
+#   schedule_name:
+#       type: str
+#       choices: schedules
+#       desc: 调度名称
+#       required: True
+#       sensitive: False
+
+@ScriptTool(task_name)
+def main(schedule_name: str):
+    ...
+```
+
+`date` 用 YYYY-MM-DD，`mode` 取 `shell` 或 `os`。参数 `type` 可用 `str`、`int`、`float`、`bool` 或固定选项列表如 `[opt1, opt2]`。按需设 `default`，凭据等私密参数设 `sensitive: True`。`email`、`required`、`sensitive` 均为布尔值。字符串可声明 `choices`，按需查询、提交前复核，兼容上文七个旧选项别名。参数回忆仅在当前流水线面板显式启用。
+
 ### 任务状态与操作契约
 
 - 提交时先生成启动命令，然后在一个 SQLite 事务里保存执行记录和队列关联。事务提交后才更新页面缓存。复制预览命令到终端执行时，脚本记录器会登记新的执行 ID。同一脚本在同一秒提交两次时，原执行及其队列位置仍可读取。

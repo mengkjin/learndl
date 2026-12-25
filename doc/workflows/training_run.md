@@ -95,6 +95,10 @@ Set `model.submodels: [best, last]` to evaluate both checkpoints from a single N
 
 ### Model directories since v0.7.23
 
+Use `src.shared.model_provenance.metadata_path(base, name)` for model identity, properties, schedule ownership, lifecycle state and node/evaluation manifests. Use `src.shared.model_manifest.ModelManifest` for lifecycle reads and writes. Deduplicate effective configurations by content hash and preserve the logical node digest used for evaluation approvals and the top-level node keys read by installed backup workers. Preserve fingerprints on resume and leave existing weights and evaluation caches in their native locations.
+
+Keep per-run captures in `logs/html/`. Store compact epoch workbooks in `results/metrics/` with batch counts per attempt, redo, phase and epoch. Complete batch workbooks stay in `snapshot/metrics_full/`. Only the compact workbooks enter [model-build exchange](../../runs/artifact_exchange/README.md).
+
 The saved training parameters, schedule and production target live in `configs/`.
 `metadata/` holds build/phase properties, schedule ownership, lifecycle state,
 and the model and evaluation manifests when available. Since v0.7.28 the

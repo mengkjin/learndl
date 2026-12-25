@@ -6,7 +6,9 @@ The existing Autofix queue is for individual operational repair requests.
 
 Every release starting with v0.7.11 requires an entry in the root
 [CHANGELOG.md](../../CHANGELOG.md). Record the effects of each migration and
-any deployment or verification steps operators need.
+any deployment or verification steps operators need. The root file indexes
+earlier series, including [v0.7.x](../../doc/changelog/v0.7.md). Follow the
+[release history rules](../../doc/README.md#版本日志) when changing series.
 
 On each server, publish the updated scheduler and bootstrap with
 `bash runs/install_schedules.sh plan --host <host> --diff` and the corresponding

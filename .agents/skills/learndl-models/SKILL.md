@@ -21,7 +21,7 @@ Check the build fingerprint and automatic update pause before resuming non-produ
 
 For the [Huatai MASTER experiment](../../../doc/modules/ht_master.md), use the manual panel, training and replay entries. Keep replay refresh enabled after rebuilding historical panels. The `ht_master` module is excluded from non-production updates by default.
 
-Use the build's formal fit evidence when checking automatic update eligibility. Verify the original node and member coverage for a resumed fit. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
+Check `non_production_updates.exclude_modules` and the build's formal fit evidence before automatic non-production updates. Verify the original node and member coverage for a resumed fit. See the [training workflow](../../../doc/workflows/training_run.md#非生产模型的首次训练与更新).
 
 Build correct models that can train within the available memory budget while preserving the intended modeling semantics and existing-weight compatibility where required.
 
@@ -30,6 +30,10 @@ For an OOM task, success means the affected training workload completes the prev
 Choose a remedy from the observed cause. Activation recomputation can reduce tensors retained for backward, but does not guarantee that a single operator's workspace, resident data, parameters or optimizer state will fit. Do not automatically enable it for every model, or require trying it before a different remedy when the evidence points elsewhere. Respect the user's chosen scope and staged experiments.
 
 ## Entry points and model contracts
+
+Use `ModelAPI.schedule_model(schedule_name)` for schedules in `configs/schedule/current/`. Use `AlgoModule` or `ModelAPI` instead of instantiating NN or boost classes directly. When idle training depends on historical repairs, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](../../../configs/automation/continuous.yaml). See [worklist prerequisites](../../../configs/automation/README.md#idle-worklist-training).
+
+For saved models, follow the [directory and manifest rules](../../../doc/workflows/training_run.md#model-directories-since-v0723). Use [model management tickets](../../../runs/artifact_exchange/README.md#服务器模型管理工单) keyed by build fingerprint for pauses, archival, retirement and deletion. Restored builds default to paused. Retirement is irreversible. Keep deletion receipts so old packages cannot recreate a copy.
 
 After manual or automated debugging, follow [training recovery checks](../../../doc/workflows/training_run.md#训练故障修复后的验收). Confirm the original build, fit and detailed tests separately, including actual retry and results. When only testing remains, pin the existing build and use stage 2 within authorization. Keep unresolved entries open.
 
@@ -109,15 +113,10 @@ A YAML assertion that `enabled: true` exists, or Mock callback kwargs alone, doe
 
 > Use $learndl-models to diagnose and resolve the specified model's training CUDA OOM while preserving modeling semantics and old-weight compatibility. Evaluate ActivationCheckpointing as one recovery mechanism; if selected, integrate pure regions and verify effective configuration, Callback registration and activation after OOM for both fresh and legacy-resume paths. Test outputs, gradients, weight loading and recovery lifecycle. Validate the previously failing workload and memory peak on CUDA, or explicitly report pending acceptance. Respect the requested experiment scope; do not treat enabling the mechanism as resolving the OOM or introduce unrequested changes to chunking, precision, dimensions or server execution.
 
-
-Use `metadata_path(base, name)` for properties, lifecycle state, schedule ownership and node/evaluation manifests. Preserve fingerprints when resuming. Leave training weights and evaluation caches in their native locations. See the [model layout](../../../doc/workflows/training_run.md#model-directories-since-v0723).
-
 ## Research artifact delivery
 
 When adding or changing research result outputs, use
 [learndl-artifact-exchange](../learndl-artifact-exchange/SKILL.md) for batch identity,
 completed snapshots, Syncthing publication and experiment-panel archival.
 
-Training writes per-epoch workbooks (including batch counts) to `results/metrics/` and complete batch workbooks to `snapshot/metrics_full/`. Comparisons prefer the compact workbook and can still read the historical workbook.
-
-Use `ModelManifest` for lifecycle reads and writes of node provenance. Deduplicate effective configurations by content hash, preserve evaluation digests, and keep the original top-level node keys readable by installed backup workers.
+Follow the [model layout](../../../doc/workflows/training_run.md#model-directories-since-v0723) for training metrics and manifest compatibility. Comparisons prefer the compact workbook and can still read the historical workbook.

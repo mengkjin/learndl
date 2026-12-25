@@ -37,7 +37,7 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Keep user-authorized provisional selections open even after a successful
   replay. The [dispute notes](../../../.resources/default_data/supplement/financial/PROVISIONAL.md)
   are for human review only. Do not use them as program input.
-  Read the [PIT review workflow](../../../doc/workflows/financial_pit_review.md).
+  Follow the [PIT evidence and replay rules](../../../doc/workflows/financial_pit_review.md#取证与回放约束).
 - Keep the original replay ledger intact. Inspect `financial_versions`
   period receipts and the daily actual-disclosure cursor before accepting
   `financial_history_replay`. Verify the pre-adjustment and restated values
@@ -77,7 +77,8 @@ After a training fix check the original revision, build fingerprint, fit and tes
 
 - Daily/weekly/RCQuant lanes are independent; automatic research is single-lane
   across its full process lifecycle. Consult `channels.py` for maintenance scope.
-- Ordinary Git, installation and blocking-autofix waits stay passive. Formal and
+- Ordinary Git updates do not request training exits. Ordinary Git, installation
+  and blocking-autofix waits stay passive. Formal and
   manifest-verified experimental upgrades share a [one-hour admission window](../../../configs/automation/README.md#upgrade-priority).
   Respect in-flight work, keep queued identities, and preserve the fixed deadline
   across polls. Require fresh-process verification after checkout starts.
@@ -98,20 +99,23 @@ ticks. System pause controls automatic Git, patch and Autofix admission. Retain
 checkout verification and migration safety gates. Only business resume replays
 calendar slots.
 
-Continuous data maintenance uses a fixed scheduler service and discovers repair
-jobs from configs/automation/continuous.yaml. Ordinary priority lanes make it
-wait in the same process at the next safe checkpoint. Version upgrades, version
-patches and Watchdog installation make it exit and later resume. Ordinary Git
-updates request a bounded checkpoint handoff only when continuous maintenance
-holds the remaining leases. Place checkpoints outside
-data writer locks. Persist a fixed target, per-item receipts and stage completion
-markers. Report stage completion with `maintenance_stages.stage` and cumulative
-persisted progress with `progress`. Keep calculation versions independent of
-date extensions so a verified Git update can reuse earlier receipts. Nightly
-reporting uses one result per Beijing maintenance night, including missed
-windows. Both channels attach an offline HTML report to the archived MIME;
-retry delivery from that original MIME. Refer to configs/automation/README.md
-for registration and rollout.
+The fixed scheduler service discovers repair jobs in [continuous.yaml](../../../configs/automation/continuous.yaml).
+Register local repairs there. Keep task IDs, stage IDs and the explicit data
+revision stable across code-only changes. Follow the [maintenance runbook](../../../configs/automation/README.md#continuous-data-maintenance).
+
+- Place checkpoints outside data writer locks. Daily, weekly and nightly work
+  can cause the same process to wait. Version upgrades, version patches and
+  Watchdog installation can make it exit and later resume. Ordinary Git updates
+  request a bounded handoff only when continuous maintenance holds the remaining leases.
+- Freeze the scope, persist per-item receipts and report durable completion with
+  `maintenance_stages.stage`. Use `progress` for cumulative persisted work. Keep
+  calculation versions and report identities stable when extending date ranges.
+- For holding publication retries, check live identity and missing dates separately.
+  Verify retained empty dates against the original block and frozen monthly slice.
+  Check changed securities and values before acceptance.
+- Nightly reporting uses one result per Beijing maintenance night, including
+  missed windows. Both channels attach an offline HTML report to the archived
+  MIME. Retry delivery from that original MIME.
 
 Use `maintenance_stages.rebuild_data_block` for DataBlock repair stages so that work items and shard counts reach the same reporter.
 
@@ -140,7 +144,7 @@ ship the migration with the version bump in `scripts/.version_patch/<version>/`.
 Use ordered numbered scripts with explicit verification. Scope writes to the
 affected files, back up before changing them, and handle already migrated files
 and partial attempts safely. Preserve successful v0.8.0 and later patch IDs, paths, and bytes.
-Record retired 0.7.x history in the original local ledger, Git and CHANGELOG.
+Retain retired 0.7.x history in the original local ledger, Git and the [v0.7 changelog](../../../doc/changelog/v0.7.md).
 Put later corrections in a higher version.
 
 Keep one-off migration, historical backfill, and version-specific helper code
@@ -164,7 +168,7 @@ request and stage receipts independent of timed operator pauses. Release affecte
 only after the bounded outputs are verified, possibly stale training checkpoints are held,
 and calendar requests are preserved. See [rollback recovery](../../../configs/automation/README.md#回滚暂停与恢复).
 
-Use `version_patch.advance_empty_ledger` for a committed version change on an initialized host with no pending patches, unfinished attempt or interface recovery. Desktop and Watchdog polling can record it during training. Keep real patches under the existing exclusive leases.
+Use `version_patch.advance_empty_ledger` for a committed version change on an initialized host with no pending patches, unfinished attempt or interface recovery. Desktop and Watchdog polling can record it during training under a shared code lease and a ledger transaction. Keep real patches under the existing exclusive leases.
 
 Version patches are part of server code upgrades, including manual pulls. Use
 the shared maintenance and code leases. Allow business work, including daily
@@ -193,7 +197,8 @@ contract. Review the service command and resources, locks and inherited FDs,
 queue and ledger fields, exit evidence and resume tickets where relevant.
 Cover old/new processes and in-flight requests when changing a contract.
 Use effective tasks, supervision settings and installed host targets to determine
-installation drift. Source-only edits take effect on the next process start.
+installation drift. Git email and periodic checks must use the same decision.
+Source-only edits take effect on the next process start.
 Keep compatible worker contract versions stable in `configs/automation/process_contracts.json`.
 Change the affected version when breaking compatibility and provide a migration
 for in-flight requests and persisted state. Managed Git upgrades check the two

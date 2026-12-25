@@ -4,7 +4,8 @@ The factor engine lives under `src/res/factor/`. Calculate and validate factors 
 
 ## Definitions and publication
 
-- `calculator/factor_calc.py` implements `FactorCalculator` and its registry. Follow a sibling definition under `defs/` for the appropriate stock, market, affiliate or pooling calculator and implement `calc_factor(self, date)`. The base machinery wraps and validates results.
+- `calculator/factor_calc.py` implements `FactorCalculator` and its registry. Follow a sibling definition under `defs/`, subclass the appropriate stock, market, affiliate or pooling calculator and implement `calc_factor(self, date: int)`. The metaclass registers concrete calculators. The base machinery wraps and validates results.
+- Preserve the existing cleaning order where applied: forward-fill → winsorize → industry neutralize → z-score.
 - A factor name identifies one calculator and remains its database key. Defining the same name a second time raises an error with both source locations. Reloading the original module replaces its calculator under the same name.
 - `FactorCalculator.get(factor_name)` resolves a registered calculator. `Eval(date)` evaluates the calculator for inspection. `Load(date)` and `Loads(dates)` read published values. Keep a dry calculation separate from publication.
 - `calculator/factor_storage.py` reads stored values and statistics. `calculator/publication.py` validates and publishes factors, and `calculator/pooling_weights.py` maintains combination weights.

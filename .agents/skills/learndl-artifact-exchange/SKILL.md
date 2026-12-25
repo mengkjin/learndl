@@ -63,7 +63,7 @@ source.json manifests or model build indexes; a report ZIP is not an experiment.
 
 Keep server pause markers private. After a signed permanent deletion receipt, retain the host and fingerprint deletion record so delayed packages cannot recreate the copy. See [model management](../../../runs/artifact_exchange/README.md#服务器模型管理工单).
 
-Model builds also deliver the five declared `metadata/` files. Keep per-run HTML in `logs/html/`, and preserve the receiver-owned root `build.json`, file sequence numbers and build fingerprint when changing layout. See the [layout migration](../../../scripts/.version_patch/README.md#model-layout-in-0723).
+Model builds also deliver the five declared `metadata/` files. Keep per-run HTML in `logs/html/`, and preserve the receiver-owned root `build.json`, file sequence numbers and build fingerprint when changing layout. See the [model layout and migration](../../../doc/workflows/training_run.md#model-directories-since-v0723).
 
 ## Verification
 

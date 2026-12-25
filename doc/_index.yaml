@@ -4,11 +4,21 @@
   sources:
     - scripts/0_check/.2_update_context.py
     - doc/_index.yaml
+    - AGENTS.md
+    - CHANGELOG.md
     - ROADMAP.md
+
+- doc: CHANGELOG.md
+  sources:
+    - src/__version__.py
+    - .agents/skills/learndl-release/SKILL.md
+    - tests/automation/test_version_patch.py
+    - doc/changelog/
 
 - doc: ROADMAP.md
   sources:
     - AGENTS.md
+    - doc/roadmap/
 
 - doc: doc/debug/README.md
   sources:
