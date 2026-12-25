@@ -122,12 +122,22 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
             if await_command() is not True:
                 raise RuntimeError('Invalid factor replay work acknowledgement')
 
+        next_snapshot = elapsed() + 1.
+
+        def after_snapshot() -> None:
+            """Offer the existing park/stop handshake between completed PIT reads."""
+            nonlocal next_snapshot
+            if elapsed() >= next_snapshot:
+                boundary()
+                next_snapshot = elapsed() + 1.
+
         day: int | None = None
         name = ''
         try:
             channel.send(identity)
             archive = replay_conflict_archive() if profile == 'financial' else nullcontext()
-            with archive, existing_factor_inputs(), financial_observation_cache():
+            hook = after_snapshot if profile == 'financial' else None
+            with archive, existing_factor_inputs(), financial_observation_cache(after_snapshot=hook):
                 while True:
                     day, names = await_command()
                     if not isinstance(day, int):

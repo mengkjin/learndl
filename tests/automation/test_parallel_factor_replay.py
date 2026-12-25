@@ -165,6 +165,29 @@ class ParallelReplayTest(TestCase):
                                           2, self.fail_publish)
         self.assertTrue(all(child.poll() is not None for child in self.procs))
 
+    def test_slow_panel_parks_between_snapshots_without_publishing_partial_values(self):
+        self.slow_calculation = True
+        published: list[int] = []
+        parked: list[tuple[int, ...]] = []
+        boundary = self.guard.parallel_boundary
+
+        def checkpoint(summary):
+            parked.append(tuple(published))
+            boundary(summary)
+
+        def publish(value: Value):
+            published.append(value.day)
+            return True
+
+        with (patch.object(factor_replay, '_FINANCIAL_BARRIER_SECONDS', .6),
+              patch.object(factor_replay, '_BUDGET_SECONDS', .15),
+              patch.object(self.guard, 'parallel_boundary', side_effect=checkpoint)):
+            factor_replay.parallel_values(self.guard, 'financial', {20240102: ('lncap',), 20240103: ('lncap',)},
+                                          2, publish)
+        self.assertIn((20240103,), parked)
+        self.assertEqual(published, [20240103, 20240102])
+        self.assertEqual(parked[-1], tuple(published))
+
     def test_warning_is_visible_before_publication(self):
         output: list[str] = []
 
@@ -176,6 +199,22 @@ class ParallelReplayTest(TestCase):
         with mirror_console(output.append):
             factor_replay.parallel_values(self.guard, 'financial', {20240102: ('lncap',), 20240103: ('lncap',)},
                                           2, publish)
+
+    def test_upgrade_during_panel_keeps_partial_factor_pending(self):
+        self.slow_calculation = True
+        self.resume.side_effect = MaintenanceYield('Git update')
+        published: list[int] = []
+
+        def publish(value: Value):
+            self.drain.return_value = True
+            published.append(value.day)
+            return True
+
+        with self.assertRaises(MaintenanceYield):
+            factor_replay.parallel_values(self.guard, 'financial', {20240102: ('lncap',), 20240103: ('lncap',)},
+                                          2, publish)
+        self.assertEqual(published, [20240103])
+        self.assertTrue(all(child.poll() == 0 for child in self.procs))
 
     def test_drain_restarts_and_preserves_published_values(self):
         days = (20240102, 20240103, 20240104, 20240105)
@@ -288,7 +327,10 @@ def _synthetic_worker(fail: bool, slow: bool, folder: str) -> None:
                 Logger.warning('Financial PIT conflict income/revenue secid=1 end=20230930 ann=20231020 candidates=(1, 2)')
                 Logger.alert1('fixture input caution')
                 if slow:
-                    sleep(2.6)
+                    cache = financial_data._observation_cache.get()
+                    assert cache is not None
+                    for cutoff in (20231020, 20231021, 20231020):
+                        cache[0]('sales@ttm', 'diff', cutoff)
             return pd.DataFrame({'secid': [1], self.factor_name: [float(day)]})
 
         def validate_value(self, frame: pd.DataFrame, day: int, *, strict: bool) -> pd.DataFrame:
@@ -304,7 +346,12 @@ def _synthetic_worker(fail: bool, slow: bool, folder: str) -> None:
             raise AssertionError('Worker identified before importing factor definitions')
         return capture(profile)
 
+    def snapshot(expression, method, cutoff):
+        sleep(1.3)
+        return pd.Series([cutoff])
+
     with (patch.object(financial_archive, '_folder', return_value=Path(folder)),
+          patch.object(financial_data, '_latest_observation', side_effect=snapshot),
           patch.object(FactorCalculator, 'get', side_effect=Factor),
           patch.object(factor_replay_worker, 'replay_identity', side_effect=after_import)):
         run_worker(int(sys.argv[1]), 'financial', int(sys.argv[3]))

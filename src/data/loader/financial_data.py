@@ -101,7 +101,7 @@ def _estimate_basis(table: str, field: str, method: QtrMethod) -> bool:
 _CONFLICT_CONTEXT: ContextVar[tuple[str, int]] = ContextVar('financial_conflict_context', default=('', 0))
 
 
-type _Recorder = Callable[[str, tuple[str, ...], str, int, int, pd.DataFrame], None]
+type _Recorder = Callable[[str, tuple[str, ...], str, int, int, pd.DataFrame], str | None]
 _RECORDER: ContextVar[_Recorder | None] = ContextVar('financial_conflict_recorder', default=None)
 _FACTOR_DAY: ContextVar[int] = ContextVar('financial_factor_day', default=0)
 
@@ -131,11 +131,14 @@ def financial_conflict_context(factor: str = '', boundary: int = 0, *, factor_da
 def _blocked_candidates(table: str, field: str, secid: int, period: int, day: int, candidates: pd.DataFrame,
                         cutoff: int) -> None:
     values = _candidate_values(candidates[field])
-    _warn_pit_conflict(table, field, secid, period, day, values)
     record = _RECORDER.get()
     if record is not None and _SELECTION.get() == 'current':
         factor, _ = _CONFLICT_CONTEXT.get()
-        record(f'{table}/{field}/{secid}/{period}/{day}', values, factor, _FACTOR_DAY.get(), cutoff, candidates)
+        reason = record(f'{table}/{field}/{secid}/{period}/{day}', values, factor, _FACTOR_DAY.get(), cutoff, candidates)
+        if reason:
+            _emit_conflict(table, field, secid, period, day, values, *_CONFLICT_CONTEXT.get(), reason)
+            return
+    _warn_pit_conflict(table, field, secid, period, day, values)
 
 
 def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int, values: tuple[str, ...]):
@@ -145,17 +148,22 @@ def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announce
 
 @lru_cache(maxsize=8192)
 def _last_candidates(table: str, field: str, secid: int, period: int, day: int,
-                     factor: str, boundary: int) -> list[str]:
+                     factor: str, boundary: int, archived: bool) -> list[str]:
     return []
 
 
 def _emit_conflict(table: str, val: str, secid: int, end_date: int, announced: int,
-                   values: tuple[str, ...], factor: str, boundary: int) -> None:
-    previous = _last_candidates(table, val, secid, end_date, announced, factor, boundary)
-    if tuple(previous) == values:
+                   values: tuple[str, ...], factor: str, boundary: int, reason: str | None = None) -> None:
+    previous = _last_candidates(table, val, secid, end_date, announced, factor, boundary, reason is not None)
+    observation = (reason or '', *values)
+    if tuple(previous) == observation:
         return
-    previous[:] = values
+    previous[:] = observation
+    if reason == 'known':
+        return
     context = (f' asof={boundary}' if boundary else '') + (f' factor={factor}' if factor else '')
+    if reason:
+        context += f' review={reason}'
     Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced} '
                    f'candidates={values}{context}')
 
@@ -1468,12 +1476,18 @@ def uses_frozen_financial_replay() -> bool:
 
 
 @contextmanager
-def financial_observation_cache():
+def financial_observation_cache(*, after_snapshot: Callable[[], None] | None = None):
     """Share bounded as-of snapshots inside an update attempt."""
     if _observation_cache.get() is not None:
         yield
         return
-    token = _observation_cache.set((lru_cache(maxsize=3072)(_latest_observation),
+    def observe(expression: str, method: QtrMethod, day: int) -> pd.Series:
+        result = _latest_observation(expression, method, day)
+        if after_snapshot is not None:
+            after_snapshot()
+        return result
+
+    token = _observation_cache.set((lru_cache(maxsize=3072)(observe),
                                     lru_cache(maxsize=64)(_disclosure_dates),
                                     lru_cache(maxsize=24)(_prepare_filings),
                                     lru_cache(maxsize=4)(_free_cash_flow_at),

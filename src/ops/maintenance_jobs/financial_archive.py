@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
-from time import time_ns
+from time import monotonic, time_ns
 
 import numpy as np
 import pandas as pd
@@ -28,12 +28,50 @@ def _folder() -> Path:
     return PATH.local / MACHINE.name / REPLAY_REVISION
 
 
+@dataclass(frozen=True)
+class _Reviewed:
+    inputs: str
+    candidates: frozenset[float | None]
+    boundaries: dict[int, bool]
+    expected: set[int]
+    verified: bool
+
+    @classmethod
+    def from_event(cls, event: dict) -> _Reviewed:
+        entry = event.get('entry', {})
+        receipt = event['receipt']
+        identity = event['identity']
+        candidates = frozenset(None if v == 'null' else float(v)
+                               for v in entry.get('candidates', '').split('|') if v)
+        boundaries = {int(d): point.get('blocked') is True for d, point in receipt.get('pit', {}).items()}
+        prior = {int(d) for d in entry.get('blocked_days', '').split('|') if d}
+        expected = prior.intersection(receipt.get('blocked_days', []))
+        verified = identity.get('dirty') is False and receipt.get('candidate_check') == 'same'
+        return cls(identity.get('inputs', ''), candidates, boundaries, expected, verified)
+
+    def classify(self, values: tuple[str, ...], asof: int, inputs: str) -> str:
+        if not inputs or self.inputs != inputs or not self.candidates:
+            return 'unverified'
+        if self.candidates != {None if v == 'null' else float(v) for v in values}:
+            return 'changed'
+        boundary = max((d for d in self.boundaries if d <= asof), default=0)
+        if not boundary or not self.verified:
+            return 'unverified'
+        if not self.boundaries[boundary] or boundary not in self.expected:
+            return 'reopened'
+        return 'known'
+
+
 class _Journal:
     """A single append-only sequence across resumes and parallel calculators."""
 
     def __init__(self, db: sqlite3.Connection, identity: dict):
         self.db = db
         self.identity = identity
+        self.reviewed: dict[str, _Reviewed] | None = None
+        self.known_keys: set[str] = set()
+        self.known_hits = 0
+        self.summary_at = monotonic() + 300
         self.db.execute('PRAGMA busy_timeout=30000')
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=NORMAL')
@@ -47,10 +85,45 @@ class _Journal:
         with self.db:
             self.db.execute('INSERT INTO events(body) VALUES (?)', (body,))
 
+    def _classify(self, key: str, values: tuple[str, ...], asof: int) -> str:
+        # The v2 review finishes before factor work starts. Read only that prefix,
+        # including on resume, never infer approval from previous factor failures.
+        if self.reviewed is None:
+            self.reviewed = {}
+            with closing(self.db.execute('SELECT body FROM events ORDER BY id')) as cursor:
+                for body, in cursor:
+                    event = json.loads(body)
+                    if event.get('factor_day'):
+                        break
+                    if event['kind'] == 'review':
+                        self.reviewed[event['key']] = _Reviewed.from_event(event)
+        reviewed = self.reviewed.get(key)
+        if reviewed is None:
+            return 'new'
+        inputs = self.identity.get('inputs', '') if self.identity.get('dirty') is False else ''
+        return reviewed.classify(values, asof, inputs)
+
+    def flush_summary(self) -> None:
+        if self.known_hits:
+            Logger.info(f'Known PIT observations | keys={len(self.known_keys)} hits={self.known_hits} '
+                        '| unchanged blocks retained in conflicts.sqlite, pending review', vb_level=0)
+            self.known_hits = 0
+            self.known_keys.clear()
+            self.summary_at = monotonic() + 300
+
     def conflict(self, key: str, values: tuple[str, ...], factor: str, day: int | np.integer,
-                 asof: int | np.integer, rows: pd.DataFrame):
+                 asof: int | np.integer, rows: pd.DataFrame) -> str | None:
         self.append('blocked', key, dict(candidates=values, factor=factor, factor_day=int(day), asof=int(asof),
                                          rows=json.loads(rows.to_json(orient='records', double_precision=15))))
+        if not day or not factor:
+            return None
+        reason = self._classify(key, values, int(asof))
+        if reason == 'known':
+            self.known_keys.add(key)
+            self.known_hits += 1
+            if monotonic() >= self.summary_at:
+                self.flush_summary()
+        return reason
 
     def publish(self, shared: Path, host: str, *, limit: int = 8):
         """Publish consecutive IDs under the single remote monitor publisher lock."""
@@ -121,3 +194,4 @@ def replay_conflict_archive():
                 yield
         finally:
             _ACTIVE.reset(token)
+            journal.flush_summary()

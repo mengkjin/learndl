@@ -235,6 +235,13 @@ before receiving the compute lease. The coordinator recreates workers after
 reacquiring the lease, so their caches reflect the current data. System
 upgrades use the existing checkpoint handoff.
 
+Financial workers offer a park point between completed, uncached PIT
+snapshots about once per second during long ranking calculations. The
+coordinator checks resource limits every ten seconds and requests a regular
+pool checkpoint every minute. Priority work and resizing can request an
+earlier stop. Only a fully parked pool advances the safe clock. A stop
+inside a factor leaves that factor pending and retains earlier receipts.
+
 The `maintenance_replay` settings in [factor.yaml](../preference/factor.yaml)
 control concurrency and the CPU and memory reserved for other work. Managed training
 normally caps the pool at two. The v2 financial job allows four calculators even
@@ -261,7 +268,7 @@ While workers are active, Task Center also shows process IDs, the current
 date and factor, and the latest eight warnings or errors. These observations
 refresh independently of safe checkpoints. The coordinator relays worker
 console output with the process ID to the existing segmented maintenance log,
-which preserves full financial conflict details and tracebacks. Recoverable
+which preserves alerts, repeated-hit summaries and tracebacks. Recoverable
 holding errors and worker exits include the affected date and factor when
 available. Checkpoint timeouts retain the most recent activity from the same
 run and stage alongside the last safe checkpoint.
@@ -325,12 +332,19 @@ A continuous segment records PIT candidates and hit counts by disclosure,
 field and optional check date or factor in the additive `pit_notice_state`
 table. Routine notices with unchanged repeats remain archived. A changed
 candidate, new context or incomplete scan requires review. This state never
-decides selection, completion or replay scope.
+decides selection, completion or replay scope. Factor warnings include a
+review reason. The notice comparison retains that reason alongside the
+candidate string, so a new classification alerts even after an older run
+recorded the same values. Existing untagged notices remain readable.
 
 `financial_history_replay_v2/conflicts.sqlite` retains observed events independently
 of log suppression. The existing remote publisher seals numbered pages on
 the runtime share. Verify the published count against the journal before
 closing a review. No event automatically changes history or starts another pass.
+Use the journal for all affected factor contexts. Unchanged, previously
+blocked observations with matching inputs and verified boundaries receive
+per-process hit summaries. New keys, changed candidates, unexpected blocks
+and uncertain matches retain individual warnings.
 
 `financial_mainbz` (annual from 2002) and `financial_dividend` (quarterly
 from 2014 Q4) independently adopt the former auxiliary receipts. A failed

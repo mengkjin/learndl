@@ -25,7 +25,9 @@ _CONFLICT = re.compile(
     r'Financial PIT conflict (?P<field>[\w/]+) secid=(?P<secid>\d+) end=(?P<end>\d+) ann=(?P<day>\d+)'
     r'(?: candidates=(?P<values>\([^\n]*?\)))?'
     r'(?: asof=(?P<boundary>\d{8}))?(?: factor=(?P<factor>\w+))?'
+    r'(?: review=(?P<review>\w+))?'
 )
+_KNOWN = re.compile(r'Known PIT observations \| keys=\d+ hits=(\d+)')
 
 
 def conflict_summary(path: Path, *, db: sqlite3.Connection | None = None) -> str:
@@ -34,11 +36,16 @@ def conflict_summary(path: Path, *, db: sqlite3.Connection | None = None) -> str
     records = 0
     events: Counter[str] = Counter()
     latest: dict[str, str] = {}
+    reviews: Counter[str] = Counter()
+    transitions: set[str] = set()
+    archived = 0
     impacts: set[str] = set()
     incomplete = False
     try:
         with path.open(encoding='utf-8', errors='replace') as stream:
             for line in stream:
+                if 'Known PIT observations' in line:
+                    archived += sum(map(int, _KNOWN.findall(line)))
                 if 'Financial PIT conflict' not in line:
                     continue
                 line = unescape(re.sub(r'<[^>]*>|\x1b\[[0-9;]*m', '', line))
@@ -53,20 +60,27 @@ def conflict_summary(path: Path, *, db: sqlite3.Connection | None = None) -> str
                         incomplete = True
                     scope = '/'.join((*key, match['boundary'] or '', match['factor'] or ''))
                     events[scope] += 1
-                    latest[scope] = match['values'] or ''
+                    state = match['values'] or ''
+                    if reason := match['review']:
+                        reviews[reason] += 1
+                        state += f' review={reason}'
+                    if scope in latest and latest[scope] != state:
+                        transitions.add(scope)
+                    latest[scope] = state
                     if match['factor']:
                         impacts.add(match['factor'])
                     records += 1
     except OSError:
         return 'Financial PIT conflict scan unavailable. Check the original maintenance log.'
+    routine = f'Known PIT hits summarized={archived}, pending review in conflicts.sqlite.' if archived else ''
     if not fields:
-        return 'Financial PIT conflict scan incomplete. Check log format.' if incomplete else ''
+        return 'Financial PIT conflict scan incomplete. Check log format.' if incomplete else routine
     new = 0
     if db is not None:
         for scope, hits in events.items():
             candidates = latest[scope]
             old = db.execute('SELECT candidates FROM pit_notice_state WHERE scope=?', (scope,)).fetchone()
-            new += int(old is None or old[0] != candidates)
+            new += int(old is None or old[0] != candidates or scope in transitions)
             db.execute('INSERT INTO pit_notice_state VALUES (?,?,?) ON CONFLICT(scope) DO UPDATE SET '
                        'candidates=excluded.candidates,hits=hits+excluded.hits', (scope, candidates, hits))
     counts = Counter(key[0] for key in fields)
@@ -79,10 +93,13 @@ def conflict_summary(path: Path, *, db: sqlite3.Connection | None = None) -> str
     status = f'new or changed contexts={new}' if db is not None else 'active segment'
     if incomplete:
         status += ', incomplete parsing'
+    if reviews:
+        status += ', review warnings ' + ', '.join(f'{k}={v}' for k, v in sorted(reviews.items()))
     return (f'{title} — distinct={len(fields)}, securities={stocks}, '
             f'warnings={records}, candidate changes={changed}, filings={len(filings)}, {status}, '
             f'factor contexts={len(impacts)}. Pending review.\n'
-            + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())) + f'\nSamples — {examples}')
+            + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())) + f'\nSamples — {examples}'
+            + (f'\n{routine}' if routine else ''))
 
 
 class _Mirror:

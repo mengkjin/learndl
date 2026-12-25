@@ -133,8 +133,11 @@ Verify worker checkout and financial input identities, live memory, idle
 training limits and formula receipts after handoff. Parallel factor replay keeps the compute lease until all calculators have
 stopped and the coordinator has handled their results. Use the existing
 factor/date receipts when changing process counts or returning to serial.
-Use worker activity for live diagnosis and the segmented log for full
-warnings and tracebacks. Activity does not advance the safe-checkpoint clock.
+Use worker activity for live diagnosis, the segmented log for alerts and
+tracebacks, and the v2 journal for all PIT hits including summarized repeats.
+Check new, changed, reopened and unverified warnings against the reviewed
+boundaries. Activity and individual PIT snapshots do not advance the
+safe-checkpoint clock. Verify an interrupted factor stays pending at handoff.
 See the [parallel replay runbook](../../../configs/automation/README.md#parallel-factor-replay).
 
 For worklists that depend on a continuous repair, put `after_maintenance` on

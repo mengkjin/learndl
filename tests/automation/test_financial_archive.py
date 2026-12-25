@@ -14,13 +14,18 @@ import pandas as pd
 
 from src.data.loader import financial_data as fin
 from src.ops.financial_review_archive import collect
+from src.ops.mail_policy import routine_maintenance
+from src.ops.maintenance_logs import conflict_summary
 from src.ops.maintenance_jobs import financial_archive as archive
 from src.ops.maintenance_jobs.financial_conflicts import _baseline_inventory
 from src.ops.tasks.log_handoff import task_key
 
+__all__ = []
+
 
 class ReplayArchiveTest(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(fin._last_candidates.cache_clear)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
@@ -29,6 +34,66 @@ class ReplayArchiveTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.journal = archive._Journal(self.db, {'commit': 'current'})
         self.remote = self.root / 'runtime' / task_key('server') / archive.REPLAY_REVISION
+
+    def test_only_unchanged_reviewed_blocks_are_summarized_across_resume(self):
+        key = 'income/ebit/42/20201231/20210401'
+        self.journal.identity.update(dirty=False, inputs='same')
+        entry = dict(candidates='99|100', blocked_days='20210401')
+        receipt = dict(candidate_check='same', blocked_days=[20210401],
+                       pit={'20210401': dict(blocked=True), '20210405': dict(blocked=False)})
+        self.journal.append('review', key, dict(entry=entry, receipt=receipt))
+        journal = archive._Journal(self.db, dict(commit='new', dirty=False, inputs='same'))
+        rows = pd.DataFrame(dict(secid=42, ann_date=20210401, end_date=20201231, update_flag=1, ebit=[100., 99.]))
+        with (fin.financial_conflict_recorder(journal.conflict), fin.financial_conflict_context('rank', factor_day=20210406),
+              patch.object(fin.Logger, 'warning') as warning, patch.object(fin.Logger, 'info') as info):
+            for amount in [100., 101., 101., 100., 101., 100.]:
+                rows.loc[0, 'ebit'] = amount
+                result = fin._select_pit_rows(rows, 'ebit', 20210404, 'income')
+                self.assertTrue(result.ebit.isna().all())
+            self.assertEqual(warning.call_count, 2)
+            self.assertIn('review=changed', warning.call_args.args[0])
+            fin._select_pit_rows(rows, 'ebit', 20210405, 'income')
+            self.assertIn('review=reopened', warning.call_args.args[0])
+            journal.identity['inputs'] = 'other'
+            fin._select_pit_rows(rows, 'ebit', 20210404, 'income')
+            self.assertIn('review=unverified', warning.call_args.args[0])
+            journal.flush_summary()
+            self.assertIn('keys=1 hits=3', info.call_args.args[0])
+            self.assertEqual(self.db.execute('SELECT count(*) FROM events').fetchone()[0], 9)
+        with patch.object(fin.Logger, 'warning') as daily:
+            fin._select_pit_rows(rows, 'ebit', 20210404, 'income')
+            daily.assert_called_once()
+
+    def test_new_null_and_later_only_blocks_are_distinct(self):
+        key = 'indicator/eps/1/20200331/20200430'
+        self.journal.identity.update(dirty=False, inputs='same')
+        entry = dict(candidates='null|0', blocked_days='20210101')
+        receipt = dict(candidate_check='same', blocked_days=[20210101],
+                       pit={'20200430': dict(blocked=False), '20210101': dict(blocked=True)})
+        self.journal.append('review', key, dict(entry=entry, receipt=receipt))
+        values = ('0.0', 'null')
+        self.assertEqual(self.journal._classify(key, values, 20201231), 'reopened')
+        self.assertEqual(self.journal._classify(key, values, 20210101), 'known')
+        self.assertEqual(self.journal._classify(key, ('0', '1'), 20210101), 'changed')
+        self.assertEqual(self.journal._classify(key.replace('/1/', '/2/'), values, 20210101), 'new')
+
+    def test_review_reason_survives_legacy_notice_state_and_reversions(self):
+        self.db.execute('CREATE TABLE pit_notice_state(scope TEXT PRIMARY KEY,candidates TEXT,hits INTEGER)')
+        path = self.root / 'segment.log'
+        known = 'Known PIT observations | keys=12 hits=45'
+        path.write_text(known)
+        detail = conflict_summary(path, db=self.db)
+        self.assertIn('summarized=45', detail)
+        self.assertTrue(routine_maintenance('continuous_maintenance', 'stage progress', detail))
+        line = "Financial PIT conflict income/ebit secid=42 end=20201231 ann=20210401 candidates=('1', '2') factor=rank"
+        for suffix in ('', ' review=new', ' review=reopened', ' review=changed', ' review=reopened'):
+            path.write_text(known + '\n' + line + suffix)
+            detail = conflict_summary(path, db=self.db)
+            self.assertIn('summarized=45', detail)
+            self.assertFalse(routine_maintenance('continuous_maintenance', 'stage progress', detail))
+            self.assertIn('Repeated PIT', conflict_summary(path, db=self.db))
+        path.write_text(line + ' review=changed\n' + line + ' review=reopened')
+        self.assertIn('Financial PIT conflicts', conflict_summary(path, db=self.db))
 
     def test_baseline_and_notices_have_distinct_keys_and_later_boundaries(self):
         inventory = _baseline_inventory()

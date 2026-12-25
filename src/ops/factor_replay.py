@@ -34,7 +34,8 @@ _PROFILE_LIMITS: dict[Profile, int] = {
 }
 _MINUTE = frozenset(('minute', 'correlations', 'formula_minute'))
 _GIB = 1 << 30
-_BARRIER_SECONDS = 10.0
+_BUDGET_SECONDS = 10.0
+_FINANCIAL_BARRIER_SECONDS = 60.0
 _ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 _LOGGER_ALERT = re.compile(r'\|(WARNING|ERROR|CRITICAL)\s*\|\s*:\s*(.*)')
 _STDOUT_ALERT = re.compile(r'^\s*(?:-->\s*)?(Caution|RedAlert|Emergent)\s*:\s*(.*)')
@@ -361,7 +362,9 @@ def parallel_values(
         samples: list[tuple[str, TimingSample]] = []
         drain = resize = False
         drain_at = 0.0
-        barrier_at = monotonic() + _BARRIER_SECONDS
+        interval = _FINANCIAL_BARRIER_SECONDS if profile == 'financial' else _BUDGET_SECONDS
+        barrier_at = monotonic() + interval
+        budget_at = monotonic() + _BUDGET_SECONDS
         next_probe = 0.0
         with ExitStack() as stack:
             stack.callback(guard.parallel_finished)
@@ -383,6 +386,13 @@ def parallel_values(
                         worker.logs()
                     guard.parallel_observation([worker.observed() for worker in pool], list(recent_events))
                 finished = not remaining and all(worker.day is None for worker in pool)
+                # Sample headroom without stopping unrelated ranges behind a long factor.
+                # Only the all-parked path below advances the safe checkpoint.
+                if now >= budget_at and now < barrier_at and not (drain or finished):
+                    peak, budget = _memory_budget(pool, profile, settings, peak)
+                    budget_at = now + _BUDGET_SECONDS
+                    if budget < len(pool) or (budget > len(pool) and len(remaining) >= 2 * minimum):
+                        barrier_at = now
                 barrier = drain or now >= barrier_at or finished
                 if barrier and all(worker.parked for worker in pool):
                     peak, budget = _memory_budget(pool, profile, settings, peak)
@@ -412,7 +422,8 @@ def parallel_values(
                         break
                     estimator.replay = history.replay_estimates(identity)
                     weights, coverage = estimator.values(remaining)
-                    barrier_at = monotonic() + _BARRIER_SECONDS
+                    barrier_at = monotonic() + interval
+                    budget_at = monotonic() + _BUDGET_SECONDS
                     barrier = False
                 if not barrier and not starting:
                     for worker in pool:
@@ -422,7 +433,7 @@ def parallel_values(
                             worker.connection.send(True)
                             worker.parked = False
                             continue
-                        if not worker.dates and monotonic() > barrier_at - _BARRIER_SECONDS + 1:
+                        if not worker.dates and monotonic() > barrier_at - interval + 1:
                             warmup = estimator.shared('cold') or sum(weights.values()) / max(len(weights), 1) * minimum
                             if settings.get('dynamic_rebalance', True) and _steal(worker, pool, weights, minimum, warmup):
                                 splits += 1
