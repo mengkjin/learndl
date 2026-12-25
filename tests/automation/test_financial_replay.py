@@ -962,6 +962,27 @@ class ReplayTest(unittest.TestCase):
         with (patch.object(job, '_repair', side_effect=ValueError('unexpected')), self.assertRaisesRegex(ValueError, 'unexpected')):
             job._compare(ledger, self.guard, [name], {name: [20251209]}, {name: factor})
 
+    def test_residual_date_workers_only_in_full_replay(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='test', scoped=True)
+        guard = job.Checkpoint()
+        name = 'mom_aog'
+        days = [20251205, 20251208]
+        active = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        guard.position.update(task=active.identity, stage='residuals')
+        reports = Mock(job=active)
+        guard.stage_reports = reports
+        with (patch.object(job, 'worker_limit', return_value=2) as limit,
+              patch.object(job, 'parallel_values', side_effect=InterruptedError) as pool):
+            with self.assertRaises(InterruptedError):
+                job._compare(ledger, guard, [name], {name: days}, {name: Mock()})
+            limit.assert_called_once_with(guard, 'financial', 2)
+            self.assertEqual(pool.call_args.args[2], {day: [name] for day in days})
+            reports.job = active._replace(revision=job._HISTORY_REVISION)
+            with patch.object(job.DATAVENDOR, 'data_storage_control', side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    job._compare(ledger, guard, [name], {name: days}, {name: Mock()})
+            pool.assert_called_once()
+
     def test_serial_receipts_are_reused_by_parallel_and_serial_resume(self):
         ledger = job.Repair(self.db, self.guard, 0, revision='test', scoped=True)
         name = 'liab_equ'

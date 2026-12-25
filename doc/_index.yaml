@@ -189,6 +189,10 @@
     - tests/data/test_financial_templates.py
     - tests/data/test_historical_earnings.py
     - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/factor_replay.py
+    - src/ops/factor_replay_worker.py
+    - configs/preference/factor.yaml
+    - tests/automation/test_parallel_factor_replay.py
     - src/ops/maintenance_jobs/financial_handoff.py
     - src/ops/maintenance_jobs/financial_delta.py
     - configs/automation/financial_pit_20261219.csv

@@ -292,12 +292,14 @@ def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[
         item = f'{name}/{day}'
         if item not in done:
             (urgent if item in priority else waiting)[day].append(name)
-    if not urgent and parallel and isinstance(guard, Checkpoint) and guard.position.get('stage') in (
-        'fcfe_values', 'values', 'components', 'composite'
-    ):
-        workers = worker_limit(guard, 'financial', len(waiting))
-    else:
-        workers = 1
+    workers = 1
+    if not urgent and parallel and isinstance(guard, Checkpoint):
+        phase = guard.position.get('stage')
+        # In v2 the entire CNE5 and label history is sealed before residuals.
+        residuals_ready = (phase == 'residuals' and guard.stage_reports is not None
+                           and guard.stage_reports.job.revision == _FULL_REVISION)
+        if phase in ('fcfe_values', 'values', 'components', 'composite') or residuals_ready:
+            workers = worker_limit(guard, 'financial', len(waiting))
     if workers > 1 and isinstance(guard, Checkpoint):
         parallel_values(guard, 'financial', waiting, workers, publish, ready=ready)
     else:

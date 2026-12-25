@@ -213,7 +213,11 @@ the runner stops a stage if its prerequisites have not reached completion.
 
 ### Parallel factor replay
 
-Parallel replay defaults to disabled. Before opting in, compare serial and
+Parallel replay defaults to disabled. The current full financial replay opts
+in through `maintenance_replay.jobs.financial_history_replay/financial_history_replay_v2`
+in [factor.yaml](../preference/factor.yaml). The exact job ID and revision select
+the override at admission and pool resizing. Other jobs retain the defaults.
+Before opting in, compare serial and
 parallel outputs in isolation, including an interrupted day, a priority
 handoff and a worker failure. Verify throughput, memory and training overlap
 on the target host. When enabled, maintenance uses consecutive trading-date ranges for the
@@ -232,10 +236,12 @@ reacquiring the lease, so their caches reflect the current data. System
 upgrades use the existing checkpoint handoff.
 
 The `maintenance_replay` settings in [factor.yaml](../preference/factor.yaml)
-control concurrency and the CPU and memory reserved for other work. The worker
-cap is reduced during managed training. Set `enabled: false` or
-`max_workers: 1` to use the serial path on the next process launch. Existing
-receipts work in either direction.
+control concurrency and the CPU and memory reserved for other work. Managed training
+normally caps the pool at two. The v2 financial job allows four calculators even
+during training, subject to CPU and memory limits. It partitions values, components,
+composite and residuals by date. Residuals start after risk and labels finish.
+To resume serially, set the job's own `enabled: false` or set the global
+`max_workers: 1` before the next process launch. Keep existing receipts.
 
 Each pool must match the clean admitted checkout and the coordinator's
 loaded financial input snapshot for financial and formula work. A mismatch

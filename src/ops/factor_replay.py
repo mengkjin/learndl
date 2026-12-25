@@ -84,8 +84,13 @@ def partition_dates(weights: Mapping[int, float], workers: int) -> list[tuple[in
     return ranges(upper)
 
 
-def _settings() -> dict:
-    return MACHINE.preference('factor', 'maintenance_replay', default={})
+def _settings(guard: Checkpoint) -> dict:
+    """Apply the exact job revision's overrides at admission and on pool resizing."""
+    settings = MACHINE.preference('factor', 'maintenance_replay', default={})
+    reports = guard.stage_reports
+    if reports is None or reports.job.identity != guard.position.get('task'):
+        return settings
+    return settings | settings.get('jobs', {}).get(reports.job.key, {})
 
 
 def _training_active() -> bool:
@@ -121,7 +126,7 @@ def worker_limit(guard: object, profile: Profile, days: int) -> int:
     if (days < 2 or os.name != 'posix' or not isinstance(guard, Checkpoint)
             or not guard.acquired or not os.environ.get('LEARNDL_MANAGED_RUN')):
         return 1
-    settings = _settings()
+    settings = _settings(guard)
     if not settings.get('enabled', False):
         return 1
     return min(days, _limit(profile, settings, _peak_estimate(profile)))
@@ -332,7 +337,7 @@ def parallel_values(
     for acknowledgement before it can begin the next. Dates left after a drain
     are rebuilt from the items not yet handled in this invocation.
     """
-    settings = _settings()
+    settings = _settings(guard)
     threads = max(1, int(settings.get('threads_per_worker', 1)))
     scope = '/'.join(str(guard.position.get(key, '')) for key in ('task', 'stage'))
     history = FamilyTimings()

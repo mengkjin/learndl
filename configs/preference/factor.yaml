@@ -24,6 +24,10 @@ maintenance_replay:
   reserve_memory_ratio: 0.25
   max_workers_during_training: 2
   dynamic_rebalance: true
+  jobs:
+    financial_history_replay/financial_history_replay_v2:
+      enabled: true
+      max_workers_during_training: 4
   profiles:
     financial: 4
     formula: 4

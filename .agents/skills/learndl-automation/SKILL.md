@@ -123,7 +123,10 @@ Use `checkpoint_item` to identify the next safe work item and `show_progress`
 for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
 
-Parallel replay defaults off pending isolated equivalence and host checks.
+Parallel replay defaults off. Check the exact job ID and revision override in
+`maintenance_replay.jobs` before assessing concurrency. Full financial v2 opts
+in for four date workers, including during training. Check isolated equivalence
+and host headroom before enabling additional jobs.
 Verify worker checkout and financial input identities, live memory, idle
 training limits and formula receipts after handoff. Parallel factor replay keeps the compute lease until all calculators have
 stopped and the coordinator has handled their results. Use the existing
