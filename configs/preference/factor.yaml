@@ -25,7 +25,7 @@ maintenance_replay:
   max_workers_during_training: 2
   dynamic_rebalance: true
   jobs:
-    financial_history_replay/financial_history_replay_v2:
+    financial_history_replay/financial_history_replay_v3:
       enabled: true
       max_workers_during_training: 4
   profiles:

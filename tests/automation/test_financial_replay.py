@@ -22,6 +22,38 @@ __all__ = []
 
 
 class ReplayTest(unittest.TestCase):
+    def test_feather_restart_ignores_v2_receipts_and_resumes_only_v3(self):
+        root = self.path.parent / 'machine'
+        old = root / 'financial_history_replay_v2'
+        old.mkdir(parents=True)
+        previous = old / 'progress.sqlite'
+        previous.write_bytes(b'retired ledger must not be opened')
+        task = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        guard = SimpleNamespace(stage_reports=SimpleNamespace(job=task))
+        seen = []
+
+        def execute(db, guard, reserve, revision):
+            self.assertEqual(revision, task.revision)
+            self.assertEqual(Path(db.execute('PRAGMA database_list').fetchone()[2]).resolve(),
+                             (root / task.revision / 'progress.sqlite').resolve())
+            ledger = job.Repair(db, guard, reserve, revision=revision, scoped=True)
+            seen.append(ledger.read('values', 'etop/20230911'))
+            ledger.mark('values', 'etop/20230911')
+            return 'complete', ''
+
+        with (patch.object(job, 'PATH', SimpleNamespace(local=root.parent)),
+              patch.object(job, 'MACHINE', SimpleNamespace(name=root.name)),
+              patch.object(job, 'disk_reserve_gib', return_value=0),
+              patch.object(job, 'replay_conflict_archive', return_value=nullcontext()),
+              patch.object(job, '_execute', side_effect=execute)):
+            job.run_full(guard, 0.)
+            job.run_full(guard, 0.)
+            guard.stage_reports.job = task._replace(revision=old.name)
+            with self.assertRaisesRegex(RuntimeError, 'task revision'):
+                job.run_full(guard, 0.)
+        self.assertEqual(seen, [None, True])
+        self.assertEqual(previous.read_bytes(), b'retired ledger must not be opened')
+
     def test_rebuild_preserves_checkpoint_identity(self):
         from src.ops.scheduling.data_maintenance import Checkpoint
         from src.data.preprocess import nightly_rebuild

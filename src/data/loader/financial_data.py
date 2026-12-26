@@ -1513,7 +1513,7 @@ def prior_financial_selection(*, server: bool = False):
 
 @contextmanager
 def financial_replay_v2_inputs():
-    """Keep the active replay on its pre-recovery statements, including nested observation caches."""
+    """Reproduce retired v2 inputs for isolated comparisons without sharing observation caches."""
     token = _V2_INPUTS.set(True)
     cache = _observation_cache.set(None)
     try:

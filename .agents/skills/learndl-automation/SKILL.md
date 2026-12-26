@@ -26,10 +26,10 @@ Before project initialization/code-lock admission, use the lightweight standard-
   See [announcement recovery](../../../doc/workflows/daily_update.md#announcement-recovery).
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
-  Only financial_history_replay_v2 is active. Keep both earlier ledgers
-  intact for historical checks. Keep the coordinator and workers on the
-  pre-Feather inputs for v2. Verify recovered statements separately after
-  completion. Inspect pit_review raw rows, blocked_days,
+  Only financial_history_replay_v3 is active. Retain retired ledgers
+  for historical checks. Start v3 with fresh receipts and verify the same
+  recovered Feather input fingerprint on the coordinator and all workers.
+  Resume only v3 receipts. Inspect pit_review raw rows, blocked_days,
   scope/boundary_counts and the frozen inventory before accepting results.
   Compare universe_errors with values within the same revision. Match the
   server conflicts.sqlite high water mark to the Mac pages and use
@@ -128,7 +128,7 @@ for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
 
 Parallel replay defaults off. Check the exact job ID and revision override in
-`maintenance_replay.jobs` before assessing concurrency. Full financial v2 opts
+`maintenance_replay.jobs` before assessing concurrency. Full financial v3 opts
 in for four date workers, including during training. Check isolated equivalence
 and host headroom before enabling additional jobs.
 Verify worker checkout and financial input identities, live memory, idle
@@ -136,7 +136,7 @@ training limits and formula receipts after handoff. Parallel factor replay keeps
 stopped and the coordinator has handled their results. Use the existing
 factor/date receipts when changing process counts or returning to serial.
 Use worker activity for live diagnosis, the segmented log for alerts and
-tracebacks, and the v2 journal for all PIT hits including summarized repeats.
+tracebacks, and the v3 journal for all PIT hits including summarized repeats.
 Check new, changed, reopened and unverified warnings against the reviewed
 boundaries. Activity and individual PIT snapshots do not advance the
 safe-checkpoint clock. Verify an interrupted factor stays pending at handoff.

@@ -36,6 +36,8 @@ class DatePartitionTest(TestCase):
         guard = Checkpoint()
         guard.acquired = True
         job = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        self.assertEqual(job.revision, financial_archive.REPLAY_REVISION)
+        self.assertEqual(job.revision, 'financial_history_replay_v3')
         reports = Mock(job=job)
         guard.stage_reports = reports
         guard.position.update(task=job.identity, stage='values')
@@ -47,8 +49,9 @@ class DatePartitionTest(TestCase):
             self.assertEqual(factor_replay.worker_limit(guard, 'financial', 3), 3)
             settings = factor_replay._settings(guard)
             self.assertEqual(factor_replay._memory_budget([], 'financial', settings, 10 << 30)[1], 2)
-            reports.job = job._replace(revision='financial_history_replay_v1')
-            self.assertEqual(factor_replay.worker_limit(guard, 'financial', 200), 1)
+            for retired in ('financial_history_replay_v1', 'financial_history_replay_v2'):
+                reports.job = job._replace(revision=retired)
+                self.assertEqual(factor_replay.worker_limit(guard, 'financial', 200), 1)
             reports.job = job
             guard.position['task'] = 'other'
             self.assertEqual(factor_replay.worker_limit(guard, 'financial', 200), 1)
@@ -153,6 +156,7 @@ class ParallelReplayTest(TestCase):
                                           4, lambda _: True)
         self.assertEqual(len(self.procs), 4)
         records = [json.loads(body) for body, in read_rows(self.archive, 'SELECT body FROM events', [], strict=True)]
+        self.assertEqual({e['identity']['inputs'] for e in records}, {factor_replay.replay_identity('formula').inputs})
         self.assertCountEqual([(e['factor'], e['factor_day']) for e in records], [('liab_equ', d) for d in days])
         self.assertTrue(all(e['asof'] == 20231020 and len(e['rows']) == 2 for e in records))
 

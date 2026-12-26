@@ -128,7 +128,7 @@ tasks:
     stages:
       versions: {revision: v1}
   - id: financial_history_replay
-    revision: financial_history_replay_v2
+    revision: financial_history_replay_v3
     handler: src.ops.maintenance_jobs.financial_replay:run_full
     after: [financial_versions]
     stages:

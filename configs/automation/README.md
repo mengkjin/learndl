@@ -214,7 +214,7 @@ the runner stops a stage if its prerequisites have not reached completion.
 ### Parallel factor replay
 
 Parallel replay defaults to disabled. The current full financial replay opts
-in through `maintenance_replay.jobs.financial_history_replay/financial_history_replay_v2`
+in through `maintenance_replay.jobs.financial_history_replay/financial_history_replay_v3`
 in [factor.yaml](../preference/factor.yaml). The exact job ID and revision select
 the override at admission and pool resizing. Other jobs retain the defaults.
 Before opting in, compare serial and
@@ -244,7 +244,7 @@ inside a factor leaves that factor pending and retains earlier receipts.
 
 The `maintenance_replay` settings in [factor.yaml](../preference/factor.yaml)
 control concurrency and the CPU and memory reserved for other work. Managed training
-normally caps the pool at two. The v2 financial job allows four calculators even
+normally caps the pool at two. The v3 financial job allows four calculators even
 during training, subject to CPU and memory limits. It partitions values, components,
 composite and residuals by date. Residuals start after risk and labels finish.
 To resume serially, set the job's own `enabled: false` or set the global
@@ -315,12 +315,14 @@ publication. Daily downloads own subsequent reporting periods.
 
 The original `financial_replay` is retired. Its ID keeps the historical
 dependency chain intact. `financial_versions` retains its independent input
-receipts. Neither retired replay ledger is opened for new factor comparisons.
-The only active replay is `financial_history_replay_v2` under the existing
+receipts. No retired replay ledger is opened for new factor comparisons.
+The only active replay is `financial_history_replay_v3` under the existing
 `financial_history_replay` task. Keep the old progress databases intact.
-The v2 coordinator and financial workers exclude the [recovered Feather statements](../../doc/workflows/financial_pit_review.md#feather-历史披露补充)
-from their input fingerprint and calculations. Preserve the same revision and
-receipts on resume. Assess the changed disclosure windows separately after v2 completes.
+On upgrade to v0.8.9, start with new `progress.sqlite` and `conflicts.sqlite`
+under the v3 revision. Do not copy v2 checkpoints. Verify that the coordinator
+and all financial workers include the [recovered Feather statements](../../doc/workflows/financial_pit_review.md#feather-历史披露补充)
+in their input fingerprints and calculations. Recompare every financial factor
+date, keeping existing published partitions until a checked replacement is ready.
 
 Start with the [disclosure baseline](financial_pit_20261225_baseline.csv)
 and the [Mac evidence workflow](../../doc/workflows/financial_pit_review.md#全历史重算与本机验收).
@@ -340,7 +342,7 @@ review reason. The notice comparison retains that reason alongside the
 candidate string, so a new classification alerts even after an older run
 recorded the same values. Existing untagged notices remain readable.
 
-`financial_history_replay_v2/conflicts.sqlite` retains observed events independently
+`financial_history_replay_v3/conflicts.sqlite` retains observed events independently
 of log suppression. The existing remote publisher seals numbered pages on
 the runtime share. Verify the published count against the journal before
 closing a review. No event automatically changes history or starts another pass.

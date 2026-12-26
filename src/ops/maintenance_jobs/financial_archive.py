@@ -20,7 +20,7 @@ from src.proj import Logger, MACHINE, PATH
 
 __all__ = ['replay_conflict_archive', 'record_review', 'publish_pending', 'REPLAY_REVISION']
 
-REPLAY_REVISION = 'financial_history_replay_v2'
+REPLAY_REVISION = 'financial_history_replay_v3'
 _PAGE_SIZE = 512
 
 
@@ -86,7 +86,7 @@ class _Journal:
             self.db.execute('INSERT INTO events(body) VALUES (?)', (body,))
 
     def _classify(self, key: str, values: tuple[str, ...], asof: int) -> str:
-        # The v2 review finishes before factor work starts. Read only that prefix,
+        # The disclosure review finishes before factor work starts. Read only that prefix,
         # including on resume, never infer approval from previous factor failures.
         if self.reviewed is None:
             self.reviewed = {}
@@ -182,11 +182,11 @@ def publish_pending(shared: Path, host: str) -> None:
 @contextmanager
 def replay_conflict_archive():
     """Keep the durable producer separate from the network and the ordinary PIT log."""
-    from src.data.loader.financial_data import financial_conflict_recorder, financial_replay_v2_inputs
+    from src.data.loader.financial_data import financial_conflict_recorder
     from src.ops.factor_replay_worker import replay_identity
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
-    with financial_replay_v2_inputs(), closing(sqlite3.connect(folder / 'conflicts.sqlite', timeout=30)) as db:
+    with closing(sqlite3.connect(folder / 'conflicts.sqlite', timeout=30)) as db:
         journal = _Journal(db, asdict(replay_identity('financial')))
         token = _ACTIVE.set(journal)
         try:

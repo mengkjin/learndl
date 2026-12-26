@@ -300,7 +300,7 @@ Financial downloads that call `secid_adjust(..., drop_old=False)` retain the sou
 
 Financial accessors append reviewed JSON rows to the matching reporting-period slice in memory. Direct `DB.load()` and the source partitions retain their original rows. Point-in-time selection checks the announcement date first and uses the flag only to rank filings for the same security, period, and announcement date. Existing factor outputs require a separate replay to incorporate any changed inputs.
 
-The [recovered Feather statements](../workflows/financial_pit_review.md#feather-历史披露补充) join PIT queries after the raw cache. They fill the interval before the first available filing, subject to a documented expiry. The v2 replay keeps the input set used by its existing receipts. Raw conflict evidence and source downloads stay separate from recovered statements.
+The [recovered Feather statements](../workflows/financial_pit_review.md#feather-历史披露补充) join PIT queries after the raw cache. They fill the interval before the first available filing, subject to a documented expiry. The v3 replay includes these statements in its worker input checks and starts a fresh ledger. Retain v2 receipts for historical comparison. Raw conflict evidence and source downloads stay separate from recovered statements.
 
 ```python
 from src.data.loader import BS, IS, CF, INDI, FINA

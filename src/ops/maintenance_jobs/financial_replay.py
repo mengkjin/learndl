@@ -1035,10 +1035,13 @@ def run_history(guard, _slot: float) -> tuple[str, str]:
 
 def retired(guard, _slot: float) -> tuple[str, str]:
     """Keep the input dependency identity without opening either retired replay ledger."""
-    return 'complete', 'Original financial replay retired. Outputs now require financial_history_replay_v2.'
+    return 'complete', f'Original financial replay retired. Outputs now require {_FULL_REVISION}.'
 
 
 def run_full(guard, _slot: float) -> tuple[str, str]:
     """Start or resume the independent full replay with its own conflict evidence."""
+    reports = getattr(guard, 'stage_reports', None)
+    if reports is not None and reports.job.revision != _FULL_REVISION:
+        raise RuntimeError(f'Financial replay requires task revision {_FULL_REVISION}')
     with replay_conflict_archive():
         return _run(guard, _FULL_REVISION)

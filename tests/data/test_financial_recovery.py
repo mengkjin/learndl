@@ -1,4 +1,4 @@
-"""Verify recovered disclosure boundaries, conflicts and active v2 replay isolation."""
+"""Verify recovered disclosure boundaries, conflicts and isolation from retired v2 inputs."""
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -75,7 +75,7 @@ class RecoveryTest(TestCase):
                 self.assertTrue(pd.isna(result.at[key, field]))
                 self.assertIn(key, result.attrs['financial_pit_blocked'])
 
-    def test_v2_archive_and_live_inputs_have_distinct_caches(self):
+    def test_full_replay_matches_live_feather_inputs_and_isolates_v2(self):
         period = 20241231
         key = (637, period)
 
@@ -92,13 +92,20 @@ class RecoveryTest(TestCase):
             live = PeadCalculator.get(20250429)
             self.assertEqual(query().at[key, 'n_cashflow_act'], 9077909.18)
             self.assertIn(20260806, fin._free_cash_inputs(period)[2])
-            prior = replay_identity('financial').inputs
-            self.assertNotEqual(prior, replay_identity('formula').inputs)
-            with financial_archive.replay_conflict_archive(), fin.financial_observation_cache():
+            expected = replay_identity('formula').inputs
+            self.assertEqual(expected, replay_identity('financial').inputs)
+            with fin.financial_replay_v2_inputs(), fin.financial_observation_cache():
                 self.assertIsNot(live, PeadCalculator.get(20250429))
                 self.assertTrue(query().empty)
                 self.assertNotIn(20260806, fin._free_cash_inputs(period)[2])
-                self.assertEqual(prior, replay_identity('formula').inputs)
+                self.assertNotEqual(expected, replay_identity('formula').inputs)
+                with self.assertRaisesRegex(RuntimeError, 'Feather'):
+                    replay_identity('financial')
+            with financial_archive.replay_conflict_archive():
+                self.assertIs(live, PeadCalculator.get(20250429))
+                self.assertEqual(query().at[key, 'n_cashflow_act'], 9077909.18)
+                self.assertIn(20260806, fin._free_cash_inputs(period)[2])
+                self.assertEqual(expected, replay_identity('financial').inputs)
             self.assertEqual(query().at[key, 'n_cashflow_act'], 9077909.18)
             self.assertIn(20250429, fin._disclosure_dates(fin.CF, (period,)))
 
