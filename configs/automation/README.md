@@ -318,6 +318,9 @@ dependency chain intact. `financial_versions` retains its independent input
 receipts. Neither retired replay ledger is opened for new factor comparisons.
 The only active replay is `financial_history_replay_v2` under the existing
 `financial_history_replay` task. Keep the old progress databases intact.
+The v2 coordinator and financial workers exclude the [recovered Feather statements](../../doc/workflows/financial_pit_review.md#feather-历史披露补充)
+from their input fingerprint and calculations. Preserve the same revision and
+receipts on resume. Assess the changed disclosure windows separately after v2 completes.
 
 Start with the [disclosure baseline](financial_pit_20261225_baseline.csv)
 and the [Mac evidence workflow](../../doc/workflows/financial_pit_review.md#全历史重算与本机验收).

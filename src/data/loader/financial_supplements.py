@@ -14,6 +14,7 @@ import pandas as pd
 from pandas.api.types import infer_dtype
 
 from src.proj import PATH
+from .financial_recovery import RecoveredFilings
 
 __all__ = ['FinancialSupplements']
 
@@ -79,7 +80,9 @@ def _read_filings(path: Path) -> Iterator[tuple[_FilingScope, dict[str, object]]
 class FinancialSupplements:
     """Index reviewed filings and field corrections."""
 
-    def __init__(self, root: Path, announcement_fields: dict[str, str], *, issuers: Path | None = None):
+    def __init__(self, root: Path, announcement_fields: dict[str, str], *, issuers: Path | None = None,
+                 recovered: bool = False):
+        self.recovered = RecoveredFilings(root / 'recovered') if recovered else None
         self._aliases: list[tuple[int, int, int]] = []
         self._fields: dict[tuple[str, str], pd.DataFrame] = {}
         self._vendor_exclusions: dict[tuple[str, str], set[tuple[int, int, int]]] = {}
@@ -212,6 +215,8 @@ class FinancialSupplements:
     def replay_inputs(self) -> dict[str, str]:
         """Snapshot the loaded PIT inputs, excluding editorial changes to citations."""
         result = {'aliases': json.dumps(sorted(self._aliases))}
+        if self.recovered is not None:
+            result.update(self.recovered.inputs)
         for (table, field), frame in self._fields.items():
             columns = ['secid', 'end_date', 'ann_date', field]
             for code, period, day, value in frame[columns].itertuples(index=False, name=None):
@@ -266,6 +271,8 @@ class FinancialSupplements:
 
     def events(self, table: str, quarters: tuple[int, ...]) -> list[int]:
         dates = [listed for _, _, listed in self._aliases]
+        if self.recovered is not None:
+            dates.extend(self.recovered.events(table, quarters))
         for (source, _), frame in self._fields.items():
             if source == table:
                 dates.extend(frame.loc[frame.end_date.isin(quarters), 'ann_date'].tolist())

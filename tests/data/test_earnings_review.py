@@ -16,6 +16,8 @@ __all__ = []
 
 class EarningsReviewTest(TestCase):
     def setUp(self):
+        # These fixtures supply the entire historical universe for the period.
+        self.enterContext(fin.financial_replay_v2_inputs())
         self.common = dict(secid=688135, ts_code='688135.SH', end_date=20200630, report_type='1',
                            comp_type='1', update_flag='1', f_ann_date=20201022)
         self.filing = dict(self.common, total_profit=30821372.01, fin_exp_int_exp=1844459.39,

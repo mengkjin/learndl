@@ -101,6 +101,8 @@ def _events(access: fin.FDataAccess, period: int, ids: tuple[int, ...], field: s
         extra = access.supplements.field_rows(access.SINGLE_TYPE, field, (period,))
         if not extra.empty:
             days.update(map(int, extra.loc[extra.secid.isin(ids), 'ann_date']))
+    if access.supplements is not None and access.supplements.recovered is not None:
+        days.update(access.supplements.recovered.events(access.SINGLE_TYPE, (period,), ids))
     return days
 
 
@@ -139,6 +141,8 @@ def review_disclosure(table: str, field: str, secid: int, period: int, day: int)
     if transition:
         dates.add(transition[2])
     if supplements is not None:
+        if supplements.recovered is not None:
+            dates.update(supplements.recovered.events(table, (period,), ids))
         extra = supplements.field_rows(table, source, (period,))
         if not extra.empty:
             dates.update(map(int, extra.loc[extra.secid.isin(ids), 'ann_date']))

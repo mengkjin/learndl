@@ -46,6 +46,8 @@ class FreeCashFlowTest(unittest.TestCase):
         self.assertTrue(pd.isna(free_cash_flow(self.cash, self.income.assign(income_tax=51.)).at[1, 'fcff']))
 
     def test_inventisbio_applies_reviewed_interest_and_tax_at_disclosure(self):
+        # Keep the original single-issuer fixture independent of other published statements.
+        self.enterContext(fin.financial_replay_v2_inputs())
         period, disclosed, secid = 20210331, 20220706, 688382
         filing = dict(secid=secid, ts_code='688382.SH', update_flag='1', report_type='1', comp_type='1',
                       f_ann_date=disclosed)

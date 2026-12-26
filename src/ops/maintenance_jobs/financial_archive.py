@@ -182,11 +182,11 @@ def publish_pending(shared: Path, host: str) -> None:
 @contextmanager
 def replay_conflict_archive():
     """Keep the durable producer separate from the network and the ordinary PIT log."""
-    from src.data.loader.financial_data import financial_conflict_recorder
+    from src.data.loader.financial_data import financial_conflict_recorder, financial_replay_v2_inputs
     from src.ops.factor_replay_worker import replay_identity
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(folder / 'conflicts.sqlite', timeout=30)) as db:
+    with financial_replay_v2_inputs(), closing(sqlite3.connect(folder / 'conflicts.sqlite', timeout=30)) as db:
         journal = _Journal(db, asdict(replay_identity('financial')))
         token = _ACTIVE.set(journal)
         try:

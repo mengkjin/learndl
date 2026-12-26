@@ -22,6 +22,8 @@ __all__ = ['DisclosureTest', 'SessionSamplingTest', 'EnterpriseValueTest', 'ApmT
 
 class DisclosureTest(unittest.TestCase):
     def setUp(self):
+        # These mocked panels specify the entire universe.
+        self.enterContext(fin.financial_replay_v2_inputs())
         self.raw = pd.DataFrame(
             [(1, 20231231, 20240425, '1', 10.),
              (1, 20231231, 20240802, '0', 14.),

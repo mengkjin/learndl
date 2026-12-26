@@ -22,6 +22,10 @@ def _rows(periods, values, field='revenue', secid=1, *, announced=None, flag: in
 
 
 class FinancialHistoryGapsTest(unittest.TestCase):
+    def setUp(self):
+        # Use just the fixture securities plus the existing JSON reviews.
+        self.enterContext(fin.financial_replay_v2_inputs())
+
     def test_only_estimate_after_right_anchor_and_replace_with_real_versions(self):
         raw = _rows([20240331, 20240630, 20240930, 20240630, 20240630],
                     [20., np.nan, 100., 62., 65.], announced=[20240401, 20240801, 20241001, 20241015, 20241101])

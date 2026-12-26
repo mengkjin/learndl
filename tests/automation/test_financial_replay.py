@@ -704,7 +704,7 @@ class ReplayTest(unittest.TestCase):
                  'indicator/invest_capital/920489/20211231/20260131',
                  'indicator/invest_capital/920249/20211231/20220428')
         inputs = {key: value for key, value in delta.INDI.supplements.replay_inputs().items()
-                  if not key.startswith(later)}
+                  if not key.startswith(later) and not key.endswith('/recovered')}
         self.assertIsNotNone(delta._v2_inputs(inputs))
         extra = ('indicator/eps/920152/', 'indicator/gross_margin/874519/', 'indicator/profit_dedt/920152/',
                  'indicator/profit_dedt/920249/', 'indicator/profit_dedt/920489/')

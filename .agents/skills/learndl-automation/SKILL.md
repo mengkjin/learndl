@@ -27,7 +27,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
   Only financial_history_replay_v2 is active. Keep both earlier ledgers
-  intact for historical checks. Inspect pit_review raw rows, blocked_days,
+  intact for historical checks. Keep the coordinator and workers on the
+  pre-Feather inputs for v2. Verify recovered statements separately after
+  completion. Inspect pit_review raw rows, blocked_days,
   scope/boundary_counts and the frozen inventory before accepting results.
   Compare universe_errors with values within the same revision. Match the
   server conflicts.sqlite high water mark to the Mac pages and use

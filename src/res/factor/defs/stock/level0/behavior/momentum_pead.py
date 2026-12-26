@@ -62,12 +62,13 @@ class PeadCalculator(Base.BoundLogger):
         with _pead_lock_keeper:
             lock = _pead_locks[date]
         with lock:
-            return cls._for_date(date, uses_frozen_financial_replay())
+            filings = DATAVENDOR.IS.supplements
+            return cls._for_date(date, uses_frozen_financial_replay(), filings is not None and filings.recovered is not None)
 
     @classmethod
     @lru_cache(maxsize=2)
-    def _for_date(cls, date: int, _frozen_formula: bool) -> PeadCalculator:
-        """Share quotes only between queries with the same date and formula."""
+    def _for_date(cls, date: int, _frozen_formula: bool, _recovered: bool) -> PeadCalculator:
+        """Share quotes only between queries with the same date, formula and disclosure set."""
         return cls(date)
 
     def calc_ann_cal(self):

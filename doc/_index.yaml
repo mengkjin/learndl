@@ -169,6 +169,8 @@
     - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py
     - src/data/loader/financial_supplements.py
+    - src/data/loader/financial_recovery.py
+    - tests/data/test_financial_recovery.py
     - src/data/loader/financial_review.py
     - tests/data/test_financial_conflict_policy.py
     - src/data/download/tushare/basic/financial_versions.py

@@ -135,6 +135,15 @@
 
 读取器在首次使用财务补充时将文件读入内存，并在进程内缓存。整行补充按表和 `end_date` 追加到对应的原始报告期切片。字段级补充先按表和字段查找，再按查询所需的报告期筛选，随后参与 PIT 版本选择。文件归档粒度只影响维护，`end_date` 决定记录属于哪个报告期，`ann_date` 决定该版本从哪天可见。参见[财务数据管线](../modules/data_pipeline.md#financial-statement-singletons-loaderfinancial_datapy)。
 
+### Feather 历史披露补充
+
+[recovered](../../.resources/default_data/supplement/financial/recovered/) 保存利润表、资产负债表和现金流量表的历史版本。三份同名 Feather 沿用原表列，`evidence.feather` 按表、证券、报告期、可用日和字段保存金额、原件定位、摘要与取值说明。文件一起交付。加载时核对逐值证据、公布日期、唯一键和互不重叠的版本区间。来源材料留在本机取证目录。不要将隔离目录或研究推算文件复制进来。
+
+1. 表内 `ann_date` 为已核实的公布日，`f_ann_date` 为最早可用的日历日。本批仅按日期取证，次日才启用。证据表 `stop_exclusive` 为失效首日，0 表示尚未见接替版。新接替版从自己的可用日开始。历史代码按原披露留在 `ts_code`，查询中的证券切换仍由发行人映射处理。
+2. 只在该证券、该报告期已有首版前补空档。原表提前补回时，同日及以后的恢复候选让位。缺少后版的机器也执行已知失效日。普通查询仅加入已取证字段，同版多字段计算仍按原有合并表条件取值。保留 JSON 修正、空值覆盖、撤回和冲突保护。恢复行的类型和标记是整理后的标签，不得用于裁定供应商候选。
+3. 本批 125 个表项中，93 个较早版本及另两份期间更新版入库，共 95 行、3,156 个字段值。7 个一日区间按次日可用规则已无空档，19 个维持原表日期。5 个隔离首版、1 个部分披露和研究用 EBIT、EBITDA 均未启用。002018 仅纳入后续的更新版。600078 于 2021-07-07 从第一版切至期间更新版。11 个未见后版的表项需继续跟踪。
+4. 日常查询和 v2 在同一进程内分别使用各自的观察缓存。v2 主进程与计算进程沿用原输入指纹、阶段和回执。不得用 v2 完成回执验收 Feather 的下游影响。完成后按披露区间对照两套查询，结合滚动窗口、证券切换和实际差异另行确定因子、风险、统计及训练块的补算范围。当前提交不启动重算。
+
 ### 文件和字段
 
 - 路径为 `.resources/default_data/supplement/financial/<table>/<secid>.json`。表目录取 `balance`、`income`、`cashflow` 或 `indicator`，文件名使用项目整数 `secid`。整理和新增都在对应证券的 `filings` 数组内完成，按 `end_date`、`ann_date` 升序。一个表、证券、报告期和 PIT 可用日只允许一条记录，同次披露修正多个字段时写在同一个 `fields` 中。
@@ -142,7 +151,7 @@
 - 优先使用 `fields` 做字段级修正。每个字段必须有有限的数值 `value`，或使用前述两个缺失标记之一。字段级修正由加载器赋予优先级 `99`。每个修正都要有 `source`，可在同一披露内共用，也可按字段分别填写。新记录须提供可复核的原始披露定位、取值或计算依据。若不同字段的公开时间证据不同，可分别记录 `published_at`，并检查所用可用日对每个字段都成立。
 - 只有需要补齐整份原始披露且已核实整行时才使用 `row`。它与 `fields` 二选一。行内 `secid`、`end_date` 及实际公告日期列须匹配 `scope`。财务三表对应 `f_ann_date`，指标表对应 `ann_date`。行内填整数 `update_flag: 99`，保留原公告的 `ts_code`。
 - 数据商把已核实错误的候选挂在错误日期，且普通版本选择仍会使其提前出现或覆盖正确修正时，在对应字段的 `vendor_ann_dates` 列出原供应商日期，并在 `source` 写明排除依据。排除仅作用于该表、证券、报告期、字段和列出的日期，但会排除该日该字段的所有供应商候选，因此先核实正确版本已被保留或补回。同日能靠字段修正确认时，优先使用修正本身。供应商原始分区始终保留。
-- 仓库只维护上述 JSON 布局。单披露旧 JSON 和 `fields.csv` 由当前读取器兼容。迁移时随新版读取器发布，旧布局中的同一条记录须随迁移移除，避免重复载入。
+- 人工字段修正仍维护上述 JSON 布局。单披露旧 JSON 和 `fields.csv` 由当前读取器兼容。迁移时随新版读取器发布，旧布局中的同一条记录须随迁移移除，避免重复载入。
 
 昆工科技的 `ocfps` 在首次披露及 2026 年重述时分别生效，相关报告期和披露可用日都在同一份证券文件里。安达科技使用招股材料里的 2022 年三季度合并资产与负债复算三个杠杆字段，并逐字段排除误挂在 2023 年三季报日期的候选。可参照[昆工科技补充](../../.resources/default_data/supplement/financial/indicator/920152.json)、[安达科技补充](../../.resources/default_data/supplement/financial/indicator/920809.json)和[完整资产负债表补充](../../.resources/default_data/supplement/financial/balance/600816.json)。
 
@@ -152,7 +161,7 @@
 2. 比对原始分区和 PIT 查询结果。仅整理文件布局时，比对迁移前后的完整记录、字段排除和可用事件，已存产物只在输入或输出实际变化时才需要回放。运行财务补充和维护回归。
 
    ```bash
-   .venv/bin/python -m unittest tests.data.test_financial_supplements tests.data.test_free_cash_flow tests.data.test_financial_reconciliation tests.data.test_earnings_review tests.automation.test_financial_replay
+   .venv/bin/python -m unittest tests.data.test_financial_supplements tests.data.test_financial_recovery tests.data.test_free_cash_flow tests.data.test_financial_reconciliation tests.data.test_earnings_review tests.automation.test_financial_replay tests.automation.test_parallel_factor_replay
    ```
 
 3. 2026-12-19 的 `income_review` 单独比对受影响的 13 个存量因子，复用既有回放任务和写入回执。独立自算字段按查询生成，现有估值因子保留供应商定义。

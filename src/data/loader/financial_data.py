@@ -43,7 +43,7 @@ from .free_cash_flow import (
 
 __all__ = [
     'INDI' , 'BS' , 'CF' , 'IS' , 'FINA' , 'FinData' , 'DiffMethod', 'QtrMethod', 'financial_observation_cache',
-    'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay',
+    'strict_financial_history', 'frozen_financial_replay', 'uses_frozen_financial_replay', 'financial_replay_v2_inputs',
     'uses_strict_financial_history', 'financial_disclosure_blocked', 'prior_financial_selection', 'financial_conflict_context',
     'financial_conflict_recorder', 'mask_unresolved_latest', 'financial_change', 'report_free_cash_coverage',
 ]
@@ -68,6 +68,7 @@ _LATEST_PERIODS = 'financial_latest_periods'
 _TRACE_LATEST_PERIODS: ContextVar[bool] = ContextVar('trace_financial_latest_periods', default=False)
 _LEGACY_HISTORY: ContextVar[bool] = ContextVar('legacy_financial_history', default=False)
 _FROZEN_REPLAY: ContextVar[bool] = ContextVar('frozen_financial_replay', default=False)
+_V2_INPUTS: ContextVar[bool] = ContextVar('financial_replay_v2_inputs', default=False)
 _SELECTION: ContextVar[str] = ContextVar('financial_selection', default='current')
 
 
@@ -198,6 +199,9 @@ def _resolve_pit_tie(candidates: pd.DataFrame, visible: pd.DataFrame) -> pd.Data
                 candidates = match
     if 'comp_type' in candidates and candidates['comp_type'].nunique(dropna=False) > 1:
         earlier = visible.loc[visible.ann_date.lt(candidates.ann_date.iloc[0])]
+        if '_until' in earlier:
+            # Recovered metadata is normalized, never independent evidence for resolving vendor ties.
+            earlier = earlier.loc[earlier['_until'].isna()]
         if 'ts_code' in candidates and candidates.ts_code.nunique(dropna=False) == 1:
             earlier = earlier.loc[earlier.ts_code.eq(candidates.ts_code.iloc[0])]
         earlier = earlier.loc[earlier.ann_date.eq(earlier.ann_date.max())]
@@ -267,7 +271,9 @@ def _latest_filings(rows: pd.DataFrame, date: int) -> tuple[pd.DataFrame, pd.Dat
         rows = FDataAccess.supplements.alias(rows, date)
     if '_flag' not in rows:
         rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1))
-    latest = rows.loc[rows.ann_date.eq(rows.groupby(_PIT_KEYS, sort=False).ann_date.transform('max'))]
+    # Expired values still establish that a later blank superseded a number.
+    active = rows.loc[~rows['_until'].between(1, date)] if '_until' in rows else rows
+    latest = active.loc[active.ann_date.eq(active.groupby(_PIT_KEYS, sort=False).ann_date.transform('max'))]
     latest = latest.loc[latest['_flag'].eq(latest.groupby(_PIT_KEYS, sort=False)['_flag'].transform('max'))]
     return rows, latest
 
@@ -530,7 +536,7 @@ class FDataAccess(DateDataAccess):
     DEFAULT_YOY_METHOD : YoyMethod = 'ttm'
     @class_property
     def supplements() -> FinancialSupplements | None:
-        return _reviewed_filings()
+        return _reviewed_filings(not (_V2_INPUTS.get() or _FROZEN_REPLAY.get()))
 
     def data_loader(self , date , data_type):
         """Load a single-date slice for ``data_type`` without NA column checking."""
@@ -549,9 +555,15 @@ class FDataAccess(DateDataAccess):
         recent per-secid rows indexed by ``(secid, end_date)``.
         """
         assert self.SINGLE_TYPE , 'SINGLE_TYPE must be set'
-        ann_dt = self.gets(CALENDAR.qe_trailing(date , latest_n + 5 , 0) , self.SINGLE_TYPE , ['secid' , self.ANN_DATA_COL]).\
+        quarters = CALENDAR.qe_trailing(date, latest_n + 5, 0)
+        ann_dt = self.gets(quarters, self.SINGLE_TYPE, ['secid', self.ANN_DATA_COL]).\
             rename(columns = {self.ANN_DATA_COL : 'ann_date'}).dropna(subset = ['ann_date']).reset_index(drop = False).\
-            astype({'end_date':int , 'ann_date':int}).sort_values(['end_date' , 'ann_date']).drop_duplicates(['secid' , 'end_date'])
+            astype({'end_date':int , 'ann_date':int})
+        if self.supplements is not None and self.supplements.recovered is not None:
+            recovered = self.supplements.recovered.filings(self.SINGLE_TYPE, tuple(map(int, quarters)))
+            if not recovered.empty:
+                ann_dt = pd.concat([ann_dt, recovered[[*_PIT_KEYS, 'ann_date']]], ignore_index=True)
+        ann_dt = ann_dt.sort_values(['end_date', 'ann_date']).drop_duplicates(_PIT_KEYS)
         if self.supplements is not None:
             ann_dt = self.supplements.alias(ann_dt, date).drop_duplicates(_PIT_KEYS)
         ann_dt['td_backward'] = CALENDAR.tds(ann_dt['ann_date'] , backward = True)
@@ -1190,6 +1202,43 @@ FINA = FinancialDataAccess()
 _STATEMENTS = {'balance': BS, 'cashflow': CF, 'income': IS}
 
 
+def _fill_filing_gaps(access: FDataAccess, table: str, quarters: tuple[int, ...], rows: pd.DataFrame,
+                      field: str = '') -> pd.DataFrame:
+    """Offer recovered disclosures only before the first existing version, including nulls and ties."""
+    supplements = access.supplements
+    if supplements is None or supplements.recovered is None:
+        return rows
+    extra = supplements.recovered.filings(table, quarters)
+    if extra.empty:
+        return rows
+    if field:
+        if field == 'core_rd_exp':
+            included = (extra.end_date.lt(20180930) & extra.comp_type.eq('1')
+                        & extra.admin_exp.notna() & extra.total_cogs.notna() & extra.rd_exp.isna())
+            extra = extra.assign(core_rd_exp=extra.rd_exp.mask(included, 0.))
+        if field not in extra:
+            return rows
+        extra = extra.loc[extra[field].notna(), [*_PIT_KEYS, 'ann_date', '_flag', 'ts_code', 'comp_type', field, '_until']]
+    else:
+        extra = extra.loc[extra.comp_type.eq('1'), [*rows.columns, '_until']]
+    if extra.empty:
+        return rows
+    if rows.empty:
+        return extra.reset_index(drop=True)
+    # Match both codes of transferred issuers without changing the as-of output code.
+    codes = set(extra.secid)
+    for code, period in extra[_PIT_KEYS].itertuples(index=False, name=None):
+        if pair := supplements.issuer_transition(code, period):
+            codes.update(pair[:2])
+    existing = rows.loc[rows.secid.isin(codes), [*_PIT_KEYS, 'ann_date']]
+    if not existing.empty:
+        first = supplements.alias(existing, 99991231).groupby(_PIT_KEYS).ann_date.min()
+        keys = pd.MultiIndex.from_frame(supplements.alias(extra, 99991231)[_PIT_KEYS])
+        cutoff = first.reindex(keys).fillna(99991231).to_numpy()
+        extra = extra.loc[extra.ann_date.to_numpy() < cutoff]
+    return rows if extra.empty else pd.concat([rows, extra], ignore_index=True)
+
+
 def _prepare_filings(
     access: FDataAccess, quarters: tuple[int, ...], table: str, field: str, *, missing_field_ok: bool = False,
 ) -> pd.DataFrame:
@@ -1199,7 +1248,7 @@ def _prepare_filings(
     extra = extra.rename(columns={source: field})
     raw = access.gets(list(quarters), table, rename_date_key='end_date')
     if raw.empty or (missing_field_ok and field not in raw):
-        return extra
+        return _fill_filing_gaps(access, table, quarters, extra, field)
     if source != field:
         # Before separate presentation, administrative expenses included R&D.
         # This adjustment applies only to the incremental cost in core profit.
@@ -1225,6 +1274,9 @@ def _prepare_filings(
     rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
             .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
     rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
+    if not extra.empty:
+        rows = pd.concat([rows, extra], ignore_index=True)
+    rows = _fill_filing_gaps(access, table, quarters, rows, field)
     exclusions = ()
     if supplements is not None:
         kept = supplements.exclude_vendor_fields(table, source, rows)
@@ -1232,8 +1284,6 @@ def _prepare_filings(
             dropped = rows.loc[rows.index.difference(kept.index), [*_PIT_KEYS, 'ann_date']]
             exclusions = tuple(dropped.itertuples(index=False, name=None))
         rows = kept
-    if not extra.empty:
-        rows = pd.concat([rows, extra], ignore_index=True)
     if exclusions:
         rows.attrs[_EXCLUDED_DATES] = exclusions
     return rows
@@ -1244,7 +1294,8 @@ def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -
     evidence = INCOME_EVIDENCE if fields == INCOME_FIELDS else ()
     columns = ['secid', 'end_date', 'ann_date', '_flag', 'ts_code', *fields, *evidence]
     if raw.empty:
-        return pd.DataFrame(columns=columns).astype(dict.fromkeys((*fields, *evidence), 'float64'))
+        rows = pd.DataFrame(columns=columns).astype(dict.fromkeys((*fields, *evidence), 'float64'))
+        return _fill_filing_gaps(access, access.SINGLE_TYPE, (period,), rows)
     raw = raw.loc[raw.comp_type.astype(str).eq('1') & raw.report_type.astype(str).eq('1')]
     rows = raw.assign(end_date=period, ann_date=raw[access.ANN_DATA_COL],
                       _flag=pd.to_numeric(raw['update_flag'], errors='coerce').fillna(-1))
@@ -1252,6 +1303,7 @@ def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -
     for field in ('ann_date', *fields, *evidence):
         rows[field] = pd.to_numeric(rows[field], errors='coerce')
     rows = rows.dropna(subset=['ann_date']).astype({'ann_date': int})
+    rows = _fill_filing_gaps(access, access.SINGLE_TYPE, (period,), rows)
     if access.supplements is not None:
         for field in fields:
             valid = access.supplements.exclude_vendor_fields(access.SINGLE_TYPE, field, rows)
@@ -1457,6 +1509,18 @@ def prior_financial_selection(*, server: bool = False):
     finally:
         _observation_cache.reset(cache)
         _SELECTION.reset(token)
+
+
+@contextmanager
+def financial_replay_v2_inputs():
+    """Keep the active replay on its pre-recovery statements, including nested observation caches."""
+    token = _V2_INPUTS.set(True)
+    cache = _observation_cache.set(None)
+    try:
+        yield
+    finally:
+        _observation_cache.reset(cache)
+        _V2_INPUTS.reset(token)
 
 
 @contextmanager
@@ -1749,12 +1813,13 @@ class FinData:
         return val
 
 
-@lru_cache(maxsize=1)
-def _reviewed_filings() -> FinancialSupplements:
+@lru_cache(maxsize=2)
+def _reviewed_filings(recovered: bool = True) -> FinancialSupplements:
     """Load reviewed filings when a financial query first needs them."""
     default_data = PATH.resource / 'default_data'
     return FinancialSupplements(
         default_data / 'supplement' / 'financial',
         {access.SINGLE_TYPE: access.ANN_DATA_COL for access in (BS, IS, CF, INDI)},
         issuers=default_data / 'mapping' / 'financial' / 'issuer_history.csv',
+        recovered=recovered,
     )

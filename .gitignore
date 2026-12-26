@@ -36,6 +36,7 @@ __old_version__/
 *.npy
 *.npz
 *.feather
+!/.resources/default_data/supplement/financial/recovered/*.feather
 *.parquet
 *.tar
 *.backed
