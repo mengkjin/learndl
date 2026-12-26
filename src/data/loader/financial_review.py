@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import financial_data as fin
+from .financial_earnings import earnings_review
 from .financial_reconciliation import DEPRECIATION, EARNINGS_EVIDENCE, statement_for, _same_disclosure
 from .free_cash_flow import CASH_FIELDS, INCOME_FIELDS, free_cash_flow
 
@@ -150,6 +151,10 @@ def review_disclosure(table: str, field: str, secid: int, period: int, day: int)
     # Keep the historical status comparable while recording later changes
     # in protection independently, including changes to opening capital.
     original = dates | {_previous(date) for date in dates}
+    if table == 'income' and field in ('ebit', 'ebitda'):
+        start = earnings_review().effective.get(f'{table}/{field}/{secid}/{period}/{day}')
+        if start is not None:
+            dates.add(start)
     if (table, field) in {('income', 'ebit'), ('income', 'ebitda'), ('indicator', 'roic'),
                           ('indicator', 'invest_capital'), ('indicator', 'cash_ratio')}:
         events = _events(access, period, ids) | _dependencies(table, field, secid, period, ids)

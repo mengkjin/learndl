@@ -35,6 +35,14 @@ class ReplayArchiveTest(unittest.TestCase):
         self.journal = archive._Journal(self.db, {'commit': 'current'})
         self.remote = self.root / 'runtime' / task_key('server') / archive.REPLAY_REVISION
 
+    def test_known_profit_conflict_reopens_only_from_approved_boundary(self):
+        key = 'income/ebit/1205/20171231/20210114'
+        with patch.object(self.journal, '_classify', return_value='known'):
+            for day, status in ((20210512, 'known'), (20210513, 'reopened')):
+                self.assertEqual(self.journal.conflict(key, ('1', '2'), 'ebitev_ttm', day, day, pd.DataFrame()),
+                                 status)
+        self.assertEqual(self.journal.known_hits, 1)
+
     def test_only_unchanged_reviewed_blocks_are_summarized_across_resume(self):
         key = 'income/ebit/42/20201231/20210401'
         self.journal.identity.update(dirty=False, inputs='same')

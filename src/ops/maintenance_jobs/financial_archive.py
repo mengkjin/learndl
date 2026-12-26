@@ -118,6 +118,12 @@ class _Journal:
         if not day or not factor:
             return None
         reason = self._classify(key, values, int(asof))
+        if reason == 'known' and key.startswith(('income/ebit/', 'income/ebitda/')):
+            from src.data.loader.financial_earnings import earnings_review
+
+            start = earnings_review().effective.get(key)
+            if start is not None and asof >= start:
+                return 'reopened'
         if reason == 'known':
             self.known_keys.add(key)
             self.known_hits += 1

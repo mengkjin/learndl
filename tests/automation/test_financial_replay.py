@@ -579,6 +579,40 @@ class ReplayTest(unittest.TestCase):
             resumed = delta.priority_plan(following, anchor, self.guard, values, contract=job._HISTORY_CONTRACT)
         self.assertIn('ebitev_ttm/20201231', resumed['reused'])
 
+    def test_profit_recheck_resumes_only_previously_completed_affected_dates(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='active', scoped=True)
+        name = 'ebitev_ttm'
+        values = {name: [20130101, 20200102, 20200103, 20200106], 'liab_equ': [20200102]}
+        for key in ('ebitev_ttm/20130101', 'ebitev_ttm/20200102', 'ebitev_ttm/20200103', 'liab_equ/20200102'):
+            ledger.mark('values', key, False)
+        ledger.mark('universe_verified', 'ebitev_ttm/20200102')
+        targets = job._earnings_rechecks(ledger, values)
+        self.assertEqual(targets, {'ebitev_ttm/20200102', 'ebitev_ttm/20200103'})
+        ledger.mark('values', 'ebitev_ttm/20200106')
+        with patch.object(job, '_repair', side_effect=[None, InterruptedError]) as repair:
+            with self.assertRaises(InterruptedError):
+                job._compare(ledger, self.guard, [name], values, {name: Mock()},
+                             recheck=targets, verified_stage=job._EARNINGS_SCOPE)
+            self.assertEqual([call.args[2] for call in repair.call_args_list], [20200102, 20200103])
+        self.assertEqual(job._earnings_rechecks(ledger, values), {'ebitev_ttm/20200103'})
+        self.assertEqual(len(ledger.receipts('values')), 5)
+        ledger.mark('scope', job._EARNINGS_SCOPE, {'digest': 'different', 'items': []})
+        with self.assertRaisesRegex(RuntimeError, 'inputs changed'):
+            job._earnings_rechecks(ledger, values)
+
+    def test_profit_disclosures_resume_without_replacing_the_baseline(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='active', scoped=True)
+        key = 'income/ebit/1205/20171231/20210114'
+        ledger.mark('disclosures', key, {'status': 'blocked'})
+        receipt = {'pit': {'20210513': {'values': {'ebit': 12.}}}}
+        with (patch.object(job, 'earnings_review', return_value=SimpleNamespace(effective={key: 20210513})),
+              patch.object(job, 'review_disclosure', return_value=receipt) as review):
+            job._review_earnings(ledger)
+            job._review_earnings(ledger)
+        review.assert_called_once_with('income', 'ebit', 1205, 20171231, 20210114)
+        self.assertEqual(ledger.read('earnings_disclosures_20261226', key), receipt)
+        self.assertEqual(ledger.read('disclosures', key), {'status': 'blocked'})
+
     def test_full_replay_inherits_no_prior_stage_namespaces(self):
         task = next(j for j in _continuous() if j.identity == 'financial_history_replay')
         reports = object.__new__(job.StageReports)

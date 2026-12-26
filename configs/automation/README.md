@@ -259,6 +259,12 @@ before sealing. Unchanged dates retain their existing receipts.
 Idle worklist training also limits concurrency. Live resident memory is
 included before the first completed date.
 
+For v0.8.10 keep the active v3 ledger and inventory. At the first values
+resume, verify the independent [earnings review](../../doc/workflows/financial_pit_review.md#earnings-20261226)
+and the coordinator and worker `earnings` fingerprints. Check the frozen
+profit dates against the new per-date receipts before accepting downstream
+outputs. A previously sealed values stage without that scope requires review.
+
 Task Center shows dated ranges, estimated remaining work, throughput and
 observed worker memory peaks when it receives a safe checkpoint. Stage logs
 also record timing coverage, range estimates and drain latency. Use durable

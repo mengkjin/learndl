@@ -20,6 +20,8 @@ from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
 from src.data.loader import DATAVENDOR, financial_observation_cache
 from src.data.loader.financial_data import financial_conflict_context, frozen_financial_replay
+from src.data.loader.financial_earnings import earnings_review
+from src.data.loader.financial_review import review_disclosure
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
@@ -234,7 +236,7 @@ def _universe_inputs(factor, day):
 
 
 def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[str] = False, covered=(),
-             targets=None, pending=None, recheck=(), parallel=True, focus=()):
+             targets=None, pending=None, recheck=(), parallel=True, focus=(), verified_stage='universe_verified'):
     # Only known pre-publication universe errors can be isolated. In particular,
     # a writer error, a pause or a programming error must unwind immediately.
     pending = set() if pending is None else pending
@@ -275,7 +277,7 @@ def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[
             blocked.add(item)
             return False
         if item in recheck:
-            ledger.mark('universe_verified', item)
+            ledger.mark(verified_stage, item)
         count += 1
         show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
         progress(guard, count, f'{count}/{len(items)} factor dates compared')
@@ -613,6 +615,44 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
     )}
 
 
+_EARNINGS_SCOPE = 'earnings_20261226'
+
+
+def _earnings_rechecks(book: Repair, values: dict[str, list[int]]) -> set[str]:
+    """Freeze only previously completed profit dates, before comparing any new ones."""
+    review = earnings_review()
+    plan = book.read('scope', _EARNINGS_SCOPE)
+    if plan is None:
+        completed = book.receipts('values')
+        start = min(review.effective.values())
+        items = sorted(f'{name}/{day}' for name in EARNINGS_FACTORS.intersection(values)
+                       for day in values[name] if day >= start and f'{name}/{day}' in completed)
+        plan = {'digest': review.digest, 'items': items}
+        book.mark('scope', _EARNINGS_SCOPE, plan)
+    if plan['digest'] != review.digest:
+        raise RuntimeError('Reviewed earnings inputs changed during replay')
+    return set(plan['items']).difference(book.receipts(_EARNINGS_SCOPE))
+
+
+def _review_earnings(book: Repair) -> None:
+    """Keep the original PIT baseline. Record the new listing boundary in a separate audit."""
+    stage_name = 'earnings_disclosures_20261226'
+    checked = book.receipts(stage_name)
+    starts = earnings_review().effective
+    for key in sorted(starts, key=lambda k: k.split('/')[3]):
+        if key in checked:
+            continue
+        book.guard(item=f'{stage_name}/{key}')
+        table, field, stock, period, day = key.split('/')
+        receipt = review_disclosure(table, field, int(stock), int(period), int(day))
+        book.mark(stage_name, key, receipt)
+        checked[key] = receipt
+    unresolved = [key for key, start in starts.items()
+                  if checked[key].get('pit', {}).get(str(start), {}).get('values', {}).get(key.split('/')[1]) is None]
+    Logger.info(f'PIT earnings review: {len(starts)} checked, {len(unresolved)} missing at effective boundary, '
+                f'sample={unresolved[:5]}. Pending downstream acceptance.', vb_level=0)
+
+
 def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
     """One pass over all financial factor partitions and each dependent publication."""
     from .financial_conflicts import audit_baseline
@@ -632,14 +672,27 @@ def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
         names = groups[phase]
 
         def verify(book):
+            recheck = set()
+            if phase == 'values' and EARNINGS_FACTORS.intersection(names):
+                recheck = _earnings_rechecks(book, values)
+                _review_earnings(book)
             with existing_factor_inputs():
-                return _compare(book, guard, names, values, factors, allow_create=gaps, pending=pending)
+                return _compare(book, guard, names, values, factors, allow_create=gaps, pending=pending,
+                                recheck=recheck, verified_stage=_EARNINGS_SCOPE)
 
         return run_stage(phase, verify)
 
     for phase in ('values', 'components', 'composite'):
         if not compare(phase):
             return 'waiting on data', f'{phase}: {len(pending)} pending factor dates, sample={sorted(pending)[:5]}'
+        if phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
+            book = ledger_for(phase)
+            plan = book.read('scope', _EARNINGS_SCOPE)
+            review = earnings_review()
+            if (not plan or plan['digest'] != review.digest
+                    or set(plan['items']).difference(book.receipts(_EARNINGS_SCOPE))
+                    or review.effective.keys() - book.receipts('earnings_disclosures_20261226').keys()):
+                raise RuntimeError('Sealed factor receipts predate the earnings review. Check the replay scope.')
     _risk_stages(guard, run_stage, ledger_for, inherit_legacy=False, full_through=through)
     DATAVENDOR.RISK.clear_all()
     regressions = ledger_for('exposure').read('scope', 'regression')

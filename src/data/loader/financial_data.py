@@ -31,6 +31,7 @@ from src.proj import CALENDAR, DB, Logger, PATH
 from src.data.util import INFO
 
 from .access import DateDataAccess
+from .financial_earnings import earnings_review, identify_profit_rows, reviewed_profit_row
 from .financial_reconciliation import (
     DEPRECIATION, EARNINGS_EVIDENCE, EARNINGS_START, calculated_earnings, corroborate_income,
     corroborated_values, indicator_candidates, statement_for, uses_period_end_shares,
@@ -329,6 +330,7 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
     for key, group in ties.groupby(_PIT_KEYS, sort=False):
         secid, end_date = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
         remaining = group
+        earlier = group
         if 'comp_type' in group or ('ts_code' in group and group.ts_code.nunique(dropna=False) > 1):
             earlier = rows.loc[rows.secid.eq(secid) & rows.end_date.eq(end_date)]
             remaining = _resolve_pit_tie(group, earlier)
@@ -351,6 +353,9 @@ def _select_pit_rows(rows: pd.DataFrame, val: str, date: int, table: str) -> pd.
                     indicator = evidence_for(INDI, end_date)
             remaining = corroborate_income(remaining, val, evidence, frozen=_original_rules(),
                                            prior=not _current_rules(), indicator=indicator, income=income)
+            if (_current_rules() and not _V2_INPUTS.get() and val in ('ebit', 'ebitda')
+                    and len(group) == len(remaining) == 2 and remaining[val].nunique(dropna=False) > 1):
+                remaining = reviewed_profit_row(remaining, val, date, earlier, evidence)
         if _current_rules() and (table, val) in STATEMENT_CHECKS and remaining[val].nunique(dropna=False) > 1:
             comparison = evidence_for(INDI, end_date) if table == 'income' else None
             remaining = corroborate_statement(remaining, val, evidence_for(_STATEMENTS[table], end_date),
@@ -1261,6 +1266,9 @@ def _prepare_filings(
         witnesses = (('admin_exp', 'sell_exp', 'fin_exp') if field in ('core_rd_exp', 'rd_exp')
                      else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
         if field in ('ebit', 'ebitda') and _current_rules():
+            if not _V2_INPUTS.get():
+                raw = identify_profit_rows(raw)
+                witnesses += ('_profit_row',)
             if 'ann_date' in raw and access.ANN_DATA_COL != 'ann_date':
                 raw = raw.rename(columns={'ann_date': 'vendor_ann_date'})
             witnesses += ('vendor_ann_date', 'fin_exp', 'fin_exp_int_exp', 'fin_exp_int_inc', 'forex_gain',
@@ -1770,6 +1778,11 @@ class FinData:
         events = disclosure(access, tuple(map(int, quarters)))
         if source == 'is' and field in ('computed_ebitda', 'ebit', 'ebitda'):
             events = np.union1d(events, disclosure(CF, tuple(map(int, quarters))))
+        if source == 'is' and field in ('ebit', 'ebitda') and _current_rules() and not _V2_INPUTS.get():
+            periods = set(quarters)
+            starts = [row.start for (_, period, day), row in earnings_review().decisions.items()
+                      if period in periods and field in row.fields and row.start > day]
+            events = np.union1d(events, np.asarray(starts, dtype=int))
         if source == 'is' and field in ('rd_exp', 'core_rd_exp'):
             events = np.union1d(events, disclosure(INDI, tuple(map(int, quarters))))
         if source == 'cf' and field in ('fcff', 'fcfe'):

@@ -25,6 +25,7 @@ class ReplayIdentity:
     commit: str
     dirty: bool | None
     inputs: str
+    earnings: str = ''
 
 
 def replay_identity(profile: Profile) -> ReplayIdentity:
@@ -32,9 +33,12 @@ def replay_identity(profile: Profile) -> ReplayIdentity:
     from src.proj import PATH
 
     inputs = ''
+    earnings = ''
     if profile in ('financial', 'formula', 'formula_minute'):
         from src.data.loader import INDI
+        from src.data.loader.financial_earnings import earnings_review
 
+        earnings = earnings_review().digest
         supplements = INDI.supplements
         if supplements is None:
             raise RuntimeError('Financial supplements unavailable for replay')
@@ -42,7 +46,7 @@ def replay_identity(profile: Profile) -> ReplayIdentity:
             raise RuntimeError('Full financial replay requires recovered Feather statements')
         inputs = sha256(json.dumps(supplements.replay_inputs(), sort_keys=True).encode()).hexdigest()
     launch = capture_launch(PATH.main)
-    return ReplayIdentity(launch['commit'], launch['dirty'], inputs)
+    return ReplayIdentity(launch['commit'], launch['dirty'], inputs, earnings)
 
 
 @dataclass(frozen=True)
