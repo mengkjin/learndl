@@ -154,6 +154,10 @@ def calc_adjprice(date : int, previous: pd.DataFrame | None = None) -> pd.DataFr
     if previous is None:
         previous = (DB.load('trade', 'adjprice', prev, vb_level='never')
                     if prev >= CALENDAR.calendar_start() else pd.DataFrame())
+    elif not previous.empty:
+        # Explicit panels bypass the DB reader's ticker mapping. Align before
+        # listing filters and halt carry without modifying the caller's panel.
+        previous = previous.assign(secid=DB.secid2secid(previous.secid))
     if (previous is None or previous.empty) and date != first_date():
         raise ValueError(f'Cannot calculate adjprice at {date}: previous trading day {prev} is missing')
     if previous is not None and not previous.empty:

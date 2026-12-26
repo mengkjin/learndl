@@ -1,4 +1,6 @@
 """Price repair fills missing predecessors; publication propagates revisions."""
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,8 @@ import pandas as pd
 from src.data.util.prices import adjusted as prices
 from src.proj import Dates
 from tests.calendar_fixture import historical_calendar
+
+__all__ = []
 
 
 class PriceChainTest(unittest.TestCase):
@@ -87,6 +91,19 @@ class PriceChainTest(unittest.TestCase):
         self.raw(20041231)
         with self.assertRaisesRegex(ValueError, 'previous trading day'):
             prices.calc_adjprice(20041231, previous=pd.DataFrame())
+
+    def test_explicit_predecessor_maps_old_ticker_before_halt_carry(self):
+        previous = self.raw(20250930, (837821, 600000), (10., 20.)).drop(columns='adjfactor')
+        self.raw(20251009, (920821,), (11.,))
+        adjusted = prices.calc_adjprice(20251009, previous=previous)
+        self.assertEqual(adjusted.set_index('secid').close.to_dict(), {920821: 11., 600000: 20.})
+        self.assertEqual(previous.secid.tolist(), [837821, 600000])
+
+    def test_explicit_predecessor_rejects_conflicting_mapped_prices(self):
+        previous = self.raw(20251009, (837821, 920821), (10., 11.)).drop(columns='adjfactor')
+        self.raw(20251010, (600000,), (20.,))
+        with self.assertRaisesRegex(ValueError, 'duplicate previous securities'):
+            prices.calc_adjprice(20251010, previous=previous)
 
     def test_revision_propagates_forward_and_concurrent_requests_skip(self):
         self.raw(20041230, (1,2), (10.,20.))

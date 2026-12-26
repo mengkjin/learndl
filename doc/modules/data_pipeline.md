@@ -286,6 +286,9 @@ security ID in historical factors, trades and filings while preserving the
 original source ticker. Check the old and new listing records before adding a mapping.
 
 Daily quote publication checks for duplicate securities after applying ticker aliases.
+When a historical rebuild passes the previous panel directly to `calc_adjprice`,
+the function maps its security IDs before filtering listings and carrying halted
+prices. Conflicting rows for one mapped ID still stop the calculation.
 For the 837821.BJ to 920821.BJ transition, the `market_ticker_alias` maintenance job
 checks the stale adjusted-price row against the last old-ticker session and verifies
 the current row against each session's source quote. It also checks the affected
