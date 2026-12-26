@@ -115,6 +115,8 @@ revision stable across code-only changes. Follow the [maintenance runbook](../..
 - For holding publication retries, check live identity and missing dates separately.
   Verify retained empty dates against the original block and frozen monthly slice.
   Check changed securities and values before acceptance.
+  Respect the [closed December 2026 holding review](../../../configs/automation/README.md#holding-review).
+  Only new failure or regression evidence warrants another investigation.
 - Nightly reporting uses one result per Beijing maintenance night, including
   missed windows. Both channels attach an offline HTML report to the archived
   MIME. Retry delivery from that original MIME.

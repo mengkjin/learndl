@@ -282,6 +282,8 @@ inputs and transfers outstanding statistics and blocks to the unified replay.
 Use `financial_history_replay` as the completion prerequisite for these derived outputs.
 When both repairs are eligible, the independent fund holding job runs before
 financial replay. Its existing retry deadline and stage receipts still apply.
+<a id="holding-review"></a>
+
 The separate fund holding job audits all expected historical dates for the
 12 holding factors, rewrites changed values, fills recoverable gaps, updates
 eligible daily and weekly statistics and refreshes existing `holding` fit and
@@ -298,6 +300,13 @@ coordinates. A missing live date still blocks publication. The older
 the original file identity and date sets before attributing a retry to a
 concurrent writer. Verify losses on both common and removed securities
 against source factors and eligible fund disclosures before acceptance.
+
+The December 2026 `holding_disclosures_v1` rebuild published 3,739 fit dates
+and 101 prediction dates. On December 26 the owner closed the separate review
+of the 926-date comparison without a manual audit of individual values.
+Keep the comparison as historical evidence. Do not reopen it in daily reports
+or schedule another rebuild based on those differences alone. Investigate
+new publication failures, lost coordinates or new evidence of incorrect values.
 
 The `market_ticker_alias` job verifies and removes the old 837821.BJ carry
 from the frozen adjusted-price and return-label partitions. Daily update
