@@ -17,7 +17,7 @@ class _PeriodFetcher(FinaFetcher):
         if date is None:
             raise ValueError('A report period is required')
         api = getattr(self.api, APIS[self.DB_KEY])
-        return fetch_snapshot(self.DB_KEY, int(date), lambda **kw: self.locked_fetch(api, **kw))
+        return fetch_snapshot(self.DB_KEY, int(date), lambda **kw: self.locked_fetch(api, **kw), keep_originals=True)
 
     @classmethod
     def update_missing(cls) -> Base.UpdateFlag:

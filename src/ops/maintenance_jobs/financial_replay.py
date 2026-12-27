@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
+from hashlib import sha256
 from itertools import chain
 import json
 import os
@@ -14,14 +15,16 @@ import numpy as np
 
 from src.ops.factor_replay import parallel_values, worker_limit
 from src.ops.factor_replay_worker import Value
+from src.ops.financial_version_replay import REVIEWED_REPLAY, check_factor_difference
 from src.ops.maintenance_stages import StageReports, bounds, namespace, progress, receipt_revisions, stage, stat_receipt_dates
 from src.ops.nightly_factor_repair import Repair, _factor_groups, _fingerprint, _INTRADAY, _stats
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import Checkpoint, show_progress
-from src.data.loader import DATAVENDOR, financial_observation_cache
+from src.data.loader import DATAVENDOR, INDI, financial_observation_cache
 from src.data.loader.financial_data import financial_conflict_context, frozen_financial_replay
-from src.data.loader.financial_earnings import earnings_review
+from src.data.loader.financial_earnings import earnings_baseline, earnings_review
 from src.data.loader.financial_review import review_disclosure
+from src.data.loader.financial_versions import active_financial_versions
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
 from src.data.update.custom.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
@@ -30,14 +33,14 @@ from src.res.factor.calculator import FactorCalculator
 from src.res.factor.calculator.factor_calc import existing_factor_inputs
 from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
 from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
-from .financial_archive import REPLAY_REVISION as _FULL_REVISION, replay_conflict_archive
+from .financial_archive import REPLAY_REVISION as _FULL_REVISION, issuer_additions, replay_conflict_archive
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
-from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, pending_rechecks, priority_plan, record_corrections
+from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, followup_windows, pending_rechecks, priority_plan, record_corrections
 from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['retired', 'run_full', 'run', 'run_history']
+__all__ = ['retired', 'run_full', 'run', 'run_history', 'run_reviewed']
 
 _REVISION = 'financial_replay_v1'
 _HISTORY_REVISION = 'financial_history_replay_v1'
@@ -236,7 +239,8 @@ def _universe_inputs(factor, day):
 
 
 def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[str] = False, covered=(),
-             targets=None, pending=None, recheck=(), parallel=True, focus=(), verified_stage='universe_verified'):
+             targets=None, pending=None, recheck=(), parallel=True, focus=(), verified_stage='universe_verified',
+             followup=()):
     # Only known pre-publication universe errors can be isolated. In particular,
     # a writer error, a pause or a programming error must unwind immediately.
     pending = set() if pending is None else pending
@@ -244,7 +248,7 @@ def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[
     blocked = set()
     priority = set(focus)
     items = sorted((day, n) for n in names for day in values[n])
-    done = set(ledger.receipts('values')).union(covered).difference(recheck)
+    done = set(ledger.receipts('values')).union(covered).difference(recheck, followup)
     count = sum(f'{n}/{day}' in done for day, n in items)
     show_progress(guard, 'factor_values', count, len(items), 'factor_dates')
 
@@ -278,6 +282,8 @@ def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[
             return False
         if item in recheck:
             ledger.mark(verified_stage, item)
+        if item in followup:
+            ledger.mark(_FOLLOWUP_SCOPE, item)
         count += 1
         show_progress(guard, 'factor_values', count, len(items), 'factor_dates', last_completed=item)
         progress(guard, count, f'{count}/{len(items)} factor dates compared')
@@ -300,6 +306,7 @@ def _compare(ledger, guard, names, values, factors, *, allow_create: bool | set[
         # In v2 the entire CNE5 and label history is sealed before residuals.
         residuals_ready = (phase == 'residuals' and guard.stage_reports is not None
                            and guard.stage_reports.job.revision == _FULL_REVISION)
+        residuals_ready |= phase == 'residuals' and active_financial_versions() is not None
         if phase in ('fcfe_values', 'values', 'components', 'composite') or residuals_ready:
             workers = worker_limit(guard, 'financial', len(waiting))
     if workers > 1 and isinstance(guard, Checkpoint):
@@ -436,6 +443,10 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                 guard(item=f'{day}/{key}')
                 with financial_conflict_context(f'cne5_{key}', factor_day=day):
                     series = getattr(model, f'calc_{key}')(day).fillna(0)
+                if active_financial_versions() is not None:
+                    check_factor_difference(f'cne5_{key}', day, frame[key], series)
+                    if len(series.index.symmetric_difference(frame.index)):
+                        raise ValueError(f'CNE5 {key} needs a complete exposure rebuild at {day}')
                 if not frame.index.isin(series.index).all():
                     raise ValueError(f'CNE5 {key} universe mismatch at {day}')
                 current = series.reindex(frame.index)
@@ -560,7 +571,7 @@ def _label_dates(regressions, days, lag, key):
     return sorted(affected.intersection(map(int, DB.dates('labels', key))))
 
 
-def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None):
+def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None, reviewed: bool = False):
     """Update just the residual column using the production label's inclusive return window."""
     plan = ledger.read('scope', 'labels')
     if plan is None:
@@ -576,6 +587,14 @@ def _labels(ledger, guard, regressions, *, handoff: ReplayHandoff | None = None)
                     targets.update(day for day in _label_dates(donor_regressions, days, lag, key)
                                    if not handoff.label_checked(f'{key}/{day}'))
                 selected = sorted(day for day in targets if first <= day <= last)
+                if reviewed and regressions:
+                    lower = max(first, ClassicLabelsUpdater.START_DATE,
+                                CALENDAR.td(min(regressions), -int(lag)).as_int())
+                    upper = min(last, CALENDAR.td(max(regressions), -days-int(lag)).as_int())
+                    required = set(map(int, CALENDAR.range(lower, upper, 'td'))) if lower <= upper else set()
+                    if not required or required.difference(selected):
+                        raise ValueError(f'Frozen residual label coverage is incomplete for {key}, '
+                                         f'sample={sorted(required.difference(selected))[:5]}')
                 plan[key] = [days, lag, selected]
         ledger.mark('scope', 'labels', plan)
     done = ledger.receipts('labels')
@@ -616,11 +635,42 @@ def _published_items(db: sqlite3.Connection, kind: Literal['writes', 'label_writ
 
 
 _EARNINGS_SCOPE = 'earnings_20261226'
+_FOLLOWUP_SCOPE = 'filing_followup_20261226'
+_FOLLOWUP_DISCLOSURES = 'filing_disclosures_20261226'
+
+
+def _followup_inputs() -> tuple[str, dict[str, int]]:
+    """Bind the seven additional profit keys and all dated versions of the issuer review."""
+    if INDI.supplements is None:
+        raise RuntimeError('Missing supplements for incremental financial review')
+    inputs = INDI.supplements.replay_inputs()
+    issuer = issuer_additions(inputs)
+    review = earnings_review()
+    extra = {k: day for k, day in review.effective.items() if k not in earnings_baseline().effective}
+    if len(extra) != 7:
+        raise RuntimeError('Incomplete incremental financial review')
+    digest = sha256(json.dumps([review.digest, inputs], sort_keys=True).encode()).hexdigest()
+    return digest, extra | issuer
+
+
+def _followup_rechecks(book: Repair, values: dict[str, list[int]], digest: str, starts: dict[str, int]) -> set[str]:
+    """Freeze the additional work once. Previously verified items may overlap the first plan."""
+    plan = book.read('scope', _FOLLOWUP_SCOPE)
+    if plan is None:
+        completed = book.receipts('values')
+        windows = followup_windows(starts, values)
+        items = sorted(f'{name}/{day}' for name, ranges in windows.items() for day in values[name]
+                       if f'{name}/{day}' in completed and any(lo <= day < hi for lo, hi in ranges))
+        plan = {'digest': digest, 'items': items}
+        book.mark('scope', _FOLLOWUP_SCOPE, plan)
+    if plan['digest'] != digest:
+        raise RuntimeError('Incremental financial inputs changed during replay')
+    return set(plan['items']).difference(book.receipts(_FOLLOWUP_SCOPE))
 
 
 def _earnings_rechecks(book: Repair, values: dict[str, list[int]]) -> set[str]:
     """Freeze only previously completed profit dates, before comparing any new ones."""
-    review = earnings_review()
+    review = earnings_baseline()
     plan = book.read('scope', _EARNINGS_SCOPE)
     if plan is None:
         completed = book.receipts('values')
@@ -635,10 +685,12 @@ def _earnings_rechecks(book: Repair, values: dict[str, list[int]]) -> set[str]:
 
 
 def _review_earnings(book: Repair) -> None:
+    _review_boundaries(book, 'earnings_disclosures_20261226', earnings_baseline().effective)
+
+
+def _review_boundaries(book: Repair, stage_name: str, starts: dict[str, int]) -> None:
     """Keep the original PIT baseline. Record the new listing boundary in a separate audit."""
-    stage_name = 'earnings_disclosures_20261226'
     checked = book.receipts(stage_name)
-    starts = earnings_review().effective
     for key in sorted(starts, key=lambda k: k.split('/')[3]):
         if key in checked:
             continue
@@ -649,21 +701,34 @@ def _review_earnings(book: Repair) -> None:
         checked[key] = receipt
     unresolved = [key for key, start in starts.items()
                   if checked[key].get('pit', {}).get(str(start), {}).get('values', {}).get(key.split('/')[1]) is None]
-    Logger.info(f'PIT earnings review: {len(starts)} checked, {len(unresolved)} missing at effective boundary, '
+    Logger.info(f'PIT {stage_name}: {len(starts)} checked, {len(unresolved)} missing at effective boundary, '
                 f'sample={unresolved[:5]}. Pending downstream acceptance.', vb_level=0)
 
 
-def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
+def _full_outputs(guard, run_stage, ledger_for, *, reviewed=False) -> tuple[str, str]:
     """One pass over all financial factor partitions and each dependent publication."""
     from .financial_conflicts import audit_baseline
 
-    if not run_stage('pit_review', audit_baseline):
+    # The reviewed launcher validates its complete-row boundaries separately.
+    # The old audit calls legacy per-field diagnostics and records v3 keys.
+    if not reviewed and not run_stage('pit_review', audit_baseline):
         return 'waiting on data', 'financial disclosure baseline checks pending'
     run_stage('inventory', _full_inventory)
     manifest = ledger_for('inventory').read('scope', 'manifest')
     if manifest is None:
         raise RuntimeError('Missing independent financial replay inventory')
     groups, values, through = manifest['groups'], manifest['values'], manifest['through']
+    required_blocks = ('style', 'y', 'y_lag0')
+    if reviewed:
+        for name in required_blocks:
+            guard(item=f'datablock-baseline/fit/{name}')
+            if (not DataBlock.path_preprocess(name, 'fit').exists()
+                    or not any(int(day) <= through for day in DataBlock.preprocess_dates(name, 'fit'))):
+                raise ValueError(f'Frozen training block coverage is missing fit/{name}')
+        for days, lag in ClassicLabelsUpdater.LABEL_TYPES:
+            key = f'ret{days}' + ('_lag' if lag else '')
+            if days >= 5 and not any(int(day) <= through for day in DB.dates('labels', key)):
+                raise ValueError(f'Frozen residual label coverage is missing {key}')
     factors = {name: FactorCalculator.get(name) for name in values}
     gaps = {f'{name}/{day}' for name, days in manifest['gaps'].items() for day in days}
     pending: set[str] = set()
@@ -673,22 +738,32 @@ def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
 
         def verify(book):
             recheck = set()
-            if phase == 'values' and EARNINGS_FACTORS.intersection(names):
+            followup = set()
+            if not reviewed and phase == 'values' and EARNINGS_FACTORS.intersection(names):
                 recheck = _earnings_rechecks(book, values)
+                digest, starts = _followup_inputs()
+                followup = _followup_rechecks(book, values, digest, starts)
                 _review_earnings(book)
+                _review_boundaries(book, _FOLLOWUP_DISCLOSURES, starts)
             with existing_factor_inputs():
                 return _compare(book, guard, names, values, factors, allow_create=gaps, pending=pending,
-                                recheck=recheck, verified_stage=_EARNINGS_SCOPE)
+                                recheck=recheck, verified_stage=_EARNINGS_SCOPE, followup=followup)
 
         return run_stage(phase, verify)
 
     for phase in ('values', 'components', 'composite'):
         if not compare(phase):
             return 'waiting on data', f'{phase}: {len(pending)} pending factor dates, sample={sorted(pending)[:5]}'
-        if phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
+        if not reviewed and phase == 'values' and EARNINGS_FACTORS.intersection(groups[phase]):
             book = ledger_for(phase)
             plan = book.read('scope', _EARNINGS_SCOPE)
-            review = earnings_review()
+            review = earnings_baseline()
+            digest, starts = _followup_inputs()
+            followup = book.read('scope', _FOLLOWUP_SCOPE)
+            if (not followup or followup['digest'] != digest
+                    or set(followup['items']).difference(book.receipts(_FOLLOWUP_SCOPE))
+                    or starts.keys() - book.receipts(_FOLLOWUP_DISCLOSURES).keys()):
+                raise RuntimeError('Sealed factor receipts predate the incremental financial review')
             if (not plan or plan['digest'] != review.digest
                     or set(plan['items']).difference(book.receipts(_EARNINGS_SCOPE))
                     or review.effective.keys() - book.receipts('earnings_disclosures_20261226').keys()):
@@ -698,7 +773,7 @@ def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
     regressions = ledger_for('exposure').read('scope', 'regression')
     if not regressions:
         raise RuntimeError('Full financial replay lacks a regression scope')
-    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions)):
+    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, reviewed=reviewed)):
         return 'waiting on data', 'incomplete residual return window'
     if not compare('residuals'):
         return 'waiting on data', f'Residual factors pending: {sorted(pending)[:5]}'
@@ -747,6 +822,8 @@ def _full_outputs(guard, run_stage, ledger_for) -> tuple[str, str]:
                         if dates:
                             targets[item] = sorted(dates)
             book.mark('scope', 'blocks', targets)
+        if reviewed and any(not targets.get(f'fit/{key}') for key in required_blocks):
+            raise ValueError('Reviewed replay has incomplete fit/style, fit/y or fit/y_lag0 scope')
         for item, dates in targets.items():
             frame, key = item.split('/')
             if frame not in _FRAMES:
@@ -765,7 +842,7 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
 
     def ledger_for(name):
         fallback = f'{revision}_{name}' if name in ('fcfe_values', 'reviewed_values', 'income_review', 'pit_review') else revision
-        if revision == _FULL_REVISION:
+        if revision in (_FULL_REVISION, REVIEWED_REPLAY):
             version = namespace(guard, name, f'{revision}_{name}')
             return Repair(db, guard, reserve, revision=version, scoped=True)
         version = namespace(guard, name, fallback)
@@ -776,6 +853,8 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
         ledger = ledger_for(name)
 
         def finish():
+            if revision == REVIEWED_REPLAY:
+                guard(stage=name, item='')
             if execute(ledger) is False:
                 return False
             ledger.mark('complete', name)
@@ -783,10 +862,10 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
 
         return stage(guard, name, name, revision, lambda: ledger.read('complete', name), finish)
 
-    if revision == _FULL_REVISION:
+    if revision in (_FULL_REVISION, REVIEWED_REPLAY):
         if handoff is not None:
             raise ValueError('An independent replay does not consume a handoff')
-        return _full_outputs(guard, run_stage, ledger_for)
+        return _full_outputs(guard, run_stage, ledger_for, reviewed=revision == REVIEWED_REPLAY)
 
     if not run_stage('pit_review', audit_conflicts):
         return 'waiting on data', 'financial disclosure checks pending'
@@ -939,8 +1018,7 @@ def _execute(db, guard, reserve, revision, *, handoff: ReplayHandoff | None = No
 
     DATAVENDOR.RISK.clear_all()
     regressions = ledger_for('exposure').read('scope', 'regression')
-    label_options = {'handoff': handoff} if handoff else {}
-    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, **label_options)):
+    if not run_stage('labels', lambda ledger: _labels(ledger, guard, regressions, handoff=handoff)):
         return 'waiting on data', 'incomplete residual return window'
     first, last = bounds(guard, 0, 99991231)
     for item in _published_items(db, 'label_writes'):
@@ -1093,8 +1171,19 @@ def retired(guard, _slot: float) -> tuple[str, str]:
 
 def run_full(guard, _slot: float) -> tuple[str, str]:
     """Start or resume the independent full replay with its own conflict evidence."""
+    if active_financial_versions() is not None:
+        raise RuntimeError('Reviewed financial versions require a separate replay generation')
     reports = getattr(guard, 'stage_reports', None)
     if reports is not None and reports.job.revision != _FULL_REVISION:
         raise RuntimeError(f'Financial replay requires task revision {_FULL_REVISION}')
     with replay_conflict_archive():
         return _run(guard, _FULL_REVISION)
+
+
+def run_reviewed(guard) -> tuple[str, str]:
+    """Run the reviewed policy only inside the explicit replay generation."""
+    from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+    if not isinstance(guard, _IsolatedCheckpoint) or active_financial_versions() is None:
+        raise RuntimeError('Reviewed versions require an isolated replay checkpoint')
+    return _run(guard, REVIEWED_REPLAY)

@@ -250,9 +250,9 @@ class DataMaintenanceTest(unittest.TestCase):
             job = Repair(db, guard, 0)
             publish = ArrayMemoryMap._publish
 
-            def interrupt(live, staging):
+            def interrupt(live, staging, *, preserved=None):
                 if live != target:
-                    return publish(live, staging)
+                    return publish(live, staging, preserved=preserved)
                 live.rename(live.with_name(live.name + '.old'))
                 raise RuntimeError('interrupted between renames')
 
@@ -308,10 +308,10 @@ class DataMaintenanceTest(unittest.TestCase):
             self.assertIsNone(job.read('subset_block', 'predict/holding/202511-20251103-20251104'))
             publish = ArrayMemoryMap._publish
 
-            def interrupt(live, staging):
+            def interrupt(live, staging, *, preserved=None):
                 if live == target:
                     raise RuntimeError('interrupted before publication')
-                publish(live, staging)
+                publish(live, staging, preserved=preserved)
 
             with patch.object(ArrayMemoryMap, '_publish', side_effect=interrupt), self.assertRaisesRegex(RuntimeError, 'interrupted'):
                 attempt()

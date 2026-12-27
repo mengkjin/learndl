@@ -38,6 +38,8 @@ from .financial_reconciliation import (
 )
 from .financial_supplements import FinancialSupplements
 from .financial_templates import STATEMENT_CHECKS, corroborate_statement
+from .financial_pit import FinancialPIT, financial_pit_cache, statement_fields
+from .financial_versions import active_financial_versions, canonical_dates, source_row_digest
 from .free_cash_flow import (
     CASH_FIELDS, FREE_CASH_FLOW_START, INCOME_EVIDENCE, INCOME_FIELDS, free_cash_flow, resolve_input_tie,
 )
@@ -133,14 +135,20 @@ def financial_conflict_context(factor: str = '', boundary: int = 0, *, factor_da
 def _blocked_candidates(table: str, field: str, secid: int, period: int, day: int, candidates: pd.DataFrame,
                         cutoff: int) -> None:
     values = _candidate_values(candidates[field])
+    details = ''
+    if field == '_whole_row' and '_whole_fields' in candidates:
+        details = f' fields={candidates["_whole_fields"].iloc[0]}'
     record = _RECORDER.get()
     if record is not None and _SELECTION.get() == 'current':
         factor, _ = _CONFLICT_CONTEXT.get()
         reason = record(f'{table}/{field}/{secid}/{period}/{day}', values, factor, _FACTOR_DAY.get(), cutoff, candidates)
         if reason:
-            _emit_conflict(table, field, secid, period, day, values, *_CONFLICT_CONTEXT.get(), reason)
+            _emit_conflict(table, field, secid, period, day, values, *_CONFLICT_CONTEXT.get(), reason, details=details)
             return
-    _warn_pit_conflict(table, field, secid, period, day, values)
+    if details and _SELECTION.get() == 'current':
+        _emit_conflict(table, field, secid, period, day, values, *_CONFLICT_CONTEXT.get(), details=details)
+    else:
+        _warn_pit_conflict(table, field, secid, period, day, values)
 
 
 def _warn_pit_conflict(table: str, val: str, secid: int, end_date: int, announced: int, values: tuple[str, ...]):
@@ -155,7 +163,8 @@ def _last_candidates(table: str, field: str, secid: int, period: int, day: int,
 
 
 def _emit_conflict(table: str, val: str, secid: int, end_date: int, announced: int,
-                   values: tuple[str, ...], factor: str, boundary: int, reason: str | None = None) -> None:
+                   values: tuple[str, ...], factor: str, boundary: int, reason: str | None = None, *,
+                   details: str = '') -> None:
     previous = _last_candidates(table, val, secid, end_date, announced, factor, boundary, reason is not None)
     observation = (reason or '', *values)
     if tuple(previous) == observation:
@@ -167,7 +176,7 @@ def _emit_conflict(table: str, val: str, secid: int, end_date: int, announced: i
     if reason:
         context += f' review={reason}'
     Logger.warning(f'Financial PIT conflict {table}/{val} secid={secid} end={end_date} ann={announced} '
-                   f'candidates={values}{context}')
+                   f'candidates={values}{details}{context}')
 
 
 def _candidate_values(values: pd.Series) -> tuple[str, ...]:
@@ -267,14 +276,18 @@ def _with_closing_capital(group: pd.DataFrame, date: int, period: int, income: p
 
 def _latest_filings(rows: pd.DataFrame, date: int) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Keep all top-priority candidates and the visible history needed to break ties."""
-    rows = rows.loc[rows.ann_date.le(date) & rows.secid.ge(0)]
+    available = 'available_date' if 'available_date' in rows else 'ann_date'
+    visible = rows[available].le(date) & rows.secid.ge(0)
+    if '_review_from' in rows:
+        visible &= rows['_review_from'].isna() | rows['_review_from'].le(date)
+    rows = rows.loc[visible]
     if FDataAccess.supplements is not None:
         rows = FDataAccess.supplements.alias(rows, date)
     if '_flag' not in rows:
         rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1))
     # Expired values still establish that a later blank superseded a number.
     active = rows.loc[~rows['_until'].between(1, date)] if '_until' in rows else rows
-    latest = active.loc[active.ann_date.eq(active.groupby(_PIT_KEYS, sort=False).ann_date.transform('max'))]
+    latest = active.loc[active[available].eq(active.groupby(_PIT_KEYS, sort=False)[available].transform('max'))]
     latest = latest.loc[latest['_flag'].eq(latest.groupby(_PIT_KEYS, sort=False)['_flag'].transform('max'))]
     return rows, latest
 
@@ -550,39 +563,57 @@ class FDataAccess(DateDataAccess):
         supplements = self.supplements
         return frame if supplements is None else supplements.append(table, date, frame)
 
-    def get_ann_dt(self , date , latest_n = 1 , within_days = 365):
-        """
-        Return the announcement date(s) for the most recent quarters up to ``date``.
-
-        Loads trailing quarter-end dates, applies point-in-time filtering
-        (``ann_date <= date``), optionally restricts to announcements within
-        ``within_days`` calendar days, and returns the ``latest_n`` most
-        recent per-secid rows indexed by ``(secid, end_date)``.
-        """
-        assert self.SINGLE_TYPE , 'SINGLE_TYPE must be set'
-        quarters = CALENDAR.qe_trailing(date, latest_n + 5, 0)
-        ann_dt = self.gets(quarters, self.SINGLE_TYPE, ['secid', self.ANN_DATA_COL]).\
-            rename(columns = {self.ANN_DATA_COL : 'ann_date'}).dropna(subset = ['ann_date']).reset_index(drop = False).\
-            astype({'end_date':int , 'ann_date':int})
-        if self.supplements is not None and self.supplements.recovered is not None:
-            recovered = self.supplements.recovered.filings(self.SINGLE_TYPE, tuple(map(int, quarters)))
-            if not recovered.empty:
-                ann_dt = pd.concat([ann_dt, recovered[[*_PIT_KEYS, 'ann_date']]], ignore_index=True)
-        ann_dt = ann_dt.sort_values(['end_date', 'ann_date']).drop_duplicates(_PIT_KEYS)
-        if self.supplements is not None:
-            ann_dt = self.supplements.alias(ann_dt, date).drop_duplicates(_PIT_KEYS)
-        ann_dt['td_backward'] = CALENDAR.tds(ann_dt['ann_date'] , backward = True)
-        ann_dt['td_forward']  = CALENDAR.tds(ann_dt['ann_date'] , backward = False)
-        ann_dt = ann_dt.loc[ann_dt['td_forward'] <= date , :]
-        if within_days > 0:
-            ann_dt = ann_dt[ann_dt['td_backward'] >= CALENDAR.cd(date , -within_days)]
-        ann_dt = ann_dt.query('secid >= 0').sort_values(['secid' , 'td_backward']).set_index(['secid','end_date'])
-        if latest_n <= 0:
-            return ann_dt
+    def get_ann_dt(self, date, latest_n=1, within_days=365):
+        """Return first-disclosure events known by the cutoff, with distinct publication and PIT dates."""
+        assert self.SINGLE_TYPE, 'SINGLE_TYPE must be set'
+        quarters = tuple(map(int, CALENDAR.qe_trailing(date, latest_n + 5, 0)))
+        policy = _reviewed_pit()
+        raw = (self.gets(list(quarters), self.SINGLE_TYPE, rename_date_key='end_date')
+               if policy is None else pd.DataFrame())
+        if policy is not None:
+            frames = [policy.observations(self.SINGLE_TYPE, period, date, include_superseded=True) for period in quarters]
+            events = pd.concat(frames, ignore_index=True).reindex(columns=[*_PIT_KEYS, 'published_date', 'available_date'])
+        elif raw.empty:
+            events = pd.DataFrame(columns=[*_PIT_KEYS, 'published_date', 'available_date'])
         else:
-            grp = ann_dt.reset_index(drop=False).groupby('secid')
-            ann_dt = grp.last() if latest_n == 1 else grp.tail(latest_n).groupby('secid').first()
-            return ann_dt.set_index(['end_date'] , append=True)
+            stamps = canonical_dates(raw, self.ANN_DATA_COL, periods=raw.index.to_series())
+            events = stamps[['secid', 'published_date', 'available_date']].reset_index()
+        if policy is None and self.supplements is not None and self.supplements.recovered is not None:
+            recovered = self.supplements.recovered.filings(self.SINGLE_TYPE, quarters)
+            if not recovered.empty:
+                extra = recovered.rename(columns={'ann_date': 'available_date', 'published': 'published_date'})
+                events = pd.concat([events, extra[events.columns]], ignore_index=True)
+        if policy is None and self.supplements is not None:
+            dates = self.supplements.publication_events(self.SINGLE_TYPE, quarters)
+            if not dates.empty:
+                # Field corrections can identify the publication day of an existing event.
+                # A single corrected field does not establish a new whole-report event.
+                identity = [*_PIT_KEYS, 'available_date']
+                dates = dates.drop_duplicates(identity, keep=False)
+                dates = dates.rename(columns={'published_date': '_verified_date'})
+                events = events.merge(dates, on=identity, how='left', validate='m:1')
+                events['published_date'] = events['_verified_date'].combine_first(events.published_date)
+                events = events.drop(columns='_verified_date')
+        events = events.dropna(subset=['available_date', 'end_date'])
+        events = events.loc[events.secid.ge(0) & events.available_date.le(date)]
+        events = events.astype({'end_date': int, 'available_date': int, 'published_date': 'Int64'})
+        events = events.sort_values(['available_date', 'published_date']).drop_duplicates(_PIT_KEYS)
+        if self.supplements is not None:
+            events = self.supplements.alias(events, date).drop_duplicates(_PIT_KEYS)
+        # Legacy callers receive the former usable-day alias. Event studies can
+        # use published_date explicitly after selecting the corresponding value.
+        events = events.assign(ann_date=events.available_date)
+        events['td_backward'] = CALENDAR.tds(events['available_date'], backward=True)
+        events['td_forward'] = CALENDAR.tds(events['available_date'], backward=False)
+        events = events.loc[events.td_forward.le(date)]
+        if within_days > 0:
+            events = events.loc[events.td_backward.ge(CALENDAR.cd(date, -within_days))]
+        events = events.sort_values(['secid', 'td_backward', 'end_date']).set_index(_PIT_KEYS)
+        if latest_n <= 0:
+            return events
+        group = events.reset_index().groupby('secid')
+        events = group.tail(1) if latest_n == 1 else group.tail(latest_n).drop_duplicates('secid')
+        return events.set_index(_PIT_KEYS)
 
     def get_ann_calendar(self , date , after_days = 7 , within_days = 365):
         """
@@ -595,12 +626,12 @@ class FDataAccess(DateDataAccess):
         assert after_days > 0 , f'after_days must be greater than 0 , got {after_days}'
         dates = CALENDAR.trailing(date , within_days , 'cd')
         ann_dt = self.get_ann_dt(date , 0 , within_days).reset_index('end_date' , drop=True).assign(count = 1)
-        v = ann_dt.pivot_table(index = 'ann_date' , columns = 'secid' , values = 'count').reindex(dates).fillna(0)
+        v = ann_dt.pivot_table(index='available_date', columns='secid', values='count').reindex(dates).fillna(0)
 
         ann_calendar = pd.DataFrame(0, index=v.index, columns=v.columns)
         for i in range(after_days):
             ann_calendar += v.shift(i).fillna(0)
-        ann_calendar = ann_calendar.melt(ignore_index=False).reset_index().rename(columns = {'ann_date':'date','value':'anndt'})
+        ann_calendar = ann_calendar.melt(ignore_index=False).reset_index().rename(columns={'available_date': 'date', 'value': 'anndt'})
         return ann_calendar[ann_calendar['anndt'] > 0].set_index(['secid','date']).sort_index().astype(bool)
 
     @staticmethod
@@ -802,12 +833,20 @@ class FDataAccess(DateDataAccess):
             df_acc = align(df_acc, True)
             df_acc = _apply_pit_mask(df_acc, df_acc[val].isna())
             return self._fin_hist_data_transform(df_acc, val, None, lastn, pivot, ffill)
-        raw = prepare(self, tuple(map(int, dates)), data_type, val)
-        if raw.empty and not (estimate_basis and raw.attrs.get(_EXCLUDED_DATES)):
-            index = pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS)
-            return self._fin_hist_data_transform(pd.DataFrame({val: pd.Series(dtype=float)}, index=index),
-                                                 val, lastn=lastn, pivot=pivot, ffill=ffill)
-        df_acc = _select_pit_rows(raw, val, date, data_type)
+        policy = _reviewed_pit()
+        if policy is not None:
+            raw = pd.DataFrame()
+            frames = [_whole_values(policy, data_type, int(period), date, (val,)) for period in dates]
+            df_acc = pd.concat(frames)[[val]] if frames else pd.DataFrame(columns=[val])
+            blocked = frozenset().union(*(frame.attrs.get(_PIT_BLOCKED, ()) for frame in frames))
+            df_acc.attrs[_PIT_BLOCKED] = blocked
+        else:
+            raw = prepare(self, tuple(map(int, dates)), data_type, val)
+            if raw.empty and not (estimate_basis and raw.attrs.get(_EXCLUDED_DATES)):
+                index = pd.MultiIndex.from_arrays([[], []], names=_PIT_KEYS)
+                return self._fin_hist_data_transform(pd.DataFrame({val: pd.Series(dtype=float)}, index=index),
+                                                     val, lastn=lastn, pivot=pivot, ffill=ffill)
+            df_acc = _select_pit_rows(raw, val, date, data_type)
         include_blank = qtr_method == 'diff' or val == 'inventories'
         # Do not turn an explicitly quarantined vendor version into a normal gap.
         # A valid original or later correction still takes precedence.
@@ -1199,12 +1238,59 @@ class FinancialDataAccess(FDataAccess):
         'mainbz' : 'mainbz'
     }
 
+    def observable(self, data_type: str, quarters: tuple[int, ...], date: int) -> pd.DataFrame:
+        """Read event or segment data observable at the given date."""
+        policy = _reviewed_pit()
+        if policy is None:
+            raise RuntimeError('Versioned auxiliary inputs require the reviewed financial policy')
+        return policy.auxiliary(data_type, quarters, date)
+
 INDI = IndicatorDataAccess()
 BS   = BalanceSheetAccess()
 CF   = CashFlowAccess()
 IS   = IncomeStatementAccess()
 FINA = FinancialDataAccess()
 _STATEMENTS = {'balance': BS, 'cashflow': CF, 'income': IS}
+
+
+def _reviewed_pit() -> FinancialPIT | None:
+    versions = active_financial_versions() if _current_rules() and not _V2_INPUTS.get() else None
+    return FinancialPIT(versions, FDataAccess.supplements) if versions is not None else None
+
+
+def _whole_values(policy: FinancialPIT, table: str, period: int, date: int, fields: tuple[str, ...], *,
+                  computed_statement: bool = False) -> pd.DataFrame:
+    chosen, conflicts = policy.statement(table, period, date, general_only=computed_statement)
+    for _, group in conflicts.groupby(_PIT_KEYS, sort=False):
+        secid, end = int(group.secid.iloc[0]), int(group.end_date.iloc[0])
+        fields_in_conflict = [name for name in statement_fields(group) if group[name].nunique(dropna=False) > 1]
+        detail = group.assign(_whole_row=[source_row_digest(row) for row in group.to_dict('records')],
+                              _whole_fields='|'.join(fields_in_conflict))
+        _blocked_candidates(table, '_whole_row', secid, end, int(group.available_date.iloc[0]), detail, date)
+    if 'core_rd_exp' in fields and not chosen.empty:
+        cols = chosen.reindex(columns=['comp_type', 'admin_exp', 'total_cogs', 'rd_exp'])
+        included = (period < 20180930) & cols.comp_type.astype(str).eq('1') & cols.admin_exp.notna()
+        chosen = chosen.assign(core_rd_exp=cols.rd_exp.mask(included & cols.total_cogs.notna() & cols.rd_exp.isna(), 0.))
+    result = chosen.reindex(columns=[*fields, 'available_date', '_vendor_day', 'ts_code']).copy()
+    blocked = chosen.get('_whole_blocked', pd.Series(False, index=chosen.index)).eq(True)
+    any_field_blocked = pd.Series(False, index=chosen.index)
+    borrowing_blocked = pd.Series(False, index=chosen.index)
+    for field in fields:
+        marker = f'_withdrawn_{field}'
+        rejected = chosen.get(marker, pd.Series(False, index=chosen.index)).eq(True)
+        evidence = f'_field_evidence_day_{field}'
+        if computed_statement and evidence in chosen:
+            rejected |= chosen[evidence].notna() & chosen[evidence].ne(chosen['_vendor_day'])
+        if rejected.any():
+            result.loc[rejected, field] = np.nan
+            if computed_statement and table == 'cashflow' and field not in CASH_FIELDS[:2]:
+                borrowing_blocked |= rejected
+        any_field_blocked |= rejected
+    result = _apply_pit_mask(result, blocked)
+    result.attrs[_PIT_BLOCKED] = frozenset(result.index[(blocked | any_field_blocked).to_numpy()])
+    if computed_statement:
+        result['_borrowing_blocked'] = blocked | borrowing_blocked
+    return result
 
 
 def _fill_filing_gaps(access: FDataAccess, table: str, quarters: tuple[int, ...], rows: pd.DataFrame,
@@ -1223,7 +1309,9 @@ def _fill_filing_gaps(access: FDataAccess, table: str, quarters: tuple[int, ...]
             extra = extra.assign(core_rd_exp=extra.rd_exp.mask(included, 0.))
         if field not in extra:
             return rows
-        extra = extra.loc[extra[field].notna(), [*_PIT_KEYS, 'ann_date', '_flag', 'ts_code', 'comp_type', field, '_until']]
+        extra = extra.loc[extra[field].notna(), [*_PIT_KEYS, 'ann_date', '_flag', 'ts_code', 'comp_type',
+                                                  field, '_until', 'published']].rename(
+            columns={'published': 'published_date'})
     else:
         extra = extra.loc[extra.comp_type.eq('1'), [*rows.columns, '_until']]
     if extra.empty:
@@ -1253,21 +1341,25 @@ def _prepare_filings(
     extra = extra.rename(columns={source: field})
     raw = access.gets(list(quarters), table, rename_date_key='end_date')
     if raw.empty or (missing_field_ok and field not in raw):
-        return _fill_filing_gaps(access, table, quarters, extra, field)
+        return _with_available_date(_fill_filing_gaps(access, table, quarters, extra, field))
     if source != field:
         # Before separate presentation, administrative expenses included R&D.
         # This adjustment applies only to the incremental cost in core profit.
         included = ((raw.index < 20180930) & raw.comp_type.astype(str).eq('1')
                     & raw.admin_exp.notna() & raw.total_cogs.notna() & raw.rd_exp.isna())
         raw = raw.assign(core_rd_exp=raw.rd_exp.mask(included, 0.))
-    fields = ['secid', access.ANN_DATA_COL, 'update_flag', field]
+    raw = canonical_dates(raw, access.ANN_DATA_COL, periods=raw.index.to_series())
+    fields = ['secid', 'available_date', 'published_date', 'date_quality', 'update_flag', field]
     fields.extend(key for key in ('ts_code', 'comp_type') if key in raw)
     if table == 'income' and field in _INCOME_CHECKS:
         witnesses = (('admin_exp', 'sell_exp', 'fin_exp') if field in ('core_rd_exp', 'rd_exp')
                      else ('ebit', 'ebitda', 'other_bus_cost', 'assets_impair_loss'))
         if field in ('ebit', 'ebitda') and _current_rules():
             if not _V2_INPUTS.get():
-                raw = identify_profit_rows(raw)
+                evidence = raw.drop(columns=['published_date', 'available_date', 'date_quality', '_row_digest', '_version_issuer'],
+                                    errors='ignore')
+                if '_profit_row' in (signed := identify_profit_rows(evidence)):
+                    raw = raw.assign(_profit_row=signed['_profit_row'])
                 witnesses += ('_profit_row',)
             if 'ann_date' in raw and access.ANN_DATA_COL != 'ann_date':
                 raw = raw.rename(columns={'ann_date': 'vendor_ann_date'})
@@ -1279,8 +1371,8 @@ def _prepare_filings(
         evidence = {'profit_dedt': ('extra_item',), 'fcfe': ('fcff',), 'roic': ('ebit', 'invest_capital'),
                     'invest_capital': ('interestdebt',)}
         fields.extend(key for key in evidence.get(field, ()) if key in raw)
-    rows = (raw[fields].rename(columns={access.ANN_DATA_COL: 'ann_date'}).reset_index()
-            .dropna(subset=['ann_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
+    rows = (raw[fields].assign(ann_date=raw.available_date).reset_index()
+            .dropna(subset=['available_date', 'end_date']).astype({'end_date': int, 'ann_date': int}))
     rows = rows.assign(_flag=pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)).drop(columns='update_flag')
     if not extra.empty:
         rows = pd.concat([rows, extra], ignore_index=True)
@@ -1294,7 +1386,17 @@ def _prepare_filings(
         rows = kept
     if exclusions:
         rows.attrs[_EXCLUDED_DATES] = exclusions
-    return rows
+    return _with_available_date(rows)
+
+
+def _with_available_date(rows: pd.DataFrame) -> pd.DataFrame:
+    if rows.empty or 'ann_date' not in rows:
+        return rows
+    # JSON and recovered Feather files carry the compatibility cutoff in ann_date.
+    available = rows.ann_date.astype('int64')
+    published = rows.published_date.astype('Int64') if 'published_date' in rows else pd.Series(
+        pd.NA, index=rows.index, dtype='Int64')
+    return rows.assign(published_date=published, available_date=available)
 
 
 def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -> pd.DataFrame:
@@ -1305,7 +1407,8 @@ def _statement_rows(access: FDataAccess, period: int, fields: tuple[str, ...]) -
         rows = pd.DataFrame(columns=columns).astype(dict.fromkeys((*fields, *evidence), 'float64'))
         return _fill_filing_gaps(access, access.SINGLE_TYPE, (period,), rows)
     raw = raw.loc[raw.comp_type.astype(str).eq('1') & raw.report_type.astype(str).eq('1')]
-    rows = raw.assign(end_date=period, ann_date=raw[access.ANN_DATA_COL],
+    normalized = canonical_dates(raw, access.ANN_DATA_COL)
+    rows = normalized.assign(end_date=period, ann_date=normalized.available_date,
                       _flag=pd.to_numeric(raw['update_flag'], errors='coerce').fillna(-1))
     rows = rows.reindex(columns=columns).reset_index(drop=True)
     for field in ('ann_date', *fields, *evidence):
@@ -1328,7 +1431,7 @@ def _review_statement_inputs(latest: pd.DataFrame, fields: tuple[str, ...], tabl
     if latest.empty or supplements is None:
         return latest
     period = int(latest.end_date.iloc[0])
-    for field in supplements.reviewed_fields(table, fields):
+    for field in sorted(supplements.reviewed_fields(table, fields)):
         excluded = f'_exclude_{field}'
         extra = supplements.field_rows(table, field, (period,))
         if extra.empty and excluded not in latest:
@@ -1353,6 +1456,11 @@ def _review_statement_inputs(latest: pd.DataFrame, fields: tuple[str, ...], tabl
 
 
 def _earnings_inputs(access: FDataAccess, period: int, date: int, fields: tuple[str, ...]) -> pd.DataFrame:
+    if (policy := _reviewed_pit()) is not None:
+        selected = _whole_values(policy, access.SINGLE_TYPE, period, date, fields, computed_statement=True)
+        if 'use_right_asset_dep' in fields:
+            selected.loc[selected['_borrowing_blocked'], list(fields)] = np.nan
+        return selected.rename(columns={'_vendor_day': 'ann_date'})
     rows = _statement_rows(access, period, fields)
     visible, latest = _latest_filings(rows, date)
     latest = _review_statement_inputs(latest, fields, access.SINGLE_TYPE, date)
@@ -1414,6 +1522,9 @@ def _free_cash_filing(rows: pd.DataFrame, fields: tuple[str, ...], date: int) ->
 
 
 def _free_cash_inputs(period: int) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+    if (policy := _reviewed_pit()) is not None:
+        events = policy.dates('cashflow', period) | policy.dates('income', period)
+        return pd.DataFrame(), pd.DataFrame(), np.asarray(sorted(events), dtype=int)
     cash = _statement_rows(CF, period, CASH_FIELDS)
     income = _statement_rows(IS, period, INCOME_FIELDS)
     events = np.union1d(cash.ann_date.to_numpy(dtype=int), income.ann_date.to_numpy(dtype=int))
@@ -1424,6 +1535,12 @@ def _free_cash_inputs(period: int) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarr
 
 
 def _free_cash_period(period: int, date: int) -> pd.DataFrame:
+    if (policy := _reviewed_pit()) is not None:
+        def read(table: str, fields: tuple[str, ...]) -> pd.DataFrame:
+            result = _whole_values(policy, table, period, date, fields, computed_statement=True)
+            return result.rename(columns={'_vendor_day': 'ann_date'})
+
+        return free_cash_flow(read('cashflow', CASH_FIELDS), read('income', INCOME_FIELDS))
     cache = _observation_cache.get()
     load = cache[4] if cache is not None else _free_cash_inputs
     cash, income, _ = load(period)
@@ -1470,10 +1587,16 @@ def _latest_observation(expression: str, method: QtrMethod, day: int) -> pd.Seri
 
 
 def _disclosure_dates(access: FDataAccess, quarters: tuple[int, ...]) -> np.ndarray:
+    if (policy := _reviewed_pit()) is not None:
+        events = set(quarters)
+        for period in quarters:
+            events.update(policy.dates(access.SINGLE_TYPE, period))
+        return np.asarray(sorted(events), dtype=int)
     rows = access.gets(list(quarters), access.SINGLE_TYPE, ['secid', access.ANN_DATA_COL])
     events = np.asarray(quarters, dtype=int)
     if not rows.empty:
-        announced = pd.to_numeric(rows.loc[rows.secid.ge(0), access.ANN_DATA_COL], errors='coerce').dropna()
+        dated = canonical_dates(rows, access.ANN_DATA_COL)
+        announced = dated.loc[dated.secid.ge(0), 'available_date'].dropna()
         events = np.union1d(events, announced.to_numpy(dtype=int))
     if access.supplements is not None:
         events = np.union1d(events, np.asarray(access.supplements.events(access.SINGLE_TYPE, quarters), dtype=int))
@@ -1566,7 +1689,8 @@ def financial_observation_cache(*, after_snapshot: Callable[[], None] | None = N
                                     lru_cache(maxsize=24)(_free_cash_inputs),
                                     lru_cache(maxsize=512)(_free_cash_period)))
     try:
-        yield
+        with financial_pit_cache():
+            yield
     finally:
         _observation_cache.reset(token)
 

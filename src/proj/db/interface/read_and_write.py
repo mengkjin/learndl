@@ -11,6 +11,7 @@ from src.proj.db.io.dataframe import (
     dfIOHandler , save_df , load_df , load_df_pl , 
     PandasAccelerator , PolarsAccelerator
 )
+from src.proj.db.io.vendor_versions import legacy_rows, legacy_rows_pl
 from .db_path import DBPath
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ def save(
 def load(
     db_src : str , db_key : str , date : int | None = None , *, 
     key_column = None , use_alt = False , closest = False , 
-    missing_ok = True , indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    missing_ok = True , indent = 1 , vb_level : lit.VerbosityLevel = 1 , vendor_history: bool = False , **kwargs
 ) -> pd.DataFrame: 
     """
     Load data from database
@@ -79,13 +80,15 @@ def load(
     df = load_df(db_path.path(date , use_alt = use_alt , closest = closest , indent = indent , vb_level = vb_level) , 
                  missing_ok = missing_ok , key_column = None,
                  read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
+    if db_path.src == 'financial' and not vendor_history:
+        df = legacy_rows(df)
     df = dfHandler.load_process_pandas(df , date , reassign_date_col = key_column , syntax = db_path.syntax(date) , indent = indent , vb_level = vb_level , **kwargs)
     return df
 
 def load_pl(
     db_src : str , db_key : str , date : int | None = None , *, 
     key_column = None , use_alt = False , closest = False , 
-    missing_ok = True , indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    missing_ok = True , indent = 1 , vb_level : lit.VerbosityLevel = 1 , vendor_history: bool = False , **kwargs
 ) -> pl.DataFrame: 
     """load dataframe from database but use polars to load"""
     db_path = DBPath(db_src , db_key)
@@ -93,6 +96,8 @@ def load_pl(
         db_path.path(date , use_alt = use_alt , closest = closest , 
         indent = indent , vb_level = vb_level) , 
         missing_ok = missing_ok , key_column = None)
+    if db_path.src == 'financial' and not vendor_history:
+        df = legacy_rows_pl(df)
     df = dfHandler.load_process_polars(
         df , date , reassign_date_col = key_column , syntax = db_path.syntax(date) , 
         indent = indent , vb_level = vb_level , **kwargs)
@@ -103,7 +108,7 @@ def loads(
     start : int | None = None , end : int | None = None , *,
     key_column = 'date' , override_existing_key = False , use_alt = False , closest = False ,
     accelerator : PandasAccelerator | None = 'thread' , 
-    indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    indent = 1 , vb_level : lit.VerbosityLevel = 1 , vendor_history: bool = False , **kwargs
 ) -> pd.DataFrame:
     """load multiple dates from database"""
     if 'fill_datavendor' in kwargs:
@@ -115,6 +120,8 @@ def loads(
         return pd.DataFrame()
     df = load_df(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator,
                  read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
+    if db_path.src == 'financial' and not vendor_history:
+        df = legacy_rows(df)
     df = dfHandler.load_process_pandas(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
     return df
 
@@ -123,7 +130,7 @@ def loads_pl(
     start : int | None = None , end : int | None = None , *,
     key_column : str | None = 'date' , override_existing_key = False , use_alt = False , closest = False ,
     accelerator : PolarsAccelerator | None = 'thread' , 
-    indent = 1 , vb_level : lit.VerbosityLevel = 1 , **kwargs
+    indent = 1 , vb_level : lit.VerbosityLevel = 1 , vendor_history: bool = False , **kwargs
 ) -> pl.DataFrame:
     """load multiple dates from database but use polars to load"""
     if 'fill_datavendor' in kwargs:
@@ -135,5 +142,7 @@ def loads_pl(
     if not paths:
         return pl.DataFrame()
     df = load_df_pl(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator)
+    if db_path.src == 'financial' and not vendor_history:
+        df = legacy_rows_pl(df)
     df = dfHandler.load_process_polars(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)
     return df

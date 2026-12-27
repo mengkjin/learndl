@@ -57,7 +57,10 @@ def get_profit_outperform(date : int , val : OutperformValue):
     profit = profit.reset_index()
 
     anndt['num'] = anndt.groupby('secid').cumcount().astype(str)
-    anndt = anndt.pivot_table(index='secid', columns='num', values='ann_date').reindex(
+    from src.data.loader.financial_versions import active_financial_versions
+
+    axis = 'published_date' if active_financial_versions() is not None and 'published_date' in anndt else 'ann_date'
+    anndt = anndt.pivot_table(index='secid', columns='num', values=axis).reindex(
         columns=['0', '1']).dropna().astype(int)
     anndt.columns = ['anndt_1' , 'anndt_2']
 

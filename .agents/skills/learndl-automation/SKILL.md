@@ -33,6 +33,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
   scope/boundary_counts and the frozen inventory before accepting results.
   For v0.8.10 verify the separate [profit disclosure and factor receipts](../../../doc/workflows/financial_pit_review.md#earnings-20261226)
   and matching earnings fingerprints. Keep the original v3 baseline.
+  Keep the 422-key scope intact when the 429-key selection loads. Check
+  the 40 incremental filing receipts, the separate frozen follow-up and
+  its completed factor dates. Report prelisting events separately.
   Compare universe_errors with values within the same revision. Match the
   server conflicts.sqlite high water mark to the Mac pages and use
   `.venv/bin/python -m src.ops.financial_review_archive` on the receiver.

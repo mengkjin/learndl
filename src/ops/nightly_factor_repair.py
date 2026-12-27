@@ -146,9 +146,14 @@ class Repair:
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 os.link(path, backup)
                 sync_directory(backup.parent)
+            checkpoint = self.guard if isinstance(self.guard, Checkpoint) else None
+            if checkpoint is not None:
+                checkpoint.record_publication(path, staged)
             os.replace(staged, path)
             sync_directory(path.parent)
             descriptor.clear_date_cache()
+            if checkpoint is not None:
+                checkpoint.record_publication(path)
         finally:
             staged.unlink(missing_ok=True)
 

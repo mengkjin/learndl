@@ -16,6 +16,7 @@ from src.data.loader.financial_data import _select_pit_rows
 from src.ops.maintenance_jobs import financial_filings as job
 from src.proj import Base, DB, PATH, Save
 from src.proj.db import Load
+from src.proj.db.io.vendor_versions import legacy_rows, observed_rows
 
 __all__ = []
 
@@ -86,13 +87,15 @@ class VersionsTest(unittest.TestCase):
             self.assertEqual(Load.df(pending.parent / 'before.feather').eps.tolist(), [1., 9.])
             self.assertEqual(PATH.read_json(pending)['added'], 3)
             self.assertEqual(Load.df(pending.parent / 'after.feather').eps.iloc[-1], 8.)
-            # An independent normal period publication also archives its own delta.
+            # Normal publication retains the old and new rows in the same period.
             self.assertTrue(versions.publish_period('indicator', 20250630, fresh.assign(secid=[300600, 300600, 300601])))
-            snapshot = Load.df(self.path)
+            stored = Load.df(self.path)
+            snapshot = observed_rows(stored)
             self.assertEqual(snapshot.ann_date.tolist(), ['20261030', '20261030', '20250825'])
             self.assertEqual(snapshot.eps.isna().sum(), 1)
+            self.assertEqual(stored.eps.iloc[:2].tolist(), [1., 9.])
+            self.assertEqual(legacy_rows(stored).eps.dropna().tolist(), [1., 2., 8.])
             receipt, = (self.root / 'versions').rglob('*.json')
-            self.assertEqual(Load.df(receipt.parent / 'before.feather').eps.tolist(), [1., 9.])
             self.assertEqual(PATH.read_json(receipt)['added'], 3)
             calls.clear()
             self.assertEqual(versions.refresh_disclosures('indicator', 20261030, request, cursor=self.cursor), 0)
@@ -104,10 +107,11 @@ class VersionsTest(unittest.TestCase):
                 versions._events('indicator', 20261029, lambda **kw: revised)
             with self.assertRaises(ValueError):
                 versions._events('indicator', 20261030, lambda **kw: revised.drop(columns='eps'))
-            with (patch.object(history, 'Save') as saver, self.assertRaises(OSError)):
-                saver.df.return_value = False
+            before = self.path.read_bytes()
+            with (patch.object(DB, 'save', return_value=False), self.assertRaises(OSError)):
                 versions.publish_period('indicator', 20250630, first.assign(secid=300600))
             publish.assert_called_once()
+            self.assertEqual(self.path.read_bytes(), before)
 
     def test_missing_column_across_indicator_days_keeps_the_step_pending(self):
         first = pd.DataFrame([dict(ts_code='300600.SZ', ann_date='20261028', end_date='20250630',
@@ -220,10 +224,12 @@ class VersionsTest(unittest.TestCase):
 
     def test_empty_originals_cannot_erase_verified_version(self):
         Save.df(versions.fetch_snapshot('income', 20200630, self.request), self.path)
-        with patch.object(DB, 'DBPath', return_value=self.table), patch.object(DB, 'save') as save:
-            with self.assertRaisesRegex(ValueError, 'original filing'):
-                versions.publish_period('income', 20200630, self.current.assign(secid=976))
-            save.assert_not_called()
+        with (patch.object(DB, 'DBPath', return_value=self.table),
+              patch.object(DB, 'save', side_effect=lambda df, *a, **kw: Save.df(df, self.path))):
+            self.assertTrue(versions.publish_period('income', 20200630, self.current.assign(secid=976)))
+        stored = Load.df(self.path)
+        self.assertEqual(legacy_rows(stored).report_type.tolist(), ['1', '5'])
+        self.assertEqual(observed_rows(stored).report_type.tolist(), ['1'])
 
     def test_old_period_checked_once_and_first_cursor_survives_race(self):
         Save.df(_original().assign(report_type='1', secid=976), self.path)
@@ -268,17 +274,16 @@ class VersionsTest(unittest.TestCase):
             self.assertEqual(self.refresh(20230702), 0)
             publish.assert_called_once()
 
-    def test_matching_event_cannot_hide_a_lost_verified_original(self):
+    def test_matching_event_records_a_lost_verified_original(self):
         old = pd.concat([self.current, self.original.assign(ts_code='000002.SZ')]).assign(secid=[976, 2])
         Save.df(old, self.path)
         snapshot = self.current.assign(secid=976)
         with (patch.object(DB, 'DBPath', return_value=self.table),
               patch.object(versions, 'fetch_snapshot', return_value=snapshot),
-              patch.object(DB, 'save') as save):
-            with self.assertRaisesRegex(ValueError, 'previously verified original'):
-                self.refresh()
-            save.assert_not_called()
-            self.assertNotIn('through', PATH.read_json(self.cursor))
+              patch.object(DB, 'save', side_effect=lambda df, *a, **kw: Save.df(df, self.path))):
+            self.assertEqual(self.refresh(), 1)
+            self.assertEqual(PATH.read_json(self.cursor)['through'], 20230630)
+        self.assertEqual(legacy_rows(Load.df(self.path)).secid.tolist(), [976, 2])
 
     def test_disclosure_filter_and_complete_period_must_agree(self):
         with self.assertRaises(ValueError):

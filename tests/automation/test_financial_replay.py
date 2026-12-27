@@ -600,12 +600,39 @@ class ReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'inputs changed'):
             job._earnings_rechecks(ledger, values)
 
+    def test_followup_resumes_without_rewriting_profit_scope(self):
+        ledger = job.Repair(self.db, self.guard, 0, revision='active', scoped=True)
+        name = 'ebit_tangible_ttm'
+        values = {name: [20240426, 20240429, 20240506], 'roic_qtr': [20240426, 20240429]}
+        for item in (f'{name}/20240426', f'{name}/20240429', 'roic_qtr/20240426', 'roic_qtr/20240429'):
+            ledger.mark('values', item, False)
+        overlap = f'{name}/20240429'
+        plan = {'digest': job.earnings_baseline().digest, 'items': [overlap]}
+        ledger.mark('scope', job._EARNINGS_SCOPE, plan)
+        digest, starts = job._followup_inputs()
+        self.assertEqual(len(starts), 40)
+        self.assertEqual(set(job.followup_windows(starts, {**values, 'ebitdaev_ttm': [20220805]})),
+                         {name, 'roic_qtr'})
+        followup = job._followup_rechecks(ledger, values, digest, starts)
+        self.assertEqual(followup, {overlap, 'roic_qtr/20240429'})
+        ledger.mark('values', f'{name}/20240506')
+        with patch.object(job, '_repair') as repair:
+            job._compare(ledger, self.guard, [name], values, {name: Mock()},
+                         recheck=job._earnings_rechecks(ledger, values), verified_stage=job._EARNINGS_SCOPE,
+                         followup=followup)
+            repair.assert_called_once()
+        self.assertEqual(ledger.read('scope', job._EARNINGS_SCOPE), plan)
+        self.assertFalse(job._earnings_rechecks(ledger, values))
+        self.assertEqual(job._followup_rechecks(ledger, values, digest, starts), {'roic_qtr/20240429'})
+        with self.assertRaisesRegex(RuntimeError, 'inputs changed'):
+            job._followup_rechecks(ledger, values, 'different', starts)
+
     def test_profit_disclosures_resume_without_replacing_the_baseline(self):
         ledger = job.Repair(self.db, self.guard, 0, revision='active', scoped=True)
         key = 'income/ebit/1205/20171231/20210114'
         ledger.mark('disclosures', key, {'status': 'blocked'})
         receipt = {'pit': {'20210513': {'values': {'ebit': 12.}}}}
-        with (patch.object(job, 'earnings_review', return_value=SimpleNamespace(effective={key: 20210513})),
+        with (patch.object(job, 'earnings_baseline', return_value=SimpleNamespace(effective={key: 20210513})),
               patch.object(job, 'review_disclosure', return_value=receipt) as review):
             job._review_earnings(ledger)
             job._review_earnings(ledger)
@@ -1458,6 +1485,21 @@ class ReplayTest(unittest.TestCase):
                 self.assertTrue(job._labels(ledger, self.guard, [], handoff=handoff))
         load.assert_called_once_with('labels', 'ret5', 20250901)
         publish.assert_called_once()
+
+    def test_reviewed_residual_scope_respects_the_label_updater_start(self):
+        first = 20050104
+        regressions = list(map(int, job.CALENDAR.range(first, 20050118, 'td')))
+        dates = Dates(regressions[:-6])
+        ledger = job.Repair(self.db, self.guard, 0, revision='reviewed-labels', scoped=True)
+        with (patch.object(job.ClassicLabelsUpdater, 'LABEL_TYPES', [(5, True)]),
+              patch.object(job.DB, 'dates', return_value=dates),
+              patch.object(job.DB, 'load', return_value=pd.DataFrame({'secid': [1], 'res_lag1_5': [0.]})),
+              patch.object(job.DATAVENDOR.RISK, 'get_exret', return_value=pd.DataFrame({1: [0.1] * 6})),
+              patch.object(job, '_publish')):
+            self.assertTrue(job._labels(ledger, self.guard, regressions, reviewed=True))
+        plan = ledger.read('scope', 'labels')
+        assert plan is not None
+        self.assertEqual(plan['ret5_lag'][2], list(map(int, dates)))
 
     def test_contracted_range_reuses_exposure_outputs_without_writing_outside_it(self):
         previous = job.Repair(self.db, self.guard, 0, revision='wide', scoped=True)

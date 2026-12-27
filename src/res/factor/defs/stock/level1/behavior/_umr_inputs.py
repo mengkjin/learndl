@@ -84,6 +84,13 @@ class _UmrInputs:
     @cached_property
     def disclosure_dates(self) -> pd.DataFrame:
         quarters = CALENDAR.qe_trailing(self.date, 5)
+        from src.data.loader.financial_versions import active_financial_versions
+
+        if active_financial_versions() is not None:
+            report = DATAVENDOR.FINA.observable('disclosure', tuple(map(int, quarters)), self.date)
+            columns = ['secid', 'available_date']
+            dates = report.reindex(columns=columns).dropna().rename(columns={'available_date': 'date'})
+            return dates.astype({'secid': int, 'date': int})
         report = DATAVENDOR.FINA.gets(quarters, 'disclosure')
         dates = report[['secid', 'actual_date']].dropna().rename(columns={'actual_date': 'date'})
         return dates.assign(date=dates['date'].astype(int))

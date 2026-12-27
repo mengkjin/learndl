@@ -11,9 +11,11 @@ import pandas as pd
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.proj.db import Load, Save
 from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.vendor_versions import observed_rows
 from src.shared.file_ops import atomic_json
 
 from .financial_candidates import candidate_changes
+from .financial_store import vendor_row_hashes as row_hashes
 
 __all__ = ['audit_period', 'preserve_change', 'row_hashes', 'snapshot_identity']
 
@@ -28,15 +30,6 @@ def snapshot_identity(path: Path) -> tuple[int, int, int, int] | None:
     except FileNotFoundError:
         return None
     return state.st_dev, state.st_ino, state.st_mtime_ns, state.st_size
-
-
-def row_hashes(data: pd.DataFrame) -> pd.Series:
-    """Normalize page-dependent numeric dtypes without dropping duplicate rows or nulls."""
-    identifiers = {'ts_code', 'end_date', 'ann_date', 'f_ann_date', 'comp_type', 'report_type',
-                   'end_type', 'update_flag'}
-    normalized = pd.DataFrame({key: data[key].astype('string') if key in identifiers else
-                               pd.to_numeric(data[key]).astype('float64') for key in sorted(map(str, data.columns))})
-    return pd.util.hash_pandas_object(normalized, index=False)
 
 
 def _delta(left: pd.DataFrame, right: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -117,7 +110,7 @@ def audit_period(table: str, cutoff: int, fetch: Callable[[int], pd.DataFrame]) 
             with output_lock(path):
                 if snapshot_identity(path) != before:
                     raise RuntimeError(f'{table}/{period}: changed during historical comparison')
-                old = Load.df(path, key_column=None) if before else pd.DataFrame()
+                old = observed_rows(Load.df(path, key_column=None)) if before else pd.DataFrame()
                 receipt = preserve_change(table, period, old, fresh, source='audit', cutoff=cutoff)
             record.pop('failure', None)
             record.update(checked=cutoff, status='different' if receipt else 'matched',

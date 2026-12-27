@@ -11,6 +11,7 @@ import pandas as pd
 from src.proj import DB, Logger, MACHINE, PATH
 from src.proj.db import Load
 from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.vendor_versions import LEGACY_ROW, observed_rows
 from src.shared.file_ops import atomic_json
 
 from .fetcher import TushareIterateFetcher
@@ -23,7 +24,7 @@ STATEMENTS = ('income', 'cashflow', 'balance')
 _Request = Callable[..., pd.DataFrame]
 
 
-def _combine(current: pd.DataFrame, original: pd.DataFrame, label: str) -> pd.DataFrame:
+def _combine(current: pd.DataFrame, original: pd.DataFrame, label: str, *, keep_originals: bool) -> pd.DataFrame:
     """Only fill the earlier interval. A type 5 row cannot supersede a type 1 disclosure."""
     if not current.report_type.astype(str).eq('1').all():
         raise ValueError(f'{label}: unexpected default report type')
@@ -39,9 +40,11 @@ def _combine(current: pd.DataFrame, original: pd.DataFrame, label: str) -> pd.Da
     original_day = pd.to_numeric(original.f_ann_date)
     earlier = original_day.lt(original.ts_code.map(first))
     # Keep all ties within this version for the PIT conflict checks.
+    Logger.info(f'{label}: {int(earlier.sum())}/{len(original)} earlier consolidated filings')
+    if keep_originals:
+        return TushareIterateFetcher._concat_pages(
+            [current.assign(**{LEGACY_ROW: True}), original[current.columns].assign(**{LEGACY_ROW: earlier})])
     extra = original.loc[earlier, current.columns]
-    Logger.info(f'{label}: {len(extra)}/{len(original)} earlier consolidated filings, '
-                f'{extra.ts_code.nunique()} tickers')
     if extra.empty:
         return current
     return TushareIterateFetcher._concat_pages([current, extra])
@@ -49,7 +52,7 @@ def _combine(current: pd.DataFrame, original: pd.DataFrame, label: str) -> pd.Da
 
 def fetch_snapshot(table: str, period: int, request: _Request, *,
                    checkpoint: Callable[[], None] | None = None,
-                   expected: os.stat_result | None = None) -> pd.DataFrame:
+                   expected: os.stat_result | None = None, keep_originals: bool = False) -> pd.DataFrame:
     """Fetch both complete slices before a single atomic publication."""
     current = fetch_period(table, period, request, checkpoint=checkpoint, expected=expected)
     if table not in STATEMENTS or current.empty:
@@ -58,7 +61,7 @@ def fetch_snapshot(table: str, period: int, request: _Request, *,
     if original.empty:
         # Empty API frames do not pass through code_to_secid.
         original = original.assign(secid=pd.Series(dtype='int64'))
-    return _combine(current, original, f'{table}/{period}')
+    return _combine(current, original, f'{table}/{period}', keep_originals=keep_originals)
 
 
 def _events(table: str, day: int, request: _Request) -> pd.DataFrame:
@@ -105,7 +108,7 @@ def _capture_indicator(period: int, events: pd.DataFrame, request: _Request, cut
     path = DB.DBPath('financial', 'indicator').path_exact(period)
     with output_lock(path):
         before = snapshot_identity(path)
-        stored = Load.df(path, key_column=None) if before else pd.DataFrame()
+        stored = observed_rows(Load.df(path, key_column=None)) if before else pd.DataFrame()
         if _matches('indicator', stored, events):
             return False
     frame = fetch_snapshot('indicator', period, request)
@@ -131,7 +134,7 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
     matching = False
     stored = pd.DataFrame()
     if before is not None:
-        stored = Load.df(path, key_column=None)
+        stored = observed_rows(Load.df(path, key_column=None))
         matching = _matches(table, stored, events)
         if matching:
             # A type 5 row can arrive later than its corresponding type 1 restatement.
@@ -140,12 +143,13 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
             earliest = pd.to_numeric(originals.f_ann_date, errors='coerce').groupby(originals.ts_code).min()
             if revised.ts_code.map(earliest).lt(pd.to_numeric(revised.f_ann_date)).all():
                 return False
-    frame = fetch_snapshot(table, period, request)
+    frame = fetch_snapshot(table, period, request, keep_originals=True)
     if not _matches(table, frame, events):
         raise ValueError(f'{table}/{period}: report period inconsistent with actual disclosure feed')
-    if (matching and set(frame).issubset(stored)
-            and sorted(row_hashes(frame)) == sorted(row_hashes(stored[frame.columns]))):
-        return False
+    fresh = frame.drop(columns=LEGACY_ROW, errors='ignore')
+    if matching and set(fresh) == set(stored).difference({LEGACY_ROW}):
+        if sorted(row_hashes(fresh)) == sorted(row_hashes(stored[fresh.columns])):
+            return False
     if not publish_period(table, period, frame, expected=before, expect_absent=before is None):
         raise RuntimeError(f'{table}/{period}: concurrent disclosure refresh, retry required')
     return True
@@ -189,7 +193,8 @@ def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: P
     Logger.info(f'financial/{table}: actual disclosures through {cutoff}, {action} {changed} periods')
     if audit:
         try:
-            audit_period(table, cutoff, lambda period: fetch_snapshot(table, period, request))
+            audit_period(table, cutoff, lambda period: fetch_snapshot(table, period, request, keep_originals=True)
+                         .drop(columns=LEGACY_ROW, errors='ignore'))
         except Exception as exc:
             Logger.warning(f'Financial history audit failed {table}/{cutoff}: {type(exc).__name__}: {exc}')
     return changed

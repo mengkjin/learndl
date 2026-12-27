@@ -13,7 +13,8 @@ from src.proj import CALENDAR
 from src.res.factor.calculator import FactorCalculator
 from .financial_indicators import _INPUTS
 
-__all__ = ['priority_plan', 'record_corrections', 'pending_rechecks', 'EARNINGS_FACTORS', 'HISTORY_CONTRACT']
+__all__ = ['priority_plan', 'record_corrections', 'pending_rechecks', 'EARNINGS_FACTORS', 'HISTORY_CONTRACT',
+           'followup_windows']
 
 # Keep this independent of the PIT audit CSV. A logged conflict is not a correction.
 _LATEST = {
@@ -81,6 +82,29 @@ def _selection_windows(changes, supplements, values) -> list[_Window]:
                     end = next((day for day in sorted(values[name])
                                 if day >= end and CALENDAR.td_start_end(day, years, 'y')[0] >= end), 99991231)
                 result.append(_Window(f'{item}/selection/{start}', name, start, end, codes))
+    return result
+
+
+def followup_windows(starts: dict[str, int], values: dict[str, list[int]]) -> dict[str, list[tuple[int, int]]]:
+    """Reuse existing query depths and trailing rank windows for the incremental review."""
+    changes = {}
+    for key, day in starts.items():
+        _, field, _, period, _ = key.split('/')
+        if field in ('bps', 'diluted2_eps'):
+            continue
+        # Both EV and its ranks use semiannual EBITDA, with no interpolation.
+        if field == 'ebitda' and int(period) % 10000 not in (630, 1231):
+            continue
+        changes[key] = [(day, 99991231)]
+    # BPS and diluted EPS enter leverage and growth in the subsequent full CNE5 stage.
+    if INDI.supplements is None:
+        raise RuntimeError('Missing financial replay supplements')
+    result: dict[str, list[tuple[int, int]]] = {}
+    for window in _selection_windows(changes, INDI.supplements, values):
+        # The exact TTM denominator reads eight additional quarters and four for alignment.
+        stop = (_quarter_limit(int(window.key.split('/')[3]), 15)
+                if window.key.startswith('indicator/tangible_asset/') else window.stop)
+        result.setdefault(window.name, []).append((window.start, stop))
     return result
 
 

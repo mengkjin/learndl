@@ -49,7 +49,7 @@ def collect(root: Path, output: Path) -> Path:
     for ordinal, event in _events(root, index['published']):
         key = event['key']
         case = groups.setdefault(key, dict(first=ordinal, blocked=0, factors=set(), dates=set(), sets=set(), cutoffs=set(),
-                                           versions=set(), review='', blocked_days=[], check=''))
+                                           versions=set(), review='', blocked_days=[], check='', prelisting=0))
         case['last'] = ordinal
         case['versions'].add(event['identity']['commit'])
         if event['kind'] == 'review':
@@ -57,6 +57,9 @@ def collect(root: Path, output: Path) -> Path:
             case['blocked_days'] = event['receipt'].get('blocked_days', [])
             case['check'] = event['receipt']['candidate_check']
         elif event['kind'] == 'blocked':
+            if event.get('prelisting') is True:
+                case['prelisting'] += 1
+                continue
             case['blocked'] += 1
             case['cutoffs'].add(event['asof'])
             case['sets'].add(tuple(event['candidates']))
@@ -70,7 +73,8 @@ def collect(root: Path, output: Path) -> Path:
     writer = csv.writer(buffer)
     writer.writerow(['table', 'field', 'secid', 'period', 'available_date', 'cohort', 'previous', 'review',
                      'blocked_days', 'candidate_check', 'blocked_events', 'candidate_sets', 'factors',
-                     'factor_days', 'first_event', 'last_event', 'commits', 'earlier_review', 'prior_blocked_days', 'asof'])
+                     'factor_days', 'first_event', 'last_event', 'commits', 'earlier_review', 'prior_blocked_days', 'asof',
+                     'prelisting_events'])
     for key, row in sorted(groups.items()):
         entry = known.get(key, {})
         writer.writerow([*key.split('/'), entry.get('review', 'new'), entry.get('baseline_status', ''),
@@ -78,7 +82,7 @@ def collect(root: Path, output: Path) -> Path:
                          json.dumps(sorted(row['sets'])), '|'.join(sorted(row['factors'])),
                          json.dumps(sorted(row['dates'])), row['first'], row['last'], '|'.join(sorted(row['versions'])),
                          entry.get('earlier_review') or entry.get('review', ''), entry.get('blocked_days', ''),
-                         json.dumps(sorted(row['cutoffs']))])
+                         json.dumps(sorted(row['cutoffs'])), row['prelisting']])
     target = output / f'{REPLAY_REVISION}.csv'
     atomic_bytes(target, buffer.getvalue().encode('utf-8-sig'))
     Logger.stdout(f"{index['published']}/{index['recorded']} PIT events, {len(groups)} keys, "

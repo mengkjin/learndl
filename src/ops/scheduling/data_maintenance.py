@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 import os
+from pathlib import Path
 import sqlite3
 import subprocess
 import time
@@ -127,7 +128,6 @@ def snapshot(directory):
 
 def _add_notices(folder, channels):
     from contextlib import closing
-    from pathlib import Path
 
     database = folder / 'work.sqlite'
     if not database.is_file():
@@ -356,6 +356,9 @@ class Checkpoint:
             Logger.info('Maintenance progress | ' + ' | '.join(str(value) for value in details if value), vb_level=0)
             self.log_position = location
             self.last_log = now
+
+    def record_publication(self, path: Path, staged: Path | None = None) -> None:
+        """Allow an isolated checkpoint to record staged intent and completed publication."""
 
     def close(self):
         if self.acquired:

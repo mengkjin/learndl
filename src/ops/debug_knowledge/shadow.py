@@ -50,6 +50,14 @@ _RULES = (
      '核对来源截止日和可用日期，确认是否实际阻断组合', '同一组合所需信号恢复且下游产物核对'),
     (r'(?i)financial PIT conflict (\S+/\S+) secid=(\d+) end=(\d{8}) ann=(\d{8})\b', '财务 PIT 待取证',
      '披露版本或字段待核实', '按证券、报告期、字段和真实披露版本查原公告，列反证和建议值', 'PIT 前后及关联因子独立验收，不自动核销'),
+    (r'Financial supplement evidence changed (\w+) secid=(\d+) end=(\d{8}) ann=(\d{8})',
+     '财务补充需复核', '原候选集合变化', '对照补充的原行摘要、版本分区及本次下载', '重新核对原件、可用日和影响范围'),
+    (r'Financial vendor dates (\w+/\d{8}):', '财务供应商日期异常',
+     '正式报表日期无效或早于期末', '检查分区中的原始日期、下载时间和公告类别', '核实正式版可用日和隔离前后读值'),
+    (r'Financial vendor disappearance (\w+/\d{8}):', '财务供应商撤行待核',
+     '完整下载未见既有报表', '对照上一版和最新下载，核对是否有正式撤回', '确认保留旧版的区间与撤回证据'),
+    (r'Financial (?:vendor candidates|history difference) (\w+/\d{8})[:,]', '财务供应商候选变化',
+     '同版候选或历史复查发现变化', '对照两次下载以及实际披露版本', '核对 PIT 是否产生阻断及对应范围'),
 )
 
 
@@ -323,7 +331,8 @@ def classify(rows: list[dict], cases: Path) -> list[dict]:
                     outcome.update(route='只读取证', underestimated=None)
                 category = '待查' if pending or title in ('公告分区未齐', '财务回放缺证券', '持仓发布等待', '训练数据键冲突',
                                                            '训练行情重复索引', '复权价重复证券') else '数据'
-                if title == '财务 PIT 待取证':
+                if title in ('财务 PIT 待取证', '财务补充需复核', '财务供应商日期异常',
+                             '财务供应商撤行待核', '财务供应商候选变化'):
                     outcome.update(route='PIT 独立取证')
                 groups[key] = dict(id=sha256(json.dumps(key).encode()).hexdigest()[:16], host=row['host'],
                                    source=row['source'], task=row['task'], mode=row['mode'], version=row['version'],
@@ -334,6 +343,10 @@ def classify(rows: list[dict], cases: Path) -> list[dict]:
                                    category=category, attempts=[], roles={},
                                    recovery='未验收', receipts={}, later_success=[], **outcome)
             group = groups[key]
+            if title in ('财务 PIT 待取证', '财务补充需复核', '财务供应商日期异常'):
+                group['report_section'] = '待处理'
+            elif title in ('财务供应商撤行待核', '财务供应商候选变化'):
+                group['report_section'] = '持续关注'
             if row['id'] not in group['attempts']:
                 group['attempts'].append(row['id'])
                 group['roles'][row['id']] = role

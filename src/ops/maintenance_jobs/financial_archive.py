@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import gzip
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
 from time import monotonic, time_ns
@@ -18,14 +19,34 @@ from src.ops.artifact_exchange.share import RUNTIME_STATE
 from src.ops.tasks.log_handoff import task_key
 from src.proj import Logger, MACHINE, PATH
 
-__all__ = ['replay_conflict_archive', 'record_review', 'publish_pending', 'REPLAY_REVISION']
+__all__ = ['replay_conflict_archive', 'record_review', 'publish_pending', 'REPLAY_REVISION', 'issuer_additions']
 
 REPLAY_REVISION = 'financial_history_replay_v3'
 _PAGE_SIZE = 512
 
+# These two snapshots differ only in the 33 dated indicator values of 920469.
+# Keep the actual identity in every event. Never generalize this to other input changes.
+_BEFORE_ISSUER = 'd49191ba72873ed737cb44e81b45c88fa12801879ce0e23cfb44acb0ee5e4d3a'
+_AFTER_ISSUER = '5440da99bb4019392a5a6afc9514f945fedaa5867c828f6ca3f46beaebff7e77'
+
+
+def issuer_additions(inputs: dict[str, str]) -> dict[str, int]:
+    """Require exactly the reviewed extension of the active v3 supplement fingerprint."""
+    fields = {'bps', 'diluted2_eps', 'invest_capital', 'roic', 'tangible_asset'}
+    issuer = {key: int(parts[4]) for key in inputs if len(parts := key.split('/')) == 5
+              and parts[0] == 'indicator' and parts[1] in fields and parts[2] == '920469'}
+    before = {k: v for k, v in inputs.items() if k not in issuer}
+    if (len(issuer) != 33 or sha256(json.dumps(before, sort_keys=True).encode()).hexdigest() != _BEFORE_ISSUER
+            or sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest() != _AFTER_ISSUER):
+        raise RuntimeError('Unexpected supplemental changes in the active financial replay')
+    return issuer
+
 
 def _folder() -> Path:
-    return PATH.local / MACHINE.name / REPLAY_REVISION
+    from src.ops.financial_version_replay import REVIEWED_REPLAY
+
+    revision = REVIEWED_REPLAY if os.environ.get('LEARNDL_FINANCIAL_REPLAY_GENERATION') else REPLAY_REVISION
+    return PATH.local / MACHINE.name / revision
 
 
 @dataclass(frozen=True)
@@ -101,6 +122,9 @@ class _Journal:
         if reviewed is None:
             return 'new'
         inputs = self.identity.get('inputs', '') if self.identity.get('dirty') is False else ''
+        if (inputs == _AFTER_ISSUER and reviewed.inputs == _BEFORE_ISSUER
+                and key.split('/')[2] not in ('832469', '920469')):
+            inputs = reviewed.inputs
         return reviewed.classify(values, asof, inputs)
 
     def flush_summary(self) -> None:
@@ -113,17 +137,36 @@ class _Journal:
 
     def conflict(self, key: str, values: tuple[str, ...], factor: str, day: int | np.integer,
                  asof: int | np.integer, rows: pd.DataFrame) -> str | None:
-        self.append('blocked', key, dict(candidates=values, factor=factor, factor_day=int(day), asof=int(asof),
-                                         rows=json.loads(rows.to_json(orient='records', double_precision=15))))
-        if not day or not factor:
-            return None
-        reason = self._classify(key, values, int(asof))
-        if reason == 'known' and key.startswith(('income/ebit/', 'income/ebitda/')):
-            from src.data.loader.financial_earnings import earnings_review
+        prelisting = False
+        try:
+            reason = self._classify(key, values, int(asof)) if day and factor else None
+            if reason == 'known' and key.startswith(('income/ebit/', 'income/ebitda/')):
+                from src.data.loader import DATAVENDOR
+                from src.data.loader.financial_earnings import earnings_review
 
-            start = earnings_review().effective.get(key)
-            if start is not None and asof >= start:
-                return 'reopened'
+                review = earnings_review()
+                start = review.effective.get(key)
+                if start is not None and asof >= start:
+                    reason = 'reopened'
+                elif start is not None and 0 < asof <= day < start and self.identity.get('earnings') == review.digest:
+                    _, _, stock, period, available = key.split('/')
+                    decision = review.decisions[int(stock), int(period), int(available)]
+                    # Only suppress in an actual pre-IPO factor calculation. An earlier
+                    # observation of a later rank, changed source or audit remains visible.
+                    if (len(rows) != 2 or '_profit_row' not in rows
+                            or set(rows['_profit_row']) != {decision.chosen, decision.alternate}):
+                        reason = 'unverified'
+                    elif int(stock) not in DATAVENDOR.secid(int(day)):
+                        prelisting = True
+        finally:
+            self.append('blocked', key, dict(candidates=values, factor=factor, factor_day=int(day), asof=int(asof),
+                                             prelisting=prelisting,
+                                             rows=json.loads(rows.to_json(orient='records', double_precision=15))))
+        from src.ops.financial_version_replay import check_pit_conflict
+
+        check_pit_conflict(key, values, factor, int(asof))
+        if prelisting:
+            return 'known'
         if reason == 'known':
             self.known_keys.add(key)
             self.known_hits += 1

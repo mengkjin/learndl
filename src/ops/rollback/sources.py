@@ -13,11 +13,13 @@ from src.ops.scheduling.rollback_control import RollbackWindow
 from src.data.download.other_source.rcquant.bar_min import SEC_PERIODS, MinDataType, src_key
 from src.data.download.tushare import TushareDataDownloader
 from src.data.download.tushare.basic import TSBackUpDataTransform
+from src.data.download.tushare.basic.financial_store import financial_issuer_aliases, record_snapshot
 from src.data.download.tushare.task.t04_index import IndexDaily, ZXIndexDaily
 from src.data.loader.financial_data import BalanceSheetAccess, CashFlowAccess, IncomeStatementAccess
 from src.data.util.prices.adjusted import atomic_frame
 from src.proj import CALENDAR, DB
 from src.proj.db.interface.db_path import DBPath
+from src.proj.db.io.vendor_versions import observed_rows
 from src.shared.file_ops import fsync_dir, real_tree
 
 from .transaction import RollbackStage
@@ -72,6 +74,11 @@ def _digest(path: Path) -> str:
         return file_digest(stream, 'sha256').hexdigest()
 
 
+def _report_period(frame: pd.DataFrame, date: int) -> pd.DataFrame:
+    period = frame.get('end_date', pd.Series(str(date), index=frame.index, dtype='string'))
+    return frame.assign(end_date=period.astype('string').str.removesuffix('.0'))
+
+
 @dataclass(frozen=True)
 class _SourceFile:
     table: str
@@ -97,6 +104,9 @@ class _SourceFile:
 
     def replacement(self, window: RollbackWindow) -> pd.DataFrame:
         frame = self.load()
+        financial = self.table.startswith('financial/')
+        if financial:
+            frame = observed_rows(frame)
         column = self.policy.observation
         if self.policy.partition in ('date', 'rolling'):
             date = self.date
@@ -115,13 +125,19 @@ class _SourceFile:
         observations = pd.to_numeric(frame[column], errors='raise')
         if not observations.between(first, window.cutoff).all():
             raise ValueError(f'{self.table} replacement includes observations outside the correction window')
-        if not self.target.is_file():
-            return frame
-        old = pd.read_feather(self.target)
+        stored = pd.read_feather(self.target) if self.target.is_file() else frame.iloc[:0]
+        if financial and self.date is not None and ('end_date' in stored or 'end_date' in frame):
+            stored, frame = _report_period(stored, self.date), _report_period(frame, self.date)
+        old = observed_rows(stored) if financial else stored
         if column not in old:
             raise ValueError(f'{self.table} is missing its historical {column} observation axis')
         in_scope = pd.to_numeric(old[column], errors='raise').between(first, window.cutoff)
         result = pd.concat([old.loc[~in_scope], frame], ignore_index=True)
+        if financial:
+            saved = record_snapshot(self.table.split('/')[1], stored, result, pd.Timestamp.now(tz='UTC'),
+                                    financial_issuer_aliases(),
+                                    confirmed_scope=(column, first, window.cutoff), report_period=self.date)
+            return stored if saved is None else saved.rows
         if self.policy.partition == 'series':
             result = result.sort_values(column, ignore_index=True)
         return result

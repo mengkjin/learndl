@@ -25,10 +25,11 @@ class ReviewedEarningsTest(unittest.TestCase):
         self.key = (1205, 20171231, 20210114)
         self.cash = pd.DataFrame()
 
-    def register(self, rule='latest', pick=0):
+    def register(self, rule='latest', pick=0, cash_rows=()):
         review = earnings.earnings_review()
         digests = [earnings._row_digest(row) for row in self.rows.to_dict('records')]
-        decision = replace(review.decisions[self.key], rule=rule, chosen=digests[pick], alternate=digests[1 - pick])
+        decision = replace(review.decisions[self.key], rule=rule, chosen=digests[pick], alternate=digests[1 - pick],
+                           cash_rows=cash_rows)
         self.enterContext(patch.dict(review.decisions, {self.key: decision}))
 
     def query(self, rows, field='ebit', date=20210513):
@@ -47,9 +48,22 @@ class ReviewedEarningsTest(unittest.TestCase):
         return selected.at[key, field]
 
     def test_review_counts_and_listing_cutoff(self):
+        baseline = earnings.earnings_baseline()
+        self.assertEqual(len(baseline.effective), 422)
+        self.assertEqual(len(baseline.decisions), 231)
+        self.assertEqual(baseline.digest, '1699e9c9dba4c831301993199405a933857eae5d0ada990a6bd666edc1b00e3d')
         review = earnings.earnings_review()
-        self.assertEqual(len(review.effective), 422)
-        self.assertEqual(len(review.decisions), 231)
+        self.assertNotEqual(baseline.digest, review.digest)
+        self.assertEqual(len(review.decisions), 236)
+        self.assertEqual(review.effective, baseline.effective | {
+            'income/ebit/301380/20151231/20171108': 20221025,
+            'income/ebitda/301380/20151231/20171108': 20221025,
+            'income/ebit/301380/20161231/20171108': 20221025,
+            'income/ebitda/301380/20161231/20171108': 20221025,
+            'income/ebit/688067/20151231/20170519': 20210616,
+            'income/ebitda/688373/20210331/20220719': 20220805,
+            'income/ebit/920168/20171231/20180328': 20260226,
+        })
         self.assertNotIn('income/ebit/2839/20220930/20221029', review.effective)
         self.register()
         self.assertIsNone(self.query(self.rows, date=20210512))
@@ -90,6 +104,24 @@ class ReviewedEarningsTest(unittest.TestCase):
         earlier = self.rows.iloc[1:].assign(f_ann_date='20180424')
         self.assertIsNone(self.query(pd.concat([self.rows, earlier])))
         self.assertIsNone(self.query(self.rows.assign(update_flag=['1', '0'])))
+
+    def test_prelisting_extension_requires_same_version_cash_witnesses(self):
+        self.rows.loc[0, ['ebit', 'ebitda']] = float('nan')
+        self.cash = pd.DataFrame(dict(
+            ts_code='001205.SZ', report_type='1', comp_type='1', ann_date=['20180424', '20210114'],
+            f_ann_date='20210114', update_flag='1', depr_fa_coga_dpba=.75, amort_intang_assets=.25,
+        ))
+        digests = tuple(sorted(earnings._row_digest(row) for row in self.cash.to_dict('records')))
+        self.register('complement', 1, digests)
+        self.assertIsNone(self.query(self.rows, date=20210512))
+        self.assertEqual(self.query(self.rows.iloc[::-1]), 9.)
+        self.assertEqual(self.query(self.rows, 'ebitda'), 10.)
+        self.cash = pd.concat([self.cash, self.cash.assign(f_ann_date='20230101')])
+        self.assertEqual(self.query(self.rows), 9.)
+        self.cash.iloc[0, -1] = .3
+        self.assertIsNone(self.query(self.rows))
+        self.cash = self.cash.iloc[1:]
+        self.assertIsNone(self.query(self.rows, 'ebitda'))
 
     def test_bank_requires_both_cash_copies_and_matching_provision(self):
         self.rows['assets_impair_loss'] = 6.

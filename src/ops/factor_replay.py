@@ -125,7 +125,8 @@ def _peak_estimate(profile: Profile) -> int:
 def worker_limit(guard: object, profile: Profile, days: int) -> int:
     """Return the live cap for managed continuous stages and one for other callers."""
     if (days < 2 or os.name != 'posix' or not isinstance(guard, Checkpoint)
-            or not guard.acquired or not os.environ.get('LEARNDL_MANAGED_RUN')):
+            or not guard.acquired or not (os.environ.get('LEARNDL_MANAGED_RUN')
+                                          or os.environ.get('LEARNDL_FINANCIAL_REPLAY_GENERATION'))):
         return 1
     settings = _settings(guard)
     if not settings.get('enabled', False):

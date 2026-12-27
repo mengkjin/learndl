@@ -46,7 +46,7 @@ def _filing_scope(raw: object) -> _FilingScope:
     return {'secid': secid, 'end_date': period, 'ann_date': announced}
 
 
-def _validate_publication(published_at: object, day: int) -> None:
+def _validate_publication(published_at: object, day: int) -> int | None:
     if published_at is None:
         return
     if not isinstance(published_at, str):
@@ -58,6 +58,7 @@ def _validate_publication(published_at: object, day: int) -> None:
         publication = publication.astimezone(ZoneInfo('Asia/Shanghai'))
     if date.fromisoformat(str(day)) < publication.date():
         raise ValueError('PIT date precedes publication')
+    return int(publication.strftime('%Y%m%d'))
 
 
 def _read_filings(path: Path) -> Iterator[tuple[_FilingScope, dict[str, object]]]:
@@ -118,7 +119,8 @@ class FinancialSupplements:
                         if not isinstance(fields, dict) or not fields:
                             raise ValueError('expected a nonempty fields object')
                         for field, entry in fields.items():
-                            self._add_field(groups, table, scope, field, entry, source=record.get('source'))
+                            self._add_field(groups, table, scope, field, entry, source=record.get('source'),
+                                            published_at=record.get('published_at'))
                         continue
                     self._add_row(table, announcement_field, scope, record['row'])
             except (KeyError, TypeError, ValueError) as error:
@@ -129,6 +131,7 @@ class FinancialSupplements:
             self._load_legacy_fields(legacy, announcement_fields, groups)
         for key, records in groups.items():
             frame = pd.DataFrame(records)
+            frame['published_date'] = frame['published_date'].astype('Int64')
             if frame.duplicated(['secid', 'end_date', 'ann_date']).any():
                 raise ValueError(f'Duplicate field supplement {key}')
             self._fields[key] = frame
@@ -149,7 +152,7 @@ class FinancialSupplements:
 
     def _add_field(
         self, groups: dict[tuple[str, str], list[dict[str, int | float]]],
-        table: str, scope: _FilingScope, field: str, entry: object, *, source: object = None,
+        table: str, scope: _FilingScope, field: str, entry: object, *, source: object = None, published_at: object = None,
     ) -> None:
         if not field.isidentifier() or field in _SCOPE_FIELDS | {'_flag', 'update_flag'}:
             raise ValueError(f'invalid field name {field}')
@@ -158,7 +161,7 @@ class FinancialSupplements:
         evidence = entry.get('source', source)
         if not isinstance(evidence, (str, dict)) or not evidence:
             raise ValueError(f'expected source for field {field}')
-        _validate_publication(entry.get('published_at'), scope['ann_date'])
+        release_day = _validate_publication(entry.get('published_at') or published_at, scope['ann_date'])
         raw = entry['value']
         if raw in ('withdrawn', 'unresolved'):
             value = float('nan')
@@ -175,7 +178,7 @@ class FinancialSupplements:
             self._vendor_exclusions.setdefault((table, field), set()).add((scope['secid'], scope['end_date'], reported))
         groups.setdefault((table, field), []).append({
             'secid': scope['secid'], 'end_date': scope['end_date'], 'ann_date': scope['ann_date'],
-            '_flag': _UPDATE_FLAG, field: value,
+            '_flag': _UPDATE_FLAG, field: value, 'published_date': release_day or float('nan'),
         })
 
     def _load_legacy_fields(
@@ -232,6 +235,11 @@ class FinancialSupplements:
         """Skip unreviewed inputs when constructing multi-field snapshots."""
         return (field for field in fields if (table, field) in self._fields)
 
+    def filing_fields(self, table: str, period: int) -> tuple[str, ...]:
+        """List the separately verified fields for a statement."""
+        return tuple(sorted(field for (owner, field), rows in self._fields.items()
+                            if owner == table and rows.end_date.eq(period).any()))
+
     def field_rows(self, table: str, field: str, quarters: tuple[int, ...]) -> pd.DataFrame:
         """Only include overrides for the queried field in the PIT selection."""
         rows = self._fields.get((table, field))
@@ -268,6 +276,14 @@ class FinancialSupplements:
         result = rows.copy()
         result.loc[mask, 'secid'] = rows.loc[mask, 'secid'].map(replacements)
         return result
+
+    def publication_events(self, table: str, quarters: tuple[int, ...]) -> pd.DataFrame:
+        frames = [frame.loc[frame.end_date.isin(quarters) & frame.published_date.notna(),
+                            ['secid', 'end_date', 'ann_date', 'published_date']]
+                  for (source, _), frame in self._fields.items() if source == table]
+        if not frames:
+            return pd.DataFrame()
+        return pd.concat(frames, ignore_index=True).drop_duplicates().rename(columns={'ann_date': 'available_date'})
 
     def events(self, table: str, quarters: tuple[int, ...]) -> list[int]:
         dates = [listed for _, _, listed in self._aliases]

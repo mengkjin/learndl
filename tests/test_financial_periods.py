@@ -16,6 +16,7 @@ from src.data.loader import BS, DATAVENDOR, IS
 from src.data.loader.financial_data import FDataAccess
 from src.proj import DB, Dates
 from src.proj.db import Load, Save
+from src.proj.db.io.vendor_versions import legacy_rows, observed_rows
 from src.res.factor.calculator import FactorCalculator
 
 __all__ = []
@@ -140,11 +141,12 @@ class DownloadTest(unittest.TestCase):
                 self.assertFalse(fin.publish_period('cashflow', 20250630, rows, expected=initial))
                 self.assertEqual(save.call_count, 1)
                 stored = Load.df(path)
-                self.assertEqual(len(stored), 20)
-                self.assertEqual(stored.f_ann_date.iloc[0], '20251201')
+                self.assertEqual(len(stored), 21)
+                self.assertEqual(len(observed_rows(stored)), 20)
+                self.assertEqual(observed_rows(stored).f_ann_date.iloc[-1], '20251201')
                 self.assertFalse((path.parent / '.filing_history').exists())
 
-    def test_vendor_removals_warn_without_merging_prior_snapshots(self):
+    def test_vendor_removals_record_disappearance_and_retain_previous_values(self):
         baseline = _rows(100).assign(secid=range(1, 101))
         pool = pd.DataFrame(dict(secid=range(1, 81), list_dt=20100101, delist_dt=99991231))
         with TemporaryDirectory() as temp:
@@ -155,14 +157,15 @@ class DownloadTest(unittest.TestCase):
             with (patch.object(DB, 'DBPath', return_value=table), patch.object(DB, 'load', return_value=pool),
                   patch.object(fin.CALENDAR, 'today', return_value=20261213),
                   patch.object(DB, 'save', side_effect=lambda df, *a, **kw: Save.df(df, path)) as save):
-                replacement = baseline.assign(secid=[*range(1, 81), *range(101, 121)])
+                codes = [*range(1, 81), *range(101, 121)]
+                replacement = baseline.assign(secid=codes, ts_code=[f'{code:06d}.SZ' for code in codes])
                 self.assertTrue(fin.publish_period('cashflow', 20250630, replacement))
-                self.assertEqual(set(save.call_args.args[0].secid), set(replacement.secid))
+                self.assertEqual(set(observed_rows(Load.df(path)).secid), set(replacement.secid))
                 self.assertTrue(fin.publish_period('cashflow', 20250630, replacement.copy()))
-                self.assertEqual(len(Load.df(path)), 100)
+                self.assertEqual(len(legacy_rows(Load.df(path))), 120)
                 with patch.object(fin.Logger, 'warning') as warn:
-                    self.assertTrue(fin.publish_period('cashflow', 20250630, baseline.assign(secid=range(15, 115))))
-                warn.assert_called_once()
+                    self.assertTrue(fin.publish_period('cashflow', 20250630, baseline.iloc[14:]))
+                self.assertTrue(any('disappearance' in call.args[0] for call in warn.call_args_list))
                 self.assertEqual(save.call_count, 2)
 
     def test_provider_outage_does_not_extend_the_normal_download_window(self):

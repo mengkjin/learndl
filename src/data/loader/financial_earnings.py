@@ -14,7 +14,7 @@ import pandas as pd
 
 from src.proj import PATH
 
-__all__ = ['earnings_review', 'identify_profit_rows', 'reviewed_profit_row']
+__all__ = ['earnings_baseline', 'earnings_review', 'identify_profit_rows', 'reviewed_profit_row']
 
 _PAIR = ('ebit', 'ebitda')
 
@@ -26,6 +26,7 @@ class _Decision:
     fields: tuple[str, ...]
     chosen: str
     alternate: str
+    cash_rows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -36,10 +37,8 @@ class _Review:
     sources: frozenset[tuple[int, str, str]]
 
 
-@lru_cache(maxsize=1)
-def earnings_review() -> _Review:
-    """Bind selection and parallel replay to the same bounded review, including listing dates."""
-    content = (PATH.resource / 'default_data/mapping/financial/earnings_20261226.csv').read_bytes()
+def _load_review(filename: str, expected: tuple[int, int], *, prelisting: bool = False) -> _Review:
+    content = (PATH.resource / 'default_data/mapping/financial' / filename).read_bytes()
     decisions = {}
     effective = {}
     sources = set()
@@ -49,21 +48,41 @@ def earnings_review() -> _Review:
         listed = int(row['list_date'])
         rule = row['rule']
         fields = tuple(row['fields'].split('|'))
+        cash_rows = tuple(sorted(filter(None, row.get('cash_rows', '').split('|'))))
         if (key in decisions or not 0 < period <= day or not 0 < listed
                 or fields not in (('ebit',), ('ebitda',), _PAIR)
                 or rule not in ('latest', 'alias', 'complement', 'bank', 'futures')
                 or (period < listed) != (rule in ('latest', 'alias', 'complement'))
+                or (prelisting and (rule != 'complement' or not cash_rows or day >= listed))
                 or row['chosen'] == row['alternate']):
             raise ValueError(f'Invalid financial earnings review: {key}')
         start = max(listed, day)
-        decisions[key] = _Decision(rule, start, fields, row['chosen'], row['alternate'])
+        decisions[key] = _Decision(rule, start, fields, row['chosen'], row['alternate'], cash_rows)
         for code in (row['code'], row['other_code']):
             sources.add((period, code, str(day)))
         for field in fields:
             effective[f'income/{field}/{stock}/{period}/{day}'] = start
-    if len(decisions) != 231 or len(effective) != 422:
-        raise ValueError('Incomplete December 26 earnings review')
+    if (len(decisions), len(effective)) != expected:
+        raise ValueError(f'Incomplete earnings review: {filename}')
     return _Review(sha256(content).hexdigest(), decisions, effective, frozenset(sources))
+
+
+@lru_cache(maxsize=1)
+def earnings_baseline() -> _Review:
+    """Retain the v0.8.10 fingerprint for its frozen 422-key scope."""
+    return _load_review('earnings_20261226.csv', (231, 422))
+
+
+@lru_cache(maxsize=1)
+def earnings_review() -> _Review:
+    """Bind selection and parallel replay to both disjoint parts of the review."""
+    baseline = earnings_baseline()
+    extra = _load_review('earnings_20261226_prelisting.csv', (5, 7), prelisting=True)
+    if baseline.decisions.keys() & extra.decisions.keys():
+        raise ValueError('Prelisting review replaces a previously reviewed filing')
+    digest = sha256((baseline.digest + extra.digest).encode()).hexdigest()
+    return _Review(digest, baseline.decisions | extra.decisions, baseline.effective | extra.effective,
+                   baseline.sources | extra.sources)
 
 
 def _row_digest(row: dict) -> str:
@@ -98,6 +117,20 @@ def identify_profit_rows(raw: pd.DataFrame) -> pd.DataFrame:
     result['_profit_row'] = ''
     result.loc[mask, '_profit_row'] = signatures
     return result
+
+
+def _cash_rows_match(row: pd.Series, cash: pd.DataFrame, expected: tuple[str, ...]) -> bool:
+    """Verify the reviewed same-version consolidated cash-flow witnesses, including omitted fields."""
+    if not {'ts_code', 'f_ann_date', 'report_type'}.issubset(cash):
+        return False
+    same = cash.loc[cash.ts_code.eq(row.ts_code) & cash.f_ann_date.astype(str).eq(str(int(row.ann_date)))
+                    & cash.report_type.astype(str).eq('1')]
+    if len(same) != len(expected):
+        return False
+    try:
+        return tuple(sorted(_row_digest(line) for line in same.to_dict('records'))) == expected
+    except (TypeError, ValueError):
+        return False
 
 
 def _financial_template_matches(row: pd.Series, cash: pd.DataFrame, rule: str) -> bool:
@@ -147,6 +180,8 @@ def reviewed_profit_row(group: pd.DataFrame, field: str, date: int, history: pd.
         # A number in an earlier effective version makes a subsequent blank ambiguous.
         earlier = history.loc[history.ann_date.lt(key[2])]
         if earlier[list(decision.fields)].notna().any().any():
+            return group
+        if decision.cash_rows and not _cash_rows_match(chosen.iloc[0], cash, decision.cash_rows):
             return group
     if decision.rule in ('bank', 'futures') and not _financial_template_matches(chosen.iloc[0], cash, decision.rule):
         return group

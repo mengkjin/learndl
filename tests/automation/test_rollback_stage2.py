@@ -202,7 +202,8 @@ def _setup(base: Path) -> None:
         DB.save(index.iloc[:2].assign(ts_code=_RETIRED_ZX_CODE), 'index_daily', _RETIRED_ZX_CODE,
                 vb_level='never')
         prior_balance = pd.DataFrame({'secid': [1, 2], 'ann_date': _DAYS[0],
-                                      'f_ann_date': [_DAYS[0], _REPORT_DATE], 'total_assets': [100., 200.]})
+                                      'f_ann_date': [_DAYS[0], _REPORT_DATE], 'total_assets': [100., 200.],
+                                      '_retained_disclosure': [True, False]})
         DB.save(prior_balance, 'financial', 'balance', _STATEMENT_DATE, vb_level='never')
         for day in _DAYS[:2]:
             record = rollback_sources.TSBackUpDataTransform().path_record(day)
@@ -233,6 +234,7 @@ def _setup(base: Path) -> None:
         updates.append(('trade/5min', day, bars))
     updates.append(('financial/balance', _STATEMENT_DATE, pd.DataFrame({
         'secid': [2], 'ann_date': [_DAYS[0]], 'f_ann_date': [_REPORT_DATE], 'total_assets': [220.],
+        'end_date': [_STATEMENT_DATE],
     })))
     updates.append(('analyst/report', _REPORT_DATE, pd.DataFrame({'secid': [1], 'report_date': [_REPORT_DATE]})))
     for number, (table, date, frame) in enumerate(updates):
@@ -389,6 +391,8 @@ class UnifiedRollbackTest(unittest.TestCase):
                     self.assertEqual(retired['trade_date'].tolist(), [_DAYS[0]])
                     balance = DB.load('financial', 'balance', _STATEMENT_DATE, vb_level='never')
                     self.assertEqual(balance['total_assets'].tolist(), [100., 220.])
+                    self.assertEqual(balance['end_date'].tolist(), [str(_STATEMENT_DATE)] * 2)
+                    self.assertTrue(balance.loc[balance.secid.eq(1), '_retained_disclosure'].iloc[0])
                     analysts = DB.load('analyst', 'report', _REPORT_DATE, vb_level='never')
                     self.assertEqual(analysts['report_date'].tolist(), [_REPORT_DATE])
                     risk = DB.load('exposure', 'daily_risk', _DAYS[1], vb_level='never')

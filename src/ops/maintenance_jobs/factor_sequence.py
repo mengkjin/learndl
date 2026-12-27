@@ -29,7 +29,7 @@ _FRAMES: tuple[Literal['fit', 'predict'], ...] = ('fit', 'predict')
 _NAMES = tuple(f.lstrip('+-') for f in FACTORS if f != 'risk_beta')  # One CNE5 partition for both.
 
 
-def _sources(ledger: Repair, through: int) -> bool:
+def _sources(ledger: Repair, through: int, *, allow_repair: bool = True) -> bool:
     days = CALENDAR.range(daily.START, through, 'td')
     for done, date in enumerate(days, 1):
         day = int(date)
@@ -41,8 +41,8 @@ def _sources(ledger: Repair, through: int) -> bool:
                 try:
                     daily.read_partition(name, day)
                 except (FileNotFoundError, ValueError, OSError):
-                    if name in daily.CNE:
-                        raise FileNotFoundError(f'Invalid CNE5 exposure on {day}')
+                    if not allow_repair or name in daily.CNE:
+                        raise FileNotFoundError(f'Invalid source partition {name}@{day}')
                     # The calculator takes its ordinary publication lock and revalidates the output.
                     calc = FactorCalculator.get(name)
                     if not calc.calc_and_deploy(day, strict_validation=False, overwrite=True):
@@ -108,7 +108,7 @@ def _check(ledger: Repair, keys: tuple[str, ...], through: int) -> bool:
     return True
 
 
-def _run(guard, revision: str, keys: tuple[str, ...]) -> tuple[str, str]:
+def _run(guard, revision: str, keys: tuple[str, ...], *, allow_repair: bool = True) -> tuple[str, str]:
     root = PATH.local / MACHINE.name / revision
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / 'progress.sqlite')) as db:
@@ -127,7 +127,7 @@ def _run(guard, revision: str, keys: tuple[str, ...]) -> tuple[str, str]:
             if revision == _REV:
                 inputs = scoped('sources')
                 if not stage(guard, 'sources', 'sources', revision, partial(inputs.read, 'sources', 'complete'),
-                             partial(_sources, inputs, through)):
+                             partial(_sources, inputs, through, allow_repair=allow_repair)):
                     return 'waiting on data', 'Factor inputs pending'
                 for frame in _FRAMES:
                     for key in keys:
@@ -146,8 +146,8 @@ def _run(guard, revision: str, keys: tuple[str, ...]) -> tuple[str, str]:
         return 'complete', f'Verified standard blocks {plan.read("verify", "complete")}'
 
 
-def build(guard, _slot: float) -> tuple[str, str]:
-    return _run(guard, _REV, KEYS[:2])
+def build(guard, _slot: float, *, allow_repair: bool = True) -> tuple[str, str]:
+    return _run(guard, _REV, KEYS[:2], allow_repair=allow_repair)
 
 
 def verify(guard, _slot: float) -> tuple[str, str]:

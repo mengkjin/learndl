@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import os
 from hashlib import sha256
 from itertools import batched
+from pathlib import Path
 import shutil
 from typing import Protocol
 
@@ -40,6 +41,7 @@ class RebuildHooks:
     checkpoint: Callable[[str], None]
     display: _DisplayProgress
     progress: Callable[[int, str], None]
+    record_publication: Callable[[Path, Path | None], None] | None = None
 
 
 def _identity(path):
@@ -187,6 +189,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             if receipt.get('norm'):
                 _finish_norm(pending_norm, key)
             index = ArrayMemoryMap.load(canonical, values=False, index=True)['index']
+            if hooks.record_publication is not None:
+                hooks.record_publication(canonical, None)
             job.mark(stage, completion, {'path': str(canonical), 'dates': len(index['date'])})
             shutil.rmtree(base, ignore_errors=True)
             return True
@@ -462,7 +466,9 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             if repair_bounds is not None:
                 receipt.update(fixed=True, norm=norm is not None)
             job.mark(stage, f'{item}/publish_ready', receipt)
-            ArrayMemoryMap._publish(canonical, bundle.path)
+            if hooks.record_publication is not None:
+                hooks.record_publication(canonical, bundle.path)
+            ArrayMemoryMap._publish(canonical, bundle.path, preserved=backup)
             if repair_bounds is not None:
                 fsync_dir(canonical.parent)
             if norm is not None:
@@ -478,6 +484,8 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
             norm_path = PreProHistNorm.norm_path(key, frame)
             job.check_space(norm_path.parent, 1 << 20, operation=f'DataBlock {item} save norm')
             processor.save_norm(historical)
+        if hooks.record_publication is not None:
+            hooks.record_publication(canonical, None)
         job.mark(stage, completion, {'path': str(canonical), 'dates': len(coords['date'])})
     shutil.rmtree(base)
     Logger.stdout(f'Nightly DataBlock {item}: published {len(coords["date"])} dates')

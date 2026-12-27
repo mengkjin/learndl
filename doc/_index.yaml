@@ -164,10 +164,22 @@
 - doc: doc/workflows/financial_pit_review.md
   sources:
     - .resources/default_data/mapping/financial/earnings_20261226.csv
+    - .resources/default_data/mapping/financial/earnings_20261226_prelisting.csv
+    - tests/data/test_issuer_versions.py
     - src/data/loader/financial_earnings.py
     - tests/data/test_financial_earnings.py
     - .resources/default_data/mapping/financial/issuer_history.csv
     - .resources/default_data/supplement/financial/
+    - src/data/loader/financial_versions.py
+    - src/data/loader/financial_pit.py
+    - src/data/download/tushare/basic/financial_store.py
+    - src/proj/db/io/vendor_versions.py
+    - scripts/.version_patch/0.8.11/001_financial_vendor_versions.py
+    - src/ops/financial_version_audit.py
+    - src/ops/financial_version_replay.py
+    - tests/data/test_financial_version_overlay.py
+    - tests/data/test_vendor_financial_storage.py
+    - tests/automation/test_financial_version_replay.py
     - src/data/loader/financial_data.py
     - src/data/loader/free_cash_flow.py
     - src/data/loader/financial_reconciliation.py

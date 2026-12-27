@@ -22,7 +22,8 @@ def _subject(group: dict, run: str) -> tuple[str, ...]:
     task = group['task']
     if title in ('交易组合缺产物', '卖方信号陈旧') and task in ('daily_update', 'daily_update_force'):
         task = 'daily_update'
-    elif title == '财务 PIT 待取证':
+    elif title in ('财务 PIT 待取证', '财务补充需复核', '财务供应商日期异常',
+                   '财务供应商撤行待核', '财务供应商候选变化'):
         task = 'financial_pit'
     elif title == '财务回放缺证券':
         task = 'financial_replay'
@@ -48,6 +49,8 @@ def rollup(groups: list[dict]) -> list[dict]:
             key = _subject(group, run)
             item = items.setdefault(key, dict(host=key[0], task=key[1], title=key[2], scope=key[3],
                                               groups=[], sources={}, roles={}, risk=group['risk']))
+            if group.get('report_section'):
+                item['report_section'] = group['report_section']
             if group['id'] not in item['groups']:
                 item['groups'].append(group['id'])
             item['risk'] = max(item['risk'], group['risk'])

@@ -9,10 +9,12 @@ import pandas as pd
 from src.proj import CALENDAR, DB, Logger
 from src.proj.db import Load
 from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.vendor_versions import LEGACY_ROW, observed_rows
 
 from .core import TS
 from .fetcher import TushareIterateFetcher
 from .financial_history import preserve_change
+from .financial_store import financial_issuer_aliases, invalid_filing_dates, record_snapshot
 
 __all__ = ['APIS', 'INDICATOR_FIELDS', 'fetch_period', 'publish_period', 'coverage_issues']
 
@@ -152,7 +154,7 @@ def coverage_issues(table: str, frame: pd.DataFrame, baseline: pd.DataFrame) -> 
 
 def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os.stat_result | None = None,
                    expect_absent: bool = False) -> bool:
-    """Publish only a verified current snapshot. Provider revisions are informational."""
+    """Record a complete verified snapshot under the partition publication lock."""
     path = DB.DBPath('financial', table).path_exact(period)
     label = f'financial/{table}/{period}'
     with output_lock(path):
@@ -164,25 +166,18 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             actual = path.stat()
             if (actual.st_ino, actual.st_mtime_ns) != (expected.st_ino, expected.st_mtime_ns):
                 return False
-        old = Load.df(path, key_column=None) if path.exists() else pd.DataFrame()
+        stored = Load.df(path, key_column=None) if path.exists() else pd.DataFrame()
+        old = observed_rows(stored)
         if frame.empty:
             if not old.empty or expected is not None or (table in _CORE and period <= CALENDAR.today(-120)):
                 raise ValueError(f'{label}: empty response, preserving stored period')
             return False
+        invalid = invalid_filing_dates(table, frame)
         if table in _CORE:
             announced = 'ann_date' if table == 'indicator' else 'f_ann_date'
-            if not frame[announced].notna().any():
+            stamps = pd.to_datetime(frame[announced].astype('string'), format='%Y%m%d', errors='coerce')
+            if not stamps.notna().any():
                 raise ValueError(f'{label}: no usable {announced}')
-        if table in ('income', 'cashflow', 'balance') and 'report_type' in old:
-            original = old.loc[old.report_type.astype(str).eq('5')]
-            if not original.empty:
-                def keys(data):
-                    return set(zip(data.ts_code.astype(str), data.f_ann_date.astype(str)))
-
-                lost = keys(original) - keys(frame)
-                if lost:
-                    raise ValueError(f'{label}: missing {len(lost)} previously verified original filing dates, '
-                                     f'preserving stored period for review: {sorted(lost)[:3]}')
         issues, diagnostics = _coverage(table, frame, old)
         if diagnostics:
             Logger.info(f'{label} vendor statistics: {", ".join(diagnostics)}')
@@ -204,11 +199,22 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             issues.append(f'vendor rows decreased {len(old)} -> {len(frame)}')
         if issues:
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
-        if old.equals(frame):
+        outcome = record_snapshot(table, stored, frame, pd.Timestamp.now(tz='UTC'), financial_issuer_aliases())
+        if outcome is None:
             return True
-        if table in _CORE:
-            preserve_change(table, period, old, frame, source='versions', cutoff=CALENDAR.today())
-        if not DB.save(frame, 'financial', table, date=period):
+        if table in _CORE and (outcome.added or outcome.disappeared):
+            preserve_change(table, period, old, frame.drop(columns=LEGACY_ROW, errors='ignore'),
+                            source='versions', cutoff=CALENDAR.today())
+        if not DB.save(outcome.rows, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
-        Logger.stdout(f'{label}: {len(frame)} rows, {frame.secid.nunique()} securities', vb_level=0)
+        if invalid.any():
+            axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
+            sample = frame.loc[invalid, ['secid', axis]].head(5).values.tolist()
+            Logger.warning(f'Financial vendor dates {table}/{period}: {int(invalid.sum())} invalid or before period, '
+                           f'sample={sample}, versions={path}')
+        if outcome.held:
+            Logger.warning(f'Financial vendor disappearance {table}/{period}: {outcome.held} held for review, '
+                           f'versions={path}')
+        Logger.stdout(f'{label}: {len(frame)} observed rows, {outcome.added} new versions, '
+                      f'{outcome.disappeared} disappeared, {frame.secid.nunique()} securities', vb_level=0)
         return True

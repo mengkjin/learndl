@@ -1,0 +1,369 @@
+"""Read financial history as complete rows at a point-in-time cutoff."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING
+
+import pandas as pd
+
+from src.proj import DB
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
+
+from .financial_versions import FinancialVersions, canonical_dates, source_row_digest
+
+if TYPE_CHECKING:
+    from .financial_supplements import FinancialSupplements
+
+__all__ = ['FinancialPIT', 'financial_pit_cache', 'statement_history', 'statement_fields']
+
+_KEYS = ['secid', 'end_date']
+_DATES = ['published_date', 'available_date']
+_IDENTITY = {*_KEYS, *_DATES, *VERSION_COLUMNS, 'ann_date', 'f_ann_date', 'ts_code', 'date', 'date_quality',
+             'update_flag', 'report_type', 'end_type'}
+_CORE = frozenset(('income', 'balance', 'cashflow', 'indicator'))
+_STORE: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_partitions', default=None)
+_PREPARED: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_prepared', default=None)
+_SELECTED: ContextVar[Callable[..., tuple[pd.DataFrame, pd.DataFrame]] | None] = ContextVar(
+    'financial_pit_selected', default=None)
+
+
+def _read(table: str, period: int) -> pd.DataFrame:
+    return DB.load('financial', table, period, vendor_history=True, check_na_cols=False)
+
+
+@contextmanager
+def financial_pit_cache():
+    """Keep bounded raw partition caches within one input generation."""
+    if _STORE.get() is not None:
+        yield
+        return
+    token = _STORE.set(lru_cache(maxsize=24)(_read))
+    prepared_token = _PREPARED.set(lru_cache(maxsize=24)(statement_history))
+    selection_token = _SELECTED.set(lru_cache(maxsize=24)(FinancialPIT._statement))
+    try:
+        yield
+    finally:
+        _SELECTED.reset(selection_token)
+        _PREPARED.reset(prepared_token)
+        _STORE.reset(token)
+
+
+def _raw(table: str, period: int) -> pd.DataFrame:
+    return (_STORE.get() or _read)(table, period)
+
+
+def statement_fields(rows: pd.DataFrame) -> list[str]:
+    """Return business columns, including company type used by statement consumers."""
+    return [str(name) for name in rows if name not in _IDENTITY and not str(name).startswith('_')]
+
+
+def _valid_days(values: pd.Series) -> pd.Series:
+    strings = values.astype('string').str.removesuffix('.0')
+    strings = strings.where(strings.str.fullmatch(r'[0-9]{8}').fillna(False))
+    days = pd.to_datetime(strings, format='%Y%m%d', errors='coerce')
+    return pd.to_numeric(strings.where(days.notna()), errors='coerce').astype('Int64')
+
+
+def _with_knowledge(rows: pd.DataFrame) -> pd.DataFrame:
+    dates = rows.available_date
+    if AVAILABLE_FROM in rows:
+        later = rows[AVAILABLE_FROM]
+        dates = dates.mask(later.gt(dates).fillna(False), later)
+    return rows.assign(available_date=dates)
+
+
+def _live(rows: pd.DataFrame, asof: int) -> pd.DataFrame:
+    visible = rows.available_date.le(asof)
+    for col in (REPLACED_FROM, '_until'):
+        if col in rows:
+            visible &= ~rows[col].between(1, asof).fillna(False)
+    return rows.loc[visible].copy()
+
+
+def _announcements(table: str, period: int, asof: int, *, include_superseded: bool = False) -> pd.DataFrame:
+    rows = _raw(table, period)
+    if rows.empty:
+        return rows
+    if table == 'mainbz':
+        # A segment is usable only after the corresponding published filing.
+        filings = _announcements('disclosure', period, asof)
+        if filings.empty:
+            return rows.iloc[:0]
+        actual = filings.sort_values('available_date').drop_duplicates('secid').set_index('secid')
+        days = rows.secid.map(actual.published_date).astype('Int64')
+        available = rows.secid.map(actual.available_date).astype('Int64')
+    else:
+        axis = 'actual_date' if table == 'disclosure' else 'ann_date'
+        days = _valid_days(rows[axis])
+        available = days
+    dated = _with_knowledge(rows.assign(published_date=days, available_date=available))
+    visible = dated.loc[dated.available_date.le(asof)] if include_superseded else _live(dated, asof)
+    return visible.drop(columns=list(VERSION_COLUMNS), errors='ignore').reset_index(drop=True)
+
+
+def _without_preliminary(rows: pd.DataFrame, period: int, asof: int) -> pd.DataFrame:
+    """Exclude a known preliminary release from the formal statement timeline."""
+    if rows.empty:
+        return rows
+    formal = _announcements('disclosure', period, asof, include_superseded=True)
+    actual = formal.groupby('secid').published_date.min() if not formal.empty else pd.Series(dtype='Int64')
+    dates = rows.secid.map(actual)
+    early = rows['_vendor_day'].lt(dates).fillna(False) | dates.isna()
+    if not early.any():
+        return rows
+    for table in ('forecast', 'express'):
+        published = _announcements(table, period, asof, include_superseded=True)
+        if published.empty:
+            continue
+        preliminary = pd.MultiIndex.from_arrays([published.secid, published.published_date])
+        dates = pd.MultiIndex.from_arrays([rows.secid, rows['_vendor_day']])
+        rows = rows.loc[~(early.reindex(rows.index) & dates.isin(preliminary))]
+    return rows
+
+
+def statement_history(table: str, period: int, versions: FinancialVersions,
+                      supplements: FinancialSupplements | None) -> pd.DataFrame:
+    """Prepare source rows, publication dates, and compatible recovered filings."""
+    raw = _raw(table, period)
+    axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
+    if supplements is not None:
+        raw = supplements.append(table, period, raw)
+    if raw.empty:
+        rows = pd.DataFrame(columns=[*_KEYS, *_DATES, '_vendor_day', '_version_issuer', '_vendor_digest'])
+    else:
+        raw = raw.assign(end_date=period)
+        if table != 'indicator':
+            raw = raw.loc[raw.report_type.astype('string').isin(['1', '5'])]
+        raw = raw.loc[raw.secid.ge(0)]
+        days = _valid_days(raw[axis])
+        rows = canonical_dates(raw.assign(**{axis: days}), axis, periods=raw.end_date)
+        days = days.where(days.ge(period))
+        rows = rows.loc[days.notna()].assign(_vendor_day=days.dropna())
+        rows = _with_knowledge(rows)
+        if supplements is not None:
+            issuers = supplements.alias(rows[_KEYS], 99991231).secid
+        else:
+            issuers = rows.secid
+        targeted = versions.period(table, period)
+        match = (issuers.isin(targeted.secid) if not targeted.empty else pd.Series(False, index=rows.index))
+        match &= pd.to_numeric(rows.update_flag, errors='coerce').ne(99)
+        rows = rows.assign(_version_issuer=issuers, _vendor_digest=pd.Series(pd.NA, index=rows.index, dtype='string'))
+        rows.loc[match, '_vendor_digest'] = [source_row_digest(record) for record in raw.loc[rows.index[match]].to_dict('records')]
+    if supplements is None or supplements.recovered is None:
+        return rows.reset_index(drop=True)
+    recovered = supplements.recovered.filings(table, (period,))
+    if recovered.empty:
+        return rows.reset_index(drop=True)
+    extra = recovered.assign(available_date=recovered.ann_date, published_date=recovered.published,
+                             _vendor_day=recovered.published, update_flag=-2, date_quality='recovered')
+    if not rows.empty:
+        first = supplements.alias(rows[[*_KEYS, 'available_date']], 99991231).groupby('secid').available_date.min()
+        code = supplements.alias(extra[_KEYS], 99991231).secid
+        extra = extra.loc[extra.available_date.lt(code.map(first).fillna(99991231))]
+    return pd.concat([rows, extra], ignore_index=True) if not extra.empty else rows.reset_index(drop=True)
+
+
+@dataclass(frozen=True)
+class FinancialPIT:
+    """Serve one consolidated statement per issuer and period from a frozen input view."""
+
+    versions: FinancialVersions
+    supplements: FinancialSupplements | None
+
+    def observations(self, table: str, period: int, asof: int, *, include_superseded: bool = False) -> pd.DataFrame:
+        """Return source records eligible at an as-of date, before choosing the latest."""
+        prepared = (_PREPARED.get() or statement_history)(table, period, self.versions, self.supplements)
+        # Keep already retired source records out of the candidate guard.
+        if REPLACED_FROM in prepared and not include_superseded:
+            prepared = prepared.loc[~prepared[REPLACED_FROM].between(1, asof).fillna(False)]
+        prepared = prepared.loc[prepared.available_date.le(asof)]
+        prepared = _without_preliminary(prepared, period, asof)
+        approved = self.versions.apply(prepared, table, period, asof)
+        if include_superseded:
+            # Earlier genuine releases still count as disclosure events.
+            live = approved.loc[approved.available_date.le(asof)].copy()
+        else:
+            live = _live(approved, asof)
+            represented = set(live['_version_issuer'].dropna())
+            missing = [dict(secid=code, end_date=period, _version_issuer=code, _vendor_day=vendor,
+                            available_date=available, update_flag=99, date_quality='quarantined',
+                            _whole_withdrawn=True)
+                       for code, period, vendor, available in approved.attrs.get('quarantined_versions', ())
+                       if code not in represented]
+            if missing:
+                live = pd.concat([live, pd.DataFrame(missing)], ignore_index=True)
+                live.attrs.update(approved.attrs)
+        if self.supplements is not None:
+            live = self.supplements.alias(live, asof)
+        return live
+
+    def dates(self, table: str, period: int) -> set[int]:
+        """Include local acquisition, expiration, supplement, and listing boundaries."""
+        prepared = (_PREPARED.get() or statement_history)(table, period, self.versions, self.supplements)
+        cols = ['available_date', REPLACED_FROM, '_until']
+        days = {int(day) for c in cols if c in prepared for day in prepared[c].dropna() if day}
+        days.update(self.versions.events(table, (period,)))
+        for event_table, axis in (('disclosure', 'actual_date'), ('forecast', 'ann_date'), ('express', 'ann_date')):
+            source = _raw(event_table, period)
+            if not source.empty:
+                days.update(map(int, _valid_days(source[axis]).dropna()))
+                for column in (AVAILABLE_FROM, REPLACED_FROM):
+                    if column in source:
+                        days.update(map(int, source[column].dropna()))
+        if self.supplements is not None:
+            days.update(self.supplements.events(table, (period,)))
+        return days
+
+    def auxiliary(self, table: str, quarters: tuple[int, ...], asof: int) -> pd.DataFrame:
+        """Return observable event or segment rows without collapsing legal multiplicity."""
+        if table in _CORE:
+            raise ValueError(f'{table} requires statement selection')
+        frames = [_announcements(table, period, asof) for period in quarters]
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+    def statement(self, table: str, period: int, asof: int, *,
+                  general_only: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Select complete rows and set aside conflicts with their original candidates."""
+        return (_SELECTED.get() or FinancialPIT._statement)(self, table, period, asof, general_only)
+
+    def _statement(self, table: str, period: int, asof: int, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
+        rows = self.observations(table, period, asof)
+        applied = rows.attrs.get('applied_versions', frozenset())
+        if general_only:
+            types = rows.reindex(columns=['comp_type', 'report_type'])
+            eligible = pd.to_numeric(types.comp_type, errors='coerce').eq(1).fillna(False)
+            eligible &= pd.to_numeric(types.report_type, errors='coerce').eq(1).fillna(False)
+            quality = rows.get('date_quality', pd.Series('', index=rows.index))
+            rows = rows.loc[eligible | quality.eq('quarantined')]
+        visible_history = rows
+        if rows.empty:
+            selected = rows.set_index(_KEYS)
+            if not general_only:
+                selected = self._review_fields(selected, visible_history, table, period, asof)
+            selected.attrs['applied_versions'] = applied
+            return selected, rows
+        flags = pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)
+        if table != 'indicator' and 'report_type' in rows:
+            types = rows.report_type.astype('string')
+            have_current = types.eq('1').groupby(rows.secid).transform('any')
+            rows = rows.loc[flags.eq(99) | ~types.eq('5').fillna(False) | ~have_current]
+            flags = flags.loc[rows.index]
+        rows = rows.assign(_flag=flags)
+        # Knowledge gates determine eligibility. A late copy of an older report
+        # must not undo an already published newer report.
+        for name in ('_vendor_day', '_flag'):
+            rows = rows.loc[rows[name].eq(rows.groupby('secid', sort=False)[name].transform('max'))]
+        fields = statement_fields(rows)
+        business = [*_KEYS, *fields]
+        peers = rows.drop_duplicates(business)
+        conflicts = peers.loc[peers.duplicated(_KEYS, keep=False)]
+        chosen = peers.drop_duplicates(_KEYS).set_index(_KEYS).sort_index()
+        blocked = chosen.index.isin(pd.MultiIndex.from_frame(conflicts[_KEYS]))
+        if blocked.any():
+            chosen.loc[blocked, fields] = float('nan')
+        chosen['_whole_blocked'] = blocked | chosen.get('_whole_withdrawn', pd.Series(False, index=chosen.index)).eq(True)
+        chosen = self._review_fields(chosen, visible_history, table, period, asof)
+        historical = self.observations(table, period, asof, include_superseded=True)
+        blanks = [field for field in fields if field in historical and chosen[field].isna().any()]
+        if blanks and not historical.empty:
+            counts = historical.groupby(_KEYS, sort=False)[blanks].count().reindex(chosen.index, fill_value=0)
+            markers = {}
+            for field in blanks:
+                stale = chosen[field].isna() & counts[field].gt(0)
+                if stale.any():
+                    marker = f'_withdrawn_{field}'
+                    markers[marker] = stale | chosen.get(marker, pd.Series(False, index=chosen.index)).eq(True)
+            if markers:
+                chosen = pd.concat([chosen.drop(columns=list(markers), errors='ignore'),
+                                    pd.DataFrame(markers, index=chosen.index)], axis=1)
+        chosen.attrs['applied_versions'] = applied
+        return chosen, conflicts
+
+    def _review_fields(self, rows: pd.DataFrame, history: pd.DataFrame, table: str, period: int, asof: int) -> pd.DataFrame:
+        """Apply legacy corrections to their named fields on the selected statement."""
+        if self.supplements is None:
+            return rows
+        for field in self.supplements.filing_fields(table, period):
+            extra = self.supplements.field_rows(table, field, (period,))
+            candidates = rows.reindex(columns=['_vendor_day', 'update_flag']).reset_index()
+            candidates = candidates.assign(ann_date=candidates['_vendor_day'])
+            candidates['_flag'] = pd.to_numeric(candidates.get('update_flag', -1), errors='coerce')
+            allowed = self.supplements.exclude_vendor_fields(table, field, candidates)
+            excluded = pd.Series(~candidates.index.isin(allowed.index), index=rows.index)
+            visible = pd.DataFrame()
+            if not extra.empty:
+                visible = self.supplements.alias(extra.loc[extra.ann_date.le(asof)], asof)
+            if not excluded.any() and visible.empty:
+                continue
+            if not visible.empty:
+                visible = visible.loc[visible.ann_date.eq(visible.groupby(_KEYS).ann_date.transform('max'))]
+                differing = visible.groupby(_KEYS)[field].nunique(dropna=False).gt(1)
+                visible = visible.drop_duplicates(_KEYS).set_index(_KEYS)
+                visible.loc[differing, field] = float('nan')
+                if not visible.index.isin(rows.index).all():
+                    missing = visible.index.difference(rows.index)
+                    rows = rows.reindex(rows.index.union(missing))
+                    rows.loc[missing, 'available_date'] = visible.ann_date.reindex(missing)
+                    rows.loc[missing, '_vendor_day'] = visible.ann_date.reindex(missing)
+                    rows.loc[missing, 'date_quality'] = 'legacy_field_evidence'
+                    rows.loc[missing, '_whole_blocked'] = False
+                    excluded = excluded.reindex(rows.index, fill_value=False)
+                protected = rows.get('_whole_blocked', pd.Series(False, index=rows.index)).eq(True)
+                evidence_days = visible.ann_date.reindex(rows.index)
+                newer = evidence_days.ge(rows.available_date)
+                compiled = rows.get('_review_from', pd.Series(pd.NA, index=rows.index)).notna()
+                synthetic = rows.get('date_quality', pd.Series('', index=rows.index)).eq('legacy_field_evidence')
+                public = visible.published_date.reindex(rows.index).astype('Int64')
+                event_day = public.fillna(evidence_days.astype('Int64'))
+                same_version = event_day.eq(rows.published_date).fillna(False)
+                apply = (evidence_days.notna() & (same_version | newer | excluded | synthetic) & ~protected
+                         & (~compiled | evidence_days.gt(rows.available_date)))
+                if excluded.any() and field in history:
+                    for key in rows.index[excluded & ~protected]:
+                        fallback = self._excluded_fallback(history, table, field, key)
+                        if fallback is None:
+                            continue
+                        value, available, version = fallback
+                        if pd.notna(evidence_days.loc[key]) and available <= evidence_days.loc[key]:
+                            continue
+                        rows.loc[key, field] = value
+                        rows.loc[key, f'_field_evidence_day_{field}'] = version
+                        excluded.loc[key] = False
+                        apply.loc[key] = False
+                rows.loc[apply, field] = visible[field].reindex(rows.index[apply]).to_numpy()
+                rows.loc[apply, f'_field_evidence_day_{field}'] = event_day.loc[apply]
+                excluded &= ~apply
+                withdrawn = (apply & rows[field].isna()) | (evidence_days.lt(rows.available_date)
+                            & visible[field].reindex(rows.index).notna() & rows[field].isna())
+            else:
+                withdrawn = pd.Series(False, index=rows.index)
+                if excluded.any() and field in history:
+                    for key in rows.index[excluded]:
+                        fallback = self._excluded_fallback(history, table, field, key)
+                        if fallback is not None:
+                            rows.loc[key, field], _, rows.loc[key, f'_field_evidence_day_{field}'] = fallback
+                            excluded.loc[key] = False
+            if excluded.any():
+                rows.loc[excluded, field] = float('nan')
+            if (withdrawn | excluded).any():
+                rows.loc[withdrawn | excluded, f'_withdrawn_{field}'] = True
+        return rows
+
+    def _excluded_fallback(self, history: pd.DataFrame, table: str, field: str, key) -> tuple[float, int, int] | None:
+        """Read the latest non-excluded earlier version only when its peers agree."""
+        supplements = self.supplements
+        assert supplements is not None
+        rows = history.loc[history.secid.eq(key[0]) & history.end_date.eq(key[1])].copy()
+        flags = pd.to_numeric(rows.update_flag, errors='coerce').fillna(-1)
+        rows = supplements.exclude_vendor_fields(table, field, rows.assign(ann_date=rows['_vendor_day'], _flag=flags))
+        if rows.empty:
+            return None
+        rows = rows.loc[rows['_vendor_day'].eq(rows['_vendor_day'].max())]
+        rows = rows.loc[rows._flag.eq(rows._flag.max())]
+        if rows[field].nunique(dropna=False) != 1 or pd.isna(rows[field].iloc[0]):
+            return None
+        return float(rows[field].iloc[0]), int(rows.available_date.max()), int(rows['_vendor_day'].iloc[0])

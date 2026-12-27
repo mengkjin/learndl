@@ -14,6 +14,7 @@ from src.data.download.tushare.basic.financial_versions import STATEMENTS, fetch
 from src.data.loader import DATAVENDOR
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.proj.db import Load
+from src.proj.db.io.vendor_versions import observed_rows
 
 __all__ = ['run', 'main_business', 'dividends', 'versions']
 
@@ -77,7 +78,7 @@ def _refresh(ledger, guard, name, targets, verified):
         if item in verified and before is not None:
             # Adopt v1 receipts without another request. Remove rows appended
             # by the previous archive policy, never genuine vendor disclosures.
-            frame = Load.df(path, key_column=None)
+            frame = observed_rows(Load.df(path, key_column=None), include_archive_marker=True)
             if '_retained_disclosure' in frame:
                 archived = frame.pop('_retained_disclosure').astype('boolean').fillna(False)
                 frame = frame.loc[~archived].reset_index(drop=True)
@@ -87,7 +88,7 @@ def _refresh(ledger, guard, name, targets, verified):
                     return False
         else:
             api = TS.locked(getattr(TS.api, APIS[key]))
-            frame = fetch_period(key, day, api, checkpoint=guard, expected=before)
+            frame = fetch_period(key, day, api, checkpoint=guard, expected=before, keep_originals=True)
             ledger.check_space(path.parent, int(frame.memory_usage(deep=True).sum()) * 2, operation=item)
             guard(stage=name, item=item)
             # Do not overwrite a priority update that won the race during acquisition.

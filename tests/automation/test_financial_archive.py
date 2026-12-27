@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -42,6 +43,48 @@ class ReplayArchiveTest(unittest.TestCase):
                 self.assertEqual(self.journal.conflict(key, ('1', '2'), 'ebitev_ttm', day, day, pd.DataFrame()),
                                  status)
         self.assertEqual(self.journal.known_hits, 1)
+
+    def test_only_issuer_supplements_differ_between_accepted_snapshots(self):
+        self.assertIsNotNone(fin.INDI.supplements)
+        assert fin.INDI.supplements is not None
+        inputs = fin.INDI.supplements.replay_inputs()
+        self.assertEqual(sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(), archive._AFTER_ISSUER)
+        fields = ('bps', 'diluted2_eps', 'tangible_asset', 'invest_capital', 'roic')
+        before = {k: v for k, v in inputs.items() if not k.startswith(tuple(f'indicator/{f}/920469/' for f in fields))}
+        self.assertEqual(len(inputs) - len(before), 33)
+        self.assertEqual(archive.issuer_additions(inputs).keys(), inputs.keys() - before.keys())
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected supplemental'):
+            archive.issuer_additions(inputs | {'indicator/bps/1001/20231231/20240427': '1.0'})
+        self.assertEqual(sha256(json.dumps(before, sort_keys=True).encode()).hexdigest(), archive._BEFORE_ISSUER)
+
+    def test_expected_prelisting_retains_raw_event_without_a_pending_hit(self):
+        from src.data.loader import DATAVENDOR
+        key = 'income/ebit/1205/20171231/20210114'
+        review = fin.earnings_review()
+        pair = review.decisions[1205, 20171231, 20210114]
+        self.journal.identity.update(dirty=False, inputs=archive._BEFORE_ISSUER)
+        entry = dict(candidates='99|100', blocked_days='20210114')
+        receipt = dict(status='blocked', candidate_check='same', blocked_days=[20210114], pit={'20210114': dict(blocked=True)})
+        self.journal.append('review', key, dict(entry=entry, receipt=receipt))
+        journal = archive._Journal(self.db, dict(commit='new', dirty=False, inputs=archive._AFTER_ISSUER,
+                                                 earnings=review.digest))
+        rows = pd.DataFrame(dict(_profit_row=[pair.chosen, pair.alternate], ebit=[100., 99.]))
+        args = key, ('100', '99'), 'ebitev_ttm'
+        with patch.object(DATAVENDOR, 'secid', return_value=np.array([42])):
+            self.assertEqual(journal.conflict(*args, 20210512, 20210512, rows), 'known')
+            self.assertEqual(journal.known_hits, 0)
+            self.assertEqual(journal.conflict(*args, 20210513, 20210512, rows), 'known')
+            self.assertEqual(journal.known_hits, 1)
+            self.assertEqual(journal.conflict(*args, 20210513, 20210513, rows), 'reopened')
+            rows.loc[0, '_profit_row'] = 'changed'
+            self.assertEqual(journal.conflict(*args, 20210512, 20210512, rows), 'unverified')
+        with patch.object(journal, '_classify', side_effect=RuntimeError('lookup failed')):
+            with self.assertRaisesRegex(RuntimeError, 'lookup failed'):
+                journal.conflict(*args, 20210512, 20210512, rows)
+        journal.publish(self.root, 'server')
+        with collect(self.remote, self.root / 'output').open(encoding='utf-8-sig') as stream:
+            case, = csv.DictReader(stream)
+        self.assertEqual((case['prelisting_events'], case['blocked_events']), ('1', '4'))
 
     def test_only_unchanged_reviewed_blocks_are_summarized_across_resume(self):
         key = 'income/ebit/42/20201231/20210401'

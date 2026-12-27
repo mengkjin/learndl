@@ -12,6 +12,7 @@ from src.data.download.tushare.basic import financial, financial_history as hist
 from src.data.download.tushare.basic.financial_candidates import candidate_changes
 from src.proj import DB, PATH
 from src.proj.db import Load, Save
+from src.proj.db.io.vendor_versions import observed_rows
 
 __all__ = []
 
@@ -82,7 +83,7 @@ class CandidateTest(unittest.TestCase):
                     financial.publish_period('income', 20151231, self.both)
                 save.assert_not_called()
             self.assertTrue(financial.publish_period('income', 20151231, self.both))
-            pd.testing.assert_frame_equal(save.call_args.args[0], self.both)
+            pd.testing.assert_frame_equal(observed_rows(save.call_args.args[0]), self.both.reset_index(drop=True))
             warning.assert_called_once()
         receipt, = (self.root / 'versions').rglob('*.json')
         result = PATH.read_json(receipt)

@@ -1,5 +1,8 @@
 """On-disk numpy/torch array storage via binary payload + JSON metadata."""
 from __future__ import annotations
+from contextlib import contextmanager
+from contextvars import ContextVar
+from errno import EXDEV
 import json
 import os
 import shutil
@@ -11,14 +14,53 @@ from dataclasses import dataclass
 
 from src.proj.core import strPath
 from src.proj.log import Logger
+from src.shared.file_ops import atomic_json, fsync_dir
 
 if TYPE_CHECKING:
     from torch import Tensor
 
-__all__ = ['ArrayMemoryMap']
+__all__ = ['ArrayMemoryMap', 'ArrayMeta', 'ArrayType', 'isolated_mmap_publication']
 
 _STAGING_SUFFIX = '.staging'
 _BACKUP_SUFFIX = '.old'
+_OVERLAY_PUBLICATION: ContextVar[tuple[Path, Path] | None] = ContextVar('isolated_mmap_publication', default=None)
+
+
+@contextmanager
+def isolated_mmap_publication(folder: Path, marker: Path):
+    """Permit replacing inherited directory bundles inside the verified replay overlay."""
+    token = _OVERLAY_PUBLICATION.set((folder.resolve(), marker))
+    try:
+        yield
+    finally:
+        _OVERLAY_PUBLICATION.reset(token)
+
+
+def _replace_overlay_bundle(live: Path, staging: Path, backup: Path, marker: Path) -> None:
+    """Replace a lower-layer directory only after preserving its complete bundle."""
+    recovery = live.with_name(f'{live.name}{_BACKUP_SUFFIX}')
+    if not backup.is_dir():
+        shutil.copytree(live, backup, copy_function=os.link)
+        fsync_dir(backup.parent)
+    atomic_json(marker, {'live': str(live), 'backup': str(backup), 'staging': str(staging)})
+    try:
+        shutil.rmtree(live)
+        staging.rename(live)
+        fsync_dir(live.parent)
+    except BaseException:
+        if backup != recovery:
+            shutil.copytree(backup, recovery, copy_function=os.link)
+        if live.exists():
+            shutil.rmtree(live)
+        recovery.rename(live)
+        fsync_dir(live.parent)
+        marker.unlink()
+        fsync_dir(marker.parent)
+        raise
+    if backup == recovery:
+        shutil.rmtree(recovery)
+    marker.unlink()
+    fsync_dir(marker.parent)
 
 ArrayType : TypeAlias = Literal['Tensor' , 'ndarray']
 @dataclass
@@ -106,7 +148,7 @@ class ArrayMemoryMap:
         return cls(live_path)
 
     @staticmethod
-    def _publish(live_path: Path, staging_path: Path) -> None:
+    def _publish(live_path: Path, staging_path: Path, *, preserved: Path | None = None) -> None:
         """Replace ``live_path`` with the completed ``staging_path`` bundle."""
         backup_path = live_path.with_name(f'{live_path.name}{_BACKUP_SUFFIX}')
         if backup_path.exists():
@@ -114,7 +156,15 @@ class ArrayMemoryMap:
 
         live_path.parent.mkdir(parents=True, exist_ok=True)
         if live_path.exists():
-            live_path.rename(backup_path)
+            try:
+                live_path.rename(backup_path)
+            except OSError as exc:
+                overlay = _OVERLAY_PUBLICATION.get()
+                if (exc.errno != EXDEV or overlay is None or live_path.is_symlink()
+                        or not live_path.resolve().is_relative_to(overlay[0])):
+                    raise
+                _replace_overlay_bundle(live_path, staging_path, preserved or backup_path, overlay[1])
+                return
 
         try:
             staging_path.rename(live_path)

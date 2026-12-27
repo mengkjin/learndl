@@ -265,6 +265,14 @@ and the coordinator and worker `earnings` fingerprints. Check the frozen
 profit dates against the new per-date receipts before accepting downstream
 outputs. A previously sealed values stage without that scope requires review.
 
+On the next v3 resume keep the 422-key plan and its receipts. Verify the
+combined 429-key earnings digest and the 33 additional issuer versions.
+Check all 40 `filing_disclosures_20261226` receipts and compare the new
+`scope/filing_followup_20261226` with `filing_followup_20261226`.
+The original and additional plans share one comparison per overlapping
+factor date. Inspect CNE5 leverage and growth in the full exposure stage.
+Count archived `prelisting_events` separately from pending observations.
+
 Task Center shows dated ranges, estimated remaining work, throughput and
 observed worker memory peaks when it receives a safe checkpoint. Stage logs
 also record timing coverage, range estimates and drain latency. Use durable
@@ -1886,3 +1894,17 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 诊断只接收该服务器已知的受管 Run ID。结果包括当前主机资源、Git 与准入摘要、运行终态以及限长日志中的白名单事件码。原始日志、任意文件、凭据和环境变量不进入分享目录。
 
 远程报告助手按 `watchdog.jobs.remote_reports.interval_seconds` 生成定时器。业务暂停时可继续发布已准备的报告，冻结文件损坏的请求标记为 `needs_review`，保留原件供核对。报告助手使用普通服务账号，每次最多执行一个短任务。登记、业务完成、已发布和 Mac 已接收有独立状态。报告保存后，传输失败会重试原包。控制台在拿到本机持久接收回执后显示报告。回退前先停止接受新请求，保留报告队列、冻结结果和待发包以供核对。
+
+### 财务版本隔离回放
+
+常规调度仍沿用已发布的财务回放和数据。新版只在 Linux Bubblewrap 的可写覆盖层运行，由单独的目录保存回执。冻结下层需要包含 `data`、`interim`、`results` 三个目录及 `snapshot-id`。盘点旧因子结果的出处和输入代次，对照版本一致的回执及分区，无法核实的分区先按旧口径补齐。
+
+在项目本机机器目录的 `financial_version_replays/<generation>` 下准备 `comparison.json`。其中 `snapshot` 对应冻结标识，`differences` 按因子名称登记已解释的变更区间。区间用 `from`、`through` 和 `securities` 指定。确认横截面影响时用 `cross_section`。实际股票池差异用 `universe` 按因子和日期登记。已审查的保留保护用 `protected` 按冲突键登记候选集合和实际边界。完整核对后，用干净的对应版本运行：
+
+```bash
+.venv/bin/python -m src.ops.financial_version_replay <generation-directory> --baseline <snapshot-directory>
+```
+
+主进程和计算进程核对补充及冻结财务分区指纹，对照结果在独立账本登记。先核对披露边界，再比较全历史因子和重建下游。`computed.json` 用于核对冻结区间、风险、统计、标签、fit 和 predict。发生未解释差异时检查 `failure-sample.json`、`paused.json` 和冲突归档。保留覆盖层、回执及 v3 账本，核实原因后在隔离环境复验。生产切换使用同批验收的输入和产物。
+
+冻结底表须包含对应的残差标签、`fit/style`、`fit/y` 和 `fit/y_lag0`。续跑时按准入账本核对覆盖层、运行目录及已写入的分区和数据块摘要。写入前记录预期摘要，续跑时检查实际内容，结算中断时留下的写入意图。覆盖层内替换下层数据块时保留备份，发现未完成的替换时根据 `mmap-publication.json` 核对该块。

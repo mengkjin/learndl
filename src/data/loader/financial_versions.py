@@ -1,0 +1,228 @@
+"""Validate whole-row financial supplements and normalize vendor publication dates."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import date
+from functools import lru_cache
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+
+import pandas as pd
+
+from src.proj import Logger, PATH
+
+__all__ = [
+    'FinancialVersions', 'active_financial_versions', 'canonical_dates', 'source_row_digest',
+    'verified_replay_mounts', 'without_financial_versions',
+]
+
+_TABLES = frozenset(('income', 'balance', 'cashflow', 'indicator'))
+_DATE_COLUMNS = ('published_date', 'available_date')
+_SCOPE = ('table', 'secid', 'end_date', 'vendor_date')
+_METADATA = (*_SCOPE, *_DATE_COLUMNS, 'eligible_from', 'operation', 'candidates', 'selected', 'fields', 'status', 'evidence')
+_ACTIONS = frozenset(('select', 'combine', 'move', 'replace', 'add', 'exclude', 'withdraw'))
+_DIGEST = re.compile(r'[a-f0-9]{64}')
+_BASELINE: ContextVar[bool] = ContextVar('financial_version_baseline', default=False)
+
+
+def source_row_digest(row: dict) -> str:
+    """Identify a vendor row independently of its storage coordinates."""
+    meta = {'secid', 'end_date', 'date', 'downloaded_at', *_DATE_COLUMNS, 'date_quality'}
+    values: dict[str, str | float] = {}
+    for name, value in row.items():
+        if name in meta or name.startswith('_') or pd.isna(value):
+            continue
+        if name in {'ts_code', 'ann_date', 'f_ann_date', 'comp_type', 'report_type', 'end_type', 'update_flag'}:
+            values[name] = str(value).removesuffix('.0')
+        elif isinstance(value, str):
+            values[name] = value
+        else:
+            values[name] = float(value)
+    return sha256(json.dumps(values, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def canonical_dates(rows: pd.DataFrame, source_date: str, *, periods: pd.Series | None = None) -> pd.DataFrame:
+    """Translate ordinary vendor dates with the established 2006 exception."""
+    available = pd.to_numeric(rows[source_date], errors='coerce').astype('Int64')
+    result = rows.assign(published_date=available.copy(), available_date=available, date_quality='vendor')
+    if source_date == 'f_ann_date' and 'ann_date' in rows and periods is not None:
+        vendor_ann = pd.to_numeric(rows.ann_date, errors='coerce')
+        proxy = (periods.between(20060101, 20061231) & vendor_ann.gt(available)).fillna(False)
+        result.loc[proxy, 'published_date'] = pd.NA
+        result.loc[proxy, 'date_quality'] = 'historical_restatement_proxy'
+    return result
+
+
+def _day(value: object) -> date:
+    return date.fromisoformat(str(value))
+
+
+class FinancialVersions:
+    """Read dated, complete-row selections and the vendor evidence they depend on."""
+
+    def __init__(self, path: Path):
+        payload = path.read_bytes()
+        self.digest = sha256(payload).hexdigest()
+        self.records = pd.read_feather(path)
+        if self.digest != sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f'Financial version supplement changed while reading: {path}')
+        if not {*_METADATA, 'update_flag'}.issubset(self.records):
+            raise ValueError(f'Invalid financial version columns: {path}')
+        if self.records.duplicated(['table', 'secid', 'end_date', 'available_date']).any():
+            raise ValueError(f'Duplicate financial version correction: {path}')
+        self._periods: dict[tuple[str, int], pd.DataFrame] = {}
+        for (table, period), group in self.records.groupby(['table', 'end_date'], dropna=False):
+            if table not in _TABLES:
+                raise ValueError(f'Invalid financial version table: {table}')
+            for entry in group.to_dict('records'):
+                operation = entry['operation']
+                fields = str(entry['fields']).split('|') if entry['fields'] else []
+                expected = str(entry['candidates']).split('|') if entry['candidates'] else []
+                if (operation not in _ACTIONS or int(str(entry['secid'])) < 0
+                        or not isinstance(entry['evidence'], str) or not entry['evidence'].strip()
+                        or entry['status'] not in {'confirmed', 'provisional'}
+                        or (entry['status'] == 'provisional' and operation not in ('select', 'combine'))
+                        or _day(entry['available_date']) < _day(entry['published_date'])
+                        or _day(entry['eligible_from']) < _day(entry['available_date'])
+                        or _day(entry['published_date']) < _day(period)
+                        or int(str(entry['update_flag'])) != 99
+                        or (not expected and operation != 'add')
+                        or len(expected) != len(set(expected))
+                        or any(not _DIGEST.fullmatch(value) for value in expected)
+                        or (operation in {'select', 'combine', 'add', 'replace', 'move'}
+                            and (not fields or any(field not in entry or pd.isna(entry[field]) for field in fields)))
+                        or (operation in ('select', 'combine') and entry['vendor_date'] != entry['available_date'])
+                        or (operation in ('select', 'move') and entry['selected'] not in expected)):
+                    raise ValueError(f'Invalid financial version correction: {table}/{period}/{entry["secid"]}')
+                _day(entry['vendor_date'])
+            self._periods[str(table), int(str(period))] = group
+
+    def period(self, table: str, period: int) -> pd.DataFrame:
+        """Return the reviewed exceptions for a report period."""
+        return self._periods.get((table, period), pd.DataFrame())
+
+    def events(self, table: str, quarters: tuple[int, ...]) -> set[int]:
+        rows = self.records.loc[self.records.table.eq(table) & self.records.end_date.isin(quarters)]
+        return set(rows.available_date) | set(rows.eligible_from) | set(rows.vendor_date)
+
+    @staticmethod
+    def _validate_payload(entry: dict, payload: dict[str, object], candidates: pd.DataFrame) -> None:
+        operation = entry['operation']
+        if operation not in ('select', 'combine', 'move'):
+            return
+        indexed = {str(row['_vendor_digest']): row for row in candidates.to_dict('records')}
+        if operation != 'combine':
+            source = indexed.get(str(entry['selected']))
+            if source is not None and source_row_digest(dict(payload, update_flag=source['update_flag'])) == entry['selected']:
+                return
+        else:
+            evidence = json.loads(str(entry['selected']))
+            if (isinstance(evidence, dict) and set(evidence) == set(str(entry['fields']).split('|'))
+                    and set(evidence.values()) <= indexed.keys()):
+                peers = [indexed[digest] for digest in set(evidence.values())]
+                fields = {field: mapped for field, mapped in payload.items() if field != 'update_flag'}
+                if all(all(pd.notna(row.get(field)) and source_row_digest({field: row[field]})
+                           == source_row_digest({field: value})
+                           for row in ([indexed[evidence[field]]] if field in evidence else peers))
+                       for field, value in fields.items()):
+                    return
+        raise ValueError(f'Financial supplement payload differs from its evidence: '
+                         f'{entry["table"]}/{entry["secid"]}/{entry["end_date"]}/{entry["vendor_date"]}')
+
+    def apply(self, rows: pd.DataFrame, table: str, period: int, asof: int) -> pd.DataFrame:
+        """Apply one guarded record per scope, including exclusions before a moved date."""
+        entries = self.period(table, period)
+        if entries.empty or asof < entries.vendor_date.min():
+            return rows
+        removed = set()
+        quarantine_rows = []
+        additions = []
+        applied = set()
+        for entry in entries.loc[entries.vendor_date.le(asof)].to_dict('records'):
+            issuer = entry['secid']
+            vendor_day, available = int(entry['vendor_date']), int(entry['available_date'])
+            operation = entry['operation']
+            matching = rows.loc[rows['_version_issuer'].eq(issuer) & rows['_vendor_digest'].notna()]
+            history = matching.loc[matching['_vendor_day'].le(vendor_day)]
+            expected = set(str(entry['candidates']).split('|')) if entry['candidates'] else set()
+            known = set(history['_vendor_digest'])
+            vendor_rows = history.loc[history['_vendor_day'].eq(vendor_day)]
+            quarantine = operation in {'move', 'replace', 'exclude'}
+            if quarantine and known <= expected:
+                removed.update(vendor_rows.index)
+                if not vendor_rows.empty:
+                    quarantine_rows.append((issuer, period, vendor_day, int(vendor_rows.available_date.min())))
+            guard = known == expected
+            if not guard:
+                if asof >= int(entry['eligible_from']):
+                    Logger.only_once(f'Financial supplement evidence changed {table} secid={issuer} '
+                                     f'end={period} ann={vendor_day}', mark=f'financial/{table}/{issuer}/{period}/{vendor_day}')
+                continue
+            if operation in {'add', 'replace', 'move', 'withdraw'} and matching['_vendor_day'].between(
+                    vendor_day, available, inclusive='right').any():
+                continue
+            if asof < int(entry['eligible_from']):
+                continue
+            applied.add((issuer, period, vendor_day, available))
+            if operation != 'exclude':
+                values = {str(k): v for k, v in entry.items() if k not in _METADATA and pd.notna(v)}
+                self._validate_payload(entry, values, vendor_rows)
+                version_day = vendor_day if operation in ('select', 'combine') else entry['published_date']
+                additions.append(dict(values, secid=issuer, end_date=period, update_flag=99,
+                                      published_date=entry['published_date'], available_date=available,
+                                      date_quality=entry['status'], _vendor_day=version_day,
+                                      _version_issuer=issuer, _whole_withdrawn=operation == 'withdraw',
+                                      _review_vendor_date=vendor_day, _review_from=entry['eligible_from']))
+        result = rows.drop(index=list(removed))
+        if additions:
+            extra = pd.DataFrame(additions)
+            if result.empty:
+                result = extra.reindex(columns=result.columns.union(extra.columns, sort=False))
+            else:
+                result = pd.concat([result, extra], ignore_index=True)
+        result.attrs['applied_versions'] = frozenset(applied)
+        result.attrs['quarantined_versions'] = tuple(quarantine_rows)
+        return result
+
+
+@lru_cache(maxsize=2)
+def _load_versions(path: Path) -> FinancialVersions:
+    return FinancialVersions(path)
+
+
+@lru_cache(maxsize=1)
+def verified_replay_mounts() -> bool:
+    mountinfo = Path('/proc/self/mountinfo')
+    if not mountinfo.is_file():
+        return False
+    overlays = {line.split()[4].replace('\\040', ' ') for line in mountinfo.read_text().splitlines()
+                if ' - overlay ' in line}
+    return {str(PATH.data), str(PATH.interim), str(PATH.result)} <= overlays
+
+
+@contextmanager
+def without_financial_versions():
+    from .financial_data import _observation_cache
+
+    token = _BASELINE.set(True)
+    cache = _observation_cache.set(None)
+    try:
+        yield
+    finally:
+        _observation_cache.reset(cache)
+        _BASELINE.reset(token)
+
+
+def active_financial_versions() -> FinancialVersions | None:
+    """Enable reviewed inputs inside the dedicated and verified replay mount."""
+    if _BASELINE.get() or os.environ.get('LEARNDL_FINANCIAL_VERSION_POLICY') != 'reviewed':
+        return None
+    root = Path('/run/learndl-financial-replay')
+    if (os.environ.get('LEARNDL_FINANCIAL_REPLAY_GENERATION') != str(root)
+            or not (root / 'comparison.json').is_file() or not verified_replay_mounts()):
+        raise RuntimeError('Reviewed financial versions require the isolated replay launcher')
+    return _load_versions(PATH.resource / 'default_data' / 'supplement' / 'financial' / 'versions.feather')

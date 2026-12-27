@@ -1,0 +1,514 @@
+"""Run reviewed financial versions in a separate Linux replay with a frozen baseline."""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing, contextmanager
+from datetime import date, timedelta
+from functools import lru_cache
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from time import time
+from typing import TypedDict
+
+import pandas as pd
+import portalocker
+
+from src.data.loader.financial_pit import FinancialPIT, financial_pit_cache
+from src.ops.scheduling.autofix_sandbox import preflight
+from src.ops.scheduling.data_maintenance import Checkpoint
+from src.proj import DB, Logger, PATH
+from src.proj.db.io.mmap import isolated_mmap_publication
+from src.shared.file_ops import atomic_bytes
+
+__all__ = [
+    'REVIEWED_REPLAY', 'ReplayDifference', 'check_factor_difference', 'check_pit_conflict',
+    'financial_snapshot_digest', 'verify_disclosure_boundaries', 'main',
+]
+
+REVIEWED_REPLAY = 'financial_history_replay_v4'
+_MOUNT_ENV = 'LEARNDL_FINANCIAL_REPLAY_GENERATION'
+_MOUNTED_ROOT = '/run/learndl-financial-replay'
+_CODE_DIRS = ('src', 'configs', '.resources', 'scripts', 'runs')
+_CORE_TABLES = ('income', 'balance', 'cashflow', 'indicator')
+_AUX_TABLES = ('dividend', 'disclosure', 'mainbz', 'forecast', 'express')
+_LAYERS = ('data', 'interim', 'results')
+_GENERATION_DIRS = tuple(f'{layer}-{part}' for layer in _LAYERS for part in ('upper', 'work')) + ('runtime', 'logs')
+
+
+class ReplayDifference(RuntimeError):
+    """A comparison invalidated the replay generation."""
+
+
+class _PublicationIntent(TypedDict):
+    before: dict[str, str] | None
+    after: dict[str, str]
+    bundle: str | None
+    bundle_identity: list[int] | None
+
+
+@lru_cache(maxsize=2)
+def _policy(root: Path) -> dict:
+    policy = json.loads((root / 'comparison.json').read_text())
+    if not isinstance(policy.get('differences'), dict):
+        raise ReplayDifference('Comparison policy requires a factor difference map')
+    for rules in policy['differences'].values():
+        for rule in rules:
+            if type(rule.get('cross_section', False)) is not bool:
+                raise ReplayDifference('Comparison cross_section must be a JSON boolean')
+    return policy
+
+
+@lru_cache(maxsize=1)
+def financial_snapshot_digest() -> str:
+    """Bind reviewed output and every worker to the actual frozen financial files."""
+    digest = sha256()
+    for table in (*_CORE_TABLES, *_AUX_TABLES):
+        folder = DB.DBPath.Parent('financial', table)
+        paths = [path for path in sorted(folder.glob(f'*/{table}.????????.feather'))
+                 if re.fullmatch(rf'{table}\.\d{{4}}(?:0331|0630|0930|1231)\.feather', path.name)]
+        if not paths and table in _CORE_TABLES:
+            raise ReplayDifference(f'Frozen financial source has no {table} partitions')
+        for path in paths:
+            if path.is_symlink() or path.parent.is_symlink():
+                raise ReplayDifference(f'Unexpected link in frozen financial source: {path}')
+            before = path.stat()
+            with path.open('rb') as stream:
+                content = file_digest(stream, 'sha256').hexdigest()
+            after = path.stat()
+            if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+                raise ReplayDifference(f'Frozen financial source changed during hashing: {path}')
+            digest.update(f'{table}/{path.relative_to(folder).as_posix()} {content}\n'.encode())
+    return digest.hexdigest()
+
+
+def check_factor_difference(name: str, day: int, before: pd.Series, after: pd.Series) -> None:
+    """Compare before the write intent and allow only explicitly reviewed differences."""
+    if not (directory := os.environ.get(_MOUNT_ENV)):
+        return
+    if before.index.has_duplicates or after.index.has_duplicates:
+        raise ReplayDifference(f'{name}/{day} contains duplicate securities')
+    root = Path(directory)
+    policy = _policy(root)
+    left, right = before.align(after, join='inner')
+    unequal = ~(left.eq(right).fillna(False) | (left.isna() & right.isna()))
+    changes = set(map(int, left.index[unequal]))
+    universe = set(map(int, before.index.symmetric_difference(after.index)))
+    allowed = set()
+    cross_section = False
+    for rule in policy['differences'].get(name, ()):
+        if int(rule['from']) <= day <= int(rule['through']):
+            cross_section |= rule.get('cross_section', False) is True
+            allowed.update(map(int, rule.get('securities', ())))
+    allowed_universe = set(policy.get('universe', {}).get(f'{name}/{day}', ()))
+    unknown = changes - allowed if not cross_section else set()
+    if unknown or universe - allowed_universe:
+        examples = sorted(unknown | (universe - allowed_universe))[:20]
+        atomic_bytes(root / 'failure-sample.json', json.dumps(dict(
+            factor=name, date=day, count=len(changes), universe=sorted(universe),
+            examples=[dict(secid=code, old=_value(before, code), new=_value(after, code),
+                           previously_present=code in before.index, present=code in after.index)
+                      for code in examples],
+        )).encode())
+        raise ReplayDifference(f'Unexpected financial replay difference at {name}/{day}: {examples}')
+
+
+
+def check_pit_conflict(key: str, candidates: tuple[str, ...], factor: str, asof: int) -> None:
+    if not (directory := os.environ.get(_MOUNT_ENV)) or not factor:
+        return
+    expected = _policy(Path(directory)).get('protected', {}).get(key, ())
+    if any(set(entry['candidates']) == set(candidates)
+           and entry['from'] <= asof <= entry['through'] for entry in expected):
+        return
+    raise ReplayDifference(f'{factor}/{asof} encountered an unreviewed PIT conflict: {key} {candidates}')
+
+
+def _value(values: pd.Series, code: int) -> float | None:
+    value = values.get(code)
+    return None if pd.isna(value) else float(value)
+
+
+def _publication_contents(path: Path) -> dict[str, str] | None:
+    """Bind a partition or every file in a bundle to its published bytes."""
+    if not path.exists():
+        return None
+    members = (path, *sorted(path.rglob('*'))) if path.is_dir() else (path,)
+    identities = {}
+    for member in members:
+        if member.is_symlink():
+            raise ReplayDifference(f'Replay publication contains a symbolic link: {member}')
+        if member.is_file():
+            before = member.stat()
+            with member.open('rb') as stream:
+                digest = file_digest(stream, 'sha256').hexdigest()
+            after = member.stat()
+            if (before.st_ino, before.st_ctime_ns) != (after.st_ino, after.st_ctime_ns):
+                raise ReplayDifference(f'Replay publication changed while hashing: {member}')
+            identities[member.relative_to(path).as_posix()] = digest
+    return identities
+
+
+def _path_identity(path: Path) -> list[int]:
+    state = path.stat()
+    return [state.st_dev, state.st_ino]
+
+
+def _frozen_admission(db: sqlite3.Connection) -> dict:
+    try:
+        rows = db.execute('SELECT scope FROM frozen').fetchall()
+        if len(rows) == 1 and isinstance(scope := json.loads(rows[0][0]), dict) and scope:
+            return scope
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        raise ReplayDifference('Replay admission record is missing or invalid') from exc
+    raise ReplayDifference('Replay admission record is missing or invalid')
+
+
+def _verify_publications(root: Path, db: sqlite3.Connection, *, resume: bool = False) -> None:
+    try:
+        recovered = []
+        for path, receipt, pending in db.execute('SELECT path, receipt, pending FROM publications'):
+            contents = _publication_contents(root / path)
+            if pending is None:
+                if contents != json.loads(receipt):
+                    raise ReplayDifference(f'Replay publication changed: {path}')
+                continue
+            if not resume:
+                raise ReplayDifference(f'Replay publication has an open intent: {path}')
+            intent: _PublicationIntent = json.loads(pending)
+            if (bundle := intent['bundle']) is not None:
+                staged = _publication_contents(root / bundle)
+                if staged is not None:
+                    if staged != intent['after'] or contents != intent['before']:
+                        raise ReplayDifference(f'Replay staged bundle changed after interruption: {bundle}')
+                    # Keep checking the original staged bytes until the bundle is installed.
+                    continue
+                if contents != intent['after'] or _path_identity(root / path) != intent['bundle_identity']:
+                    raise ReplayDifference(f'Replay staged bundle is missing after interruption: {bundle}')
+            if contents == intent['after']:
+                recovered.append((json.dumps(intent['after']), path))
+                continue
+            if contents != intent['before']:
+                raise ReplayDifference(f'Replay publication changed: {path}')
+            recovered.append((receipt, path))
+        if recovered:
+            with db:
+                db.executemany('UPDATE publications SET receipt = ?, pending = NULL WHERE path = ?', recovered)
+                db.execute('DELETE FROM publications WHERE receipt IS NULL AND pending IS NULL')
+    except (KeyError, sqlite3.Error, TypeError, ValueError) as exc:
+        raise ReplayDifference('Replay publication ledger is invalid') from exc
+
+
+def _upper_path(path: Path) -> str:
+    # The interim mount is nested inside data and must be matched first.
+    for name, folder in (('interim', PATH.interim), ('data', PATH.data), ('results', PATH.result)):
+        if path.is_relative_to(folder):
+            return (Path(f'{name}-upper') / path.relative_to(folder)).as_posix()
+    raise ReplayDifference(f'Replay output is outside its overlays: {path}')
+
+
+@contextmanager
+def _open_admission(root: Path, frozen: dict):
+    path = root / 'admission.sqlite'
+    resume = path.exists()
+    with closing(sqlite3.connect(path)) as db:
+        if resume:
+            if _frozen_admission(db) != frozen:
+                raise ReplayDifference('Reviewed replay policy or inputs changed during resume')
+            _verify_publications(root, db, resume=True)
+        else:
+            with db:
+                db.execute('BEGIN')
+                db.execute('CREATE TABLE frozen (scope TEXT NOT NULL)')
+                db.execute('CREATE TABLE publications (path TEXT PRIMARY KEY, receipt TEXT, pending TEXT)')
+                db.execute('INSERT INTO frozen VALUES (?)', (json.dumps(frozen),))
+        yield db
+
+
+class _IsolatedCheckpoint(Checkpoint):
+    """Keep the worker lease and live diagnostics inside the replay generation."""
+
+    def __init__(self, root: Path, admission: sqlite3.Connection):
+        super().__init__()
+        self.root = root
+        self.admission = admission
+
+    def record_publication(self, path: Path, staged: Path | None = None) -> None:
+        relative = _upper_path(path)
+        if staged is not None:
+            contents = _publication_contents(staged)
+            if not contents:
+                raise ReplayDifference(f'Replay output was not staged: {staged}')
+            before = _publication_contents(self.root / relative)
+            bundle = _upper_path(staged) if staged.is_dir() else None
+            intent: _PublicationIntent = {
+                'before': before, 'after': contents, 'bundle': bundle,
+                'bundle_identity': _path_identity(self.root / bundle) if bundle is not None else None,
+            }
+            previous = self.admission.execute('SELECT receipt, pending FROM publications WHERE path = ?',
+                                              (relative,)).fetchone()
+            if previous is not None:
+                if previous[1] is not None:
+                    if intent != json.loads(previous[1]):
+                        raise ReplayDifference(f'Replay publication no longer matches its staged intent: {path}')
+                    return
+                if before != json.loads(previous[0]):
+                    raise ReplayDifference(f'Replay publication changed before replacement: {path}')
+            with self.admission:
+                self.admission.execute('INSERT INTO publications (path, pending) VALUES (?, ?) '
+                                       'ON CONFLICT(path) DO UPDATE SET pending = excluded.pending',
+                                       (relative, json.dumps(intent)))
+        else:
+            with self.admission:
+                entry = self.admission.execute('SELECT pending FROM publications WHERE path = ?', (relative,)).fetchone()
+                if entry is None:
+                    raise ReplayDifference(f'Replay publication has no intent: {path}')
+                if entry[0] is not None:
+                    installed: _PublicationIntent = json.loads(entry[0])
+                    if (bundle := installed['bundle']) is not None:
+                        if ((self.root / bundle).exists()
+                                or _path_identity(self.root / relative) != installed['bundle_identity']):
+                            raise ReplayDifference(f'Replay bundle is not installed at {path}: {bundle}')
+                    self.admission.execute('UPDATE publications SET receipt = ?, pending = NULL WHERE path = ?',
+                                           (json.dumps(installed['after']), relative))
+
+    def __call__(self, **position):
+        if self.parallel_drain_requested():
+            raise ReplayDifference('Stop marker set for financial replay')
+        if not self.acquired:
+            self.gate.acquire()
+            self.acquired = True
+            self.lease_generation += 1
+        self.checkpoints += 1
+        self.position.update(position)
+        if time() - self.last_report >= 2 or 'stage' in position:
+            self._publish('running', time())
+
+    def _publish(self, status, reached_at, *, reason=None, force=False):
+        self.last_report = reached_at
+        atomic_bytes(self.root / 'progress.json', json.dumps(dict(
+            self.position, status=status, touched_at=reached_at, reason=reason,
+            checkpoints=self.checkpoints, work_progress=self.work_progress,
+        )).encode())
+
+    def parallel_observation(self, workers, events, *, force=False):
+        self.position['factor_replay_activity'] = {'workers': workers, 'events': events}
+
+    def parallel_drain_requested(self) -> bool:
+        return (self.root / 'stop').exists()
+
+
+def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
+    """Check each reviewed row against the as-of timeline before replay writes."""
+    receipts = []
+    for entry in view.versions.records.to_dict('records'):
+        table, period, issuer = str(entry['table']), int(entry['end_date']), int(entry['secid'])
+        vendor, effective = int(entry['vendor_date']), int(entry['available_date'])
+        day = int(entry['eligible_from'])
+        key = (issuer, period, vendor, effective)
+        chosen, _ = view.statement(table, period, day)
+        if key not in chosen.attrs.get('applied_versions', ()):
+            raise ReplayDifference(f'Vendor evidence changed for {table}/{key}')
+        pair = view.supplements.issuer_transition(issuer, period) if view.supplements else None
+
+        def observed_snapshot(at: int) -> pd.DataFrame:
+            rows, _ = view.statement(table, period, at)
+            code = pair[int(at >= pair[2])] if pair else issuer
+            return rows.loc[rows.index.isin([(code, period)])]
+
+        def reviewed_mask(rows: pd.DataFrame) -> pd.Series:
+            return (rows.get('_review_vendor_date', pd.Series(pd.NA, index=rows.index)).eq(vendor)
+                    & rows.available_date.eq(effective))
+
+        current = observed_snapshot(day)
+        if entry['operation'] not in ('exclude', 'withdraw') and not current.empty:
+            if reviewed_mask(current).any():
+                for field in str(entry['fields']).split('|'):
+                    if not current[field].eq(entry[field]).all():
+                        raise ReplayDifference(f'Reviewed field differs for {table}/{field}/{key}')
+            elif not current['_vendor_day'].gt(
+                    vendor if entry['operation'] in ('select', 'combine') else entry['published_date']).all():
+                raise ReplayDifference(f'Reviewed row is not selected for {table}/{key}')
+        elif current.empty and entry['operation'] not in ('exclude', 'withdraw'):
+            raise ReplayDifference(f'Missing reviewed row for {table}/{key}')
+        if entry['operation'] == 'withdraw' and (current.empty or not current['_whole_blocked'].eq(True).all()):
+            raise ReplayDifference(f'Reviewed withdrawal is not blocked for {table}/{key}')
+        previous = int((date.fromisoformat(str(day)) - timedelta(days=1)).strftime('%Y%m%d'))
+        before = observed_snapshot(previous)
+        if not before.empty and reviewed_mask(before).any():
+            raise ReplayDifference(f'Reviewed row is visible too early for {table}/{key}')
+        if entry['operation'] in ('replace', 'exclude', 'move'):
+            bounds = {vendor, day} | {d for d in view.dates(table, period) if vendor <= d <= day}
+            for boundary in sorted(bounds):
+                visible = view.observations(table, period, boundary)
+                wrong = (visible['_version_issuer'].eq(issuer) & visible['_vendor_day'].eq(vendor)
+                         & visible['_vendor_digest'].notna())
+                if wrong.any():
+                    raise ReplayDifference(f'Quarantined source row is visible for {table}/{key}/{boundary}')
+        receipts.append(dict(table=table, key=key, eligible_from=day, before=previous,
+                             selected_day=int(current.available_date.iloc[0]) if not current.empty else None))
+    return receipts
+
+
+def _run_inside(root: Path) -> None:
+    from src.data.loader.financial_versions import (
+        active_financial_versions, verified_replay_mounts,
+    )
+    from src.ops.factor_replay_worker import replay_identity
+    from src.ops.maintenance_jobs.factor_sequence import build as build_factor_sequence
+    from src.ops.maintenance_jobs.financial_archive import replay_conflict_archive
+    from src.ops.maintenance_jobs.financial_replay import run_reviewed
+    from src.data.loader import financial_data as fin
+
+    if os.environ.get(_MOUNT_ENV) != str(root) or not verified_replay_mounts():
+        raise ValueError('Reviewed replay requires an isolated data overlay')
+    versions = active_financial_versions()
+    if versions is None:
+        raise ValueError('Reviewed replay requires Feather version corrections')
+    policy = _policy(root)
+    identity = replay_identity('financial')
+    if identity.dirty is not False:
+        raise ReplayDifference('A verified checkout is required for resumable replay')
+    frozen = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
+                  commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
+                  financial_source=financial_snapshot_digest())
+    with _open_admission(root, frozen) as admission:
+        guard = _IsolatedCheckpoint(root, admission)
+        try:
+            guard(task='financial_history_replay', stage='pit_review')
+            with financial_pit_cache():
+                receipts = verify_disclosure_boundaries(FinancialPIT(versions, fin.INDI.supplements))
+            atomic_bytes(root / 'disclosure-boundaries.json', json.dumps(receipts, default=int).encode())
+            with isolated_mmap_publication(PATH.interim, root / 'mmap-publication.json'):
+                with replay_conflict_archive():
+                    state, detail = run_reviewed(guard)
+                if state != 'complete':
+                    raise ReplayDifference(detail)
+                guard(stage='factor_sequence', item='')
+                sequence_state, sequence_detail = build_factor_sequence(guard, time(), allow_repair=False)
+            financial_snapshot_digest.cache_clear()
+            if replay_identity('financial') != identity:
+                raise ReplayDifference('Checkout or inputs changed during the reviewed replay')
+            if sequence_state != 'complete':
+                raise ReplayDifference(sequence_detail)
+            _verify_publications(root, admission)
+            atomic_bytes(root / 'computed.json', json.dumps(dict(
+                state=state, detail=detail, factor_sequence=sequence_detail, **frozen,
+            )).encode())
+            Logger.info(detail)
+        finally:
+            guard.close()
+
+
+def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: str) -> list[str]:
+    """Mount pinned baseline inputs as overlay lower dirs on the usual project paths."""
+    if not baseline.is_dir() or root.is_relative_to(baseline) or baseline.is_relative_to(root) or baseline == PATH.production:
+        raise ValueError('Use a separate frozen baseline and replay directory')
+    policy = _policy(root)
+    if (baseline / 'snapshot-id').read_text().strip() != policy['snapshot']:
+        raise ValueError('Baseline identity differs from the reviewed comparison policy')
+    _prepare_generation(root, baseline)
+    args = [executable, '--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
+            '--disable-userns', '--new-session', '--die-with-parent', '--cap-drop', 'ALL',
+            '--ro-bind', '/', '/', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run']
+    for name, target in zip(_LAYERS, (PATH.data, PATH.interim, PATH.result)):
+        lower = baseline / name
+        if not lower.is_dir() or lower.is_symlink():
+            raise ValueError(f'Frozen lower directory required: {lower}')
+        upper = root / f'{name}-upper'
+        work = root / f'{name}-work'
+        args.extend(['--overlay-src', str(lower), '--overlay', str(upper), str(work), str(target)])
+    for name, target in [('runtime', PATH.local), ('logs', PATH.logs)]:
+        scratch = root / name
+        args.extend(['--bind', str(scratch), str(target)])
+    for name in _CODE_DIRS:
+        args.extend(['--ro-bind', str(checkout / name), str(PATH.main / name)])
+    args.extend(['--bind', str(root), _MOUNTED_ROOT,
+                 '--ro-bind', str(root / 'comparison.json'), f'{_MOUNTED_ROOT}/comparison.json',
+                 '--setenv', _MOUNT_ENV, _MOUNTED_ROOT, '--setenv', 'LEARNDL_FINANCIAL_VERSION_POLICY', 'reviewed',
+                 '--unsetenv', 'LEARNDL_MAINTENANCE_FD', '--unsetenv', 'LEARNDL_MANAGED_RUN',
+                 '--chdir', str(PATH.main), '--', sys.executable, '-B', '-m',
+                 'src.ops.financial_version_replay', '--inside', _MOUNTED_ROOT])
+    return args
+
+
+def _prepare_generation(root: Path, baseline: Path) -> None:
+    """Create an empty generation or verify that its overlays and receipts still belong together."""
+    marker = root / 'generation.json'
+    admission = root / 'admission.sqlite'
+    folders = {name: root / name for name in _GENERATION_DIRS}
+    if any(path.is_symlink() for path in folders.values()):
+        raise ReplayDifference('Replay generation cannot include a linked state directory')
+    if (root / 'mmap-publication.json').exists():
+        raise ReplayDifference('Replay generation has an interrupted DataBlock publication')
+    if not marker.exists():
+        if admission.exists() or any(path.exists() and any(path.iterdir()) for path in folders.values()):
+            raise ReplayDifference('Replay state exists without its generation identity')
+        for path in folders.values():
+            path.mkdir(exist_ok=True)
+    if any(not path.is_dir() for path in folders.values()):
+        raise ReplayDifference('Replay generation is missing an overlay or runtime directory')
+    identities = {name: _path_identity(path) for name, path in folders.items()}
+    identity = {'baseline': str(baseline), 'directories': identities}
+    if marker.exists():
+        if json.loads(marker.read_text()) != identity:
+            raise ReplayDifference('Replay generation directories or baseline changed during resume')
+        if admission.is_symlink() or admission.exists() and not admission.is_file():
+            raise ReplayDifference('Replay admission record must be a regular file')
+        if admission.is_file():
+            with closing(sqlite3.connect(f'{admission.as_uri()}?mode=ro', uri=True)) as db:
+                _frozen_admission(db)
+        elif any(any(path.iterdir()) for name, path in folders.items() if name != 'logs'):
+            raise ReplayDifference('Replay outputs or receipts exist without the admission record')
+    else:
+        atomic_bytes(marker, json.dumps(identity).encode(), replace=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--baseline', type=Path)
+    parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if args.inside:
+        from src.ops.financial_version_replay import _run_inside as run_isolated
+
+        run_isolated(root)
+        return
+    if args.baseline is None or not root.is_relative_to(PATH.lc_machine / 'financial_version_replays'):
+        parser.error('Use a replay directory under the local machine financial_version_replays and a frozen baseline')
+    with portalocker.Lock(root / 'replay.lock', timeout=0):
+        if (root / 'paused.json').exists() or (root / 'computed.json').exists():
+            raise ReplayDifference(f'Financial replay is already paused or complete: {root}')
+        executable = preflight()
+        from src.ops.scheduling.config import runtime_dir
+        from src.ops.version_patch import business_lease, git
+
+        with business_lease(runtime_dir(), root=PATH.main), TemporaryDirectory(dir=root) as pinned:
+            checkout = Path(pinned)
+            commit = git(PATH.main, 'rev-parse', 'HEAD').decode().strip()
+            if git(PATH.main, 'status', '--porcelain', '--untracked-files=normal'):
+                raise ReplayDifference('Commit the reviewed replay inputs before launching this generation')
+            archive = checkout / 'checkout.tar'
+            with archive.open('wb') as stream:
+                subprocess.run(['git', 'archive', commit, *_CODE_DIRS], cwd=PATH.main, stdout=stream, check=True)
+            with tarfile.open(archive) as source:
+                source.extractall(checkout, filter='data')
+            archive.unlink()
+            command = _isolated_command(root, args.baseline.resolve(), checkout, executable)
+            result = subprocess.run(command, check=False)
+        if result.returncode or not (root / 'computed.json').is_file():
+            atomic_bytes(root / 'paused.json', json.dumps(dict(code=result.returncode, at=time())).encode())
+            raise ReplayDifference(f'Financial replay paused at {root}')
+
+
+if __name__ == '__main__':
+    main()

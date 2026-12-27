@@ -162,6 +162,26 @@ class ObservationTest(TestCase):
         self.assertEqual(sum(g['route'] == 'PIT 独立取证' for g in groups), 2)
         self.assertFalse(any(g['publication'] for g in groups))
 
+    def test_financial_version_report_distinguishes_actions_from_watch_items(self):
+        text = (
+            'Financial PIT conflict income/_whole_row secid=123456 end=20251231 ann=20260315 '
+            'candidates=(a,b) fields=ebit|ebitda\n'
+            'Financial supplement evidence changed income secid=654321 end=20251231 ann=20260315\n'
+            'Financial vendor disappearance income/20251231: 2 held for review\n'
+            'Financial vendor dates balance/20251231: 1 invalid or before period\n'
+            'Financial vendor candidates income/20251231: 2 new, 3 changed fields, review: delta.json\n'
+            'financial/income/20251231: 300 observed rows, 2 new versions, 0 disappeared\n'
+        )
+        self.add('task', text + text, 'complete')
+        groups = classify(self.read()[0], self.base / 'cases')
+        self.assertEqual(len(groups), 5)
+        self.assertEqual({g['title'] for g in groups if g['report_section'] == '持续关注'},
+                         {'财务供应商撤行待核', '财务供应商候选变化'})
+        self.assertEqual(sum(g['report_section'] == '待处理' for g in groups), 3)
+        self.assertEqual({g['route'] for g in groups}, {'PIT 独立取证'})
+        self.assertFalse(any(g['publication'] for g in groups))
+        self.assertEqual({g['report_section'] for g in rollup(groups)}, {'持续关注', '待处理'})
+
     def test_missing_segment_does_not_exonerate_an_error(self):
         directory = self.add('err', 'original failure')
         (directory / '1.bin').unlink()

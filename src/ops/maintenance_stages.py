@@ -407,7 +407,9 @@ def rebuild_data_block(
     from src.ops.scheduling.data_maintenance import checkpoint_item, show_progress
 
     guard = job.guard
-    hooks = RebuildHooks(partial(checkpoint_item, guard), partial(show_progress, guard), partial(progress, guard))
+    publication = guard.record_publication if isinstance(guard, Checkpoint) else None
+    hooks = RebuildHooks(partial(checkpoint_item, guard), partial(show_progress, guard), partial(progress, guard),
+                         publication)
     return rebuild_block(job, revision, frame, key, repair_bounds=repair_bounds, repair_dates=repair_dates,
                          source_stamps=source_stamps, hooks=hooks)
 
