@@ -101,6 +101,13 @@ deferred work with `75`. The scheduler records the result and its reason separat
 from the process exit code. Both queue implementations record script failures as
 `failed` and supervised termination as `killed`. A terminated attempt stays
 terminal even if its process exited with code `75`.
+If the parent exit code is unavailable, a managed calendar run can settle as
+`skipped` when its stored script outcome and the linked execution's `skipped`
+status and exit code `0` agree. The parent exit code stays unavailable.
+For a systemd launch, the same service invocation must also have a verified
+normal exit. The stop observer saves the invocation's exit result before the
+next tick can replace it. The watchdog waits while that invocation is settling.
+An explicit stop or a newly observed exit takes precedence.
 
 ## Installation and maintenance
 

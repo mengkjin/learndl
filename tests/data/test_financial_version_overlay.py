@@ -1,6 +1,7 @@
 """Exercise whole-row selection and availability of supported financial versions."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,7 +15,8 @@ from src.data.loader import financial_pit
 from src.data.loader.financial_pit import FinancialPIT
 from src.data.loader.financial_supplements import FinancialSupplements
 from src.data.loader.financial_versions import FinancialVersions, active_financial_versions, canonical_dates, source_row_digest
-from src.proj.db.io.vendor_versions import AVAILABLE_FROM, version_columns
+from src.ops.financial_version_replay import ReplayDifference, verify_disclosure_boundaries
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, version_columns
 
 __all__ = []
 
@@ -43,6 +45,8 @@ class FinancialVersionOverlayTest(unittest.TestCase):
 
     def resolve(self, raw, entries, day, table='indicator', auxiliary=None):
         columns = list(self.entry('select', self.early, self.early))
+        if any('eligible_until' in entry for entry in entries):
+            columns.append('eligible_until')
         pd.DataFrame(entries, columns=columns).to_feather(self.file)
         policy = FinancialPIT(FinancialVersions(self.file), None)
         sources = auxiliary or {}
@@ -87,6 +91,249 @@ class FinancialVersionOverlayTest(unittest.TestCase):
                        self.entry('add', self.revision, 20230701)]
         visible, _ = self.resolve(raw, corrections, 20230715)
         self.assertEqual(visible.eps.tolist(), [.118])
+
+    def test_provisional_move_is_dated_and_bound_to_the_entire_original_row(self):
+        first = self.entry('select', self.early, self.early, bps=1.)
+        first['selected'] = source_row_digest(self.raw.iloc[0].to_dict())
+        revision = self.entry('move', self.revision, 20230701, bps=2.)
+        revision['selected'] = source_row_digest(self.raw.iloc[1].to_dict())
+        revision['status'] = 'provisional'
+        before, conflicts = self.resolve(self.raw, [first, revision], self.revision)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(before.bps.tolist(), [1.])
+        later, conflicts = self.resolve(self.raw, [first, revision], 20230701)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(later.bps.tolist(), [2.])
+        self.assertEqual(later.date_quality.tolist(), ['provisional'])
+        with self.assertRaisesRegex(ValueError, 'payload differs'):
+            self.resolve(self.raw, [first, dict(revision, bps=3.)], 20230701)
+        drifted, peers = self.resolve(self.raw.assign(bps=[1., 3.]), [first, revision], 20230701)
+        self.assertEqual(len(peers), 2)
+        self.assertTrue(drifted['_whole_blocked'].all())
+
+    def test_known_wrong_date_stays_quarantined_when_the_other_candidate_drifts(self):
+        source = self.raw.assign(update_flag=[0, 1])
+        for status in ('provisional', 'confirmed'):
+            with self.subTest(status=status):
+                revision = dict(self.entry('move', self.revision, 20230701, bps=2.), status=status,
+                                selected=source_row_digest(self.raw.iloc[1].to_dict()))
+                for cutoff in (20200901, 20230701):
+                    visible, conflicts = self.resolve(source, [revision], cutoff)
+                    self.assertTrue(conflicts.empty)
+                    self.assertEqual(visible.bps.tolist(), [1.])
+                    self.assertFalse(visible.attrs['applied_versions'])
+                view = FinancialPIT(FinancialVersions(self.file), None)
+                with patch.object(financial_pit, '_read', side_effect=lambda t,p: source if t == 'indicator' else pd.DataFrame()):
+                    historical = view.observations('indicator', self.period, 20230701, include_superseded=True)
+                self.assertEqual(historical.bps.tolist(), [1.])
+
+    def test_confirmed_move_does_not_remove_the_genuine_original_during_drift(self):
+        first, second = map(source_row_digest, self.raw.to_dict('records'))
+        lower = self.raw.iloc[[1]].assign(update_flag=0)
+        source = version_columns(pd.concat([self.raw, lower], ignore_index=True))
+        source[AVAILABLE_FROM] = pd.array([None, None, 20200903], dtype='Int64')
+        source[REPLACED_FROM] = pd.array([None, 20200903, None], dtype='Int64')
+        for original_operation, revision_status in (('select', 'confirmed'), ('move', 'provisional')):
+            with self.subTest(original=original_operation, revision=revision_status):
+                original = dict(self.entry(original_operation, self.early, self.early, bps=1.), selected=first)
+                revision = dict(self.entry('move', 20230630, 20230701, bps=2.), selected=second, status=revision_status)
+                before, _ = self.resolve(source, [original, revision], 20200902)
+                self.assertEqual(before.bps.tolist(), [1.])
+                drifted, conflicts = self.resolve(source, [original, revision], 20200903)
+                self.assertTrue(conflicts.empty)
+                self.assertEqual(drifted.bps.tolist(), [1.])
+                self.assertEqual(drifted.available_date.tolist(), [self.early])
+                self.assertEqual(drifted.published_date.tolist(), [self.early])
+                self.assertFalse(drifted.attrs['applied_versions'])
+
+    def test_provisional_move_keeps_existing_row_until_selected_source_is_observed(self):
+        revision = dict(self.entry('move', self.revision, 20230701, bps=2.), status='provisional',
+                        selected=source_row_digest(self.raw.iloc[1].to_dict()))
+        source = version_columns(self.raw)
+        source[AVAILABLE_FROM] = pd.array([None, 20230628], dtype='Int64')
+        early, conflicts = self.resolve(source, [revision], 20230627)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(early.bps.tolist(), [1.])
+        pending, _ = self.resolve(source, [revision], self.revision)
+        self.assertTrue(pending['_whole_blocked'].all())
+        later, conflicts = self.resolve(source, [revision], 20230701)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(later.bps.tolist(), [2.])
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: source if t == 'indicator' else pd.DataFrame()):
+            self.assertEqual(len(verify_disclosure_boundaries(view)), 1)
+            history = view.observations('indicator', self.period, self.revision, include_superseded=True)
+            self.assertEqual(history[['available_date', 'bps']].to_numpy().tolist(), [[self.early, 1.]])
+
+    def test_provisional_move_preserves_protection_for_a_later_blank(self):
+        source = version_columns(self.raw.assign(bps=[1., float('nan')]))
+        source[AVAILABLE_FROM] = pd.array([None, 20230628], dtype='Int64')
+        digests = [source_row_digest(row) for row in source.to_dict('records')]
+        revision = dict(self.entry('move', self.revision, 20230701), status='provisional',
+                        candidates='|'.join(digests), selected=digests[1])
+        live, conflicts = self.resolve(source, [revision], 20230701)
+        self.assertTrue(conflicts.empty)
+        self.assertTrue(live.bps.isna().all())
+        self.assertTrue(live['_withdrawn_bps'].all())
+
+    def test_expiring_selection_restores_protection_at_the_revision_boundary(self):
+        correction = dict(self.entry('select', self.early, self.early, bps=2.), eligible_until=20230701)
+        before, conflicts = self.resolve(self.raw, [correction], self.revision)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(before.bps.tolist(), [2.])
+        self.assertIn(20230701, FinancialVersions(self.file).events('indicator', (self.period,)))
+        after, conflicts = self.resolve(self.raw, [correction], 20230701)
+        self.assertEqual(len(conflicts), 2)
+        self.assertTrue(after['_whole_blocked'].all())
+        newer = self.raw.iloc[[0]].assign(ann_date=20230702, bps=4.)
+        after_newer, conflicts = self.resolve(pd.concat([self.raw, newer], ignore_index=True), [correction], 20230702)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(after_newer.bps.tolist(), [4.])
+
+    def test_delayed_provisional_combination_preserves_the_earlier_field_protection(self):
+        listing = 20200904
+        original, selected = map(source_row_digest, self.raw.to_dict('records'))
+        early = dict(self.entry('combine', self.early, self.early), eligible_until=listing,
+                     status='provisional', selected=json.dumps({'eps': original}))
+        later = dict(self.entry('combine', self.early, listing, bps=2.), status='provisional',
+                     fields='eps|bps', selected=json.dumps({'eps': original, 'bps': selected}))
+        entries = [early, later]
+        before, conflicts = self.resolve(self.raw, entries, 20200903)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(before.eps.tolist(), [.1132])
+        self.assertTrue(before.bps.isna().all())
+        self.assertTrue(before['_withdrawn_bps'].all())
+
+        on_listing, conflicts = self.resolve(self.raw, entries, listing)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(on_listing[['eps', 'bps']].to_numpy().tolist(), [[.1132, 2.]])
+        self.assertEqual(on_listing.published_date.tolist(), [self.early])
+        self.assertEqual(on_listing.available_date.tolist(), [listing])
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t, p: self.raw if t == 'indicator' else pd.DataFrame()):
+            self.assertEqual(len(verify_disclosure_boundaries(view)), 2)
+
+        reopened, conflicts = self.resolve(self.raw.assign(bps=[1., 3.]), entries, listing)
+        self.assertEqual(len(conflicts), 2)
+        self.assertTrue(reopened['_whole_blocked'].all())
+        newer = self.raw.iloc[[0]].assign(ann_date=20200902, bps=4.)
+        successor, conflicts = self.resolve(pd.concat([self.raw, newer], ignore_index=True), entries, listing)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(successor.bps.tolist(), [4.])
+
+    def test_boundary_receipt_distinguishes_declared_and_first_observed_availability(self):
+        starts = 20200904
+        correction = dict(self.entry('select', self.early, self.early, bps=2.), eligible_from=starts)
+        before, _ = self.resolve(self.raw, [correction], 20200903)
+        self.assertTrue(before['_whole_blocked'].all())
+        active, conflicts = self.resolve(self.raw, [correction], starts)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(active.available_date.tolist(), [starts])
+        self.assertEqual(active.published_date.tolist(), [self.early])
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: self.raw if t == 'indicator' else pd.DataFrame()):
+            receipt, = verify_disclosure_boundaries(view)
+        self.assertEqual(receipt['selected_day'], starts)
+
+    def test_expiring_original_replacement_keeps_wrongly_dated_versions_quarantined(self):
+        correction = dict(self.entry('replace', self.early, 20200901, eps=.1089), eligible_until=20230701)
+        source, _ = self.resolve(self.raw, [correction], self.revision)
+        self.assertEqual(source.eps.tolist(), [.1089])
+        expired, _ = self.resolve(self.raw, [correction], 20230701)
+        self.assertTrue(expired['_whole_blocked'].all())
+        self.assertTrue(expired.eps.isna().all())
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: self.raw if t == 'indicator' else pd.DataFrame()):
+            history = view.observations('indicator', self.period, 20230701, include_superseded=True)
+        self.assertEqual(history[['available_date', 'eps']].to_numpy().tolist(), [[20200901, .1089]])
+        newer = self.raw.iloc[[0]].assign(ann_date=20230701)
+        newer['eps'] = float('nan')
+        replacement, _ = self.resolve(pd.concat([self.raw, newer], ignore_index=True), [correction], 20230701)
+        self.assertTrue(replacement.eps.isna().all())
+        self.assertTrue(replacement['_withdrawn_eps'].all())
+
+    def test_expiry_verifier_rejects_reappearing_wrongly_dated_source(self):
+        correction = dict(self.entry('replace', self.early, 20200901, eps=.1089), eligible_until=20230701)
+        same_stamp = self.raw.iloc[[0]].assign(update_flag=0, bps=4.)
+        source = version_columns(pd.concat([self.raw, same_stamp], ignore_index=True))
+        source[AVAILABLE_FROM] = pd.array([None, None, 20230701], dtype='Int64')
+        self.resolve(source, [correction], 20200901)
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: source if t == 'indicator' else pd.DataFrame()):
+            with self.assertRaisesRegex(ReplayDifference, 'Quarantined source row.*20230701'):
+                verify_disclosure_boundaries(view)
+
+    def test_expired_correction_preserves_original_disclosure_after_vendor_drift(self):
+        original_day, expiry, refresh = 20200901, 20230701, 20230703
+        correction = dict(self.entry('replace', self.early, original_day, eps=.1089), eligible_until=expiry)
+        same_stamp = self.raw.iloc[[0]].assign(update_flag=0, bps=4.)
+        source = version_columns(pd.concat([self.raw, same_stamp], ignore_index=True))
+        source[AVAILABLE_FROM] = pd.array([None, None, refresh], dtype='Int64')
+        source[REPLACED_FROM] = pd.array([refresh, refresh, None], dtype='Int64')
+        live, _ = self.resolve(source, [correction], refresh)
+        self.assertEqual(live[['available_date', 'bps']].to_numpy().tolist(), [[refresh, 4.]])
+        self.assertFalse(live.attrs['applied_versions'])
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: source if t == 'indicator' else pd.DataFrame()):
+            historical = view.observations('indicator', self.period, refresh, include_superseded=True)
+        self.assertEqual(historical.sort_values('available_date')[['available_date', 'eps']].to_numpy().tolist(),
+                         [[original_day, .1089], [refresh, .1132]])
+
+    def test_later_acquisition_of_known_wrong_date_does_not_withdraw_a_blank(self):
+        original_day, refresh = 20200901, 20230703
+        correction = self.entry('replace', self.early, original_day, eps=.1089)
+        source = version_columns(pd.concat([self.raw, self.raw.iloc[[1]]], ignore_index=True))
+        source[AVAILABLE_FROM] = pd.array([None, None, refresh], dtype='Int64')
+        source[REPLACED_FROM] = pd.array([None, 20230701, None], dtype='Int64')
+        live, conflicts = self.resolve(source, [correction], refresh)
+        self.assertTrue(conflicts.empty)
+        self.assertEqual(live.eps.tolist(), [.1089])
+        self.assertTrue(live.bps.isna().all())
+        self.assertNotIn('_withdrawn_bps', live)
+
+    def test_previously_quarantined_peer_enters_history_at_its_first_visible_date(self):
+        raw = self.raw.assign(bps=[1., float('nan')])
+        candidates = list(map(source_row_digest, raw.to_dict('records')))
+        revision = dict(self.entry('move', self.revision, 20230701), status='provisional',
+                        selected=candidates[1], candidates='|'.join(candidates))
+        peer = raw.iloc[[1]].assign(update_flag=0)
+        successor = raw.iloc[[1]].assign(ann_date=20230704)
+        source = version_columns(pd.concat([raw, peer, successor], ignore_index=True))
+        source[AVAILABLE_FROM] = pd.array([None, None, 20230703, None], dtype='Int64')
+        source[REPLACED_FROM] = pd.array([None, 20230703, None, None], dtype='Int64')
+        visible, _ = self.resolve(source, [revision], 20230703)
+        self.assertEqual(visible.bps.tolist(), [1.])
+        self.assertEqual(visible.available_date.tolist(), [20230703])
+        self.assertEqual(visible.published_date.tolist(), [self.early])
+        later, _ = self.resolve(source, [revision], 20230704)
+        self.assertTrue(later.bps.isna().all())
+        self.assertTrue(later['_withdrawn_bps'].all())
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: source if t == 'indicator' else pd.DataFrame()):
+            history = view.observations('indicator', self.period, 20230704, include_superseded=True)
+        self.assertEqual(history.loc[history.bps.notna(), 'available_date'].tolist(), [20230703])
+
+    def test_late_express_classification_preserves_an_earlier_approved_disclosure(self):
+        day, refresh = 20200921, 20230701
+        correction = self.entry('replace', self.early, day, eps=.1089)
+        express = version_columns(pd.DataFrame([dict(secid=976, ann_date=self.early)]))
+        express[AVAILABLE_FROM] = pd.array([refresh], dtype='Int64')
+        live, _ = self.resolve(self.raw, [correction], day, auxiliary={'express': express})
+        self.assertEqual(live[['available_date', 'eps']].to_numpy().tolist(), [[day, .1089]])
+        view = FinancialPIT(FinancialVersions(self.file), None)
+        sources = {'indicator': self.raw, 'express': express}
+        with patch.object(financial_pit, '_read', side_effect=lambda t,p: sources.get(t, pd.DataFrame())):
+            history = view.observations('indicator', self.period, refresh, include_superseded=True)
+        self.assertEqual(history[['available_date', 'eps']].to_numpy().tolist(), [[day, .1089]])
+
+    def test_nullable_expiry_is_normalized_and_fractional_dates_are_rejected(self):
+        first = dict(self.entry('select', self.early, self.early, bps=2.), eligible_until=20230701)
+        later = self.entry('add', self.revision, 20230701)
+        selected, _ = self.resolve(self.raw, [first, later], 20230701)
+        self.assertEqual(selected.eps.tolist(), [.1132])
+        self.assertEqual(str(FinancialVersions(self.file).records.eligible_until.dtype), 'Int64')
+        with self.assertRaisesRegex(ValueError, 'Invalid financial version expiry dates'):
+            self.resolve(self.raw, [dict(first, eligible_until=20230701.5), later], 20230701)
 
     def test_attempt_to_change_payload_without_new_evidence_is_rejected(self):
         edited = self.entry('select', self.early, self.early, eps=12345., bps=2.)

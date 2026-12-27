@@ -281,6 +281,21 @@ def previous_boot(run: dict) -> bool:
     return bool(run.get('boot_id') and run['boot_id'] != boot_id())
 
 
+def _calendar_task_process(proc: psutil.Process, run: dict) -> bool:
+    unit = run.get('calendar_service_unit')
+    invocation = run.get('invocation_id')
+    if not unit or not invocation:
+        return True
+    if proc.environ().get('INVOCATION_ID', invocation) != invocation:
+        return False
+    args = proc.cmdline()
+    if args[2:] != ['calendar-stop', unit]:
+        return True
+    from .autofix_store import state_dir
+
+    return args[1] != str(state_dir() / 'worker_bootstrap.py')
+
+
 def members(run: dict) -> list[psutil.Process]:
     """Verify root identity and discover members of the dedicated session.
 
@@ -303,7 +318,8 @@ def members(run: dict) -> list[psutil.Process]:
                 continue
             if proc.uids().real != run['uid'] or proc.create_time() < run['process_created'] - .01:
                 raise RuntimeError('Session identity mismatch')
-            result.append(proc)
+            if _calendar_task_process(proc, run):
+                result.append(proc)
         except (psutil.NoSuchProcess, ProcessLookupError):
             continue
     return result
@@ -314,7 +330,7 @@ def signal_members(run: dict, processes: list[psutil.Process], sig: signal.Signa
     # killpg, a newly reused numeric group is never blindly signalled.
     for proc in reversed(processes):
         try:
-            if not in_run_scope(proc.pid, run) or proc.pid == run.get('runner_pid'):
+            if not in_run_scope(proc.pid, run) or proc.pid == run.get('runner_pid') or not _calendar_task_process(proc, run):
                 continue
             proc.send_signal(sig)
         except (psutil.NoSuchProcess, ProcessLookupError):
@@ -430,19 +446,82 @@ class CalendarExit:
         return 'skipped' if self.status == 'skipped' else 'finished'
 
 
+def _linked_calendar_skip(store: RunStore, run: dict) -> bool | None:
+    """Check the terminal recorder row for the exact managed script execution."""
+    links = store.links(run['id'])
+    if len(links) != 1:
+        return False
+
+    from src.ops.tasks.database import TaskDatabase
+    from src.ops.tasks.readonly_sqlite import read_rows
+    from src.proj.util.script.task_journal import read_journal
+
+    try:
+        pending = read_journal(links[0], 'completion')
+        matched = read_rows(TaskDatabase.get_db_path(), """
+            SELECT 1 FROM task_records
+            WHERE task_id = ? AND pid = ? AND start_time >= ? AND end_time >= start_time
+              AND status = 'skipped' AND exit_code = 0
+        """, (links[0], run.get('pid'), run.get('started_at')), strict=True)
+    except (OSError, sqlite3.Error):
+        return None
+    if matched:
+        return True
+    return None if pending.get('status') == 'skipped' and pending.get('exit_code') == 0 else False
+
+
 def calendar_exit(store: RunStore, run: dict) -> CalendarExit:
     """Resolve the script result against the supervisor's observed process exit."""
-    from .recovery import evidence
+    from .recovery import calendar_service_allows_skip, evidence
 
-    code = run.get('returncode', 1)
+    code = run.get('returncode')
     if 'term_at' in run:
+        code = 1 if code is None else code
         return CalendarExit(128 - code if code < 0 else code, 'killed', timeout_message(run))
-    if code < 0:
+    if code is not None and code < 0:
         return CalendarExit(128 - code, 'killed' if code in (-2, -9, -15) else '')
-    result = evidence(store, run['id']).get('calendar_result', {})
+    observed = evidence(store, run['id'])
+    result = observed.get('calendar_result', {})
+    if code is None:
+        if (result.get('status') == 'Skipped' and not previous_boot(run)
+                and not (run.get('operator_stop') or run.get('installation_stop'))
+                and observed.get('service_result') in (None, 'success')
+                and observed.get('service_exit_code') in (None, 'exited')
+                and observed.get('service_exit_status') in (None, '0')
+                and observed.get('script_outcome') not in ('error', 'interrupted')):
+            linked = _linked_calendar_skip(store, run)
+            if linked is None:
+                return CalendarExit(1, 'awaiting_calendar_evidence')
+            if not linked:
+                return CalendarExit(1)
+            service_exit = calendar_service_allows_skip(store, run, observed)
+            if service_exit is None:
+                return CalendarExit(1, 'awaiting_calendar_evidence')
+            if service_exit:
+                # Reconcile the calendar outcome without inventing an observed return code.
+                return CalendarExit(0, 'skipped', result.get('reason', ''))
+        return CalendarExit(1)
     status = {(0, 'Success'): 'complete', (0, 'Skipped'): 'skipped',
               (1, 'Error'): 'error', (75, 'Paused'): 'paused'}.get((code, result.get('status')), '')
     return CalendarExit(code, status, result.get('reason', '') if status else '')
+
+
+def _settle_recovered_skip(store: RunStore, run_id: str, reason: str, now: float) -> None:
+    """Accept a recovered skip only while the latest supervisor state is unresolved."""
+    with store.connect() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        row = connection.execute('SELECT data FROM runs WHERE id=?', (run_id,)).fetchone()
+        if row is None:
+            return
+        current = json.loads(row[0])
+        stop = connection.execute('SELECT 1 FROM installation_stops WHERE id=?', (run_id,)).fetchone()
+        if (stop or current.get('phase') != 'running' or 'term_at' in current
+                or current.get('returncode') is not None):
+            return  # The next pass will settle the explicit stop or newly observed exit.
+        current.update(phase='skipped', finished_at=current.get('finished_at', now))
+        if reason:
+            current['result_reason'] = reason
+        connection.execute('UPDATE runs SET data=? WHERE id=?', (json.dumps(current), run_id))
 
 
 def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
@@ -468,16 +547,26 @@ def inspect_timeouts(store: RunStore | None = None, *, now: float | None = None,
         try:
             processes = members(run)
             if not processes:
-                if 'returncode' not in run and run.get('runner_pid') and not previous_boot(run):
-                    try:
-                        runner = psutil.Process(run['runner_pid'])
-                        if abs(runner.create_time() - run['runner_created']) < .01 and runner.status() != psutil.STATUS_ZOMBIE:
-                            continue  # Let the live runner persist the actual exit code.
-                    except psutil.NoSuchProcess:
-                        pass
-                timed_out = 'term_at' in run
+                if run.get('returncode') is None:
+                    if run.get('runner_pid') and not previous_boot(run):
+                        try:
+                            runner = psutil.Process(run['runner_pid'])
+                            if abs(runner.create_time() - run['runner_created']) < .01 and runner.status() != psutil.STATUS_ZOMBIE:
+                                continue  # Let the live runner persist the actual exit code.
+                        except psutil.NoSuchProcess:
+                            pass
+                    # The runner may have committed its exit before disappearing.
+                    run = store.get(run['id'])
+                    if run.get('phase') not in {'running', 'terminating', 'finalizing'}:
+                        continue
                 result = calendar_exit(store, run) if run.get('schedule_config') else None
-                phase = (result.status if result else '') or ('error' if run.get('returncode', 1) else 'complete')
+                if result and result.status == 'awaiting_calendar_evidence':
+                    continue
+                if result and result.status == 'skipped' and run.get('returncode') is None:
+                    _settle_recovered_skip(store, run['id'], result.reason, now)
+                    continue
+                timed_out = 'term_at' in run
+                phase = (result.status if result else '') or ('complete' if run.get('returncode') == 0 else 'error')
                 run.update(phase='finalizing' if timed_out else phase, finished_at=run.get('finished_at', now))
                 if result and result.reason:
                     run['result_reason'] = result.reason

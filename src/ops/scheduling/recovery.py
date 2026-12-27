@@ -9,6 +9,8 @@ __all__ = [
     'child_progress',
     'script_result',
     'record_calendar_result',
+    'calendar_service_unit',
+    'calendar_service_allows_skip',
     'exit_reason',
     'recovery_plan',
     'validate_recovery_request',
@@ -16,6 +18,8 @@ __all__ = [
 
 import json
 import os
+import re
+import subprocess
 import time
 
 import psutil
@@ -23,6 +27,7 @@ import psutil
 from .runtime import RunStore, boot_id
 
 RECOVERABLE_EXITS = {'oom', 'unknown_exit', 'native_crash', 'reboot'}
+_CALENDAR_STOP_GRACE = 120
 
 
 def evidence(store: RunStore, run_id: str) -> dict:
@@ -44,16 +49,17 @@ def record(store: RunStore, run_id: str, **values) -> None:
 
 def stop_post(store: RunStore | None = None) -> None:
     """ExecStopPost receives systemd's result for this exact service invocation."""
-    store = store or RunStore()
     invocation = os.environ.get('INVOCATION_ID')
     if not invocation:
         return
+    store = store or RunStore()
+    current_boot = boot_id()
+    values = dict(service_result=os.environ.get('SERVICE_RESULT', 'unknown'),
+                  service_exit_code=os.environ.get('EXIT_CODE'), service_exit_status=os.environ.get('EXIT_STATUS'),
+                  stop_observed_at=time.time())
     for run in store.owned('idle_worklist'):
-        if run.get('invocation_id') != invocation or run.get('boot_id') != boot_id():
+        if run.get('invocation_id') != invocation or run.get('boot_id') != current_boot:
             continue
-        result = os.environ.get('SERVICE_RESULT', 'unknown')
-        values = dict(service_result=result, service_exit_code=os.environ.get('EXIT_CODE'),
-                      service_exit_status=os.environ.get('EXIT_STATUS'), stop_observed_at=time.time())
         record(store, run['id'], **values)
 
 
@@ -89,6 +95,71 @@ def record_calendar_result(task: str, status: str, reason: str) -> None:
     if (run.get('pid') == os.getpid() and run.get('phase') == 'running'
             and run.get('schedule_config', {}).get('entrypoint') == task and 'term_at' not in run):
         record(store, run_id, calendar_result={'status': status, 'reason': reason})
+
+
+def calendar_service_unit(cgroup: str | None) -> str | None:
+    """Identify the actual service launching this run, including deferred work."""
+    name = cgroup.rsplit('/', 1)[-1] if cgroup else ''
+    if name == 'learndl-deferred.service' or re.fullmatch(r'learndl-(?:schedule|lane)-[a-z][a-z0-9_]*\.service', name):
+        return name
+    return None
+
+
+def calendar_service_allows_skip(store: RunStore, run: dict, observed: dict) -> bool | None:
+    """Check the exact service invocation, or await its stop observer while it is still active."""
+    scope = run.get('calendar_service_unit') or run.get('cgroup')
+    unit = calendar_service_unit(scope)
+    invocation = run.get('invocation_id')
+    if unit is None:
+        return not (scope or invocation or run.get('schedule_config', {}).get('backend') == 'systemd')
+    current_boot = boot_id()
+    runner = run.get('runner_pid')
+    if (not current_boot or run.get('boot_id') != current_boot or type(runner) is not int or runner <= 0
+            or not isinstance(invocation, str) or not re.fullmatch(r'[0-9a-f]{32}', invocation)):
+        return False
+
+    identity = {'Id': unit, 'InvocationID': invocation}
+    stop = observed.get('calendar_stop_post')
+    receipt = observed.get('calendar_service_exit')
+    if stop is None and receipt is None:
+        fields = (*identity, 'ExecMainPID', 'ActiveState', 'SubState', 'Result', 'ExecMainCode', 'ExecMainStatus',
+                  'ExecMainExitTimestampMonotonic')
+        try:
+            result = subprocess.run(['systemctl', '--system', 'show', '--no-pager',
+                                     '--property=' + ','.join(fields), '--', unit],
+                                    capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        # A minute tick can replace systemctl's current invocation during this read.
+        stop = evidence(store, run['id']).get('calendar_stop_post')
+        if result is not None and not result.returncode:
+            receipt = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+            receipt['boot_id'] = current_boot
+    if stop is not None:
+        return (isinstance(stop, dict) and stop.get('boot_id') == current_boot
+                and all(stop.get(key) == value for key, value in identity.items())
+                and stop.get('service_result') == 'success' and stop.get('service_exit_code') == 'exited'
+                and stop.get('service_exit_status') == '0')
+    if not isinstance(receipt, dict):
+        now = time.time()
+        waiting = observed.get('calendar_service_wait_since')
+        if waiting is None:
+            record(store, run['id'], calendar_service_wait_since=now)
+            return None
+        return None if now - waiting < _CALENDAR_STOP_GRACE else False
+    if receipt.get('boot_id') != current_boot or any(receipt.get(key) != value for key, value in identity.items()):
+        return False
+    if receipt.get('ActiveState') in ('activating', 'active', 'deactivating'):
+        return None
+    exited = receipt.get('ExecMainExitTimestampMonotonic', '')
+    if (receipt.get('ExecMainPID') != str(runner) or receipt.get('ActiveState') not in ('inactive', 'failed')
+            or not isinstance(exited, str) or not exited.isdecimal() or int(exited) <= 0):
+        return False
+    if 'calendar_service_exit' not in observed:
+        record(store, run['id'], calendar_service_exit=receipt)
+    return (receipt.get('ActiveState') == 'inactive' and receipt.get('SubState') == 'dead'
+            and receipt.get('Result') == 'success' and receipt.get('ExecMainCode') == str(os.CLD_EXITED)
+            and receipt.get('ExecMainStatus') == '0')
 
 
 def exit_reason(store: RunStore, run: dict) -> str:

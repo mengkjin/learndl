@@ -27,6 +27,7 @@ _IDENTITY = {*_KEYS, *_DATES, *VERSION_COLUMNS, 'ann_date', 'f_ann_date', 'ts_co
 _CORE = frozenset(('income', 'balance', 'cashflow', 'indicator'))
 _STORE: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_partitions', default=None)
 _PREPARED: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_prepared', default=None)
+_HISTORY: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_history', default=None)
 _SELECTED: ContextVar[Callable[..., tuple[pd.DataFrame, pd.DataFrame]] | None] = ContextVar(
     'financial_pit_selected', default=None)
 
@@ -43,11 +44,13 @@ def financial_pit_cache():
         return
     token = _STORE.set(lru_cache(maxsize=24)(_read))
     prepared_token = _PREPARED.set(lru_cache(maxsize=24)(statement_history))
+    history_token = _HISTORY.set(lru_cache(maxsize=24)(_reviewed_history))
     selection_token = _SELECTED.set(lru_cache(maxsize=24)(FinancialPIT._statement))
     try:
         yield
     finally:
         _SELECTED.reset(selection_token)
+        _HISTORY.reset(history_token)
         _PREPARED.reset(prepared_token)
         _STORE.reset(token)
 
@@ -125,6 +128,23 @@ def _without_preliminary(rows: pd.DataFrame, period: int, asof: int) -> pd.DataF
     return rows
 
 
+def _event_days(rows: pd.DataFrame, columns: tuple[str, ...]) -> set[int]:
+    return {int(day) for column in columns if column in rows for day in rows[column].dropna() if day}
+
+
+def _filing_event_days(period: int, *, issuers: set[int] | None = None) -> set[int]:
+    days: set[int] = set()
+    for table, axis in (('disclosure', 'actual_date'), ('forecast', 'ann_date'), ('express', 'ann_date')):
+        raw = _raw(table, period)
+        if raw.empty:
+            continue
+        if issuers is not None:
+            raw = raw.loc[raw.secid.isin(issuers)]
+        days.update(map(int, _valid_days(raw[axis]).dropna()))
+        days.update(_event_days(raw, (AVAILABLE_FROM, REPLACED_FROM)))
+    return days
+
+
 def statement_history(table: str, period: int, versions: FinancialVersions,
                       supplements: FinancialSupplements | None) -> pd.DataFrame:
     """Prepare source rows, publication dates, and compatible recovered filings."""
@@ -167,6 +187,45 @@ def statement_history(table: str, period: int, versions: FinancialVersions,
     return pd.concat([rows, extra], ignore_index=True) if not extra.empty else rows.reset_index(drop=True)
 
 
+def _history_identity(row: dict) -> int | tuple[int, int, int]:
+    origin = row.get('_history_row')
+    if pd.notna(origin):
+        return int(origin)
+    return int(row['_version_issuer']), int(row['_review_vendor_date']), int(row['_review_available'])
+
+
+def _reviewed_history(table: str, period: int, versions: FinancialVersions,
+                      supplements: FinancialSupplements | None) -> pd.DataFrame:
+    """Collect first observable appearances by replaying reviewed issuers at input changes."""
+    prepared = (_PREPARED.get() or statement_history)(table, period, versions, supplements)
+    entries = versions.period(table, period)
+    history: list[dict] = []
+    availability: dict[int | tuple[int, int, int], int] = {}
+    if entries.empty:
+        return prepared.iloc[:0]
+    for issuer, group in entries.groupby('secid'):
+        code = int(str(issuer))
+        source = prepared.loc[prepared['_version_issuer'].eq(code) & prepared['_vendor_digest'].notna()].copy()
+        source['_history_row'] = source.index
+        dates = _event_days(source, ('available_date', REPLACED_FROM, '_until'))
+        dates.update(_event_days(group, ('vendor_date', 'available_date', 'eligible_from', 'eligible_until')))
+        dates.update(_filing_event_days(period, issuers={code, *map(int, source.secid)}))
+        for day in sorted(dates):
+            observed = _without_preliminary(_live(source, day), period, day)
+            reviewed = versions.apply(observed, table, period, day, only_issuer=code)
+            for row in reviewed.to_dict('records'):
+                identity = _history_identity(row)
+                if identity in availability:
+                    continue
+                availability[identity] = max(day, int(row['available_date']))
+                row['available_date'] = availability[identity]
+                row.pop('_history_row', None)
+                history.append(row)
+    result = pd.DataFrame(history) if history else prepared.iloc[:0]
+    result.attrs['reviewed_availability'] = availability
+    return result
+
+
 @dataclass(frozen=True)
 class FinancialPIT:
     """Serve one consolidated statement per issuer and period from a frozen input view."""
@@ -177,17 +236,26 @@ class FinancialPIT:
     def observations(self, table: str, period: int, asof: int, *, include_superseded: bool = False) -> pd.DataFrame:
         """Return source records eligible at an as-of date, before choosing the latest."""
         prepared = (_PREPARED.get() or statement_history)(table, period, self.versions, self.supplements)
-        # Keep already retired source records out of the candidate guard.
-        if REPLACED_FROM in prepared and not include_superseded:
-            prepared = prepared.loc[~prepared[REPLACED_FROM].between(1, asof).fillna(False)]
-        prepared = prepared.loc[prepared.available_date.le(asof)]
-        prepared = _without_preliminary(prepared, period, asof)
-        approved = self.versions.apply(prepared, table, period, asof)
         if include_superseded:
-            # Earlier genuine releases still count as disclosure events.
-            live = approved.loc[approved.available_date.le(asof)].copy()
+            ordinary = prepared.loc[prepared.available_date.le(asof) & prepared['_vendor_digest'].isna()]
+            live = _without_preliminary(ordinary, period, asof)
+            reviewed = (_HISTORY.get() or _reviewed_history)(table, period, self.versions, self.supplements)
+            visible = reviewed.loc[reviewed.available_date.le(asof)]
+            if not visible.empty:
+                live = pd.concat([live, visible], ignore_index=True)
         else:
+            observed = _without_preliminary(_live(prepared, asof), period, asof)
+            if not self.versions.period(table, period).empty:
+                observed = observed.assign(_history_row=observed.index)
+            approved = self.versions.apply(observed, table, period, asof)
             live = _live(approved, asof)
+            reviewed = live['_vendor_digest'].notna() | live.get('_review_vendor_date', pd.Series(pd.NA, index=live.index)).notna()
+            if reviewed.any():
+                history = (_HISTORY.get() or _reviewed_history)(table, period, self.versions, self.supplements)
+                availability = history.attrs['reviewed_availability']
+                live.loc[reviewed, 'available_date'] = [availability[_history_identity(row)]
+                                                        for row in live.loc[reviewed].to_dict('records')]
+            live = live.drop(columns='_history_row', errors='ignore')
             represented = set(live['_version_issuer'].dropna())
             missing = [dict(secid=code, end_date=period, _version_issuer=code, _vendor_day=vendor,
                             available_date=available, update_flag=99, date_quality='quarantined',
@@ -204,16 +272,9 @@ class FinancialPIT:
     def dates(self, table: str, period: int) -> set[int]:
         """Include local acquisition, expiration, supplement, and listing boundaries."""
         prepared = (_PREPARED.get() or statement_history)(table, period, self.versions, self.supplements)
-        cols = ['available_date', REPLACED_FROM, '_until']
-        days = {int(day) for c in cols if c in prepared for day in prepared[c].dropna() if day}
+        days = _event_days(prepared, ('available_date', REPLACED_FROM, '_until'))
         days.update(self.versions.events(table, (period,)))
-        for event_table, axis in (('disclosure', 'actual_date'), ('forecast', 'ann_date'), ('express', 'ann_date')):
-            source = _raw(event_table, period)
-            if not source.empty:
-                days.update(map(int, _valid_days(source[axis]).dropna()))
-                for column in (AVAILABLE_FROM, REPLACED_FROM):
-                    if column in source:
-                        days.update(map(int, source[column].dropna()))
+        days.update(_filing_event_days(period))
         if self.supplements is not None:
             days.update(self.supplements.events(table, (period,)))
         return days

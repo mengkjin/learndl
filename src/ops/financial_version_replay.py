@@ -325,7 +325,7 @@ def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
 
         def reviewed_mask(rows: pd.DataFrame) -> pd.Series:
             return (rows.get('_review_vendor_date', pd.Series(pd.NA, index=rows.index)).eq(vendor)
-                    & rows.available_date.eq(effective))
+                    & rows.get('_review_available', pd.Series(pd.NA, index=rows.index)).eq(effective))
 
         current = observed_snapshot(day)
         if entry['operation'] not in ('exclude', 'withdraw') and not current.empty:
@@ -344,16 +344,26 @@ def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
         before = observed_snapshot(previous)
         if not before.empty and reviewed_mask(before).any():
             raise ReplayDifference(f'Reviewed row is visible too early for {table}/{key}')
-        if entry['operation'] in ('replace', 'exclude', 'move'):
-            bounds = {vendor, day} | {d for d in view.dates(table, period) if vendor <= d <= day}
+        until = entry.get('eligible_until')
+        end = int(until) if pd.notna(until) else day
+        if entry['operation'] in ('replace', 'exclude') or (entry['operation'] == 'move' and effective > vendor):
+            bounds = {vendor, day, end} | {d for d in view.dates(table, period) if vendor <= d <= end}
             for boundary in sorted(bounds):
                 visible = view.observations(table, period, boundary)
                 wrong = (visible['_version_issuer'].eq(issuer) & visible['_vendor_day'].eq(vendor)
                          & visible['_vendor_digest'].notna())
+                if entry['operation'] == 'move':
+                    wrong &= visible['_vendor_digest'].eq(entry['selected']).fillna(False)
                 if wrong.any():
                     raise ReplayDifference(f'Quarantined source row is visible for {table}/{key}/{boundary}')
-        receipts.append(dict(table=table, key=key, eligible_from=day, before=previous,
-                             selected_day=int(current.available_date.iloc[0]) if not current.empty else None))
+        receipt = dict(table=table, key=key, eligible_from=day, before=previous,
+                       selected_day=int(current.available_date.iloc[0]) if not current.empty else None)
+        if pd.notna(until):
+            expired, _ = view.statement(table, period, end)
+            if key in expired.attrs.get('applied_versions', ()):
+                raise ReplayDifference(f'Reviewed row outlived its eligibility at {table}/{key}/{end}')
+            receipt['eligible_until'] = end
+        receipts.append(receipt)
     return receipts
 
 

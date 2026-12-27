@@ -10,10 +10,12 @@ __all__ = [
 ]
 
 import copy
+from contextlib import closing
 import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -220,6 +222,29 @@ class TimeoutTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'reused'):
                 members(self.run_record)
 
+    def test_calendar_timeout_excludes_the_stop_observer_and_the_next_tick(self):
+        from src.ops.scheduling.autofix_store import state_dir
+        from src.ops.scheduling.runtime import signal_members
+
+        unit, invocation = 'learndl-lane-daily_update.service', 'a' * 32
+        run = dict(self.run_record, calendar_service_unit=unit, invocation_id=invocation)
+        child, observer, next_tick = [MagicMock(pid=pid) for pid in (100, 200, 300)]
+        for proc in (child, observer, next_tick):
+            proc.uids.return_value.real = self.run_record['uid']
+            proc.create_time.return_value = self.run_record['process_created']
+            proc.environ.return_value = {'INVOCATION_ID': invocation}
+        child.cmdline.return_value = [sys.executable, 'script.py']
+        observer.cmdline.return_value = [sys.executable, str(state_dir() / 'worker_bootstrap.py'), 'calendar-stop', unit]
+        next_tick.environ.return_value = {'INVOCATION_ID': 'b' * 32}
+        with (patch('src.ops.scheduling.runtime.in_run_scope', return_value=True),
+              patch('src.ops.scheduling.runtime.psutil.Process', return_value=child),
+              patch('src.ops.scheduling.runtime.psutil.process_iter', return_value=[child, observer, next_tick])):
+            self.assertEqual(members(run), [child])
+            signal_members(run, [child, observer, next_tick], signal.SIGTERM)
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
+        observer.send_signal.assert_not_called()
+        next_tick.send_signal.assert_not_called()
+
     def test_failed_database_finalization_is_retried(self):
         run: dict = dict(self.run_record, phase='terminating', term_at=110)
         self.store.put(run)
@@ -237,25 +262,219 @@ class TimeoutTest(unittest.TestCase):
         self.assertEqual(self.store.get(run['id'])['finished_at'], 150)
 
     def test_normal_finish_and_no_timeout(self):
+        self.store.put(dict(self.run_record, id='null-code', returncode=None))
         with patch('src.ops.scheduling.runtime.members', return_value=[]):
             inspect_timeouts(self.store, now=105)
         self.assertEqual(self.store.get('run1')['phase'], 'error')
+        self.assertEqual(self.store.get('null-code')['phase'], 'error')
         with self.store.connect() as connection:
             self.assertEqual(connection.execute('SELECT count(*) FROM events').fetchone()[0], 0)
 
-    def test_calendar_result_cannot_override_termination_or_failed_exit(self):
+    def _record_calendar_skip(self, task: str = 'daily_update', **fields) -> tuple[dict, Path]:
+        from src.ops.scheduling.recovery import record
+        from src.ops.tasks.database import TaskDatabase
+
+        run: dict = dict(self.run_record, task=task, schedule_config={'entrypoint': task}, **fields)
+        self.store.put(run)
+        script = f'1_autorun/0_{task}.py'
+        task_id = f'{script}@101'
+        path = Path(self.temp.name) / 'tasks.sqlite'
+        self.enterContext(patch.object(TaskDatabase, 'get_db_path', return_value=path))
+        TaskDatabase()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""
+                INSERT INTO task_records (task_id, script, cmd, create_time, status, pid, start_time, end_time, exit_code)
+                VALUES (?, ?, ?, 101, 'skipped', ?, 101, 102, 0)
+            """, (task_id, script, script, run['pid']))
+        self.store.link(task_id, run['id'])
+        record(self.store, run['id'], calendar_result={'status': 'Skipped', 'reason': 'Already done'})
+        return run, path
+
+    def test_calendar_skip_recovers_when_only_the_parent_exit_code_is_missing(self):
+        from src.ops.scheduling.runtime import calendar_exit
+
+        run, _ = self._record_calendar_skip()
+        for override in ({}, {'returncode': None}):
+            with self.subTest(override=override):
+                current = dict(run, **override)
+                self.store.put(current)
+                self.assertEqual(calendar_exit(self.store, current).queue_state, 'skipped')
+                with patch('src.ops.scheduling.runtime.members', return_value=[]):
+                    inspect_timeouts(self.store, now=105)
+                finished = self.store.get(run['id'])
+                self.assertEqual(finished['phase'], 'skipped')
+                self.assertEqual(finished['result_reason'], 'Already done')
+                self.assertIsNone(finished.get('returncode'))
+                self.assertEqual('returncode' in finished, 'returncode' in override)
+
+    def test_missing_calendar_exit_requires_both_receipts_for_the_same_execution(self):
         from src.ops.scheduling.recovery import record
         from src.ops.scheduling.runtime import calendar_exit
 
-        run: dict = dict(self.run_record, schedule_config={'entrypoint': 'daily_update'}, returncode=0)
+        run, path = self._record_calendar_skip()
+        for column, value, actual in [('pid', 999, 100), ('start_time', 99, 101), ('end_time', None, 102),
+                                      ('status', 'complete', 'skipped'), ('exit_code', 1, 0)]:
+            with self.subTest(column=column), closing(sqlite3.connect(path)) as db, db:
+                db.execute(f'UPDATE task_records SET {column} = ?', (value,))
+                db.commit()
+                self.assertEqual(calendar_exit(self.store, run).queue_state, 'failed')
+                db.execute(f'UPDATE task_records SET {column} = ?', (actual,))
+
+        record(self.store, run['id'], calendar_result={})
+        self.assertEqual(calendar_exit(self.store, run).queue_state, 'failed')
         record(self.store, run['id'], calendar_result={'status': 'Skipped', 'reason': 'Already done'})
-        self.assertEqual(calendar_exit(self.store, run).status, 'skipped')
+        self.store.link('second-task', run['id'])
+        self.assertEqual(calendar_exit(self.store, run).queue_state, 'failed')
+
+    def test_calendar_skip_waits_for_live_runner_and_rechecks_actual_exit(self):
+        run, _ = self._record_calendar_skip(returncode=None, runner_pid=200, runner_created=2.)
+
+        def observe_exit(pid):
+            self.store.put(dict(run, returncode=2))
+            raise psutil.NoSuchProcess(pid)
+
+        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+              patch('src.ops.scheduling.runtime.psutil.Process') as process):
+            process.return_value.create_time.return_value = run['runner_created']
+            process.return_value.status.return_value = psutil.STATUS_RUNNING
+            inspect_timeouts(self.store, now=105)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            process.side_effect = observe_exit
+            inspect_timeouts(self.store, now=109)
+        finished = self.store.get(run['id'])
+        self.assertEqual(finished['phase'], 'error')
+        self.assertEqual(finished['returncode'], 2)
+
+    def test_calendar_skip_retries_when_the_linked_task_database_is_busy(self):
+        from src.ops.tasks.readonly_sqlite import read_rows
+
+        run, _ = self._record_calendar_skip()
+        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+              patch('src.ops.tasks.readonly_sqlite.read_rows', side_effect=sqlite3.OperationalError('database is locked')) as read):
+            inspect_timeouts(self.store, now=105)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            self.assertTrue(read.call_args.kwargs['strict'])
+            read.side_effect = read_rows
+            inspect_timeouts(self.store, now=165)
+        self.assertEqual(self.store.get(run['id'])['phase'], 'skipped')
+
+    def test_calendar_skip_waits_for_linked_completion_journal_to_reach_sqlite(self):
+        from src.proj.util.script.task_journal import save_journal
+
+        run, path = self._record_calendar_skip()
+        journal = Path(self.temp.name) / 'completion.json'
+        with (closing(sqlite3.connect(path)) as db,
+              patch('src.proj.util.script.task_journal.journal_path', return_value=journal),
+              patch('src.ops.scheduling.runtime.members', return_value=[])):
+            with db:
+                db.execute("UPDATE task_records SET status='running', end_time=NULL, exit_code=NULL")
+            save_journal(self.store.links(run['id'])[0], 'completion', {'status': 'skipped', 'exit_code': 0, 'end_time': 102})
+            inspect_timeouts(self.store, now=105)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            with db:
+                db.execute("UPDATE task_records SET status='skipped', end_time=102, exit_code=0")
+            journal.unlink()
+            inspect_timeouts(self.store, now=165)
+        self.assertEqual(self.store.get(run['id'])['phase'], 'skipped')
+
+    def test_watchdog_waits_for_the_systemd_stop_observer(self):
+        from src.ops.scheduling import recovery
+        from src.ops.scheduling.worker_bootstrap import calendar_stop_post
+
+        unit, invocation = 'learndl-lane-daily_update.service', 'a' * 32
+        run, _ = self._record_calendar_skip(calendar_service_unit=unit, boot_id='boot',
+                                            runner_pid=200, runner_created=2., invocation_id=invocation)
+        active = subprocess.CompletedProcess([], 0, f'Id={unit}\nInvocationID={invocation}\nActiveState=deactivating\n')
+        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+              patch('src.ops.scheduling.runtime.previous_boot', return_value=False),
+              patch('src.ops.scheduling.runtime.psutil.Process', side_effect=psutil.NoSuchProcess(200)),
+              patch.object(recovery, 'boot_id', return_value='boot'),
+              patch.object(recovery.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('systemctl show', 2), active]) as systemctl):
+            inspect_timeouts(self.store, now=105)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            inspect_timeouts(self.store, now=115)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            env = dict(INVOCATION_ID=invocation, SERVICE_RESULT='success', EXIT_CODE='exited', EXIT_STATUS='0')
+            with patch.dict(os.environ, env):
+                calendar_stop_post(self.store.path.parent, unit, 'boot')
+            inspect_timeouts(self.store, now=165)
+        self.assertEqual(self.store.get(run['id'])['phase'], 'skipped')
+        self.assertEqual(systemctl.call_count, 2)
+
+    def test_calendar_skip_cannot_supersede_a_concurrent_installation_stop(self):
+        from src.ops.scheduling.force_install import mark_run
+        from src.ops.scheduling.runtime import _linked_calendar_skip
+
+        run, _ = self._record_calendar_skip()
+
+        def observe_skip(store, current):
+            receipt = _linked_calendar_skip(store, current)
+            mark_run(store, current['id'], 'install1')
+            return receipt
+
+        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+            with patch('src.ops.scheduling.runtime._linked_calendar_skip', side_effect=observe_skip):
+                inspect_timeouts(self.store, now=105)
+            stopped = self.store.get(run['id'])
+            self.assertEqual(stopped['phase'], 'terminating')
+            self.assertEqual(stopped['installation_stop'], 'install1')
+            with patch('src.ops.tasks.task.TaskDatabase') as database:
+                inspect_timeouts(self.store, now=106)
+            self.assertEqual(database.return_value.update_task.call_args.kwargs['status'], 'killed')
+        self.assertEqual(self.store.get(run['id'])['phase'], 'killed')
+
+    def test_calendar_skip_cannot_supersede_a_concurrently_observed_exit(self):
+        from src.ops.scheduling.runtime import _linked_calendar_skip
+
+        run, _ = self._record_calendar_skip()
+
+        def observe_skip(store, current):
+            receipt = _linked_calendar_skip(store, current)
+            store.put(dict(current, returncode=2))
+            return receipt
+
+        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+            with patch('src.ops.scheduling.runtime._linked_calendar_skip', side_effect=observe_skip):
+                inspect_timeouts(self.store, now=105)
+            self.assertEqual(self.store.get(run['id'])['phase'], 'running')
+            inspect_timeouts(self.store, now=106)
+        finished = self.store.get(run['id'])
+        self.assertEqual(finished['phase'], 'error')
+        self.assertEqual(finished['returncode'], 2)
+
+    def test_calendar_result_cannot_override_termination_or_failed_exit(self):
+        from src.ops.scheduling.runtime import calendar_exit
+
+        run, _ = self._record_calendar_skip()
+        self.assertEqual(calendar_exit(self.store, dict(run, returncode=0)).status, 'skipped')
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=1)).status, '')
         self.assertEqual(calendar_exit(self.store, dict(run, returncode=-9)).status, 'killed')
-        self.store.put(dict(run, term_at=110, phase='terminating'))
-        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+        self.assertEqual(calendar_exit(self.store, dict(run, returncode=143)).queue_state, 'failed')
+        self.store.put(dict(run, returncode=None, term_at=110, phase='terminating'))
+        with (patch('src.ops.scheduling.runtime.members', return_value=[]),
+              patch('src.ops.tasks.task.TaskDatabase') as database):
             inspect_timeouts(self.store, now=120)
+            self.assertEqual(database.return_value.update_task.call_args.kwargs['status'], 'killed')
         self.assertEqual(self.store.get(run['id'])['phase'], 'killed')
+
+    def test_calendar_skip_is_suppressed_by_a_stop_or_system_failure(self):
+        from src.ops.scheduling.recovery import record
+        from src.ops.scheduling.runtime import calendar_exit
+
+        run, _ = self._record_calendar_skip()
+        for change in ({'operator_stop': 'operator'}, {'installation_stop': 'upgrade'}, {'boot_id': 'old-boot'}):
+            with self.subTest(change=change):
+                self.assertEqual(calendar_exit(self.store, dict(run, **change)).queue_state, 'failed')
+        record(self.store, run['id'], service_result='signal', service_exit_code='killed', service_exit_status='TERM')
+        self.assertEqual(calendar_exit(self.store, run).queue_state, 'failed')
+
+    def test_production_reports_dont_treat_a_recovered_skip_as_failure(self):
+        run, _ = self._record_calendar_skip(task='production_model_update')
+        with patch('src.ops.scheduling.runtime.members', return_value=[]):
+            inspect_timeouts(self.store, now=105)
+        self.assertEqual(self.store.get(run['id'])['phase'], 'skipped')
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone()[0], 0)
 
     def test_production_exit_notice_keeps_script_summary_and_falls_back_once(self):
         from src.ops.scheduling.runtime import deliver_timeout_events
@@ -681,9 +900,13 @@ class InstallerTransactionTest(unittest.TestCase):
 
     def test_legacy_module_upgrade_and_rollback_preserve_ledger_and_locks(self):
         from src.ops.scheduling.autofix_store import Store
+        from src.ops.scheduling.recovery import calendar_service_unit
+
         legacy = self.plan()
-        legacy['units'] = {name: content.replace('src.ops.', 'src.automation.')
-                           for name, content in legacy['units'].items()}
+        for name, content in legacy['units'].items():
+            if calendar_service_unit(name) == name:
+                content = ''.join(line for line in content.splitlines(keepends=True) if not line.startswith('ExecStopPost='))
+            legacy['units'][name] = content.replace('src.ops.', 'src.automation.')
         legacy['desktop_autostart'] = legacy['desktop_autostart'].replace(
             'src/ops/cli_recovery.py', 'src/automation/cli_recovery.py')
         apply_plan(copy.deepcopy(legacy), self.state)

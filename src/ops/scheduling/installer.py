@@ -124,6 +124,18 @@ def protected_service(root, python, kind, args=()):
     return re.sub(r'^ExecStart=.*$', lambda _: 'ExecStart=' + command_line, value, flags=re.MULTILINE)
 
 
+def _stop_observer(python: Path, unit: str | None = None) -> str:
+    if unit is None:
+        args = (python, '-m', 'src.ops.scheduling.recovery')
+        directive = 'ExecStopPost='
+    else:
+        from .autofix_store import state_dir
+
+        args = (python, state_dir() / 'worker_bootstrap.py', 'calendar-stop', unit)
+        directive = 'ExecStopPost=-'
+    return directive + ' '.join(unit_quote(str(value)) for value in args) + '\n'
+
+
 def unit_path(path: Path) -> str:
     """WorkingDirectory is a path directive, not a shell/ExecStart argument."""
     value = str(path)
@@ -184,12 +196,12 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
                        'next': next_times(managed, config['timezone']), 'timeout_seconds': task['timeout_seconds']}
         if wanted:
             lane = 'learndl-lane-' + key
-            units[lane + '.service'] = protected_service(root, python, 'lane', [key])
+            units[lane + '.service'] = protected_service(root, python, 'lane', [key]) + _stop_observer(python, lane + '.service')
             units[lane + '.timer'] = ('[Unit]\nDescription=Learndl independent data lane\n[Timer]\n'
                 'OnCalendar=*-*-* *:*:00\nAccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n')
         name = PREFIX + key
         if managed:
-            units[name + '.service'] = protected_service(root, python, 'calendar', [key])
+            units[name + '.service'] = protected_service(root, python, 'calendar', [key]) + _stop_observer(python, name + '.service')
             calendars = '\n'.join(calendar_line(day, minute, config['timezone']) for day, minute in sorted(managed))
             units[name + '.timer'] = f'[Unit]\nDescription=Learndl schedule {key}\n[Timer]\n{calendars}\nAccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n'
     if config['watchdog']['jobs'].get('autofix', {}).get('enabled'):
@@ -197,7 +209,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
         units['learndl-autofix.timer'] = ('[Unit]\nDescription=Learndl autofix and deferred task worker\n[Timer]\n'
             'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     # Installation admission also queues calendar slots when autofix is disabled.
-    units['learndl-deferred.service'] = protected_service(root, python, 'deferred')
+    units['learndl-deferred.service'] = protected_service(root, python, 'deferred') + _stop_observer(python, 'learndl-deferred.service')
     units['learndl-deferred.timer'] = ('[Unit]\nDescription=Learndl deferred calendar tasks\n[Timer]\n'
         'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     # Independent helper timers do not await SMTP/cache/desktop work in watchdog.
@@ -234,10 +246,7 @@ def build_plan(config: dict, root: Path, python: Path, *, inspect: bool = True) 
                                           '[Install]\nWantedBy=timers.target\n')
     if config['training_maintenance']:
         if config['default_backend'] == 'systemd':
-            units['learndl-idle-worklist.service'] = protected_service(root, python, 'training')
-            units['learndl-idle-worklist.service'] += (
-                'ExecStopPost=' + ' '.join(unit_quote(str(value)) for value in
-                                          [python, '-m', 'src.ops.scheduling.recovery']) + '\n')
+            units['learndl-idle-worklist.service'] = protected_service(root, python, 'training') + _stop_observer(python)
             units['learndl-idle-worklist.timer'] = ('[Unit]\nDescription=Learndl queued idle training\n[Timer]\n'
                 'OnBootSec=90s\nOnUnitInactiveSec=60s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n')
     if config['default_backend'] == 'systemd' and jobs.get('baidu_backup', {}).get('enabled'):
@@ -365,13 +374,20 @@ def validate_unit(name: str, contents: str) -> None:
         if argv[1:] not in [expected, protected, *historical]:
             raise ValueError('Unexpected service command')
         if 'ExecStopPost' in fields:
-            if name != 'learndl-idle-worklist.service' or len(fields['ExecStopPost']) != 1:
+            from .recovery import calendar_service_unit
+
+            if len(fields['ExecStopPost']) != 1:
                 raise ValueError('Unexpected stop observer')
             observer = shlex.split(fields['ExecStopPost'][0])
-            if (len(observer) != 3 or Path(observer[0]).resolve() != Path(sys.executable).resolve()
-                    or observer[1:] not in (['-m', 'src.ops.scheduling.recovery'],
-                                           ['-m', 'src.automation.scheduling.recovery'],
-                                           ['-m', 'src.api.task_monitor.scheduling.recovery'])):
+            allowed = []
+            interpreter = observer[0] if observer else ''
+            if name == 'learndl-idle-worklist.service':
+                allowed = [['-m', module] for module in ('src.ops.scheduling.recovery',
+                           'src.automation.scheduling.recovery', 'src.api.task_monitor.scheduling.recovery')]
+            elif calendar_service_unit(name) == name and interpreter.startswith('-'):
+                allowed = [[str(state_dir() / 'worker_bootstrap.py'), 'calendar-stop', name]]
+                interpreter = interpreter[1:]
+            if observer[1:] not in allowed or Path(interpreter).resolve() != Path(sys.executable).resolve():
                 raise ValueError('Unexpected stop observer command')
         for values in fields.get('Environment', []):
             for assignment in shlex.split(values):

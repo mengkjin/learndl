@@ -154,6 +154,7 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
          script_args: list[str] | None = None, maintenance_head: str | None = None) -> CalendarExit:
     from src.proj import PATH
     from src.proj.util.script.script_lock import ScriptLockMultiple
+    from .recovery import calendar_service_unit
     config = config_snapshot or installed_config()
     if config is None:
         raise RuntimeError('No installed scheduling snapshot; run installer apply first')
@@ -188,7 +189,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
         run_id = uuid.uuid4().hex
         run_record = {'id': run_id, 'task': task_id, 'phase': 'starting', 'started_at': time.time(),
                       'timeout_seconds': task['timeout_seconds'], 'uid': os.getuid(), 'lock_group': task['lock_group'],
-                      'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data')}
+                      'request_id': request_id, 'schedule_config': dict(task), 'channel': task.get('channel', 'data'),
+                      'invocation_id': os.environ.get('INVOCATION_ID')}
         from .runtime import boot_id
 
         run_record['boot_id'] = boot_id()
@@ -246,6 +248,8 @@ def _run(task_id: str, *, code_fd: int, retry_busy: bool = False, request_id: st
             cgroup = process_cgroup(child.pid)
             if cgroup and cgroup.endswith((f'/learndl-schedule-{task_id}.service', f'/learndl-lane-{task_id}.service', '/learndl-deferred.service')):
                 run_record['cgroup'] = cgroup
+            if unit := calendar_service_unit(cgroup):
+                run_record['calendar_service_unit'] = unit
             store.put(run_record)
             os.write(write_fd, b'1')  # Child may only execute after durable registration.
         finally:

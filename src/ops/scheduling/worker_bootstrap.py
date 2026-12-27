@@ -10,12 +10,15 @@ __all__ = [
     'pending_install_git_check',
     'code_pending',
     'wait_for_code',
+    'calendar_stop_post',
     'main',
 ]
+from contextlib import closing
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sqlite3
 import sys
@@ -90,10 +93,37 @@ def wait_for_code(directory, kind):
         raise
 
 
+def calendar_stop_post(runtime: Path, unit: str, boot: str) -> None:
+    """Persist systemd's result without importing code from a mutable checkout."""
+    invocation = os.environ.get('INVOCATION_ID', '')
+    path = runtime / 'runs.sqlite'
+    if not boot or not re.fullmatch(r'[0-9a-f]{32}', invocation) or not path.is_file():
+        return
+    receipt = json.dumps(dict(Id=unit, InvocationID=invocation, boot_id=boot,
+                              service_result=os.environ.get('SERVICE_RESULT', 'unknown'),
+                              service_exit_code=os.environ.get('EXIT_CODE'), service_exit_status=os.environ.get('EXIT_STATUS'),
+                              stop_observed_at=time.time()))
+    with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=5)) as db, db:
+        db.execute('''
+            INSERT INTO run_evidence(run_id, data)
+            SELECT id, json_object('calendar_stop_post', json(?)) FROM runs
+            WHERE json_extract(data, '$.phase') IN ('running', 'terminating', 'finalizing')
+                AND json_extract(data, '$.returncode') IS NULL
+                AND json_extract(data, '$.calendar_service_unit') = ?
+                AND json_extract(data, '$.invocation_id') = ? AND json_extract(data, '$.boot_id') = ?
+            ON CONFLICT(run_id) DO UPDATE SET data=json_set(run_evidence.data, '$.calendar_stop_post', json(?))
+        ''', (receipt, unit, invocation, boot, receipt))
+
+
 def main():
     directory = Path(__file__).resolve().parent
     settings = json.loads((directory / 'worker-settings.json').read_text())
     kind, *args = sys.argv[1:]
+    runtime = Path(settings['runtime'])
+    if kind == 'calendar-stop':
+        unit, = args
+        calendar_stop_post(runtime, unit, Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+        return 0
     if kind == 'calendar':
         os.environ['LEARNDL_SCHEDULE_SLOT'] = str(int(time.time() // 60))
     targets = {
@@ -111,7 +141,6 @@ def main():
         'task_monitor_cache': ('src.ops.scheduling.auxiliary', ['task_monitor_cache']),
     }
     module, arguments = targets[kind]
-    runtime = Path(settings['runtime'])
     config = json.loads((runtime / 'installed.json').read_text())
     modern = config.get('scheduler_version', 1) >= 2
     if kind == 'calendar' and modern:

@@ -1,13 +1,15 @@
-"""OOM recovery uses synthetic evidence; no real OOM, mail or systemd changes."""
+"""Verify abnormal exits using isolated run stores and service observations."""
 from __future__ import annotations
 
 __all__ = [
     'require_candidate',
     'RecoveryTest',
+    'CalendarServiceExitTest',
 ]
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,6 +34,112 @@ def require_candidate(store):
     if not isinstance(request, dict):
         raise AssertionError('expected an idle candidate')
     return request
+
+
+class CalendarServiceExitTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.store = runtime.RunStore(Path(directory) / 'runs.sqlite')
+        self.run_id = 'calendar'
+        self.unit = 'learndl-lane-daily_update.service'
+        self.run_record = dict(id=self.run_id, calendar_service_unit=self.unit, boot_id='boot',
+                               runner_pid=22, invocation_id='a' * 32, phase='running')
+        self.properties = {'Id': self.unit, 'InvocationID': 'a' * 32, 'ExecMainPID': '22',
+                           'ActiveState': 'inactive', 'SubState': 'dead', 'Result': 'success',
+                           'ExecMainCode': str(os.CLD_EXITED), 'ExecMainStatus': '0',
+                           'ExecMainExitTimestampMonotonic': '999000'}
+        self.enterContext(patch.object(recovery, 'boot_id', return_value='boot'))
+
+    def _show(self, changes: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        fields = self.properties | changes
+        return subprocess.CompletedProcess(['systemctl', 'show'], 0, '\n'.join(f'{key}={value}' for key, value in fields.items()))
+
+    def test_normal_service_exit_is_persisted_for_this_invocation(self):
+        with patch.object(recovery.subprocess, 'run', return_value=self._show({})) as show:
+            self.assertTrue(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+            self.assertEqual(show.call_args.args[0][-1], self.unit)
+        reopened = runtime.RunStore(self.store.path)
+        observed = recovery.evidence(reopened, self.run_id)
+        self.assertEqual(observed['calendar_service_exit']['InvocationID'], 'a' * 32)
+        with patch.object(recovery.subprocess, 'run') as show:
+            self.assertTrue(recovery.calendar_service_allows_skip(reopened, self.run_record, observed))
+            self.assertFalse(recovery.calendar_service_allows_skip(reopened, dict(self.run_record, invocation_id='b' * 32), observed))
+            show.assert_not_called()
+
+    def test_stop_observer_preserves_receipt_across_the_next_invocation(self):
+        from src.ops.scheduling.worker_bootstrap import calendar_stop_post
+
+        self.store.put(self.run_record)
+        env = {'INVOCATION_ID': 'a' * 32, 'SERVICE_RESULT': 'success', 'EXIT_CODE': 'exited', 'EXIT_STATUS': '0'}
+
+        def next_invocation(*_args, **_kwargs):
+            with patch.dict(os.environ, env):
+                calendar_stop_post(self.store.path.parent, 'learndl-deferred.service', 'boot')
+                self.assertNotIn('calendar_stop_post', recovery.evidence(self.store, self.run_id))
+                calendar_stop_post(self.store.path.parent, self.unit, 'boot')
+            return self._show({'InvocationID': 'b' * 32})
+
+        with patch.object(recovery.subprocess, 'run', side_effect=next_invocation):
+            self.assertTrue(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+        reopened = runtime.RunStore(self.store.path)
+        observed = recovery.evidence(reopened, self.run_id)
+        with patch.object(recovery.subprocess, 'run') as show:
+            self.assertTrue(recovery.calendar_service_allows_skip(reopened, self.run_record, observed))
+            self.assertFalse(recovery.calendar_service_allows_skip(
+                reopened, self.run_record, {'calendar_stop_post': dict(observed['calendar_stop_post'], service_exit_status='1')}))
+            show.assert_not_called()
+
+    def test_systemctl_timeout_rechecks_the_durable_stop_receipt(self):
+        from src.ops.scheduling.worker_bootstrap import calendar_stop_post
+
+        self.store.put(self.run_record)
+
+        def finish_during_lookup(*_args, **_kwargs):
+            with patch.dict(os.environ, dict(INVOCATION_ID='a' * 32, SERVICE_RESULT='success', EXIT_CODE='exited', EXIT_STATUS='0')):
+                calendar_stop_post(self.store.path.parent, self.unit, 'boot')
+            raise subprocess.TimeoutExpired('systemctl show', 2)
+
+        with patch.object(recovery.subprocess, 'run', side_effect=finish_during_lookup):
+            self.assertTrue(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+
+    def test_unavailable_service_lookup_only_defers_for_a_bounded_interval(self):
+        with (patch.object(recovery.subprocess, 'run', side_effect=subprocess.TimeoutExpired('systemctl show', 2)),
+              patch.object(recovery.time, 'time', side_effect=[100., 219., 221.])):
+            self.assertIsNone(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+            observed = recovery.evidence(self.store, self.run_id)
+            self.assertIsNone(recovery.calendar_service_allows_skip(self.store, self.run_record, observed))
+            self.assertIs(recovery.calendar_service_allows_skip(self.store, self.run_record, observed), False)
+
+    def test_service_signal_and_nonzero_exit_do_not_confirm_a_skip(self):
+        for changes in ({'ExecMainCode': '2', 'ExecMainStatus': '15'},
+                        {'ActiveState': 'failed', 'SubState': 'failed', 'Result': 'exit-code', 'ExecMainStatus': '1'}):
+            with self.subTest(changes=changes), patch.object(recovery.subprocess, 'run', return_value=self._show(changes)):
+                self.assertFalse(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+                observed = recovery.evidence(self.store, self.run_id)
+                self.assertEqual(observed['calendar_service_exit']['ExecMainStatus'], changes['ExecMainStatus'])
+
+    def test_active_incomplete_or_other_service_invocations_do_not_prove_exit(self):
+        for changes in ({'InvocationID': 'b' * 32}, {'Id': 'learndl-lane-weekly_update.service'}, {'ExecMainPID': '23'},
+                        {'ActiveState': 'deactivating'}, {'ExecMainExitTimestampMonotonic': '0'}):
+            with self.subTest(changes=changes), patch.object(recovery.subprocess, 'run', return_value=self._show(changes)):
+                self.assertFalse(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+                self.assertNotIn('calendar_service_exit', recovery.evidence(self.store, self.run_id))
+        with patch.object(recovery.subprocess, 'run', side_effect=subprocess.TimeoutExpired('systemctl show', 2)):
+            self.assertFalse(recovery.calendar_service_allows_skip(self.store, self.run_record, {}))
+
+    def test_old_systemd_runs_without_invocation_do_not_fall_back_to_script_receipts(self):
+        with patch.object(recovery.subprocess, 'run') as show:
+            for run in (dict(self.run_record, invocation_id=None), dict(self.run_record, boot_id='previous'),
+                        {'cgroup': f'/system.slice/{self.unit}'}, {'schedule_config': {'backend': 'systemd'}}):
+                with self.subTest(run=run):
+                    self.assertFalse(recovery.calendar_service_allows_skip(self.store, run, {}))
+            self.assertTrue(recovery.calendar_service_allows_skip(self.store, {}, {}))
+            show.assert_not_called()
+
+    def test_actual_service_cgroup_identifies_direct_lane_and_deferred_launches(self):
+        for unit in ('learndl-schedule-daily_update.service', self.unit, 'learndl-deferred.service'):
+            self.assertEqual(recovery.calendar_service_unit(f'/system.slice/{unit}'), unit)
+        self.assertIsNone(recovery.calendar_service_unit('/system.slice/learndl-aux-continuous_maintenance.service'))
 
 
 class RecoveryTest(unittest.TestCase):
@@ -290,3 +398,11 @@ class RecoveryTest(unittest.TestCase):
             validate_unit(name, unit.replace('src.ops.scheduling.recovery', 'evil.module'))
         with self.assertRaises(ValueError):
             validate_unit(name, unit + 'ExecStopPost=/bin/true\n')
+        for name in ('learndl-deferred.service', 'learndl-schedule-daily_update.service', 'learndl-lane-daily_update.service'):
+            with self.subTest(name=name):
+                unit = plan['units'][name]
+                self.assertIn(f'"calendar-stop" "{name}"', unit)
+                validate_unit(name, unit)
+                validate_unit(name, '\n'.join(line for line in unit.splitlines() if not line.startswith('ExecStopPost=')))
+                with self.assertRaises(ValueError):
+                    validate_unit(name, unit.replace(f'"{name}"', '"learndl-other.service"'))
