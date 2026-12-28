@@ -27,6 +27,20 @@ _SCOPE = ('table', 'secid', 'end_date', 'vendor_date')
 _METADATA = (*_SCOPE, *_DATE_COLUMNS, 'eligible_from', 'operation', 'candidates', 'selected', 'fields', 'status', 'evidence')
 _NON_PAYLOAD = frozenset((*_METADATA, 'eligible_until', 'exclude_general'))
 _ACTIONS = frozenset(('select', 'combine', 'move', 'replace', 'add', 'exclude', 'withdraw'))
+# Only these reviewed versions veto a competing general template on disclosure day.
+# The row digests are checked separately when applying the supplement.
+_DISCLOSURE_DAY_TEMPLATES = {
+    ('income', 600927, 20181231, 20211109, 'select'): '2',
+    ('cashflow', 600927, 20181231, 20211109, 'combine'): '2',
+    ('income', 600927, 20201231, 20211109, 'select'): '2',
+    ('cashflow', 600927, 20201231, 20211109, 'combine'): '2',
+    ('cashflow', 600621, 20260630, 20260827, 'select'): '4',
+    ('cashflow', 600927, 20260630, 20260826, 'select'): '7',
+    ('income', 712, 20260630, 20260817, 'select'): '4',
+    ('income', 600621, 20260630, 20260827, 'select'): '4',
+    ('income', 600927, 20260630, 20260826, 'select'): '7',
+    ('income', 2961, 20260630, 20260828, 'combine'): '7',
+}
 _DIGEST = re.compile(r'[a-f0-9]{64}')
 _BASELINE: ContextVar[bool] = ContextVar('financial_version_baseline', default=False)
 
@@ -153,9 +167,12 @@ class FinancialVersions:
                 until = entry.get('eligible_until')
                 exclusion = entry.get('exclude_general')
                 if pd.notna(exclusion):
+                    template = str(entry.get('comp_type'))
+                    key = (table, int(str(entry['secid'])), int(str(period)), int(str(entry['vendor_date'])), operation)
+                    special = _DISCLOSURE_DAY_TEMPLATES.get(key) == template
                     financial = (table in ('income', 'cashflow') and entry['status'] == 'confirmed'
                                  and operation in ('select', 'combine') and 'comp_type' in fields
-                                 and str(entry.get('comp_type')) == '2' and str(entry.get('report_type')) == '1')
+                                 and (template == '2' or special) and str(entry.get('report_type')) == '1')
                     if not isinstance(exclusion, bool) or (exclusion and not financial):
                         raise ValueError(f'Invalid general-company exclusion: {table}/{period}/{entry["secid"]}')
                 if (operation not in _ACTIONS or int(str(entry['secid'])) < 0
@@ -227,6 +244,7 @@ class FinancialVersions:
                                     & entries.available_date.eq(entries.vendor_date) & entries.eligible_from.le(asof)]
         originals = {(entry['secid'], entry['vendor_date']): entry['selected'] for entry in original_rows.to_dict('records')}
         removed = set()
+        disclosure_veto = set()
         quarantine_rows = []
         additions = []
         applied = set()
@@ -262,6 +280,15 @@ class FinancialVersions:
                     vendor_day, available, inclusive='right').any():
                 continue
             until = entry.get('eligible_until')
+            # Block only the matching competing template on disclosure day.
+            # Never expose the reviewed payload before its eligibility date.
+            if (asof == vendor_day == entry['published_date'] and asof < starts
+                    and entry.get('exclude_general') is True
+                    and _DISCLOSURE_DAY_TEMPLATES.get((table, issuer, period, vendor_day, operation))
+                    == str(entry.get('comp_type'))):
+                self._validate_payload(entry, {str(k): v for k, v in entry.items()
+                                               if k not in _NON_PAYLOAD and pd.notna(v)}, vendor_rows)
+                disclosure_veto.update(vendor_rows.index)
             if asof < starts or (pd.notna(until) and asof >= int(until)):
                 continue
             applied.add((issuer, period, vendor_day, available))
@@ -278,6 +305,8 @@ class FinancialVersions:
                                       _review_vendor_date=vendor_day, _review_available=available,
                                       _review_from=entry['eligible_from']))
         result = rows.drop(index=list(removed))
+        if disclosure_veto:
+            result['_exclude_general'] = result.index.isin(disclosure_veto)
         if additions:
             extra = pd.DataFrame(additions)
             if result.empty:

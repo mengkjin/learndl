@@ -148,6 +148,55 @@ class ScanTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'general-company exclusion'):
                 self._view()
 
+    def test_disclosure_day_financial_templates_are_version_specific(self):
+        for table, code, period, day, template in [
+            ('income', 600927, 20181231, 20211109, '2'), ('income', 600927, 20201231, 20211109, '2'),
+            ('cashflow', 600927, 20181231, 20211109, '2'), ('cashflow', 600927, 20201231, 20211109, '2'),
+            ('income', 712, 20260630, 20260817, '4'), ('income', 600621, 20260630, 20260827, '4'),
+            ('income', 600927, 20260630, 20260826, '7'), ('income', 2961, 20260630, 20260828, '7'),
+            ('cashflow', 600621, 20260630, 20260827, '4'), ('cashflow', 600927, 20260630, 20260826, '7'),
+        ]:
+            self.period = period
+            self.day = day
+            rows = self._rows(code).assign(comp_type=[template, '1'])
+            digests = [source_row_digest(row) for row in rows.to_dict('records')]
+            fields = ['comp_type', 'ebit', 'assets_impair_loss']
+            combine = code == 2961 or (template == '2' and table == 'cashflow')
+            entry = rows.to_dict('records')[0] | dict(
+                table=table, operation='combine' if combine else 'select', status='confirmed',
+                eligible_from=day+1, published_date=day, available_date=day+1, vendor_date=day,
+                selected=json.dumps(dict.fromkeys(fields, digests[0])) if combine else digests[0],
+                candidates='|'.join(digests), update_flag=99, fields='|'.join(fields),
+                evidence='fixture', exclude_general=True)
+            self.entries = pd.DataFrame([entry])
+            self.sources[table] = rows
+            view = self._view()
+            key = code, self.period
+            self.assertNotIn(key, view.statement(table, self.period, day, general_only=True)[0].index)
+            self.assertFalse(view.statement(table, self.period, day)[1].empty)
+            self.sources[table] = rows.assign(ebit=1.)
+            self.assertIn(key, view.statement(table, self.period, day, general_only=True)[0].index)
+            self.sources[table] = rows
+            standard, _ = view.statement(table, self.period, day+1)
+            self.assertEqual(standard.at[key, 'comp_type'], template)
+            self.assertNotIn(key, view.statement(table, self.period, day+1, general_only=True)[0].index)
+            later = rows.iloc[[1]].assign(f_ann_date=day+2, ebit=98.)
+            self.sources[table] = pd.concat([rows, later], ignore_index=True)
+            for general in (False, True):
+                result, _ = view.statement(table, self.period, day+2, general_only=general)
+                self.assertEqual(result.at[key, 'ebit'], 98.)
+            if template == '2':
+                self.entries = pd.DataFrame([entry | dict(end_date=20171231)])
+                self.sources[table] = rows.assign(end_date=20171231)
+                self.assertIn((code, 20171231), self._view().statement(table, 20171231, day, general_only=True)[0].index)
+                continue
+            for change in [dict(secid=688565), dict(end_date=20250630), dict(vendor_date=day-1),
+                           dict(comp_type='7' if template == '4' else '4'), dict(table='balance'),
+                           dict(report_type='2'), dict(status='provisional')]:
+                self.entries = pd.DataFrame([entry | change])
+                with self.assertRaisesRegex(ValueError, 'general-company exclusion'):
+                    self._view()
+
     def test_bad_date_and_identical_duplicates_are_not_real_ties(self):
         rows = self._rows().iloc[[0]]
         self.sources['income'] = pd.concat([rows, rows, rows.assign(f_ann_date=20210230)], ignore_index=True)
