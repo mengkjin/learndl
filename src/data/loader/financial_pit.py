@@ -240,15 +240,22 @@ def _reviewed_history(table: str, period: int, versions: FinancialVersions,
     return result
 
 
+def _general_exclusion_days(rows: pd.DataFrame) -> pd.Series:
+    if '_exclude_general' not in rows:
+        return pd.Series(dtype='Int64')
+    reviews = rows.loc[rows['_exclude_general'].eq(True)]
+    return reviews.groupby('secid')['_vendor_day'].max()
+
+
 def statement_peers(rows: pd.DataFrame, table: str, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return eligible history and all distinct top business rows for both reads and interval checks."""
     if general_only:
         eligible = _ordinary_consolidated(rows)
-        if '_exclude_general' in rows:
+        exclusions = _general_exclusion_days(rows)
+        if not exclusions.empty:
             # Only a live, evidence-matched review can veto the competing template.
             # An older general report cannot substitute for the reviewed financial report.
-            reviews = rows.loc[rows['_exclude_general'].eq(True)]
-            boundary = rows.secid.map(reviews.groupby('secid')['_vendor_day'].max())
+            boundary = rows.secid.map(exclusions)
             eligible &= boundary.isna() | rows['_vendor_day'].gt(boundary)
         quality = rows.get('date_quality', pd.Series('', index=rows.index))
         rows = rows.loc[eligible | quality.eq('quarantined')]
@@ -561,7 +568,8 @@ class FinancialPIT:
         if blocked.any():
             chosen.loc[blocked, fields] = float('nan')
         chosen['_whole_blocked'] = blocked | chosen.get('_whole_withdrawn', pd.Series(False, index=chosen.index)).eq(True)
-        chosen = self._review_fields(chosen, visible_history, table, period, asof)
+        exclusions = _general_exclusion_days(rows) if general_only else None
+        chosen = self._review_fields(chosen, visible_history, table, period, asof, general_exclusions=exclusions)
         historical = self.observations(table, period, asof, include_superseded=True)
         blanks = [field for field in fields if field in historical and chosen[field].isna().any()]
         if blanks and not historical.empty:
@@ -578,7 +586,8 @@ class FinancialPIT:
         chosen.attrs['applied_versions'] = applied
         return chosen, conflicts
 
-    def _review_fields(self, rows: pd.DataFrame, history: pd.DataFrame, table: str, period: int, asof: int) -> pd.DataFrame:
+    def _review_fields(self, rows: pd.DataFrame, history: pd.DataFrame, table: str, period: int, asof: int, *,
+                       general_exclusions: pd.Series | None = None) -> pd.DataFrame:
         """Apply legacy corrections to their named fields on the selected statement."""
         if self.supplements is None:
             return rows
@@ -592,6 +601,12 @@ class FinancialPIT:
             visible = pd.DataFrame()
             if not extra.empty:
                 visible = self.supplements.alias(extra.loc[extra.ann_date.le(asof)], asof)
+                if general_exclusions is not None and not general_exclusions.empty:
+                    boundary = visible.secid.map(general_exclusions)
+                    published = visible.published_date.fillna(visible.ann_date)
+                    has_statement = pd.MultiIndex.from_frame(visible[_KEYS]).isin(rows.index)
+                    # A field-only correction cannot supply a competing enterprise template.
+                    visible = visible.loc[boundary.isna() | (published.gt(boundary) & has_statement)]
             if not excluded.any() and visible.empty:
                 continue
             if not visible.empty:

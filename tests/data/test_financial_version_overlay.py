@@ -423,6 +423,51 @@ class FinancialVersionOverlayTest(unittest.TestCase):
                             continue
                         self.assertEqual((values.at[key, 'ebit'], values.at[key, 'ebitda']), expected)
 
+    def test_financial_template_exclusion_applies_to_legacy_field_evidence(self):
+        day, later = 20201218, 20201222
+        key = 976, self.period
+        ordinary = dict(secid=key[0], end_date=key[1], ts_code='000976.SZ', f_ann_date=day,
+                        report_type='1', comp_type='1', update_flag=1, ebit=10., ebitda=11.)
+        financial = ordinary | dict(comp_type='2', ebit=20., ebitda=21.)
+        peer = ordinary | dict(secid=977, ts_code='000977.SZ')
+        succeeding = ordinary | dict(f_ann_date=later, ebit=30., ebitda=None)
+        digest = source_row_digest(financial)
+        entry = self.entry('combine', 20201214, day) | {
+            'table': 'income', 'vendor_date': day, 'fields': 'comp_type|ebit',
+            'candidates': '|'.join(sorted((digest, source_row_digest(ordinary)))),
+            'selected': json.dumps({'comp_type': digest, 'ebit': digest}),
+            'exclude_general': True,
+        }
+        for name in ('eps', 'bps', 'ann_date'):
+            entry.pop(name)
+        payload = {name: val for name, val in financial.items() if name != 'ebitda'}
+        pd.DataFrame([payload | entry]).to_feather(self.file)
+        directory = self.file.parent / 'income'
+        directory.mkdir()
+        legacy = {'scope': {'secid': key[0], 'end_date': key[1], 'ann_date': later},
+                  'published_at': '2020-12-14', 'source': 'test filing',
+                  'fields': {'ebitda': {'value': 999.}}}
+        (directory / '976.json').write_text(json.dumps({'filings': [legacy]}), encoding='utf-8')
+        view = FinancialPIT(FinancialVersions(self.file),
+                            FinancialSupplements(self.file.parent, {'income': 'f_ann_date'}))
+        for additions, retained in (([peer], False), ([peer, succeeding], True)):
+            raw = pd.DataFrame([ordinary, financial, *additions])
+            with patch.object(financial_pit, '_read', side_effect=lambda table, _p: (
+                    raw if table == 'income' else pd.DataFrame())):
+                before, _ = view.statement('income', self.period, day, general_only=True)
+                standard, _ = view.statement('income', self.period, day)
+                general, conflicts = view.statement('income', self.period, later, general_only=True)
+            self.assertNotIn(key, before.index)
+            self.assertEqual(standard.at[key, 'comp_type'], '2')
+            self.assertTrue(pd.isna(standard.at[key, 'ebitda']))
+            self.assertTrue(conflicts.empty)
+            self.assertIn((977, self.period), general.index)
+            if retained:
+                self.assertEqual(general.at[key, 'ebit'], 30.)
+                self.assertTrue(pd.isna(general.at[key, 'ebitda']))
+            else:
+                self.assertNotIn(key, general.index)
+
     def test_legacy_withdrawal_only_masks_an_individual_column(self):
         from src.proj import PATH
 
