@@ -331,6 +331,57 @@ class ScanTest(unittest.TestCase):
             self.assertTrue(chosen.iloc[0]['_whole_blocked'])
             self.assertTrue(audit_period(self.view, 'cashflow', period, self.end)[0][0]['blocking'])
 
+    def test_reviewed_indicator_keeps_only_verified_template_and_uses_latest_cash(self):
+        from src.data.loader import financial_data as fin
+
+        period, code, change = 20180930, 688565, self.day + 2
+        key = code, period
+        indicators = pd.DataFrame([dict(secid=code, end_date=period, ts_code=symbol, update_flag=1,
+                                        ann_date=self.day, fcff=value, fcfe=11., bps=2.)
+                                   for symbol, value in [('688565.SH', 6.), ('888888.BJ', 8.)]])
+        original = self._cash().iloc[[0]]
+        revised = original.assign(f_ann_date=change, n_cashflow_act=125.)
+        cash = pd.concat([original, revised], ignore_index=True)
+        self.sources.update(indicator=indicators, cashflow=cash, income=self._rows().iloc[[0]].assign(
+            end_date=period, fin_exp_int_exp=10., total_profit=100., income_tax=20.))
+
+        def proofs(frame: pd.DataFrame) -> frozenset[str]:
+            return frozenset(source_row_digest(row) for row in frame.to_dict('records'))
+
+        template = financial_pit._CashTemplate(change, code, change, proofs(indicators), proofs(original),
+                                                proofs(revised), proofs(cash))
+        self.assertEqual(len(self.view.statement('indicator', period, change)[1]), 2)
+        with patch.object(financial_pit, '_reviewed_cash_templates', return_value={(code, period, self.day): [template]}):
+            issues, _ = audit_period(self.view, 'indicator', period, self.end)
+            self.assertTrue(issues)
+            self.assertTrue(all(i['kind'] == 'vendor_cash_masked' for i in issues))
+            with patch.object(fin, '_reviewed_pit', return_value=self.view):
+                for day, expected in ((self.day, 70.), (change, 95.)):
+                    chosen, peers = self.view.statement('indicator', period, day)
+                    self.assertTrue(peers.empty)
+                    self.assertFalse(chosen.at[key, '_whole_blocked'])
+                    self.assertTrue(pd.isna(chosen.at[key, 'fcff']))
+                    self.assertEqual(chosen.at[key, 'bps'], 2.)
+                    actual = fin._free_cash_flow_at(day, (period,))
+                    self.assertEqual(actual.at[key, 'fcf'], expected)
+                    if day == change:
+                        self.assertTrue(pd.isna(actual.at[key, 'fcff']))
+                    else:
+                        self.assertEqual(actual.at[key, 'fcff'], 68.)
+                income = self.sources['income']
+                self.sources['income'] = pd.concat([income, income.assign(f_ann_date=change)], ignore_index=True)
+                self.assertEqual(fin._free_cash_flow_at(change, (period,)).at[key, 'fcff'], 93.)
+            for altered in (revised, original, cash.assign(comp_type='2'), cash.assign(n_cashflow_act=128.),
+                            cash.assign(ts_code='000001.SZ'), cash.assign(**{AVAILABLE_FROM: self.day+1})):
+                self.sources['cashflow'] = altered
+                self.assertEqual(len(self.view.statement('indicator', period, change)[1]), 2)
+            self.sources['cashflow'] = cash
+            self.sources['indicator'] = indicators.assign(fcff=[4., 8.])
+            self.assertEqual(len(self.view.statement('indicator', period, change)[1]), 2)
+            corrected = indicators.iloc[[0]].assign(ann_date=change+1, fcff=93.)
+            self.sources['indicator'] = pd.concat([indicators, corrected], ignore_index=True)
+            self.assertEqual(self.view.statement('indicator', period, self.end)[0].at[key, 'fcff'], 93.)
+
     def test_indicator_needs_contemporaneous_template_and_rechecks_cash_changes(self):
         period = 20180930
         indicators = pd.DataFrame([dict(secid=688565, end_date=period, ts_code=code, update_flag=1,

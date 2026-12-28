@@ -4,13 +4,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from csv import DictReader
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from src.proj import DB
+from src.proj import DB, PATH
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
 from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
@@ -281,6 +282,65 @@ def _ordinary_consolidated(frame: pd.DataFrame) -> pd.Series:
             & pd.to_numeric(types.report_type, errors='coerce').eq(1)).fillna(False)
 
 
+@dataclass(frozen=True)
+class _CashTemplate:
+    asof: int
+    ticker: int
+    active: int
+    indicator_rows: frozenset[str]
+    original_cash: frozenset[str]
+    current_cash: frozenset[str]
+    visible_cash: frozenset[str]
+
+
+@lru_cache(maxsize=1)
+def _reviewed_cash_templates() -> dict[tuple[int, int, int], list[_CashTemplate]]:
+    """Bind the reviewed indicator pairs to visible cash-flow evidence at each transition."""
+    path = PATH.resource / 'default_data' / 'supplement' / 'financial' / 'cashflow_templates.csv'
+    result: dict[tuple[int, int, int], list[_CashTemplate]] = {}
+    with path.open(encoding='utf-8', newline='') as stream:
+        for row in DictReader(stream):
+            key = int(row['issuer']), int(row['period']), int(row['vendor'])
+            proof = _CashTemplate(int(row['asof']), int(row['ticker']), int(row['active']),
+                                  frozenset(row['indicator_rows'].split('|')), frozenset(row['original_cash'].split('|')),
+                                  frozenset(row['current_cash'].split('|')), frozenset(row['visible_cash'].split('|')))
+            result.setdefault(key, []).append(proof)
+    return result
+
+
+def _reviewed_template_matches(proof: _CashTemplate, key: tuple[int, int, int], indicator: pd.DataFrame,
+                               cash: pd.DataFrame, latest: pd.DataFrame) -> bool:
+    """Reject withdrawals, altered peers and unreviewed cash-flow transitions."""
+    issuer, period, vendor = key
+    if len(indicator) != 2 or latest.empty:
+        return False
+    for rows in (indicator, cash):
+        if rows.empty or '_version_issuer' not in rows or not rows['_version_issuer'].eq(issuer).fillna(False).all():
+            return False
+        if not rows.end_date.eq(period).fillna(False).all():
+            return False
+        if any(rows[col].eq(True).any() for col in ('_whole_withdrawn', '_whole_blocked') if col in rows):
+            return False
+        if 'date_quality' in rows and rows.date_quality.eq('quarantined').any():
+            return False
+    if not indicator.available_date.eq(vendor).fillna(False).all():
+        return False
+    original = cash.loc[cash._vendor_day.eq(vendor)]
+    if original.empty or not original.available_date.eq(vendor).fillna(False).all():
+        return False
+    if not _ordinary_consolidated(cash.loc[cash._vendor_day.ge(vendor)]).all():
+        return False
+    if not latest._vendor_day.eq(proof.active).fillna(False).all():
+        return False
+    _, first = statement_peers(original, 'cashflow', False)
+    for expected, frame in ((proof.indicator_rows, indicator), (proof.original_cash, first),
+                            (proof.current_cash, latest), (proof.visible_cash, cash)):
+        actual = {source_row_digest(row) for row in frame.to_dict('records')}
+        if actual != expected:
+            return False
+    return True
+
+
 def _cash_disputes(peers: pd.DataFrame, table: str) -> dict[int, tuple[str, ...]]:
     """Admit only ties whose complete non-vendor business payload agrees, including nulls."""
     allowed = _CASH_DERIVATIVES[table]
@@ -369,7 +429,7 @@ class FinancialPIT:
         return days
 
     def _general_cashflow(self, period: int, asof: int | pd.Series, ties: pd.DataFrame) -> set[int]:
-        """Prove the issuer template on the query date, never from a later or prior disclosure."""
+        """Require same-version evidence, retaining only individually reviewed transitions."""
         if ties.empty:
             return set()
         points = ties.drop_duplicates('secid').set_index('secid')['_vendor_day']
@@ -389,7 +449,25 @@ class FinancialPIT:
             if '_whole_withdrawn' in latest:
                 ok &= ~latest['_whole_withdrawn'].eq(True).fillna(False)
             matched = ok.groupby(latest.secid).all()
-            eligible.update(map(int, matched.index[matched]))
+            accepted = set(map(int, matched.index[matched]))
+            # Only the reviewed pairs can retain masking after cash flow advances first.
+            # A scalar read uses the ticker as of that day. Interval batches use the issuer.
+            for key, history in _reviewed_cash_templates().items():
+                issuer, report, vendor = key
+                if report != period:
+                    continue
+                active = [row for row in history if row.asof <= int(str(day))]
+                if not active:
+                    continue
+                proof = max(active, key=lambda row: row.asof)
+                code = issuer if isinstance(asof, pd.Series) else proof.ticker
+                if code not in request.index or points.at[code] != vendor:
+                    continue
+                accepted.discard(code)
+                if _reviewed_template_matches(proof, key, ties.loc[ties.secid.eq(code)],
+                                              cash.loc[cash.secid.eq(code)], latest.loc[latest.secid.eq(code)]):
+                    accepted.add(code)
+            eligible.update(accepted)
         return eligible
 
     def resolve_peers(self, peers: pd.DataFrame, table: str, period: int,
