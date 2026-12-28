@@ -125,10 +125,24 @@ def _states(db, channel):
 
 def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
+    replay = next((job for job in jobs if job.key == JOB_KEY), None)
+    exclusive = resumed = False
+    if replay and replay.identity not in done and set(replay.after) <= done:
+        from src.proj import PATH
+
+        root = PATH.lc_machine / 'financial_version_replays' / 'v4'
+        exclusive = ((root / 'focus-v4').is_file() and baseline_ready(PATH.lc_machine)
+                     and not (root / 'computed.json').exists() and not (root / 'stop').exists())
+        resumed = exclusive and not (root / 'paused.json').exists()
+
     def retry_at(job):
+        if exclusive and job.key != JOB_KEY:
+            return float('inf')
         if not set(job.after) <= done:
             return float('inf')
         status, detail, retry = states.get(job.key, ('', '', 0.))
+        if resumed and status == 'paused':
+            return 0.
         if job.key == JOB_KEY and status == 'waiting on data' and detail == WAITING_FOR_BASELINE:
             from src.proj import PATH
 

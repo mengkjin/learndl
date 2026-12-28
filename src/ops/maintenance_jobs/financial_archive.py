@@ -83,6 +83,35 @@ class _Reviewed:
         return 'known'
 
 
+def _reviewed_before_listing(key: str, values: tuple[str, ...], day: int, asof: int, rows: pd.DataFrame) -> bool:
+    """Keep an exact, reviewed income pair blocked before its issuer enters the universe."""
+    from src.data.loader import DATAVENDOR
+    from src.data.loader.financial_versions import active_financial_versions
+
+    if not (0 < asof <= day and len(rows) == len(set(values)) == 2 and '_vendor_digest' in rows):
+        return False
+    versions = active_financial_versions()
+    if versions is None or set(rows['_vendor_digest'].dropna()) != set(values):
+        return False
+    _, _, code, end, vendor = key.split('/')
+    issuer = int(code)
+    entries = versions.period('income', int(end))
+    if entries.empty:
+        return False
+    approved = entries.loc[entries.secid.eq(issuer) & entries.vendor_date.eq(int(vendor))
+                           & entries.operation.eq('select') & entries.status.eq('confirmed')]
+    if len(approved) != 1:
+        return False
+    entry = approved.iloc[0]
+    if (day >= entry.eligible_from or entry.selected not in values
+            or not set(values) <= set(entry.candidates.split('|'))):
+        return False
+    stocks = DATAVENDOR.all_stocks
+    listed = stocks.loc[stocks.secid.eq(issuer), 'list_dt']
+    return (len(listed) == 1 and pd.notna(listed.iloc[0]) and int(listed.iloc[0]) == entry.eligible_from
+            and issuer not in DATAVENDOR.secid(day))
+
+
 class _Journal:
     """A single append-only sequence across resumes and parallel calculators."""
 
@@ -140,6 +169,8 @@ class _Journal:
         prelisting = False
         try:
             reason = self._classify(key, values, int(asof)) if day and factor else None
+            if factor and key.startswith('income/_whole_row/') and self.identity.get('dirty') is False:
+                prelisting = _reviewed_before_listing(key, values, int(day), int(asof), rows)
             if reason == 'known' and key.startswith(('income/ebit/', 'income/ebitda/')):
                 from src.data.loader import DATAVENDOR
                 from src.data.loader.financial_earnings import earnings_review
@@ -164,7 +195,8 @@ class _Journal:
                                              rows=json.loads(rows.to_json(orient='records', double_precision=15))))
         from src.ops.financial_version_replay import check_pit_conflict
 
-        check_pit_conflict(key, values, factor, int(asof))
+        if not (prelisting and key.startswith('income/_whole_row/')):
+            check_pit_conflict(key, values, factor, int(asof))
         if prelisting:
             return 'known'
         if reason == 'known':

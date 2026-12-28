@@ -38,6 +38,28 @@ class DataMaintenanceTest(unittest.TestCase):
             states[JOB_KEY] = ('paused', WAITING_FOR_BASELINE, 900.)
             self.assertEqual(work._remaining([parent, v4, other], states)[JOB_KEY], 900.)
 
+    def test_v4_focus_keeps_other_work_parked_during_review_until_completion(self):
+        from src.proj import PATH
+
+        root = self.root / 'financial_version_replays' / 'v4'
+        root.mkdir(parents=True)
+        (root / 'focus-v4').touch()
+        (root / 'paused.json').touch()
+        parent = work.Job('financial_versions', 'v1', '')
+        identity, revision = JOB_KEY.split('/')
+        v4 = work.Job(identity, revision, '', (parent.identity,))
+        other = work.Job('ht_master_backfill', 'v1', '')
+        states = {v4.key: ('paused', 'review', 900.)}
+        jobs = [parent, v4, other]
+        with patch.object(PATH, 'lc_machine', self.root), patch.object(work, 'baseline_ready', return_value=True):
+            self.assertEqual(work._remaining(jobs, states)[parent.key], 0.)
+            states[parent.key] = ('complete', '', 0.)
+            self.assertEqual(work._remaining(jobs, states), {JOB_KEY: 900., other.key: float('inf')})
+            (root / 'paused.json').rename(root / 'previous-pause.json')
+            self.assertEqual(work._remaining(jobs, states), {JOB_KEY: 0., other.key: float('inf')})
+            (root / 'computed.json').touch()
+            self.assertEqual(work._remaining(jobs, states)[other.key], 0.)
+
     def test_explicit_v4_request_hands_off_huatai_lease_at_checkpoint(self):
         from src.proj import PATH
 

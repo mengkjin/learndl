@@ -86,6 +86,24 @@ class ReplayArchiveTest(unittest.TestCase):
             case, = csv.DictReader(stream)
         self.assertEqual((case['prelisting_events'], case['blocked_events']), ('1', '4'))
 
+    def test_reviewed_pair_is_still_blocked_until_listing_and_requires_both_digests(self):
+        key = 'income/_whole_row/601528/20101231/20141124'
+        records = pd.DataFrame([dict(secid=601528, vendor_date=20141124, operation='select',
+                                     status='confirmed', eligible_from=20210625, selected='a', candidates='a|b|c')])
+        rows = pd.DataFrame({'_vendor_digest': ['a', 'b']})
+        with (patch('src.data.loader.financial_versions.active_financial_versions') as active,
+              patch('src.data.loader.DATAVENDOR') as vendor):
+            active.return_value.period.return_value = records
+            vendor.all_stocks = pd.DataFrame({'secid': [601528], 'list_dt': [20210625]})
+            vendor.secid.return_value = np.array([42])
+            check = archive._reviewed_before_listing
+            self.assertTrue(check(key, ('a', 'b'), 20150119, 20150119, rows))
+            self.assertFalse(check(key, ('a', 'b'), 20210625, 20150119, rows))
+            self.assertFalse(check(key, ('a', 'b'), 20150119, 20150120, rows))
+            self.assertFalse(check(key, ('a', 'x'), 20150119, 20150119, rows))
+            vendor.secid.return_value = np.array([601528])
+            self.assertFalse(check(key, ('a', 'b'), 20150119, 20150119, rows))
+
     def test_only_unchanged_reviewed_blocks_are_summarized_across_resume(self):
         key = 'income/ebit/42/20201231/20210401'
         self.journal.identity.update(dirty=False, inputs='same')
