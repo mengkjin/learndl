@@ -214,12 +214,148 @@ class ScanTest(unittest.TestCase):
                     pass
         self.assertEqual([call.args[0] for call in scan.call_args_list], [self.day, self.day + 1, self.day + 2])
 
+    def test_daily_logs_clean_and_conflicting_changes_without_replay_admission(self):
+        self.sources['income'] = self._rows().iloc[:1]
+        changes = {('income', self.period): {688565}}
+        with (patch.object(gate, 'FinancialPIT', return_value=self.view),
+              patch.object(gate, '_rules', return_value='rules'), patch.object(gate, '_identity', return_value='same'),
+              patch.object(gate, 'Logger') as log, patch.object(gate, 'passed', side_effect=AssertionError)):
+            self.assertEqual(gate.daily_scan(self.end, changes), (None, True))
+            self.assertIn('checked 1/1 partitions', log.info.call_args.args[0])
+            self.sources['income'] = self._rows()
+            payload, complete = gate.daily_scan(self.end, changes)
+            self.assertTrue(complete)
+            self.assertIsNotNone(payload)
+            self.assertIn('1 replay blockers', log.warning.call_args_list[0].args[0])
+            self.assertIn('income/688565/20171231', log.warning.call_args_list[1].args[0])
+
+    def test_indicator_receipt_and_daily_scope_follow_cash_only_from_2018q3(self):
+        prior, start = 20180630, 20180930
+        files = {}
+        for table in ('indicator', 'cashflow'):
+            files[table] = self.root / table
+            files[table].write_bytes(b'first')
+
+        def db_path(db, table):
+            return SimpleNamespace(path_exact=lambda period: files.get(table, self.root / table))
+
+        def identities():
+            return [gate._identity(self.view, 'same', 'indicator', p, self.end) for p in (prior, start)]
+
+        with (patch.object(gate.DB, 'DBPath', side_effect=db_path),
+              patch.object(gate, 'FinancialPIT', return_value=self.view),
+              patch.object(gate, '_rules', return_value='same'), patch.object(gate, 'Logger'),
+              patch.object(gate, 'audit_period', return_value=([], {})) as audit):
+            old = identities()
+            files['cashflow'].write_bytes(b'changed')
+            new = identities()
+            self.assertEqual(old[0], new[0])
+            self.assertNotEqual(old[1], new[1])
+            changes = {('cashflow', prior): {100}, ('cashflow', start): {200}, ('indicator', start): {300}}
+            self.assertEqual(gate.daily_scan(self.end, changes), (None, True))
+            observed = [(call.args[1:3], call.kwargs['issuers']) for call in audit.call_args_list]
+            self.assertEqual(observed, [(('cashflow', prior), {100}), (('cashflow', start), {200}),
+                                        (('indicator', start), {200, 300})])
+
+    def test_daily_continues_after_an_incomplete_scan_and_logs_no_changes(self):
+        from src.api.pkgs import update
+
+        with (patch.object(update, 'MACHINE', SimpleNamespace(updatable=True)),
+              patch.object(update.CALENDAR, 'update_to', return_value=self.end),
+              patch.object(update.DiskTTLCache, 'get', return_value=SimpleNamespace(valid_value=self.end)),
+              patch.object(history, '_root', return_value=self.root), patch.object(history, 'Logger') as log,
+              patch.object(Proj.email_attachments, 'append') as append,
+              patch.object(update.DataAPI, 'update') as download,
+              patch.object(update.UpdateAPI, '_after_data_update') as downstream,
+              patch.object(gate, '_rules', return_value='rules'), patch.object(gate, 'Logger') as audit_log,
+              patch.object(gate, '_identity', side_effect=OSError('test unreadable'))):
+            update.UpdateAPI.daily()
+            self.assertIn('no changes due', log.info.call_args.args[0])
+            download.side_effect = lambda: history.record_pit_change('income', self.period, pd.DataFrame(), self._rows())
+            update.UpdateAPI.daily()
+            self.assertEqual(downstream.call_count, 2)
+            self.assertIn('test unreadable', audit_log.warning.call_args.args[0])
+            self.assertTrue(list((self.root / 'daily-pit/pending').glob('*.json')))
+            append.assert_called_once()
+
     def test_general_only_loss_is_diagnostic(self):
         prior = self._rows().iloc[[0]].assign(**{REPLACED_FROM: 20210425})
         newer = self._rows().iloc[[0]].assign(f_ann_date=20210425, comp_type='2')
         self.sources['income'] = pd.concat([prior, newer], ignore_index=True)
         missing, = self._compare(self.view)
         self.assertEqual((missing['kind'], missing['modes'], missing['blocking']), ('missing', ['general'], False))
+
+    def _cash(self, period=20180930):
+        return pd.DataFrame([dict(secid=688565, end_date=period, ts_code='688565.SH', ann_date=self.day,
+                                  f_ann_date=self.day, comp_type='1', report_type='1', update_flag=1,
+                                  n_cashflow_act=100., c_pay_acq_const_fiolta=30., free_cashflow=fcf)
+                             for fcf in (None, 45.)])
+
+    def test_cash_vendor_difference_keeps_computed_values_and_never_estimates_a_masked_field(self):
+        from src.data.loader import financial_data as fin
+
+        period = 20180930
+        cash = self._cash()
+        self.sources['cashflow'] = cash
+        self.sources['income'] = self._rows().iloc[[0]].assign(
+            end_date=period, fin_exp_int_exp=10., total_profit=100., income_tax=20.)
+        issue, = audit_period(self.view, 'cashflow', period, self.end)[0]
+        self.assertEqual((issue['kind'], issue['blocking'], issue['fields'], issue['modes']),
+                         ('vendor_cash_masked', False, ['free_cashflow'], ['standard', 'general']))
+        self.assertEqual(len(issue['rows']), 2)
+        key = (688565, period)
+        for frame in (cash, cash.iloc[::-1].reset_index(drop=True)):
+            self.sources['cashflow'] = frame
+            chosen, conflicts = self.view.statement('cashflow', period, self.day)
+            self.assertTrue(conflicts.empty)
+            self.assertEqual(len(chosen), 1)
+            self.assertTrue(pd.isna(chosen.at[key, 'free_cashflow']))
+            self.assertFalse(chosen.at[key, '_whole_blocked'])
+            vendor = fin._whole_values(self.view, 'cashflow', period, self.day, ('free_cashflow',))
+            self.assertIn(key, vendor.attrs['financial_pit_blocked'])
+            with patch.object(fin, '_reviewed_pit', return_value=self.view):
+                actual = fin._free_cash_flow_at(self.day, (period,))
+                self.assertEqual((actual.at[key, 'fcf'], actual.at[key, 'fcff']), (70., 68.))
+        newer = cash.iloc[[0]].assign(f_ann_date=self.day + 2, free_cashflow=87.)
+        self.sources['cashflow'] = pd.concat([cash, newer], ignore_index=True)
+        self.assertEqual(self.view.statement('cashflow', period, self.end)[0].at[key, 'free_cashflow'], 87.)
+
+    def test_vendor_exception_rejects_early_special_and_mixed_filings(self):
+        for period, frame in [(20180630, self._cash(20180630)),
+                              (20180930, self._cash().assign(comp_type='2')),
+                              (20180930, self._cash().assign(report_type='5')),
+                              (20180930, self._cash().assign(n_cashflow_act=[100., 101.]))]:
+            self.sources['cashflow'] = frame
+            chosen, peers = self.view.statement('cashflow', period, self.day)
+            self.assertEqual(len(peers), 2)
+            self.assertTrue(chosen.iloc[0]['_whole_blocked'])
+            self.assertTrue(audit_period(self.view, 'cashflow', period, self.end)[0][0]['blocking'])
+
+    def test_indicator_needs_contemporaneous_template_and_rechecks_cash_changes(self):
+        period = 20180930
+        indicators = pd.DataFrame([dict(secid=688565, end_date=period, ts_code=code, update_flag=1,
+                                        ann_date=self.day, fcff=value, fcfe=11., bps=2.)
+                                   for code, value in [('688565.SH', 6.), ('888888.BJ', 8.)]])
+        self.sources['indicator'] = indicators
+        regular = self._cash().iloc[[0]].assign(**{AVAILABLE_FROM: self.day+1, REPLACED_FROM: self.day+3})
+        bank = regular.assign(comp_type='2', **{AVAILABLE_FROM: self.day+3, REPLACED_FROM: pd.NA})
+        self.sources['cashflow'] = pd.concat([regular, bank], ignore_index=True)
+        self.assertIn(self.day + 3, self.view.dates('indicator', period))
+        found, _ = audit_period(self.view, 'indicator', period, self.end)
+        self.assertEqual([(i['from'], i['through'], i['kind']) for i in found],
+                         [(self.day, self.day, 'conflict'), (self.day+1, self.day+2, 'vendor_cash_masked'),
+                          (self.day+3, self.end, 'conflict')])
+        for day in range(self.day, self.end + 1):
+            chosen, peers = self.view.statement('indicator', period, day)
+            self.assertEqual(peers.empty, day in (self.day+1, self.day+2))
+            if peers.empty:
+                self.assertTrue(pd.isna(chosen.iloc[0].fcff))
+                self.assertEqual((chosen.iloc[0].bps, chosen.iloc[0].fcfe), (2., 11.))
+        self.sources['cashflow'] = self._cash().assign(f_ann_date=self.day-1)
+        self.assertEqual(len(self.view.statement('indicator', period, self.end)[1]), 2)
+        self.sources['cashflow'] = regular
+        self.sources['indicator'] = indicators.assign(bps=[2., 3.])
+        self.assertEqual(len(self.view.statement('indicator', period, self.day+1)[1]), 2)
 
     def test_unreviewed_scan_is_delivered_before_any_real_generation_exists(self):
         root, baseline = self.root / 'v4', self.root / 'baseline'

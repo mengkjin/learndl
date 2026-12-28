@@ -14,17 +14,21 @@ from src.proj import DB
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
 from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
+from .free_cash_flow import FREE_CASH_FLOW_START
 
 if TYPE_CHECKING:
     from .financial_supplements import FinancialSupplements
 
-__all__ = ['FinancialPIT', 'financial_pit_cache', 'statement_history', 'statement_fields', 'statement_peers']
+__all__ = ['FinancialPIT', 'financial_pit_cache', 'statement_history', 'statement_fields', 'statement_peers',
+           'StatementProtection']
 
 _KEYS = ['secid', 'end_date']
 _DATES = ['published_date', 'available_date']
 _IDENTITY = {*_KEYS, *_DATES, *VERSION_COLUMNS, 'ann_date', 'f_ann_date', 'ts_code', 'date', 'date_quality',
              'update_flag', 'report_type', 'end_type'}
 _CORE = frozenset(('income', 'balance', 'cashflow', 'indicator'))
+_CASH_DERIVATIVES = {'cashflow': frozenset({'free_cashflow'}),
+                     'indicator': frozenset({'fcff', 'fcfe', 'fcff_ps', 'fcfe_ps'})}
 _STORE: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_partitions', default=None)
 _PREPARED: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_prepared', default=None)
 _HISTORY: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_history', default=None)
@@ -238,9 +242,7 @@ def _reviewed_history(table: str, period: int, versions: FinancialVersions,
 def statement_peers(rows: pd.DataFrame, table: str, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return eligible history and all distinct top business rows for both reads and interval checks."""
     if general_only:
-        types = rows.reindex(columns=['comp_type', 'report_type'])
-        eligible = pd.to_numeric(types.comp_type, errors='coerce').eq(1).fillna(False)
-        eligible &= pd.to_numeric(types.report_type, errors='coerce').eq(1).fillna(False)
+        eligible = _ordinary_consolidated(rows)
         quality = rows.get('date_quality', pd.Series('', index=rows.index))
         rows = rows.loc[eligible | quality.eq('quarantined')]
     visible_history = rows
@@ -261,6 +263,46 @@ def statement_peers(rows: pd.DataFrame, table: str, general_only: bool) -> tuple
     business = [*_KEYS, *fields]
     peers = rows.drop_duplicates(business)
     return visible_history, peers
+
+
+@dataclass(frozen=True)
+class StatementProtection:
+    """Retain the exact input peers and the reason for an intentional missing value."""
+
+    secid: int
+    kind: str
+    fields: tuple[str, ...]
+    rows: pd.DataFrame
+
+
+def _ordinary_consolidated(frame: pd.DataFrame) -> pd.Series:
+    types = frame.reindex(columns=['comp_type', 'report_type'])
+    return (pd.to_numeric(types.comp_type, errors='coerce').eq(1)
+            & pd.to_numeric(types.report_type, errors='coerce').eq(1)).fillna(False)
+
+
+def _cash_disputes(peers: pd.DataFrame, table: str) -> dict[int, tuple[str, ...]]:
+    """Admit only ties whose complete non-vendor business payload agrees, including nulls."""
+    allowed = _CASH_DERIVATIVES[table]
+    fields = statement_fields(peers)
+    stable = [f for f in fields if f not in allowed]
+    candidates = peers.drop_duplicates([*_KEYS, *stable])
+    unique = candidates.loc[~candidates.duplicated(_KEYS, keep=False), 'secid']
+    eligible = peers.loc[peers.secid.isin(unique)]
+    result = {}
+    for code, group in eligible.groupby('secid', sort=False):
+        if (not group._flag.isin([0, 1]).all() or group._vendor_day.nunique(dropna=False) != 1
+                or group.get('_whole_withdrawn', pd.Series(dtype=bool)).eq(True).any()):
+            continue
+        if table == 'cashflow' and not _ordinary_consolidated(group).all():
+            continue
+        if table == 'indicator' and 'comp_type' in group and not pd.to_numeric(
+                group.comp_type.dropna(), errors='coerce').eq(1).all():
+            continue
+        disputed = tuple(f for f in fields if f in allowed and group[f].nunique(dropna=False) > 1)
+        if disputed:
+            result[int(str(code))] = disputed
+    return result
 
 
 @dataclass(frozen=True)
@@ -322,7 +364,66 @@ class FinancialPIT:
         days.update(_filing_event_days(period))
         if self.supplements is not None:
             days.update(self.supplements.events(table, (period,)))
+        if table == 'indicator' and period >= FREE_CASH_FLOW_START:
+            days.update(self.dates('cashflow', period))
         return days
+
+    def _general_cashflow(self, period: int, asof: int | pd.Series, ties: pd.DataFrame) -> set[int]:
+        """Prove the issuer template on the query date, never from a later or prior disclosure."""
+        if ties.empty:
+            return set()
+        points = ties.drop_duplicates('secid').set_index('secid')['_vendor_day']
+        days = asof.reindex(points.index) if isinstance(asof, pd.Series) else pd.Series(asof, index=points.index)
+        eligible: set[int] = set()
+        for day, request in days.groupby(days):
+            cash = self.observations('cashflow', period, int(str(day)))
+            if cash.empty:
+                continue
+            # An interval batch uses the canonical issuer even before a ticker switch.
+            if isinstance(asof, pd.Series) and self.supplements is not None:
+                cash = self.supplements.alias(cash, 99991231)
+            _, latest = statement_peers(cash.loc[cash.secid.isin(request.index)], 'cashflow', False)
+            if latest.empty:
+                continue
+            ok = _ordinary_consolidated(latest) & latest._vendor_day.eq(latest.secid.map(points)).fillna(False)
+            if '_whole_withdrawn' in latest:
+                ok &= ~latest['_whole_withdrawn'].eq(True).fillna(False)
+            matched = ok.groupby(latest.secid).all()
+            eligible.update(map(int, matched.index[matched]))
+        return eligible
+
+    def resolve_peers(self, peers: pd.DataFrame, table: str, period: int,
+                      asof: int | pd.Series) -> tuple[pd.DataFrame, list[StatementProtection]]:
+        """Use one decision for actual reads and preflight, preserving evidence outside the selected row."""
+        if table not in _CASH_DERIVATIVES or period < FREE_CASH_FLOW_START or peers.empty:
+            return peers, []
+        ties = peers.loc[peers.duplicated(_KEYS, keep=False)]
+        if ties.empty:
+            return peers, []
+        disputes = _cash_disputes(ties, table)
+        if table == 'indicator' and disputes:
+            valid = self._general_cashflow(period, asof, ties.loc[ties.secid.isin(disputes)])
+            disputes = {code: fields for code, fields in disputes.items() if code in valid}
+        if not disputes:
+            return peers, []
+        groups = ties.loc[ties.secid.isin(disputes)].groupby('secid', sort=False)
+        # Keep one carrier for identical inputs without concatenating differently typed rows.
+        drop = peers.secid.isin(disputes) & peers.duplicated(_KEYS)
+        resolved = peers.loc[~drop].copy()
+        accepted = resolved.secid.isin(disputes)
+        resolved.loc[accepted, 'available_date'] = resolved.loc[accepted, 'secid'].map(groups.available_date.max())
+        for name in ('ts_code', 'ann_date'):
+            if name in resolved:
+                resolved.loc[resolved.secid.map(groups[name].nunique(dropna=False)).gt(1), name] = pd.NA
+        resolved.loc[accepted, '_vendor_digest'] = pd.NA
+        resolved.loc[accepted, 'date_quality'] = 'vendor_cash_masked'
+        for field in sorted({name for fields in disputes.values() for name in fields}):
+            hide = resolved.secid.isin([code for code, fields in disputes.items() if field in fields])
+            resolved.loc[hide, field] = float('nan')
+            resolved[f'_withdrawn_{field}'] = hide
+        evidence = [StatementProtection(int(str(code)), 'vendor_cash_masked', disputes[int(str(code))], group)
+                    for code, group in groups]
+        return resolved, evidence
 
     def auxiliary(self, table: str, quarters: tuple[int, ...], asof: int) -> pd.DataFrame:
         """Return observable event or segment rows without collapsing legal multiplicity."""
@@ -340,6 +441,7 @@ class FinancialPIT:
         rows = self.observations(table, period, asof)
         applied = rows.attrs.get('applied_versions', frozenset())
         visible_history, peers = statement_peers(rows, table, general_only)
+        peers, _ = self.resolve_peers(peers, table, period, asof)
         if peers.empty:
             selected = peers.set_index(_KEYS)
             if not general_only:

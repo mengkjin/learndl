@@ -8,6 +8,7 @@ import pandas as pd
 
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM
 from .financial_pit import FinancialPIT, _live, _raw, _valid_days, _without_preliminary, statement_history
+from .free_cash_flow import FREE_CASH_FLOW_START
 
 __all__ = ['StatementInterval', 'statement_intervals', 'invalid_observations']
 
@@ -64,6 +65,12 @@ def _events(view: FinancialPIT, table: str, period: int, prepared: pd.DataFrame,
     if not parts:
         return pd.DataFrame()
     first = pd.concat(parts).groupby('code').start.min()
+    if table == 'indicator' and period >= FREE_CASH_FLOW_START:
+        # Cash-flow visibility or a template switch can change the treatment of an indicator tie.
+        cash = statement_history('cashflow', period, view.versions, view.supplements)
+        linked = _events(view, 'cashflow', period, cash, through, issuers)
+        if not linked.empty:
+            parts.append(linked[['code', 'start']])
     # Auxiliary announcements can change the preliminary/official classification, even without a new statement.
     for source in ('disclosure', 'express', 'forecast'):
         raw = _raw(source, period)

@@ -266,6 +266,16 @@ movement reconcile. A blank section on both sides of financing and
 missing interest are left unavailable. Vendor observations remain
 accessible via explicit `indi@fcff@acc` and `indi@fcfe@acc` queries.
 
+In the reviewed PIT view, if the top vendor rows agree on every other
+business field, a general enterprise can still use the common inputs
+from 2018Q3 onwards. Only the disputed vendor fields are unavailable.
+For cash-flow statements the field is `free_cashflow`. For indicators it
+can be one or more of `fcff`, `fcfe`, `fcff_ps` and `fcfe_ps`. Indicator
+rows require a visible general-enterprise consolidated cash-flow statement
+for the same issuer, period and vendor disclosure day. The audit checks
+cash-flow visibility and template changes again at each boundary.
+See the [evidence rules](../workflows/financial_pit_review.md#自由现金流和每股营收).
+
 The free cash flow reader applies reviewed fields to the matching actual
 disclosure. A later field-only review without a matching statement blocks
 that input until a compatible filing arrives. Excluded or withdrawn financing

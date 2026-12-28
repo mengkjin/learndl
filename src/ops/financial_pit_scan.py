@@ -88,6 +88,10 @@ def audit_period(view: FinancialPIT, table: str, period: int, through: int, *,
             for general in ((False, True) if table in ('income', 'cashflow') else (False,)):
                 mode = 'general' if general else 'standard'
                 _, peers = statement_peers(wave.rows, table, general)
+                peers, protections = view.resolve_peers(peers, table, period, events.start)
+                for review in protections:
+                    add(review.secid, review.kind, [mode], list(review.fields),
+                        review.rows.to_dict('records'), blocking=False)
                 duplicate = peers.duplicated(['secid', 'end_date'], keep=False)
                 current = set(map(int, peers.secid))
                 for code in sorted(seen[mode].intersection(events.index) - current):

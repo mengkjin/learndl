@@ -12,6 +12,7 @@ from typing import TypedDict
 import pandas as pd
 
 from src.data.loader.financial_pit import FinancialPIT, financial_pit_cache
+from src.data.loader.free_cash_flow import FREE_CASH_FLOW_START
 from src.ops.financial_pit_scan import audit_period
 from src.ops.financial_pit_types import Issue, Report, ScanError
 from src.ops.scheduling.data_maintenance import MaintenanceYield
@@ -55,6 +56,7 @@ def _rules() -> str:
              *(p for p in supplement.rglob('*') if p.is_file() and p.suffix in ('.json', '.feather', '.csv')
                and p != supplement / 'versions.feather'),
              *(PATH.main / 'src' / 'data' / 'loader').glob('financial*.py'),
+             PATH.main / 'src' / 'data' / 'loader' / 'free_cash_flow.py',
              *(inputs / 'mapping' / 'code').glob('*.json'),
              *(PATH.main / 'src' / 'proj' / 'db').rglob('*.py'),
              *(PATH.main / 'src' / 'ops' / name for name in
@@ -69,11 +71,12 @@ def _inventory(through: int) -> list[tuple[int, str]]:
 
 def _identity(view: FinancialPIT, rules: str, table: str, period: int, through: int) -> str:
     sources = {}
-    for source in (table, *_RELATED):
+    dependencies = (table, 'cashflow') if table == 'indicator' and period >= FREE_CASH_FLOW_START else (table,)
+    for source in (*dependencies, *_RELATED):
         path = DB.DBPath('financial', source).path_exact(period)
         sources[source] = _digest(path) if source == table or path.exists() else None
-    records = view.versions.period(table, period)
-    decisions = [dict((k, v) for k, v in r.items() if pd.notna(v)) for r in records.to_dict('records')]
+    decisions = [{k: v for k, v in r.items() if pd.notna(v)} for target in dependencies
+                 for r in view.versions.period(target, period).to_dict('records')]
     return sha256(_encode([rules, through, table, period, sources, decisions])).hexdigest()
 
 
@@ -199,7 +202,10 @@ def daily_scan(day: int, changes: dict[tuple[str, int], set[int]]) -> tuple[byte
         for code in codes:
             pair = view.supplements.issuer_transition(code, period) if view.supplements else None
             canonical.add(pair[1] if pair else code)
-        for table in _CORE if source in _RELATED else (source,):
+        affected = _CORE if source in _RELATED else (source,)
+        if source == 'cashflow' and period >= FREE_CASH_FLOW_START:
+            affected = ('cashflow', 'indicator')
+        for table in affected:
             if table in _CORE and (source == table or DB.DBPath('financial', table).path_exact(period).exists()):
                 parts.setdefault((table, period), set()).update(canonical)
     errors: list[ScanError] = []
@@ -218,8 +224,19 @@ def daily_scan(day: int, changes: dict[tuple[str, int], set[int]]) -> tuple[byte
             counts.update(summary)
         except Exception as exc:
             errors.append({'table': table, 'period': period, 'error': f'{type(exc).__name__}: {exc}'})
+    summary_line = (f"Daily PIT {day} | checked {len(signatures)}/{len(parts)} partitions, "
+                    f"{counts['intervals']} intervals, {sum(i['blocking'] for i in issues)} replay blockers, "
+                    f"{len(issues)} findings, {len(errors)} check errors")
     if not errors and not issues:
+        Logger.info(summary_line)
         return None, True
+    Logger.warning(f'{summary_line} | daily processing continues')
+    for error in errors:
+        Logger.warning(f"Daily PIT check failed {error['table']}/{error['period']} | {error['error']}")
+    for issue in issues:
+        Logger.warning(f"Daily PIT {issue['kind']} {issue['table']}/{issue['secid']:06}/{issue['period']} "
+                       f"{issue['from']}–{issue['through']} | fields={','.join(issue['fields'])} "
+                       f"candidates={len(issue['candidates'])}")
     report = Report(identity=sha256(_encode([day, versions.digest, signatures])).hexdigest(),
                     through=day, checked=len(signatures), partitions=len(parts), errors=errors,
                     issues=issues, counts=dict(counts))

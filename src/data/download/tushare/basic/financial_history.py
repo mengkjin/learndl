@@ -166,7 +166,9 @@ def _attach_pit(day: int, notification_id: str | None, retained: Callable[[str, 
                 scan: Callable[[int, dict[tuple[str, int], set[int]]], tuple[bytes | None, bool]]) -> None:
     root = _root() / 'daily-pit'
     pending = root / 'pending'
+    idle = f'Daily PIT {day} | no changes due for review'
     if not pending.is_dir():
+        Logger.info(idle)
         return
     with output_lock(pending):
         tasks: dict[tuple[str, int], set[int]] = {}
@@ -181,6 +183,7 @@ def _attach_pit(day: int, notification_id: str | None, retained: Callable[[str, 
                 tasks.setdefault((table, period), set()).update(codes)
                 ready.append(file)
         if not tasks:
+            Logger.info(idle)
             return
         payload, complete = scan(day, tasks)
         if payload is None:
