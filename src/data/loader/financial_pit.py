@@ -609,11 +609,13 @@ class FinancialPIT:
                     excluded = excluded.reindex(rows.index, fill_value=False)
                 protected = rows.get('_whole_blocked', pd.Series(False, index=rows.index)).eq(True)
                 evidence_days = visible.ann_date.reindex(rows.index)
-                newer = evidence_days.ge(rows.available_date)
                 compiled = rows.get('_review_from', pd.Series(pd.NA, index=rows.index)).notna()
                 synthetic = rows.get('date_quality', pd.Series('', index=rows.index)).eq('legacy_field_evidence')
                 public = visible.published_date.reindex(rows.index).astype('Int64')
                 event_day = public.fillna(evidence_days.astype('Int64'))
+                # Delayed eligibility does not make an earlier filing a later revision.
+                older_filing = public.lt(rows.published_date).fillna(False)
+                newer = evidence_days.ge(rows.available_date) & ~older_filing
                 same_version = event_day.eq(rows.published_date).fillna(False)
                 apply = (evidence_days.notna() & (same_version | newer | excluded | synthetic) & ~protected
                          & (~compiled | evidence_days.gt(rows.available_date)))

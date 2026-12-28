@@ -399,6 +399,30 @@ class FinancialVersionOverlayTest(unittest.TestCase):
         self.assertTrue(chosen.eps.isna().all())
         self.assertTrue(chosen['_withdrawn_eps'].all())
 
+    def test_later_statement_wins_on_legacy_fields_first_eligible_day(self):
+        from src.proj import PATH
+
+        supplements = FinancialSupplements(PATH.resource / 'default_data' / 'supplement' / 'financial',
+                                            {'income': 'f_ann_date', 'cashflow': 'f_ann_date',
+                                             'balance': 'f_ann_date', 'indicator': 'ann_date'})
+        pd.DataFrame(columns=list(self.entry('select', self.early, self.early))).to_feather(self.file)
+        view = FinancialPIT(FinancialVersions(self.file), supplements)
+        key = 301313, 20210930
+        original = dict(secid=key[0], ts_code='301313.SZ', end_date=key[1], f_ann_date=20211213,
+                        report_type='1', comp_type='1', update_flag=1, ebit=11., ebitda=22.)
+        revised = original | dict(f_ann_date=20211214, ebit=88888888., ebitda=88999999.)
+        for source, expected in [([], (49053425.20, 60849561.76)), ([original], (49053425.20, 60849561.76)),
+                                 ([original, revised], (88888888., 88999999.))]:
+            with patch.object(financial_pit, '_read', side_effect=lambda table, p: (
+                    pd.DataFrame(source) if table == 'income' and p == key[1] else pd.DataFrame())):
+                for general in (False, True):
+                    for day in (20211214, 20211215):
+                        values, _ = view.statement('income', key[1], day, general_only=general)
+                        if not source and general:
+                            self.assertNotIn(key, values.index)
+                            continue
+                        self.assertEqual((values.at[key, 'ebit'], values.at[key, 'ebitda']), expected)
+
     def test_legacy_withdrawal_only_masks_an_individual_column(self):
         from src.proj import PATH
 
