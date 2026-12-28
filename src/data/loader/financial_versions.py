@@ -25,7 +25,7 @@ _TABLES = frozenset(('income', 'balance', 'cashflow', 'indicator'))
 _DATE_COLUMNS = ('published_date', 'available_date')
 _SCOPE = ('table', 'secid', 'end_date', 'vendor_date')
 _METADATA = (*_SCOPE, *_DATE_COLUMNS, 'eligible_from', 'operation', 'candidates', 'selected', 'fields', 'status', 'evidence')
-_NON_PAYLOAD = frozenset((*_METADATA, 'eligible_until'))
+_NON_PAYLOAD = frozenset((*_METADATA, 'eligible_until', 'exclude_general'))
 _ACTIONS = frozenset(('select', 'combine', 'move', 'replace', 'add', 'exclude', 'withdraw'))
 _DIGEST = re.compile(r'[a-f0-9]{64}')
 _BASELINE: ContextVar[bool] = ContextVar('financial_version_baseline', default=False)
@@ -151,6 +151,13 @@ class FinancialVersions:
                 fields = str(entry['fields']).split('|') if entry['fields'] else []
                 expected = str(entry['candidates']).split('|') if entry['candidates'] else []
                 until = entry.get('eligible_until')
+                exclusion = entry.get('exclude_general')
+                if pd.notna(exclusion):
+                    financial = (table in ('income', 'cashflow') and entry['status'] == 'confirmed'
+                                 and operation in ('select', 'combine') and 'comp_type' in fields
+                                 and str(entry.get('comp_type')) == '2' and str(entry.get('report_type')) == '1')
+                    if not isinstance(exclusion, bool) or (exclusion and not financial):
+                        raise ValueError(f'Invalid general-company exclusion: {table}/{period}/{entry["secid"]}')
                 if (operation not in _ACTIONS or int(str(entry['secid'])) < 0
                         or not isinstance(entry['evidence'], str) or not entry['evidence'].strip()
                         or entry['status'] not in {'confirmed', 'provisional'}
@@ -261,6 +268,8 @@ class FinancialVersions:
             if operation != 'exclude':
                 values = {str(k): v for k, v in entry.items() if k not in _NON_PAYLOAD and pd.notna(v)}
                 self._validate_payload(entry, values, vendor_rows)
+                if entry.get('exclude_general') is True:
+                    values['_exclude_general'] = True
                 version_day = vendor_day if operation in ('select', 'combine') else entry['published_date']
                 additions.append(dict(values, secid=issuer, end_date=period, update_flag=99,
                                       published_date=entry['published_date'], available_date=available,

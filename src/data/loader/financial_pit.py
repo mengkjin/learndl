@@ -244,6 +244,12 @@ def statement_peers(rows: pd.DataFrame, table: str, general_only: bool) -> tuple
     """Return eligible history and all distinct top business rows for both reads and interval checks."""
     if general_only:
         eligible = _ordinary_consolidated(rows)
+        if '_exclude_general' in rows:
+            # Only a live, evidence-matched review can veto the competing template.
+            # An older general report cannot substitute for the reviewed financial report.
+            reviews = rows.loc[rows['_exclude_general'].eq(True)]
+            boundary = rows.secid.map(reviews.groupby('secid')['_vendor_day'].max())
+            eligible &= boundary.isna() | rows['_vendor_day'].gt(boundary)
         quality = rows.get('date_quality', pd.Series('', index=rows.index))
         rows = rows.loc[eligible | quality.eq('quarantined')]
     visible_history = rows

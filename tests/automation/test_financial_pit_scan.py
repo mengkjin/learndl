@@ -111,6 +111,43 @@ class ScanTest(unittest.TestCase):
         self.sources['income'] = rows.assign(ebit=[0., 1.])
         self.assertIn('evidence', {i['kind'] for i in self._compare(view)})
 
+    def test_confirmed_financial_template_limits_general_reads_only_while_active(self):
+        rows = self._rows().assign(comp_type=['2', '1'])
+        older = rows.iloc[[1]].assign(f_ann_date=self.day-1)
+        history = pd.concat([rows, older], ignore_index=True)
+        digests = [source_row_digest(row) for row in history.to_dict('records')]
+        entry = rows.to_dict('records')[0] | dict(
+            table='income', operation='select', status='confirmed', eligible_from=self.day+1,
+            eligible_until=self.day+4, published_date=self.day, available_date=self.day+1,
+            vendor_date=self.day, selected=digests[0], candidates='|'.join(digests), update_flag=99,
+            fields='comp_type|ebit|assets_impair_loss', evidence='fixture', exclude_general=True)
+        self.entries = pd.DataFrame([entry])
+        self.sources['income'] = pd.concat([history, self._rows(605289).iloc[[0]]], ignore_index=True)
+        view = self._view()
+        key = 688565, self.period
+        for offset in range(5):
+            general, _ = view.statement('income', self.period, self.day+offset, general_only=True)
+            self.assertEqual(key in general.index, offset in (0, 4))
+            self.assertIn((605289, self.period), general.index)
+        selected, _ = view.statement('income', self.period, self.day+1)
+        self.assertEqual(selected.at[key, 'comp_type'], '2')
+        self.assertTrue(any(i['kind'] == 'missing' and not i['blocking'] for i in self._compare(view)))
+        revised = rows.iloc[[1]].assign(f_ann_date=self.day+2, ebit=98.)
+        self.sources['income'] = pd.concat([history, revised], ignore_index=True)
+        for mode in (False, True):
+            selected, _ = view.statement('income', self.period, self.day+2, general_only=mode)
+            self.assertEqual(selected.at[key, 'ebit'], 98.)
+        self.sources['income'] = history.assign(ebit=1.)
+        self.assertIn(key, view.statement('income', self.period, self.day+1, general_only=True)[0].index)
+        self.assertTrue(any(i['kind'] == 'evidence' for i in self._compare(view)))
+        self.sources['income'] = history
+        self.entries = pd.DataFrame([entry | dict(exclude_general=False)])
+        self.assertIn(key, self._view().statement('income', self.period, self.day+1, general_only=True)[0].index)
+        for change in [dict(status='provisional'), dict(comp_type='1'), dict(fields='ebit')]:
+            self.entries = pd.DataFrame([entry | change])
+            with self.assertRaisesRegex(ValueError, 'general-company exclusion'):
+                self._view()
+
     def test_bad_date_and_identical_duplicates_are_not_real_ties(self):
         rows = self._rows().iloc[[0]]
         self.sources['income'] = pd.concat([rows, rows, rows.assign(f_ann_date=20210230)], ignore_index=True)
@@ -290,6 +327,39 @@ class ScanTest(unittest.TestCase):
                                   f_ann_date=self.day, comp_type='1', report_type='1', update_flag=1,
                                   n_cashflow_act=100., c_pay_acq_const_fiolta=30., free_cashflow=fcf)
                              for fcf in (None, 45.)])
+
+    def test_cross_template_cash_amounts_do_not_make_financial_firm_general(self):
+        from src.data.loader import financial_data as fin
+
+        period = 20180930
+        cash = self._cash().assign(comp_type=['1', '2'], c_fr_sale_sg=[110., float('nan')],
+                                   c_paid_goods_s=[20., float('nan')], pay_handling_chrg=[3., float('nan')])
+        self.sources['cashflow'] = cash
+        general, financial = cash.to_dict('records')
+        amounts = ['c_fr_sale_sg', 'c_paid_goods_s', 'pay_handling_chrg']
+        chosen = {field: source_row_digest(general) for field in amounts}
+        chosen['comp_type'] = source_row_digest(financial)
+        entry = general | dict(comp_type='2', table='cashflow', operation='combine', status='confirmed',
+                               eligible_from=self.day+1, published_date=self.day, available_date=self.day+1,
+                               vendor_date=self.day, selected=json.dumps(chosen), update_flag=99,
+                               candidates='|'.join(sorted(set(chosen.values()))), fields='|'.join(chosen),
+                               evidence='fixture', exclude_general=True)
+        self.entries = pd.DataFrame([entry])
+        view = self._view()
+        key = 688565, period
+        issues, _ = audit_period(view, 'cashflow', period, self.end)
+        self.assertEqual([(i['from'], i['through']) for i in issues if i['blocking']], [(self.day, self.day)])
+        selected, ties = view.statement('cashflow', period, self.day+1)
+        self.assertTrue(ties.empty)
+        self.assertEqual(selected.at[key, 'comp_type'], '2')
+        for field in amounts:
+            self.assertEqual(selected.at[key, field], general[field])
+        self.assertTrue(pd.isna(selected.at[key, 'free_cashflow']))
+        self.assertTrue(selected.at[key, '_withdrawn_free_cashflow'])
+        with patch.object(fin, '_reviewed_pit', return_value=view):
+            self.assertNotIn(key, fin._free_cash_flow_at(self.day+1, (period,)).index)
+        self.sources['cashflow'] = cash.assign(n_cashflow_act=[101., 100.])
+        self.assertEqual(len(view.statement('cashflow', period, self.day+1)[1]), 2)
 
     def test_cash_vendor_difference_keeps_computed_values_and_never_estimates_a_masked_field(self):
         from src.data.loader import financial_data as fin
