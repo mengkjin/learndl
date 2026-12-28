@@ -291,6 +291,7 @@ class _CashTemplate:
     original_cash: frozenset[str]
     current_cash: frozenset[str]
     visible_cash: frozenset[str]
+    public: bool = False
 
 
 @lru_cache(maxsize=1)
@@ -305,6 +306,16 @@ def _reviewed_cash_templates() -> dict[tuple[int, int, int], list[_CashTemplate]
                                   frozenset(row['indicator_rows'].split('|')), frozenset(row['original_cash'].split('|')),
                                   frozenset(row['current_cash'].split('|')), frozenset(row['visible_cash'].split('|')))
             result.setdefault(key, []).append(proof)
+    with path.with_name('public_cashflow_templates.csv').open(encoding='utf-8', newline='') as stream:
+        for row in DictReader(stream):
+            issuer, period, vendor = int(row['issuer']), int(row['period']), int(row['vendor'])
+            day = int(row['asof'])
+            visible = frozenset(filter(None, row['visible_cash'].split('|')))
+            if not int(row['published']) < vendor <= day:
+                raise ValueError('Invalid public cash-flow proof date')
+            proof = _CashTemplate(day, issuer, day, frozenset(row['indicator_rows'].split('|')),
+                                  frozenset(), visible, visible, public=True)
+            result.setdefault((issuer, period, vendor), []).append(proof)
     return result
 
 
@@ -312,9 +323,11 @@ def _reviewed_template_matches(proof: _CashTemplate, key: tuple[int, int, int], 
                                cash: pd.DataFrame, latest: pd.DataFrame) -> bool:
     """Reject withdrawals, altered peers and unreviewed cash-flow transitions."""
     issuer, period, vendor = key
-    if len(indicator) != 2 or latest.empty:
+    if len(indicator) != 2 or (latest.empty and not proof.public):
         return False
     for rows in (indicator, cash):
+        if rows.empty and proof.public:
+            continue
         if rows.empty or '_version_issuer' not in rows or not rows['_version_issuer'].eq(issuer).fillna(False).all():
             return False
         if not rows.end_date.eq(period).fillna(False).all():
@@ -325,6 +338,14 @@ def _reviewed_template_matches(proof: _CashTemplate, key: tuple[int, int, int], 
             return False
     if not indicator.available_date.eq(vendor).fillna(False).all():
         return False
+    if proof.public:
+        # The filing proves the template only. It never supplies a statement or an amount.
+        if not cash.empty and (not _ordinary_consolidated(cash).all()
+                               or not cash.available_date.eq(proof.asof).fillna(False).all()):
+            return False
+        return all(len(frame) == len(expected)
+                   and {source_row_digest(row) for row in frame.to_dict('records')} == expected
+                   for frame, expected in ((indicator, proof.indicator_rows), (cash, proof.visible_cash)))
     original = cash.loc[cash._vendor_day.eq(vendor)]
     if original.empty or not original.available_date.eq(vendor).fillna(False).all():
         return False
@@ -437,19 +458,19 @@ class FinancialPIT:
         eligible: set[int] = set()
         for day, request in days.groupby(days):
             cash = self.observations('cashflow', period, int(str(day)))
-            if cash.empty:
-                continue
             # An interval batch uses the canonical issuer even before a ticker switch.
-            if isinstance(asof, pd.Series) and self.supplements is not None:
+            if not cash.empty and isinstance(asof, pd.Series) and self.supplements is not None:
                 cash = self.supplements.alias(cash, 99991231)
-            _, latest = statement_peers(cash.loc[cash.secid.isin(request.index)], 'cashflow', False)
-            if latest.empty:
-                continue
-            ok = _ordinary_consolidated(latest) & latest._vendor_day.eq(latest.secid.map(points)).fillna(False)
-            if '_whole_withdrawn' in latest:
-                ok &= ~latest['_whole_withdrawn'].eq(True).fillna(False)
-            matched = ok.groupby(latest.secid).all()
-            accepted = set(map(int, matched.index[matched]))
+            accepted: set[int] = set()
+            latest = cash
+            if not cash.empty:
+                _, latest = statement_peers(cash.loc[cash.secid.isin(request.index)], 'cashflow', False)
+            if not latest.empty:
+                ok = _ordinary_consolidated(latest) & latest._vendor_day.eq(latest.secid.map(points)).fillna(False)
+                if '_whole_withdrawn' in latest:
+                    ok &= ~latest['_whole_withdrawn'].eq(True).fillna(False)
+                matched = ok.groupby(latest.secid).all()
+                accepted = set(map(int, matched.index[matched]))
             # Only the reviewed pairs can retain masking after cash flow advances first.
             # A scalar read uses the ticker as of that day. Interval batches use the issuer.
             for key, history in _reviewed_cash_templates().items():
@@ -465,7 +486,8 @@ class FinancialPIT:
                     continue
                 accepted.discard(code)
                 if _reviewed_template_matches(proof, key, ties.loc[ties.secid.eq(code)],
-                                              cash.loc[cash.secid.eq(code)], latest.loc[latest.secid.eq(code)]):
+                                              cash if cash.empty else cash.loc[cash.secid.eq(code)],
+                                              latest if latest.empty else latest.loc[latest.secid.eq(code)]):
                     accepted.add(code)
             eligible.update(accepted)
         return eligible
