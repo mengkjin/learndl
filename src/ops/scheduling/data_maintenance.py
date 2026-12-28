@@ -306,6 +306,13 @@ class Checkpoint:
         self.position['checkpoint_at'] = reached_at
         if reason := _system_request():
             raise MaintenanceYield(reason)
+        if self.acquired and self.position.get('task') == 'ht_master_backfill':
+            from src.ops.financial_replay_admission import priority_requested
+            from src.proj import PATH
+
+            if priority_requested(PATH.lc_machine):
+                self.close()
+                raise MaintenanceYield('Huatai backfill yielded at a safe checkpoint for financial v4')
         reason = _yield_reason()
         if self.acquired and not reason:
             self._publish('running', reached_at)

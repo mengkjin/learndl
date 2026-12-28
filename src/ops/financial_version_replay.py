@@ -25,6 +25,7 @@ import pandas as pd
 import portalocker
 
 from src.data.loader.financial_pit import FinancialPIT, financial_pit_cache
+from src.ops.financial_replay_admission import PRIORITY_REQUEST, WAITING_FOR_BASELINE, baseline_ready
 from src.ops.scheduling.autofix_sandbox import preflight
 from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield
 from src.proj import DB, Logger, PATH
@@ -632,8 +633,8 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
         return 'paused', f'Financial replay awaiting review: {root}'
     if (root / 'computed.json').exists():
         return 'waiting on data', f'Financial replay awaiting acceptance and production cutover: {root}'
-    if not (root / 'comparison.json').is_file() or not (baseline / 'snapshot-id').is_file():
-        return 'waiting on data', 'Financial replay requires an admitted production baseline and comparison policy'
+    if not baseline_ready(PATH.lc_machine):
+        return 'waiting on data', WAITING_FOR_BASELINE
     if indicator_import_pending():
         return 'waiting on data', 'Financial replay requires all six indicator import receipts'
     try:
@@ -651,6 +652,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--baseline', type=Path)
+    parser.add_argument('--prioritize', action='store_true', help='Request a safe handoff from Huatai backfill')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -667,6 +669,11 @@ def main():
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
     if root != expected or args.baseline is None or args.baseline.resolve() != baseline:
         parser.error('Use the designated managed v4 generation and frozen baseline')
+    if args.prioritize:
+        if not baseline_ready(PATH.lc_machine) or any((root / name).exists()
+                                                       for name in ('paused.json', 'computed.json', 'stop')):
+            parser.error('An admitted, unpaused v4 generation is required for priority')
+        atomic_bytes(root / PRIORITY_REQUEST, b'operator requested v4 priority\n')
     guard = _ManualCheckpoint()
     try:
         status, detail = run_managed(guard, time())

@@ -19,6 +19,7 @@ from typing import NamedTuple, NotRequired, TYPE_CHECKING, TypedDict
 
 import yaml
 
+from src.ops.financial_replay_admission import JOB_KEY, WAITING_FOR_BASELINE, baseline_ready
 from src.ops.mail_policy import routine_maintenance
 from src.ops.paths import ROOT
 from src.ops.scheduling.config import read_yaml, runtime_dir
@@ -124,8 +125,18 @@ def _states(db, channel):
 
 def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
-    return {job.key: (states.get(job.key, ('', '', 0.))[2] if set(job.after) <= done else float('inf'))
-            for job in jobs if job.identity not in done}
+    def retry_at(job):
+        if not set(job.after) <= done:
+            return float('inf')
+        status, detail, retry = states.get(job.key, ('', '', 0.))
+        if job.key == JOB_KEY and status == 'waiting on data' and detail == WAITING_FOR_BASELINE:
+            from src.proj import PATH
+
+            if baseline_ready(PATH.lc_machine):
+                return 0.
+        return retry
+
+    return {job.key: retry_at(job) for job in jobs if job.identity not in done}
 
 
 def reconcile_continuous(commit):

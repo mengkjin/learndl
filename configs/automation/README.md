@@ -1914,7 +1914,10 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 ```bash
 .venv/bin/python -m src.ops.financial_version_replay <v4-generation-directory> --baseline <v4-snapshot-directory>
+# 已核准优先于正在运行的华泰回补时，追加 --prioritize
 ```
+
+基线和比较清单就绪时，持续维护跳过之前因缺基线登记的等待间隔。显式使用 `--prioritize` 时，华泰回补在月度检查点交还计算租约，之后按原月度回执续跑。日更等既有优先工作仍可让 v4 交还租约。
 
 并行按现有主机资源上限使用四个日期进程。先核对披露边界，再比较因子、风险、标签、成熟统计、fit/predict 及序列块。用 `computed.json` 和独立账本核对完成范围。无法解释的差异写入 `failure-sample.json` 或冲突日志和 `paused.json`，调度保持暂停。日更继续。启动底表、控制文件、覆盖层或回执发生无解释漂移时阻断恢复。
 

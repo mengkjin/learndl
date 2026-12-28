@@ -11,7 +11,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.ops import maintenance_work as work
+from src.ops.financial_replay_admission import JOB_KEY, PRIORITY_REQUEST, WAITING_FOR_BASELINE, priority_requested
 from src.ops.scheduling import data_maintenance as control
+
+
+__all__ = []
 
 
 class DataMaintenanceTest(unittest.TestCase):
@@ -19,6 +23,47 @@ class DataMaintenanceTest(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(work, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(control, 'runtime_dir', return_value=self.root))
+
+    def test_admitted_v4_wakes_baseline_wait_without_erasing_other_retry_delays(self):
+        identity, revision = JOB_KEY.split('/')
+        parent = work.Job('financial_versions', 'v1', '')
+        v4 = work.Job(identity, revision, '', (parent.identity,))
+        other = work.Job('ht_master_backfill', 'v1', '')
+        states = {parent.key: ('complete', '', 0.), JOB_KEY: ('waiting on data', WAITING_FOR_BASELINE, 900.),
+                  other.key: ('waiting on data', '', 901.)}
+        with patch.object(work, 'baseline_ready', return_value=False) as ready:
+            self.assertEqual(work._remaining([parent, v4, other], states)[JOB_KEY], 900.)
+            ready.return_value = True
+            self.assertEqual(work._remaining([parent, v4, other], states), {JOB_KEY: 0., other.key: 901.})
+            states[JOB_KEY] = ('paused', WAITING_FOR_BASELINE, 900.)
+            self.assertEqual(work._remaining([parent, v4, other], states)[JOB_KEY], 900.)
+
+    def test_explicit_v4_request_hands_off_huatai_lease_at_checkpoint(self):
+        from src.proj import PATH
+
+        run = self.root / 'financial_version_replays' / 'v4'
+        snapshot = self.root / 'financial_version_snapshots' / 'v4'
+        run.mkdir(parents=True)
+        snapshot.mkdir(parents=True)
+        (run / 'comparison.json').touch()
+        (snapshot / 'snapshot-id').touch()
+        worker = control.Checkpoint()
+        with (patch.object(PATH, 'lc_machine', self.root), patch.object(control, '_system_request', return_value=None),
+              patch.object(control, '_yield_reason', return_value=None), patch.object(worker, '_publish')):
+            try:
+                worker(task='ht_master_backfill', item='201301')
+                self.assertTrue(worker.acquired)
+                (run / PRIORITY_REQUEST).touch()
+                worker.last_probe = 0.
+                with self.assertRaisesRegex(control.MaintenanceYield, 'safe checkpoint'):
+                    worker(item='201302')
+                self.assertFalse(worker.acquired)
+                worker(task='financial_history_replay', item='inventory')
+                self.assertTrue(worker.acquired)
+                (run / 'computed.json').touch()
+                self.assertFalse(priority_requested(self.root))
+            finally:
+                worker.close()
 
     def test_running_worker_parks_for_priority_and_resumes_same_execution(self):
         requested, entered, release, published = Event(), Event(), Event(), Event()
