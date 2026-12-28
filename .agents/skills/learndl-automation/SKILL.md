@@ -29,6 +29,8 @@ Before project initialization/code-lock admission, use the lightweight standard-
   From v0.8.13, use the [single v4 generation](../../../configs/automation/README.md#财务版本隔离回放).
   Retain v3 receipts for historical checks. Require the six-period indicator
   patch, frozen production cutoff and formula ledger before admitting v4.
+  For v0.8.17 and later inspect the [serial PIT scan](../../../doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)
+  before admitting workers. Keep paused generations intact during diagnostics.
   Verify the same frozen financial inputs on the coordinator and workers.
   Inspect raw rows, disclosure boundaries and the frozen inventory before accepting results.
   For v0.8.10 verify the separate [profit disclosure and factor receipts](../../../doc/workflows/financial_pit_review.md#earnings-20261226)

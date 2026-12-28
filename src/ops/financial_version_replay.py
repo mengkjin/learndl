@@ -24,10 +24,10 @@ from typing import TypedDict
 import pandas as pd
 import portalocker
 
-from src.data.loader.financial_pit import FinancialPIT, financial_pit_cache
+from src.data.loader.financial_pit import FinancialPIT
 from src.ops.financial_replay_admission import PRIORITY_REQUEST, WAITING_FOR_BASELINE, baseline_ready
 from src.ops.scheduling.autofix_sandbox import preflight
-from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield
+from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, show_progress
 from src.proj import DB, Logger, PATH
 from src.proj.db.io.mmap import isolated_mmap_publication
 from src.shared.file_ops import atomic_bytes
@@ -327,10 +327,12 @@ class _IsolatedCheckpoint(Checkpoint):
         return (self.root / 'stop').exists() or (self.root / 'yield').exists()
 
 
-def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
+def verify_disclosure_boundaries(view: FinancialPIT, *, records: list[dict] | None = None) -> list[dict]:
     """Check each reviewed row against the as-of timeline before replay writes."""
     receipts = []
-    for entry in view.versions.records.to_dict('records'):
+    if records is None:
+        records = view.versions.records.to_dict('records')
+    for entry in records:
         table, period, issuer = str(entry['table']), int(entry['end_date']), int(entry['secid'])
         vendor, effective = int(entry['vendor_date']), int(entry['available_date'])
         if progress := _VALIDATION_PROGRESS.get():
@@ -419,7 +421,22 @@ def _verify_indicator_import(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _run_inside(root: Path) -> None:
+def _scan_approval(scan: Path, frozen: dict) -> str:
+    """Bind the reviewed clearance to exactly the run that is about to admit workers."""
+    from src.ops.financial_pit_preflight import passed
+
+    raw = (scan / 'report.json').read_bytes()
+    report = json.loads(raw)
+    proof = json.loads((scan / 'clearance.json').read_bytes())
+    if (not passed(report) or report['through'] != frozen['through'] or proof['scope'] != frozen
+            or proof['report'] != sha256(raw).hexdigest()
+            or proof['disclosures'] != sha256((scan / 'disclosures.json').read_bytes()).hexdigest()):
+        raise ReplayDifference('PIT clearance is incomplete or does not match the active generation')
+    return report['identity']
+
+
+def _run_inside(root: Path, *, scan_only: bool = False) -> None:
+    from src.ops.financial_pit_preflight import passed, run_scan
     from src.data.loader.financial_versions import active_financial_versions, verified_replay_mounts
     from src.ops.factor_replay import worker_limit
     from src.ops.factor_replay_worker import replay_identity
@@ -445,24 +462,40 @@ def _run_inside(root: Path) -> None:
         raise ReplayDifference('Comparison policy requires the reviewed formula statistics and block scope')
     with closing(sqlite3.connect(':memory:')) as pending:
         guard = _IsolatedCheckpoint(root, pending)
-        token = _VALIDATION_PROGRESS.set(lambda item: guard(item=item))
+        token = _VALIDATION_PROGRESS.set((lambda item: guard(item=item)) if scan_only else None)
         try:
-            guard(task='financial_history_replay', stage='frozen_inputs')
-            if worker_limit(guard, 'financial', 4) < 4:
-                raise MaintenanceYield('Waiting for headroom for four financial date workers')
+            scan = root / 'pit-scan'
+            if scan_only:
+                guard(task='financial_history_replay', stage='pit_scan', item='')
+                view = FinancialPIT(versions, fin.INDI.supplements)
+
+                def progress(done: int, total: int, item: str) -> None:
+                    show_progress(guard, 'Financial PIT', done, total, 'partitions')
+                    guard(item=item)
+
+                result = run_scan(scan, view, policy['through'], progress=progress)
+                if not passed(result):
+                    return
             identity = replay_identity('financial')
             if identity.dirty is not False:
                 raise ReplayDifference('A verified checkout is required for resumable replay')
-            frozen = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
-                          commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
-                          through=policy['through'], formula=formula_digest, financial_source=financial_snapshot_digest(),
-                          indicator_import=_verify_indicator_import(root))
+            frozen: dict = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
+                                commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
+                                through=policy['through'], formula=formula_digest, financial_source=financial_snapshot_digest(),
+                                indicator_import=_verify_indicator_import(root))
+            if scan_only:
+                proof = dict(scope=frozen, report=sha256((scan / 'report.json').read_bytes()).hexdigest(),
+                             disclosures=sha256((scan / 'disclosures.json').read_bytes()).hexdigest())
+                atomic_bytes(scan / 'clearance.json', json.dumps(proof).encode())
+                return
+            frozen['pit_scan'] = _scan_approval(scan, frozen)
+            _VALIDATION_PROGRESS.set(lambda item: guard(item=item))
             with _open_admission(root, frozen) as admission:
                 guard.admission = admission
-                guard(stage='pit_review', item='')
-                with financial_pit_cache():
-                    receipts = verify_disclosure_boundaries(FinancialPIT(versions, fin.INDI.supplements))
-                atomic_bytes(root / 'disclosure-boundaries.json', json.dumps(receipts, default=int).encode())
+                guard(task='financial_history_replay', stage='frozen_inputs')
+                if worker_limit(guard, 'financial', 4) < 4:
+                    raise MaintenanceYield('Waiting for headroom for four financial date workers')
+                atomic_bytes(root / 'disclosure-boundaries.json', (scan / 'disclosures.json').read_bytes())
                 with isolated_mmap_publication(PATH.interim, root / 'mmap-publication.json'):
                     with replay_conflict_archive():
                         state, detail = run_reviewed(guard)
@@ -486,7 +519,8 @@ def _run_inside(root: Path) -> None:
             guard.close()
 
 
-def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: str) -> list[str]:
+def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: str, *,
+                      scan_output: Path | None = None) -> list[str]:
     """Mount pinned baseline inputs as overlay lower dirs on the usual project paths."""
     from src.data.download.tushare.basic.financial_history import indicator_import_receipts
 
@@ -515,6 +549,8 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
     for name in _CODE_DIRS:
         args.extend(['--ro-bind', str(checkout / name), str(PATH.main / name)])
     args.extend(['--bind', str(root), _MOUNTED_ROOT])
+    if scan_output is not None:
+        args.extend(['--bind', str(scan_output), f'{_MOUNTED_ROOT}/pit-scan'])
     if receipts := indicator_import_receipts():
         args.extend(['--ro-bind', str(receipts[0].parent), f'{_MOUNTED_ROOT}/indicator-imports'])
     args.extend([
@@ -524,6 +560,8 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
                  '--unsetenv', 'LEARNDL_MAINTENANCE_FD', '--unsetenv', 'LEARNDL_MANAGED_RUN',
                  '--chdir', str(PATH.main), '--', sys.executable, '-B', '-m',
                  'src.ops.financial_version_replay', '--inside', _MOUNTED_ROOT])
+    if scan_output is not None:
+        args.append('--scan-only')
     return args
 
 
@@ -568,13 +606,81 @@ class _ManualCheckpoint(Checkpoint):
             self.last_report = reached_at
 
 
-def _launch(root: Path, baseline: Path, guard: Checkpoint) -> None:
+def _coordinate(root: Path, work: Path, command: list[str], guard: Checkpoint) -> int:
+    """Forward yield requests until the pinned process hands back its lease."""
+    marker = work / 'yield'
+    marker.unlink(missing_ok=True)
+    guard(task='financial_history_replay', stage='isolated_replay', item='')
+    last_checkpoint = -1
+    with subprocess.Popen(command) as child:
+        try:
+            while True:
+                try:
+                    code = child.wait(timeout=2)
+                    break
+                except subprocess.TimeoutExpired:
+                    if guard.parallel_drain_requested() or (root / 'stop').exists():
+                        atomic_bytes(marker, b'priority work\n')
+                        continue
+                    progress = work / 'progress.json'
+                    if progress.is_file():
+                        state = json.loads(progress.read_text())
+                        if state['checkpoints'] != last_checkpoint:
+                            last_checkpoint = state['checkpoints']
+                            guard.position.update(stage=state.get('stage'), item=state.get('item'))
+                            guard.work_progress = state.get('work_progress')
+                            guard.parallel_boundary({'isolated_checkpoints': last_checkpoint})
+        finally:
+            if child.poll() is None:
+                atomic_bytes(marker, b'parent exit\n')
+                child.wait()
+    if code == _DEFERRED:
+        marker.unlink(missing_ok=True)
+        raise MaintenanceYield('Isolated financial replay reached a safe checkpoint')
+    return code
+
+
+def _scan_request(commit: str, root: Path, baseline: Path) -> str:
+    """Recognize repeated paused polls. Actual admission separately verifies every input byte."""
+    folder = baseline / 'data' / DB.DBPath.Parent('financial', 'income').parent.relative_to(PATH.data)
+    digest = sha256(commit.encode() + (root / 'comparison.json').read_bytes()
+                    + (baseline / 'snapshot-id').read_bytes())
+    for path in sorted(folder.rglob('*.feather')):
+        stat = path.stat()
+        digest.update(f'{path.relative_to(folder)} {stat.st_ino} {stat.st_ctime_ns} {stat.st_size}\n'.encode())
+    return digest.hexdigest()
+
+
+def _confirmed_report(scan: Path, request: str) -> bool:
+    """Only a completed handoff may announce a successful scan, even after a parent restart."""
+    path = scan / 'report.json'
+    stamp = scan / 'reviewed-input'
+    if not stamp.is_file() or not path.is_file():
+        return False
+    raw = path.read_bytes()
+    if stamp.read_text() != request + sha256(raw).hexdigest():
+        return False
+    from src.ops.financial_pit_preflight import passed
+
+    if passed(json.loads(raw)):
+        try:
+            _scan_approval(scan, json.loads((scan / 'clearance.json').read_bytes())['scope'])
+        except (OSError, ValueError, KeyError, TypeError, ReplayDifference):
+            return False
+    return True
+
+
+def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = False, force: bool = False) -> None:
     """Run a pinned overlay while the parent holds the ordinary production compute gate."""
+    from src.ops.financial_pit_preflight import passed, queue_report
     from src.ops.scheduling.config import runtime_dir
     from src.ops.version_patch import business_lease, git
 
     with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
-        if (root / 'paused.json').exists() or (root / 'computed.json').exists():
+        scan = root / 'pit-scan'
+        if scan.is_symlink():
+            raise ReplayDifference('Unexpected PIT scan link')
+        if ((root / 'paused.json').exists() and not scan_only) or (root / 'computed.json').exists():
             raise ReplayDifference(f'Financial replay is already paused or complete: {root}')
         executable = preflight()
         with business_lease(runtime_dir(), root=PATH.main), TemporaryDirectory(dir=root) as pinned:
@@ -582,42 +688,49 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint) -> None:
             commit = git(PATH.main, 'rev-parse', 'HEAD').decode().strip()
             if git(PATH.main, 'status', '--porcelain', '--untracked-files=normal'):
                 raise ReplayDifference('Commit the reviewed replay inputs before launching this generation')
+            request = _scan_request(commit, root, baseline)
+            stamp = scan / 'reviewed-input'
+            report = scan / 'report.json'
+            completed = _confirmed_report(scan, request)
+            if completed or (report.is_file() and not passed(json.loads(report.read_bytes()))):
+                queue_report(scan)
+                if scan_only and completed and not force:
+                    return
             archive = checkout / 'checkout.tar'
             with archive.open('wb') as stream:
                 subprocess.run(['git', 'archive', commit, *_CODE_DIRS], cwd=PATH.main, stdout=stream, check=True)
             with tarfile.open(archive) as source:
                 source.extractall(checkout, filter='data')
             archive.unlink()
+            # Always use disposable upper layers for the scan. A pause or priority exit
+            # cannot create an unadmitted factor generation or alter earlier receipts.
+            scan.mkdir(exist_ok=True)
+            work = checkout / 'diagnostic'
+            atomic_bytes(work / 'comparison.json', (root / 'comparison.json').read_bytes())
+            command = _isolated_command(work, baseline, checkout, executable, scan_output=scan)
+            code = _coordinate(root, work, command, guard)
+            if code or not report.is_file():
+                raise ReplayDifference('Isolated PIT scan failed, no factor workers admitted')
+            raw = report.read_bytes()
+            result = json.loads(raw)
+            if request != _scan_request(commit, root, baseline):
+                raise ReplayDifference('The frozen financial inventory changed during the scan')
+            if passed(result):
+                _scan_approval(scan, json.loads((scan / 'clearance.json').read_bytes())['scope'])
+            if not result['errors']:
+                atomic_bytes(stamp, (request + sha256(raw).hexdigest()).encode())
+            queue_report(scan)
+            if scan_only:
+                return
+            if not passed(result):
+                message = (f"PIT preflight failed: {len(result['errors'])} errors, "
+                           f"{sum(i['blocking'] for i in result['issues'])} unresolved intervals")
+                atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=message)).encode())
+                raise ReplayDifference(message)
+            if (root / 'paused.json').exists() or (root / 'stop').exists():
+                raise ReplayDifference('Financial replay was paused during preflight')
             command = _isolated_command(root, baseline, checkout, executable)
-            marker = root / 'yield'
-            marker.unlink(missing_ok=True)
-            guard(task='financial_history_replay', stage='isolated_replay', item='')
-            last_checkpoint = -1
-            with subprocess.Popen(command) as child:
-                try:
-                    while True:
-                        try:
-                            code = child.wait(timeout=2)
-                            break
-                        except subprocess.TimeoutExpired:
-                            if guard.parallel_drain_requested():
-                                atomic_bytes(marker, b'priority work\n')
-                                continue
-                            progress = root / 'progress.json'
-                            if progress.is_file():
-                                state = json.loads(progress.read_text())
-                                if state['checkpoints'] != last_checkpoint:
-                                    last_checkpoint = state['checkpoints']
-                                    guard.position.update(stage=state.get('stage'), item=state.get('item'))
-                                    guard.work_progress = state.get('work_progress')
-                                    guard.parallel_boundary({'isolated_checkpoints': last_checkpoint})
-                finally:
-                    if child.poll() is None:
-                        atomic_bytes(marker, b'parent exit\n')
-                        child.wait()
-            if code == _DEFERRED:
-                marker.unlink(missing_ok=True)
-                raise MaintenanceYield('Isolated financial replay reached a safe checkpoint')
+            code = _coordinate(root, root, command, guard)
             if code or not (root / 'computed.json').is_file():
                 atomic_bytes(root / 'paused.json', json.dumps(dict(code=code, at=time())).encode())
                 raise ReplayDifference(f'Financial replay paused at {root}')
@@ -630,6 +743,19 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
     root = PATH.lc_machine / 'financial_version_replays' / 'v4'
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
     if (root / 'paused.json').exists():
+        if ((root / 'focus-v4').is_file() and baseline_ready(PATH.lc_machine)
+                and not any((root / name).exists() for name in ('computed.json', 'stop'))):
+            try:
+                _launch(root, baseline, guard, scan_only=True)
+            except (portalocker.LockException, ReplayDifference) as exc:
+                return 'paused', f'PIT scan waiting, previous pause retained: {exc}'
+            report = root / 'pit-scan' / 'report.json'
+            if report.is_file():
+                result = json.loads(report.read_bytes())
+                blocked = sum(i['blocking'] for i in result['issues'])
+                if blocked or result['errors']:
+                    return 'paused', f"PIT scan: {blocked} unresolved intervals, {len(result['errors'])} errors. {report}"
+                return 'paused', f'PIT scan passed. Verify generation admission before resuming: {root}'
         return 'paused', f'Financial replay awaiting review: {root}'
     if (root / 'computed.json').exists():
         return 'waiting on data', f'Financial replay awaiting acceptance and production cutover: {root}'
@@ -653,6 +779,7 @@ def main():
     parser.add_argument('root', type=Path)
     parser.add_argument('--baseline', type=Path)
     parser.add_argument('--prioritize', action='store_true', help='Request a safe handoff from Huatai backfill')
+    parser.add_argument('--scan-only', action='store_true', help='Check frozen statements without resuming any replay')
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -660,7 +787,7 @@ def main():
         from src.ops.financial_version_replay import _run_inside as run_isolated
 
         try:
-            run_isolated(root)
+            run_isolated(root, scan_only=args.scan_only)
         except MaintenanceYield as exc:
             Logger.info(str(exc))
             return _DEFERRED
@@ -669,6 +796,8 @@ def main():
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
     if root != expected or args.baseline is None or args.baseline.resolve() != baseline:
         parser.error('Use the designated managed v4 generation and frozen baseline')
+    if args.scan_only and args.prioritize:
+        parser.error('A diagnostic scan cannot request replay priority')
     if args.prioritize:
         if not baseline_ready(PATH.lc_machine) or any((root / name).exists()
                                                        for name in ('paused.json', 'computed.json', 'stop')):
@@ -676,6 +805,11 @@ def main():
         atomic_bytes(root / PRIORITY_REQUEST, b'operator requested v4 priority\n')
     guard = _ManualCheckpoint()
     try:
+        if args.scan_only:
+            from src.ops.financial_pit_preflight import passed
+
+            _launch(root, baseline, guard, scan_only=True, force=True)
+            return 0 if passed(json.loads((root / 'pit-scan' / 'report.json').read_bytes())) else 1
         status, detail = run_managed(guard, time())
         Logger.info(detail)
         return 1 if status == 'paused' or not (root / 'computed.json').is_file() else 0

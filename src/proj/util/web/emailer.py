@@ -334,9 +334,14 @@ class Email(BoundLogger, metaclass=NoInstance):
         return dest
 
     @classmethod
-    def enqueue_once(cls, title: str, body: str, *, delivery_id: str) -> bool:
-        """Persist an event in the ordinary outbox, including retries after caller interruption."""
-        if not MACHINE.emailable:
+    def enqueue_once(cls, title: str, body: str, *, delivery_id: str,
+                     attachments: Sequence[Path] = (), task: str | None = None) -> bool:
+        """Persist a stable event. Reports require all attachments and a verified original.
+
+        A report is complete here when queued or retained with SMTP disabled.
+        The outbox worker owns transport receipts and any size-bounded retries.
+        """
+        if not MACHINE.emailable and not attachments:
             from src.ops.artifact_exchange.mail_spool import publisher_wants_mail
 
             if publisher_wants_mail():
@@ -352,8 +357,29 @@ class Email(BoundLogger, metaclass=NoInstance):
                 folder = directory / name
                 if folder.is_dir():
                     return True
-            message = cls.message(title, body)
-            notice = cls.retain_notification(message, notification_id=delivery_id)
+            if attachments:
+                from src.ops.artifact_exchange.mail_spool import retained_notification
+
+                # Retry an interrupted handoff from the original MIME and SMTP decision.
+                saved = retained_notification(root, delivery_id)
+                if saved is None:
+                    candidate = cls.message(title, body, local_only=not MACHINE.emailable, attachments=attachments)
+                    if [p.get_filename() for p in candidate.walk() if p.get_filename()] != [p.name for p in attachments]:
+                        raise OSError('Required report attachments missing')
+                    if not cls.retain_notification(candidate, notification_id=delivery_id, task=task, smtp=MACHINE.emailable):
+                        return False
+                    saved = retained_notification(root, delivery_id)
+                    if saved is None:
+                        return False
+                message, smtp = saved
+                if not smtp:
+                    return True
+                if not MACHINE.emailable:
+                    return False
+                notice = delivery_id
+            else:
+                message = cls.message(title, body)
+                notice = cls.retain_notification(message, notification_id=delivery_id)
             cls._enqueue(message, '', '', name=name, notification_id=notice)
             return True
 

@@ -13,7 +13,7 @@ from src.proj.db.io.vendor_versions import LEGACY_ROW, observed_rows
 
 from .core import TS
 from .fetcher import TushareIterateFetcher
-from .financial_history import IndicatorImportPending, indicator_import_pending, preserve_change, report_revision
+from .financial_history import IndicatorImportPending, indicator_import_pending, preserve_change, record_pit_change, report_revision
 from .financial_store import financial_issuer_aliases, invalid_filing_dates, record_snapshot
 
 __all__ = ['APIS', 'INDICATOR_FIELDS', 'fetch_period', 'publish_period', 'coverage_issues']
@@ -216,6 +216,7 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
                                       downloaded_at=downloaded)
         if not DB.save(outcome.rows, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
+        record_pit_change(table, period, old, fresh, published=outcome.rows)
         report_revision(receipt, table, old, fresh, status='published', history=stored)
         if invalid.any():
             axis = 'ann_date' if table == 'indicator' else 'f_ann_date'

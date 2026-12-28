@@ -51,6 +51,7 @@ class UpdateAPI:
             record_entry.put(CALENDAR.update_to())
         from src.data.crawler.announcement.recovery import daily_recovery
         from src.data.download.tushare.basic.financial_history import daily_revision_report
+        from src.ops.financial_pit_preflight import daily_scan
         from src.data.download.tushare.basic.financial_store import daily_financial_download
         from src.ops.artifact_exchange.mail_spool import retained_attachment
         from src.ops.artifact_exchange.research import CURRENT_TASK
@@ -59,7 +60,7 @@ class UpdateAPI:
         notification_id = getattr(CURRENT_TASK.get(), 'task_run_id', None)
         with daily_recovery():
             with daily_financial_download(day), daily_revision_report(
-                day, notification_id=notification_id, retained=partial(retained_attachment, PATH.email_outbox),
+                day, notification_id=notification_id, retained=partial(retained_attachment, PATH.email_outbox), scan=daily_scan,
             ):
                 DataAPI.update()
             cls._after_data_update()

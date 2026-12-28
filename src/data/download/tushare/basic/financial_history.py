@@ -20,7 +20,7 @@ from src.data.loader.financial_versions import exclude_vendor_versions, source_r
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH, Proj
 from src.proj.db import Load, Save
 from src.proj.db.io.output_lock import output_lock
-from src.proj.db.io.vendor_versions import observed_rows
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, observed_rows
 from src.shared.file_ops import atomic_bytes, atomic_json
 
 from .financial_candidates import candidate_changes
@@ -28,13 +28,14 @@ from .financial_store import vendor_row_hashes as row_hashes
 
 __all__ = ['audit_period', 'preserve_change', 'row_hashes', 'snapshot_identity',
            'daily_revision_report', 'report_revision', 'indicator_import_pending', 'indicator_import_receipts',
-           'IndicatorImportPending']
+           'IndicatorImportPending', 'record_pit_change']
 
 
 @dataclass
 class _DailyRevisions:
     day: int
     unstaged: dict[Path, Callable[[], None]] = field(default_factory=dict)
+    scan: Callable[[int, dict[tuple[str, int], set[int]]], tuple[bytes | None, bool]] | None = None
 
 
 _REVISIONS: ContextVar[_DailyRevisions | None] = ContextVar('financial_daily_revisions', default=None)
@@ -100,9 +101,10 @@ def _delta(left: pd.DataFrame, right: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
 
 @contextmanager
 def daily_revision_report(day: int, *, notification_id: str | None = None,
-                          retained: Callable[[str, str], bool] | None = None):
+                          retained: Callable[[str, str], bool] | None = None,
+                          scan: Callable[[int, dict[tuple[str, int], set[int]]], tuple[bytes | None, bool]] | None = None):
     """Attach one non-first disclosure package to the existing daily result."""
-    report = _DailyRevisions(day)
+    report = _DailyRevisions(day, scan=scan)
     token = _REVISIONS.set(report)
     try:
         yield
@@ -120,6 +122,79 @@ def daily_revision_report(day: int, *, notification_id: str | None = None,
             _attach_revisions(day, notification_id, retained)
         except Exception as exc:
             Logger.warning(f'Financial revision attachment deferred for {day}: {type(exc).__name__}: {exc}')
+        if scan is not None:
+            try:
+                _attach_pit(day, notification_id, retained, scan)
+            except Exception as exc:
+                Logger.warning(f'Daily PIT scan deferred for {day}: {type(exc).__name__}: {exc}')
+
+
+def record_pit_change(table: str, period: int, before: pd.DataFrame, after: pd.DataFrame, *,
+                      published: pd.DataFrame | None = None) -> None:
+    """Retain changed issuers until the daily PIT attachment is durable, including first-day ties."""
+    report = _REVISIONS.get()
+    if report is None or report.scan is None or table not in (
+            'income', 'cashflow', 'balance', 'indicator', 'disclosure', 'express', 'forecast'):
+        return
+    try:
+        removed, added = _delta(before, after)
+        codes = sorted({int(code) for rows in (removed, added) if not rows.empty for code in rows.secid.dropna()
+                        if int(code) >= 0})
+        if not codes:
+            return
+        # Keep later acquisition and replacement boundaries even when the next download is identical.
+        schedule: dict[int, set[int]] = {report.day: set(codes)}
+        if published is not None:
+            rows = published.loc[published.secid.isin(codes)]
+            axis = {'disclosure': 'actual_date', 'income': 'f_ann_date', 'balance': 'f_ann_date',
+                    'cashflow': 'f_ann_date'}.get(table, 'ann_date')
+            for column in (axis, AVAILABLE_FROM, REPLACED_FROM):
+                if column not in rows:
+                    continue
+                dates = pd.to_numeric(rows[column], errors='coerce')
+                for index, day in dates.loc[dates.gt(report.day)].items():
+                    if pd.notna(pd.to_datetime(str(int(day)), format='%Y%m%d', errors='coerce')):
+                        schedule.setdefault(int(day), set()).add(int(str(rows.at[index, 'secid'])))
+        for due, affected in schedule.items():
+            body = json.dumps([table, period, sorted(affected), due]).encode()
+            atomic_bytes(_root() / 'daily-pit' / 'pending' / f'{time_ns()}-{sha256(body).hexdigest()}.json', body)
+    except Exception as exc:
+        Logger.conclude(f'Daily PIT change could not be queued for {table}/{period}: {exc}', level='error')
+
+
+def _attach_pit(day: int, notification_id: str | None, retained: Callable[[str, str], bool] | None,
+                scan: Callable[[int, dict[tuple[str, int], set[int]]], tuple[bytes | None, bool]]) -> None:
+    root = _root() / 'daily-pit'
+    pending = root / 'pending'
+    if not pending.is_dir():
+        return
+    with output_lock(pending):
+        tasks: dict[tuple[str, int], set[int]] = {}
+        ready: list[Path] = []
+        checked: dict[tuple[str, str], bool] = {}
+        for file in sorted(pending.glob('*.json')):
+            handoff = root / 'mail-handoffs' / file.name
+            if not _needs_revision((pending,), file.name, handoff, retained, checked):
+                continue
+            table, period, codes, observed = json.loads(file.read_bytes())
+            if observed <= day:
+                tasks.setdefault((table, period), set()).update(codes)
+                ready.append(file)
+        if not tasks:
+            return
+        payload, complete = scan(day, tasks)
+        if payload is None:
+            if complete:
+                for file in ready:
+                    file.unlink(missing_ok=True)
+            return
+        attachment = root / str(day) / f'financial-pit-{time_ns()}.json.gz'
+        atomic_bytes(attachment, payload, replace=False)
+        if complete and notification_id:
+            record = _MailHandoff(notification_id=notification_id, digest=sha256(payload).hexdigest())
+            for file in ready:
+                atomic_json(root / 'mail-handoffs' / file.name, record)
+        Proj.email_attachments.append(attachment, filename=f'financial-pit-{day}.json.gz')
 
 
 def _queue_directories(root: Path) -> tuple[Path, ...]:

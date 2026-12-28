@@ -18,7 +18,7 @@ from .financial_versions import FinancialVersions, canonical_dates, exclude_vend
 if TYPE_CHECKING:
     from .financial_supplements import FinancialSupplements
 
-__all__ = ['FinancialPIT', 'financial_pit_cache', 'statement_history', 'statement_fields']
+__all__ = ['FinancialPIT', 'financial_pit_cache', 'statement_history', 'statement_fields', 'statement_peers']
 
 _KEYS = ['secid', 'end_date']
 _DATES = ['published_date', 'available_date']
@@ -79,7 +79,7 @@ def _with_knowledge(rows: pd.DataFrame) -> pd.DataFrame:
     return rows.assign(available_date=dates)
 
 
-def _live(rows: pd.DataFrame, asof: int) -> pd.DataFrame:
+def _live(rows: pd.DataFrame, asof: int | pd.Series) -> pd.DataFrame:
     visible = rows.available_date.le(asof)
     for col in (REPLACED_FROM, '_until'):
         if col in rows:
@@ -87,7 +87,7 @@ def _live(rows: pd.DataFrame, asof: int) -> pd.DataFrame:
     return rows.loc[visible].copy()
 
 
-def _announcements(table: str, period: int, asof: int, *, include_superseded: bool = False) -> pd.DataFrame:
+def _announcements(table: str, period: int, asof: int | pd.Series, *, include_superseded: bool = False) -> pd.DataFrame:
     rows = _raw(table, period)
     if rows.empty:
         return rows
@@ -104,11 +104,13 @@ def _announcements(table: str, period: int, asof: int, *, include_superseded: bo
         days = _valid_days(rows[axis])
         available = days
     dated = _with_knowledge(rows.assign(published_date=days, available_date=available))
-    visible = dated.loc[dated.available_date.le(asof)] if include_superseded else _live(dated, asof)
+    # The audit batches one cutoff per source issuer. The ordinary reader uses one scalar.
+    cutoff = dated.secid.map(asof) if isinstance(asof, pd.Series) else asof
+    visible = dated.loc[dated.available_date.le(cutoff)] if include_superseded else _live(dated, cutoff)
     return visible.drop(columns=list(VERSION_COLUMNS), errors='ignore').reset_index(drop=True)
 
 
-def _without_preliminary(rows: pd.DataFrame, period: int, asof: int) -> pd.DataFrame:
+def _without_preliminary(rows: pd.DataFrame, period: int, asof: int | pd.Series) -> pd.DataFrame:
     """Exclude a known preliminary release from the formal statement timeline."""
     if rows.empty:
         return rows
@@ -233,6 +235,34 @@ def _reviewed_history(table: str, period: int, versions: FinancialVersions,
     return result
 
 
+def statement_peers(rows: pd.DataFrame, table: str, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return eligible history and all distinct top business rows for both reads and interval checks."""
+    if general_only:
+        types = rows.reindex(columns=['comp_type', 'report_type'])
+        eligible = pd.to_numeric(types.comp_type, errors='coerce').eq(1).fillna(False)
+        eligible &= pd.to_numeric(types.report_type, errors='coerce').eq(1).fillna(False)
+        quality = rows.get('date_quality', pd.Series('', index=rows.index))
+        rows = rows.loc[eligible | quality.eq('quarantined')]
+    visible_history = rows
+    if rows.empty:
+        return rows, rows
+    flags = pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)
+    if table != 'indicator' and 'report_type' in rows:
+        types = rows.report_type.astype('string')
+        have_current = types.eq('1').groupby(rows.secid).transform('any')
+        rows = rows.loc[flags.eq(99) | ~types.eq('5').fillna(False) | ~have_current]
+        flags = flags.loc[rows.index]
+    rows = rows.assign(_flag=flags)
+    # Knowledge gates determine eligibility. A late copy of an older report
+    # must not undo an already published newer report.
+    for name in ('_vendor_day', '_flag'):
+        rows = rows.loc[rows[name].eq(rows.groupby('secid', sort=False)[name].transform('max'))]
+    fields = statement_fields(rows)
+    business = [*_KEYS, *fields]
+    peers = rows.drop_duplicates(business)
+    return visible_history, peers
+
+
 @dataclass(frozen=True)
 class FinancialPIT:
     """Serve one consolidated statement per issuer and period from a frozen input view."""
@@ -252,30 +282,36 @@ class FinancialPIT:
                 live = pd.concat([live, visible], ignore_index=True)
         else:
             observed = _without_preliminary(_live(prepared, asof), period, asof)
-            if not self.versions.period(table, period).empty:
-                observed = observed.assign(_history_row=observed.index)
-            approved = self.versions.apply(observed, table, period, asof)
-            live = _live(approved, asof)
-            reviewed = live['_vendor_digest'].notna() | live.get('_review_vendor_date', pd.Series(pd.NA, index=live.index)).notna()
-            if reviewed.any():
-                history = (_HISTORY.get() or _reviewed_history)(table, period, self.versions, self.supplements)
-                availability = history.attrs['reviewed_availability']
-                live.loc[reviewed, 'available_date'] = [availability[_history_identity(row)]
-                                                        for row in live.loc[reviewed].to_dict('records')]
-            live = live.drop(columns='_history_row', errors='ignore')
-            represented = set(live['_version_issuer'].dropna())
-            quarantined = (*approved.attrs.get('quarantined_versions', ()),
-                           *prepared.attrs.get('confirmed_exclusions', ()))
-            missing = [dict(secid=code, end_date=period, _version_issuer=code, _vendor_day=vendor,
-                            available_date=available, update_flag=99, date_quality='quarantined',
-                            _whole_withdrawn=True)
-                       for code, period, vendor, available in quarantined
-                       if code not in represented and available <= asof]
-            if missing:
-                live = pd.concat([live, pd.DataFrame(missing)], ignore_index=True)
-                live.attrs.update(approved.attrs)
+            live = self.apply_reviews(prepared, observed, table, period, asof)
         if self.supplements is not None:
             live = self.supplements.alias(live, asof)
+        return live
+
+    def apply_reviews(self, prepared: pd.DataFrame, observed: pd.DataFrame, table: str, period: int, asof: int,
+                      *, only_issuer: int | None = None) -> pd.DataFrame:
+        """Apply the identical version policy to a full cutoff or an isolated issuer in the audit."""
+        if not self.versions.period(table, period).empty:
+            observed = observed.assign(_history_row=observed.index)
+        approved = self.versions.apply(observed, table, period, asof, only_issuer=only_issuer)
+        live = _live(approved, asof)
+        reviewed = live['_vendor_digest'].notna() | live.get('_review_vendor_date', pd.Series(pd.NA, index=live.index)).notna()
+        if reviewed.any():
+            history = (_HISTORY.get() or _reviewed_history)(table, period, self.versions, self.supplements)
+            availability = history.attrs['reviewed_availability']
+            live.loc[reviewed, 'available_date'] = [availability[_history_identity(row)]
+                                                    for row in live.loc[reviewed].to_dict('records')]
+        live = live.drop(columns='_history_row', errors='ignore')
+        represented = set(live['_version_issuer'].dropna())
+        quarantined = (*approved.attrs.get('quarantined_versions', ()),
+                       *prepared.attrs.get('confirmed_exclusions', ()))
+        missing = [dict(secid=code, end_date=period, _version_issuer=code, _vendor_day=vendor,
+                        available_date=available, update_flag=99, date_quality='quarantined',
+                        _whole_withdrawn=True)
+                   for code, period, vendor, available in quarantined
+                   if code not in represented and available <= asof and (only_issuer is None or code == only_issuer)]
+        if missing:
+            live = pd.concat([live, pd.DataFrame(missing)], ignore_index=True)
+            live.attrs.update(approved.attrs)
         return live
 
     def dates(self, table: str, period: int) -> set[int]:
@@ -303,33 +339,14 @@ class FinancialPIT:
     def _statement(self, table: str, period: int, asof: int, general_only: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
         rows = self.observations(table, period, asof)
         applied = rows.attrs.get('applied_versions', frozenset())
-        if general_only:
-            types = rows.reindex(columns=['comp_type', 'report_type'])
-            eligible = pd.to_numeric(types.comp_type, errors='coerce').eq(1).fillna(False)
-            eligible &= pd.to_numeric(types.report_type, errors='coerce').eq(1).fillna(False)
-            quality = rows.get('date_quality', pd.Series('', index=rows.index))
-            rows = rows.loc[eligible | quality.eq('quarantined')]
-        visible_history = rows
-        if rows.empty:
-            selected = rows.set_index(_KEYS)
+        visible_history, peers = statement_peers(rows, table, general_only)
+        if peers.empty:
+            selected = peers.set_index(_KEYS)
             if not general_only:
                 selected = self._review_fields(selected, visible_history, table, period, asof)
             selected.attrs['applied_versions'] = applied
-            return selected, rows
-        flags = pd.to_numeric(rows['update_flag'], errors='coerce').fillna(-1)
-        if table != 'indicator' and 'report_type' in rows:
-            types = rows.report_type.astype('string')
-            have_current = types.eq('1').groupby(rows.secid).transform('any')
-            rows = rows.loc[flags.eq(99) | ~types.eq('5').fillna(False) | ~have_current]
-            flags = flags.loc[rows.index]
-        rows = rows.assign(_flag=flags)
-        # Knowledge gates determine eligibility. A late copy of an older report
-        # must not undo an already published newer report.
-        for name in ('_vendor_day', '_flag'):
-            rows = rows.loc[rows[name].eq(rows.groupby('secid', sort=False)[name].transform('max'))]
-        fields = statement_fields(rows)
-        business = [*_KEYS, *fields]
-        peers = rows.drop_duplicates(business)
+            return selected, peers
+        fields = statement_fields(peers)
         conflicts = peers.loc[peers.duplicated(_KEYS, keep=False)]
         chosen = peers.drop_duplicates(_KEYS).set_index(_KEYS).sort_index()
         blocked = chosen.index.isin(pd.MultiIndex.from_frame(conflicts[_KEYS]))

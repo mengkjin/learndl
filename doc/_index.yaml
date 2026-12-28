@@ -178,6 +178,15 @@
     - scripts/.version_patch/0.8.11/001_financial_vendor_versions.py
     - src/ops/financial_version_audit.py
     - src/ops/financial_version_replay.py
+    - src/data/loader/financial_timeline.py
+    - src/ops/financial_pit_scan.py
+    - src/ops/financial_pit_preflight.py
+    - src/ops/financial_pit_types.py
+    - src/ops/financial_pit_report.py
+    - src/ops/financial_pit_triage.py
+    - tests/automation/test_financial_pit_scan.py
+    - tests/automation/test_financial_pit_report.py
+    - tests/automation/test_financial_pit_triage.py
     - tests/data/test_financial_version_overlay.py
     - tests/data/test_vendor_financial_storage.py
     - tests/automation/test_financial_version_replay.py
