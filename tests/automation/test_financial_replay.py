@@ -18,6 +18,8 @@ from src.ops.maintenance_jobs import financial_filings as source, financial_repl
 from src.ops.maintenance_work import _continuous, _remaining
 from src.proj import Dates
 
+from tests.automation.fixtures.financial_inputs import december_26_inputs
+
 __all__ = []
 
 
@@ -605,7 +607,10 @@ class ReplayTest(unittest.TestCase):
         overlap = f'{name}/20240429'
         plan = {'digest': job.earnings_baseline().digest, 'items': [overlap]}
         ledger.mark('scope', job._EARNINGS_SCOPE, plan)
-        digest, starts = job._followup_inputs()
+        assert job.INDI.supplements is not None
+        snapshot = december_26_inputs(job.INDI.supplements.replay_inputs())
+        with patch.object(job.INDI.supplements, 'replay_inputs', return_value=snapshot):
+            digest, starts = job._followup_inputs()
         self.assertEqual(len(starts), 40)
         self.assertEqual(set(job.followup_windows(starts, {**values, 'ebitdaev_ttm': [20220805]})),
                          {name, 'roic_qtr'})
@@ -792,7 +797,7 @@ class ReplayTest(unittest.TestCase):
         later = (*[f'indicator/{field}/300600/' for field in later_fields],
                  'indicator/invest_capital/920489/20211231/20260131',
                  'indicator/invest_capital/920249/20211231/20220428')
-        inputs = {key: value for key, value in delta.INDI.supplements.replay_inputs().items()
+        inputs = {key: value for key, value in december_26_inputs(delta.INDI.supplements.replay_inputs()).items()
                   if not key.startswith(later) and not key.endswith('/recovered')}
         self.assertIsNotNone(delta._v2_inputs(inputs))
         extra = ('indicator/eps/920152/', 'indicator/gross_margin/874519/', 'indicator/profit_dedt/920152/',

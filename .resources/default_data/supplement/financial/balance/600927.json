@@ -30,8 +30,32 @@
           "value": "withdrawn",
           "source": {
             "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
-            "section": "会计政策变更公告 2025-075，2024 年 12 月 31 日存货 945,616,394.44 元全额重分类至其他资产，调整后存货列示为横线",
-            "availability": "公告日期为 12 月 6 日，按仅知日期规则从下一日历日生效。"
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20241231 列，人民币元。存货由945616394.44调整为横线。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "oth_assets": {
+          "value": 1047831033.26,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20241231 列，人民币元。其他资产由102214638.82调整为1047831033.26。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "adv_receipts": {
+          "value": 288117868.5,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20241231 列，人民币元。预收款项由7218962.46调整为288117868.50。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "contract_liab": {
+          "value": 74318.65,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20241231 列，人民币元。合同负债由280973224.69调整为74318.65。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
           }
         }
       }
@@ -66,14 +90,44 @@
       "scope": {
         "secid": 600927,
         "end_date": 20250930,
-        "ann_date": 20251206
+        "ann_date": 20251207
       },
       "source": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
       "fields": {
         "inventories": {
-          "value": "withdrawn"
+          "value": "withdrawn",
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20250930 列，人民币元。存货由1500430000.24调整为横线。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "oth_assets": {
+          "value": 1615080417.65,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20250930 列，人民币元。其他资产由114650417.41调整为1615080417.65。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "adv_receipts": {
+          "value": 490973040.18,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20250930 列，人民币元。预收款项由9592.27调整为490973040.18。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
+        },
+        "contract_liab": {
+          "value": 101480.11,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-12-06/1224854572.PDF#page=3",
+            "section": "2025-075 会计政策变更公告第 3 页合并调整表 20250930 列，人民币元。合同负债由491064928.02调整为101480.11。",
+            "availability": "2025-12-06 巨潮日期，按仅有日期证据采用次日，公告落款不单独证明当日公开。"
+          }
         }
-      }
+      },
+      "published_at": "2025-12-06"
     }
   ]
 }

@@ -29,10 +29,41 @@
         "inventories": {
           "value": 23739608.58,
           "source": {
-            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
-            "section": "2025 年三季报合并资产负债表，2024 年 12 月 31 日比较数，人民币元",
-            "policy_change": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
-            "availability": "10 月 23 日收盘后已公开三季报。https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
+            "section": "2025-064 会计政策变更公告第 2 页合并调整表 20241231 列，人民币元。存货由204125849.26调整为23739608.58。",
+            "availability": "2025-10-23 收盘后公开沿用已核定三季报比较数边界。2025-10-24 三季报第 6 页同列调整后值。",
+            "comparison": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
+            "prior_date_proof": "https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
+          }
+        },
+        "oth_assets": {
+          "value": 267468215.4,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
+            "section": "2025-064 会计政策变更公告第 2 页合并调整表 20241231 列，人民币元。其他资产由87081974.72调整为267468215.40。",
+            "availability": "2025-10-23 收盘后公开沿用已核定三季报比较数边界。2025-10-24 三季报第 6 页同列调整后值。",
+            "comparison": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
+            "prior_date_proof": "https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
+          }
+        },
+        "adv_receipts": {
+          "value": 20381419.26,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
+            "section": "2025-064 会计政策变更公告第 2 页合并调整表 20241231 列，人民币元。预收款项由横线调整为20381419.26。",
+            "availability": "2025-10-23 收盘后公开沿用已核定三季报比较数边界。2025-10-24 三季报第 6 页同列调整后值。",
+            "comparison": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
+            "prior_date_proof": "https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
+          }
+        },
+        "contract_liab": {
+          "value": 1058648.34,
+          "source": {
+            "filing": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728975.PDF#page=2",
+            "section": "2025-064 会计政策变更公告第 2 页合并调整表 20241231 列，人民币元。合同负债由21440067.60调整为1058648.34。",
+            "availability": "2025-10-23 收盘后公开沿用已核定三季报比较数边界。2025-10-24 三季报第 6 页同列调整后值。",
+            "comparison": "https://static.cninfo.com.cn/finalpage/2025-10-24/1224728976.PDF#page=6",
+            "prior_date_proof": "https://www.nbd.com.cn/articles/2025-10-23/4103096.html"
           }
         }
       }

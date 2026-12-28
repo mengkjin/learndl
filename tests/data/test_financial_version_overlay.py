@@ -411,7 +411,11 @@ class FinancialVersionOverlayTest(unittest.TestCase):
         view = FinancialPIT(FinancialVersions(self.file), supplements)
         with patch.object(financial_pit, '_read', side_effect=lambda table, p: (
                 raw if table == 'balance' and p == 20250930 else pd.DataFrame())):
-            outcome, _ = view.statement('balance', 20250930, 20251206)
+            before, _ = view.statement('balance', 20250930, 20251206)
+            outcome, _ = view.statement('balance', 20250930, 20251207)
+        self.assertEqual(before.loc[(600927, 20250930), 'inventories'], 1500430000.24)
+        self.assertEqual(before.loc[(600927, 20250930), 'total_assets'], 100.)
+        self.assertEqual(outcome.loc[(600927, 20250930), 'oth_assets'], 1615080417.65)
         self.assertEqual(outcome.loc[(600927, 20250930), 'total_assets'], 100.)
         self.assertTrue(pd.isna(outcome.loc[(600927, 20250930), 'inventories']))
 

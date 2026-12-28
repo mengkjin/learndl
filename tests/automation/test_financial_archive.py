@@ -21,6 +21,8 @@ from src.ops.maintenance_jobs import financial_archive as archive
 from src.ops.maintenance_jobs.financial_conflicts import _baseline_inventory
 from src.ops.tasks.log_handoff import task_key
 
+from tests.automation.fixtures.financial_inputs import december_26_inputs
+
 __all__ = []
 
 
@@ -47,7 +49,10 @@ class ReplayArchiveTest(unittest.TestCase):
     def test_only_issuer_supplements_differ_between_accepted_snapshots(self):
         self.assertIsNotNone(fin.INDI.supplements)
         assert fin.INDI.supplements is not None
-        inputs = fin.INDI.supplements.replay_inputs()
+        current = fin.INDI.supplements.replay_inputs()
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected supplemental'):
+            archive.issuer_additions(current)
+        inputs = december_26_inputs(current)
         self.assertEqual(sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(), archive._AFTER_ISSUER)
         fields = ('bps', 'diluted2_eps', 'tangible_asset', 'invest_capital', 'roic')
         before = {k: v for k, v in inputs.items() if not k.startswith(tuple(f'indicator/{f}/920469/' for f in fields))}
