@@ -128,32 +128,17 @@ tasks:
     stages:
       versions: {revision: v1}
   - id: financial_history_replay
-    revision: financial_history_replay_v3
-    handler: src.ops.maintenance_jobs.financial_replay:run_full
+    revision: financial_history_replay_v4
+    handler: src.ops.financial_version_replay:run_managed
     after: [financial_versions]
     stages:
-      pit_review: {revision: v1}
-      inventory: {revision: v1, after: [pit_review]}
-      values: {revision: v1, after: [inventory]}
-      components: {revision: v1, after: [values]}
-      composite: {revision: v1, after: [components]}
-      exposure: {revision: v1, after: [composite]}
-      risk: {revision: v1, after: [exposure]}
-      labels: {revision: v1, after: [exposure]}
-      residuals: {revision: v1, after: [exposure]}
-      statistics: {revision: v1, after: [residuals]}
-      datablocks: {revision: v1, after: [statistics, risk, labels]}
+      publication: {revision: v1}
   - id: factorseq_stock_blocks
-    revision: factorseq_stock_daily_v1
-    handler: src.ops.maintenance_jobs.factor_sequence:build
+    revision: factorseq_stock_reviewed_v4
+    handler: src.ops.maintenance_jobs.factor_sequence:verify_stock
     after: [financial_history_replay]
     stages:
-      sources: {revision: v1}
-      blocks/fit/factorseq: {revision: v1, after: [sources]}
-      blocks/fit/factorperf: {revision: v1, after: [sources]}
-      blocks/predict/factorseq: {revision: v1, after: [blocks/fit/factorseq]}
-      blocks/predict/factorperf: {revision: v1, after: [blocks/fit/factorperf]}
-      verify: {revision: v1, after: [blocks/predict/factorseq, blocks/predict/factorperf]}
+      verify: {revision: v1}
   - id: factorseq_tracking_ready
     revision: factorseq_tracking_ready_v1
     handler: src.ops.maintenance_jobs.factor_sequence:verify

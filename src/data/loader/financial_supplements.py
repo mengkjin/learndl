@@ -252,7 +252,8 @@ class FinancialSupplements:
         excluded = self._vendor_exclusions.get((table, field))
         if not excluded:
             return rows
-        keys = pd.MultiIndex.from_frame(rows[['secid', 'end_date', 'ann_date']])
+        days = rows.ann_date if '_vendor_order' not in rows else rows['_vendor_order'].fillna(rows.ann_date)
+        keys = pd.MultiIndex.from_arrays([rows.secid, rows.end_date, days])
         return rows.loc[rows['_flag'].eq(_UPDATE_FLAG) | ~keys.isin(list(excluded))]
 
     def issuer_transition(self, secid: int, period: int) -> tuple[int, int, int] | None:

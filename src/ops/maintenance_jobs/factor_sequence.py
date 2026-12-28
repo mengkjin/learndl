@@ -1,7 +1,7 @@
 """Publish the standard stock and performance histories after financial replay."""
 from __future__ import annotations
 
-__all__ = ['build', 'verify']
+__all__ = ['build', 'verify', 'verify_stock']
 
 import sqlite3
 from contextlib import closing
@@ -152,3 +152,8 @@ def build(guard, _slot: float, *, allow_repair: bool = True) -> tuple[str, str]:
 
 def verify(guard, _slot: float) -> tuple[str, str]:
     return _run(guard, _READY, KEYS)
+
+
+def verify_stock(guard, _slot: float) -> tuple[str, str]:
+    """Verify published stock sequence blocks without rebuilding them."""
+    return _run(guard, 'factorseq_stock_reviewed_v4', KEYS[:2])

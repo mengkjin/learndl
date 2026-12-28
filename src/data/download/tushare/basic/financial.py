@@ -13,7 +13,7 @@ from src.proj.db.io.vendor_versions import LEGACY_ROW, observed_rows
 
 from .core import TS
 from .fetcher import TushareIterateFetcher
-from .financial_history import preserve_change
+from .financial_history import IndicatorImportPending, indicator_import_pending, preserve_change, report_revision
 from .financial_store import financial_issuer_aliases, invalid_filing_dates, record_snapshot
 
 __all__ = ['APIS', 'INDICATOR_FIELDS', 'fetch_period', 'publish_period', 'coverage_issues']
@@ -168,6 +168,12 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
                 return False
         stored = Load.df(path, key_column=None) if path.exists() else pd.DataFrame()
         old = observed_rows(stored)
+        if table == 'indicator' and not frame.empty and indicator_import_pending(period):
+            downloaded = pd.Timestamp.now(tz='UTC')
+            receipt = preserve_change(table, period, old, frame, source='pending', cutoff=CALENDAR.today(),
+                                      downloaded_at=downloaded)
+            report_revision(receipt, table, old, frame, status='pending', history=stored)
+            raise IndicatorImportPending(f'{label}: archived pending the pinned indicator import')
         if frame.empty:
             if not old.empty or expected is not None or (table in _CORE and period <= CALENDAR.today(-120)):
                 raise ValueError(f'{label}: empty response, preserving stored period')
@@ -199,14 +205,18 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
             issues.append(f'vendor rows decreased {len(old)} -> {len(frame)}')
         if issues:
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
-        outcome = record_snapshot(table, stored, frame, pd.Timestamp.now(tz='UTC'), financial_issuer_aliases())
+        downloaded = pd.Timestamp.now(tz='UTC')
+        outcome = record_snapshot(table, stored, frame, downloaded, financial_issuer_aliases())
         if outcome is None:
             return True
+        receipt = None
+        fresh = frame.drop(columns=LEGACY_ROW, errors='ignore')
         if table in _CORE and (outcome.added or outcome.disappeared):
-            preserve_change(table, period, old, frame.drop(columns=LEGACY_ROW, errors='ignore'),
-                            source='versions', cutoff=CALENDAR.today())
+            receipt = preserve_change(table, period, old, fresh, source='versions', cutoff=CALENDAR.today(),
+                                      downloaded_at=downloaded)
         if not DB.save(outcome.rows, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
+        report_revision(receipt, table, old, fresh, status='published', history=stored)
         if invalid.any():
             axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
             sample = frame.loc[invalid, ['secid', axis]].head(5).values.tolist()

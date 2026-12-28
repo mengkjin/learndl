@@ -5,12 +5,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import pandas as pd
 
 from src.data.download.tushare.basic import financial, financial_history as history
 from src.data.download.tushare.basic.financial_candidates import candidate_changes
-from src.proj import DB, PATH
+from src.proj import DB, PATH, Proj
 from src.proj.db import Load, Save
 from src.proj.db.io.vendor_versions import observed_rows
 
@@ -18,6 +19,23 @@ __all__ = []
 
 
 class CandidateTest(unittest.TestCase):
+    def test_daily_package_includes_nonfirst_rows_with_full_prior_and_current_evidence(self):
+        prior = self.first.iloc[[0]].copy()
+        after = prior.assign(ann_date='20180322', eps=4.)
+        first = after.assign(secid=999, ts_code='000999.SZ')
+        updated = pd.concat([prior, after, first], ignore_index=True)
+        with patch.object(Proj.email_attachments, 'append') as attach:
+            with history.daily_revision_report(20180322):
+                receipt = history.preserve_change('indicator', 20171231, prior, updated,
+                                                  source='versions', cutoff=20180322)
+                history.report_revision(receipt, 'indicator', prior, updated, status='published')
+            path = attach.call_args.args[0]
+        with ZipFile(path) as bundle:
+            payload = pd.read_json(bundle.open('manifest.json')).iloc[0]
+            self.assertEqual(payload.status, 'published')
+            current = pd.read_feather(bundle.open('001-after.feather'))
+            self.assertEqual(current.secid.tolist(), [prior.secid.iloc[0]] * 2)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(history, '_root', return_value=self.root))

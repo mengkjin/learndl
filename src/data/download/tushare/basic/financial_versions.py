@@ -16,7 +16,7 @@ from src.shared.file_ops import atomic_json
 
 from .fetcher import TushareIterateFetcher
 from .financial import APIS, INDICATOR_FIELDS, fetch_period, publish_period
-from .financial_history import audit_period, preserve_change, row_hashes, snapshot_identity
+from .financial_history import IndicatorImportPending, audit_period, row_hashes
 
 __all__ = ['STATEMENTS', 'fetch_snapshot', 'refresh_disclosures']
 
@@ -103,31 +103,6 @@ def _matches(table: str, frame: pd.DataFrame, events: pd.DataFrame) -> bool:
     return len(actual) == len(events) and sorted(row_hashes(actual)) == sorted(row_hashes(events))
 
 
-def _capture_indicator(period: int, events: pd.DataFrame, request: _Request, cutoff: int) -> bool:
-    """Archive verified historical differences without invalidating in-flight replay receipts."""
-    path = DB.DBPath('financial', 'indicator').path_exact(period)
-    with output_lock(path):
-        before = snapshot_identity(path)
-        stored = observed_rows(Load.df(path, key_column=None)) if before else pd.DataFrame()
-        if _matches('indicator', stored, events):
-            return False
-    frame = fetch_snapshot('indicator', period, request)
-    if not _matches('indicator', frame, events):
-        raise ValueError(f'indicator/{period}: report period inconsistent with announcement feed')
-    # A complete snapshot can also remove an earlier version or silently
-    # change other issuers. Only the regular period writer publishes live data.
-    with output_lock(path):
-        if snapshot_identity(path) != before:
-            raise RuntimeError(f'indicator/{period}: changed during announcement refresh')
-        days = tuple(sorted(set(map(int, events.ann_date))))
-        receipt = preserve_change('indicator', period, stored, frame, source='pending',
-                                  cutoff=cutoff, event_days=days)
-        if not receipt:
-            raise RuntimeError(f'indicator/{period}: missing historical version evidence')
-    Logger.warning(f'Financial indicator history pending review {period}: {receipt}')
-    return True
-
-
 def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -> bool:
     path = DB.DBPath('financial', table).path_exact(period)
     before = path.stat() if path.exists() else None
@@ -137,6 +112,8 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
         stored = observed_rows(Load.df(path, key_column=None))
         matching = _matches(table, stored, events)
         if matching:
+            if table == 'indicator':
+                return False
             # A type 5 row can arrive later than its corresponding type 1 restatement.
             revised = events.loc[events.ann_date.astype(str).lt(events.f_ann_date.astype(str))]
             originals = stored.loc[stored.report_type.astype(str).eq('5')]
@@ -178,19 +155,22 @@ def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: P
             pages = [_events(table, int((start + timedelta(days=i)).strftime('%Y%m%d')), request)
                      for i in range((stop - start).days + 1)]
             groups = [p for p in pages if not p.empty]
+            pending = False
             if groups:
                 # Concatenation would silently turn an absent column into a blank.
                 if any(set(page) != set(groups[0]) for page in groups[1:]):
                     raise ValueError(f'{table}/{start}-{stop}: inconsistent disclosure columns')
                 for period, events in pd.concat(groups, ignore_index=True).groupby('end_date'):
-                    if table == 'indicator':
-                        changed += int(_capture_indicator(int(str(period)), events, request, cutoff))
-                    else:
+                    try:
                         changed += int(_refresh(table, int(str(period)), events, request))
+                    except IndicatorImportPending as exc:
+                        Logger.info(str(exc))
+                        pending = True
+            if pending:
+                break
             atomic_json(cursor, {'through': int(stop.strftime('%Y%m%d'))})
             start = stop + timedelta(days=1)
-    action = 'staged for review' if table == 'indicator' else 'refreshed'
-    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, {action} {changed} periods')
+    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, refreshed {changed} periods')
     if audit:
         try:
             audit_period(table, cutoff, lambda period: fetch_snapshot(table, period, request, keep_originals=True)

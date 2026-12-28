@@ -14,7 +14,9 @@ from src.data.loader import financial_data as fin
 from src.data.loader import financial_pit
 from src.data.loader.financial_pit import FinancialPIT
 from src.data.loader.financial_supplements import FinancialSupplements
-from src.data.loader.financial_versions import FinancialVersions, active_financial_versions, canonical_dates, source_row_digest
+from src.data.loader.financial_versions import (
+    FinancialVersions, active_financial_versions, canonical_dates, exclude_vendor_versions, source_row_digest,
+)
 from src.ops.financial_version_replay import ReplayDifference, verify_disclosure_boundaries
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, version_columns
 
@@ -22,6 +24,33 @@ __all__ = []
 
 
 class FinancialVersionOverlayTest(unittest.TestCase):
+    def test_legacy_availability_does_not_break_active_same_disclosure_ties(self):
+        rows = pd.DataFrame({'secid': [1, 1], 'end_date': [20251231, 20251231],
+                             'ann_date': [20260420, 20260420], '_vendor_order': [20260420, 20260420],
+                             'available_date': [20260420, 20260422], '_flag': [1, 1], 'eps': [1., 2.]})
+        self.assertEqual(len(fin._latest_filings(rows, 20260421)[1]), 1)
+        self.assertEqual(len(fin._latest_filings(rows, 20260422)[1]), 2)
+
+    def test_exact_exclusion_keeps_old_peer_and_allows_later_legal_versions(self):
+        prior = self.raw.iloc[[0]].assign(bps=2.)
+        bad = prior.assign(bps=999.)
+        corrected = prior.assign(bps=3.)
+        day = int(prior.ann_date.iloc[0])
+        issuer = int(prior.secid.iloc[0])
+        rules = {('indicator', self.period): {(issuer, day): {source_row_digest(bad.iloc[0].to_dict())}}}
+        first = version_columns(pd.concat([prior, bad, bad, corrected], ignore_index=True))
+        first[AVAILABLE_FROM] = pd.array([None, 20200908, 20200910, 20200912], dtype='Int64')
+        first[REPLACED_FROM] = pd.array([20200908, 20200910, 20200912, None], dtype='Int64')
+        with patch('src.data.loader.financial_versions.vendor_exclusions', return_value=rules):
+            visible = exclude_vendor_versions(first, 'indicator', self.period)
+            self.assertEqual(visible.bps.tolist(), [2., 3.])
+            self.assertEqual(visible[REPLACED_FROM].iloc[0], 20200912)
+            before, _ = self.resolve(first, [], 20200910)
+            after, _ = self.resolve(first, [], 20200912)
+            self.assertEqual(before.bps.tolist(), [2.])
+            self.assertEqual(after.bps.tolist(), [3.])
+        self.assertEqual(first.bps.tolist(), [2., 999., 999., 3.])
+
     def setUp(self):
         self.file = Path(self.enterContext(TemporaryDirectory())) / 'versions.feather'
         self.period = 20200630

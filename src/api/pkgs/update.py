@@ -49,10 +49,11 @@ class UpdateAPI:
             DiskTTLCache.manual_expire('daily_update')
             record_entry.put(CALENDAR.update_to())
         from src.data.crawler.announcement.recovery import daily_recovery
+        from src.data.download.tushare.basic.financial_history import daily_revision_report
         from src.data.download.tushare.basic.financial_store import daily_financial_download
 
         with daily_recovery():
-            with daily_financial_download(CALENDAR.update_to()):
+            with daily_financial_download(CALENDAR.update_to()), daily_revision_report(CALENDAR.update_to()):
                 DataAPI.update()
             cls._after_data_update()
 

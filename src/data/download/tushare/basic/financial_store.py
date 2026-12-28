@@ -183,6 +183,8 @@ def record_snapshot(table: str, stored: pd.DataFrame, fetched: pd.DataFrame, obs
         if not current.empty:
             issuers = _known_issuers(added, aliases)
             known = issuers.notna() & issuers.isin(_known_issuers(current, aliases).dropna())
+            if table == 'indicator':
+                known = issuers.notna()
             added.loc[known, AVAILABLE_FROM] = from_day
     if confirmed_scope is not None:
         replaced = removed.index[_in_scope(removed, confirmed_scope)]

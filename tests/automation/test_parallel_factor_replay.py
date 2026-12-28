@@ -36,8 +36,7 @@ class DatePartitionTest(TestCase):
         guard = Checkpoint()
         guard.acquired = True
         job = next(j for j in _continuous() if j.identity == 'financial_history_replay')
-        self.assertEqual(job.revision, financial_archive.REPLAY_REVISION)
-        self.assertEqual(job.revision, 'financial_history_replay_v3')
+        self.assertEqual(job.revision, 'financial_history_replay_v4')
         reports = Mock(job=job)
         guard.stage_reports = reports
         guard.position.update(task=job.identity, stage='values')
@@ -57,6 +56,8 @@ class DatePartitionTest(TestCase):
             self.assertEqual(factor_replay.worker_limit(guard, 'financial', 200), 1)
             guard.stage_reports = None
             self.assertEqual(factor_replay.worker_limit(guard, 'formula', 200), 1)
+            guard.factor_replay_job = job.key
+            self.assertEqual(factor_replay.worker_limit(guard, 'financial', 200), 4)
 
     def test_admission_rejects_drift_or_unverified_checkout(self):
         with (patch.dict(os.environ, LEARNDL_MANAGED_RUN='test'),

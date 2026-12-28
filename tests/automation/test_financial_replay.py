@@ -28,7 +28,7 @@ class ReplayTest(unittest.TestCase):
         old.mkdir(parents=True)
         previous = old / 'progress.sqlite'
         previous.write_bytes(b'retired ledger must not be opened')
-        task = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        task = next(j for j in _continuous() if j.identity == 'financial_history_replay')._replace(revision=job._FULL_REVISION)
         guard = SimpleNamespace(stage_reports=SimpleNamespace(job=task))
         seen = []
 
@@ -172,20 +172,16 @@ class ReplayTest(unittest.TestCase):
         self.assertTrue(by_id['financial_replay'].handler.endswith(':retired'))
         with patch.object(job, '_run', side_effect=AssertionError):
             self.assertEqual(job.retired(self.guard, 0.)[0], 'complete')
-        self.assertEqual(by_id['financial_history_replay'].revision, job._FULL_REVISION)
-        self.assertTrue(by_id['financial_history_replay'].handler.endswith(':run_full'))
+        self.assertEqual(by_id['financial_history_replay'].revision, job.REVIEWED_REPLAY)
+        self.assertTrue(by_id['financial_history_replay'].handler.endswith(':run_managed'))
+        self.assertTrue(by_id['factorseq_stock_blocks'].handler.endswith(':verify_stock'))
         self.assertNotIn(job._FULL_REVISION, (job._REVISION, job._HISTORY_REVISION))
         old_stages = by_id['financial_replay'].stages or {}
         new_stages = by_id['financial_history_replay'].stages or {}
         self.assertEqual(old_stages['income_review']['revision'], 'v4')
         self.assertEqual(old_stages['values']['revision'], 'v1')
         self.assertEqual(old_stages['handoff']['after'], ['exposure'])
-        self.assertEqual(new_stages['pit_review']['revision'], 'v1')
-        self.assertFalse({'fcfe_values', 'income_review', 'pit_focus', 'handoff'}.intersection(new_stages))
-        self.assertEqual(new_stages['inventory']['after'], ['pit_review'])
-        self.assertEqual(new_stages['values']['after'], ['inventory'])
-        self.assertEqual(new_stages['components']['after'], ['values'])
-        self.assertEqual(new_stages['datablocks']['after'], ['labels', 'risk', 'statistics'])
+        self.assertEqual(set(new_stages), {'publication'})
         self.assertLessEqual(set(job._REVIEWED_START), set().union(*job._groups(False).values()))
 
     def test_only_original_run_enters_strict_policy_and_resets_on_pause(self):
@@ -1060,7 +1056,7 @@ class ReplayTest(unittest.TestCase):
         guard = job.Checkpoint()
         name = 'mom_aog'
         days = [20251205, 20251208]
-        active = next(j for j in _continuous() if j.identity == 'financial_history_replay')
+        active = next(j for j in _continuous() if j.identity == 'financial_history_replay')._replace(revision=job._FULL_REVISION)
         guard.position.update(task=active.identity, stage='residuals')
         reports = Mock(job=active)
         guard.stage_reports = reports

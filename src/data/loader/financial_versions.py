@@ -14,10 +14,11 @@ import re
 import pandas as pd
 
 from src.proj import Logger, PATH
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM
 
 __all__ = [
     'FinancialVersions', 'active_financial_versions', 'canonical_dates', 'source_row_digest',
-    'verified_replay_mounts', 'without_financial_versions',
+    'verified_replay_mounts', 'without_financial_versions', 'exclude_vendor_versions', 'vendor_exclusions',
 ]
 
 _TABLES = frozenset(('income', 'balance', 'cashflow', 'indicator'))
@@ -60,6 +61,67 @@ def canonical_dates(rows: pd.DataFrame, source_date: str, *, periods: pd.Series 
 
 def _day(value: object) -> date:
     return date.fromisoformat(str(value))
+
+
+@lru_cache(maxsize=1)
+def vendor_exclusions() -> dict[tuple[str, int], dict[tuple[int, int], set[str]]]:
+    """Load confirmed whole-row exclusions shared by legacy and reviewed PIT."""
+    path = PATH.resource / 'default_data' / 'supplement' / 'financial' / 'exclusions.csv'
+    result: dict[tuple[str, int], dict[tuple[int, int], set[str]]] = {}
+    for table, issuer, period, day, digest, evidence in pd.read_csv(path, keep_default_na=False).itertuples(
+            index=False, name=None):
+        if (table not in _TABLES or issuer < 0 or _day(day) < _day(period)
+                or not _DIGEST.fullmatch(digest) or not evidence.strip()):
+            raise ValueError(f'Invalid financial exclusion: {table}/{issuer}/{period}/{day}')
+        digests = result.setdefault((table, period), {}).setdefault((issuer, day), set())
+        if digest in digests:
+            raise ValueError(f'Duplicate financial exclusion: {table}/{issuer}/{period}/{day}/{digest}')
+        digests.add(digest)
+    return result
+
+
+def exclude_vendor_versions(rows: pd.DataFrame, table: str, period: int) -> pd.DataFrame:
+    """Remove confirmed bad payloads and preserve the history they displaced."""
+    rules = vendor_exclusions().get((table, period))
+    if not rules or rows.empty:
+        return rows
+    axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
+    source_days = pd.to_numeric(rows[axis], errors='coerce')
+    removed = []
+    expiry = {}
+    quarantined = []
+    for (issuer, day), digests in rules.items():
+        peers = rows.loc[rows.secid.eq(issuer) & source_days.eq(day)]
+        if peers.empty:
+            continue
+        signed = peers.apply(lambda row: source_row_digest(row.to_dict()), axis=1)
+        bad = peers.loc[signed.isin(digests)]
+        removed.extend(bad.index)
+        if bad.empty:
+            continue
+        available = pd.to_numeric(bad[AVAILABLE_FROM], errors='coerce') if AVAILABLE_FROM in bad else pd.Series([day])
+        quarantined.append((int(issuer), int(period), int(day), int(available.fillna(day).clip(lower=day).min())))
+        if AVAILABLE_FROM not in peers:
+            continue
+        good = peers.loc[~peers.index.isin(bad.index)]
+        axes = [field for field in ('report_type', 'comp_type', 'end_type') if field in peers]
+        for _, row in bad.iterrows():
+            starts = row[AVAILABLE_FROM]
+            if pd.isna(starts):
+                continue
+            same = good.loc[good[axes].astype('string').fillna('').eq(
+                row[axes].astype('string').fillna('')).all(axis=1)]
+            if same[AVAILABLE_FROM].eq(starts).any():
+                continue
+            next_day = same.loc[same[AVAILABLE_FROM].gt(starts), AVAILABLE_FROM].min()
+            expiry.update(dict.fromkeys(same.index[same[REPLACED_FROM].eq(starts).fillna(False)], next_day))
+    if not removed:
+        return rows
+    result = rows.drop(index=removed)
+    if expiry:
+        result.loc[list(expiry), REPLACED_FROM] = pd.Series(expiry)
+    result.attrs['confirmed_exclusions'] = tuple(quarantined)
+    return result
 
 
 class FinancialVersions:

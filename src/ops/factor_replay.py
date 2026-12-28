@@ -89,9 +89,10 @@ def _settings(guard: Checkpoint) -> dict:
     """Apply the exact job revision's overrides at admission and on pool resizing."""
     settings = MACHINE.preference('factor', 'maintenance_replay', default={})
     reports = guard.stage_reports
-    if reports is None or reports.job.identity != guard.position.get('task'):
-        return settings
-    return settings | settings.get('jobs', {}).get(reports.job.key, {})
+    key = guard.factor_replay_job
+    if reports is not None and reports.job.identity == guard.position.get('task'):
+        key = reports.job.key
+    return settings | settings.get('jobs', {}).get(key, {})
 
 
 def _training_active() -> bool:

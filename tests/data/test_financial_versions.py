@@ -80,15 +80,7 @@ class VersionsTest(unittest.TestCase):
               patch.object(history, '_root', return_value=self.root), patch.object(DB, 'save', side_effect=save) as publish):
             self.assertEqual(versions.refresh_disclosures('indicator', 20261030, request, cursor=self.cursor), 1)
             self.assertEqual(PATH.read_json(self.cursor), {'through': 20261030})
-            publish.assert_not_called()
-            self.assertEqual(Load.df(self.path).eps.tolist(), [1., 9.])
-            pending, = (self.root / 'pending').rglob('*.json')
-            self.assertEqual(PATH.read_json(pending)['event_days'], [20261030])
-            self.assertEqual(Load.df(pending.parent / 'before.feather').eps.tolist(), [1., 9.])
-            self.assertEqual(PATH.read_json(pending)['added'], 3)
-            self.assertEqual(Load.df(pending.parent / 'after.feather').eps.iloc[-1], 8.)
-            # Normal publication retains the old and new rows in the same period.
-            self.assertTrue(versions.publish_period('indicator', 20250630, fresh.assign(secid=[300600, 300600, 300601])))
+            publish.assert_called_once()
             stored = Load.df(self.path)
             snapshot = observed_rows(stored)
             self.assertEqual(snapshot.ann_date.tolist(), ['20261030', '20261030', '20250825'])
@@ -118,11 +110,18 @@ class VersionsTest(unittest.TestCase):
                                    update_flag='1', eps=1., fcfe=None, fcff=3.)])
         later = first.assign(ann_date='20261029', roic=None)
         with (patch.object(versions, '_events', side_effect=[first, later, later.iloc[:0]]),
-              patch.object(versions, '_capture_indicator') as capture):
+              patch.object(versions, '_refresh') as capture):
             with self.assertRaisesRegex(ValueError, 'inconsistent disclosure columns'):
                 versions.refresh_disclosures('indicator', 20261030, Mock(), cursor=self.cursor)
             capture.assert_not_called()
             self.assertEqual(PATH.read_json(self.cursor), {'start': 20261028})
+
+    def test_unpublished_indicator_keeps_the_disclosure_cursor_open(self):
+        event = pd.DataFrame([{'end_date': 20250630}])
+        with (patch.object(versions, '_events', return_value=event),
+              patch.object(versions, '_refresh', side_effect=history.IndicatorImportPending)):
+            self.assertEqual(versions.refresh_disclosures('indicator', 20261030, Mock(), cursor=self.cursor), 0)
+        self.assertEqual(PATH.read_json(self.cursor), {'start': 20261028})
 
     def test_repeated_changes_keep_each_observation_and_distinct_snapshot_sizes(self):
         other = self.current.assign(ts_code='000002.SZ')

@@ -13,7 +13,7 @@ import pandas as pd
 from src.proj import DB
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
-from .financial_versions import FinancialVersions, canonical_dates, source_row_digest
+from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
 
 if TYPE_CHECKING:
     from .financial_supplements import FinancialSupplements
@@ -148,7 +148,8 @@ def _filing_event_days(period: int, *, issuers: set[int] | None = None) -> set[i
 def statement_history(table: str, period: int, versions: FinancialVersions,
                       supplements: FinancialSupplements | None) -> pd.DataFrame:
     """Prepare source rows, publication dates, and compatible recovered filings."""
-    raw = _raw(table, period)
+    raw = exclude_vendor_versions(_raw(table, period), table, period)
+    exclusions = raw.attrs.get('confirmed_exclusions', ())
     axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
     if supplements is not None:
         raw = supplements.append(table, period, raw)
@@ -173,6 +174,8 @@ def statement_history(table: str, period: int, versions: FinancialVersions,
         match &= pd.to_numeric(rows.update_flag, errors='coerce').ne(99)
         rows = rows.assign(_version_issuer=issuers, _vendor_digest=pd.Series(pd.NA, index=rows.index, dtype='string'))
         rows.loc[match, '_vendor_digest'] = [source_row_digest(record) for record in raw.loc[rows.index[match]].to_dict('records')]
+    if exclusions:
+        rows.attrs['confirmed_exclusions'] = exclusions
     if supplements is None or supplements.recovered is None:
         return rows.reset_index(drop=True)
     recovered = supplements.recovered.filings(table, (period,))
@@ -184,7 +187,11 @@ def statement_history(table: str, period: int, versions: FinancialVersions,
         first = supplements.alias(rows[[*_KEYS, 'available_date']], 99991231).groupby('secid').available_date.min()
         code = supplements.alias(extra[_KEYS], 99991231).secid
         extra = extra.loc[extra.available_date.lt(code.map(first).fillna(99991231))]
-    return pd.concat([rows, extra], ignore_index=True) if not extra.empty else rows.reset_index(drop=True)
+    if not extra.empty:
+        events = rows.attrs.get('confirmed_exclusions', ())
+        rows = pd.concat([rows, extra], ignore_index=True)
+        rows.attrs['confirmed_exclusions'] = events
+    return rows.reset_index(drop=True)
 
 
 def _history_identity(row: dict) -> int | tuple[int, int, int]:
@@ -257,11 +264,13 @@ class FinancialPIT:
                                                         for row in live.loc[reviewed].to_dict('records')]
             live = live.drop(columns='_history_row', errors='ignore')
             represented = set(live['_version_issuer'].dropna())
+            quarantined = (*approved.attrs.get('quarantined_versions', ()),
+                           *prepared.attrs.get('confirmed_exclusions', ()))
             missing = [dict(secid=code, end_date=period, _version_issuer=code, _vendor_day=vendor,
                             available_date=available, update_flag=99, date_quality='quarantined',
                             _whole_withdrawn=True)
-                       for code, period, vendor, available in approved.attrs.get('quarantined_versions', ())
-                       if code not in represented]
+                       for code, period, vendor, available in quarantined
+                       if code not in represented and available <= asof]
             if missing:
                 live = pd.concat([live, pd.DataFrame(missing)], ignore_index=True)
                 live.attrs.update(approved.attrs)

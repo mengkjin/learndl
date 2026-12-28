@@ -286,6 +286,7 @@ class Checkpoint:
         self.lease_generation = 0
         self.work_progress: WorkProgress | None = None
         self.stage_reports: StageReports | None = None
+        self.factor_replay_job: str | None = None
         self.last_replay_report = float('-inf')
 
     def __call__(self, **position):

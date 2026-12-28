@@ -40,7 +40,7 @@ from .financial_handoff import HandoffScope, ReplayHandoff, publication_order
 from .financial_indicators import ReplayUniverseError, _repair
 from .financial_pit import _model_dates, _publish, _repair_dates
 
-__all__ = ['retired', 'run_full', 'run', 'run_history', 'run_reviewed']
+__all__ = ['retired', 'run_full', 'run', 'run_history', 'run_reviewed', 'formula_carry_identity']
 
 _REVISION = 'financial_replay_v1'
 _HISTORY_REVISION = 'financial_history_replay_v1'
@@ -155,22 +155,32 @@ def _full_inventory(ledger: Repair) -> None:
     # stages were retired, so collect those obligations from the producer,
     # without consulting either old financial replay. FCFE is replayed in full.
     stats, blocks = _formula_pending(ledger.guard, False, phase='inventory')
+    from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+    if isinstance(ledger.guard, _IsolatedCheckpoint):
+        ledger.guard.verify_formula_carry(formula_carry_identity(through, stats, blocks))
     ledger.mark('scope', 'manifest', {'through': through, 'groups': groups, 'values': values,
                                       'pending_stats': stats, 'pending_blocks': blocks,
                                       'gaps': gaps, 'unpublished': absent})
     detail = (f'Full financial inventory through {through}: {len(values)} factors, '
               f'{sum(map(len, values.values()))} factor dates, {sum(map(len, gaps.values()))} interior gaps, '
-              f'no history: {absent}. See inventory receipts for dates and unavailable trading inputs.')
+              f'{len(stats)} carried formula statistics and {len(blocks)} block classes, no history: {absent}. '
+              'See inventory receipts for dates and unavailable trading inputs.')
     Logger.info(detail, vb_level=0)
     progress(ledger.guard, len(values), detail)
 
 
-def _formula_pending(guard, recovery, *, phase='values'):
+def _formula_pending(guard, recovery, *, phase='values', source: Path | None = None):
     """Carry outstanding v2 work, using the extension's own inventory when available."""
     first, last = bounds(guard, 0, 99991231)
-    path = PATH.local / MACHINE.name / 'stock_factor_formulas_v1' / 'progress-v2.sqlite'
+    from src.ops.financial_version_replay import _IsolatedCheckpoint
+
+    path = source or (guard.formula_ledger if isinstance(guard, _IsolatedCheckpoint)
+                      else PATH.local / MACHINE.name / 'stock_factor_formulas_v1' / 'progress-v2.sqlite')
     stats, blocks = {}, {}
     if not path.is_file():
+        if source is not None or isinstance(guard, _IsolatedCheckpoint):
+            raise RuntimeError('Reviewed replay is missing the frozen formula ledger')
         return stats, blocks
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         def read(key, item):
@@ -205,6 +215,24 @@ def _formula_pending(guard, recovery, *, phase='values'):
                 if factor.category1 == key:
                     blocks.setdefault(f'{frame}/{key}', set()).update(selected)
     return stats, {key: sorted(days) for key, days in blocks.items()}
+
+
+def formula_carry_identity(through: int, stats=None, blocks=None, *, source: Path | None = None) -> dict:
+    """Bind the carried scope to the stored statistics and the readable fit/predict dates."""
+    if stats is None or blocks is None:
+        stats, blocks = _formula_pending(lambda **_: None, False, source=source)
+    available = {}
+    for item, days in blocks.items():
+        frame, key = item.split('/')
+        if frame not in _FRAMES:
+            raise ValueError(item)
+        path = DataBlock.path_preprocess(key, frame)
+        available[item] = sorted(set(days).intersection(
+            int(day) for day in DataBlock.preprocess_dates(key, frame) if day <= through)) if path.is_dir() else []
+    plan = {'through': through, 'statistics': stats, 'blocks': available}
+    return {'statistics_factors': len(stats), 'block_classes': len(blocks),
+            'block_dates': sum(map(len, available.values())),
+            'sha256': sha256(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
 
 
 def _freeze(guard, recovery, *, inherit_legacy=True):

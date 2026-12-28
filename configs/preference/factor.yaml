@@ -28,6 +28,9 @@ maintenance_replay:
     financial_history_replay/financial_history_replay_v3:
       enabled: true
       max_workers_during_training: 4
+    financial_history_replay/financial_history_replay_v4:
+      enabled: true
+      max_workers_during_training: 4
   profiles:
     financial: 4
     formula: 4

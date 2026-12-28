@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from collections.abc import Callable
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import date, timedelta
 from functools import lru_cache
 from hashlib import file_digest, sha256
@@ -23,14 +26,14 @@ import portalocker
 
 from src.data.loader.financial_pit import FinancialPIT, financial_pit_cache
 from src.ops.scheduling.autofix_sandbox import preflight
-from src.ops.scheduling.data_maintenance import Checkpoint
+from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield
 from src.proj import DB, Logger, PATH
 from src.proj.db.io.mmap import isolated_mmap_publication
 from src.shared.file_ops import atomic_bytes
 
 __all__ = [
     'REVIEWED_REPLAY', 'ReplayDifference', 'check_factor_difference', 'check_pit_conflict',
-    'financial_snapshot_digest', 'verify_disclosure_boundaries', 'main',
+    'financial_snapshot_digest', 'verify_disclosure_boundaries', 'run_managed', 'main',
 ]
 
 REVIEWED_REPLAY = 'financial_history_replay_v4'
@@ -41,6 +44,9 @@ _CORE_TABLES = ('income', 'balance', 'cashflow', 'indicator')
 _AUX_TABLES = ('dividend', 'disclosure', 'mainbz', 'forecast', 'express')
 _LAYERS = ('data', 'interim', 'results')
 _GENERATION_DIRS = tuple(f'{layer}-{part}' for layer in _LAYERS for part in ('upper', 'work')) + ('runtime', 'logs')
+_FORMULA_LEDGER = 'formula.sqlite'
+_DEFERRED = 75
+_VALIDATION_PROGRESS: ContextVar[Callable[[str], None] | None] = ContextVar('financial_validation_progress', default=None)
 
 
 class ReplayDifference(RuntimeError):
@@ -77,6 +83,8 @@ def financial_snapshot_digest() -> str:
         if not paths and table in _CORE_TABLES:
             raise ReplayDifference(f'Frozen financial source has no {table} partitions')
         for path in paths:
+            if progress := _VALIDATION_PROGRESS.get():
+                progress(f'{table}/{path.name}')
             if path.is_symlink() or path.parent.is_symlink():
                 raise ReplayDifference(f'Unexpected link in frozen financial source: {path}')
             before = path.stat()
@@ -175,6 +183,8 @@ def _verify_publications(root: Path, db: sqlite3.Connection, *, resume: bool = F
     try:
         recovered = []
         for path, receipt, pending in db.execute('SELECT path, receipt, pending FROM publications'):
+            if progress := _VALIDATION_PROGRESS.get():
+                progress(path)
             contents = _publication_contents(root / path)
             if pending is None:
                 if contents != json.loads(receipt):
@@ -239,6 +249,15 @@ class _IsolatedCheckpoint(Checkpoint):
         super().__init__()
         self.root = root
         self.admission = admission
+        self.formula_ledger = root / _FORMULA_LEDGER
+        self.factor_replay_job = f'financial_history_replay/{REVIEWED_REPLAY}'
+
+    def verify_formula_carry(self, actual: dict) -> None:
+        """Require the declared scope even when the overlay is missing baseline files."""
+        expected = _policy(self.root).get('formula_carry')
+        if expected != actual:
+            raise ReplayDifference(f'Frozen formula carry differs from the reviewed scope: {actual} != {expected}')
+        atomic_bytes(self.root / 'formula-carry.json', json.dumps(actual).encode())
 
     def record_publication(self, path: Path, staged: Path | None = None) -> None:
         relative = _upper_path(path)
@@ -280,8 +299,10 @@ class _IsolatedCheckpoint(Checkpoint):
                                            (json.dumps(installed['after']), relative))
 
     def __call__(self, **position):
-        if self.parallel_drain_requested():
+        if (self.root / 'stop').exists():
             raise ReplayDifference('Stop marker set for financial replay')
+        if (self.root / 'yield').exists():
+            raise MaintenanceYield('Priority work requested an isolated replay checkpoint')
         if not self.acquired:
             self.gate.acquire()
             self.acquired = True
@@ -302,7 +323,7 @@ class _IsolatedCheckpoint(Checkpoint):
         self.position['factor_replay_activity'] = {'workers': workers, 'events': events}
 
     def parallel_drain_requested(self) -> bool:
-        return (self.root / 'stop').exists()
+        return (self.root / 'stop').exists() or (self.root / 'yield').exists()
 
 
 def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
@@ -311,6 +332,8 @@ def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
     for entry in view.versions.records.to_dict('records'):
         table, period, issuer = str(entry['table']), int(entry['end_date']), int(entry['secid'])
         vendor, effective = int(entry['vendor_date']), int(entry['available_date'])
+        if progress := _VALIDATION_PROGRESS.get():
+            progress(f'{table}/{issuer}/{period}/{vendor}')
         day = int(entry['eligible_from'])
         key = (issuer, period, vendor, effective)
         chosen, _ = view.statement(table, period, day)
@@ -352,6 +375,8 @@ def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
                 visible = view.observations(table, period, boundary)
                 wrong = (visible['_version_issuer'].eq(issuer) & visible['_vendor_day'].eq(vendor)
                          & visible['_vendor_digest'].notna())
+                if entry['operation'] == 'exclude':
+                    wrong &= visible['_vendor_digest'].isin(str(entry['candidates']).split('|'))
                 if entry['operation'] == 'move':
                     wrong &= visible['_vendor_digest'].eq(entry['selected']).fillna(False)
                 if wrong.any():
@@ -367,10 +392,35 @@ def verify_disclosure_boundaries(view: FinancialPIT) -> list[dict]:
     return receipts
 
 
+def _verify_indicator_import(root: Path) -> str:
+    """Check the frozen vendor versions and their knowledge boundaries against the patch receipts."""
+    from src.data.download.tushare.basic.financial_history import indicator_import_receipts
+    from src.data.loader.financial_versions import source_row_digest
+    from src.proj.db.io.vendor_versions import AVAILABLE_FROM, DOWNLOADED_AT
+
+    digest = sha256()
+    for source in indicator_import_receipts():
+        period = int(source.stem.removeprefix('indicator-'))
+        if progress := _VALIDATION_PROGRESS.get():
+            progress(f'indicator-import/{period}')
+        receipt = root / 'indicator-imports' / source.name
+        payload = receipt.read_bytes()
+        approved = json.loads(payload)
+        rows = DB.load('financial', 'indicator', period, vendor_history=True, check_na_cols=False)
+        if AVAILABLE_FROM not in rows:
+            raise ReplayDifference(f'Frozen baseline is missing indicator version metadata for {period}')
+        learned = rows.loc[rows[AVAILABLE_FROM].eq(approved['knowledge_day']) & rows[DOWNLOADED_AT].isna()]
+        observed = Counter(source_row_digest(row) for row in learned.to_dict('records'))
+        expected = Counter(approved['digests'])
+        if not expected or sum(expected.values()) != approved['added'] or not expected <= observed:
+            raise ReplayDifference(f'Frozen baseline is missing admitted indicator history for {period}')
+        digest.update(payload)
+    return digest.hexdigest()
+
+
 def _run_inside(root: Path) -> None:
-    from src.data.loader.financial_versions import (
-        active_financial_versions, verified_replay_mounts,
-    )
+    from src.data.loader.financial_versions import active_financial_versions, verified_replay_mounts
+    from src.ops.factor_replay import worker_limit
     from src.ops.factor_replay_worker import replay_identity
     from src.ops.maintenance_jobs.factor_sequence import build as build_factor_sequence
     from src.ops.maintenance_jobs.financial_archive import replay_conflict_archive
@@ -383,47 +433,70 @@ def _run_inside(root: Path) -> None:
     if versions is None:
         raise ValueError('Reviewed replay requires Feather version corrections')
     policy = _policy(root)
-    identity = replay_identity('financial')
-    if identity.dirty is not False:
-        raise ReplayDifference('A verified checkout is required for resumable replay')
-    frozen = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
-                  commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
-                  financial_source=financial_snapshot_digest())
-    with _open_admission(root, frozen) as admission:
-        guard = _IsolatedCheckpoint(root, admission)
+    formula_digest = sha256((root / _FORMULA_LEDGER).read_bytes()).hexdigest()
+    if formula_digest != policy.get('formula_sha256'):
+        raise ReplayDifference('Comparison policy does not match the frozen formula ledger')
+    from src.proj import CALENDAR
+
+    if int(CALENDAR.updated()) != policy.get('through'):
+        raise ReplayDifference('Comparison policy does not match the frozen trading calendar cutoff')
+    if not isinstance(policy.get('formula_carry'), dict):
+        raise ReplayDifference('Comparison policy requires the reviewed formula statistics and block scope')
+    with closing(sqlite3.connect(':memory:')) as pending:
+        guard = _IsolatedCheckpoint(root, pending)
+        token = _VALIDATION_PROGRESS.set(lambda item: guard(item=item))
         try:
-            guard(task='financial_history_replay', stage='pit_review')
-            with financial_pit_cache():
-                receipts = verify_disclosure_boundaries(FinancialPIT(versions, fin.INDI.supplements))
-            atomic_bytes(root / 'disclosure-boundaries.json', json.dumps(receipts, default=int).encode())
-            with isolated_mmap_publication(PATH.interim, root / 'mmap-publication.json'):
-                with replay_conflict_archive():
-                    state, detail = run_reviewed(guard)
-                if state != 'complete':
-                    raise ReplayDifference(detail)
-                guard(stage='factor_sequence', item='')
-                sequence_state, sequence_detail = build_factor_sequence(guard, time(), allow_repair=False)
-            financial_snapshot_digest.cache_clear()
-            if replay_identity('financial') != identity:
-                raise ReplayDifference('Checkout or inputs changed during the reviewed replay')
-            if sequence_state != 'complete':
-                raise ReplayDifference(sequence_detail)
-            _verify_publications(root, admission)
-            atomic_bytes(root / 'computed.json', json.dumps(dict(
-                state=state, detail=detail, factor_sequence=sequence_detail, **frozen,
-            )).encode())
-            Logger.info(detail)
+            guard(task='financial_history_replay', stage='frozen_inputs')
+            if worker_limit(guard, 'financial', 4) < 4:
+                raise MaintenanceYield('Waiting for headroom for four financial date workers')
+            identity = replay_identity('financial')
+            if identity.dirty is not False:
+                raise ReplayDifference('A verified checkout is required for resumable replay')
+            frozen = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
+                          commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
+                          through=policy['through'], formula=formula_digest, financial_source=financial_snapshot_digest(),
+                          indicator_import=_verify_indicator_import(root))
+            with _open_admission(root, frozen) as admission:
+                guard.admission = admission
+                guard(stage='pit_review', item='')
+                with financial_pit_cache():
+                    receipts = verify_disclosure_boundaries(FinancialPIT(versions, fin.INDI.supplements))
+                atomic_bytes(root / 'disclosure-boundaries.json', json.dumps(receipts, default=int).encode())
+                with isolated_mmap_publication(PATH.interim, root / 'mmap-publication.json'):
+                    with replay_conflict_archive():
+                        state, detail = run_reviewed(guard)
+                    if state != 'complete':
+                        raise ReplayDifference(detail)
+                    guard(stage='factor_sequence', item='')
+                    sequence_state, sequence_detail = build_factor_sequence(guard, time(), allow_repair=False)
+                guard(stage='validation', item='')
+                financial_snapshot_digest.cache_clear()
+                if replay_identity('financial') != identity:
+                    raise ReplayDifference('Checkout or inputs changed during the reviewed replay')
+                if sequence_state != 'complete':
+                    raise ReplayDifference(sequence_detail)
+                _verify_publications(root, admission)
+                atomic_bytes(root / 'computed.json', json.dumps(dict(
+                    state=state, detail=detail, factor_sequence=sequence_detail, **frozen,
+                )).encode())
+                Logger.info(detail)
         finally:
+            _VALIDATION_PROGRESS.reset(token)
             guard.close()
 
 
 def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: str) -> list[str]:
     """Mount pinned baseline inputs as overlay lower dirs on the usual project paths."""
+    from src.data.download.tushare.basic.financial_history import indicator_import_receipts
+
     if not baseline.is_dir() or root.is_relative_to(baseline) or baseline.is_relative_to(root) or baseline == PATH.production:
         raise ValueError('Use a separate frozen baseline and replay directory')
     policy = _policy(root)
     if (baseline / 'snapshot-id').read_text().strip() != policy['snapshot']:
         raise ValueError('Baseline identity differs from the reviewed comparison policy')
+    formula = baseline / _FORMULA_LEDGER
+    if formula.is_symlink() or not formula.is_file() or sha256(formula.read_bytes()).hexdigest() != policy.get('formula_sha256'):
+        raise ReplayDifference('A matching frozen formula ledger is required before starting financial replay')
     _prepare_generation(root, baseline)
     args = [executable, '--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts',
             '--disable-userns', '--new-session', '--die-with-parent', '--cap-drop', 'ALL',
@@ -440,8 +513,12 @@ def _isolated_command(root: Path, baseline: Path, checkout: Path, executable: st
         args.extend(['--bind', str(scratch), str(target)])
     for name in _CODE_DIRS:
         args.extend(['--ro-bind', str(checkout / name), str(PATH.main / name)])
-    args.extend(['--bind', str(root), _MOUNTED_ROOT,
+    args.extend(['--bind', str(root), _MOUNTED_ROOT])
+    if receipts := indicator_import_receipts():
+        args.extend(['--ro-bind', str(receipts[0].parent), f'{_MOUNTED_ROOT}/indicator-imports'])
+    args.extend([
                  '--ro-bind', str(root / 'comparison.json'), f'{_MOUNTED_ROOT}/comparison.json',
+                 '--ro-bind', str(formula), f'{_MOUNTED_ROOT}/{_FORMULA_LEDGER}',
                  '--setenv', _MOUNT_ENV, _MOUNTED_ROOT, '--setenv', 'LEARNDL_FINANCIAL_VERSION_POLICY', 'reviewed',
                  '--unsetenv', 'LEARNDL_MAINTENANCE_FD', '--unsetenv', 'LEARNDL_MANAGED_RUN',
                  '--chdir', str(PATH.main), '--', sys.executable, '-B', '-m',
@@ -481,27 +558,24 @@ def _prepare_generation(root: Path, baseline: Path) -> None:
         atomic_bytes(marker, json.dumps(identity).encode(), replace=False)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root', type=Path)
-    parser.add_argument('--baseline', type=Path)
-    parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
-    args = parser.parse_args()
-    root = args.root.resolve()
-    if args.inside:
-        from src.ops.financial_version_replay import _run_inside as run_isolated
+class _ManualCheckpoint(Checkpoint):
+    """Use the host compute gate without publishing over a managed run."""
 
-        run_isolated(root)
-        return
-    if args.baseline is None or not root.is_relative_to(PATH.lc_machine / 'financial_version_replays'):
-        parser.error('Use a replay directory under the local machine financial_version_replays and a frozen baseline')
-    with portalocker.Lock(root / 'replay.lock', timeout=0):
+    def _publish(self, status, reached_at, *, reason=None, force=False):
+        if reason and reached_at - self.last_report >= 30:
+            Logger.info(f'Financial replay {status}: {reason}')
+            self.last_report = reached_at
+
+
+def _launch(root: Path, baseline: Path, guard: Checkpoint) -> None:
+    """Run a pinned overlay while the parent holds the ordinary production compute gate."""
+    from src.ops.scheduling.config import runtime_dir
+    from src.ops.version_patch import business_lease, git
+
+    with portalocker.Lock(root.parent / 'reviewed-replay.lock', timeout=0):
         if (root / 'paused.json').exists() or (root / 'computed.json').exists():
             raise ReplayDifference(f'Financial replay is already paused or complete: {root}')
         executable = preflight()
-        from src.ops.scheduling.config import runtime_dir
-        from src.ops.version_patch import business_lease, git
-
         with business_lease(runtime_dir(), root=PATH.main), TemporaryDirectory(dir=root) as pinned:
             checkout = Path(pinned)
             commit = git(PATH.main, 'rev-parse', 'HEAD').decode().strip()
@@ -513,12 +587,97 @@ def main():
             with tarfile.open(archive) as source:
                 source.extractall(checkout, filter='data')
             archive.unlink()
-            command = _isolated_command(root, args.baseline.resolve(), checkout, executable)
-            result = subprocess.run(command, check=False)
-        if result.returncode or not (root / 'computed.json').is_file():
-            atomic_bytes(root / 'paused.json', json.dumps(dict(code=result.returncode, at=time())).encode())
-            raise ReplayDifference(f'Financial replay paused at {root}')
+            command = _isolated_command(root, baseline, checkout, executable)
+            marker = root / 'yield'
+            marker.unlink(missing_ok=True)
+            guard(task='financial_history_replay', stage='isolated_replay', item='')
+            last_checkpoint = -1
+            with subprocess.Popen(command) as child:
+                try:
+                    while True:
+                        try:
+                            code = child.wait(timeout=2)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if guard.parallel_drain_requested():
+                                atomic_bytes(marker, b'priority work\n')
+                                continue
+                            progress = root / 'progress.json'
+                            if progress.is_file():
+                                state = json.loads(progress.read_text())
+                                if state['checkpoints'] != last_checkpoint:
+                                    last_checkpoint = state['checkpoints']
+                                    guard.position.update(stage=state.get('stage'), item=state.get('item'))
+                                    guard.work_progress = state.get('work_progress')
+                                    guard.parallel_boundary({'isolated_checkpoints': last_checkpoint})
+                finally:
+                    if child.poll() is None:
+                        atomic_bytes(marker, b'parent exit\n')
+                        child.wait()
+            if code == _DEFERRED:
+                marker.unlink(missing_ok=True)
+                raise MaintenanceYield('Isolated financial replay reached a safe checkpoint')
+            if code or not (root / 'computed.json').is_file():
+                atomic_bytes(root / 'paused.json', json.dumps(dict(code=code, at=time())).encode())
+                raise ReplayDifference(f'Financial replay paused at {root}')
+
+
+def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
+    """Resume the single admitted v4 generation and hold dependent production jobs."""
+    from src.data.download.tushare.basic.financial_history import indicator_import_pending
+
+    root = PATH.lc_machine / 'financial_version_replays' / 'v4'
+    baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
+    if (root / 'paused.json').exists():
+        return 'paused', f'Financial replay awaiting review: {root}'
+    if (root / 'computed.json').exists():
+        return 'waiting on data', f'Financial replay awaiting acceptance and production cutover: {root}'
+    if not (root / 'comparison.json').is_file() or not (baseline / 'snapshot-id').is_file():
+        return 'waiting on data', 'Financial replay requires an admitted production baseline and comparison policy'
+    if indicator_import_pending():
+        return 'waiting on data', 'Financial replay requires all six indicator import receipts'
+    try:
+        _launch(root, baseline, guard)
+    except portalocker.LockException:
+        return 'waiting on data', f'Financial replay generation already has a coordinator: {root}'
+    except ReplayDifference as exc:
+        if (root / 'paused.json').exists():
+            return 'paused', str(exc)
+        raise
+    return 'waiting on data', f'Financial replay awaiting acceptance and production cutover: {root}'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--baseline', type=Path)
+    parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if args.inside:
+        from src.ops.financial_version_replay import _run_inside as run_isolated
+
+        try:
+            run_isolated(root)
+        except MaintenanceYield as exc:
+            Logger.info(str(exc))
+            return _DEFERRED
+        return 0
+    expected = PATH.lc_machine / 'financial_version_replays' / 'v4'
+    baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
+    if root != expected or args.baseline is None or args.baseline.resolve() != baseline:
+        parser.error('Use the designated managed v4 generation and frozen baseline')
+    guard = _ManualCheckpoint()
+    try:
+        status, detail = run_managed(guard, time())
+        Logger.info(detail)
+        return 1 if status == 'paused' or not (root / 'computed.json').is_file() else 0
+    except MaintenanceYield as exc:
+        Logger.info(str(exc))
+        return _DEFERRED
+    finally:
+        guard.close()
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,13 +16,48 @@ import pandas as pd
 
 from src.ops import financial_version_replay as replay
 from src.ops.financial_version_audit import combine_archives
+from src.data.loader.financial_versions import source_row_digest
 from src.proj import DB
 from src.proj.db.io.mmap import ArrayMemoryMap, isolated_mmap_publication
+from src.proj.db.io.vendor_versions import AVAILABLE_FROM, DOWNLOADED_AT
 
 __all__ = []
 
 
 class FinancialVersionReplayTest(unittest.TestCase):
+    def test_frozen_baseline_requires_admitted_indicator_row_and_knowledge_day(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            receipts = root / 'indicator-imports'
+            receipts.mkdir()
+            data = {'secid': 1, 'ann_date': 20260401, 'eps': 1.}
+            path = receipts / 'indicator-20251231.json'
+            path.write_text(json.dumps({'knowledge_day': 20260403, 'added': 1, 'digests': [source_row_digest(data)]}))
+            original = pd.DataFrame([data]).assign(**{AVAILABLE_FROM: 20260402, DOWNLOADED_AT: pd.NaT})
+            with (patch('src.data.download.tushare.basic.financial_history.indicator_import_receipts', return_value=(path,)),
+                  patch.object(DB, 'load', return_value=original) as load):
+                with self.assertRaisesRegex(replay.ReplayDifference, 'missing admitted indicator history'):
+                    replay._verify_indicator_import(root)
+                load.return_value = original.assign(**{AVAILABLE_FROM: 20260403})
+                self.assertEqual(len(replay._verify_indicator_import(root)), 64)
+
+    def test_managed_replay_waits_for_baseline_and_does_not_retry_paused_or_computed(self):
+        with TemporaryDirectory() as folder:
+            machine = Path(folder)
+            root = machine / 'financial_version_replays' / 'v4'
+            root.mkdir(parents=True)
+            with patch.object(replay, 'PATH', SimpleNamespace(lc_machine=machine)), patch.object(replay, '_launch') as launch:
+                state, _ = replay.run_managed(replay.Checkpoint(), 0.)
+                self.assertEqual(state, 'waiting on data')
+                (root / 'computed.json').write_text('{}')
+                state, reason = replay.run_managed(replay.Checkpoint(), 0.)
+                self.assertEqual(state, 'waiting on data')
+                self.assertIn('production cutover', reason)
+                (root / 'paused.json').write_text('{}')
+                state, _ = replay.run_managed(replay.Checkpoint(), 0.)
+                self.assertEqual(state, 'paused')
+                launch.assert_not_called()
+
     def test_generation_rejects_missing_admission_or_recreated_overlay(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

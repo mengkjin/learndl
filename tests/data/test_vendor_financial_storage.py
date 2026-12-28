@@ -61,7 +61,7 @@ class VendorFinancialStorageTest(unittest.TestCase):
         self.assertEqual(update.rows[OBSERVED_UNTIL].notna().tolist(), [True, True, False])
         self.assertEqual(observed_rows(update.rows).secid.tolist(), [3])
         self.assertEqual(legacy_rows(update.rows).secid.tolist(), [1, 2, 3])
-        self.assertTrue(update.rows[AVAILABLE_FROM].isna().all())
+        self.assertEqual(update.rows[AVAILABLE_FROM].dropna().tolist(), [20260516])
         with self.assertRaisesRegex(ValueError, 'omitted columns'):
             record_snapshot('indicator', update.rows, changed.drop(columns='eps'), _when(16))
 

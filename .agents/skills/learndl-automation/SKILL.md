@@ -26,11 +26,11 @@ Before project initialization/code-lock admission, use the lightweight standard-
   See [announcement recovery](../../../doc/workflows/daily_update.md#announcement-recovery).
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
-  Only financial_history_replay_v3 is active. Retain retired ledgers
-  for historical checks. Start v3 with fresh receipts and verify the same
-  recovered Feather input fingerprint on the coordinator and all workers.
-  Resume only v3 receipts. Inspect pit_review raw rows, blocked_days,
-  scope/boundary_counts and the frozen inventory before accepting results.
+  From v0.8.13, use the [single v4 generation](../../../configs/automation/README.md#财务版本隔离回放).
+  Retain v3 receipts for historical checks. Require the six-period indicator
+  patch, frozen production cutoff and formula ledger before admitting v4.
+  Verify the same frozen financial inputs on the coordinator and workers.
+  Inspect raw rows, disclosure boundaries and the frozen inventory before accepting results.
   For v0.8.10 verify the separate [profit disclosure and factor receipts](../../../doc/workflows/financial_pit_review.md#earnings-20261226)
   and matching earnings fingerprints. Keep the original v3 baseline.
   Keep the 422-key scope intact when the 429-key selection loads. Check
@@ -135,7 +135,7 @@ for validated counts after a receipt is written or verified. Task Center
 shows them separately. Routine checkpoint log summaries are rate limited.
 
 Parallel replay defaults off. Check the exact job ID and revision override in
-`maintenance_replay.jobs` before assessing concurrency. Full financial v3 opts
+`maintenance_replay.jobs` before assessing concurrency. Full financial v4 opts
 in for four date workers, including during training. Check isolated equivalence
 and host headroom before enabling additional jobs.
 Verify worker checkout and financial input identities, live memory, idle
@@ -143,7 +143,7 @@ training limits and formula receipts after handoff. Parallel factor replay keeps
 stopped and the coordinator has handled their results. Use the existing
 factor/date receipts when changing process counts or returning to serial.
 Use worker activity for live diagnosis, the segmented log for alerts and
-tracebacks, and the v3 journal for all PIT hits including summarized repeats.
+tracebacks, and the replay's journal for all PIT hits including summarized repeats.
 Check new, changed, reopened and unverified warnings against the reviewed
 boundaries. Activity and individual PIT snapshots do not advance the
 safe-checkpoint clock. Verify an interrupted factor stays pending at handoff.

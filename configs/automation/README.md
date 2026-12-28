@@ -346,7 +346,7 @@ publication. Daily downloads own subsequent reporting periods.
 The original `financial_replay` is retired. Its ID keeps the historical
 dependency chain intact. `financial_versions` retains its independent input
 receipts. No retired replay ledger is opened for new factor comparisons.
-The only active replay is `financial_history_replay_v3` under the existing
+The v3 replay retained its receipts under the existing
 `financial_history_replay` task. Keep the old progress databases intact.
 On upgrade to v0.8.9, start with new `progress.sqlite` and `conflicts.sqlite`
 under the v3 revision. Do not copy v2 checkpoints. Verify that the coordinator
@@ -1904,14 +1904,18 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 ### 财务版本隔离回放
 
-常规调度仍沿用已发布的财务回放和数据。新版只在 Linux Bubblewrap 的可写覆盖层运行，由单独的目录保存回执。冻结下层需要包含 `data`、`interim`、`results` 三个目录及 `snapshot-id`。盘点旧因子结果的出处和输入代次，对照版本一致的回执及分区，无法核实的分区先按旧口径补齐。
+生产日更继续运行并过滤已确认的坏行。v0.8.13 将持续维护的 `financial_history_replay` 切到 v4，待运行的 v3 在既有升级检查点交接，保留进度库和生产分区。v4 只在 Linux Bubblewrap 的独立覆盖层计算，接受日更、周更和版本维护的既有优先级。
 
-在项目本机机器目录的 `financial_version_replays/<generation>` 下准备 `comparison.json`。其中 `snapshot` 对应冻结标识，`differences` 按因子名称登记已解释的变更区间。区间用 `from`、`through` 和 `securities` 指定。确认横截面影响时用 `cross_section`。实际股票池差异用 `universe` 按因子和日期登记。已审查的保留保护用 `protected` 按冲突键登记候选集合和实际边界。完整核对后，用干净的对应版本运行：
+在 `PATH.lc_machine/financial_version_snapshots/v4` 准备同一截止日的生产比较底表。冻结下层包含 `data`、`interim`、`results`、`snapshot-id` 和一致性备份的 `formula.sqlite`。冻结时确认原始输入和计算覆盖，保护可变文件，复用可核实的旧分区。公式账本从 `stock_factor_formulas_v1/progress-v2.sqlite` 做 SQLite 一致性备份。隔离阶段从该备份承接待补的日频、周频统计和 fit/predict 数据块，与本轮范围去重。统计成熟日和块可读范围以阶段冻结清单为准。
+
+在 `PATH.lc_machine/financial_version_replays/v4` 准备 `comparison.json`。要求 `snapshot` 对应冻结标识、`through` 对应冻结交易日历、`formula_sha256` 对应公式账本。冻结时从生产环境调用 `src.ops.maintenance_jobs.financial_replay.formula_carry_identity(through, source=冻结公式账本路径)`，将其结果写入 `formula_carry`。覆盖层复核同一摘要，统计分区或可读训练块缺失时阻断。已解释的因子变化用 `differences` 按因子登记 `from`、`through`、`securities`，有横截面证据时登记 `cross_section`。实际股票池变化用 `universe` 按因子和交易日登记。已审查的保护用 `protected` 按冲突键、候选集合和有效边界登记。未齐备时显示等待，补丁验证六期 indicator 后才准入。
+
+日常从持续维护启动。手动启动同一代次时使用：
 
 ```bash
-.venv/bin/python -m src.ops.financial_version_replay <generation-directory> --baseline <snapshot-directory>
+.venv/bin/python -m src.ops.financial_version_replay <v4-generation-directory> --baseline <v4-snapshot-directory>
 ```
 
-主进程和计算进程核对补充及冻结财务分区指纹，对照结果在独立账本登记。先核对披露边界，再比较全历史因子和重建下游。`computed.json` 用于核对冻结区间、风险、统计、标签、fit 和 predict。发生未解释差异时检查 `failure-sample.json`、`paused.json` 和冲突归档。保留覆盖层、回执及 v3 账本，核实原因后在隔离环境复验。生产切换使用同批验收的输入和产物。
+并行按现有主机资源上限使用四个日期进程。先核对披露边界，再比较因子、风险、标签、成熟统计、fit/predict 及序列块。用 `computed.json` 和独立账本核对完成范围。无法解释的差异写入 `failure-sample.json` 或冲突日志和 `paused.json`，调度保持暂停。日更继续。启动底表、控制文件、覆盖层或回执发生无解释漂移时阻断恢复。
 
-冻结底表须包含对应的残差标签、`fit/style`、`fit/y` 和 `fit/y_lag0`。续跑时按准入账本核对覆盖层、运行目录及已写入的分区和数据块摘要。写入前记录预期摘要，续跑时检查实际内容，结算中断时留下的写入意图。覆盖层内替换下层数据块时保留备份，发现未完成的替换时根据 `mmap-publication.json` 核对该块。
+底表须包括残差标签和 `fit/style`、`fit/y`、`fit/y_lag0`。覆盖层续跑核对已有分区及块摘要，结算写入意图。若 `mmap-publication.json` 存在，先逐块检查未完成的备份与写入。计算完成后等人工验收和生产切换确认，跨日只追赶新增日期和有证据的变化日期。股票序列的正式下游入口只做读回验证。历史残留清理等 v4 和回滚核验结束后单独处理。
