@@ -1,7 +1,8 @@
 """Durable logical mail notifications consumed by the server mail worker."""
 from __future__ import annotations
 
-__all__ = ['retain', 'retained_message', 'retained_notification', 'record_smtp', 'deliver_pending', 'publisher_wants_mail']
+__all__ = ['retain', 'retained_message', 'retained_notification', 'retained_attachment',
+           'record_smtp', 'deliver_pending', 'publisher_wants_mail']
 
 import json
 import os
@@ -125,6 +126,40 @@ def retained_notification(root, notification_id):
     if metadata['notification_id'] != notification_id or sha256(contents).hexdigest() != metadata['message_sha256']:
         raise ValueError('Mail notification identity or checksum mismatch')
     return message_from_bytes(contents, policy=policy.SMTP), metadata['smtp_status'] != 'disabled'
+
+
+def retained_attachment(root: Path, notification_id: str, checksum: str) -> bool:
+    """Confirm the attachment bytes reached the durable task notification."""
+    from src.proj.util.web.mail_package import decoded
+
+    folder = _directory(root, notification_id)
+
+    def previously_delivered() -> bool:
+        smtp = folder / 'smtp.json'
+        return (folder / 'published.json').is_file() or (smtp.is_file() and _read(smtp)['status'] == 'sent')
+
+    try:
+        saved = retained_notification(root, notification_id)
+    except (FileNotFoundError, ValueError):
+        # Preserve ambiguous already-delivered mail for reconciliation.
+        if previously_delivered():
+            raise
+        return False
+    if saved is None:
+        if previously_delivered():
+            raise ValueError(f'Retained attachment cannot be verified for delivered notification {notification_id}')
+        return False
+    message, _ = saved
+    for part in message.walk():
+        if part.get_filename() and (payload := decoded(part)) is not None and sha256(payload).hexdigest() == checksum:
+            return True
+    for original in _read(folder / 'notification.json')['originals']:
+        name = original.get('file')
+        if original.get('sha256') == checksum and isinstance(name, str) and re.fullmatch(r'[0-9]+', name):
+            source = real_tree(folder / name)
+            if source.is_file() and digest(source) == checksum:
+                return True
+    return False
 
 
 def _publish(root, folder, metadata, config):

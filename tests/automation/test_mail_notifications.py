@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -59,6 +60,39 @@ class MailNotificationTest(unittest.TestCase):
         stats = watchdog._run_email_outbox(Mock()).stats['mail_archive']
         assert isinstance(stats, dict)
         return stats
+
+    def test_retained_attachment_matches_mime_or_frozen_original(self):
+        revision = self.root / 'revision.zip'
+        revision.write_bytes(b'revision attachment')
+        checksum = sha256(revision.read_bytes()).hexdigest()
+        message = Email.message('Revision', attachments=[revision], local_only=True)
+        notice = mail_spool.retain(self.outbox, message, notification_id='revision-mime')
+        self.assertEqual(notice, 'revision-mime')
+        self.assertTrue(mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum))
+        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'revision-mime', '0' * 64))
+        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'interrupted-task', checksum))
+        record, = self.records()
+        (record.parent / 'message.eml').unlink()
+        self.assertFalse(mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum))
+        (record.parent / 'published.json').write_text('{}')
+        with self.assertRaises(FileNotFoundError):
+            mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum)
+        (record.parent / 'published.json').unlink()
+        (record.parent / 'smtp.json').write_text('{"status":"sent"}')
+        record.unlink()
+        with self.assertRaises(ValueError):
+            mail_spool.retained_attachment(self.outbox, 'revision-mime', checksum)
+
+        owner = SimpleNamespace(task_name='daily_update', execution_status='Success', kwargs={},
+                                init_time=datetime.now(), source='test', _mail_original=[(revision.name, revision)])
+        token = CURRENT_TASK.set(owner)
+        try:
+            notice = mail_spool.retain(self.outbox, Email.message('Frozen', local_only=True),
+                                       notification_id='revision-original', main_task=True)
+        finally:
+            CURRENT_TASK.reset(token)
+        self.assertEqual(notice, 'revision-original')
+        self.assertTrue(mail_spool.retained_attachment(self.outbox, 'revision-original', checksum))
 
     def test_git_archive_before_patch_is_independent_of_smtp_retry(self):
         from src.ops.scheduling import git_update

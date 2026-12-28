@@ -3,8 +3,9 @@ API for periodic update operations of this project.
 """
 
 from __future__ import annotations
+from functools import partial
 import pandas as pd
-from src.proj import Logger , MACHINE , CALENDAR , Proj
+from src.proj import Logger , MACHINE , CALENDAR , PATH , Proj
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 
 from .data import DataAPI
@@ -51,9 +52,15 @@ class UpdateAPI:
         from src.data.crawler.announcement.recovery import daily_recovery
         from src.data.download.tushare.basic.financial_history import daily_revision_report
         from src.data.download.tushare.basic.financial_store import daily_financial_download
+        from src.ops.artifact_exchange.mail_spool import retained_attachment
+        from src.ops.artifact_exchange.research import CURRENT_TASK
 
+        day = CALENDAR.update_to()
+        notification_id = getattr(CURRENT_TASK.get(), 'task_run_id', None)
         with daily_recovery():
-            with daily_financial_download(CALENDAR.update_to()), daily_revision_report(CALENDAR.update_to()):
+            with daily_financial_download(day), daily_revision_report(
+                day, notification_id=notification_id, retained=partial(retained_attachment, PATH.email_outbox),
+            ):
                 DataAPI.update()
             cls._after_data_update()
 

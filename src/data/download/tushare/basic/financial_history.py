@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+from shutil import rmtree
 from time import time_ns
+from typing import TypedDict
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pandas as pd
@@ -28,9 +31,30 @@ __all__ = ['audit_period', 'preserve_change', 'row_hashes', 'snapshot_identity',
            'IndicatorImportPending']
 
 
-_REVISIONS: ContextVar[list[tuple[Path, str, bytes, bytes, list[dict]]] | None] = ContextVar(
-    'financial_daily_revisions', default=None)
+@dataclass
+class _DailyRevisions:
+    day: int
+    unstaged: dict[Path, Callable[[], None]] = field(default_factory=dict)
+
+
+_REVISIONS: ContextVar[_DailyRevisions | None] = ContextVar('financial_daily_revisions', default=None)
 _INDICATOR_IMPORT = frozenset((20231231, 20241231, 20250331, 20250630, 20250930, 20251231))
+
+
+class _RevisionGroup(TypedDict):
+    key: list[str]
+    fields: list[str]
+    before_dates: list[str]
+    after_dates: list[str]
+    before_rows: int
+    after_rows: int
+    change: str
+    excluded: list[str]
+
+
+class _MailHandoff(TypedDict):
+    notification_id: str
+    digest: str
 
 
 class IndicatorImportPending(RuntimeError):
@@ -75,55 +99,231 @@ def _delta(left: pd.DataFrame, right: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
 
 
 @contextmanager
-def daily_revision_report(day: int):
+def daily_revision_report(day: int, *, notification_id: str | None = None,
+                          retained: Callable[[str, str], bool] | None = None):
     """Attach one non-first disclosure package to the existing daily result."""
-    entries: list[tuple[Path, str, bytes, bytes, list[dict]]] = []
-    token = _REVISIONS.set(entries)
+    report = _DailyRevisions(day)
+    token = _REVISIONS.set(report)
     try:
         yield
     finally:
         _REVISIONS.reset(token)
-        if entries:
-            buffer = BytesIO()
-            manifest = []
-            with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
-                for index, (receipt, status, before, after, groups) in enumerate(entries, 1):
-                    prefix = f'{index:03d}'
-                    bundle.writestr(f'{prefix}-before.feather', before)
-                    bundle.writestr(f'{prefix}-after.feather', after)
-                    manifest.append(dict(PATH.read_json(receipt), entry=prefix, status=status,
-                                         receipt=str(receipt), groups=groups))
-                bundle.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False))
-            path = _root() / 'daily' / str(day) / f'financial-revisions-{time_ns()}.zip'
-            atomic_bytes(path, buffer.getvalue(), replace=False)
-            Proj.email_attachments.append(path, filename=f'financial-revisions-{day}.zip')
-            Logger.info(f'Financial revisions attached for {day}: {len(entries)} snapshots')
+        for receipt, stage in report.unstaged.items():
+            try:
+                stage()
+            except Exception as exc:
+                Logger.conclude(
+                    f'Financial revision requires manual attachment recovery from {receipt}: '
+                    f'no queue copy could be retained ({type(exc).__name__}: {exc})', level='error',
+                )
+        try:
+            _attach_revisions(day, notification_id, retained)
+        except Exception as exc:
+            Logger.warning(f'Financial revision attachment deferred for {day}: {type(exc).__name__}: {exc}')
+
+
+def _queue_directories(root: Path) -> tuple[Path, ...]:
+    return root / 'pending', root / 'pending-fallback', root.parent / 'report-evidence'
+
+
+def _remove_revision(directories: tuple[Path, ...], name: str) -> bool:
+    remaining = False
+    primary, *recoveries = (directory / name for directory in directories)
+    for pending, remove in ((primary, Path.unlink), *((path, rmtree) for path in recoveries)):
+        try:
+            remove(pending)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            remaining = True
+            Logger.warning(f'Financial revision cleanup pending {pending}: {exc}')
+    return not remaining
+
+
+def _attach_revisions(day: int, notification_id: str | None,
+                      retained: Callable[[str, str], bool] | None) -> None:
+    root = _root() / 'daily'
+    directories = _queue_directories(root)
+    if not root.is_dir() and not directories[-1].is_dir():
+        return
+    with output_lock(root / 'pending'):
+        candidates: dict[str, Path] = {}
+        for directory in directories:
+            try:
+                for pending in directory.iterdir():
+                    if (pending.suffix == '.zip'
+                            and (directory == directories[0] or (pending / 'receipt.json').is_file())):
+                        candidates.setdefault(pending.name, pending)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                Logger.warning(f'Financial revision queue unreadable {directory}: {exc}')
+        buffer = BytesIO()
+        manifest = []
+        ready: list[Path] = []
+        checked: dict[tuple[str, str], bool] = {}
+        with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
+            for name, pending in sorted(candidates.items()):
+                handoff = root / 'mail-handoffs' / f'{pending.stem}.json'
+                if not _needs_revision(directories, name, handoff, retained, checked):
+                    continue
+                try:
+                    meta, before, after, known = _read_revision(pending)
+                    if meta['report_day'] > day:
+                        continue
+                    details = _revision_details(meta['table'], meta['period'], before, after, known)
+                    if details is None:
+                        _remove_revision(directories, name)
+                        continue
+                    previous, current, groups = details
+                    previous_bytes, current_bytes = _feather_bytes(previous), _feather_bytes(current)
+                except Exception as exc:
+                    Logger.warning(f'Financial revision still pending {pending}: {type(exc).__name__}: {exc}')
+                    continue
+                ready.append(handoff)
+                prefix = f'{len(manifest) + 1:03d}'
+                bundle.writestr(f'{prefix}-before.feather', previous_bytes)
+                bundle.writestr(f'{prefix}-after.feather', current_bytes)
+                manifest.append(dict(meta, entry=prefix, groups=groups))
+            bundle.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False))
+        if manifest:
+            attachment = root / str(day) / f'financial-revisions-{time_ns()}.zip'
+            payload = buffer.getvalue()
+            atomic_bytes(attachment, payload, replace=False)
+            if notification_id is not None:
+                record = _MailHandoff(notification_id=notification_id, digest=sha256(payload).hexdigest())
+                for handoff in ready:
+                    atomic_json(handoff, record)
+            Proj.email_attachments.append(attachment, filename=f'financial-revisions-{day}.zip')
+            Logger.info(f'Financial revisions attached for {day}: {len(manifest)} snapshots')
+
+
+def _needs_revision(directories: tuple[Path, ...], name: str, handoff: Path,
+                    retained: Callable[[str, str], bool] | None, checked: dict[tuple[str, str], bool]) -> bool:
+    try:
+        with handoff.open() as stream:
+            record: _MailHandoff = json.load(stream)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError) as exc:
+        Logger.warning(f'Financial revision mail handoff unreadable {handoff}: {exc}')
+        return False
+    if retained is None:
+        return False
+    try:
+        key = (record['notification_id'], record['digest'])
+        if not all(isinstance(value, str) and value for value in key):
+            raise ValueError('Invalid financial revision mail handoff fields')
+        if key not in checked:
+            checked[key] = retained(*key)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        Logger.warning(f'Financial revision mail receipt unreadable {handoff}: {exc}')
+        return False
+    if not checked[key]:
+        return True
+    if _remove_revision(directories, name):
+        try:
+            handoff.unlink(missing_ok=True)
+        except OSError as exc:
+            Logger.warning(f'Financial revision mail handoff cleanup pending {handoff}: {exc}')
+    return False
+
+
+def _feather_bytes(rows: pd.DataFrame) -> bytes:
+    buffer = BytesIO()
+    rows.reset_index(drop=True).to_feather(buffer)
+    return buffer.getvalue()
+
+
+def _read_revision(path: Path) -> tuple[dict, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    if path.is_dir():
+        with (path / 'receipt.json').open() as receipt:
+            meta = json.load(receipt)
+        return (meta, pd.read_feather(path / 'before.feather'), pd.read_feather(path / 'after.feather'),
+                pd.read_feather(path / 'known.feather'))
+    with ZipFile(path) as source:
+        return (json.loads(source.read('receipt.json')), pd.read_feather(BytesIO(source.read('before.feather'))),
+                pd.read_feather(BytesIO(source.read('after.feather'))), pd.read_feather(BytesIO(source.read('known.feather'))))
+
+
+def _revision_keys(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
+    return ['secid', 'report_type'] if 'report_type' in before and 'report_type' in after else ['secid']
 
 
 def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, after: pd.DataFrame, *,
                     status: str, history: pd.DataFrame | None = None) -> None:
-    """Collect changes for known disclosure groups and keep the complete prior and current rows."""
-    if receipt is None or (entries := _REVISIONS.get()) is None:
+    """Stage the source snapshots independently of financial publication and email rendering."""
+    if receipt is None or (report := _REVISIONS.get()) is None:
         return
+    name = f'{receipt.stem}-{sha256(str(receipt).encode()).hexdigest()}.zip'
+    root = _root() / 'daily'
+    pending, *recoveries = (directory / name for directory in _queue_directories(root))
+    day = report.day
+
+    def stage() -> None:
+        with suppress(OSError):
+            if pending.is_file():
+                return
+        for recovery in recoveries:
+            with suppress(OSError):
+                if (recovery / 'receipt.json').is_file():
+                    return
+        meta = dict(PATH.read_json(receipt), table=table, status=status, receipt=str(receipt), report_day=day)
+        known = (before if history is None else history).reindex(columns=_revision_keys(before, after))
+        frames = (('before.feather', before), ('after.feather', after), ('known.feather', known.drop_duplicates()))
+        buffer = BytesIO()
+        try:
+            with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
+                bundle.writestr('receipt.json', json.dumps(meta, ensure_ascii=False))
+                for label, rows in frames:
+                    with bundle.open(label, 'w') as entry:
+                        rows.reset_index(drop=True).to_feather(entry)
+            atomic_bytes(pending, buffer.getvalue(), replace=False)
+            return
+        except FileExistsError:
+            with suppress(OSError):
+                if pending.is_file():
+                    return
+        except Exception as exc:
+            Logger.warning(f'Financial revision primary queue unavailable for {receipt}: {type(exc).__name__}: {exc}')
+        for recovery in recoveries:
+            try:
+                with output_lock(recovery / 'receipt.json'):
+                    for label, rows in frames:
+                        if not Save.df(rows.reset_index(drop=True), recovery / label, empty_ok=True, vb_level='never'):
+                            raise OSError(f'Could not retain financial revision input {recovery / label}')
+                    atomic_json(recovery / 'receipt.json', meta)
+                return
+            except Exception as exc:
+                Logger.warning(f'Financial revision recovery storage unavailable {recovery}: {exc}')
+        raise OSError(f'No financial revision storage available for {receipt}')
+
+    try:
+        stage()
+        report.unstaged.pop(receipt, None)
+    except Exception as exc:
+        report.unstaged[receipt] = stage
+        Logger.warning(f'Financial revision queue write deferred for {receipt}: {type(exc).__name__}: {exc}')
+
+
+def _revision_details(table: str, period: int, before: pd.DataFrame, after: pd.DataFrame,
+                      known: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, list[_RevisionGroup]] | None:
     removed, added = _delta(before, after)
-    keys = ['secid']
-    if 'report_type' in before and 'report_type' in after:
-        keys.append('report_type')
+    keys = _revision_keys(before, after)
 
     def identities(rows: pd.DataFrame):
         return pd.MultiIndex.from_frame(rows.reindex(columns=keys).astype('string').fillna(''))
 
-    known = identities(before if history is None else history)
-    changed = identities(removed).union(identities(added)).intersection(known)
+    # Identify affected groups without reducing the candidate rows in each group.
+    changed = identities(removed).unique().union(identities(added).unique()).intersection(identities(known).unique())
     if changed.empty:
-        return
+        return None
     left = before.loc[identities(before).isin(changed)]
     right = after.loc[identities(after).isin(changed)]
     left_keys, right_keys = identities(left), identities(right)
-    period = int(PATH.read_json(receipt)['period'])
     axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
-    summary = []
-    for key in changed.unique():
+    summary: list[_RevisionGroup] = []
+    for key in changed:
         prior = left.loc[left_keys.isin([key])]
         current = right.loc[right_keys.isin([key])]
         admitted = exclude_vendor_versions(current, table, period)
@@ -132,15 +332,14 @@ def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, afte
                         if set(prior.get(name, pd.Series(dtype=object)).astype(str))
                         != set(current.get(name, pd.Series(dtype=object)).astype(str)))
         kind = 'reappeared' if prior.empty else 'disappeared' if current.empty else 'changed'
-        summary.append(dict(key=list(key), fields=fields,
-                            before_dates=sorted(set(prior.get(axis, pd.Series(dtype=object)).dropna().astype(str))),
-                            after_dates=sorted(set(current.get(axis, pd.Series(dtype=object)).dropna().astype(str))),
-                            before_rows=len(prior), after_rows=len(current), change=kind,
-                            excluded=[source_row_digest(row) for row in blocked.to_dict('records')]))
-    prior_bytes, current_bytes = BytesIO(), BytesIO()
-    left.reset_index(drop=True).to_feather(prior_bytes)
-    right.reset_index(drop=True).to_feather(current_bytes)
-    entries.append((receipt, status, prior_bytes.getvalue(), current_bytes.getvalue(), summary))
+        summary.append(_RevisionGroup(
+            key=list(key), fields=fields,
+            before_dates=sorted(set(prior.get(axis, pd.Series(dtype=object)).dropna().astype(str))),
+            after_dates=sorted(set(current.get(axis, pd.Series(dtype=object)).dropna().astype(str))),
+            before_rows=len(prior), after_rows=len(current), change=kind,
+            excluded=[source_row_digest(row) for row in blocked.to_dict('records')],
+        ))
+    return left, right, summary
 
 
 def preserve_change(table: str, period: int, stored: pd.DataFrame, fetched: pd.DataFrame, *,
