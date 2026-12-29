@@ -181,7 +181,7 @@ class ProxyStatsSetURL(ProxyStatsSet , BoundLogger):
     def refresh_proxies(self, go_with_cached_proxies: bool = False, detail_level: DetailLevel = 'all',
                         *, fresh: bool = False):
         """Discover new working proxies and replace the invalid ones in the pool."""
-        old_proxies = [proxy for proxy in self.proxies if proxy.invalid]
+        old_proxies = list(self.proxies) if fresh else [proxy for proxy in self.proxies if proxy.invalid]
         new_proxies = [
             ProxyStats(proxy) for proxy in 
             WorkingProxies.get(self.url, self.proxies, go_with_cached_proxies=go_with_cached_proxies,
@@ -475,11 +475,11 @@ class AsyncAdaptiveProxyPool(AsyncProxyPool):
             for proxy_set in self.proxies.values()
         ])
 
-    async def refresh_exhausted_url(self, url: str) -> None:
-        """Rediscover proxies for one exhausted URL and wake waiting callers."""
+    async def refresh_exhausted_url(self, url: str, *, force: bool = False) -> None:
+        """Rediscover proxies after pool or retry-budget exhaustion."""
         async with self.refresh_lock:
             proxy_set = self.proxies[url]
-            if not proxy_set.valid_count:
+            if force or not proxy_set.valid_count:
                 # As with initial warmup, query provider discovery serially across URLs.
                 await asyncio.to_thread(proxy_set.refresh_proxies, detail_level='simple', fresh=True)
                 self.logger.stdout(f'Proxy refresh {url}: {proxy_set.valid_count} usable proxies', vb_level=0)

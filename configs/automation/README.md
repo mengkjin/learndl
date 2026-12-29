@@ -1283,7 +1283,7 @@ LEARNDL_SYSTEMD_ACCEPTANCE=1 .venv/bin/python -m unittest tests.automation.test_
 完整执行 scheduling installer `plan --diff` / `apply` 才会启用 v3。仅拉取代码不会改变旧安装的任务编排。
 日更新、周更新各有 `learndl-lane-<task>.service`，原日历服务只登记请求；各 lane 每分钟读取自己的队列。
 
-[公告下载和存储盘点](../../doc/workflows/daily_update.md#announcement-recovery)使用独立日历任务，按北京时间每天运行，单次各限一小时。`announcement_update` 在 07:15 和 18:05 强制刷新目标日，同任务重叠时跳过，与日更共用公告下载锁。`storage_insights` 在 08:30 等待日更执行锁，同一锁下优先执行已就绪的日更和生产更新。安装预览应分别显示每周 14 和 7 个时点。安装后检查任务中心、邮件档案和日更英文摘要。
+[公告下载和存储盘点](../../doc/workflows/daily_update.md#announcement-recovery)使用独立日历任务，按北京时间每天运行，单次各限一小时。`announcement_update` 在 07:15 和 18:05 强制刷新目标日，同任务重叠时跳过，与日更共用公告下载锁。自动公告先竞速并刷新未完成交易所，再逐所串行补抓，最后才直连剩余缺口。`storage_insights` 在 08:30 等待日更执行锁，同一锁下优先执行已就绪的日更和生产更新。安装预览应分别显示每周 14 和 7 个时点。安装后检查任务中心、邮件档案和日更英文摘要。
 
 日更普通与强制入口共享自身互斥锁。同类任务运行期间的新请求标记 `skipped_overlap`，不补跑；维护期间同类未执行请求保留最新一个。
 自动研究仍使用单一 worker，完整生命周期占用研究通道；手动训练不受该队列限制，但保留资源锁和代码保护。

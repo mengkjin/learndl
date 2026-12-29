@@ -170,7 +170,7 @@ class TradingPort(Base.BoundLogger):
         """
         Stored dates for the trading port.
         """
-        return DB.dir_dates(self.portfolio_dir , start = start , end = end)
+        return DB.flat_dates(self.portfolio_dir, prefix=f'{self.name}.', suffix='.feather').slice(start, end)
     
     def is_first_date(self , date : int) -> bool:
         """

@@ -16,7 +16,7 @@ from .agent import AnnouncementAgent
 from .const import BJTZ, ExchangeType
 from .fetcher_task import FetcherTask
 from .recovery import DailyRecovery, announcement_lock, current_recovery
-from .retry_worker import _recover
+from .retry_worker import recover_partitions
 from .util import AnnouncementExporter
 
 __all__ = ['run_scheduled', 'log_summary']
@@ -61,12 +61,9 @@ async def _refresh(day: int, start: int) -> bool:
     routes: dict[str, str] = {}
     failures: list[str] = []
     jobs = recovery.jobs()
-    for job in jobs:
+    results = await recover_partitions(jobs, force_day=day)
+    for job, result in zip(jobs, results, strict=True):
         exchange, date = job['exchange'], job['date']
-        try:
-            result = await _recover(job, force=date == day)
-        except Exception as exc:
-            result = type(exc).__name__
         if date == day:
             routes[exchange] = result
         if result not in ('proxy', 'direct', 'existing'):

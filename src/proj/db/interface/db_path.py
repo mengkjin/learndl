@@ -10,10 +10,11 @@ from src.proj.core import intDatesNone , lit
 from src.proj.env import PATH
 from src.proj.log import Logger
 from src.proj.cal import Dates
+from src.shared.partition_dates import partition_date
 
 from src.proj.db.basic import (
     DF_SUFFIX , SRC_ALTERNATIVES , DB_BY_NAME , DB_BY_DATE , EXPORT_BY_NAME , EXPORT_BY_DATE ,
-    LEGACY_DB_SOURCES, canonical_db_source, file_dates, dir_dates
+    LEGACY_DB_SOURCES, canonical_db_source, flat_dates
 )
 
 __all__ = [
@@ -119,19 +120,34 @@ class DBPath:
             return f'{self.src}.{self.key}.{Dates(date)}'
 
     def years(self) -> list[int]:
-        """get years from database"""
+        """Get the years that contain at least one formal partition."""
+        return [int(folder.name) for folder in self._year_folders() if len(self._year_dates(folder))]
+
+    def _year_folders(self) -> list[Path]:
         directory = self.parent
-        return [int(y.stem) for y in directory.iterdir() if y.is_dir() and any(y.iterdir())] if directory.exists() else []
+        if self.by_name or self.key.startswith('.') or not directory.is_dir():
+            return []
+        return [folder for folder in directory.iterdir() if len(folder.name) == 4
+                and folder.name.isascii() and folder.name.isdigit()
+                and not folder.is_symlink() and folder.is_dir()]
+
+    def _year_dates(self, directory: Path) -> Dates:
+        return flat_dates(directory, prefix=f'{self.key}.', suffix=f'.{DF_SUFFIX}', year=int(directory.name))
 
     def dates(self , start = None , end = None , year = None , * , use_alt = False) -> Dates:
         """get dates from any database data"""
         if use_alt:
             candidates = [self] + self.alternatives()
-            dates = sum((db_path.dates(start , end , year , use_alt = False) for db_path in candidates) , Dates())
-        else:
-            directory = self.parent.joinpath(str(year)) if year else self.parent
-            dates = Dates(dir_dates(directory , start , end))
-        return dates
+            return sum((db_path.dates(start, end, year, use_alt=False) for db_path in candidates), Dates())
+        if self.by_name or self.key.startswith('.'):
+            return Dates()
+        if year is not None:
+            return self._year_dates(self.parent / f'{int(year):04d}').slice(start, end)
+        first_year = int(start) // 10000 if start is not None else 1
+        last_year = int(end) // 10000 if end is not None else 9999
+        days = [day for folder in self._year_folders() if first_year <= int(folder.name) <= last_year
+                for day in self._year_dates(folder)]
+        return Dates(days).slice(start, end)
     
     def min_date(self , * , use_alt = False , cache = True) -> int:
         """get minimum date from any database data"""
@@ -141,13 +157,12 @@ class DBPath:
         else:
             if cache and f'{self.src}/{self.key}' in _MIN_DATE_CACHE:
                 return _MIN_DATE_CACHE[f'{self.src}/{self.key}']
-            directory = self.parent
-            years = self.years()
-            if years: 
-                dates = file_dates(directory.joinpath(str(min(years))).iterdir())
-                mdate = dates.min if len(dates) else 99991231
-            else:
-                mdate = 99991231
+            mdate = 99991231
+            for folder in sorted(self._year_folders()):
+                days = self._year_dates(folder)
+                if len(days):
+                    mdate = days.min
+                    break
             _MIN_DATE_CACHE[f'{self.src}/{self.key}'] = mdate
             return mdate
 
@@ -159,13 +174,12 @@ class DBPath:
         else:
             if cache and f'{self.src}/{self.key}' in _MAX_DATE_CACHE:
                 return _MAX_DATE_CACHE[f'{self.src}/{self.key}']
-            directory = self.parent
-            years = self.years()
-            if years: 
-                dates = file_dates(directory.joinpath(str(max(years))).iterdir())
-                mdate = max(dates) if len(dates) else 0
-            else:
-                mdate = 0
+            mdate = 0
+            for folder in sorted(self._year_folders(), reverse=True):
+                days = self._year_dates(folder)
+                if len(days):
+                    mdate = days.max
+                    break
             _MAX_DATE_CACHE[f'{self.src}/{self.key}'] = mdate
             return mdate
 
@@ -185,15 +199,18 @@ class DBPath:
         """get paths from database"""
         if dates is None:
             assert start is not None or end is not None , f'start or end must be provided if dates is not provided'
-            dates = self.dates(start , end , use_alt = use_alt)
+            dates = self.dates(start, end, year, use_alt=use_alt)
         else:
             dates = Dates(dates)
-        paths = {date:self.path(date , use_alt = use_alt) for date in dates}
-        paths = {date:path for date,path in paths.items() if path.exists()}
+        paths = {date: found for date in dates if (found := self.existing_path(date, use_alt=use_alt)) is not None}
         if closest and len(dates) > 0 and min(dates) not in paths:
-            prev_date = self.date_closest(min(dates))
-            if prev_date is not None:
-                paths[prev_date] = self.path(prev_date , use_alt = use_alt)
+            candidates = [self, *self.alternatives()] if use_alt else [self]
+            available = [previous for candidate in candidates
+                         if (previous := candidate.date_closest(min(dates))) is not None]
+            if available:
+                previous = max(available)
+                if (path := self.existing_path(previous, use_alt=use_alt)) is not None:
+                    paths[previous] = path
         return paths
 
     def alternatives(self) -> list[DBPath]:
@@ -205,6 +222,15 @@ class DBPath:
     def path_exact(self , date = None) -> Path:
         """get exact path of database"""
         return self.PathExact(self.src , self.key , date)
+
+    def _is_data_file(self, path: Path) -> bool:
+        if path.name.startswith('.'):
+            return False
+        if self.by_name:
+            return path.is_file()
+        day = partition_date(path.name, prefix=f'{self.key}.', suffix=f'.{DF_SUFFIX}')
+        return (day is not None and path.parent.name == str(day.year)
+                and not path.parent.is_symlink() and not path.is_symlink() and path.is_file())
 
     def path_closest(self , date = None) -> Path:
         """get closest path of database"""
@@ -231,13 +257,20 @@ class DBPath:
         date: int, default None
             date to be saved, if the db is by date, date is required
         """
+        return self.existing_path(date, use_alt=use_alt, closest=closest, indent=indent, vb_level=vb_level) or self.path_exact(date)
+
+    def existing_path(
+        self, date: int | None = None, *, use_alt=False, closest=False,
+        indent=1, vb_level: lit.VerbosityLevel = 'max',
+    ) -> Path | None:
+        """Find a formal file for a read, including any requested fallbacks."""
         path = self.path_exact(date)
-        if path.exists():
+        if self._is_data_file(path):
             return path
 
         candidates = self.alternatives() if use_alt else []
         for db_path in candidates:
-            if (alt_path := db_path.path(date)).exists():
+            if db_path._is_data_file(alt_path := db_path.path_exact(date)):
                 Logger.stdout(f'{self} use alternative path: {alt_path}' , indent = indent , vb_level = vb_level , italic = True)
                 return alt_path
             
@@ -245,12 +278,13 @@ class DBPath:
             all_candidates = [self] + candidates
             closest_dates = [db_path.date_closest(date) or -1 for db_path in all_candidates]
             idx = np.argmax(closest_dates)
-            alt_path = all_candidates[idx].path_exact(closest_dates[idx])
-            if alt_path.exists():
-                Logger.stdout(f'{self} use closest path: {alt_path}' , indent = indent , vb_level = vb_level , italic = True)
-                return alt_path
+            if closest_dates[idx] >= 0:
+                alt_path = all_candidates[idx].path_exact(closest_dates[idx])
+                if all_candidates[idx]._is_data_file(alt_path):
+                    Logger.stdout(f'{self} use closest path: {alt_path}' , indent = indent , vb_level = vb_level , italic = True)
+                    return alt_path
 
-        return path
+        return None
 
     def rename(self , new_db_key : str):
         """rename database from db_key to new_db_key"""
@@ -299,16 +333,9 @@ def paths(db_src : str , db_key : str , * , dates : intDatesNone = None , start 
     """get paths from any database data"""
     db_path = DBPath(db_src , db_key)
     if db_path.by_name:
-        paths = [db_path.path_exact()]
+        return [db_path.path_exact()]
     else:
-        if dates is None:
-            assert start is not None or end is not None , f'start or end must be provided if dates is not provided'
-            dates = db_path.dates(start , end , use_alt = use_alt)
-        else:
-            dates = Dates(dates)
-        paths = [db_path.path(date , use_alt = use_alt) for date in dates]
-        paths = [path for path in paths if path.exists()]
-    return paths
+        return list(db_path.get_paths(dates, start, end, year, use_alt=use_alt).values())
     
 def min_date(db_src : str , db_key : str , *, use_alt = False) -> int:
     """Get the minimum date from any database data."""

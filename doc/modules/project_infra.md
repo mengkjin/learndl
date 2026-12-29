@@ -235,6 +235,23 @@ source/key table layout and exposes table reads such as `load` and
 `loads_pl`. File-format helpers live in the `io/` subpackage. Use the
 table facade when the source/key and trading date identify the dataset.
 
+### Dated partition paths
+
+Under each database table directory, a daily partition is a regular file named
+`YYYY/<table>.YYYYMMDD.feather`. The filename carries a valid calendar date and
+its year matches the parent directory. The DB date listing, bounds and nearest
+partition queries use that layout. Reads skip a partition symlink or a symlinked
+year directory. Flat trading and model portfolio stores use
+the same leaf filename directly in the portfolio directory. Imports declare
+their own source prefix and extension.
+
+A name beginning with `.` anywhere below the table or portfolio root is reserved
+for supporting files and directories. It does not contribute a business date.
+Keep backups and temporary files outside the business partition tree, or use
+hidden names so they cannot be mistaken for live partitions. Storage scans
+count their space and file counts while deriving date ranges from business
+filenames only.
+
 ### Flat business tables
 
 Persist business tables as pandas or Polars DataFrames with unique single-level

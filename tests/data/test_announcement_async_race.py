@@ -31,6 +31,8 @@ from src.proj.util.web.proxy.core import ProxySet, ProxyStats, ProxyStatsSet
 from src.proj.util.web.proxy.ppool import AsyncAdaptiveProxyPool, ProxyCache, ProxyFinder, ProxyVerifier, WorkingProxies
 from src.res.factor.api import RiskModelUpdater
 
+__all__ = []
+
 
 def task(exchange: str, day: int, *responses):
     return SimpleNamespace(
@@ -62,7 +64,7 @@ class AnnouncementRaceTest(IsolatedAsyncioTestCase):
         self.assertEqual(flag, Base.UpdateFlag.FAILED)
         bse.persist_payload.assert_not_called()
         sse.persist_payload.assert_called_once_with([])
-        pool.refresh_exhausted_url.assert_awaited_once_with('bse')
+        self.assertEqual(pool.refresh_exhausted_url.await_args_list, [call('bse', force=True)] * 3)
 
     async def test_trial_failure_then_empty_success_has_no_final_error(self):
         pool = self.pool()
@@ -91,13 +93,31 @@ class AnnouncementRaceTest(IsolatedAsyncioTestCase):
         self.assertEqual(flag, Base.UpdateFlag.FAILED)
         first.persist_payload.assert_called_once_with([])
         second.persist_payload.assert_not_called()
-        pool.refresh_exhausted_url.assert_awaited_once_with('sse')
+        self.assertEqual(pool.refresh_exhausted_url.await_args_list, [call('sse', force=True)] * 3)
+
+    async def test_transient_refresh_error_does_not_prevent_the_next_round(self):
+        pool = self.pool()
+        bse = task('bse', 20261213, [])
+
+        def redistribute(url, *, force):
+            if pool.refresh_exhausted_url.await_count == 1:
+                raise OSError('temporary discovery failure')
+            pool.proxies[url].valid_count = 1
+
+        pool.refresh_exhausted_url.side_effect = redistribute
+        executor = AsyncProxyRaceExecutor(cast(AsyncAdaptiveProxyPool, pool))
+        result = await executor.run_exchange_tasks([cast(FetcherTask, bse)], workers=1)
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(pool.refresh_exhausted_url.await_args_list, [call('bse', force=True)] * 2)
+        bse.fetch_payload_async.assert_awaited_once()
 
     async def test_exhausted_exchange_refreshes_once_then_resumes(self):
         pool = self.pool()
         bse = task('bse', 20261213, [])
 
-        def redistribute(url):
+        def redistribute(url, *, force):
+            self.assertTrue(force)
             pool.proxies[url].valid_count = 1
 
         pool.refresh_exhausted_url.side_effect = redistribute
@@ -105,18 +125,30 @@ class AnnouncementRaceTest(IsolatedAsyncioTestCase):
         result = await asyncio.wait_for(executor.run_exchange_tasks([cast(FetcherTask, bse)], workers=1), 2)
         self.assertTrue(result['ok'])
         self.assertEqual(bse.fetch_payload_async.await_count, 1)
-        pool.refresh_exhausted_url.assert_awaited_once_with('bse')
+        pool.refresh_exhausted_url.assert_awaited_once_with('bse', force=True)
 
     async def test_repeated_request_error_has_a_finite_attempt_limit(self):
         pool = self.pool()
         sse = task('sse', 20261213, TimeoutError('first'), TimeoutError('second'))
-        executor = AsyncProxyRaceExecutor(cast(AsyncAdaptiveProxyPool, pool), max_replicas_per_task=1)
+        executor = AsyncProxyRaceExecutor(cast(AsyncAdaptiveProxyPool, pool), max_replicas_per_task=1,
+                                          max_refresh_rounds=0)
         result = await asyncio.wait_for(executor.run_exchange_tasks([cast(FetcherTask, sse)]), 2)
         self.assertFalse(result['ok'])
         self.assertEqual(result['results'], {})
         self.assertIn('attempt limit reached', str(result['errors'][sse.title]))
         self.assertEqual(str(result['errors'][sse.title].__cause__), 'second')
         pool.refresh_exhausted_url.assert_not_awaited()
+
+    async def test_each_refreshed_round_gets_a_retry_budget(self):
+        pool = self.pool()
+        sse = task('sse', 20261213, *[TimeoutError()] * 7, [])
+        executor = AsyncProxyRaceExecutor(cast(AsyncAdaptiveProxyPool, pool), max_replicas_per_task=1)
+
+        result = await executor.run_exchange_tasks([cast(FetcherTask, sse)], workers=1)
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(pool.refresh_exhausted_url.await_args_list, [call('sse', force=True)] * 3)
+        self.assertEqual(sse.fetch_payload_async.await_count, 8)
 
     async def test_daily_default_races_five_replicas_for_the_same_date(self):
         sse = task('sse', 20261217)
@@ -348,6 +380,7 @@ class AnnouncementDailyStatusTest(TestCase):
 class SerialRetryTest(IsolatedAsyncioTestCase):
     def setUp(self):
         self.job = Partition(exchange='bse', date=20261218, proxies=['first', 'second'])
+        self.discovery = self.enterContext(patch.object(retry_worker, '_discover', return_value=[]))
 
     async def test_serial_proxy_then_direct_and_skip_completed_partition(self):
         jobs = [self.job, Partition(exchange='sse', date=20261218, proxies=[])]
@@ -366,10 +399,35 @@ class SerialRetryTest(IsolatedAsyncioTestCase):
 
     async def test_full_configured_list_is_tried_before_direct(self):
         self.job['proxies'] = [f'proxy{i}' for i in range(7)]
-        with (patch.object(FetcherTask, 'should_be_skipped', new_callable=PropertyMock, return_value=False),
+        with (patch.object(retry_worker, 'serial_proxy_limit', return_value=7),
+              patch.object(FetcherTask, 'should_be_skipped', new_callable=PropertyMock, return_value=False),
               patch.object(FetcherTask, 'fetch_date_async', side_effect=TimeoutError()) as fetch):
             await retry_worker._run([self.job])
         self.assertEqual(fetch.await_args_list, [call(proxy) for proxy in self.job['proxies']] + [call(None)])
+
+    async def test_per_exchange_discovery_is_followed_by_fetch_before_any_direct_attempt(self):
+        events = []
+
+        async def discover(exchange, _attempted):
+            events.append(('discover', exchange))
+            return [f'{exchange}-fresh']
+
+        async def fetch(task, proxy):
+            events.append(('fetch', task.exchange.value, proxy))
+            if proxy is not None:
+                raise TimeoutError()
+            return []
+
+        self.discovery.side_effect = discover
+        jobs = [Partition(exchange='bse', date=20261218, proxies=[]),
+                Partition(exchange='szse', date=20261218, proxies=[])]
+        with (patch.object(FetcherTask, 'should_be_skipped', new_callable=PropertyMock, return_value=False),
+              patch.object(FetcherTask, 'fetch_date_async', autospec=True, side_effect=fetch),
+              patch.object(AnnouncementExporter, 'save_data')):
+            await retry_worker._run(jobs)
+        self.assertEqual(events, [('discover', 'bse'), ('fetch', 'bse', 'bse-fresh'),
+                                  ('discover', 'szse'), ('fetch', 'szse', 'szse-fresh'),
+                                  ('fetch', 'bse', None), ('fetch', 'szse', None)])
 
     async def test_proxy_success_does_not_open_a_direct_connection(self):
         with (patch.object(FetcherTask, 'should_be_skipped', new_callable=PropertyMock,
@@ -399,6 +457,16 @@ class SerialRetryTest(IsolatedAsyncioTestCase):
               patch.object(AnnouncementExporter, 'save_data') as save):
             result = await retry_worker._run([self.job])
         save.assert_called_once_with([], 20261218, 20261218, missing_only=True)
+        self.assertFalse(result['ok'])
+        self.assertIn('write failed', str(result['summary']))
+
+    async def test_write_error_does_not_trigger_more_downloads(self):
+        with (patch.object(FetcherTask, 'should_be_skipped', new_callable=PropertyMock, return_value=False),
+              patch.object(FetcherTask, 'fetch_date_async', return_value=[]) as fetch,
+              patch.object(AnnouncementExporter, 'save_data', side_effect=PermissionError)):
+            result = await retry_worker._run([self.job])
+        fetch.assert_awaited_once_with('first')
+        self.discovery.assert_not_awaited()
         self.assertFalse(result['ok'])
         self.assertIn('write failed', str(result['summary']))
 

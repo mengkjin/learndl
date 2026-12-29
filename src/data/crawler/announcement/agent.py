@@ -206,6 +206,10 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
         proxy_pool = cls.get_async_proxy_pool(target_urls, go_with_cached_proxies=go_with_cached_proxies)
         if recovery is not None:
             recovery.pool = proxy_pool
+        refresh_rounds = MACHINE.preference('project', 'announcement_race_refresh_rounds', default=3)
+        if type(refresh_rounds) is not int or refresh_rounds < 0:
+            cls.logger.warning('Invalid announcement_race_refresh_rounds, using 3')
+            refresh_rounds = 3
 
         async def run_one_exchange(exchange: str, ex_tasks: list[FetcherTask]):
             executor = AsyncProxyRaceExecutor(
@@ -214,6 +218,7 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 min_race_tasks=min_race_tasks,
                 max_replicas_per_task=max_replicas_per_task,
                 max_total_inflight_per_exchange=max_total_inflight_per_exchange,
+                max_refresh_rounds=refresh_rounds,
             )
             CrawlerLogger.stdout(f"[async-race] Running {exchange} with {len(ex_tasks)} tasks and {workers} workers")
             ex_result = await executor.run_exchange_tasks(ex_tasks, workers=min(max(1, workers), 50))

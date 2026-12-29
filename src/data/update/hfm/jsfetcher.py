@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from collections.abc import Callable
 
-from src.proj import PATH, DB, Dates
+from src.proj import DB, Dates
 from src.data.util import secid_adjust, adjust_precision
 
 __all__ = ['FailedData', 'JSFetcher']
@@ -78,22 +78,16 @@ class JSFetcher:
         return self.R_source_dates(self.db_src , self.db_key)
 
     @classmethod
-    def R_dir_dates(cls , directory):
-        """get all path dates in a dir from R environment"""
-        return DB.file_dates(PATH.list_files(directory , recur = True))
-        
-    @classmethod
     def R_source_dates(cls , db_src , db_key):
         source_key = '/'.join([db_src , db_key])
-        date_source = {
-            'models/risk_exp'   : 'D:/Coding/ChinaShareModel/ModelData/6_risk_model/2_factor_exposure/jm2018_model' ,
-            'models/risk_cov'   : 'D:/Coding/ChinaShareModel/ModelData/6_risk_model/6_factor_return_covariance/jm2018_model' ,
-            'models/risk_spec'  : 'D:/Coding/ChinaShareModel/ModelData/6_risk_model/C_specific_risk/jm2018_model' ,
-            'models/longcl_exp' : 'D:/Coding/ChinaShareModel/ModelData/H_Other_Alphas/longcl/A1_Analyst',
+        directory, prefix, suffix = {
+            'models/risk_exp': ('6_risk_model/2_factor_exposure/jm2018_model', 'jm2018_model_', '.csv'),
+            'models/risk_cov': ('6_risk_model/6_factor_return_covariance/jm2018_model', 'jm2018_model_', '.Rdata'),
+            'models/risk_spec': ('6_risk_model/C_specific_risk/jm2018_model', 'jm2018_model_', '.Rdata'),
+            'models/longcl_exp': ('H_Other_Alphas/longcl/A1_Analyst', 'A1_Analyst_', '.txt'),
         }[source_key]
-
-        source_dates = cls.R_dir_dates(date_source)
-        return Dates(source_dates)
+        root = Path('D:/Coding/ChinaShareModel/ModelData')
+        return DB.flat_dates(root / directory, prefix=prefix, suffix=suffix)
 
     def target_dates(self) -> Dates:
         return DB.dates(self.db_src , self.db_key)

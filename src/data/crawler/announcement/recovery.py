@@ -18,7 +18,7 @@ from src.proj.util.web.proxy.ppool import AsyncAdaptiveProxyPool
 
 from .fetcher_task import FetcherTask
 
-__all__ = ['DailyRecovery', 'Partition', 'daily_recovery', 'current_recovery', 'announcement_lock']
+__all__ = ['DailyRecovery', 'Partition', 'daily_recovery', 'current_recovery', 'announcement_lock', 'serial_proxy_limit']
 
 
 def announcement_lock():
@@ -31,6 +31,14 @@ class Partition(TypedDict):
     exchange: str
     date: int
     proxies: list[str]
+
+
+def serial_proxy_limit() -> int:
+    limit = MACHINE.preference('project', 'announcement_recovery_max_proxies', default=5)
+    if type(limit) is not int or limit < 0:
+        Logger.warning('Invalid announcement_recovery_max_proxies, using 5')
+        return 5
+    return limit
 
 
 class DailyRecovery:
@@ -56,10 +64,7 @@ class DailyRecovery:
 
     def jobs(self) -> list[Partition]:
         """Use the same serial retry policy in the scheduled run and daily recovery."""
-        limit = MACHINE.preference('project', 'announcement_recovery_max_proxies', default=5)
-        if type(limit) is not int or limit < 0:
-            Logger.warning('Invalid announcement_recovery_max_proxies, using 5')
-            limit = 5
+        limit = serial_proxy_limit()
         jobs = [self._partition(task, limit) for task in self.pending.values()]
         return sorted(jobs, key=lambda job: (-job['date'], job['exchange']))
 

@@ -560,7 +560,7 @@ class PredictorPath(ModelPath , Base.BoundLogger):
     @property
     def fmp_dates(self) -> Dates:
         """model factor portfolio dates"""
-        return DB.dir_dates(PATH.fmp_port.joinpath(self.pred_name))
+        return DB.flat_dates(PATH.fmp_port / self.pred_name, prefix=f'{self.pred_name}.', suffix='.feather')
     
     @property
     def fmp_target_dates(self) -> Dates:

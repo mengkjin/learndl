@@ -107,6 +107,7 @@
     - src/shared/machine_config.py
     - src/ops/machine_registration.py
     - src/proj/
+    - src/shared/partition_dates.py
     - src/shared/numeric/
     - src/shared/resource/
     - configs/preference/
@@ -183,6 +184,7 @@
     - src/proj/db/io/vendor_versions.py
     - scripts/.version_patch/0.8.11/001_financial_vendor_versions.py
     - src/ops/financial_version_audit.py
+    - src/ops/financial_filing_archive.py
     - src/ops/financial_version_replay.py
     - src/data/loader/financial_timeline.py
     - src/ops/financial_pit_scan.py

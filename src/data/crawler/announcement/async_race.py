@@ -21,12 +21,14 @@ class AsyncProxyRaceExecutor:
         min_race_tasks: int = 2,
         max_replicas_per_task: int = 5,
         max_total_inflight_per_exchange: int = 20,
+        max_refresh_rounds: int = 3,
     ):
         self.pool = pool
         self.race_ratio = race_ratio
         self.min_race_tasks = min_race_tasks
         self.max_replicas_per_task = max_replicas_per_task
         self.max_total_inflight_per_exchange = max_total_inflight_per_exchange
+        self.max_refresh_rounds = max_refresh_rounds
 
     async def _release_proxy(self, proxy, success: bool, *, counted: bool = True):
         await self.pool.release_async(proxy, success, counted=counted)
@@ -83,16 +85,18 @@ class AsyncProxyRaceExecutor:
         errors: dict[str, Exception] = {}
         winner_attempt: dict[str, str] = {}
         attempt_idx = dict.fromkeys(task_map, 0)
+        attempts_at_refresh = attempt_idx.copy()
         tried_proxies: dict[str, set[str]] = {title: set() for title in task_map}
         max_attempts = max(2, 2 * self.max_replicas_per_task)
         url = tasks[0].url
-        refreshed = False
+        refreshes = 0
         refresh_error: Exception | None = None
         max_workers = max(1, workers)
         CrawlerLogger.stdout(f"[race-run-exchange-tasks] max_workers={max_workers} max_total_inflight_per_exchange={self.max_total_inflight_per_exchange}")
 
         def remaining_titles() -> list[str]:
-            return [title for title in task_map if title not in results and attempt_idx[title] < max_attempts]
+            return [title for title in task_map if title not in results
+                    and attempt_idx[title] - attempts_at_refresh[title] < max_attempts]
 
         async def fill_slots():
             total_inflight = sum(len(v) for v in inflight_by_task.values())
@@ -129,15 +133,19 @@ class AsyncProxyRaceExecutor:
             await fill_slots()
             all_inflight = {f for futs in inflight_by_task.values() for f in futs}
             if not all_inflight:
-                if not refreshed and remaining_titles() and self.pool.proxies[url].valid_count == 0:
-                    refreshed = True
-                    CrawlerLogger.note(f"[race-refresh] exchange={tasks[0].exchange} has no available proxies")
+                if len(results) < len(task_map) and refreshes < self.max_refresh_rounds:
+                    refreshes += 1
+                    CrawlerLogger.note(f"[race-refresh] exchange={tasks[0].exchange} "
+                                       f"round={refreshes}/{self.max_refresh_rounds}")
                     try:
-                        await self.pool.refresh_exhausted_url(url)
+                        await self.pool.refresh_exhausted_url(url, force=True)
                     except Exception as exc:
-                        # An unsuccessful refresh still allows completed partitions to be published.
                         refresh_error = exc
-                        break
+                        CrawlerLogger.alert(f"[race-refresh-failed] exchange={tasks[0].exchange} "
+                                            f"round={refreshes}/{self.max_refresh_rounds} error={type(exc).__name__}")
+                        continue
+                    refresh_error = None
+                    attempts_at_refresh.update(attempt_idx)
                     continue
                 break
             done, _ = await asyncio.wait(all_inflight, return_when=asyncio.FIRST_COMPLETED)
@@ -172,10 +180,10 @@ class AsyncProxyRaceExecutor:
 
         for title in task_map.keys() - results.keys():
             task = task_map[title]
-            if attempt_idx[title] >= max_attempts:
-                reason = "attempt limit reached"
-            elif refresh_error is not None:
+            if refresh_error is not None:
                 reason = f"proxy refresh failed ({type(refresh_error).__name__})"
+            elif attempt_idx[title] - attempts_at_refresh[title] >= max_attempts:
+                reason = "attempt limit reached"
             else:
                 reason = "no available proxy"
             failure = RuntimeError(f"{title}: {reason} after {attempt_idx[title]} attempts")
@@ -188,7 +196,8 @@ class AsyncProxyRaceExecutor:
             CrawlerLogger.alert(f"[race-failed] {failure}; last attempt error={last_attempt_error}")
         CrawlerLogger.note(
             f"[race-summary] exchange={tasks[0].exchange} total_tasks={len(task_map)} "
-            f"success={len(results)} failed={len(errors)}"
+            f"success={len(results)} failed={len(errors)} refresh_rounds={refreshes} "
+            f"proxy_attempts={sum(attempt_idx.values())}"
         )
         return {"ok": not errors, "results": results, "errors": errors, "winner_attempt": winner_attempt,
                 "tried_proxies": tried_proxies}

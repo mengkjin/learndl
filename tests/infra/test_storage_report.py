@@ -1,4 +1,6 @@
 """Disk reporting checks with temporary data and no real email delivery."""
+from __future__ import annotations
+
 import os
 import subprocess
 import sys
@@ -17,6 +19,8 @@ from unittest.mock import patch
 from src.proj.util.filesys.storage_report import scan_storage, render_html, write_report, generate_report
 from src.proj.util.filesys.storage_browser import StorageReportServer
 from src.api.cli.computer import ProjectStorageReport
+
+__all__ = []
 
 
 class StorageReportTest(unittest.TestCase):
@@ -140,7 +144,7 @@ class StorageReportTest(unittest.TestCase):
         self.assertEqual(backup.size, (hidden.stat().st_blocks + hidden.parent.stat().st_blocks) * 512)
         self.assertEqual(node.years['2023'].size, 0)
         group = node.years['2024']
-        self.assertEqual((group.files, group.first, group.last), (3, '2024-02-29', '2024-03-02'))
+        self.assertEqual((group.files, group.first, group.last), (2, '2024-02-29', '2024-03-01'))
         self.assertEqual(group.size, (first.stat().st_blocks + second.stat().st_blocks) * 512)
         self.assertNotIn('data/DataBase/DB_trade/min/scratch', nodes)
         page = report.read_text()
@@ -196,6 +200,25 @@ class StorageReportTest(unittest.TestCase):
             self.assertIn('2 files · Dates: 2025-01-02 → 2025-01-02', rendered)
             self.assertIn('0 files', rendered)
             self.assertNotIn('Dates: 2099', rendered)
+
+    def test_archive_files_count_toward_size_without_changing_business_dates(self):
+        folder = 'data/DataBase/DB_financial/cashflow/2025'
+        self.file(f'{folder}/cashflow.20250630.feather')
+        archive = self.file(f'{folder}/.filing_history/cashflow.20250630/sha34391125.feather')
+        self.file(f'{folder}/another.20250930.feather')
+        self.file(f'{folder}/cashflow.20260930.feather')
+        self.file('data/Miscellaneous/Rcquant/secmin/20250930.feather')
+        self.file('data/Miscellaneous/Rcquant/.sec_none_migration/secmin/98721210.feather')
+        self.file('.git/objects/ab/opaque96680226')
+        scan = scan_storage(self.root)
+        nodes = self.nodes(scan.node)
+        archived = nodes[f'{folder}/.filing_history']
+        self.assertGreaterEqual(archived.size, archive.stat().st_blocks * 512)
+        self.assertEqual(archived.file_count, 1)
+        self.assertIsNone(archived.date_start)
+        self.assertEqual(nodes[folder].date_end, '2025-06-30')
+        self.assertEqual(scan.node.date_end, '2025-09-30')
+        self.assertEqual(scan.node.file_count, 7)
 
     def test_errors_propagate_without_aborting(self):
         self.file('blocked/a')

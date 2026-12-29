@@ -100,7 +100,9 @@ class Benchmark(Portfolio):
                     port = self._project_listed(port, date)
                 self.benchmark_attempted_dates.append(use_date)
                 if not port.emtpy:
-                    DB.save(port.to_dataframe() , 'benchmark' , f'{self.name}_projected' , date , vb_level = 'max')
+                    # The weight sort leaves row positions in the index; the portfolio keys are columns.
+                    rows = port.to_dataframe().reset_index(drop=True)
+                    DB.save(rows, 'benchmark', f'{self.name}_projected', date, vb_level='max')
             else:
                 port = Port.none_port(date , self.name)
         assert port.date == date , (port.date , date)

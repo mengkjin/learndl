@@ -3,7 +3,9 @@
 # see configs/constant/preference/debug.yaml for more details
 debug_mode: false
 
-# Per unfinished exchange day. Set to 0 for direct-only recovery.
+# Additional refresh-and-race rounds per unfinished exchange after the initial pool.
+announcement_race_refresh_rounds: 3
+# Serial proxy attempts per unfinished exchange day. Zero skips the serial proxy phase.
 announcement_recovery_max_proxies: 5
 
 machine_schedules:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import pandas as pd
 
 from typing import TYPE_CHECKING
+from pathlib import Path
 
 from src.proj.core import intDatesNone , lit
 from src.proj.db.basic import dfHandler
@@ -45,6 +46,16 @@ def save(
     db_path.clear_date_cache()
     return mark
 
+
+def _read_path(
+    db_path: DBPath, date: int | None, *, use_alt: bool, closest: bool,
+    missing_ok: bool, indent: int, vb_level: lit.VerbosityLevel,
+) -> Path | None:
+    path = db_path.existing_path(date, use_alt=use_alt, closest=closest, indent=indent, vb_level=vb_level)
+    if path is None and not missing_ok:
+        raise FileNotFoundError(db_path.path_exact(date))
+    return path
+
 def load(
     db_src : str , db_key : str , date : int | None = None , *, 
     key_column = None , use_alt = False , closest = False , 
@@ -73,10 +84,9 @@ def load(
             Retained for callers of the legacy option. Stored keys are always columns.
     """
     db_path = DBPath(db_src , db_key)
-    df = load_df(
-        db_path.path(date, use_alt=use_alt, closest=closest, indent=indent, vb_level=vb_level),
-        missing_ok=missing_ok, key_column=None,
-    )
+    path = _read_path(db_path, date, use_alt=use_alt, closest=closest, missing_ok=missing_ok,
+                      indent=indent, vb_level=vb_level)
+    df = load_df(path, missing_ok=missing_ok, key_column=None) if path is not None else pd.DataFrame()
     if db_path.src == 'financial' and not vendor_history:
         df = legacy_rows(df)
     df = dfHandler.load_process_pandas(df , date , reassign_date_col = key_column , syntax = db_path.syntax(date) , indent = indent , vb_level = vb_level , **kwargs)
@@ -88,11 +98,12 @@ def load_pl(
     missing_ok = True , indent = 1 , vb_level : lit.VerbosityLevel = 1 , vendor_history: bool = False , **kwargs
 ) -> pl.DataFrame: 
     """load dataframe from database but use polars to load"""
+    import polars as pl
+
     db_path = DBPath(db_src , db_key)
-    df = load_df_pl(
-        db_path.path(date , use_alt = use_alt , closest = closest , 
-        indent = indent , vb_level = vb_level) , 
-        missing_ok = missing_ok , key_column = None)
+    path = _read_path(db_path, date, use_alt=use_alt, closest=closest, missing_ok=missing_ok,
+                      indent=indent, vb_level=vb_level)
+    df = load_df_pl(path, missing_ok=missing_ok, key_column=None) if path is not None else pl.DataFrame()
     if db_path.src == 'financial' and not vendor_history:
         df = legacy_rows_pl(df)
     df = dfHandler.load_process_polars(

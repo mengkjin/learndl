@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from curl_cffi import CurlOpt
 
-from src.data.crawler.announcement import daily
+from src.data.crawler.announcement import daily, retry_worker
 from src.data.crawler.announcement.agent import AnnouncementAgent
 from src.data.crawler.announcement.async_fetcher import AsyncSSEAnnFetcher
 from src.data.crawler.announcement.async_race import AsyncProxyRaceExecutor
@@ -22,6 +22,8 @@ from src.data.crawler.announcement.fetcher_task import FetcherTask
 from src.data.crawler.announcement.recovery import announcement_lock, current_recovery, daily_recovery
 from src.data.crawler.announcement.util import Announcement, AnnouncementExporter
 from src.proj import CALENDAR, Logger, MACHINE, PATH
+
+__all__ = []
 
 _DAY = 20261218
 
@@ -38,6 +40,7 @@ class ScheduledAnnouncementsTest(TestCase):
         stack.enter_context(patch.object(CALENDAR, 'update_to', return_value=_DAY))
         stack.enter_context(patch.object(CALENDAR, 'update_from', return_value=_DAY))
         stack.enter_context(patch.object(MACHINE, 'preference', return_value=2))
+        stack.enter_context(patch.object(retry_worker, '_discover', return_value=[]))
         stack.enter_context(patch.object(
             AnnouncementExporter, 'export_path', autospec=True,
             side_effect=lambda exporter, day: root / f'{exporter.exchange}.{day}.feather'))

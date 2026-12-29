@@ -37,8 +37,7 @@ The [scheduled announcement task](../../scripts/1_autorun/9_announcement_update.
 runs at 07:15 and 18:05 Beijing time. At the normal 18:00 cutoff the morning
 target is yesterday and the evening target is today. Each run forces all three
 exchanges for its target and also picks up missing or stale partitions.
-After the parallel pass it retries unfinished dates serially under the same
-download lock, using the proxy and direct limits below. The scheduled task has
+It runs the three phases below under the same download lock. The scheduled task has
 a one-hour timeout. An unchanged old file cannot confirm a forced refresh.
 Unverified target files stay eligible for the daily pass. If the receipt is
 damaged or carries the wrong date, the partition must be newer than the
@@ -54,17 +53,27 @@ for unfinished exchange days. Downstream work continues as soon as the core
 freshness check passes. Standalone data updates and forced refreshes keep
 their existing behavior. They do not start this process.
 
-The [worker](../../src/data/crawler/announcement/retry_worker.py) handles one
-partition at a time, newest date first and BSE first within each date. It tries
-up to five valid proxies from that exchange's pool by default. Set
-`announcement_recovery_max_proxies` in [project.yaml](../../configs/preference/project.yaml)
-to a nonnegative integer to change the cap for each partition. Zero skips
-proxies during recovery. The first pass is unaffected. If all proxies fail
-or none is available, the worker makes one direct fetch with proxy environment
-variables removed. The exchange sees the host's outbound IP on this attempt.
-Each proxy fetch has 45 seconds and the direct fetch has 90 seconds, including
-pagination and HTTP retries. There is no batch deadline. The worker rechecks
-completion before fetching and under the partition write lock.
+1. The [first pass](../../src/data/crawler/announcement/async_race.py) races
+   proxies per exchange. After the initial pool, each exchange with unfinished
+   partitions can refresh and race up to three more times, set by
+   `announcement_race_refresh_rounds` in [project.yaml](../../configs/preference/project.yaml).
+   Each round allows up to ten proxy attempts per partition and five concurrent
+   replicas at the defaults. Completed partitions leave the race.
+2. The [recovery worker](../../src/data/crawler/announcement/retry_worker.py)
+   handles partitions serially, newest date first and BSE first within each
+   date. It tries up to five distinct usable proxies by default, taking the
+   remaining candidates from the first pass and fetching one fresh batch per
+   exchange when there is room. After discovering usable proxies, it queries
+   that exchange before discovering for another. `announcement_recovery_max_proxies`
+   sets the per-partition limit. Zero skips this phase. Each fetch has 45 seconds.
+3. After the serial proxy phase finishes for all partitions, one direct fetch
+   is allowed for each remaining download failure. It clears proxy environment
+   lookup and has 90 seconds, including pagination and HTTP retries. The exchange
+   sees the host's outbound IP on this attempt. A partition that cannot be saved
+   remains incomplete and is checked on a later run.
+
+The background worker has no batch deadline. It rechecks completion before
+fetching and holds the announcement lock through publication.
 
 All announcement entry points, including forced downloads and recovery,
 use a nonblocking `announcement-download.lock` under `PATH.runtime`. A busy

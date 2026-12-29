@@ -83,6 +83,37 @@ class AdjpriceCoverageTest(unittest.TestCase):
             (Path(folder) / 'projected').touch()
             self.assertEqual(bench.get(20190130).secid.tolist(), [2])
 
+    def test_index_projection_persists_explicit_keys_after_weight_sorting(self):
+        from src.proj import DB
+        from src.proj.db.interface.db_path import DBPath
+        from src.res.factor.core.classes import benchmark, port
+
+        source_date, target_date = 20260105, 20260106
+        original = pd.DataFrame({'secid': [1, 2], 'weight': [.5, .5]})
+        description = pd.DataFrame({'secid': [1, 2], 'list_dt': [20000101] * 2, 'delist_dt': [0] * 2})
+        returns = pd.DataFrame({'ret': [-.25, .25]}, index=pd.Index([1, 2], name='secid'))
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(DBPath, 'Parent', return_value=Path(folder)))
+        self.enterContext(patch.dict(benchmark.Benchmark._instance_dict, clear=True))
+        self.enterContext(patch.object(benchmark, 'cached_listing_description', return_value=description))
+        self.enterContext(patch.object(port.DATAVENDOR, 'td', side_effect=lambda date: date))
+        quote = self.enterContext(patch.object(port.DATAVENDOR, 'get_quote_ret', return_value=returns))
+        DB.save(original, 'benchmark', 'csi500', source_date)
+
+        bench = benchmark.Benchmark('csi500')
+        result = bench.get(target_date)
+        rows = DB.load('benchmark', 'csi500_projected', target_date, missing_ok=False)
+        self.assertEqual(rows['secid'].tolist(), [2, 1])
+        self.assertEqual(rows['date'].tolist(), [target_date, target_date])
+        self.assertEqual(rows['name'].tolist(), ['csi500', 'csi500'])
+        self.assertEqual(rows['weight'].tolist(), [.625, .375])
+        self.assertEqual(rows['value'].tolist(), [1., 1.])
+        self.assertEqual(rows['secid'].tolist(), result.secid.tolist())
+
+        bench.clear()
+        self.assertEqual(bench.get(target_date).weight.tolist(), [.625, .375])
+        quote.assert_called_once()
+
     def test_weekly_delisting_warning_window_and_relisting(self):
         from src.data.loader.trade_data import _missing_price_warnings, _warn_missing_price, delisted_price_grace
 

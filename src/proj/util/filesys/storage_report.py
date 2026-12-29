@@ -23,9 +23,11 @@ import time
 import tempfile
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Any
+
+from src.shared.partition_dates import partition_date
 
 from .storage_mounts import expected_interim, filesystem_label, linux_mounts, mount_warning
 
@@ -34,6 +36,7 @@ RCQUANT = ('data', 'Miscellaneous', 'Rcquant')
 MINIBATCH_RUNS = ('data', 'Interim', 'MiniBatch', 'runs')
 DATABLOCK = ('data', 'Interim', 'DataBlock')
 DATED_TABLE_ROOTS = {'DataBase', 'Export'}
+FLAT_EXPORTS = {'factor_model_port', 'trading_portfolio'}
 
 
 @dataclass
@@ -121,6 +124,23 @@ def format_size(value: int) -> str:
     raise AssertionError('unreachable')
 
 
+def _business_date(parts: tuple[str, ...]) -> date | None:
+    if any(part.startswith('.') for part in parts):
+        return None
+    if len(parts) == 6 and parts[0] == 'data' and parts[1] in DATED_TABLE_ROOTS:
+        day = partition_date(parts[-1], prefix=f'{parts[3]}.', suffix='.feather')
+        return day if day is not None and f'{day.year:04d}' == parts[4] else None
+    if len(parts) == 5 and parts[:2] == ('data', 'Export') and parts[2] in FLAT_EXPORTS:
+        return partition_date(parts[-1], prefix=f'{parts[3]}.', suffix='.feather')
+    if len(parts) == 5 and parts[:3] == RCQUANT:
+        return partition_date(parts[-1], prefix='', suffix='.feather')
+    if len(parts) == 6 and parts[:3] == ('results', 'trade', 'backtest') and parts[4] == 'portfolio':
+        return partition_date(parts[-1], prefix=f'{parts[3]}.', suffix='.feather')
+    if len(parts) == 4 and parts[:3] == ('results', 'trade', 'trading_ports'):
+        return partition_date(parts[-1], prefix='trading_ports.', suffix='.csv')
+    return None
+
+
 def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None = None, *,
                  on_node: Callable[[StorageNode, int | None], None] | None = None,
                  exclude: Path | None = None) -> StorageScan:
@@ -178,14 +198,8 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
             if stat.S_ISREG(info.st_mode):
                 # Count paths even when hard links share their allocated blocks.
                 node.file_count = 1
-                date_code = path.stem[-8:]
-                if len(date_code) == 8 and date_code.isascii() and date_code.isdigit():
-                    try:
-                        date = datetime.strptime(date_code, '%Y%m%d').date().isoformat()
-                    except ValueError:
-                        pass
-                    else:
-                        node.date_start = node.date_end = date
+                if day := _business_date(parts):
+                    node.date_start = node.date_end = day.isoformat()
             key = (info.st_dev, info.st_ino)
             if stat.S_ISLNK(info.st_mode):
                 node.target = os.readlink(path)
