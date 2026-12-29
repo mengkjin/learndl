@@ -12,7 +12,7 @@ from src.shared.lazy_exports import lazy_exports
 if TYPE_CHECKING:
     from src.data import DATAVENDOR as DATAVENDOR
     from src.res.factor.core import StockFactor as StockFactor
-    from src.res.factor.api import RiskModelUpdater as RiskModelUpdater
+    from src.res.risk.api import RiskModelUpdater as RiskModelUpdater
     from src.res.factor.api import FactorUpdaterAPI as FactorUpdaterAPI
     from src.res.factor.api import FactorTestAPI as FactorTestAPI
     from src.res.factor.calculator import StockFactorHierarchy as StockFactorHierarchy
@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 __getattr__, __dir__, _factor_exports = lazy_exports(globals(), {
     'src.data': ('DATAVENDOR',),
     'src.res.factor.core': ('StockFactor',),
-    'src.res.factor.api': ('RiskModelUpdater', 'FactorUpdaterAPI', 'FactorTestAPI'),
+    'src.res.risk.api': ('RiskModelUpdater',),
+    'src.res.factor.api': ('FactorUpdaterAPI', 'FactorTestAPI'),
     'src.res.factor.calculator': ('StockFactorHierarchy',),
 })
 

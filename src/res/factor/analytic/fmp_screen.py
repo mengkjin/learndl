@@ -16,9 +16,8 @@ test_type = Base.TestType.SCREEN
 plotter = Plotter(test_type.title())
 
 __all__ = [
-    'ScreenCalc' , 
-    'FrontFace' , 'Perf_Curve' , 'Perf_Excess' , 'Drawdown' , 'Excess_Drawdown' , 'Perf_Year' ,
-    'ScreenFMPTest'
+    'ScreenCalc', 'FrontFace', 'Perf_Curve', 'Perf_Excess', 'Drawdown', 'Excess_Drawdown', 'Perf_Year',
+    'ScreenFMPTest', 'test_type', 'plotter',
 ]
 
 class ScreenCalc(BaseFactorAnalyticCalculator):
@@ -91,7 +90,7 @@ class ScreenFMPTest(BaseFactorAnalyticTest):
         alpha_models = factor.alpha_models()
         universe_portfolio = self.kwargs.pop('universe_portfolio', None)
         if universe_portfolio is None:
-            from src.res.factor.core.classes.universe import Universe
+            from src.res.universe import Universe
             universe_portfolio = Universe('top-1000').get(factor.date).rename('univ')
         benchmarks = [universe_portfolio]
         self.update_kwargs()

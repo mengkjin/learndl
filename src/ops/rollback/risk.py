@@ -11,7 +11,7 @@ from src.ops.scheduling.rollback_control import RollbackWindow
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, Const, DB
 from src.proj.db.interface.db_path import DBPath
-from src.res.factor.risk import TuShareCNE5_Calculator
+from src.res.risk import TuShareCNE5_Calculator
 
 from .transaction import RollbackStage
 

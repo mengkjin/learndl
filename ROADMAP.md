@@ -18,7 +18,6 @@
 
 ## 架构与代码优化
 
-- **中间数据与因子模块的依赖边界**。解除因子 API 对 Custom 注册表的反向依赖，复核 CNE5 和微盘指数对研究模块的调用位置。用独立进程验证因子 API 不加载下载器或注册更新任务，更新菜单不加载因子模块，导入顺序不影响执行计划。
 - **基于 GPU 时间账本优化算力调度**。用积累的实测数据区分自然空闲、存在可运行任务时的闲置、数据加载与锁等待，优先改善影响最大的准入或任务切换瓶颈。
 - **FactorSeq 标准化迁移**。~~33 个输入日更、市场块、股票与表现处理器、常规滚动配置~~。待服务器完成股票块验收、旧构建归档和 V4 Graph／V5 Events 首训、续测及非生产 Top 50 跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
 - **拆分 Project Console 请求入口**。下一次相关功能改动时，逐步将 `experiments.py` 中的页面组装、服务代理和 API 路由拆到各自模块。[当前入口](src/api/learndl_monitor/experiments.py)

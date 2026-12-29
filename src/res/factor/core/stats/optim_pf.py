@@ -6,13 +6,13 @@ import pandas as pd
 
 from typing import Any , Literal , TypeAlias
 
-from src.res.factor.core.agency import BaseConditioner
+from src.res.portfolio import BaseConditioner
 from .basic import eval_pf_stats , eval_cum_ret , eval_drawdown
 
 __all__ = [
-    'calc_frontface' , 'calc_perf_curve' , 'calc_perf_drawdown' , 'calc_perf_excess_drawdown' ,
-    'calc_perf_lag' , 'calc_perf_period' , 'calc_perf_year' , 'calc_perf_month' , 
-    'calc_exp_style' , 'calc_exp_indus' , 'calc_attrib_source' , 'calc_attrib_style'
+    'calc_frontface', 'calc_perf_curve', 'calc_perf_drawdown', 'calc_perf_excess_drawdown',
+    'calc_perf_lag', 'calc_perf_period', 'calc_perf_year', 'calc_perf_month', 'calc_exp_style',
+    'calc_exp_indus', 'calc_attrib_source', 'calc_attrib_style', 'PerfPeriodType',
 ]
 
 PerfPeriodType : TypeAlias = Literal['year' , 'yearmonth' , 'month']

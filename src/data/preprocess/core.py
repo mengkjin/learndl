@@ -26,11 +26,14 @@ from typing import Any , cast , get_args
 from src.proj import CALENDAR , Const , Base , Dates
 from src.shared.numeric.basic import INTERSECT_MESH_MAX_BYTES
 from src.data.util import DataBlock
-from src.data.loader import BlockLoader , FactorCategory1Loader
+from src.data.loader import BlockLoader
 from .date_chunk import calendar_year_spans
 from src.data.util.mem_trace import log_mem , mesh4d_bytes
 
-__all__ = ['PreProcessor' , 'FactorPreProcessor' , 'TradePreProcessor' , 'MicellaneousPreProcessor']
+__all__ = [
+    'PreProcessor', 'FactorPreProcessor', 'TradePreProcessor', 'MicellaneousPreProcessor',
+    'PreProcessorMeta', 'TRADE_FEAT', 'TURN_FL_BAR_CLIP',
+]
 
 TRADE_FEAT : tuple[str,...] = ('open','close','high','low','vwap','turn_fl')
 # Single-bar free-float turnover cap (percent, same unit as day turn_fl from Tushare *1e5).
@@ -511,6 +514,8 @@ class FactorPreProcessor(PreProcessor):
 
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         """Return a loader for all factors in ``category1`` using normalised values."""
+        from src.data.loader import FactorCategory1Loader
+
         return {
             'factor' : FactorCategory1Loader(self.category1 , normalize = True , fill_method = 'drop' , notice_empty = False, **kwargs)}
 

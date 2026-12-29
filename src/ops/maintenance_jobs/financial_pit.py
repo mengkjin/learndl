@@ -20,7 +20,7 @@ from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, MACHINE, PATH
 from src.proj.db.io.output_lock import output_lock
 from src.res.factor.calculator import FactorCalculator
-from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
+from src.res.risk.cne5 import TuShareCNE5_Calculator
 
 __all__ = ['run']
 

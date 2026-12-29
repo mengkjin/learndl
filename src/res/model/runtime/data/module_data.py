@@ -35,7 +35,9 @@ from src.data import DataBlock
 from src.shared.numeric.ht_master import COLUMNS as HT_KEYS
 from src.data.preprocess import PreProHistNorm , SpecialDataSet
 
-__all__ = ["ModuleData", "SHARED_INPUT_KEYS"]
+__all__ = [
+    'ModuleData', 'SHARED_INPUT_KEYS', 'ModuleDataConfig', 'SecidFilter', 'DateFilter',
+]
 
 SHARED_INPUT_KEYS = ('factorperf', 'factormarket', 'market63', 'market84')
 
@@ -313,8 +315,8 @@ class ModuleData(Base.BoundLogger):
             from src.data.preprocess.factor_sequence.daily import START
             start = CALENDAR.td(end, -119).td if self.use_data == 'predict' else START
         if 'alpha158' in self.data_type_list:
-            from src.data.update.custom.alpha158 import Alpha158Updater
-            start = max(start, Alpha158Updater.START_DATE)
+            from src.data.preprocess.alpha158 import ALPHA158_START_DATE
+            start = max(start, ALPHA158_START_DATE)
         for key in self.data_type_list:
             if key in HT_KEYS:
                 first, last = DB.min_date('exposure', key), DB.max_date('exposure', key)
@@ -564,7 +566,7 @@ class ModuleData(Base.BoundLogger):
         start = max(self.config.factor_start_dt or self.date[0], self.date[0])
         end = min(self.config.factor_end_dt or self.date[-1], self.date[-1])
         with self.logger.timer(f"Load {factor_title} ({start} - {end})"):
-            from src.data.loader import FactorLoader
+            from src.res.factor.loader import FactorLoader
             self.blocks["factor"] = FactorLoader(self.factor_names , vb_level="never").\
                 load(start, end).align_secid_date(self.secid, self.date, inplace=True)
         return self
@@ -744,7 +746,7 @@ class SecidFilter:
     def Benchmark(cls):
         """Lazy accessor for the ``Benchmark`` class (avoids circular import)."""
         if not hasattr(cls, "_benchmark"):
-            from src.res.factor.core.classes.benchmark import Benchmark
+            from src.res.portfolio.benchmark import Benchmark
 
             cls._benchmark = Benchmark
         return cls._benchmark

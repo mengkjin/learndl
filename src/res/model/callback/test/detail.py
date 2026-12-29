@@ -22,7 +22,9 @@ from src.res.model.runtime import BaseCallBack
 from src.res.model.runtime.prediction_scores import evaluation_score_names
 from src.res.model.runtime.report_saving import save_report
 
-__all__ = ['DetailedAlphaAnalysis']
+__all__ = [
+    'DetailedAlphaAnalysis', 'FactorChoice',
+]
 
 FactorChoice : TypeAlias = Literal['first' , 'avg']
 
@@ -188,7 +190,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
                 factor.risk_model()
             with self.logger.timer('FactorFMPTest.load_universe'):
                 from src.res.factor.fmp.annual_inputs import AnnualPortfolioInputs
-                from src.res.factor.core.classes.universe import Universe
+                from src.res.universe.universe import Universe
 
                 annual = inputs.enter_context(AnnualPortfolioInputs.activate(factor.date))
                 source = Universe(

@@ -19,6 +19,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
 
 - `src/ops/watchdog.py`: bounded lifecycle inspection and dispatch.
 - For daily intermediate calculations, use the [Custom registry](../../../doc/modules/data_pipeline.md#10-custom-update-layer-updatecustom).
+  Add market transformations under `src/data/transform/` and research publications
+  under `src/res/derived/`. Both use `BasicCustomUpdater` and its bound logger.
+  Follow the [registration example](../../../doc/modules/data_pipeline.md#register-custom-updater).
   Verify both full and selective order, the independent risk and affiliated switches,
   and one CNE5 invocation. Preserve the separate rollback and v4 replay paths.
 - For daily announcement failures, check the affected exchange dates and the

@@ -75,6 +75,14 @@
     - src/ops/rollback/
     - src/res/model/runtime/
     - src/res/factor/core/
+    - src/res/portfolio/
+    - src/res/risk/
+    - src/res/universe/
+    - src/res/general_model.py
+    - src/res/derived/
+    - src/data/transform/
+    - src/api/pkgs/custom.py
+    - tests/infra/test_research_boundaries.py
     - src/data/containers/
 
 - doc: doc/references/remote_management_baseline.md
@@ -132,6 +140,12 @@
     - src/ops/scheduling/data_maintenance.py
     - src/ops/nightly_maintenance.py
     - src/data/
+    - src/api/pkgs/custom.py
+    - src/res/derived/
+    - src/res/factor/loader/
+    - src/res/risk/
+    - src/ops/maintenance_jobs/factor_sequence_repair/
+    - src/ops/maintenance_jobs/sec_minute_downstream.py
     - src/api/pkgs/data.py
     - src/api/pkgs/data_schedule.py
     - src/res/factor/api.py
@@ -150,6 +164,9 @@
     - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
+    - src/res/portfolio/
+    - src/res/universe/
+    - src/res/risk/
     - src/api/pkgs/factor.py
     - src/ops/rollback/stock.py
     - src/ops/rollback/market.py
@@ -361,7 +378,7 @@
     - src/api/pkgs/data.py
     - src/ops/maintenance_jobs/alpha158.py
     - src/data/preprocess/alpha158.py
-    - src/data/update/custom/alpha158.py
+    - src/res/derived/alpha158.py
     - src/shared/numeric/qlib.py
     - tests/automation/test_alpha158_maintenance.py
     - tests/data/test_alpha158_updater.py
@@ -545,20 +562,20 @@
     - configs/automation/continuous.yaml
     - src/api/pkgs/data.py
     - src/data/update/updater.py
-    - src/data/update/custom/basic.py
+    - src/data/update/basic.py
     - src/ops/financial_version_replay.py
     - src/ops/maintenance_jobs/financial_replay.py
     - src/ops/maintenance_stages.py
     - src/data/download/tushare/basic/fetcher.py
     - src/data/download/tushare/task/t00_info.py
     - src/data/util/stock_info.py
-    - src/data/update/custom/st.py
-    - src/data/update/custom/cne5.py
-    - src/data/update/custom/custom_index.py
-    - src/data/maintenance/repair_microcap.py
-    - src/res/factor/core/classes/universe.py
-    - src/res/factor/core/classes/prepared_universe.py
-    - src/res/factor/risk/cne5.py
+    - src/data/transform/st.py
+    - src/res/derived/cne5.py
+    - src/res/derived/custom_index.py
+    - src/ops/maintenance_jobs/repair_microcap.py
+    - src/res/universe/universe.py
+    - src/res/universe/prepared_universe.py
+    - src/res/risk/cne5.py
 
 - doc: doc/workflows/training_run.md
   sources:
@@ -610,7 +627,7 @@
 - doc: doc/references/dongfang_ms_l2_chars.md
   sources:
     - src/data/download/sellside/from_sql.py
-    - src/data/update/custom/min_chars/
+    - src/data/transform/min_chars/
     - scripts/2_data/.4_backfill_min_chars.py
     - scripts/2_data/.5_recalc_min_chars_tag.py
 

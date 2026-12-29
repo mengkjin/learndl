@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from src.data.update.custom.basic import BasicCustomUpdater
 from src.data.update.schedule import UpdateStage
-from src.data.update.updater import CustomDataUpdater, SellsideDataUpdater
+from src.data.update.updater import SellsideDataUpdater
 from src.proj import Base
+
+from .custom import CustomDataUpdater
 
 __all__ = ['UpdateBatch', 'update_plan']
 
@@ -51,6 +52,6 @@ class UpdateBatch:
 def update_plan() -> tuple[UpdateBatch, ...]:
     """Use the Custom registry as the only source of calculation order."""
     groups: dict[UpdateStage, list[str]] = {UpdateStage.SELLSIDE: [SellsideDataUpdater.__name__]}
-    for updater in BasicCustomUpdater.iter_updaters():
+    for updater in CustomDataUpdater.iter_updaters():
         groups.setdefault(updater.UPDATE_STAGE, []).append(updater.__name__)
     return tuple(UpdateBatch(stage, tuple(groups[stage])) for stage in sorted(groups))

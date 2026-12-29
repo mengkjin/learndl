@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-__all__ = ['AnnualPortfolioInputs', 'available_dates', 'rebuild', 'refresh_daily', 'verify']
+__all__ = [
+    'AnnualPortfolioInputs', 'available_dates', 'rebuild', 'refresh_daily', 'verify', 'SCHEMA',
+    'FIRST_DATE', 'PRICES', 'COLUMNS', 'KINDS', 'Manifest',
+]
 
 import fcntl
 import json
@@ -22,7 +25,7 @@ from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB, Load, Logger, PATH
 from src.proj.db.io.dataframe import dfIOHandler
 from src.res.factor.core.classes.analysis_inputs import CURRENT, Quote
-from src.res.factor.core.classes.universe import Universe, UniverseExclusions
+from src.res.universe import Universe, UniverseExclusions
 
 SCHEMA = 1
 FIRST_DATE = 20170103
@@ -295,7 +298,7 @@ class AnnualPortfolioInputs:
                 missing.append(date)
             else:
                 frames.append(day)
-        from src.res.factor.core.classes.portfolio import Portfolio
+        from src.res.portfolio import Portfolio
 
         cached = Portfolio.from_dataframe(source._combine_caches_with_exclusion(frames), name='univ')
         if missing:

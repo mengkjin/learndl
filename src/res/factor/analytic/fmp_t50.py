@@ -16,9 +16,8 @@ test_type = Base.TestType.T50
 plotter = Plotter(test_type.title())
 
 __all__ = [
-    'T50Calc' , 
-    'FrontFace' , 'Perf_Curve' , 'Perf_Excess' , 'Drawdown' , 'Excess_Drawdown' , 'Perf_Year' ,
-    'T50FMPTest'
+    'T50Calc', 'FrontFace', 'Perf_Curve', 'Perf_Excess', 'Drawdown', 'Excess_Drawdown', 'Perf_Year',
+    'T50FMPTest', 'test_type', 'plotter',
 ]
 
 class T50Calc(BaseFactorAnalyticCalculator):
@@ -90,7 +89,7 @@ class T50FMPTest(BaseFactorAnalyticTest):
         alpha_models = factor.alpha_models()
         universe_portfolio = self.kwargs.pop('universe_portfolio', None)
         if universe_portfolio is None:
-            from src.res.factor.core.classes.universe import Universe
+            from src.res.universe import Universe
             universe_portfolio = Universe('top-1000').get(factor.date).rename('univ')
         benchmarks = [universe_portfolio]
         self.update_kwargs()

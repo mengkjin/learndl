@@ -12,7 +12,7 @@ from src.ops.maintenance_stages import bounds, namespace, progress, receipt_revi
 from src.ops.nightly_factor_repair import Repair
 from src.ops.nightly_maintenance import disk_reserve_gib
 from src.ops.scheduling.data_maintenance import checkpoint_item, show_progress
-from src.data.update.custom.alpha158 import Alpha158Updater
+from src.res.derived.alpha158 import Alpha158Updater
 from src.proj import CALENDAR, DB, MACHINE, PATH
 
 __all__ = ['run']

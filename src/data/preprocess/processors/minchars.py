@@ -42,7 +42,7 @@ class _MinCharsPreProcessor(MicellaneousPreProcessor):
         end = end or self.load_end
         if start > end:
             return DataBlock()
-        from src.data.update.custom.min_chars._catalog import selected_by_db_key
+        from src.data.transform.min_chars._catalog import selected_by_db_key
         grouped = selected_by_db_key()
         if not grouped:
             raise ValueError(f'{self.key}: no selected min_chars columns')

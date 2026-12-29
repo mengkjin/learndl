@@ -692,7 +692,7 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(result['volume_mismatch_transition'].item(), 'no_reference')
 
     def test_minute_downstream_reuses_confirmed_checkpoint_and_skips_history(self):
-        from src.data.download.other_source.rcquant import sec_minute_downstream as replay
+        from src.ops.maintenance_jobs import sec_minute_downstream as replay
 
         state = self.root / '.sec_none_migration'
         state.mkdir()
@@ -723,7 +723,7 @@ class NightlyTest(unittest.TestCase):
                 downstream.assert_called_once()
 
     def test_downstream_extends_old_bounds_and_keeps_minchars_blocks(self):
-        from src.data.download.other_source.rcquant import sec_minute_downstream as replay
+        from src.ops.maintenance_jobs import sec_minute_downstream as replay
         from src.data.update.custom.min_chars import daily, rolling, tagged
 
         rev = replay.RESUME_REVISION
@@ -778,7 +778,7 @@ class NightlyTest(unittest.TestCase):
         self.assertTrue((root / ENTRYPOINTS['rcquant_sec_backfill']).is_file())
 
     def test_production_exemption_requires_active_daily_only_inputs(self):
-        from src.data.download.other_source.rcquant.sec_minute_downstream import _review_production
+        from src.ops.maintenance_jobs.sec_minute_downstream import _review_production
         strategy = self.root / 'configs/strategy'
         strategy.mkdir(parents=True)
         (strategy / 'model.yaml').write_text('prediction: {daily: {name: gru@gru_day}}')

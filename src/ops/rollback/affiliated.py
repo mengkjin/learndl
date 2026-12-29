@@ -10,21 +10,21 @@ import pandas as pd
 from src.ops.scheduling.rollback_control import RollbackWindow
 from src.data import DATAVENDOR
 from src.data.preprocess.alpha158 import read_alpha158_day
-from src.data.update.custom.alpha158 import Alpha158Updater
-from src.data.update.custom.custom_index import CustomIndex
-from src.data.update.custom.daily_risk import DailyRiskUpdater, calc_daily_risk
-from src.data.update.custom.market_daily_risk import MarketDailyRiskUpdater
-from src.data.update.custom.min_chars._common import min_dates
-from src.data.update.custom.min_chars.daily import calc_min_chars
-from src.data.update.custom.min_chars.rolling import calc_min_chars_roll
-from src.data.update.custom.min_chars.tagged import calc_min_chars_tag
-from src.data.update.custom.multi_kline import MultiKlineUpdater, nday_kline
-from src.data.update.custom.st import STHistory, STUpdater
-from src.data.update.custom.week_rank_loser import WeekRankLoserUpdater, calc_week_rank_loser
+from src.res.derived.alpha158 import Alpha158Updater
+from src.res.derived.custom_index import CustomIndex
+from src.res.derived.daily_risk import DailyRiskUpdater, calc_daily_risk
+from src.res.derived.market_daily_risk import MarketDailyRiskUpdater
+from src.data.transform.min_chars._common import min_dates
+from src.data.transform.min_chars.daily import calc_min_chars
+from src.data.transform.min_chars.rolling import calc_min_chars_roll
+from src.data.transform.min_chars.tagged import calc_min_chars_tag
+from src.data.transform.multi_kline import MultiKlineUpdater, nday_kline
+from src.data.transform.st import STHistory, STUpdater
+from src.res.derived.week_rank_loser import WeekRankLoserUpdater, calc_week_rank_loser
 from src.data.util.prices.adjusted import atomic_frame
 from src.proj import CALENDAR, DB
 from src.proj.db.interface.db_path import DBPath
-from src.res.factor.core.classes.universe import Universe
+from src.res.universe.universe import Universe
 
 from .transaction import RollbackStage
 

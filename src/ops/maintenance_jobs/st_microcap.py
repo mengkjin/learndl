@@ -13,10 +13,10 @@ import pandas as pd
 
 from src.data.containers.datacache import DataCache
 from src.data.loader import DATAVENDOR
-from src.data.maintenance.repair_microcap import checked_return, market_cache_paths
+from src.ops.maintenance_jobs.repair_microcap import checked_return, market_cache_paths
 from src.data.maintenance.transaction import digest
 from src.data.preprocess.processors.market import PrePro_market
-from src.data.update.custom.custom_index import MicroCap_400
+from src.res.derived.custom_index import MicroCap_400
 from src.data.util import DataBlock
 from src.ops.maintenance_stages import namespace, progress, rebuild_data_block, stage
 from src.ops.nightly_factor_repair import Repair

@@ -24,7 +24,7 @@ from __future__ import annotations
 from src.proj import DB , Dates , Logger
 from src.ops.tasks import ScriptTool
 from src.ops.tasks.update_records import wrap_update
-from src.data.update.custom.min_chars._common import DB_MIN_SRC , DB_SRC , START_DATE , min_dates
+from src.data.transform.min_chars._common import DB_MIN_SRC , DB_SRC , START_DATE , min_dates
 
 
 def _resolve_end(end : int) -> int:
@@ -38,7 +38,7 @@ def _resolve_end(end : int) -> int:
 @ScriptTool('recalc_min_chars_tag')
 def main(start : int = START_DATE , end : int = 0 , **kwargs):
     """Overwrite ``min_chars/min_chars_tag`` over ``[start, end]`` (roll must exist)."""
-    from src.data.update.custom.min_chars import MinCharsTaggedUpdater
+    from src.data.transform.min_chars import MinCharsTaggedUpdater
     start = max(int(start) , START_DATE)
     end = _resolve_end(end)
     assert start <= end , f'empty range: start={start} end={end}'

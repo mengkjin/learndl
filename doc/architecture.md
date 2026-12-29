@@ -7,7 +7,12 @@
 | `src/shared/` | 与项目环境无关的数值、文件、资源及模型元数据基础功能 |
 | `src/proj/` | 机器配置、项目路径、交易日历、数据库、日志和锁 |
 | `src/data/` | 下载、标准化、质量与维护、预处理及数据容器 |
-| `src/res/factor/` | 因子定义、发现、计算、风险、组合和评估。共用数据类型、统计、绘图与组合操作位于 `core/` |
+| `src/data/transform/` | 基础行情与证券状态加工，包括 ST、复权价、上市参考价、多日 K 线和分钟特征 |
+| `src/res/portfolio/` | 单日持仓、多日组合、基准、账户核算和组合约束 |
+| `src/res/universe/` | 股票池、排除规则及按月准备的股票池快照 |
+| `src/res/risk/` | CNE5 计算、风险模型、分析与归因 |
+| `src/res/derived/` | CNE5、微盘指数、标签和研究特征的更新任务 |
+| `src/res/factor/` | 因子定义、发现、计算、读取、评估和因子组合构建 |
 | `src/res/algo/`、`src/res/model/` | 算法注册及实现、模型工作流和回调。模型运行所需的配置、数据、指标、存储和训练支持位于 `runtime/` |
 | `src/res/gp/`、`src/res/rl_experimental/`、`src/res/trading/` | 分属遗传规划、强化学习研究和交易业务 |
 | `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
@@ -31,6 +36,24 @@
 
 完整阶段和验收条件见[分阶段架构改造计划](https://chatgpt.com/space/page_d843859317208191be2573b44f34d80d)。
 
+
+## 研究模块与中间数据
+
+[Custom 调度入口](../src/api/pkgs/custom.py)负责发现基础加工和研究任务，[执行计划](../src/api/pkgs/data_schedule.py)负责插入卖方下载。两个目录共用一个注册表和同一套日志。任务先后关系用类属性声明，读取已发布的表走 `data.loader` 或 DB。基础数据实现不导入研究模块，因子 API 不导入更新任务，打开 Custom 菜单不加载因子或模型。详见[注册示例](modules/data_pipeline.md#register-custom-updater)和[边界测试](../tests/infra/test_research_boundaries.py)。
+
+| 旧入口 | 新代码使用 |
+| --- | --- |
+| `src.data.update.custom.basic` | `src.data.update.basic.BasicCustomUpdater` |
+| `src.data.CustomDataUpdater` | `src.api.pkgs.custom.CustomDataUpdater` |
+| `src.res.factor.core.classes` 中的持仓、组合和基准 | `from src.res.portfolio import Port, Portfolio, Benchmark` |
+| `src.res.factor.core.agency` 中的账户及约束 | `src.res.portfolio`。依赖因子分析的 `PortfolioAccountManager` 留在原处 |
+| `src.res.factor.core.classes.universe` 和 `prepared_universe` | `src.res.universe` |
+| `src.res.factor.risk`、`core.classes.risk_model` 和 `factor.api.RiskModelUpdater` | `src.res.risk` |
+| `src.res.factor.core.classes.general_model` | `src.res.general_model`，供 Alpha 和风险模型复用 |
+| `src.data.loader` 中的因子读取器 | `src.res.factor.loader`，具体加载时解析因子 |
+| 微盘修复、分钟数据下游回放、FactorSeq 手工修复 | `src.ops.maintenance_jobs` 下的 `repair_microcap`、`sec_minute_downstream`、`factor_sequence_repair` |
+
+旧入口保留兼容导出。新增调用直接使用所属领域，避免通过兼容入口绕回上层。原有 FactorSeq 手工修复检查点绑定源码摘要，未完成任务须在原代码版本续跑。财务回放使用独立的 `src.ops.maintenance_jobs.factor_sequence` 入口。
 
 ## 第七阶段路径对照
 

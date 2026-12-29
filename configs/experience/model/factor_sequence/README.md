@@ -6,7 +6,7 @@
 
 数据变换和 bundle 位于 `src/data/preprocess/factor_sequence`，训练与源适配位于
 `src/res/model/experiment/factor_sequence`，诊断位于 `src/res/model/analytic/factor_sequence`，
-显式修复位于 `src/data/maintenance/factor_sequence`，网络定义位于
+显式修复位于 `src/ops/maintenance_jobs/factor_sequence_repair`，网络定义位于
 `src/res/algo/nn/model/factor_sequence`。模型目录见 `models.json`，冻结数据定义见
 `data.json`，实际模型参数见 `configs/algo/nn/factorseq_*.yaml`。
 M3（历史情境注意力）、M4（快慢分支）、M5（股票图）仅登记，不可运行。

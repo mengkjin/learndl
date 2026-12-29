@@ -9,21 +9,27 @@ CoreDataUpdater
 SellsideDataUpdater
     Drives sell-side SQL and FTP downloaders (Dongfang L2, broker factor data).
 CustomDataUpdater
-    Iterates over all registered ``BasicCustomUpdater`` subclasses (labels,
-    daily risk features, multi-kline, custom indices, etc.).
+    Compatibility export of the application-level Custom dispatcher.
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from src.proj import Base, CALENDAR, Logger
 from src.data.download import (
     TushareDataDownloader , OtherSourceDownloader , SellsideSQLDownloader , # SellsideFTPDownloader
 )
-from .custom import BasicCustomUpdater
+from src.shared.lazy_exports import lazy_exports
+
 from .schedule import UpdateStage
 from .hfm import JSDataUpdater
+
+if TYPE_CHECKING:
+    from src.api.pkgs.custom import CustomDataUpdater as CustomDataUpdater
+
+
+__getattr__, __dir__, _compat = lazy_exports(globals(), {'src.api.pkgs.custom': ('CustomDataUpdater',)})
 __all__ = ['CoreDataUpdater' , 'SellsideDataUpdater' , 'JSDataUpdater' , 'CustomDataUpdater']
 
 class CoreDataUpdater(Base.SelectiveUpdateSupport):
@@ -147,128 +153,4 @@ class SellsideDataUpdater(Base.SelectiveUpdateSupport):
     def rollback(cls , rollback_date : int) -> Base.UpdateFlagList:
         """Rollback sell-side data (not yet implemented)."""
         flags = Base.UpdateFlagList()
-        return flags
-
-class CustomDataUpdater(Base.SelectiveUpdateSupport):
-    """Orchestrate updates for all registered ``BasicCustomUpdater`` subclasses."""
-    SELECTION_PREFIX = 'custom'
-
-    @classmethod
-    def selection_name(cls, key: str) -> str | None:
-        """Resolve the legacy risk key and Custom keys to one registry identity."""
-        if key.startswith(cls.SELECTION_PREFIX + '.'):
-            if key.count('.') != 1 and not key.startswith(f'{cls.SELECTION_PREFIX}.CustomIndexUpdater.'):
-                return None
-            return key.split('.', 2)[1]
-        BasicCustomUpdater.import_updaters()
-        return next((name for name, updater in BasicCustomUpdater.registry.items()
-                     if getattr(updater, 'SELECTION_KEY', None) == key), None)
-
-    @classmethod
-    def selection_tree(cls) -> Base.UpdateMenuNode:
-        BasicCustomUpdater.import_updaters()
-        children : list[Base.UpdateMenuNode] = []
-        for name , updater in sorted(BasicCustomUpdater.registry.items()):
-            if name == 'CustomIndexUpdater':
-                from .custom.custom_index import CustomIndex
-                index_leaves = [
-                    Base.UpdateMenuNode(
-                        label = index_name ,
-                        key = f'{cls.SELECTION_PREFIX}.{name}.{index_name}' ,
-                        help = f'Custom index {index_name}' ,
-                    )
-                    for index_name in sorted(CustomIndex.registry)
-                ]
-                children.append(Base.UpdateMenuNode(
-                    label = name ,
-                    children = index_leaves or [
-                        Base.UpdateMenuNode(
-                            label = name ,
-                            key = f'{cls.SELECTION_PREFIX}.{name}' ,
-                            help = 'All custom indices' ,
-                        )
-                    ] ,
-                    help = 'Custom index portfolios' ,
-                ))
-            else:
-                children.append(Base.UpdateMenuNode(
-                    label = name ,
-                    key = updater.SELECTION_KEY or f'{cls.SELECTION_PREFIX}.{name}',
-                    help = f'Custom updater {name}' ,
-                ))
-        return Base.UpdateMenuNode(
-            label = 'Custom' ,
-            children = children ,
-            help = 'Intermediate data, including CNE5, labels and custom indices' ,
-        )
-
-    @classmethod
-    def selective_update(
-        cls ,
-        selection : Sequence[str] ,
-        * ,
-        force : bool = False ,
-        start : int | None = None ,
-        end : int | None = None ,
-        **kwargs : Any ,
-    ) -> Base.UpdateFlag:
-        BasicCustomUpdater.import_updaters()
-        force , start , end = Base.resolve_force_range(force , start , end)
-        flags = Base.UpdateFlagList()
-        # Group custom index leaves under CustomIndexUpdater
-        index_names : list[str] = []
-        updater_names : set[str] = set()
-        for key in selection:
-            selected = cls.selection_name(key)
-            if selected is None:
-                if key.startswith(cls.SELECTION_PREFIX + '.'):
-                    raise KeyError(f'Unknown custom updater key: {key}')
-                continue
-            if key.startswith(f'{cls.SELECTION_PREFIX}.CustomIndexUpdater.'):
-                index_names.append(key.split('.', 2)[2])
-            updater_names.add(selected)
-
-        unknown = updater_names.difference(BasicCustomUpdater.registry)
-        if unknown:
-            raise KeyError(f'Unknown custom updaters: {sorted(unknown)}')
-        for updater in BasicCustomUpdater.iter_updaters():
-            name = updater.__name__
-            if name not in updater_names:
-                continue
-            indent = kwargs.get('indent', 0)
-            vb_level = kwargs.get('vb_level', 1)
-            options = {'index_names': index_names} if name == 'CustomIndexUpdater' and index_names else {}
-            if force:
-                assert start is not None and end is not None
-                updater.SetClassVB(vb_level, indent)
-                status = updater.proceed_update(start=start, end=end, overwrite=True, **options)
-            else:
-                status = updater.update(indent=indent, vb_level=vb_level, **options)
-            if status == Base.UpdateFlag.FAILED:
-                return Base.UpdateFlag.FAILED
-            flags += status
-        return flags.summarize() if flags else Base.UpdateFlag.SKIPPED
-
-    @classmethod
-    def update(cls, *, only: Sequence[str] | None = None) -> Base.UpdateFlagList:
-        """Run all custom updaters, or one batch from the cross-domain schedule."""
-        flags = Base.UpdateFlagList()
-        ordered = list(BasicCustomUpdater.iter_updaters())
-        if only is not None and (unknown := set(only).difference(BasicCustomUpdater.registry)):
-            raise KeyError(f'Unknown custom updaters: {sorted(unknown)}')
-        for updater in ordered:
-            if only is not None and updater.__name__ not in only:
-                continue
-            status = updater.update(indent=0, vb_level=1)
-            flags += status
-            if status == Base.UpdateFlag.FAILED:
-                break
-        return flags
-
-    @classmethod
-    def rollback(cls , rollback_date : int) -> Base.UpdateFlagList:
-        """call ``rollback()`` on each updater"""
-        flags = Base.UpdateFlagList()
-        for updater in BasicCustomUpdater.iter_updaters():
-            flags += updater.rollback(rollback_date , indent = 0 , vb_level = 1)
         return flags

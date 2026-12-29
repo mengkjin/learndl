@@ -31,7 +31,7 @@ def ordered_names(registry: Mapping[str, object]) -> list[str]:
                 raise ValueError(f'Missing or cyclic updater dependencies: {name} requires {parent}')
             if stages[parent] > stages[name]:
                 raise ValueError(f'{name} cannot depend on later stage {parent}')
-    pending = sorted(registry, key=lambda name: (stages[name], getattr(registry[name], 'UPDATE_ORDER', 0)))
+    pending = sorted(registry, key=lambda name: (stages[name], getattr(registry[name], 'UPDATE_ORDER', 0), name))
     ordered: list[str] = []
     while pending:
         ready = next((name for name in pending if dependencies[name].issubset(ordered)), None)

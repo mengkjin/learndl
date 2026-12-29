@@ -12,10 +12,8 @@ from functools import cached_property
 
 from src.proj import Const , Logger , Base
 from src.data.util.prices.adjusted import rebalance_candidates
-from src.res.factor.core import (
-    Port , AlphaModel , AlphaScreener , 
-    Amodel , AlphaComposite , PortCreator , PortCreateResult
-)
+from src.res.portfolio import Port
+from src.res.factor.core import AlphaModel, AlphaScreener, Amodel, AlphaComposite, PortCreator, PortCreateResult
 
 __all__ = ['BasicCreatorConfig' , 'BasicPortfolioCreator']
 

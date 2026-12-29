@@ -19,8 +19,8 @@ from src.proj import DB, PATH, Load
 from src.proj.db.interface.db_path import DBPath
 from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.io.output_lock import output_lock
-from src.res.factor.core.classes.prepared_universe import PreparedUniverse
-from src.res.factor.core.classes.universe import Universe, UniverseExclusions
+from src.res.universe.prepared_universe import PreparedUniverse
+from src.res.universe.universe import Universe, UniverseExclusions
 from src.res.factor.fmp import annual_inputs as annual
 from src.shared.file_ops import atomic_bytes, fsync_dir
 

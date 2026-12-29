@@ -32,6 +32,9 @@ class InstanceCollection(metaclass=SingletonMeta):
 
     @property
     def account(self):
+        current = _loaded_instance('src.res.portfolio.portfolio_accountant', 'PortfolioAccount', '_account')
+        if current is not None:
+            return current
         return _loaded_instance(
             'src.res.factor.core.agency.portfolio_accountant', 'PortfolioAccount', '_account',
         )

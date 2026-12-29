@@ -27,13 +27,13 @@ from src.data.loader.financial_earnings import earnings_baseline, earnings_revie
 from src.data.loader.financial_review import review_disclosure
 from src.data.loader.financial_versions import active_financial_versions
 from src.ops.maintenance_stages import rebuild_data_block as rebuild_block
-from src.data.update.custom.labels import ClassicLabelsUpdater
+from src.res.derived.labels import ClassicLabelsUpdater
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH
 from src.res.factor.calculator import FactorCalculator
 from src.res.factor.calculator.factor_calc import existing_factor_inputs
 from src.res.factor.defs.stock.level1.behavior import momentum_umr_new
-from src.res.factor.risk.cne5 import TuShareCNE5_Calculator
+from src.res.risk.cne5 import TuShareCNE5_Calculator
 from .financial_archive import REPLAY_REVISION as _FULL_REVISION, issuer_additions, replay_conflict_archive
 from .financial_conflicts import audit_conflicts, audit_focus, verify_focus
 from .financial_delta import EARNINGS_FACTORS, HISTORY_CONTRACT, followup_windows, pending_rechecks, priority_plan, record_corrections

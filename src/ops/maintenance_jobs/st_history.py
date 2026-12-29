@@ -10,7 +10,7 @@ from typing import TypedDict
 
 import pandas as pd
 
-from src.data.update.custom.st import STUpdater
+from src.data.transform.st import STUpdater
 from src.data.util.st_history import STHistory
 from src.data.util.stock_info import INFO, use_st_history
 from src.ops.maintenance_stages import bounds, namespace, progress, stage

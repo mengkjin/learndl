@@ -89,7 +89,7 @@ def _force_recalc_cne5(start: int , end: int , **kwargs) -> Base.UpdateFlag:
     which on a testing machine schedule collapses the range to a few recent days
     (e.g. 20250416–20250422) and leaves historical ``tushare_cne5_res`` untouched.
     """
-    from src.res.factor.risk import TuShareCNE5_Calculator
+    from src.res.risk import TuShareCNE5_Calculator
 
     start = max(int(start) , int(TuShareCNE5_Calculator.START_DATE))
     end = min(int(end) , int(CALENDAR.updated()))
@@ -169,7 +169,7 @@ def main(
         return
 
     if do_adjprice:
-        from src.data.update.custom.adjprice import AdjPriceUpdater
+        from src.data.transform.adjprice import AdjPriceUpdater
         # Chronological overwrite so halt forward-fill can read previous day.
         wrap_update(
             AdjPriceUpdater.proceed_update ,
@@ -188,7 +188,7 @@ def main(
         )
 
     if do_labels:
-        from src.data.update.custom.labels import ClassicLabelsUpdater
+        from src.res.derived.labels import ClassicLabelsUpdater
         # Do NOT use ClassicLabelsUpdater.rollback: BasicUpdater always calls
         # CALENDAR.check_rollback_date(max_rollback_days=10), which fails for
         # historical start (e.g. 20050101). Call proceed_update with overwrite.

@@ -11,7 +11,8 @@ from collections.abc import Generator
 
 from src.ops.artifact_exchange.production import batched
 from src.proj import CALENDAR , Base , Dates
-from src.res.factor.core import StockFactor , Benchmark , Portfolio , PortfolioAccountManager , AlphaModel
+from src.res.factor.core import StockFactor , PortfolioAccountManager , AlphaModel
+from src.res.portfolio import Benchmark, Portfolio
 from src.res.factor.fmp import PortfolioBuilder , parse_full_name , get_port_index
 from src.res.model.runtime import PredictorPath
 

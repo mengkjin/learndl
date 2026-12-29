@@ -16,9 +16,13 @@ from src.data import DATAVENDOR
 from src.shared.numeric.transform import fill_na_as_const , winsorize_by_dist , standard_normal
 from src.shared.numeric.linear import weighted_components
 
-from .general_model import GeneralModel
+from src.res.general_model import GeneralModel
 
-__all__ = ['AlphaModel' , 'Amodel' , 'AlphaComposite' , 'AlphaScreener']
+__all__ = [
+    'AlphaModel', 'Amodel', 'AlphaComposite', 'AlphaScreener', 'CombineWorstMethod', 'AmodelsType',
+    'ComponentInputType', 'CompositeInputType', 'SELLSIDE_MAX_AGE_MONTHS', 'AlphaComponent',
+    'AlphaCombination',
+]
 
 CombineWorstMethod : TypeAlias = Literal['worst' , 'worst2']
 AmodelsType : TypeAlias = 'Amodel | list[Amodel] | Mapping[int, Amodel] | AlphaModel | None'

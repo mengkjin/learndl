@@ -126,8 +126,8 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
         from src.proj import CALENDAR, DB
         from src.data import DATAVENDOR
         from src.res.factor.calculator import StockFactorHierarchy
-        from src.data.update.custom.market_daily_risk import (
-            _get_inputs,
+        from src.res.risk.market_daily import (
+            market_risk_inputs,
             calc_market_daily_risk,
         )
 
@@ -364,7 +364,7 @@ def run_server(folder, start=20110101, end=None, model_roots=None):
                         dict(date=date, stage="strata", error=str(exc))
                     )
                 try:
-                    inputs = _get_inputs(date)
+                    inputs = market_risk_inputs(date)
                     for source, raw_input in inputs.items():
                         numeric = raw_input.select_dtypes(include="number")
                         if not numeric.empty:

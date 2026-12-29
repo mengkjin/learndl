@@ -9,7 +9,8 @@ from typing import Any , Literal , TypeAlias
 
 from src.proj import Const , Base
 from src.proj.bases import TestType
-from src.res.factor.core import Benchmark , StockFactor
+from src.res.portfolio import Benchmark
+from src.res.factor.core import StockFactor
 from src.res.factor.core.plot.factor import Plotter
 from src.res.factor.core.stats import factor as Stat
 
@@ -19,12 +20,10 @@ test_type = TestType.FACTOR
 plotter = Plotter(test_type.title())
 
 __all__ = [
-    'FactorPerfCalc' ,
-    'FrontFace' , 'Coverage' , 'IC_Curve' , 'IC_Decay' , 'IC_Indus' , 'IC_Year' , 'IC_Benchmark' , 'IC_Monotony' ,
-    'PnL_Curve' , 'Style_Corr' , 'Style_Corr_Distrib' , 'Group_Return' , 'Group_Percentile' ,
-    'Group_Curve' , 'Group_Decay' , 'Group_IR_Decay' ,
-    'Group_Year' , 'Distrib_Curve' , 'Distrib_Qtile' ,
-    'FactorPerfTest'
+    'FactorPerfCalc', 'FrontFace', 'Coverage', 'IC_Curve', 'IC_Decay', 'IC_Indus', 'IC_Year',
+    'IC_Benchmark', 'IC_Monotony', 'PnL_Curve', 'Style_Corr', 'Style_Corr_Distrib', 'Group_Return',
+    'Group_Percentile', 'Group_Curve', 'Group_Decay', 'Group_IR_Decay', 'Group_Year', 'Distrib_Curve',
+    'Distrib_Qtile', 'FactorPerfTest', 'BenchAny', 'Direction', 'test_type', 'plotter',
 ]
 
 BenchAny : TypeAlias = Benchmark | Any

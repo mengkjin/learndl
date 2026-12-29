@@ -3,11 +3,8 @@ Factor related API for the project
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
-
 from src.proj import Base
-from src.data.update.custom.cne5 import CNE5Updater
+from src.res.risk.api import RiskModelUpdater
 from src.res.factor.core import StockFactor
 from src.res.factor.analytic import (
     FactorPerfTest , OptimFMPTest , BaseFactorAnalyticTest , TopFMPTest)
@@ -20,56 +17,6 @@ from src.res.factor.calculator.updater import BaseFactorUpdater
 __all__ = [
     'RiskModelUpdater' , 'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy'
 ]
-
-class RiskModelUpdater(Base.SelectiveUpdateSupport):
-    """Compatibility entry point for the registered CNE5 job."""
-
-    SELECTION_PREFIX = 'risk'
-    SELECTION_KEY = CNE5Updater.SELECTION_KEY
-
-    @classmethod
-    def selection_tree(cls) -> Base.UpdateMenuNode:
-        return Base.UpdateMenuNode(
-            label = 'Risk' ,
-            help = 'Risk model updaters' ,
-            children = [
-                Base.UpdateMenuNode(
-                    label = 'TuShareCNE5' ,
-                    key = cls.SELECTION_KEY ,
-                    help = 'Tushare CNE5 exposure / risk model' ,
-                ) ,
-            ] ,
-        )
-
-    @classmethod
-    def selective_update(
-        cls ,
-        selection : Sequence[str] ,
-        * ,
-        force : bool = False ,
-        start : int | None = None ,
-        end : int | None = None ,
-        **kwargs : Any ,
-    ) -> Base.UpdateFlag:
-        if cls.SELECTION_KEY not in selection:
-            return Base.UpdateFlag.SKIPPED
-        force , start , end = Base.resolve_force_range(force , start , end)
-        if force:
-            assert start is not None and end is not None
-            return CNE5Updater.recalculate(start , end)
-        return CNE5Updater.update()
-
-    @classmethod
-    def update(cls) -> Base.UpdateFlagList:
-        flags = Base.UpdateFlagList()
-        flags += CNE5Updater.update()
-        return flags
-
-    @classmethod
-    def rollback(cls , rollback_date : int) -> Base.UpdateFlagList:
-        flags = Base.UpdateFlagList()
-        flags += CNE5Updater.rollback(rollback_date)
-        return flags
 
 class FactorUpdaterAPI:
     Stock = StockFactorUpdater()

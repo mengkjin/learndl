@@ -225,7 +225,7 @@ def preprocess_stages(
         if key in _MINUTE_BARS:
             tables = [('trade', _MINUTE_BARS[key])]
         elif key in ('minc', 'mincr'):
-            from src.data.update.custom.min_chars._catalog import selected_by_db_key
+            from src.data.transform.min_chars._catalog import selected_by_db_key
             tables = [('min_chars', table) for table in selected_by_db_key()]
         else:
             continue

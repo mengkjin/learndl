@@ -9,7 +9,8 @@ from typing import Literal , Any , TypeAlias
 
 from src.proj import Base
 from src.proj.bases import TestType
-from src.res.factor.core import Benchmark , StockFactor
+from src.res.portfolio import Benchmark
+from src.res.factor.core import StockFactor
 from src.res.factor.fmp import PortfolioGroupBuilder
 from src.res.factor.core.plot.optim_pf import Plotter
 from src.res.factor.core.stats import optim_pf as Stat
@@ -20,10 +21,9 @@ test_type = TestType.OPTIM
 plotter = Plotter(test_type.title())
 
 __all__ = [
-    'OptimCalc' ,
-    'FrontFace' , 'Perf_Curve' , 'Drawdown' , 'Excess_Drawdown' , 'Perf_Year' , 'Perf_Month' , 'Perf_Lag' ,
-    'Exp_Style' , 'Exp_Indus' , 'Attrib_Source' , 'Attrib_Style' ,
-    'OptimFMPTest'
+    'OptimCalc', 'FrontFace', 'Perf_Curve', 'Drawdown', 'Excess_Drawdown', 'Perf_Year', 'Perf_Month',
+    'Perf_Lag', 'Exp_Style', 'Exp_Indus', 'Attrib_Source', 'Attrib_Style', 'OptimFMPTest', 'BenchAny',
+    'OptimConfigType', 'test_type', 'plotter',
 ]
 
 BenchAny : TypeAlias = Benchmark | Any

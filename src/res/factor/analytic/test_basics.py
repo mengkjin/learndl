@@ -18,10 +18,12 @@ from src.proj import PATH , DB , Base , Save
 
 from src.data import DataBlock
 from src.proj.bases import TestType
-from src.res.factor.core import Benchmark , StockFactor
+from src.res.portfolio import Benchmark
+from src.res.factor.core import StockFactor
 
 __all__ = [
-    'BaseFactorAnalyticCalculator' , 'BaseFactorAnalyticTest' , 'TestType' ,
+    'BaseFactorAnalyticCalculator', 'BaseFactorAnalyticTest', 'TestType', 'BenchAny',
+    'CalcWarningsManager',
 ]
 
 BenchAny : TypeAlias = Benchmark | Any

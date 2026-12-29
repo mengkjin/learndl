@@ -39,7 +39,7 @@ disk_reserve_gib = _disk_reserve_gib
 def minute_downstream(guard: Callable[[], None], _slot: float) -> tuple[str, str]:
     from src.ops.maintenance_stages import StageReports
     from src.data.download.other_source.rcquant import bar_min
-    from src.data.download.other_source.rcquant.sec_minute_downstream import (
+    from src.ops.maintenance_jobs.sec_minute_downstream import (
         RESUME_REVISION, rebuild_minute_consumers,
     )
     from src.data.download.other_source.rcquant.sec_none_migration import Migration

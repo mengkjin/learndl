@@ -8,7 +8,7 @@ import pandas as pd
 
 from src.ops.scheduling.rollback_control import RollbackWindow
 from src.data.loader import RISK, TRADE
-from src.data.update.custom.labels import ClassicLabelsUpdater
+from src.res.derived.labels import ClassicLabelsUpdater
 from src.proj import CALENDAR, DB
 
 from .transaction import RollbackStage

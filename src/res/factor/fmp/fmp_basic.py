@@ -8,7 +8,8 @@ from typing import Any
 
 from src.proj import Const , Base
 from src.proj.bases import TestType
-from src.res.factor.core import Benchmark , AlphaModel
+from src.res.portfolio import Benchmark
+from src.res.factor.core import AlphaModel
 
 __all__ = [
     'parse_full_name' , 'get_prefix' , 'get_factor_name' , 'get_strategy_name' , 

@@ -11,7 +11,9 @@ from src.proj import DB, PATH
 from src.proj.db.io.snapshot import snapshot_active
 from src.shared.numeric.qlib import ALPHA158
 
-__all__ = ['read_alpha158_day', 'load_alpha158_rows']
+__all__ = ['ALPHA158_START_DATE', 'read_alpha158_day', 'load_alpha158_rows']
+
+ALPHA158_START_DATE = 20100101
 
 _REPAIR = 'PYTHONPATH=. .venv/bin/python scripts/2_data/3_backfill_alpha158.py'
 _NULLABLE = np.array([name.startswith(('RSQR', 'CORR', 'CORD')) for name in ALPHA158])

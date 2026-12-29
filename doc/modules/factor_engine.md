@@ -50,6 +50,13 @@ Stock and pooling publications require one row per security for the requested cr
 
 ## Analysis and portfolio inputs
 
+Use [portfolio](../../src/res/portfolio/) for holdings, benchmarks and accounting,
+[universe](../../src/res/universe/) for eligibility and prepared snapshots,
+and [risk](../../src/res/risk/) for CNE5 and attribution. Factor-specific portfolio
+construction and account report dispatch remain in this package. Use
+`src.res.factor.loader` for named or category-based factor blocks. See the
+[domain boundaries](../architecture.md#研究模块与中间数据) for legacy paths.
+
 - `src/api/pkgs/factor.py` exposes `fast_analyze`, `full_analyze` and factor or FMP performance tests. Use `scripts/3_factor/.2_analyze.py` for script-based analysis and inspect the header for arguments.
 - `core/classes/stock_factor.py` contains the `StockFactor` research wrapper. Follow the normalization settings of the caller before comparing results.
 - `analytic/` provides performance checks and `fmp/` builds factor-model portfolios. Optimizer settings live under `configs/algo/opt_portfolio/`. Portfolio definitions live in `configs/strategy/trading_port.yaml`.

@@ -9,9 +9,13 @@ from datetime import datetime
 from typing import Any , Literal , TypeAlias
 
 from src.proj import Base
-from src.res.factor.core.classes import Port , Benchmark , AlphaModel , Amodel , RiskAnalytic , RISK_MODEL
+from src.res.portfolio import Port, Benchmark
+from src.res.factor.core.classes import AlphaModel, Amodel
+from src.res.risk.risk_model import RiskAnalytic, RISK_MODEL
 
-__all__ = ['PortCreator' , 'PortCreateResult' , 'PortCreateAccuracy' , 'PortCreateUtility']
+__all__ = [
+    'PortCreator', 'PortCreateResult', 'PortCreateAccuracy', 'PortCreateUtility', 'PortOptimStatusType',
+]
 
 PortOptimStatusType : TypeAlias = Literal['optimal' , 'max_iteration' , 'stall']
 

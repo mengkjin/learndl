@@ -53,7 +53,7 @@ class DataAPI:
     ) -> int:
         """Build or verify daily Alpha158 files, up to the last available local close."""
         from src.proj import CALENDAR
-        from src.data.update.custom.alpha158 import Alpha158Updater
+        from src.res.derived.alpha158 import Alpha158Updater
 
         available = Alpha158Updater.available_end()
         if start < Alpha158Updater.START_DATE or (end and end < start):
@@ -96,7 +96,8 @@ class DataAPI:
           memory_usage: high
         """
         # download data from tushare and other sources
-        from src.data import CoreDataUpdater, CustomDataUpdater, SellsideDataUpdater
+        from src.data import CoreDataUpdater, SellsideDataUpdater
+        from .custom import CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
         from src.data.update.schedule import UpdateStage
         from src.data.crawler.announcement.recovery import current_recovery

@@ -100,7 +100,7 @@ src/data/
 │   ├── min_kline.py            # MinKLineAccess → MKLINE
 │   ├── exposure.py             # ExposureAccess → EXPO
 │   ├── data_vendor.py          # DataVendor → DATAVENDOR (facade)
-│   └── loader.py               # BlockLoader, FrameLoader, FactorLoader, FactorCategory1Loader
+│   └── loader.py               # BlockLoader and FrameLoader, legacy factor exports
 ├── preprocess/        # Preprocessing pipeline
 │   ├── core.py                 # PreProcessorMeta, PreProcessorProperty, PreProcessor hierarchy
 │   ├── jepa.py                 # Stock JEPA ridge prior from an existing daily panel
@@ -108,9 +108,11 @@ src/data/
 │   ├── jepa_ridge.py           # Expanding path statistics and ridge calibration
 │   ├── processors/             # PrePro_* concrete subclasses + PrePros accessor
 │   └── task.py                 # PreProcessorTask (CLI entry point)
-├── update/            # Orchestrated data update pipelines
-│   ├── updater.py              # CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
-│   ├── custom/                 # ClassicLabelsUpdater, DailyRiskUpdater, MultiKlineUpdater, etc.
+├── transform/         # ST, prices, multi-day bars and minute features
+├── update/            # Update contracts and external download orchestration
+│   ├── updater.py              # CoreDataUpdater and SellsideDataUpdater
+│   ├── basic.py                # BasicCustomUpdater with class-bound logging
+│   ├── custom/                 # Legacy imports and local extensions
 │   └── hfm/                   # JSDataUpdater (JinMeng terminal → server pipeline)
 ├── download/          # External data acquisition
 │   ├── tushare/                # TushareDataDownloader + 9 task files
@@ -410,7 +412,8 @@ All underlying singletons are accessible as class attributes:
 ## 6. Loaders (`loader/loader.py`)
 
 ```python
-from src.data.loader import BlockLoader, FrameLoader, FactorLoader, FactorCategory1Loader
+from src.data.loader import BlockLoader, FrameLoader
+from src.res.factor.loader import FactorLoader, FactorCategory1Loader
 
 # Load a DB key as a DataBlock
 blk = BlockLoader('trade', 'day', feature=['close','volume']).load(start, end)
@@ -606,7 +609,9 @@ JSDataUpdater.update()
 
 ---
 
-## 10. Custom Update Layer (`update/custom/`)
+<a id="10-custom-update-layer-updatecustom"></a>
+
+## 10. Custom Update Layer
 
 ```python
 from src.data.update import CustomDataUpdater
@@ -614,16 +619,55 @@ from src.data.update import CustomDataUpdater
 CustomDataUpdater.update()    # runs all registered BasicCustomUpdater subclasses
 ```
 
-The [Custom registry](../../src/data/update/custom/basic.py) owns intermediate
-calculations. The [daily plan](../../src/api/pkgs/data_schedule.py) inserts the
+The [Custom dispatcher](../../src/api/pkgs/custom.py) discovers producers from both domains. The [daily plan](../../src/api/pkgs/data_schedule.py) inserts the
 sellside download between Custom stages. Calling `CustomDataUpdater.update()`
 directly runs every registered calculation including CNE5 and assumes external
 inputs are already available. To run CNE5 alone, use
 `CustomDataUpdater.selective_update(['risk.cne5'])`. The legacy key and
 `custom.CNE5Updater` resolve to the same job and run once if selected together.
-The old `RiskModelUpdater` API delegates to this job. The factor package retains
-the [calculator](../../src/res/factor/risk/cne5.py), its separate exposure and
-risk date windows, and its existing formulas.
+The direct `RiskModelUpdater` API and the scheduled job use the same
+[calculator](../../src/res/risk/cne5.py) with separate exposure and risk windows.
+Reading published exposures through `RISK` requires neither updater discovery nor a calculation.
+
+<a id="register-custom-updater"></a>
+
+### Register a Custom updater
+
+Put one ordinary Python module under [data/transform](../../src/data/transform/) for
+market facts or [res/derived](../../src/res/derived/) for research outputs. Nested
+modules are supported. The [base class](../../src/data/update/basic.py) registers
+subclasses automatically. No menu edits or package imports are needed. Prefix
+helper filenames with `_` to exclude them from discovery. Restart the Python
+process after adding modules. The old `data/update/custom` extension directory
+and existing import paths still work.
+
+```python
+"""Example of a research task that follows the risk stage."""
+from __future__ import annotations
+
+from src.data.update.basic import BasicCustomUpdater
+from src.data.update.schedule import UpdateStage
+from src.proj import Base
+
+__all__ = ['ExampleUpdater']
+
+
+class ExampleUpdater(BasicCustomUpdater):
+    UPDATE_STAGE = UpdateStage.AFTER_RISK
+    DEPENDS_ON = ('CNE5Updater',)
+
+    @classmethod
+    def proceed_update(cls, start=None, end=None, overwrite=False, **kwargs):
+        cls.logger.info(f'Checking {start} through {end}, overwrite={overwrite}')
+        # Publish validated outputs with DB.save and return SUCCESS when changed.
+        return Base.UpdateFlag.SKIPPED
+```
+
+Use a globally unique class name. This example appears as `custom.ExampleUpdater`.
+The dispatcher preserves verbosity and indentation. Use `cls.logger` for
+task-specific progress. The base logs the result for incremental and forced
+updates. Forced selection preserves the chosen range and passes `overwrite=True`.
+Declare supported rollback and recalculation modes separately on the class.
 
 Declare [`UPDATE_STAGE`](../../src/data/update/schedule.py) on each Custom class that
 needs to run earlier than the default. Use `AFTER_CORE` for core-only inputs such
@@ -633,25 +677,29 @@ for labels and other default tasks. Reserve `SELLSIDE` for the download.
 Custom class names. CNE5 follows ST and precedes residual labels. Daily minute
 features precede rolling features, which feed minute tags. These are ordering
 constraints for selected tasks. Unselected prerequisites are never run implicitly.
-Within a stage, the lowest `UPDATE_ORDER` among ready items runs first.
+Within a stage, the lowest `UPDATE_ORDER` among ready items runs first. Class names break remaining ties independently of import order.
 Missing dependencies, cycles, invalid stages and dependencies on later stages
 fail validation before work starts. Selection and switches still restrict writes.
 
-Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`):
+The market microstructure [risk functions](../../src/res/risk/market_daily.py)
+are shared by FactorSeq audits and the daily producer. Importing the calculations
+does not register any updates.
+
+### Registered updaters
 
 | Updater | Output DB |
 |---------|-----------|
-| [CNE5Updater](../../src/data/update/custom/cne5.py) | `models/tushare_cne5_{exp,coef,res,cov,spec}` |
+| [CNE5Updater](../../src/res/derived/cne5.py) | `models/tushare_cne5_{exp,coef,res,cov,spec}` |
 | `AdjPriceUpdater`, `ListingPriceUpdater` | Adjusted prices and listing reference prices |
 | `MinCharsDailyUpdater`, `MinCharsRollUpdater`, `MinCharsTaggedUpdater` | `min_chars/min_chars`, `min_chars_roll`, `min_chars_tag` |
 | `ClassicLabelsUpdater` | `labels/ret5`, `ret10`, `ret20`, `ret5_lag`, ... |
 | `DailyRiskUpdater` | `exposure/daily_risk` |
-| [Alpha158Updater](../../src/data/update/custom/alpha158.py) | `exposure/alpha158` with 158 raw features per eligible stock |
+| [Alpha158Updater](../../src/res/derived/alpha158.py) | `exposure/alpha158` with 158 raw features per eligible stock |
 | `MultiKlineUpdater` | `trade/5day`, `10day`, `20day` |
 | `CustomIndexUpdater` | `index_daily_custom/<index_name>` |
 | `MarketDailyRiskUpdater` | `market_daily/risk` |
 | `WeekRankLoserUpdater` | `exposure/week_rank_loser` |
-| [STUpdater](../../src/data/update/custom/st.py) | `exposure/st` by trading date, with `date, secid, st, st_days` |
+| [STUpdater](../../src/data/transform/st.py) | `exposure/st` by trading date, with `date, secid, st, st_days` |
 
 The incremental `custom.STUpdater` fills missing ST partitions for available
 `trade/day` dates within the last 20 trading sessions and the configured update
@@ -730,9 +778,9 @@ This means adding a short-history block will trim dates from all other blocks. B
 - `ListingPriceUpdater` is registered, follows AdjPriceUpdater, and refreshes changed listing-day sources. It owns the full `information/list_day_price` table.
 - Custom updater dependencies are validated before execution. Full and selective updates both use dependency order, with `UPDATE_ORDER` breaking ties among ready tasks; selection still limits which updaters run.
 - Derived `.source.json` receipts record input/output file size and nanosecond modification time, not content hashes. They are internal invalidation metadata, not immutable research provenance. Missing receipts require verification/reconstruction; database schemas remain unchanged.
-- Maintenance and rollback journals: `src/data/maintenance/`; quality date statistics: `src/data/quality/`. Reading quality metadata never builds it; run a sellside update or explicit backfill first.
+- Cross-domain repairs live under `src/ops/maintenance_jobs/`, including `sec_minute_downstream.py` and `repair_microcap.py`. Data maintenance and rollback journals: `src/data/maintenance/`; quality date statistics: `src/data/quality/`. Reading quality metadata never builds it; run a sellside update or explicit backfill first.
 - [Standard FactorSeq](../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md) uses registered daily stock and performance processors. The stock block preserves causal observation ages across shards. Performance and market blocks each store a single shared row per session. All three bypass automatic filling and historical normalization.
-- Factor-sequence preprocessing retains schema, transforms, bundles and processors. Experiment orchestration/source discovery is under `src/res/model/experiment/factor_sequence`; model diagnostics under `src/res/model/analytic/factor_sequence`; repairs under `src/data/maintenance/factor_sequence`.
+- Factor-sequence preprocessing retains schema, transforms, bundles and processors. Experiment orchestration/source discovery is under `src/res/model/experiment/factor_sequence`; model diagnostics under `src/res/model/analytic/factor_sequence`; repairs under `src/ops/maintenance_jobs/factor_sequence_repair`.
 - `preprocess/factor_sequence/repaired_bundle.py` owns streaming construction and legacy repair-manifest validation. The research source adapter passes explicit factor sources and readers; loading a bundle never imports maintenance or research registration modules.
 - An existing predecessor file is the reconstruction boundary. Batch custom checks verify requested dates in order under one lock. Invalid replacement sources leave existing derived files intact.
 - Snapshot reads bypass the live adjusted-price cache. Explicit validation reports incomplete frozen panels, and forced publication is rejected inside a snapshot.

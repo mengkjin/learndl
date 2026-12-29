@@ -124,7 +124,8 @@ class UpdateProjectData(DirectCall):
 
     @classmethod
     def _root_tree(cls) -> Base.UpdateMenuNode:
-        from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater
+        from src.data import CoreDataUpdater , SellsideDataUpdater
+        from src.api.pkgs.custom import CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
 
         return Base.UpdateMenuNode(

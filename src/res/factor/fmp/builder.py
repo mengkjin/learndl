@@ -13,10 +13,9 @@ from typing import Any
 
 from src.proj import Proj , Base , Dates
 
-from src.res.factor.core import (
-    Portfolio , Benchmark , AlphaModel , RISK_MODEL , 
-    PortCreateResult , PortfolioAccount , PortCreator
-)
+from src.res.portfolio import Portfolio, Benchmark, PortfolioAccount
+from src.res.factor.core import AlphaModel, PortCreateResult, PortCreator
+from src.res.risk.risk_model import RISK_MODEL
 from src.res.factor.fmp.fmp_basic import (
     get_prefix , get_port_index , get_strategy_name , get_suffix , get_factor_name ,
     get_full_name , parse_full_name , category_title
