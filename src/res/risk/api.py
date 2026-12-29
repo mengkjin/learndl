@@ -10,7 +10,7 @@ __all__ = ['RiskModelUpdater']
 
 
 class RiskModelUpdater(Base.SelectiveUpdateSupport):
-    """Compatibility entry point for direct CNE5 calculations."""
+    """Independent entry point for direct CNE5 calculations."""
 
     SELECTION_PREFIX = 'risk'
     SELECTION_KEY = 'risk.cne5'

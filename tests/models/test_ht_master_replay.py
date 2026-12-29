@@ -18,8 +18,8 @@ from src.res.model.analytic.ht_master import engine
 from src.res.model.analytic.ht_master.metrics import diagnose, segment
 from src.res.model.analytic.ht_master.portfolio import Book, execution
 from src.res.model.analytic.ht_master.signals import BRANCHES, combine, daily_controls
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.model_update import automatic_model_policy
+from src.res.model.core.model_path import ModelPath
+from src.res.model.workflow.model_update import automatic_model_policy
 
 __all__ = []
 

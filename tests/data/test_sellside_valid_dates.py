@@ -376,7 +376,7 @@ class SellsideFactorAsofTest(unittest.TestCase):
 
 class SellsidePortfolioFreshnessTest(unittest.TestCase):
     def setUp(self):
-        from src.res.factor.core.classes.alpha_model import AlphaComponent
+        from src.res.factor.core.classes.alpha_source import AlphaComponent
 
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(PATH, 'db', Path(directory)))
@@ -384,7 +384,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
         self.enterContext(patch.object(AlphaComponent, '_cache_unnormalized', {}))
 
     def test_signed_components_extend_independent_caches(self):
-        from src.res.factor.core.classes.alpha_model import AlphaComponent
+        from src.res.factor.core.classes.alpha_source import AlphaComponent
 
         dates = [20240228, 20240229]
         for date in dates:
@@ -413,7 +413,8 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
     def test_factor_alias_masks_expired_dates_even_after_a_fresh_read(self):
         from src.res.factor.calculator import StockFactorHierarchy
         from src.res.factor.defs.affiliate.level0.external.sellside import df_scores_v3
-        from src.res.factor.core.classes.alpha_model import AlphaComposite
+        from src.res.factor.core import AlphaComponent
+        from src.res.portfolio.construction.signals import AlphaComposite
         from src.res.trading.trading_port import BacktestPort, TrackingPort
 
         primary, backup = 'dongfang.scores_v3', 'huayuan.scores_v3'
@@ -424,7 +425,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
         backfill_valid_values(primary)
         backfill_valid_values(backup)
 
-        portfolio_alpha = AlphaComposite(['factor@df_scores_v3'])
+        portfolio_alpha = AlphaComposite(['factor@df_scores_v3'], alpha_source=AlphaComponent)
         with patch.object(StockFactorHierarchy, 'get_factor', return_value=df_scores_v3):
             boundary = portfolio_alpha.get(20240329).item()
             batch = portfolio_alpha.get([20240329, 20240401, 20240402])
@@ -462,8 +463,10 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
         self.assertTrue(np.isfinite(late.alpha_of([1, 2])).all())
 
     def test_direct_alias_ignores_stale_or_all_null_columns_in_composites_and_screeners(self):
-        from src.res.factor.fmp.generator.basic import BasicCreatorConfig
-        from src.res.factor.core.classes.alpha_model import AlphaComponent, AlphaComposite, AlphaScreener, Amodel
+        from src.res.portfolio.construction.generator.basic import BasicCreatorConfig
+        from src.res.factor.core import AlphaComponent
+        from src.res.portfolio.construction.signals import AlphaComposite, AlphaScreener
+        from src.res.core.alpha import Amodel
 
         key = 'huatai.master_combined'
         direct = f'sellside@{key}@master_combined'
@@ -480,11 +483,11 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
         np.testing.assert_allclose(alternative.item().alpha_of([1, 2]), [3., np.nan], equal_nan=True)
 
         current = Amodel(20240401, np.array([1., 2.]), np.array([1, 4]), 'current')
-        combined = AlphaComposite([direct, current]).get(20240401).item()
+        combined = AlphaComposite([direct, current], alpha_source=AlphaComponent).get(20240401).item()
         np.testing.assert_array_equal(combined.secid, current.secid)
         np.testing.assert_allclose(combined.alpha, current.zscore().alpha)
-        self.assertEqual(AlphaScreener([direct]).screened_pool(20240401, [1, 2]).size, 0)
-        config = BasicCreatorConfig(sorter=direct, screener='self')
+        self.assertEqual(AlphaScreener([direct], alpha_source=AlphaComponent).screened_pool(20240401, [1, 2]).size, 0)
+        config = BasicCreatorConfig(sorter=direct, screener='self', alpha_source=AlphaComponent)
         self.assertIs(config.get_sorting_alpha(20240401, current), current)
 
 

@@ -6,8 +6,9 @@ from __future__ import annotations
 from ..config.config import ModelConfig
 from ..core.batch import BatchInput
 from .data_module import DataModule
+from src.proj import Proj, Logger
 
-__all__ = ['get_realistic_batch_data' , 'get_random_batch_data']
+__all__ = ['get_realistic_batch_data' , 'get_random_batch_data', 'sample_batch']
 
 def get_realistic_batch_data(input_data_types='day') -> BatchInput:
     """
@@ -35,3 +36,25 @@ def get_random_batch_data(batch_size = 10 , seq_len = 30 , n_inputs = 6 , predic
     get a sample of random batch_input , 'day' , 'day+style' , '15m+style' ...
     """
     return BatchInput.random(batch_size , seq_len , n_inputs , predict_steps)
+
+
+def sample_batch(data_type: str, label_num: int) -> BatchInput:
+    """Construct a real labeled example with the legacy BatchInput.generate settings."""
+    assert label_num <= 2 , label_num
+    override = {
+        'model.module':'gru',
+        'input.type':'data',
+        'short_test':True,
+        'input.data.types':data_type ,
+        'model.labels': ['std_lag1_10' , 'std_lag1_20'] if label_num == 2 else ['std_lag1_10'],
+        'num_output':[label_num],
+        'input.sequence.steps':{'week':1},
+        'input.sequence.lens':{'week':30},
+    }
+    with Proj.silence:
+        model_config = ModelConfig(override=override)
+        data = DataModule(model_config , 'predict').load_data()
+        data.setup('predict' , model_date = data.datas.y.date[-20])
+        batch_input = data.predict_dataloader()[0]
+    Logger.stdout(batch_input.info)
+    return batch_input

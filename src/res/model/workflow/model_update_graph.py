@@ -16,7 +16,8 @@ from src.res.model.config.config import ModelConfig
 from src.res.model.core.model_path import ModelPath
 from src.res.model.prediction.final_source import FinalSource
 from src.res.model.lifecycle.hidden_source import _document, _selector, check_retired, HiddenSourceError
-from src.res.model.lifecycle.manager import ModelLifecycle, _read
+from src.res.model.lifecycle.manager import ModelLifecycle
+from src.res.model.lifecycle.state import _read
 
 __all__ = ['UpdateGraph', 'scan_graph', 'collect_dependencies', 'resolve_dependencies', 'dependency_roots']
 

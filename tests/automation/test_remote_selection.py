@@ -5,7 +5,7 @@ from unittest.mock import patch
 import unittest
 from tests.models import test_schedule_resume as resume
 from tests.automation import test_remote_training as remote
-from src.res.model.runtime.lifecycle import ModelLifecycle
+from src.res.model.lifecycle.manager import ModelLifecycle
 from src.ops.remote_operations.training import _plan, validate_marker
 from src.ops.remote_operations.protocol import new_request
 from src.ops.remote_operations.service import accept

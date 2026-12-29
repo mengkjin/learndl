@@ -1,14 +1,15 @@
-"""Check dated models, compatibility imports and application-owned factor testing."""
+"""Check dated models, canonical imports and application-owned factor testing."""
 from __future__ import annotations
 
 import ast
+from graphlib import TopologicalSorter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from importlib import import_module
 import pickle
 import subprocess
 import sys
 from types import SimpleNamespace
+from typing import cast
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -95,7 +96,7 @@ class DatedModelTest(TestCase):
             risk.load_models([20240104, 20240108])
             self.assertEqual(list(risk.models), [20240104, 20240108])
 
-    def test_no_implicit_risk_read_and_legacy_alpha(self):
+    def test_no_implicit_risk_read_and_alpha_identity(self):
         from src.res.core import AlphaModel, Amodel
         from src.res.factor.core.classes.stock_factor import StockFactor
         from src.res.risk import RISK_MODEL
@@ -104,10 +105,8 @@ class DatedModelTest(TestCase):
             factor = object.__new__(StockFactor)
             self.assertIs(factor.risk_model(load=False), RISK_MODEL)
             preload.assert_not_called()
-        legacy = import_module('src.res.factor.core.classes.alpha_model')
-        self.assertIs(legacy.AlphaModel, AlphaModel)
-        self.assertIs(legacy.Amodel, Amodel)
-        self.assertIs(pickle.loads(b'csrc.res.factor.core.classes.alpha_model\nAmodel\n.'), Amodel)
+        self.assertEqual(Amodel.__module__, 'src.res.core.alpha')
+        self.assertIs(pickle.loads(pickle.dumps(Amodel)), Amodel)
         empty = AlphaModel()
         self.assertTrue(empty.get(20240102).empty)
         daily = Amodel(20240105, np.array([0.75]), np.array([1]))
@@ -117,18 +116,18 @@ class DatedModelTest(TestCase):
 
 
 class ResearchSplitTest(TestCase):
-    def test_legacy_full_test_preserves_stage_dates_and_options(self):
+    def test_stored_factor_preserves_stage_dates_and_options(self):
+        from src.api.pkgs.factor import test_stored_factor
         from src.res.factor.calculator import FactorCalculator
         from src.res.model.training.trainer import ModelTrainer
 
-        calc = SimpleNamespace(factor_name='sample', stored_dates=_History().available_dates)
-        run = getattr(FactorCalculator.FullTest, '__func__')
+        calc = cast(type[FactorCalculator], SimpleNamespace(factor_name='sample', stored_dates=_History().available_dates))
         with patch.object(ModelTrainer, 'test_factor') as test:
-            run(calc, 20240105, 20240109, resume=1, test_plot=False)
+            test_stored_factor(calc, 20240105, 20240109, resume=1, test_plot=False)
             test.assert_called_once_with('sample', start=20240105, end=20240108, stage=False,
                                          resume=1, test_plot=False)
             with self.assertRaisesRegex(ValueError, 'No stored dates'):
-                run(calc, 20230101, 20230131)
+                test_stored_factor(calc, 20230101, 20230131)
             self.assertEqual(test.call_count, 1)
 
     def test_only_selected_callback_is_loaded(self):
@@ -148,29 +147,41 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
         for folder, forbidden in (
             ('core', ('src.res.factor', 'src.res.model', 'src.res.portfolio', 'src.res.risk',
                       'src.res.derived', 'src.res.universe', 'src.ops')),
-            ('factor', ('src.res.model', 'src.res.model_names')),
+            ('factor', ('src.res.model', 'src.res.model.identity.names')),
+            ('model/training', ('src.ops',)),
             ('model/config', ('src.res.model.experiment', 'src.res.model.training')),
             ('model/data', ('src.res.model.experiment', 'src.res.model.training')),
             ('model', ('src.res.model.runtime', 'src.res.model.model_module')),
         ):
             for path in (ROOT / 'src/res' / folder).rglob('*.py'):
-                if folder == 'model' and path.relative_to(ROOT / 'src/res/model').parts[0] in ('runtime', 'model_module'):
-                    continue
                 for node in runtime_imports(ast.parse(path.read_bytes())):
                     for name in imported_modules(path, node):
                         self.assertFalse(any(name == x or name.startswith(x + '.') for x in forbidden),
                                          f'{path.relative_to(ROOT)} imports {name}')
 
-    def test_legacy_modules_share_objects(self):
-        for old, new in (
-            ('general_model', 'core.dated'),
-            ('model.runtime.trainer.base_trainer', 'model.training.base_trainer'),
-            ('model.runtime.metric.functions', 'model.evaluation.metric.functions'),
-            ('model.runtime.model_update', 'model.workflow.model_update'),
-            ('model.runtime.config.config', 'model.config.config'),
-            ('model.runtime.data.data_module', 'model.data.data_module'),
-            ('model.runtime.lifecycle', 'model.lifecycle.manager'),
-            ('model.model_module.application.trainer', 'model.training.trainer'),
-            ('model.model_module.application.predictor', 'model.prediction.predictor'),
-        ):
-            self.assertIs(import_module('src.res.' + old), import_module('src.res.' + new))
+    def test_research_root_contains_only_domain_packages(self):
+        root = ROOT / 'src/res'
+        self.assertEqual([p.name for p in root.glob('*.py')], ['__init__.py'])
+        for folder in ('model/runtime', 'model/model_module', 'factor/fmp', 'factor/risk',
+                       'factor/core/agency', '../data/update/custom'):
+            self.assertFalse(list((root / folder).rglob('*.py')), folder)
+
+    def test_research_imports_are_acyclic_including_function_bodies(self):
+        """Resolve relative imports and submodules, excluding type checks and demos."""
+        files = {
+            '.'.join(p.relative_to(ROOT).with_suffix('').parts).removesuffix('.__init__'): p
+            for p in (ROOT / 'src/res').rglob('*.py')
+        }
+        graph: TopologicalSorter[str] = TopologicalSorter()
+        for module, path in files.items():
+            graph.add(module)
+            for node in runtime_imports(ast.parse(path.read_bytes())):
+                for base in imported_modules(path, node):
+                    targets = {base}
+                    if isinstance(node, ast.ImportFrom) and node.module:
+                        targets = {
+                            child if (child := f'{base}.{name.name}') in files else base
+                            for name in node.names
+                        }
+                    graph.add(module, *(target for target in targets if target in files))
+        graph.prepare()

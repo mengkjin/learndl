@@ -10,7 +10,8 @@ from dataclasses import dataclass , field
 from functools import cached_property
 from typing import Any
 
-from src.proj import Proj , Logger , Base
+from src.proj import Logger , Base
+from src.res.model.bindings import factories
 from src.proj.util.functional.device import Device
 
 __all__ = ['BatchInput' , 'BatchOutput' , 'BatchData']
@@ -217,27 +218,9 @@ class BatchInput:
     def generate(cls , data_type : str = 'day+style' , label_num : int = 1):
         if data_type == 'random':
             return cls.random()
-        else:
-            from src.res.model.config.config import ModelConfig
-            from src.res.model.data.data_module import DataModule
-            assert label_num <= 2 , label_num
-            override = {
-                'model.module':'gru',
-                'input.type':'data',
-                'short_test':True,
-                'input.data.types':data_type ,
-                'model.labels': ['std_lag1_10' , 'std_lag1_20'] if label_num == 2 else ['std_lag1_10'],
-                'num_output':[label_num],
-                'input.sequence.steps':{'week':1},
-                'input.sequence.lens':{'week':30},
-            }
-            with Proj.silence:
-                model_config = ModelConfig(override=override)
-                data = DataModule(model_config , 'predict').load_data()
-                data.setup('predict' , model_date = data.datas.y.date[-20])
-                batch_input = data.predict_dataloader()[0]
-            Logger.stdout(batch_input.info)
-            return batch_input
+        return factories.sample_batch(data_type, label_num)
+
+
 @dataclass
 class BatchOutput:
     outputs : torch.Tensor | tuple | list | Any | None = None

@@ -20,7 +20,8 @@ from src.proj.bases import FittingEventType
 from src.res.model.core.batch import BatchOutput, BatchData
 from src.res.model.core.basic import epoch_key
 from src.res.model.config.config import ModelConfig
-from .pipeline import BasePipeline
+from .pipeline import BasePipeline, TrainerBinding
+from src.res.model.training.context import current_context
 from .future_utils import FutureUtils
 from src.res.model.lifecycle.training_history import TrainingRun, record_training
 
@@ -77,7 +78,7 @@ class TrainerHookWrapper:
             trainer.callback.at_exit(hook , *args , **kwargs)
         return wrapper
 
-class BaseTrainer(BasePipeline):
+class BaseTrainer(BasePipeline, TrainerBinding):
     """run through the whole process of training"""
     _trainer : BaseTrainer | None = None
 
@@ -123,11 +124,9 @@ class BaseTrainer(BasePipeline):
         return f'{self.__class__.__name__}(path={self.base_path})'
 
     def init_config(self, *, before_prepare=None) -> None:
-        from src.ops.scheduling.training_maintenance import configure_resume
-
         config_kwargs = dict(self._config_kwargs)
         model_kwargs = dict(self._kwargs)
-        configure_resume(config_kwargs, model_kwargs)
+        current_context().configure_resume(config_kwargs, model_kwargs)
         if self._resume_build is not None:
             from src.res.model.lifecycle.schedule_resume import pinned_schedule_run
             from src.res.model.core.model_path import ModelPath
@@ -149,7 +148,8 @@ class BaseTrainer(BasePipeline):
             self._config = automatic_schedule_config(config_kwargs, model_kwargs)
         elif schedule_resume and not linear_schedule:
             from src.res.model.core.model_path import ModelPath
-            from src.res.model.lifecycle.schedule_resume import select_schedule_run, validate_saved_configs
+            from src.res.model.lifecycle.schedule_resume import select_schedule_run
+            from src.res.model.config.saved_runs import validate_saved_configs
 
             selected = config_kwargs.get('base_path')
             model_path = ModelPath(selected) if selected else select_schedule_run(
@@ -337,24 +337,17 @@ class BaseTrainer(BasePipeline):
     def main_process(self):
         """Main stage of data & fit & test"""
         from contextlib import ExitStack
-        from src.ops.scheduling import training_scheduler
-        from src.ops.scheduling.training_maintenance import checkpoint, checkpoint_group
-        from src.proj.util.script.fit_lock import FitLockNN
-
-        from src.ops.scheduling.model_update_notifications import mark_phase
-
-        mark_phase('setup')
+        context = current_context()
+        context.mark_phase('setup')
 
         def admit_fit(config):
             if 'fit' in config.queue_of_stages:
-                resource = 'nn' if config.try_cuda and FitLockNN.enabled() else 'shared'
-                leases.enter_context(training_scheduler.admit(
-                    'manual', config.base_path.full_name, resource=resource, checkpointable=checkpoint_group() is not None))
+                leases.enter_context(context.admit_fit(config.base_path.full_name, try_cuda=config.try_cuda))
 
         self.test_plot_written = False
         self.test_pdf_future = None
         with ExitStack() as leases:
-            if training_scheduler.available():
+            if context.scheduler_available():
                 self.stage_setup(before_prepare=admit_fit)
             else:
                 self.stage_setup()
@@ -362,12 +355,10 @@ class BaseTrainer(BasePipeline):
             leases.callback(self.data.clear_disk_batches)
             from src.proj.db.io.async_saver import AsyncSaver
             from src.proj.util.memory_tracker import ProcessMemoryTracker
-            from src.ops.artifact_exchange.research import model_run
             tracker_label = self.config.model_name or self.config.full_module_name
             from src.res.model.lifecycle.manager import ModelLifecycle
             from src.res.model.lifecycle.hidden_source import resolve_hidden_sources
             from src.res.model.lifecycle.hidden_provenance import lock_inputs
-            from src.ops.scheduling.training_maintenance import validate_active_checkpoint
             from src.res.model.evaluation.resume_evaluation import EvaluationResume
             with ModelLifecycle(self.base_path.base).lock(), ProcessMemoryTracker(f'model_training.{tracker_label}') as self.memory_tracker, ExitStack() as output:
                 if self._resume_build is not None:
@@ -388,7 +379,7 @@ class BaseTrainer(BasePipeline):
                     output.enter_context(AsyncSaver.verified_writes())
                 receipt = EvaluationResume.read_state(self.base_path.base)
                 self.record.retrained_models.extend(dict.fromkeys([
-                    *validate_active_checkpoint(), *EvaluationResume.pending_nodes(receipt),
+                    *context.validate_active_checkpoint(), *EvaluationResume.pending_nodes(receipt),
                 ]))
                 self.data.memory_tracker = self.memory_tracker
                 self.memory_tracker.mark('trainer_setup_complete')
@@ -402,17 +393,17 @@ class BaseTrainer(BasePipeline):
                     self.logger.note(f'Resume evaluation path: {evaluation.route}')
                     if evaluation.route == 'none':
                         return self
-                checkpoint(self, after_stage='setup')
+                context.checkpoint(self, after_stage='setup')
                 if evaluation is not None and test_only:
                     if evaluation.route == 'metrics' and not evaluation.metrics_available():
                         self.logger.note('Evaluation labels still pending; no report changes')
                         evaluation.finish()
                         return self
                     evaluation.begin()
-                output.enter_context(model_run(self))
+                output.enter_context(context.model_run(self))
                 if evaluation is not None and evaluation.route == 'metrics':
                     with self.model_phase_log('test'):
-                        mark_phase('reports')
+                        context.mark_phase('reports')
                         evaluation.repair()
                         self.wait_test_reports()
                     evaluation.finish()
@@ -421,29 +412,29 @@ class BaseTrainer(BasePipeline):
                 if 'data' in self.queue_of_stages:
                     if evaluation is not None and test_only:
                         self.data.resume_input = evaluation.short_input_window()
-                    mark_phase('data')
+                    context.mark_phase('data')
                     self.stage_data()
                     if 'fit' in self.queue_of_stages or 'test' in self.queue_of_stages:
-                        checkpoint(self, after_stage='data')
+                        context.checkpoint(self, after_stage='data')
 
                 if 'fit' in self.queue_of_stages:
                     with self.model_phase_log('train'):
-                        mark_phase('fit')
+                        context.mark_phase('fit')
                         self.stage_fit()
                     self.data.clear_disk_batches('fit')
                     if 'test' in self.queue_of_stages:
-                        checkpoint(self, after_stage='fit')
+                        context.checkpoint(self, after_stage='fit')
 
                 if evaluation is not None:
                     if not test_only:
                         evaluation.begin()
                     with self.model_phase_log('test'):
-                        mark_phase('test')
+                        context.mark_phase('test')
                         self.stage_test()
                     self.data.clear_disk_batches('test')
 
                 # Finalize the in-memory summary and reports before releasing admission.
-                mark_phase('reports')
+                context.mark_phase('reports')
                 self.stage_summary()
                 if evaluation is not None:
                     evaluation.finish()
@@ -520,12 +511,10 @@ class BaseTrainer(BasePipeline):
         """stage of fitting"""
         self.memory_tracker.mark('stage_fit_start')
         from src.res.model.lifecycle.model_properties import track_phase
-        from src.ops.scheduling.training_maintenance import checkpoint, checkpoint_group
-
-        from src.ops.scheduling.model_update_notifications import completed_node
+        context = current_context()
 
         with (FitLock.trainer_guard(try_cuda=self.config.try_cuda,
-                                    respect_production=bool(self.config.lifecycle_promotion) or checkpoint_group() is not None),
+                                    respect_production=bool(self.config.lifecycle_promotion) or context.checkpointable()),
               track_phase(self, 'initial_training')):
             with self.logger.paragraph('Stage [Fit]' , 2):
                 self.config.log_operation('fit' , 'start')
@@ -539,12 +528,12 @@ class BaseTrainer(BasePipeline):
                     self.on_fit_model_end()
                     from src.res.model.lifecycle.manager import ModelLifecycle
                     ModelLifecycle.record_node(self)
-                    completed_node('fit', int(self.model_date), int(self.model_num))
+                    context.completed_node('fit', int(self.model_date), int(self.model_num))
                     self.record_model_work(self.data.datas.date[self.data.d0],
                                            self.data.datas.date[self.data.d1 - 1])
                     if self.status.model_num == self.config.model_num_list[-1]:
                         self.on_fit_model_date_end()
-                    checkpoint(self)
+                    context.checkpoint(self)
                 self.record.purge_retrained_model_preds()
                 self.on_fit_end()
                 self.on_fit_end_after()
@@ -605,7 +594,7 @@ class BaseTrainer(BasePipeline):
         self.memory_tracker.mark('stage_test_start')
         self.config.apply_inference_device('test')
         from src.res.model.lifecycle.model_properties import track_phase
-        from src.ops.scheduling.training_maintenance import checkpoint
+        context = current_context()
 
         with self.logger.paragraph('Stage [Test]' , 2), track_phase(self, 'last_test'):
             self.config.log_operation('test' , 'start')
@@ -622,7 +611,7 @@ class BaseTrainer(BasePipeline):
                     self.on_test_model_end()
                 if self.status.model_num == self.config.model_num_list[-1]:
                     self.on_test_model_date_end()
-                    checkpoint(self, testing=True)
+                    context.checkpoint(self, testing=True)
             self.on_test_end_before()
             self.on_test_end()
             self.on_test_end_after()
@@ -664,10 +653,9 @@ class BaseTrainer(BasePipeline):
             match self.status.stage:
                 case 'fit':
                     from src.res.model.lifecycle.manager import ModelLifecycle
-                    from src.ops.scheduling.training_maintenance import validate_remaining_nodes
                     pending = set(ModelLifecycle.pending_nodes(
                         self, model_iter, protect_recorded=self._resume_build is not None))
-                    validate_remaining_nodes(model_iter, pending)
+                    current_context().validate_remaining_nodes(model_iter, pending)
                     if self.config.lifecycle_repair and pending:
                         self.record.purge_retrained_model_preds(pending)
                     condition = np.array([node in pending for node in model_iter], dtype=bool)

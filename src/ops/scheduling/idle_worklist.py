@@ -674,7 +674,7 @@ def reset_worklist(store: RunStore | None = None) -> str:
     """
     from src.proj import PATH
     from src.res.model.workflow.worklist_state import WorklistState
-    from src.res.model.lifecycle.training_history import now, write_json
+    from src.res.model.lifecycle.records import now, write_json
     store = store or RunStore()
     with queue_lock(), ExitStack() as locks:
         if any(run['phase'] in ACTIVE for run in store.owned(OWNER)):

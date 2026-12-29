@@ -76,17 +76,17 @@ def lock_inputs(locks: ExitStack, model: ModelPath, sources, *, lineage: tuple[P
     if base in visited:
         return False
     locks.enter_context(hold_hidden_sources(model, sources, phase='execution'))
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import LifecycleState
 
     final = list(_final_models(_config(model))) if model.conf_file('model').is_file() else []
     for expression, path in final:
         try:
-            locks.enter_context(ModelLifecycle(path.base).lock(existing_only=True))
+            locks.enter_context(LifecycleState(path.base).lock(existing_only=True))
         except LockException as exc:
             raise HiddenSourceError(HiddenSourceIssue(
                 'busy', model.full_name, '', 'execution', f'Source is locked: {path.full_name}',
                 'Retry when available', reference=expression, retryable=True)) from exc
-        ModelLifecycle.approved_path(path)
+        LifecycleState.approved_path(path)
     for path in [*(source.path for source in sources), *(path for _, path in final)]:
         upstream = ModelPath(path.base)
         lock_inputs(locks, upstream, configured_sources(upstream, phase='prediction'),
@@ -103,7 +103,7 @@ def representation_version(model: ModelPath, date: int, number: int, submodel: s
     archive = model.archive(number, date, submodel)
     configs = (path for path in model.conf().glob('*.yaml')
                if path.name in {'model.yaml', 'schedule.yaml'} or path.name.startswith('algo.'))
-    from src.res.model.config.config import get_config_dict
+    from src.res.model.config.parameter_input import get_config_dict
 
     weights = {file.name: _content(file) for file in sorted(archive.glob('*.pt'))}
     saved = {file.name: {key: value for key, value in get_config_dict(file).items()

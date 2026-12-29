@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.data.loader import FactorLoader
+from src.res.factor.loader.blocks import FactorLoader
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Dates, PATH
 from src.res.factor.calculator import FactorCalculator

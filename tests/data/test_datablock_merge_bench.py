@@ -70,7 +70,7 @@ def listed_count(year : int) -> int:
 
 def feature_counts() -> dict[str , int]:
     """Selected min_chars column counts by db_key."""
-    from src.data.update.custom.min_chars._catalog import selected_by_db_key
+    from src.data.transform.min_chars._catalog import selected_by_db_key
     grouped = selected_by_db_key()
     return {key : len(cols) for key , cols in grouped.items()}
 

@@ -1,7 +1,7 @@
 """
 Shared minute-bar prep and follow-min update helpers for ``min_chars`` stages.
 
-Not a ``BasicCustomUpdater`` (filename starts with ``_`` so ``import_updaters``
+Not a ``BasicCustomUpdater`` (filename starts with ``_`` so ``discover_updaters``
 skips it).  Daily / roll / tag stages import from here.
 """
 from __future__ import annotations

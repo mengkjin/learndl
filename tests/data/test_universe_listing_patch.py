@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from src.res.factor.core.classes import universe as univ
+from src.res.universe import universe as univ
 
 __all__ = []
 

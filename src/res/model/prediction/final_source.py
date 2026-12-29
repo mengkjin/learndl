@@ -10,11 +10,16 @@ __all__ = [
 
 from dataclasses import dataclass
 import re
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import torch
 from src.shared.numeric.linear import linear_weights, weighted_components
+from src.res.model.bindings import factories
+
+if TYPE_CHECKING:
+    from .predictor import ArchivedPredictorModel
 
 
 def final_weights(value, size: int) -> np.ndarray:
@@ -121,14 +126,13 @@ class FinalSource:
             raise ValueError(f'Invalid {kind} name: {reference}')
         return cls(kind, reference, column)
 
-    def frame(self, dates, *, refresh=False) -> pd.DataFrame:
+    def frame(self, dates, *, refresh=False, predictor_type: type[ArchivedPredictorModel] | None = None) -> pd.DataFrame:
         """Return only requested dates; cache contents can include other dates."""
         if len(dates) == 0:
             return pd.DataFrame(columns=['secid', 'date', 'value'])
         if self.kind == 'model_pred':
-            from src.res.model.prediction.predictor import ArchivedPredictorModel
             try:
-                source = ArchivedPredictorModel.from_model_reference(self.reference)
+                source = (predictor_type or factories.predictor()).from_model_reference(self.reference)
             except (FileNotFoundError, ValueError) as exc:
                 raise type(exc)(f'{self.expression} {min(dates)}..{max(dates)}: {exc}') from exc
             archives = source.model_dates
@@ -176,8 +180,9 @@ class FinalSource:
 
 class FinalInputLoader:
     """Per-DataModule raw cache; preprocessing never mutates source caches."""
-    def __init__(self, config):
+    def __init__(self, config, *, predictor_type: type[ArchivedPredictorModel] | None = None):
         self.config = config
+        self.predictor_type = predictor_type
         self.sources = {key: FinalSource.parse(key) for key in config.input_final_types}
         self.frames: dict[str, pd.DataFrame] = {}
         self.loaded_dates: dict[str, set[int]] = {key: set() for key in self.sources}
@@ -216,13 +221,13 @@ class FinalInputLoader:
                     cached = np.array([d for d in pending if d in refreshed], dtype=int)
                     pieces = []
                     if len(fresh):
-                        pieces.append(source.frame(fresh, refresh=True))
+                        pieces.append(source.frame(fresh, refresh=True, predictor_type=self.predictor_type))
                         refreshed.update(fresh)
                     if len(cached):
-                        pieces.append(source.frame(cached, refresh=False))
+                        pieces.append(source.frame(cached, refresh=False, predictor_type=self.predictor_type))
                     frame = pd.concat(pieces, ignore_index=True)
                 else:
-                    frame = source.frame(pending)
+                    frame = source.frame(pending, predictor_type=self.predictor_type)
                 old = self.frames.get(key)
                 self.frames[key] = (frame if old is None or old.empty else old if frame.empty
                                     else pd.concat([old, frame], ignore_index=True))

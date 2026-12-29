@@ -28,8 +28,8 @@ from src.ops.scheduling.config import load_config
 from src.ops.scheduling.installer import build_plan, validate_unit
 from src.proj import PATH
 from src.proj.util.script import FitLock, FitLockNN
-from src.res.model.runtime import training_history
-from src.res.model.runtime.config.config import ScheduleConfig
+from src.res.model.lifecycle import training_history
+from src.res.model.config.config import ScheduleConfig
 
 
 def require_candidate(store):
@@ -62,7 +62,7 @@ class IdleTest(unittest.TestCase):
         self.folder = self.root / 'model'
         self.folder.mkdir()
         self.options = {'enabled': True, 'progress_timeout_seconds': 43200}
-        self.enterContext(patch('src.res.model.runtime.lifecycle.ModelLifecycle.inspect_registered', side_effect=AssertionError('idle worker checked production')))
+        self.enterContext(patch('src.res.model.lifecycle.manager.ModelLifecycle.inspect_registered', side_effect=AssertionError('idle worker checked production')))
 
     def test_retired_nn_ab_defers_queued_requests_and_preserves_history(self):
         records = [
@@ -97,7 +97,7 @@ class IdleTest(unittest.TestCase):
     def test_promotion_in_idle_lane_precedes_worklist_and_reports_accepted_identity(self):
         from src.ops.scheduling import model_lifecycle
         from src.proj import Const
-        from src.res.model.runtime import lifecycle_promotion
+        from src.res.model.lifecycle import lifecycle_promotion
         from unittest.mock import PropertyMock
 
         name = 'gru@research'

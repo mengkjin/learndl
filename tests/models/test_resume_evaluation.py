@@ -15,11 +15,11 @@ import torch
 
 from src.data.util import DataBlock
 from src.proj import CALENDAR, Const, DB, Save
-from src.res.factor.fmp.builder import FMP_RESUME_VERSION
+from src.res.portfolio.construction.builder import FMP_RESUME_VERSION
 from src.res.model.callback.test.basic import BasicTestResult
 from src.res.model.callback.test.detail import DetailedAlphaAnalysis
-from src.res.model.runtime.data.module_data import ModuleData
-from src.res.model.runtime.trainer.resume_evaluation import EvaluationResume
+from src.res.model.data.module_data import ModuleData
+from src.res.model.evaluation.resume_evaluation import EvaluationResume
 
 
 class ResumeEvaluationTest(TestCase):
@@ -74,7 +74,7 @@ class ResumeEvaluationTest(TestCase):
         return evaluation
 
     def test_delayed_receipt_uses_original_paths_and_dates_after_trainer_reuse(self):
-        from src.res.model.runtime.trainer.deferred_saves import DeferredModelSaves
+        from src.res.model.training.deferred_saves import DeferredModelSaves
 
         evaluation = EvaluationResume(self.trainer)
         evaluation.path.unlink()
@@ -193,7 +193,7 @@ class ResumeEvaluationTest(TestCase):
 
     def test_training_and_test_share_receipt_and_restart_from_recorded_node(self):
         from src.proj.db.io.async_saver import AsyncSaver
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+        from src.res.model.training.base_trainer import BaseTrainer
 
         trainer = Mock(spec=BaseTrainer, deferred_saves=None, _resume_build=None, **vars(self.trainer))
         trainer.config.model_name = 'example'
@@ -220,7 +220,7 @@ class ResumeEvaluationTest(TestCase):
         with (patch('src.ops.scheduling.training_scheduler.available', return_value=False),
               patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext()),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
-              patch('src.res.model.runtime.lifecycle.ModelLifecycle.lock', return_value=nullcontext()),
+              patch('src.res.model.lifecycle.manager.ModelLifecycle.lock', return_value=nullcontext()),
               patch('src.ops.scheduling.training_maintenance.validate_active_checkpoint', return_value=[]),
               patch('src.ops.scheduling.training_maintenance.checkpoint')):
             trainer.queue_of_stages = ['data', 'fit']
@@ -279,7 +279,7 @@ class ResumeEvaluationTest(TestCase):
         self.assertEqual(self.plan().route, 'full')
 
     def test_hidden_versions_mark_only_changed_nodes_for_prediction_refresh(self):
-        from src.res.model.runtime.trainer.resume_evaluation import EvaluationResume
+        from src.res.model.evaluation.resume_evaluation import EvaluationResume
 
         receipt = object.__new__(EvaluationResume)
         overwritten = []
@@ -291,12 +291,13 @@ class ResumeEvaluationTest(TestCase):
         self.assertEqual(overwritten, [(20240102, 0), (20240102, 1)])
 
     def test_daily_force_check_resumes_only_factor_tests_after_earlier_run(self):
-        from src.api.pkgs import model as api
+        from src.api.pkgs.model import ModelAPI
+        from src.res.model.training.trainer import ModelTrainer
         recent = Mock(valid_value=True)
         with (patch('src.proj.util.filesys.ttl_cache.DiskTTLCache.get', return_value=recent),
               patch('src.ops.tasks.update_records.wrap_update') as dispatch):
-            api.ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
-            dispatch.assert_called_once_with(api.ModelTrainer.resume_testing, 'resume factor testing', models=False,
+            ModelAPI.resume_testing(force_resume=True, daily_update_component=True, test_plot=False)
+            dispatch.assert_called_once_with(ModelTrainer.resume_testing, 'resume factor testing', models=False,
                                              force_resume=True, test_plot=False, wait_async_save=True)
 
     def test_configured_last_node_replay_uses_ordinary_test(self):
@@ -305,7 +306,7 @@ class ResumeEvaluationTest(TestCase):
 
 
     def test_node_coverage_requires_all_submodels_on_each_requested_date(self):
-        from src.res.model.runtime.trainer.pred_recorder import PredRecorder
+        from src.res.model.training.pred_recorder import PredRecorder
 
         dates = np.asarray([self.date - 1, self.date])
         config = SimpleNamespace(submodels=['best', 'swabest'])

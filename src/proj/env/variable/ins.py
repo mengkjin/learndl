@@ -26,9 +26,7 @@ class InstanceCollection(metaclass=SingletonMeta):
     def trainer(self):
         for module, cls in (
             ('src.res.model.training.trainer', 'ModelTrainer'),
-            ('src.res.model.model_module.application.trainer', 'ModelTrainer'),
             ('src.res.model.training.base_trainer', 'BaseTrainer'),
-            ('src.res.model.runtime.trainer.base_trainer', 'BaseTrainer'),
         ):
             instance = _loaded_instance(module, cls, '_trainer')
             if instance is not None:
@@ -37,12 +35,7 @@ class InstanceCollection(metaclass=SingletonMeta):
 
     @property
     def account(self):
-        current = _loaded_instance('src.res.portfolio.portfolio_accountant', 'PortfolioAccount', '_account')
-        if current is not None:
-            return current
-        return _loaded_instance(
-            'src.res.factor.core.agency.portfolio_accountant', 'PortfolioAccount', '_account',
-        )
+        return _loaded_instance('src.res.portfolio.portfolio_accountant', 'PortfolioAccount', '_account')
 
     @property
     def factor(self):

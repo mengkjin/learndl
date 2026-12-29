@@ -36,7 +36,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertEqual(prices.stamp(path), original)
 
     def test_daily_update_ignores_stale_existing_prices_and_fills_missing(self):
-        from src.data.update.custom.adjprice import AdjPriceUpdater
+        from src.data.transform.adjprice import AdjPriceUpdater
         self.raw(20041230)
         prices.ensure_adjprice(20041230)
         path = self.path('trade', 'adjprice', 20041230)
@@ -138,7 +138,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertFalse(self.path('trade','adjprice',20050104).exists())
 
     def test_custom_check_skips_verified_output(self):
-        from src.data.update.custom.adjprice import AdjPriceUpdater
+        from src.data.transform.adjprice import AdjPriceUpdater
         from src.proj import Base
         self.raw(20041230)
         prices.ensure_adjprice(20041230)

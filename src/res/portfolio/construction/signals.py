@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from functools import cached_property
-from typing import ClassVar, Protocol, TypeAlias
+from typing import Protocol, TypeAlias
 
 import numpy as np
 
@@ -29,7 +29,7 @@ AlphaSource: TypeAlias = Callable[[ComponentInputType], Signal]
 class _InMemory:
     def __init__(self, value: ComponentInputType):
         if isinstance(value, str):
-            raise ValueError(f'Named alpha {value!r} requires an alpha_source or the factor FMP entry point')
+            raise ValueError(f'Named alpha {value!r} requires an alpha_source')
         self.value = value
 
     def get_alpha_model(self, dates: Base.intDates) -> AlphaModel:
@@ -37,17 +37,8 @@ class _InMemory:
 
 
 class AlphaCombination:
-    default_source: ClassVar[AlphaSource] = _InMemory
-    _source: AlphaSource | None = None
-
-    @property
-    def alpha_source(self) -> AlphaSource:
-        # Historical serialized objects have no instance-level source.
-        return type(self).default_source if self._source is None else self._source
-
-
     def __init__(self , alpha : CompositeInputType , components : Base.alias.NamesType = None, *, alpha_source: AlphaSource | None = None):
-        self._source = alpha_source
+        self.alpha_source = _InMemory if alpha_source is None else alpha_source
         if isinstance(alpha , str):
             if ',' in alpha:
                 self.name = 'combined_alpha'

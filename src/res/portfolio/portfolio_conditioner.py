@@ -11,13 +11,15 @@ import pandas as pd
 import numpy as np
 from abc import ABC , abstractmethod
 from dataclasses import dataclass
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from src.proj import Const , Base
-from .portfolio import Portfolio
 from .stats import eval_cum_ret , eval_drawdown , eval_uncovered_max_drawdown
 
 from .portfolio_accountant import PortfolioAccount , AccountInputType
+
+if TYPE_CHECKING:
+    from .portfolio import Portfolio
 
 __all__ = [
     'AccountConditioner',
@@ -215,7 +217,7 @@ class BaseConditioner(ABC):
         conditioner = self.conditioning(portfolio)
         position = conditioner.conditioned_position
         ports = [portfolio.ports[date].magnify(position.loc[date]) for date in position.index]
-        return Portfolio.from_ports(*ports)
+        return portfolio.from_ports(*ports)
 
     def __call__(self) -> Portfolio:
         assert self.portfolio is not None , 'portfolio is not set'

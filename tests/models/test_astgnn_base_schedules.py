@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from src.proj import PATH
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.lifecycle import ModelLifecycle
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.lifecycle.manager import ModelLifecycle
 from src.res.model.workflow import worklists
 
 __all__ = []

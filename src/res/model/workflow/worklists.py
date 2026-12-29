@@ -6,6 +6,7 @@ from collections import Counter
 from src.proj import PATH
 from src.proj.env.schedules import find_schedule_path, schedule_stem
 from src.res.model.lifecycle.training_history import file_revision
+from .worklist_spec import WorklistSpec
 
 __all__ = ['git_time', 'load', 'revision_for', 'reference_for']
 
@@ -20,7 +21,6 @@ def git_time(path):
 def load(*, automatic=False):
     import yaml
     from src.ops.version_patch import MigrationError, version_key
-    from src.res.model.workflow.worklist_state import WorklistState
     docs, errors, sources = [], [], {}
     for path in PATH.sched_worklists.glob('*.yaml'):
         if path.name.startswith('.'):
@@ -29,7 +29,7 @@ def load(*, automatic=False):
             revision = file_revision(path)
             timestamp = git_time(path)
             doc = yaml.safe_load(revision['content'])
-            entries = WorklistState.entries(doc)
+            entries = WorklistSpec.entries(doc)
             if 'min_code_version' in doc:
                 try:
                     version_key(doc['min_code_version'])
@@ -37,7 +37,7 @@ def load(*, automatic=False):
                     raise ValueError('worklist min_code_version must be a MAJOR.MINOR.PATCH version string') from exc
             for reference in entries:
                 schedule_stem(reference)
-            WorklistState.rerun_mark(doc)
+            WorklistSpec.rerun_mark(doc)
             docs.append(dict(path=str(path), revision=revision, time=timestamp, doc=doc, entries=entries))
         except (ValueError, OSError, subprocess.SubprocessError, yaml.YAMLError) as exc:
             errors.append(f'{path}: {exc}')
@@ -75,11 +75,10 @@ def revision_for(worklist, name):
 
 def reference_for(worklist, name):
     """Recover the selected reference from the stable stem used in the ledger."""
-    from .worklist_state import WorklistState
 
     stem = schedule_stem(name)
     source = worklist['_sources'].get(stem)
-    state = WorklistState(stem)
+    state = WorklistSpec(stem)
     request = state.request_path
     marker = json.loads(request.read_text()) if request.is_file() else {}
     if source and 'remote' in marker and state.remote_request_ended(marker):

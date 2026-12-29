@@ -134,12 +134,16 @@ class RecoveryTests(unittest.TestCase):
         middle = f"src/res/model/runtime/data/{filename}"
         target = f"src/res/model/data/{filename}"
         before, after = resume._LEGACY_DATA_DIGESTS[filename]
-        moved_from, current = resume._RUNTIME_DATA_DIGESTS[filename]
+        moved_from, prior = resume._RUNTIME_DATA_DIGESTS[filename]
+        reviewed, current = resume._SPLIT_DATA_DIGESTS[filename]
+        self.assertEqual(prior, reviewed)
+        self.assertTrue(resume._training_data_source_matches(ROOT, target, prior))
         self.assertEqual(after, moved_from)
         self.assertEqual(file_digest(ROOT / target), current)
-        self.assertFalse(resume._training_data_source_matches(ROOT, middle, file_digest(ROOT / middle)))
+        self.assertFalse((ROOT / middle).exists())
+        self.assertFalse(resume._training_data_source_matches(ROOT, middle, current))
         indirect = f"src/res/model/runtime/data/../data/{filename}"
-        self.assertFalse(resume._training_data_source_matches(ROOT, indirect, file_digest(ROOT / middle)))
+        self.assertFalse(resume._training_data_source_matches(ROOT, indirect, current))
         for name, (prior, _) in resume._RUNTIME_DATA_DIGESTS.items():
             with self.subTest(source=name):
                 relative = f"src/res/model/runtime/data/{name}"

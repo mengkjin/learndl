@@ -11,9 +11,9 @@ import torch
 
 from src.data import DataBlock
 from src.proj import Const
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.data.data_module import DataModule
-from src.res.model.runtime.data.module_data import ModuleData
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.data_module import DataModule
+from src.res.model.data.module_data import ModuleData
 
 __all__ = []
 

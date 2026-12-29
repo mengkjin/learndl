@@ -127,7 +127,7 @@ class AstgnnIncrementTest(unittest.TestCase):
     def test_paired_fit_seed_is_independent_of_previous_dates(self):
         from unittest.mock import MagicMock
 
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+        from src.res.model.training.base_trainer import BaseTrainer
 
         trainer = MagicMock()
         trainer.config.special = {'paired_fit_seed': True}
@@ -155,7 +155,7 @@ class AstgnnIncrementTest(unittest.TestCase):
         import yaml
 
         from src.proj import PATH
-        from src.res.model.runtime.config import ModelConfig
+        from src.res.model.config.config import ModelConfig
         from src.res.model.workflow import worklists
         from src.res.model.workflow.worklist_state import WorklistState
 
@@ -202,9 +202,9 @@ class AstgnnIncrementTest(unittest.TestCase):
     def test_retry_rebinds_gate_penalty_without_resetting_model_history(self):
         from unittest.mock import MagicMock
 
-        from src.res.model.runtime.config import ModelConfig
-        from src.res.model.runtime.metric.trainer_metrics import TrainerMetrics
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+        from src.res.model.config.config import ModelConfig
+        from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
+        from src.res.model.training.base_trainer import BaseTrainer
 
         config = ModelConfig(schedule_name='astgnn_day_inc_z5_gate_l2', stage=0, resume=0, selection=0,
                              short_test=False, vb_level='never')

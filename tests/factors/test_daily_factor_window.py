@@ -11,7 +11,8 @@ from src.proj import Base
 
 class DailyFactorWindowTest(unittest.TestCase):
     def test_daily_verifies_legacy_prices_before_starting_the_updates(self):
-        from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
+        from src.data import CoreDataUpdater, SellsideDataUpdater
+        from src.api.pkgs.custom import CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
 
         target = 20261221
@@ -69,13 +70,16 @@ class DailyFactorWindowTest(unittest.TestCase):
 
     def test_daily_predictions_do_not_scan_or_fit_production_models(self):
         import src.api.pkgs.model as api
+        from src.res.model.prediction.predictor import ArchivedPredictorModel
+        from src.res.model.evaluation.fmp_builder import ModelPortfolioBuilder
+        from src.res.model.training.trainer import ModelTrainer
 
         with (
             patch('src.ops.tasks.update_records.wrap_update', side_effect=lambda fn, title: fn()),
             patch.object(api.ModelAPI, 'prepare_predict_data') as prepare,
-            patch.object(api.ArchivedPredictorModel, 'update') as predict,
-            patch.object(api.ModelPortfolioBuilder, 'update') as portfolio,
-            patch.object(api.ModelTrainer, 'update_models') as fit,
+            patch.object(ArchivedPredictorModel, 'update') as predict,
+            patch.object(ModelPortfolioBuilder, 'update') as portfolio,
+            patch.object(ModelTrainer, 'update_models') as fit,
         ):
             api.ModelAPI.update()
         prepare.assert_called_once()
@@ -84,8 +88,10 @@ class DailyFactorWindowTest(unittest.TestCase):
         fit.assert_not_called()
 
     def test_production_batch_scans_once_and_continues_after_model_failure(self):
-        from src.res.model.model_module.application import trainer
-        from src.res.model.runtime.lifecycle import ModelLifecycle
+        from src.res.model.training import trainer
+        from src.ops.scheduling import training_context
+        from src.res.model.workflow.model_update_graph import UpdateGraph
+        from src.res.model.lifecycle.manager import ModelLifecycle
         from src.proj.util.script.fit_lock import FitLock
         from contextlib import contextmanager
 
@@ -105,9 +111,10 @@ class DailyFactorWindowTest(unittest.TestCase):
 
         with (
             patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
-            patch.object(trainer, 'MACHINE', SimpleNamespace(cuda_server=True)),
-            patch.object(trainer, 'Proj'),
-            patch('src.res.model.runtime.model_update.scan_model_updates', return_value=[]),
+            patch.object(training_context, 'MACHINE', SimpleNamespace(cuda_server=True)),
+            patch.object(training_context, 'Proj'),
+            patch('src.ops.scheduling.model_dependency_snapshot.load_graph', return_value=UpdateGraph()),
+            patch('src.res.model.workflow.model_update.scan_model_updates', return_value=[]),
             patch.object(ModelLifecycle, 'inspect_registered', return_value=[
                 {'base': '/tmp/day', 'name': 'day'},
                 {'base': '/tmp/week', 'name': 'week'},

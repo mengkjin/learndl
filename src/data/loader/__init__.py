@@ -35,8 +35,6 @@ if TYPE_CHECKING:
     from .loader import (
         BlockLoader as BlockLoader,
         FrameLoader as FrameLoader,
-        FactorLoader as FactorLoader,
-        FactorCategory1Loader as FactorCategory1Loader,
     )
 
 __getattr__, __dir__, __all__ = lazy_exports(globals(), {
@@ -48,5 +46,5 @@ __getattr__, __dir__, __all__ = lazy_exports(globals(), {
     '.financial_data': ('INDI', 'BS', 'CF', 'IS', 'FINA', 'FinData', 'DiffMethod', 'QtrMethod', 'financial_observation_cache', 'mask_unresolved_latest', 'financial_change'),
     '.analyst': ('ANALYST',),
     '.data_vendor': ('DataVendor', 'DATAVENDOR'),
-    '.loader': ('BlockLoader', 'FrameLoader', 'FactorLoader', 'FactorCategory1Loader'),
+    '.loader': ('BlockLoader', 'FrameLoader'),
 })

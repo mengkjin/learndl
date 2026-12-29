@@ -296,7 +296,7 @@ class MaintenanceReportingTest(unittest.TestCase):
             self.assertEqual(publish.call_args.args[2:4], ('fit', 'holding'))
 
     def test_minute_production_review_receipt_is_recovered_after_crash(self):
-        from src.data.download.other_source.rcquant import sec_minute_downstream as downstream
+        from src.ops.maintenance_jobs import sec_minute_downstream as downstream
 
         contracts = {'production_review': work.StageContract(revision='v1', after=[])}
         task = work.Job('minute_downstream', 'historical_minutes_v1', '', (), contracts, [])

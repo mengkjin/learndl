@@ -13,7 +13,7 @@ class WorklistsTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.enterContext(patch.object(PATH, 'sched_worklists', self.root))
-        self.enterContext(patch('src.res.model.runtime.training_history.git', return_value='commit'))
+        self.enterContext(patch('src.res.model.lifecycle.training_history.git', return_value='commit'))
         self.times = {}
         self.enterContext(patch('src.res.model.workflow.worklists.git_time', side_effect=lambda p: self.times.get(p.name)))
 

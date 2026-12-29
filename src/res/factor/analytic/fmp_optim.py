@@ -9,32 +9,12 @@ from typing import Literal , Any , TypeAlias
 from src.proj import Base
 from src.proj.bases import TestType
 from src.res.portfolio import Benchmark
-from src.res.factor.core import StockFactor
-from src.res.factor.fmp import PortfolioGroupBuilder
-from src.res.portfolio.analytics.optim import (
-    TASK_LIST as _TASK_LIST,
-    OptimCalc,
-    FrontFace,
-    Perf_Curve,
-    Drawdown,
-    Excess_Drawdown,
-    Perf_Year,
-    Perf_Month,
-    Perf_Lag,
-    Exp_Style,
-    Exp_Indus,
-    Attrib_Source,
-    Attrib_Style,
-    test_type,
-    plotter,
-)
+from src.res.factor.core.classes.stock_factor import StockFactor
+from src.res.portfolio.construction import PortfolioGroupBuilder
+from src.res.portfolio.analytics import optim
 from .test_basics import BaseFactorAnalyticTest
 
-__all__ = [
-    'OptimCalc', 'FrontFace', 'Perf_Curve', 'Drawdown', 'Excess_Drawdown', 'Perf_Year', 'Perf_Month',
-    'Perf_Lag', 'Exp_Style', 'Exp_Indus', 'Attrib_Source', 'Attrib_Style', 'OptimFMPTest', 'BenchAny',
-    'OptimConfigType', 'test_type', 'plotter',
-]
+__all__ = ['OptimFMPTest', 'OptimConfigType', 'BenchAny']
 
 BenchAny : TypeAlias = Benchmark | Any
 OptimConfigType : TypeAlias = str | Literal['default', 'custome'] | None
@@ -56,7 +36,7 @@ class OptimFMPTest(BaseFactorAnalyticTest):
         'attrib_style' : Attribution Style
     """
     TEST_TYPE = TestType.OPTIM
-    TASK_LIST: list[type[OptimCalc]] = _TASK_LIST
+    TASK_LIST: list[type[optim.OptimCalc]] = optim.TASK_LIST
 
     def optim(self , factor: StockFactor , benchmarks: list[BenchAny] | BenchAny = 'defaults' , 
               add_lag = 1 , optim_config = None):

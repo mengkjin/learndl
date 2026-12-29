@@ -205,7 +205,7 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
         import pandas as pd
 
         from src.data.loader import DATAVENDOR, RISK, TRADE
-        from src.data.update.custom.labels import ClassicLabelsUpdater
+        from src.res.derived.labels import ClassicLabelsUpdater
         from src.data.util import INFO
         from src.data.util.prices.adjusted import PRICE_COLS
         from src.proj import CALENDAR, DB, PATH
@@ -513,13 +513,13 @@ with (patch('src.ops.scheduling.channels.installed_config', return_value=config)
         import pandas as pd
 
         from src.data import DATAVENDOR
-        from src.data.update.custom.labels import ClassicLabelsUpdater
+        from src.res.derived.labels import ClassicLabelsUpdater
         from src.data.util import INFO
         from src.data.util.prices import adjusted
         from src.data.util.prices.listing import update_listing_prices
         from src.proj import CALENDAR, Const, DB, PATH
         from src.proj.db.interface.db_path import DBPath
-        from src.res.factor.risk import TuShareCNE5_Calculator
+        from src.res.risk import TuShareCNE5_Calculator
         from src.ops.rollback.risk import risk_model_stage
         from src.ops.rollback.labels import label_stage
         from src.ops.rollback.listing import listing_price_stage

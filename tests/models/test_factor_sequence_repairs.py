@@ -13,7 +13,7 @@ import pandas as pd
 
 from src.shared.numeric.factor_groups import factor_groups
 from src.data.preprocess.factor_sequence.dividend import dividend_values
-from src.data.maintenance.factor_sequence.repair import Checkpoint, dependency_order
+from src.ops.maintenance_jobs.factor_sequence_repair.repair import Checkpoint, dependency_order
 from src.data.preprocess.factor_sequence.numeric import (
     stock_block,
     group_metrics,
@@ -144,7 +144,7 @@ class RepairTests(unittest.TestCase):
             )  # dtop economic zero is valid
 
     def test_dry_run_and_failed_delivery_registration(self):
-        from src.data.maintenance.factor_sequence.repair import run_repair
+        from src.ops.maintenance_jobs.factor_sequence_repair.repair import run_repair
         from src.proj import PATH, CALENDAR, DB
         from contextlib import ExitStack
 
@@ -155,19 +155,19 @@ class RepairTests(unittest.TestCase):
             )
             stack.enter_context(
                 patch(
-                    "src.data.maintenance.factor_sequence.repair._inventory",
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair._inventory",
                     return_value="raw",
                 )
             )
             stack.enter_context(
                 patch(
-                    "src.data.maintenance.factor_sequence.repair._factor_inventory",
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair._factor_inventory",
                     return_value="factors",
                 )
             )
             save = stack.enter_context(patch.object(DB, "save"))
             build = stack.enter_context(
-                patch("src.data.maintenance.factor_sequence.repair.build_repaired_project")
+                patch("src.ops.maintenance_jobs.factor_sequence_repair.repair.build_repaired_project")
             )
             register = stack.enter_context(
                 patch("src.ops.artifact_exchange.research.register")
@@ -183,7 +183,7 @@ class RepairTests(unittest.TestCase):
                 Path(register.call_args.args[0].source), folder / "reports"
             )
             with patch(
-                "src.data.maintenance.factor_sequence.repair.Checkpoint",
+                "src.ops.maintenance_jobs.factor_sequence_repair.repair.Checkpoint",
                 side_effect=RuntimeError("source revised"),
             ):
                 with self.assertRaisesRegex(RuntimeError, "source revised"):

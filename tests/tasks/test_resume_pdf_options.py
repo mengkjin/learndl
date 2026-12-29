@@ -11,9 +11,9 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from src.api.pkgs.model import ModelAPI
-from src.res.model.model_module.application.trainer import ModelTrainer
+from src.res.model.training.trainer import ModelTrainer
 from src.proj.db.io.async_saver import AsyncSaver
-from src.res.model.runtime.trainer.deferred_saves import DeferredModelSaves
+from src.res.model.training.deferred_saves import DeferredModelSaves
 
 
 class ResumePDFOptionsTest(TestCase):
@@ -42,7 +42,7 @@ class ResumePDFOptionsTest(TestCase):
             self.assertEqual(captured['task_id'], 'request-1')
 
     def test_finished_report_write_failure_reaches_the_trainer(self):
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+        from src.res.model.training.base_trainer import BaseTrainer
 
         write = Future()
         write.set_exception(OSError('disk full'))
@@ -56,7 +56,7 @@ class ResumePDFOptionsTest(TestCase):
     def test_next_model_progresses_with_pending_numeric_writes_and_plotting_off(self):
         from src.proj import Save
         from src.shared.model_report import BASIC_REPORT, ReportReader
-        from src.res.model.runtime.report_saving import save_report
+        from src.res.model.evaluation.report_saving import save_report
         import pandas as pd
 
         with TemporaryDirectory() as tmp:

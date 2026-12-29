@@ -4,15 +4,21 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.shared.lazy_exports import lazy_exports
+from . import bindings as _bindings
+from .composition import DEFAULT_FACTORIES as _defaults
+
+_bindings.factories = _defaults
 
 if TYPE_CHECKING:
     from src.res.model.core.basic import (
-        ModuleType as ModuleType,
         TensorReturnType as TensorReturnType,
         epoch_key as epoch_key,
         attempt_key as attempt_key,
         parse_model_input as parse_model_input,
         combine_full_name as combine_full_name,
+    )
+    from src.proj.bases import ModuleType as ModuleType
+    from src.res.model.identity.names import (
         split_full_name as split_full_name,
         split_digits_suffix as split_digits_suffix,
         split_st_prefix as split_st_prefix,
@@ -132,17 +138,14 @@ if TYPE_CHECKING:
         get_realistic_batch_data as get_realistic_batch_data,
         get_random_batch_data as get_random_batch_data,
     )
-    from .model_module import (
-        util as util,
-        application as application,
-        module as module,
-    )
     from .callback import (
         ConsolidateCallBack as ConsolidateCallBack,
     )
 
 __getattr__, __dir__, __all__ = lazy_exports(globals(), {
-    'src.res.model.core.basic': ('ModuleType', 'TensorReturnType', 'epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name', 'split_full_name', 'split_digits_suffix', 'split_st_prefix', 'split_module_type_prefix', 'model_module_type', 'check_null_module_type', 'is_null_module_type', 'search_existing_models'),
+    'src.res.model.core.basic': ('TensorReturnType', 'epoch_key', 'attempt_key', 'parse_model_input', 'combine_full_name'),
+    'src.proj.bases': ('ModuleType',),
+    'src.res.model.identity.names': ('split_full_name', 'split_digits_suffix', 'split_st_prefix', 'split_module_type_prefix', 'model_module_type', 'check_null_module_type', 'is_null_module_type', 'search_existing_models'),
     'src.res.model.core.batch': ('BatchInput', 'BatchOutput', 'BatchData'),
     'src.res.model.core.model_path': ('ModelPath', 'PredictorPath', 'source_models'),
     'src.res.model.core.model_file': ('ModelDict', 'ModelFile'),
@@ -170,6 +173,5 @@ __getattr__, __dir__, __all__ = lazy_exports(globals(), {
     'src.res.model.data.dynamic_buffer': ('DynamicDataBuffer',),
     'src.res.model.data.batch_input_loader': ('BatchInputLoader', 'DataloaderParam'),
     'src.res.model.data.application': ('get_realistic_batch_data', 'get_random_batch_data'),
-    '.model_module': ('util', 'application', 'module'),
     '.callback': ('ConsolidateCallBack',),
 })

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from src.proj import PATH, Base
 from src.proj.env.schedules import find_schedule_path, schedule_stem
-from src.res.model.core.model_path import ModelPath
+
+if TYPE_CHECKING:
+    from src.res.model.core.model_path import ModelPath
 
 from .parameter_input import get_config_dict
 from .provenance import ConfigOrigin

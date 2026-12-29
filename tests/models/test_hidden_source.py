@@ -16,11 +16,12 @@ import polars as pl
 import torch
 
 from src.proj import PATH
-from src.res.model.model_module.application.predictor import ArchivedPredictorModel
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath, BatchData, BatchOutput, BatchInput
-from src.res.model.runtime.data.data_module import DataModule
-from src.res.model.runtime import hidden_source
+from src.res.model.prediction.predictor import ArchivedPredictorModel
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.core.batch import BatchData, BatchOutput, BatchInput
+from src.res.model.data.data_module import DataModule
+from src.res.model.lifecycle import hidden_source
 from src.shared.model_manifest import ModelManifest
 from src.shared.model_provenance import metadata_path, read_properties
 
@@ -251,7 +252,7 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_normal_resume_and_test_stop_before_opening_hidden_features(self):
         from src.proj import Load
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.training.trainer import ModelTrainer
 
         ref = 'gru@gru_day_new_rtn'
         model = self.downstream_config(ref).start_model().base_path
@@ -268,7 +269,7 @@ class HiddenSourceTest(unittest.TestCase):
 
     def test_named_prediction_treats_source_lock_as_retryable(self):
         from portalocker.exceptions import LockException
-        from src.res.model.runtime.lifecycle import ModelLifecycle
+        from src.res.model.lifecycle.manager import ModelLifecycle
 
         source = self.load()
         with (patch.object(ModelLifecycle, 'lock', side_effect=LockException('busy')),
@@ -343,7 +344,7 @@ class HiddenSourceTest(unittest.TestCase):
             hidden_source.check_retired(model, phase='test', build='0' * 32)
 
     def test_explicit_replacement_starts_with_no_old_weights(self):
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.training.trainer import ModelTrainer
         from src.res.model.workflow.hidden_source_admin import _replace
 
         ref = 'gru@gru_day_new_rtn'
@@ -368,7 +369,7 @@ class HiddenSourceTest(unittest.TestCase):
         self.assertEqual(config.input_hidden_types, [ref])
 
     def test_replacement_keeps_declared_directory_and_build_after_source_rename(self):
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.training.trainer import ModelTrainer
         from src.res.model.workflow.hidden_source_admin import _replace
 
         ref = 'gru@gru_day_new_rtn'
@@ -396,7 +397,7 @@ class HiddenSourceTest(unittest.TestCase):
         self.assertEqual(actual.path.base, moved)
 
     def test_final_prediction_checks_retirement_before_full_cache_hit(self):
-        from src.res.model.runtime.final_source import FinalSource
+        from src.res.model.prediction.final_source import FinalSource
 
         path = self.downstream_config('gru@gru_day_new_rtn').start_model().base_path
         archive = path.archive(0, 20240101, 'best')
@@ -411,7 +412,7 @@ class HiddenSourceTest(unittest.TestCase):
             FinalSource.parse('model_pred@lgbm@regression_hidden@0@best@pred.0').frame([20240102])
 
     def test_historical_input_identity_uses_selected_content_only(self):
-        from src.res.model.runtime.hidden_provenance import node_inputs
+        from src.res.model.lifecycle.hidden_provenance import node_inputs
 
         ref = 'gru@gru_day_new_rtn'
         model = self.downstream_config(ref).start_model().base_path

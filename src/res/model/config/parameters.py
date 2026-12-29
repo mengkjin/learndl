@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from src.proj import PATH, Base
 from src.proj.env.schedules import schedule_matches, schedule_stem
-from src.res.model.core.basic import model_module_type
+from src.res.model.identity.names import model_module_type
 
 from .parameter_input import get_config_dict
 from .provenance import ConfigOrigin, ConfigTrace

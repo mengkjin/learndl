@@ -1,4 +1,4 @@
-"""Pin Custom registration, imports, logging and legacy module identity."""
+"""Pin Custom registration, imports, logging and single ownership."""
 from __future__ import annotations
 
 import ast
@@ -28,7 +28,8 @@ class ResearchBoundaryTest(TestCase):
     def test_factor_import_does_not_populate_a_job_registry(self):
         self.isolated("""
 import sys
-from src.res.factor.api import RiskModelUpdater
+from src.res.factor.api import FactorUpdaterAPI
+from src.res.risk.api import RiskModelUpdater
 from src.res.risk import RiskModelUpdater as direct
 assert RiskModelUpdater is direct
 for package in ('src.data.download', 'src.data.update', 'src.res.derived', 'src.res.risk.cne5'):
@@ -41,10 +42,8 @@ for package in ('src.data.download', 'src.data.update', 'src.res.derived', 'src.
 import sys
 {prelude}
 from src.api.pkgs.custom import CustomDataUpdater
-from src.data import CustomDataUpdater as legacy
-from src.data.update.custom.basic import BasicCustomUpdater
-assert CustomDataUpdater is legacy
-keys = legacy.selection_tree().all_leaf_keys()
+from src.data.update.basic import BasicCustomUpdater
+keys = CustomDataUpdater.selection_tree().all_leaf_keys()
 assert len(keys) == len(set(keys)), keys
 assert 'custom.CustomIndexUpdater.MicroCap_400' in keys
 assert keys.count('risk.cne5') == 1
@@ -53,30 +52,19 @@ from src.api.pkgs.data_schedule import update_plan
 plan = [name for batch in update_plan() for name in batch.names]
 assert plan.pop(1) == 'SellsideDataUpdater'
 assert tuple(n for n in plan if n in {_ORDER!r}) == {_ORDER!r}, plan
-assert tuple(job.__name__ for job in BasicCustomUpdater.iter_updaters()) == tuple(plan)
+assert tuple(job.__name__ for job in BasicCustomUpdater.registered_updaters()) == tuple(plan)
 for package in ('src.res.factor', 'src.res.model', 'src.res.risk.cne5'):
     assert package not in sys.modules, package
 """)
 
-    def test_aliases_share_state_and_classes(self):
+    def test_each_producer_has_one_owner(self):
         from src.api.pkgs.custom import CustomDataUpdater
-        from src.data.update.basic import BasicCustomUpdater
-        from src.data.update.custom import BasicCustomUpdater as old
-        self.assertIs(old, BasicCustomUpdater)
+
         for updater in CustomDataUpdater.iter_updaters():
-            if updater.__name__ not in _ORDER:
-                continue
-            module = updater.__module__
-            suffix = module.removeprefix('src.data.transform.').removeprefix('src.res.derived.')
-            legacy = import_module('src.data.update.custom.' + suffix)
-            self.assertIs(legacy, import_module(module))
-            self.assertIs(getattr(legacy, updater.__name__), updater)
-        for before, after in (
-            ('factor.core.classes.risk_model', 'risk.risk_model'),
-            ('factor.core.classes.general_model', 'general_model'),
-            ('factor.risk.cne5', 'risk.cne5'),
-        ):
-            self.assertIs(import_module('src.res.' + before), import_module('src.res.' + after))
+            if updater.__name__ in _ORDER:
+                module = updater.__module__
+                self.assertTrue(module.startswith(('src.data.transform.', 'src.res.derived.')), module)
+                self.assertIs(getattr(import_module(module), updater.__name__), updater)
 
     def test_register_once_and_log_exact_forced_window(self):
         from src.api.pkgs.custom import CustomDataUpdater, discover_updaters
@@ -112,7 +100,7 @@ for package in ('src.res.factor', 'src.res.model', 'src.res.risk.cne5'):
             ])
         self.assertNotIn('SampleUpdater', BasicCustomUpdater.registry)
 
-    def test_discovery_recurses_and_preserves_old_extensions(self):
+    def test_discovery_only_scans_production_domains(self):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from src.api.pkgs import custom
@@ -132,7 +120,7 @@ for package in ('src.res.factor', 'src.res.model', 'src.res.risk.cne5'):
                   patch.object(custom, 'import_module') as load):
                 custom.discover_updaters.__wrapped__()
             self.assertEqual([call.args[0] for call in load.call_args_list], [
-                'src.data.transform.a', 'src.res.derived.nested.b', 'src.data.update.custom.local',
+                'src.data.transform.a', 'src.res.derived.nested.b',
             ])
 
     def test_dependency_directions(self):
@@ -146,12 +134,6 @@ for package in ('src.res.factor', 'src.res.model', 'src.res.risk.cne5'):
               for domain in ('portfolio', 'risk', 'universe')),
         ):
             for path in (ROOT / 'src' / directory).rglob('*.py'):
-                # Only these historical aliases may refer to their replacement in res.
-                if path.parent == ROOT / 'src/data/update/custom' and path.stem in {
-                    'alpha158', 'cne5', 'custom_index', 'daily_risk', 'labels',
-                    'market_daily_risk', 'week_rank_loser',
-                }:
-                    continue
                 self.check_module(path, forbidden)
 
     def check_module(self, path: Path, forbidden: tuple[str, ...]):

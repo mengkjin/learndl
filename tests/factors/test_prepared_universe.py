@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import pandas as pd
-from src.res.factor.core.classes.prepared_universe import PreparedUniverse
-from src.res.factor.core.classes.universe import Universe
+from src.res.universe.prepared_universe import PreparedUniverse
+from src.res.universe.universe import Universe
 
 
 class PreparedUniverseTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class PreparedUniverseTest(unittest.TestCase):
             df = pd.DataFrame(dict(secid=[1, 2], date=[20240102] * 2, st=[False, True]))
             df.to_feather(source)
             with patch(
-                "src.res.factor.core.classes.prepared_universe.DB.path",
+                "src.res.universe.snapshots.DB.path",
                 return_value=source,
             ):
                 store = PreparedUniverse(root / "packs", "test")
@@ -51,20 +51,20 @@ class PreparedUniverseTest(unittest.TestCase):
     def test_missing_columns_are_saved(self):
         df = pd.DataFrame(dict(secid=[1], date=[20240102]))
         with (
-            patch("src.res.factor.core.classes.universe.DB.path") as path,
-            patch("src.res.factor.core.classes.universe.Load.df", return_value=df),
+            patch("src.res.universe.universe.DB.path") as path,
+            patch("src.res.universe.universe.Load.df", return_value=df),
             patch(
-                "src.res.factor.core.classes.universe.UniverseExclusions.get_exclusion_list",
+                "src.res.universe.universe.UniverseExclusions.get_exclusion_list",
                 return_value=[],
             ),
-            patch("src.res.factor.core.classes.universe.Save.df") as save,
+            patch("src.res.universe.universe.Save.df") as save,
         ):
             path.return_value.exists.return_value = True
             Universe("test").get_universe_df(20240102)
             save.assert_called_once()
 
     def test_incremental_and_upstream_revision(self):
-        from src.res.factor.core.classes.prepared_universe import StaleUniverse
+        from src.res.universe import StaleUniverse
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -76,7 +76,7 @@ class PreparedUniverseTest(unittest.TestCase):
             deps = {str(d): "initial" for d in dates}
             with (
                 patch(
-                    "src.res.factor.core.classes.prepared_universe.DB.path",
+                    "src.res.universe.snapshots.DB.path",
                     side_effect=lambda src, key, date: root / f"{date}.feather",
                 ),
                 patch.object(
@@ -121,11 +121,11 @@ class PreparedUniverseTest(unittest.TestCase):
 
             with (
                 patch(
-                    "src.res.factor.core.classes.prepared_universe.DB.path",
+                    "src.res.universe.snapshots.DB.path",
                     side_effect=path,
                 ),
                 patch(
-                    "src.res.factor.core.classes.prepared_universe.DB.dates",
+                    "src.res.universe.snapshots.DB.dates",
                     return_value=[],
                 ),
             ):
@@ -182,8 +182,8 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             test_figures={},
         )
         with (
-            patch("src.res.factor.core.classes.universe.Universe") as universe,
-            patch("src.res.model.callback.test.detail.FactorTestAPI.run_test") as run,
+            patch("src.res.universe.universe.Universe") as universe,
+            patch("src.res.factor.api.FactorTestAPI.run_test") as run,
         ):
             run.return_value.get_rslts.return_value = {}
             run.return_value.get_figs.return_value = {}
@@ -218,8 +218,8 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             factor = MagicMock()
             with (
                 patch.object(module, "PortfolioGroupBuilder") as builder,
-                patch("src.res.factor.fmp.generator_array.run_generator"),
-                patch("src.res.factor.core.classes.universe.Universe") as universe,
+                patch("src.res.portfolio.construction.generator_array.run_generator"),
+                patch("src.res.universe.universe.Universe") as universe,
             ):
                 cls.generate(task, factor)
                 self.assertIs(builder.call_args.args[2][0], portfolio)
@@ -245,7 +245,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
             self_test = self
             with (
                 patch(
-                    "src.res.factor.core.classes.prepared_universe.DB.path",
+                    "src.res.universe.snapshots.DB.path",
                     side_effect=lambda src, key, date: root / f"{date}.feather",
                 ),
                 patch.object(
@@ -259,7 +259,7 @@ class CallbackUniverseReuseTest(unittest.TestCase):
                 patch("src.data.DATAVENDOR.INFO.clear_all"),
                 patch("src.data.DATAVENDOR.TRADE.clear_all"),
                 patch(
-                    "src.res.factor.core.classes.universe.UniverseExclusions.prepare_warnst"
+                    "src.res.universe.universe.UniverseExclusions.prepare_warnst"
                 ),
                 patch("src.proj.Save.async_wait_all"),
             ):

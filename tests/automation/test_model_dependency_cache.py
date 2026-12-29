@@ -13,8 +13,8 @@ from src.ops.scheduling import model_dependency_snapshot as snapshots
 from src.ops.scheduling import model_update_candidates as candidates
 from src.ops.scheduling import model_update_health as health
 from src.ops.scheduling.runtime import RunStore
-from src.res.model.runtime.model_update import ModelUpdate
-from src.res.model.runtime.model_update_graph import UpdateGraph, resolve_dependencies
+from src.res.model.workflow.model_update import ModelUpdate
+from src.res.model.workflow.model_update_graph import UpdateGraph, resolve_dependencies
 from src.shared.file_ops import atomic_json
 
 __all__ = []
@@ -128,7 +128,7 @@ class SnapshotTest(TestCase):
 
     def test_automatic_resume_continues_factors_if_graph_is_unavailable(self):
         from types import SimpleNamespace
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.training.trainer import ModelTrainer
 
         factor = SimpleNamespace(base=self.root / 'factor', full_name='factor')
         with (patch.object(health, 'inspect_health', side_effect=health.AutomaticUpdateWaiting('invalid graph')),
@@ -142,7 +142,8 @@ class SnapshotTest(TestCase):
 
     def test_daily_seven_factors_and_three_models_do_not_rebuild_a_cached_graph(self):
         from types import SimpleNamespace
-        from src.res.model.model_module.application import trainer
+        from src.res.model.training import trainer
+        from src.ops.scheduling import training_context
 
         names = ['daily_a', 'daily_b', 'daily_c']
         factors = [SimpleNamespace(full_name=f'factor_{i}', base=self.root / f'factor_{i}') for i in range(7)]
@@ -154,7 +155,7 @@ class SnapshotTest(TestCase):
         with patch.object(snapshots, 'collect_dependencies', return_value=observation) as collect:
             snapshots.load_graph(self.path)
             collect.reset_mock()
-            with (patch.object(trainer, 'ModelPath', side_effect=models.__getitem__),
+            with (patch.object(training_context, 'ModelPath', side_effect=models.__getitem__),
                   patch.object(trainer.ModelTrainer, 'resumable_models', return_value=list(models.values())),
                   patch.object(trainer.ModelTrainer, 'resumable_factors', return_value=factors),
                   patch.object(trainer.ModelTrainer, 'GO') as run, patch('src.proj.Proj.exit_files.ban')):

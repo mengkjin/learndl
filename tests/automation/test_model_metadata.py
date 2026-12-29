@@ -9,7 +9,7 @@ from src.api.learndl_monitor.artifact_library import Library
 from src.ops.artifact_exchange.core import Config, atomic_json, publish_artifacts, receive
 from src.ops.artifact_exchange.model_metadata import metadata_specs
 from src.shared.model_provenance import read_properties
-from src.res.model.runtime.model_properties import Phase
+from src.res.model.lifecycle.model_properties import Phase
 
 
 MODEL = 'nn@gru@metadata'
@@ -56,7 +56,7 @@ class ModelMetadataTest(unittest.TestCase):
         self.assertNotIn('configs/model.yaml', {f['path'] for f in after['manifest']['files']})
         self.assertIsNone(self.publish_metadata('unchanged'))
 
-        with patch('src.res.model.runtime.core.model_path.source_models', return_value=[]):
+        with patch('src.res.model.core.model_path.source_models', return_value=[]):
             self.assertEqual(receive(self.rec)[0]['status'], 'received')
             model = next(iter(self.library.model_listing()['models'].values()))
             self.assertEqual(model['versions'][0]['missing'], 1)

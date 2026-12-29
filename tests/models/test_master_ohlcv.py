@@ -10,7 +10,7 @@ import torch
 from src.data import DataBlock
 from src.data.preprocess import PrePros
 from src.proj import CALENDAR, DB
-from src.res.model.runtime.data.module_data import ModuleData
+from src.res.model.data.module_data import ModuleData
 
 __all__ = []
 

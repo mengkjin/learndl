@@ -53,7 +53,7 @@ def guard_model_source(model, reference: str | None):
     directory.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(source.stem.encode()).hexdigest()
     with portalocker.Lock(directory / f'{key}.lock', timeout=10):
-        from src.res.model.lifecycle.schedule_resume import find_schedule_runs
+        from .saved_runs import find_schedule_runs
         from src.res.model.core.model_path import ModelPath
 
         paths = {model.base: model}
@@ -68,7 +68,7 @@ def guard_model_source(model, reference: str | None):
 
 
 def save_model_source(model, source: Path) -> None:
-    from src.res.model.lifecycle.training_history import write_json
+    from src.res.model.lifecycle.records import write_json
 
     identity = schedule_source(source)
     write_json(_marker(model), {'source': identity, 'reference': identity.split('/', 1)[1]})

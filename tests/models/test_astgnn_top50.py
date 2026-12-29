@@ -10,10 +10,10 @@ from torch import nn
 from src.res.algo import AlgoModule
 from src.res.algo.nn.loss.loss import Loss
 from src.res.algo.nn.model.gnn import Astgnn
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core.batch import BatchData, BatchInput, BatchOutput
-from src.res.model.runtime.data.operations import DataOperator
-from src.res.model.runtime.metric.functions import LossFunction
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.data.operations import DataOperator
+from src.res.model.evaluation.metric.functions import LossFunction
 
 
 class AstgnnTop50Test(unittest.TestCase):

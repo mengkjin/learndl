@@ -32,8 +32,6 @@ class TopStocksPortfolioCreatorConfig(BasicCreatorConfig):
         super().__init__(n_best = resolved , sorter = 'self' , **kwargs)
 
 class TopStocksPortfolioCreator(BasicPortfolioCreator):
-    config_type: type[BasicCreatorConfig] = TopStocksPortfolioCreatorConfig
-
     def setup(self , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 'max' , **kwargs):
-        self.conf = self.config_type.init_from(indent = indent , vb_level = vb_level , **kwargs)
+        self.conf = TopStocksPortfolioCreatorConfig.init_from(indent = indent , vb_level = vb_level , **kwargs)
         return self

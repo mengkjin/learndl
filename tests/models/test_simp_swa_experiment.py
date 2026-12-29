@@ -10,9 +10,9 @@ import torch
 import yaml
 
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp
-from src.res.model.model_module.util.swa import EnsembleBestOne, EnsembleSWALast
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import BatchInput
+from src.res.model.prediction.swa import EnsembleBestOne, EnsembleSWALast
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.batch import BatchInput
 
 ROOT = Path(__file__).resolve().parents[2]
 

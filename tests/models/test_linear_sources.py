@@ -11,8 +11,8 @@ import torch
 
 from src.proj import PATH
 from src.shared.numeric.linear import weighted_components
-from src.res.factor.core.classes.alpha_model import Amodel
-from src.res.model.runtime.final_source import FinalSource, FinalInputLoader, prepare_final_values
+from src.res.core.alpha import Amodel
+from src.res.model.prediction.final_source import FinalSource, FinalInputLoader, prepare_final_values
 
 
 class SharedLinearTest(unittest.TestCase):
@@ -117,7 +117,7 @@ class FinalSourceAvailabilityTest(unittest.TestCase):
             with self.subTest(kind=kind), patch.object(FinalSource, 'storage_paths', return_value=[Path('/source')]):
                 loader = self.loader()
                 if kind == 'future':
-                    from src.res.model.model_module.application.predictor import ArchivedPredictorModel
+                    from src.res.model.prediction.predictor import ArchivedPredictorModel
                     loader.config.input_final_types = ['model_pred@gru@future']
                     loader = FinalInputLoader(loader.config)
                     source = Mock(model_dates=np.array([20250101]))

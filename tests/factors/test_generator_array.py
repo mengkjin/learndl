@@ -9,16 +9,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from tests.factors.test_t50_array import Market, assert_groups
-from src.res.factor.fmp.builder import PortfolioGroupBuilder
-from src.res.factor.fmp.generator_array import run_generator
-from src.res.factor.fmp.prepared_market import prepare_market, PreparedMarket
-from src.res.factor.core.classes.alpha_model import AlphaComponent
+from src.res.portfolio.construction.builder import PortfolioGroupBuilder
+from src.res.portfolio.construction.generator_array import run_generator
+from src.res.portfolio.construction.prepared_market import prepare_market, PreparedMarket
+from src.res.factor.core.classes.alpha_source import AlphaComponent
 
 
 class GeneratorArrayTest(TestCase):
     def test_delisted_holdings_exit_at_rebalance_and_cash_round_trips(self):
         from src.data.util.prices import adjusted
-        from src.res.factor.core import Portfolio
+        from src.res.portfolio import Portfolio
 
         market = Market(days=5)
         first = int(market.dates[0])
@@ -61,8 +61,10 @@ class GeneratorArrayTest(TestCase):
         from types import SimpleNamespace
 
         from src.data.util.prices import adjusted
-        from src.res.factor.fmp.optimizer.optim import OptimizedPortfolioCreator
-        from src.res.factor.core import Amodel, Port, RISK_MODEL
+        from src.res.portfolio.optimizer.optim import OptimizedPortfolioCreator
+        from src.res.core.alpha import Amodel
+        from src.res.portfolio import Port
+        from src.res.risk import RISK_MODEL
 
         signal = 20260102
         description = pd.DataFrame({'secid': [1], 'list_dt': [20000101], 'delist_dt': [20260105]})
@@ -109,6 +111,7 @@ class GeneratorArrayTest(TestCase):
                         start=int(market.dates[0]),
                         end=int(market.dates[-1]),
                         vb_level="never",
+                        alpha_source=AlphaComponent,
                         **kw,
                     )
 
@@ -127,7 +130,7 @@ class GeneratorArrayTest(TestCase):
             revision = {"value": 1}
             stack.enter_context(
                 patch(
-                    "src.res.factor.fmp.prepared_market.fingerprints",
+                    "src.res.portfolio.construction.prepared_market.fingerprints",
                     side_effect=lambda dates: dict(revision),
                 )
             )
@@ -173,7 +176,7 @@ class GeneratorArrayTest(TestCase):
             market.install(stack, resume=True)
             stack.enter_context(
                 patch(
-                    "src.res.factor.fmp.prepared_market.fingerprints", return_value={}
+                    "src.res.portfolio.construction.prepared_market.fingerprints", return_value={}
                 )
             )
             prepared = Path(tmp) / "market"
@@ -211,8 +214,9 @@ class GeneratorArrayTest(TestCase):
     def test_fresh_fmp_saves_native_holdings_and_account_for_resume(self):
         from src.res.factor.api import FactorTestAPI
         from src.res.factor.analytic.fmp_t50 import T50FMPTest
-        from src.res.factor.core import Portfolio, StockFactor
-        from src.res.factor.core.agency.portfolio_accountant import PortfolioAccount
+        from src.res.factor.core import StockFactor
+        from src.res.portfolio import Portfolio
+        from src.res.portfolio.portfolio_accountant import PortfolioAccount
 
         market = Market(days=7)
         with ExitStack() as stack, TemporaryDirectory() as tmp:
@@ -255,7 +259,7 @@ class GeneratorArrayTest(TestCase):
             market.install(stack)
             group = market.group(turn_control=0.2, models=1)
             with patch(
-                "src.res.factor.fmp.prepared_market.PreparedMarket",
+                "src.res.portfolio.construction.prepared_market.PreparedMarket",
                 side_effect=AssertionError("must not load mismatched pack"),
             ):
                 with patch.object(group, "build", wraps=group.build) as build:

@@ -9,16 +9,17 @@ from unittest.mock import patch
 from src.api.cli.data import UpdateProjectData
 from src.api.pkgs.data import DataAPI
 from src.api.pkgs.data_schedule import update_plan
-from src.data import CoreDataUpdater, CustomDataUpdater, SellsideDataUpdater
+from src.data import CoreDataUpdater, SellsideDataUpdater
+from src.api.pkgs.custom import CustomDataUpdater, discover_updaters
 from src.data.crawler import AnnouncementAgent
-from src.data.update.custom.basic import BasicCustomUpdater
-from src.data.update.custom.cne5 import CNE5Updater
-from src.data.update.custom.labels import ClassicLabelsUpdater
-from src.data.update.custom.st import STUpdater
+from src.data.update.basic import BasicCustomUpdater
+from src.res.derived.cne5 import CNE5Updater
+from src.res.derived.labels import ClassicLabelsUpdater
+from src.data.transform.st import STUpdater
 from src.data.update.schedule import UpdateStage, ordered_names
 from src.proj import Base, CALENDAR
-from src.res.factor.api import RiskModelUpdater
-from src.res.factor.risk import TuShareCNE5_Calculator
+from src.res.risk.api import RiskModelUpdater
+from src.res.risk import TuShareCNE5_Calculator
 
 __all__ = []
 
@@ -117,7 +118,7 @@ class UpdateScheduleTest(TestCase):
 
     def test_registry_owns_risk_and_minute_dependencies(self):
         registry = BasicCustomUpdater.registry
-        BasicCustomUpdater.import_updaters()
+        discover_updaters()
         self.assertIs(registry['CNE5Updater'], CNE5Updater)
         self.assertIn('STUpdater', CNE5Updater.DEPENDS_ON)
         self.assertIn('CNE5Updater', ClassicLabelsUpdater.DEPENDS_ON)
@@ -125,7 +126,7 @@ class UpdateScheduleTest(TestCase):
         self.assertIn('MinCharsRollUpdater', registry['MinCharsTaggedUpdater'].DEPENDS_ON)
         with (patch.object(registry['MinCharsTaggedUpdater'], 'UPDATE_ORDER', -200),
               patch.object(registry['MinCharsRollUpdater'], 'UPDATE_ORDER', -150)):
-            names = [updater.__name__ for updater in BasicCustomUpdater.iter_updaters()]
+            names = [updater.__name__ for updater in CustomDataUpdater.iter_updaters()]
             self.assertLess(names.index('MinCharsDailyUpdater'), names.index('MinCharsRollUpdater'))
             self.assertLess(names.index('MinCharsRollUpdater'), names.index('MinCharsTaggedUpdater'))
         with patch.object(CNE5Updater, 'SELECTION_KEY', 'core.bad'):

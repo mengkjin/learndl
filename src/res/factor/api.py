@@ -4,10 +4,9 @@ Factor related API for the project
 from __future__ import annotations
 
 from src.proj import Base
-from src.res.risk.api import RiskModelUpdater
 from src.res.factor.core import StockFactor
 from src.res.factor.analytic import (
-    FactorPerfTest , OptimFMPTest , BaseFactorAnalyticTest , TopFMPTest)
+    FactorPerfTest , OptimFMPTest , get_test_class , TopFMPTest)
 from src.res.factor.calculator import (
     StockFactorHierarchy , StockFactorUpdater , MarketFactorUpdater , 
     AffiliateFactorUpdater , PoolingFactorUpdater , FactorStatsUpdater
@@ -15,7 +14,7 @@ from src.res.factor.calculator import (
 from src.res.factor.calculator.updater import BaseFactorUpdater
 
 __all__ = [
-    'RiskModelUpdater' , 'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy'
+    'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy'
 ]
 
 class FactorUpdaterAPI:
@@ -57,7 +56,7 @@ class FactorTestAPI:
         """
         get the test class for the given test type , test type
         """
-        return BaseFactorAnalyticTest.get_test_class(test_type)
+        return get_test_class(test_type)
 
     @classmethod
     def FastAnalyze(cls , factor_name : str , start : int | None = 20170101 , end : int | None = None , step : int = 10 , lag = 2):

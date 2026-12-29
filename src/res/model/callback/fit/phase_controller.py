@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
+from typing import Protocol, runtime_checkable
 
 from src.proj.bases import FittingEventType
 from src.res.algo.nn.phase import PhaseContext, PhaseSpec, TrainingPhaseMixin
@@ -11,6 +12,12 @@ from src.res.model.config.phases import PhaseOptions
 from src.res.model.evaluation.metric.metric_result import EpochMetricResult
 
 __all__ = ['PhaseController']
+
+
+@runtime_checkable
+class _PhasePredictor(Protocol):
+    def enter_training_phase(self, name: str, source: tuple[int, int] | None,
+                             optimizer: str, lr_multiplier: float) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -112,7 +119,10 @@ class PhaseController(BaseCallBack):
         if previous is not None:
             epoch = previous.best_epoch if phase.init_from == 'previous_best' else self.status.epoch - 1
             source = (epoch, previous.index)
-        self.model.enter_training_phase(phase.name, source, phase.optimizer, phase.lr_multiplier)
+        model = self.model
+        if not isinstance(model, _PhasePredictor):
+            raise ValueError(f'Phase switching requires a phase-aware predictor, got {type(model).__name__}')
+        model.enter_training_phase(phase.name, source, phase.optimizer, phase.lr_multiplier)
         if previous is not None:
             self.checkpoint.disjoin(self, previous.best_epoch, previous.index)
             self.checkpoint.release_phase_buffer(previous.index, self.status.epoch - 1)
@@ -143,9 +153,14 @@ class PhaseController(BaseCallBack):
         self.status.current.details.update(phase_name=phase.name, phase_epoch=context.phase_epoch,
                                            phase_best_epoch=state.best_epoch, stale_epochs=state.stale_epochs)
         exhausted = context.phase_epoch >= phase.max_epochs
-        if not exhausted and (context.phase_epoch < phase.spec.min_epochs
-                              or not self.model.persist_net().phase_ready(context)):
-            return
+        if not exhausted:
+            if context.phase_epoch < phase.spec.min_epochs:
+                return
+            net = self.model.persist_net()
+            if not isinstance(net, TrainingPhaseMixin):
+                raise ValueError(f'train.phases requires TrainingPhaseMixin, got {type(net).__name__}')
+            if not net.phase_ready(context):
+                return
         if state.best_epoch < 0:
             raise ValueError(f'No finite {phase.spec.monitor} in phase {phase.name}')
         reason = 'budget' if exhausted else 'converged'

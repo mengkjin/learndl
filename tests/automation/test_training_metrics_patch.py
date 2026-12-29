@@ -10,8 +10,8 @@ import pandas as pd
 
 from src.ops.artifact_exchange.core import Config
 from src.proj import PATH, Save
-from src.res.model.runtime.metric.stage_metrics import ModelMetrics
-from src.res.model.runtime.metric.workbooks import EPOCH_KEYS
+from src.res.model.evaluation.metric.stage_metrics import ModelMetrics
+from src.res.model.evaluation.metric.workbooks import EPOCH_KEYS
 
 
 WORKBOOK = 'model.0.20220104.xlsx'

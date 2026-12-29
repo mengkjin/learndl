@@ -12,7 +12,7 @@ import pandas as pd
 
 from src.data.util import stock_info
 from src.ops.maintenance_jobs import financial_replay as job
-from src.res.factor.risk import cne5
+from src.res.risk import cne5
 
 __all__ = []
 

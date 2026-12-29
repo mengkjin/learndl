@@ -25,9 +25,9 @@ from src.ops.maintenance_work import _continuous
 from src.ops.nightly_factor_repair import Repair
 from src.proj import Base, CALENDAR, DB, PATH, Save
 from src.res.algo.api import AlgoModule
-from src.res.model.runtime.config.config import ModelConfig
-from src.res.model.runtime.data.data_module import DataModule
-from src.res.model.runtime.data.module_data import ModuleData
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.data_module import DataModule
+from src.res.model.data.module_data import ModuleData
 from src.res.model.workflow.worklist_state import WorklistState
 
 
@@ -155,7 +155,7 @@ class StandardSchedules(unittest.TestCase):
 
     def test_archived_fit_only_resumes_its_own_paused_worklist(self):
         from src.ops.scheduling.training_maintenance import configure_resume
-        from src.res.model.runtime import training_history
+        from src.res.model.lifecycle import training_history
         from src.res.model.workflow.execution import ScheduleWorklist
         from src.res.model.workflow.worklist_state import AutomaticDeferred
         from unittest.mock import Mock

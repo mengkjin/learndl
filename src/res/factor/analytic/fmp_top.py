@@ -6,32 +6,13 @@ from __future__ import annotations
 
 from src.proj import Base
 from src.res.portfolio import Benchmark
-from src.res.factor.core import StockFactor
-from src.res.factor.fmp import PortfolioGroupBuilder
-from src.res.portfolio.analytics.top import (
-    TASK_LIST as _TASK_LIST,
-    TopCalc,
-    FrontFace,
-    Perf_Curve,
-    Perf_Excess,
-    Drawdown,
-    Excess_Drawdown,
-    Perf_Year,
-    Perf_Month,
-    Exp_Style,
-    Exp_Indus,
-    Attrib_Source,
-    Attrib_Style,
-    test_type,
-    plotter,
-)
+from src.res.factor.core.classes.stock_factor import StockFactor
+from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.portfolio.construction import PortfolioGroupBuilder
+from src.res.portfolio.analytics import top
 from .test_basics import BaseFactorAnalyticTest
 
-__all__ = [
-    'TopCalc', 'FrontFace', 'Perf_Curve', 'Perf_Excess', 'Drawdown', 'Excess_Drawdown', 'Perf_Year',
-    'TopFMPTest', 'Perf_Month', 'Exp_Style', 'Exp_Indus', 'Attrib_Source', 'Attrib_Style', 'test_type',
-    'plotter',
-]
+__all__ = ['TopFMPTest']
 
 class TopFMPTest(BaseFactorAnalyticTest):
     """
@@ -48,14 +29,15 @@ class TopFMPTest(BaseFactorAnalyticTest):
         'attrib_source' : Attribution Source
         'attrib_style' : Attribution Style
     """
-    TEST_TYPE = test_type
-    TASK_LIST: list[type[TopCalc]] = _TASK_LIST
+    TEST_TYPE = Base.TestType.TOP
+    TASK_LIST: list[type[top.TopCalc]] = top.TASK_LIST
 
     def generate(self , factor: StockFactor , benchmarks : Base.alias.MultipleBenchmark = 'defaults' , 
                  n_bests = [20,30,50,100]):
         alpha_models = factor.alpha_models()
         benchmarks = Benchmark.to_benchmarks(benchmarks)
         self.update_kwargs(n_bests = n_bests)
+        self.kwargs.setdefault('alpha_source', AlphaComponent)
         self.portfolio_group = PortfolioGroupBuilder(
             'top' , alpha_models , benchmarks , resume = self.resume , resume_path = self.resume_path , 
             caller = self , start = self.start , end = self.end , **self.kwargs)

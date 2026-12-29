@@ -25,11 +25,11 @@
 
 调用从入口向业务和基础设施流动。可复用逻辑放在拥有数据或规则的领域，`shared` 只使用通用依赖。界面经公开接口调用任务与模型服务。调度调用同一任务服务，领域模块不依赖界面。终端选择和取消由界面处理，业务层接受明确选择并校验。操作系统级进程和命令工具位于 `shared`。任务暂停与成果交付仍使用现有运行协议。
 
-包内实现优先从对象的定义模块导入。包外可从约定的公共入口使用 `PATH`、`Logger`、`DB` 等。对有实际启动收益的包使用 `src.shared.lazy_exports`，用 `TYPE_CHECKING` 和分组清单保留类型提示及公开名称。轻量包可以直接导出。类型、常量和菜单发现无需读取业务数据。实际使用数据或设备时再初始化。普通日志、脚本头和模型名称查询不需要启动研究运行时。公共数据与业务入口延迟加载具体实现，既有对象定义路径继续用于序列化和恢复。
+包内实现优先从对象的定义模块导入。包外可从约定的公共入口使用 `PATH`、`Logger`、`DB` 等。对有实际启动收益的包使用 `src.shared.lazy_exports`，用 `TYPE_CHECKING` 和分组清单保留类型提示及公开名称。轻量包可以直接导出。类型、常量和菜单发现无需读取业务数据。实际使用数据或设备时再初始化。普通日志、脚本头和模型名称查询不需要启动研究运行时。公共数据与业务入口延迟加载具体实现，新对象按实现模块序列化。
 
 `DB.loads` 和 `DB.loads_pl` 负责读取表格。交易缓存由 `DataBlock.load_from_db` 缓存批量结果，两个数据库入口均已移除 `fill_datavendor`。只读取表格的旧调用可删掉参数，需要数据块和缓存时从数据层调用。
 
-已安装命令、脚本相对路径、API 限定名、因子层级、存储键和模型注册名属于兼容约定。旧模块转发时共享原实现的模块对象。包入口保留公开导出，子模块兼容文件转发到唯一实现，避免重复注册或单例。用迁移前样本核对历史任务、训练恢复和模型元数据定位。
+已安装命令、脚本相对路径、API 限定名、因子层级、存储键和模型注册名属于兼容约定。研究模块直接导入实现或公开领域入口，禁止为已删除模块注册别名。用迁移前样本核对历史任务、训练恢复和模型元数据定位。
 
 迁移提交只保持现有行为。运行验收应对比隔离环境中的模块来源、公开 API、脚本发现、调度计划、因子和模型注册、测试收集及已知失败，再启动业务修复。各批提交记录改动范围和回退顺序，不随代码迁移生产数据。
 
@@ -45,25 +45,28 @@
 | 旧入口 | 新代码使用 |
 | --- | --- |
 | `src.data.update.custom.basic` | `src.data.update.basic.BasicCustomUpdater` |
+| `src.data.preprocess.task` | `src.api.pkgs.preprocess.PreProcessorTask`，应用层为因子预处理器提供读取器 |
+| `src.res.model.runtime`、`src.res.model.model_module` | 见[模型分包](#模型分包)，训练用 `src.res.model.training.trainer.ModelTrainer` |
+| `src.res.rl_experimental.task_mail` | `src.proj.util.web.task_mail`，重试命令使用该模块的 `main` |
 | `src.data.CustomDataUpdater` | `src.api.pkgs.custom.CustomDataUpdater` |
 | `src.res.factor.core.classes` 中的持仓、组合和基准 | `from src.res.portfolio import Port, Portfolio, Benchmark` |
 | `src.res.factor.core.agency` 中的账户及约束 | `src.res.portfolio`。账户管理移入 `src.res.portfolio.analytics.accounts` |
 | `src.res.factor.core.classes.universe` 和 `prepared_universe` | `src.res.universe` |
 | `src.res.factor.risk`、`core.classes.risk_model` 和 `factor.api.RiskModelUpdater` | `src.res.risk` |
-| `src.res.factor.core.classes.general_model`、`src.res.general_model` | `src.res.core.dated.DatedModel`，保留 `GeneralModel` 别名 |
+| `src.res.factor.core.classes.general_model`、`src.res.general_model` | `src.res.core.dated.DatedModel` |
 | `src.res.factor.core.classes.alpha_model` 中的 `Amodel`、`AlphaModel` | `src.res.core.alpha` |
 | `src.res.factor.fmp` 中的生成器和优化器 | `src.res.portfolio.construction`、`src.res.portfolio.optimizer`。由 `select_creator` 选择实现 |
 | `src.res.model_names`、`src.res.experiment_instances` | `src.res.model.identity.names`、`src.ops.experiment_instances` |
 | `src.data.loader` 中的因子读取器 | `src.res.factor.loader`，具体加载时解析因子 |
 | 微盘修复、分钟数据下游回放、FactorSeq 手工修复 | `src.ops.maintenance_jobs` 下的 `repair_microcap`、`sec_minute_downstream`、`factor_sequence_repair` |
 
-旧入口保留兼容导出。新增调用直接使用所属领域，避免通过兼容入口绕回上层。原有 FactorSeq 手工修复检查点绑定源码摘要，未完成任务须在原代码版本续跑。财务回放使用独立的 `src.ops.maintenance_jobs.factor_sequence` 入口。
+这些旧入口已删除。仓库外脚本和本地扩展需按表改写导入，Custom 扩展放入 `data/transform` 或 `res/derived`。旧 Pickle 如果直接引用已删除的类路径，应在原版本读取并按数据表或权重字典重新导出。原有 FactorSeq 手工修复检查点绑定源码摘要，未完成任务须在原代码版本续跑。财务回放使用独立的 `src.ops.maintenance_jobs.factor_sequence` 入口。
 
 ### 按日信号与组合
 
 `res.core` 只承载可复用的日期和信号对象。查询缺日时只回退到不晚于请求日的最近可用日，`closest=False` 要求精确匹配。预加载按可用日期和首尾闭区间取交集，`-1` 表示该端开放。内存 Alpha 集合保留全部输入。风险模型按需读取同一日期的暴露、协方差和特异风险，单例最多缓存最近使用的 32 日。长区间预热仅取首个窗口，余下日期按需读取。`StockFactor.risk_model(load=False)` 只返回单例。
 
-通用构建器接受内存 Alpha，需要解析名称时传入 `alpha_source`。因子入口 `src.res.factor.fmp` 和旧 `PortCreator.select_creator` 保留默认名称解析。交易入口显式传入 `AlphaComponent`。详见[组合生成](../src/res/portfolio/construction/generator_array.md)。`FactorCalculator.FullTest` 兼容入口延迟转发到 [test_stored_factor](../src/api/pkgs/factor.py)，由应用层按已发布日期调用 `ModelAPI.test_factor`。
+通用构建器接受内存 Alpha，需要解析名称时传入 `alpha_source`。从 `src.res.portfolio.construction` 导入 `select_creator` 或 `PortfolioBuilder`。具名 Alpha 由 `src.res.factor.core.classes.alpha_source.AlphaComponent` 解析，因子分析和交易入口负责绑定。详见[组合生成](../src/res/portfolio/construction/generator_array.md)。原 `SomeFactor.FullTest(start, end)` 改为从 [src.api.pkgs.factor](../src/api/pkgs/factor.py) 导入 `test_stored_factor`，调用 `test_stored_factor(SomeFactor, start, end)`。
 
 ### 模型分包
 
@@ -75,7 +78,11 @@
 | `prediction`、`evaluation`、`analytic` | 预测器、指标与续测回执、报告和横向比较 |
 | `lifecycle`、`workflow`、`experiment` | 构建与恢复、更新与管理、专项实验 |
 
-`runtime`、`model_module` 仅保留旧导入路径。旧叶模块转发到唯一实现，旧检查点反序列化和已有测试桩共享相同类与状态。新增代码使用表中领域或公开接口。CLI 目录选择与训练候选枚举分别保留斜线和 `@` 格式。普通模型目录查询不加载训练库。更新扫描读取配置、清单和评估回执，执行阶段才按需加载训练器。裸名称仍支持按需解析因子。
+使用表中领域或公开接口，测试桩直接绑定实现对象。CLI 目录选择与训练候选枚举分别保留斜线和 `@` 格式。普通模型目录查询不加载训练库。更新扫描读取配置、清单和评估回执，执行阶段才按需加载训练器。裸名称仍支持按需解析因子。
+
+模型包初始化时用 [composition](../src/res/model/composition.py) 绑定一组只读工厂。配置、预测器和训练组件按需创建，基础模块无需反向导入消费者。模型目录、生命周期状态、工单状态和配置凭据独立读取。训练器使用 [TrainingContext](../src/res/model/training/context.py)，默认由[运维适配器](../src/ops/scheduling/training_context.py)处理准入、暂停、恢复和交付。见[训练上下文](workflows/training_run.md#training-context)。
+
+[依赖测试](../tests/infra/test_research_split.py)验证 `res` 内的显式运行时导入无环，包含函数内部导入，排除类型检查与示例。该检查不推断回调或跨包的运行时调用图。研究模块不反向导入应用接口。
 
 FactorSeq 冻结配置位于 `config/factor_sequence`，实验入口使用同一套参数。新训练回执记录 `model/data` 的实际源码。历史训练数据回执按[已核对的文件摘要对](../src/res/model/experiment/factor_sequence/resume.py)核验，不能用兼容文件替代实现。完整实验仍须通过原始计划、数据和其他科学源码校验。
 

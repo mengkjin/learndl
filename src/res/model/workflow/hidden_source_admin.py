@@ -14,7 +14,7 @@ from src.res.model.lifecycle.hidden_source import (
 )
 from src.res.model.lifecycle.manager import ModelLifecycle
 from src.res.model.identity.model_identity import build_identity
-from src.res.model.lifecycle.schedule_resume import validate_saved_configs
+from src.res.model.config.saved_runs import validate_saved_configs
 from src.shared.model_provenance import metadata_path, read_properties
 
 __all__ = ['main']
@@ -30,7 +30,7 @@ def _config(model: ModelPath) -> ModelConfig:
 
 def _replace(origin: ModelPath, fingerprint: str, target: ModelPath, declaration: dict) -> None:
     from src.res.model.training.trainer import ModelTrainer
-    from src.res.model.lifecycle.manager import _write
+    from src.res.model.lifecycle.state import _write
 
     if (origin.full_module_name, origin.is_short_test) != (target.full_module_name, target.is_short_test):
         raise ValueError('The replacement target must use the same model module and short-test scope')

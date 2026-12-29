@@ -109,7 +109,8 @@ class _Block:
         return files
 
     def processor(self) -> PreProcessor:
-        processor = PrePros.get_processor(self.key, self.frame)
+        from src.res.factor.loader.blocks import FactorCategory1Loader
+        processor = PrePros.get_processor(self.key, self.frame, factor_loader=FactorCategory1Loader)
         processor.load_end = self.window.cutoff
         if self.frame == 'predict':
             processor.load_start = int(CALENDAR.td(self.window.cutoff, processor.predict_start))

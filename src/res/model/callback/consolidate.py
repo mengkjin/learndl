@@ -2,13 +2,17 @@
 Consolidate all callbacks into one
 """
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.res.model.training.base_trainer import BaseTrainer
+    from src.res.model.config.config import ModelConfig
 import itertools
 from collections.abc import Callable
 
 from src.proj import Proj , Base
 from src.res.model.training.base_callback import BaseCallBack
-from src.res.model.training.base_trainer import BaseTrainer
-from src.res.model.config.config import ModelConfig
 from . import monitor, fit, test, specific
 
 VbLevelCallback = Proj.vb.get('callback')

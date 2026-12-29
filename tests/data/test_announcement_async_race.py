@@ -25,11 +25,12 @@ from src.data.crawler.announcement.recovery import (
 from src.ops import announcement_recovery as launcher
 from src.data.crawler.announcement.fetcher_task import FetcherTask
 from src.data.crawler.announcement.util import Announcement, AnnouncementExporter
-from src.data.update.updater import CoreDataUpdater, CustomDataUpdater, SellsideDataUpdater
+from src.data.update.updater import CoreDataUpdater, SellsideDataUpdater
+from src.api.pkgs.custom import CustomDataUpdater
 from src.proj import Base, CALENDAR, Logger, MACHINE, PATH
 from src.proj.util.web.proxy.core import ProxySet, ProxyStats, ProxyStatsSet
 from src.proj.util.web.proxy.ppool import AsyncAdaptiveProxyPool, ProxyCache, ProxyFinder, ProxyVerifier, WorkingProxies
-from src.res.factor.api import RiskModelUpdater
+from src.res.risk.api import RiskModelUpdater
 
 __all__ = []
 

@@ -18,11 +18,11 @@ from src.data.preprocess.factor_sequence.schema import FACTORS, STOCK_CHANNELS
 from src.data.preprocess.factor_sequence.context_audit import PERF_NAMES, MARKET_NAMES
 from src.data.preprocess.factor_sequence.bundle import file_digest
 from src.data.preprocess.factor_sequence.repaired_bundle import REPAIR_VERSION
-from src.res.model.experiment.factor_sequence.repaired_schedule import expanded_folds
-from src.res.model.experiment.factor_sequence.worklist import resolve_schedule
+from src.res.model.config.factor_sequence.repaired_schedule import expanded_folds
+from src.res.model.config.factor_sequence.worklist import resolve_schedule
 from src.res.algo.nn.api import get_nn_module
-from src.res.model.runtime.data.module_data import ModuleData
-from src.res.model.runtime.data.data_module import DataModule
+from src.res.model.data.module_data import ModuleData
+from src.res.model.data.data_module import DataModule
 
 __all__ = ["RepairedScheduleTests"]
 
@@ -90,7 +90,7 @@ class RepairedScheduleTests(unittest.TestCase):
             )
             stack.enter_context(
                 patch(
-                    "src.res.model.experiment.factor_sequence.repaired_schedule._label_state",
+                    "src.res.model.config.factor_sequence.repaired_schedule._label_state",
                     side_effect=lambda _, ds: (np.ones(len(ds), bool), "stable_labels"),
                 )
             )
@@ -132,7 +132,7 @@ class RepairedScheduleTests(unittest.TestCase):
                 self.assertEqual(config["train.max_epoch"], 30)
                 self.assertEqual(config["callbacks.EarlyStoppage"]["peak_patience"], 5)
                 self.assertEqual(config["model.interval"], 63)
-                from src.res.model.runtime.config.config import (
+                from src.res.model.config.config import (
                     AlgoConfig,
                     ModelConfig,
                     ScheduleConfig,
@@ -237,7 +237,7 @@ class RepairedScheduleTests(unittest.TestCase):
             self.assertEqual(pin["data_version"], "first")
             self.assertEqual(pin["folds"][0]["test"][0], 20170102)
             with patch(
-                "src.res.model.experiment.factor_sequence.repaired_schedule._label_state",
+                "src.res.model.config.factor_sequence.repaired_schedule._label_state",
                 side_effect=lambda _, ds: (np.ones(len(ds), bool), "revised"),
             ):
                 with self.assertRaisesRegex(

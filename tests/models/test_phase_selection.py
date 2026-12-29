@@ -11,11 +11,11 @@ import pandas as pd
 import torch
 from torch import nn
 
-from src.res.model.model_module.util.swa import SWAEnsembler, choose_swa_method, update_swa_bn
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.metric.trainer_metrics import TrainerMetrics
-from src.res.model.runtime.storage.checkpoint import Checkpoint
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+from src.res.model.prediction.swa import SWAEnsembler, choose_swa_method, update_swa_bn
+from src.res.model.config.config import ModelConfig
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
+from src.res.model.storage.checkpoint import Checkpoint
+from src.res.model.training.base_trainer import BaseTrainer
 
 
 def _metrics(*, staged: bool = True, fast: bool = False) -> tuple[TrainerMetrics, dict[str, SWAEnsembler]]:
@@ -93,7 +93,7 @@ class PhaseSelectionTests(TestCase):
                 self.assertIs(history.best_attempt_metrics(), best)
                 history.close()
                 root = Path(directory)
-                with patch('src.res.model.runtime.metric.stage_metrics.Save') as save:
+                with patch('src.res.model.evaluation.metric.stage_metrics.Save') as save:
                     history.export(root / 'full', root / 'compact')
                 full = save.dfs.call_args.args[0]['valid_batch_losses']
                 self.assertEqual(full['phase'].tolist(), [0, 1, 2, 2, 2])

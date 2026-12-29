@@ -4,6 +4,12 @@ Trainer metrics for the project , includes:
 - collect batch / epoch / attempt / model metrics
 """
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.res.model.config.config import ModelConfig
+    from src.res.model.training.base_trainer import BaseTrainer
 import numpy as np
 
 from copy import copy, deepcopy
@@ -15,8 +21,6 @@ from typing import Any
 from src.proj import Base
 from src.res.model.prediction.torch_compile import TorchCompiler
 from src.res.model.core.batch import BatchData, BatchOutput
-from src.res.model.config.config import ModelConfig
-from src.res.model.training.base_trainer import BaseTrainer
 from src.res.model.training.pipeline import TrainerPipeline
 
 from .functions import LossFunction, AccuracyFunction, RankICFunction, NonFiniteAccuracyError

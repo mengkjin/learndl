@@ -6,19 +6,35 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from typing import Any , Literal , TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from src.proj import CALENDAR , Base
 from src.data import DATAVENDOR 
 
-from src.res.factor.core.classes import StockFactor
 from .basic import eval_stats , eval_ic_stats , eval_qtile_by_day
 
+if TYPE_CHECKING:
+    from ..classes.stock_factor import StockFactor
+
 __all__ = [
-    'calc_frontface' , 'calc_coverage' , 'calc_ic_curve' , 'calc_ic_decay' , 
-    'calc_ic_indus' , 'calc_ic_year' , 'calc_ic_benchmark' , 'calc_ic_monotony' ,
-    'calc_pnl_curve' , 'calc_style_corr' , 'calc_group_return' , 'calc_group_percentile' ,
-    'calc_group_curve' , 'calc_group_decay' , 'calc_group_year' , 'calc_distrib_curve' , 'calc_distrib_qtile'
+    'calc_frontface',
+    'calc_coverage',
+    'calc_ic_curve',
+    'calc_ic_decay',
+    'calc_ic_indus',
+    'calc_ic_year',
+    'calc_ic_benchmark',
+    'calc_ic_monotony',
+    'calc_pnl_curve',
+    'calc_style_corr',
+    'calc_group_return',
+    'calc_group_percentile',
+    'calc_group_curve',
+    'calc_group_decay',
+    'calc_group_year',
+    'calc_distrib_curve',
+    'calc_distrib_qtile',
+    'DirectionType',
 ]
 
 DirectionType : TypeAlias = Literal[1,0,-1]

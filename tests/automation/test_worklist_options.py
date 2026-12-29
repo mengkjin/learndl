@@ -18,7 +18,7 @@ from src.ops.scheduling.data_maintenance import TASK
 from src.res.model.workflow.worklist_state import AutomaticDeferred, WorklistState
 from src.res.model.workflow.worklists import load
 from src.ops.scheduling import idle_worklist as idle
-from src.res.model.runtime.config.config import ScheduleConfig
+from src.res.model.config.config import ScheduleConfig
 
 __all__ = []
 
@@ -43,7 +43,7 @@ class WorklistOptionsTest(TestCase):
                          {'resume': True, 'force': False})
 
     def test_daily_comparisons_only_defer_the_persisted_alpha158_input(self):
-        from src.res.model.runtime import ModelConfig
+        from src.res.model.config.config import ModelConfig
 
         worklist, _, errors = load()
         self.assertEqual(errors, [])
@@ -92,7 +92,7 @@ class WorklistOptionsTest(TestCase):
                     self.assertIsNone(WorklistState.wait_reason(worklist, name, opts))
 
     def test_jepa_rank_runs_a_full_matched_pair_after_080(self):
-        from src.res.model.runtime import ModelConfig
+        from src.res.model.config.config import ModelConfig
 
         with patch('src.res.model.workflow.worklists.git_time', return_value=1):
             worklist, _, errors = load(automatic=True)
@@ -167,13 +167,13 @@ class WorklistExecutionTest(TestCase):
         self.enterContext(patch.object(PATH, 'lc_machine', self.root))
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
         self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
-        self.enterContext(patch('src.res.model.runtime.training_history.git', return_value=None))
+        self.enterContext(patch('src.res.model.lifecycle.training_history.git', return_value=None))
         self.enterContext(patch.object(ScheduleConfig, 'find_path', return_value=self.schedule))
         self.enterContext(patch.object(ScheduleConfig, 'check_name_exist', return_value=True))
         self.enterContext(patch('src.res.model.workflow.execution.MACHINE', SimpleNamespace(platform_server=True)))
         self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
         self.enterContext(patch.object(ScheduleWorklist, '_release_gpu_memory'))
-        self.enterContext(patch('src.res.model.runtime.training_history.collect_training_runs', self.collect))
+        self.enterContext(patch('src.res.model.lifecycle.training_history.collect_training_runs', self.collect))
         self.main = Mock(side_effect=self.train)
         self.enterContext(patch.object(ScheduleWorklist, '_load_schedule_main', return_value=self.main))
         self.runs = []
@@ -414,7 +414,7 @@ class WorklistExecutionTest(TestCase):
         extra.write_text('fit: [three, four, new]\n')
         self.enterContext(patch('src.res.model.workflow.worklists.git_time',
                                 side_effect=lambda path: None if path == extra else 1))
-        with patch('src.res.model.runtime.training_history.git', return_value='tracked'):
+        with patch('src.res.model.lifecycle.training_history.git', return_value='tracked'):
             revisions = WorklistState.revisions('one')
             WorklistState('one').save(status='paused', revisions=revisions, maintenance_resume_id='pause')
             WorklistState('two').save(status='success', revisions=WorklistState.revisions('two'))

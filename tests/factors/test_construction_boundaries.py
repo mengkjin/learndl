@@ -1,8 +1,7 @@
-"""Verify reusable portfolio construction and the historical factor-aware entry points."""
+"""Verify reusable portfolio construction and explicit factor-aware signal sources."""
 from __future__ import annotations
 
 from contextlib import ExitStack
-from importlib import import_module
 from pathlib import Path
 import subprocess
 import sys
@@ -34,44 +33,41 @@ assert select_creator('optim') is OptimizedPortfolioCreator
 for name in ('src.res.factor', 'src.res.model', 'src.data.update', 'src.data.download'):
     assert name not in sys.modules, name
 from src.res.trading import trading_port
-for name in ('src.res.factor.analytic', 'src.res.factor.fmp', 'src.res.factor.core.classes.stock_factor'):
+for name in ('src.res.factor.analytic', 'src.res.factor.core.classes.stock_factor'):
     assert name not in sys.modules, name
 from src.res.factor.core import StockFactor
-assert 'src.res.factor.fmp' not in sys.modules
+factor = object.__new__(StockFactor)
+assert factor.select_analytic('Coverage').task_name() == 'coverage'
+assert 'src.res.factor.analytic' not in sys.modules
 """],
             cwd=Path(__file__).resolve().parents[2], timeout=60, check=True,
         )
 
-    def test_legacy_creator_selection_and_shared_inputs(self):
+    def test_factor_registry_and_single_task_share_calculators(self):
         from src.proj.bases import TestType
-        from src.res.factor.core import PortCreator
-        from src.res.factor.core.classes.analysis_inputs import CURRENT
-        from src.res.factor.fmp import generator, optimizer
-        from src.res.portfolio.construction import market_inputs, select_creator
+        from src.res.factor.api import FactorTestAPI
+        from src.res.factor.core.classes.stock_factor import StockFactor
 
-        self.assertIs(CURRENT, market_inputs.CURRENT)
+        for kind in TestType:
+            self.assertIs(FactorTestAPI.get_test_class(kind).TEST_TYPE, kind)
+        task = object.__new__(StockFactor).select_analytic('Coverage')
+        self.assertIn(type(task), FactorTestAPI.get_test_class(TestType.FACTOR).TASK_LIST)
+
+    def test_creator_selection(self):
+        from src.proj.bases import TestType
+        from src.res.portfolio.construction import generator, select_creator
+        from src.res.portfolio.optimizer import OptimizedPortfolioCreator
+
         for category, creator in (
             (TestType.TOP, generator.TopStocksPortfolioCreator),
             (TestType.REINFORCE, generator.ReinforcePortfolioCreator),
             (TestType.SCREEN, generator.ScreeningPortfolioCreator),
             (TestType.REVSCREEN, generator.RevScreeningPortfolioCreator),
-            (TestType.OPTIM, optimizer.OptimizedPortfolioCreator),
+            (TestType.OPTIM, OptimizedPortfolioCreator),
         ):
-            self.assertIs(PortCreator.select_creator(category), creator)
-            self.assertTrue(issubclass(creator, PortCreator))
-            self.assertTrue(issubclass(creator, select_creator(category)))
+            self.assertIs(select_creator(category), creator)
         with self.assertRaisesRegex(ValueError, 'Unknown category'):
-            PortCreator.select_creator('missing')
-        for old, new in (
-            ('fmp.annual_inputs', 'construction.annual_inputs'),
-            ('fmp.prepared_market', 'construction.prepared_market'),
-            ('fmp.generator_array', 'construction.generator_array'),
-            ('fmp.optimizer.interpreter.constr', 'optimizer.interpreter.constr'),
-            ('core.agency.portfolio_accountant', 'analytics.accounts'),
-            ('core.stats.top_pf', 'analytics.top_pf'),
-            ('core.plot.optim_pf', 'analytics.plot.optim_pf'),
-        ):
-            self.assertIs(import_module('src.res.factor.' + old), import_module('src.res.portfolio.' + new))
+            select_creator('missing')
 
     def test_source_is_per_builder_and_no_implicit_risk_preload(self):
         from src.res.core.alpha import AlphaModel, Amodel
@@ -113,18 +109,17 @@ assert 'src.res.factor.fmp' not in sys.modules
             with self.assertRaisesRegex(ValueError, 'alpha_source'):
                 BasicCreatorConfig(sorter='external', screener='self').get_sorting_alpha(date, main)
 
-    def test_pre_split_object_state_uses_factor_defaults(self):
-        from src.res.factor.core.classes.alpha_model import AlphaComponent, AlphaComposite
-        from src.res.factor.fmp.generator.basic import BasicCreatorConfig
+    def test_named_factor_source_is_explicit(self):
+        from src.res.factor.core import AlphaComponent
+        from src.res.portfolio.construction.generator.basic import BasicCreatorConfig
+        from src.res.portfolio.construction.signals import AlphaComposite
 
-        config = BasicCreatorConfig(sorter='pred@old', screener='self')
-        composite = AlphaComposite('pred@old')
-        for obj in (config, composite):
-            vars(obj).pop('_source')
+        config = BasicCreatorConfig(sorter='pred@old', screener='self', alpha_source=AlphaComponent)
+        composite = AlphaComposite('pred@old', alpha_source=AlphaComponent)
         self.assertIsInstance(config.alpha_sorter.alpha_components[0], AlphaComponent)
         self.assertIsInstance(composite.alpha_components[0], AlphaComponent)
 
-    def test_legacy_reports_reuse_portfolio_account_tasks(self):
+    def test_factor_reports_reuse_portfolio_account_tasks(self):
         from src.res.factor.analytic import TopFMPTest, OptimFMPTest
         from src.res.portfolio.analytics import top, optim
         from src.res.portfolio.analytics.accounts import PortfolioAccountManager

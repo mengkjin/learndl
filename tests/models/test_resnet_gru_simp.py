@@ -10,10 +10,10 @@ from torch import nn
 from src.res.algo.nn.api import get_nn_module
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp, _IdentityIntradayResidual
 from src.res.algo.nn.loss.loss import Loss, MSE, HiddenCorr
-from src.res.model.runtime.config import ModelConfig
+from src.res.model.config.config import ModelConfig
 from src.res.model.callback.consolidate import ConsolidateCallBack
-from src.res.model.runtime.core import BatchInput, BatchOutput, BatchData
-from src.res.model.runtime.metric.functions import LossFunction
+from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
+from src.res.model.evaluation.metric.functions import LossFunction
 
 
 class SimpTests(unittest.TestCase):

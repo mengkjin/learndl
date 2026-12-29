@@ -18,7 +18,7 @@ from typing import Protocol
 
 import numpy as np
 
-from src.data.preprocess.core import FactorPreProcessor
+from src.data.preprocess.core import FactorLoaderFactory, FactorPreProcessor
 from src.data.preprocess.processors import PrePros, PrePro_market
 from src.data.util import DataBlock
 from src.proj import Base, Dates, Logger, Save
@@ -150,7 +150,8 @@ def _finish_norm(path, key):
 
 def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: str,
                   *, repair_bounds: tuple[int, int] | None = None, repair_dates: set[int] | None = None,
-                  source_stamps: dict[str, int] | None = None, hooks: RebuildHooks | None = None) -> bool:
+                  source_stamps: dict[str, int] | None = None, hooks: RebuildHooks | None = None,
+                  factor_loader: FactorLoaderFactory | None = None) -> bool:
     """Return False when publication must wait for shards covering live dates."""
     if hooks is None:
         hooks = RebuildHooks(
@@ -164,7 +165,7 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
         if not repair_dates:
             return True
         repair_bounds = min(repair_dates), max(repair_dates)
-    processor = PrePros.get_processor(key, frame, vb_level=1)
+    processor = PrePros.get_processor(key, frame, vb_level=1, factor_loader=factor_loader)
     stage = f'{revision}_block'
     ledger_stage = job.prefix + stage
     item = f'{frame}/{key}'

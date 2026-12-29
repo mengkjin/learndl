@@ -15,7 +15,7 @@ import pandas as pd
 import torch
 
 from src.proj import PATH
-from src.res.model.runtime.storage.torch_file import (
+from src.res.model.storage.torch_file import (
     TorchFileStorage,
     StoredTorchFileLoader,
 )
@@ -51,7 +51,7 @@ class TorchFileStorageTests(TestCase):
 import sys
 from pathlib import Path
 from src.proj import PATH
-from src.res.model.runtime.storage.torch_file import TorchFileStorage
+from src.res.model.storage.torch_file import TorchFileStorage
 
 PATH.minibatch = Path(sys.argv[1])
 (PATH.minibatch / 'imported').touch()
@@ -94,8 +94,8 @@ sys.stdin.read()
             self.assertTrue(legacy_path.exists())
 
     def test_trainer_releases_fit_batches_before_test_and_cleans_interruption(self):
-        from src.res.model.runtime.data.data_module import DataModule
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+        from src.res.model.data.data_module import DataModule
+        from src.res.model.training.base_trainer import BaseTrainer
 
         with (tempfile.TemporaryDirectory() as root, patch.object(PATH, 'minibatch', Path(root)),
               patch('src.proj.util.memory_tracker.ProcessMemoryTracker', return_value=nullcontext(Mock())),
@@ -203,7 +203,7 @@ sys.stdin.read()
         with tempfile.TemporaryDirectory() as root:
             store = TemporaryStorage(True, root)
             with patch(
-                "src.res.model.runtime.storage.torch_file.pd.DataFrame",
+                "src.res.model.storage.torch_file.pd.DataFrame",
                 side_effect=AssertionError("hot-path table"),
             ):
                 for i in range(480):

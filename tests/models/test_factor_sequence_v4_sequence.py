@@ -115,9 +115,9 @@ class ContextualSequenceTests(unittest.TestCase):
         torch.testing.assert_close(weights, attention[permutation][:, permutation])
 
     def test_loss_gradients_and_saved_weights(self):
-        from src.res.model.runtime.core import BatchData, BatchInput, BatchOutput
-        from src.res.model.runtime.metric.functions import LossFunction
-        from src.res.model.runtime.metric.aggregator import LossAggregator
+        from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+        from src.res.model.evaluation.metric.functions import LossFunction
+        from src.res.model.evaluation.metric.aggregator import LossAggregator
 
         stock, perf = example()
         args = [stock, perf]

@@ -226,9 +226,9 @@ class V4MarketModelTests(unittest.TestCase):
             FactorResidual([12, 12, 18], mode="contextual_v4_market")
 
     def test_training_gradients_and_roundtrip(self):
-        from src.res.model.runtime.core import BatchData, BatchInput, BatchOutput
-        from src.res.model.runtime.metric.functions import LossFunction
-        from src.res.model.runtime.metric.aggregator import LossAggregator
+        from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+        from src.res.model.evaluation.metric.functions import LossFunction
+        from src.res.model.evaluation.metric.aggregator import LossAggregator
 
         for mode in ("contextual_v4_market", "contextual_v4_events"):
             inputs = sample()

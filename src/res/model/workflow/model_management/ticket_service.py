@@ -10,7 +10,8 @@ from src.ops.artifact_exchange.core import Config
 from src.ops.console import logger
 
 from .inventory import management_context
-from .tickets import LIMIT, TicketPeer, TicketStore, service_tick
+from .ticket_status import TicketPeer
+from .tickets import LIMIT, TicketStore, service_tick
 
 __all__ = ['main']
 

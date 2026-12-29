@@ -534,8 +534,9 @@ class ModuleData(Base.BoundLogger):
         vb_level = kwargs.pop('vb_level', self.vb_level + 2)
         if self.config.factor_sequence_dataset and key in ('factorseq','factorperf','factormarket'):
             kwargs = {**kwargs, 'dataset': self.config.factor_sequence_dataset, 'view': self.config.factor_sequence_view}
-        block = PrePros.get_processor(key, type, self.indent + 1, vb_level).load(dates, secid=secid, **kwargs)
-        return block
+        from src.res.factor.loader.blocks import FactorCategory1Loader
+        processor = PrePros.get_processor(key, type, self.indent + 1, vb_level, factor_loader=FactorCategory1Loader)
+        return processor.load(dates, secid=secid, **kwargs)
 
     def load_special_block(
         self, key: str, *, dates : Base.alias.DateType, secid : Base.alias.SecidType = None, **kwargs
@@ -746,7 +747,7 @@ class SecidFilter:
     def Benchmark(cls):
         """Lazy accessor for the ``Benchmark`` class (avoids circular import)."""
         if not hasattr(cls, "_benchmark"):
-            from src.res.portfolio.benchmark import Benchmark
+            from src.res.portfolio import Benchmark
 
             cls._benchmark = Benchmark
         return cls._benchmark

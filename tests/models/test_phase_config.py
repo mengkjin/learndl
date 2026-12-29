@@ -10,8 +10,8 @@ from src.proj import PATH
 from src.res.model.callback import ConsolidateCallBack
 from src.res.model.callback.fit import BadAttemptRetrain, EarlyStoppage, PhaseController
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
 
 __all__ = []
 

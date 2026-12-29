@@ -213,7 +213,7 @@ def main(
         wrap_update(FactorUpdaterAPI.export , 'export factor hierarchy table')
 
     if do_preprocess:
-        from src.data.preprocess.task import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
         for frame in ('fit' , 'predict'):
             wrap_update(
                 PreProcessorTask.proceed_update ,

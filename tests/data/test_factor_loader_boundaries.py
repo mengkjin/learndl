@@ -1,4 +1,4 @@
-"""Factor selection and maintenance use research handlers behind the legacy import paths."""
+"""Factor selection and maintenance use research handlers at their definition paths."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,21 +17,26 @@ class FactorLoaderBoundaryTest(TestCase):
         subprocess.run([sys.executable, '-c', """
 import sys
 from src.data.loader import BlockLoader, FrameLoader
-from src.data.preprocess import PreProcessorTask
+from src.api.pkgs.preprocess import PreProcessorTask
 
 assert 'src.res' not in sys.modules
-from src.data import FactorLoader, FactorCategory1Loader
+from src.res.factor.loader.blocks import FactorLoader, FactorCategory1Loader
 from src.data.loader import loader
 from src.res.factor import loader as research
 
-assert loader.FactorLoader is FactorLoader is research.FactorLoader
-assert loader.FactorCategory1Loader is FactorCategory1Loader is research.FactorCategory1Loader
+assert not hasattr(loader, 'FactorLoader')
+assert research.FactorLoader is FactorLoader
+assert not hasattr(loader, 'FactorCategory1Loader')
+assert research.FactorCategory1Loader is FactorCategory1Loader
+from src.data.preprocess import PrePros
+processor = PrePros.get_processor('quality', 'fit', factor_loader=FactorCategory1Loader)
+assert isinstance(processor.block_loaders()['factor'], FactorCategory1Loader)
 assert 'src.res.factor.calculator' not in sys.modules
 assert 'src.res.factor.defs' not in sys.modules
 """], cwd=Path(__file__).resolve().parents[2], check=True, timeout=60)
 
     def test_category_keeps_filters_and_calculator_read_policy(self):
-        from src.data.loader import FactorCategory1Loader
+        from src.res.factor.loader.blocks import FactorCategory1Loader
         from src.proj import CALENDAR, PATH
         from src.res.factor.calculator import FactorCalculator
 
@@ -54,17 +59,13 @@ assert 'src.res.factor.defs' not in sys.modules
         self.assertEqual(block.secid.tolist(), [1, 2])
         self.assertEqual(block.values.flatten().tolist(), [3., 4.])
 
-    def test_legacy_maintenance_modules_share_handlers_and_checkpoint_identity(self):
-        from src.data.download.other_source.rcquant import sec_minute_downstream
-        from src.data.maintenance.factor_sequence import recovery, repair
+    def test_maintenance_checkpoint_uses_actual_sources(self):
         from src.data.preprocess.factor_sequence.provenance import component_paths
         from src.ops.maintenance_jobs import factor_sequence, sec_minute_downstream as minute_job
         from src.ops.maintenance_jobs.factor_sequence_repair import recovery as recovery_job, repair as repair_job
 
         self.assertTrue(callable(factor_sequence.build))
-        self.assertIs(sec_minute_downstream, minute_job)
-        self.assertIs(repair, repair_job)
-        self.assertIs(recovery, recovery_job)
+        self.assertTrue(callable(minute_job.rebuild_minute_consumers))
         self.assertEqual(component_paths()['repair.py'], Path(repair_job.__file__))
         self.assertEqual(component_paths()['recovery.py'], Path(recovery_job.__file__))
         with TemporaryDirectory() as tmp:

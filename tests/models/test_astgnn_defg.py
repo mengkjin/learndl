@@ -15,8 +15,8 @@ from src.res.algo.nn.model.astgnn_base import AstgnnBase, _common_target
 from src.res.algo.nn.model.gnn import Astgnn
 from src.res.model.callback import ConsolidateCallBack
 from src.res.model.callback.fit import BadAttemptRetrain
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
 from src.res.model.workflow import worklists
 
 __all__ = []

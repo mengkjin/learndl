@@ -12,13 +12,13 @@ import torch
 import yaml
 
 from src.proj import DB, PATH
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.config.config import ScheduleConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.final_source import FinalSource, FinalInputLoader, final_weights, prepare_final_values
-from src.res.model.model_module.module.module_selector import get_predictor_module
-from src.res.model.model_module.application.predictor import ArchivedPredictorModel
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+from src.res.model.config.config import ModelConfig
+from src.res.model.config.config import ScheduleConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.prediction.final_source import FinalSource, FinalInputLoader, final_weights, prepare_final_values
+from src.res.model.prediction.module.module_selector import get_predictor_module
+from src.res.model.prediction.predictor import ArchivedPredictorModel
+from src.res.model.training.base_trainer import BaseTrainer
 
 
 class FinalValuesTest(unittest.TestCase):
@@ -219,7 +219,7 @@ class LinearScheduleTest(unittest.TestCase):
             ScheduleConfig.find_path(None, 'linear_unit')
 
     def test_predictor_has_no_checkpoint_and_preserves_single_stock_axis(self):
-        from src.res.model.model_module.module.linear import LinearPredictor
+        from src.res.model.prediction.module.linear import LinearPredictor
 
         model = get_predictor_module(self.config()).load_model()
         assert isinstance(model, LinearPredictor)
@@ -251,8 +251,8 @@ class LinearScheduleTest(unittest.TestCase):
 
     def test_trainer_pipeline_records_predictions_and_resumes_without_archives(self):
         from src.data.util import DataBlock
-        from src.res.model.runtime.data.module_data import ModuleData
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.data.module_data import ModuleData
+        from src.res.model.training.trainer import ModelTrainer
         from src.proj import Save, Load
         dates = np.array([20240102, 20240103, 20240104, 20240105])
         secids = np.arange(100, 164)
@@ -331,7 +331,7 @@ class LinearScheduleTest(unittest.TestCase):
 
             # Entirely absent inputs fail before summary/success callbacks.
             from contextlib import nullcontext
-            from src.res.model.runtime import training_history as history
+            from src.res.model.lifecycle import training_history as history
             read.side_effect = lambda *args, **kwargs: pd.DataFrame(columns=['secid', 'date', 'value'])
             trainer = ModelTrainer.initialize(schedule_name='linear_unit', short_test=False, vb_level='never')
             with patch.object(FinalSource, 'storage_paths', return_value=[self.root]), \
@@ -348,8 +348,8 @@ class LinearScheduleTest(unittest.TestCase):
 
     def test_empty_month_is_skipped_before_nonempty_month(self):
         from src.data.util import DataBlock
-        from src.res.model.runtime.data.module_data import ModuleData
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.data.module_data import ModuleData
+        from src.res.model.training.trainer import ModelTrainer
         from src.proj import Save, Load
         dates = np.array([20240130, 20240131, 20240201, 20240202])
         secids = np.arange(100, 164)
@@ -381,8 +381,8 @@ class LinearScheduleTest(unittest.TestCase):
 
     def test_partial_month_and_late_component_keep_batch_dates_aligned(self):
         from src.data.util import DataBlock
-        from src.res.model.runtime.data.module_data import ModuleData
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.data.module_data import ModuleData
+        from src.res.model.training.trainer import ModelTrainer
         from src.proj import Save, Load
         dates = np.array([20240102, 20240103, 20240104, 20240105, 20240108, 20240109])
         secids = np.arange(100, 164)

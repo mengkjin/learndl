@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from src.shared.file_ops import fsync_dir, real_tree
 from src.shared.model_provenance import KINDS, metadata_path, read_properties
-from .training_history import now
+from .records import now
 
 __all__ = ['write_properties', 'coverage', 'Phase', 'track_phase', 'has_completed_fit']
 

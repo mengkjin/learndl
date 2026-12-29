@@ -160,40 +160,40 @@ assert 'src.api' not in sys.modules
                         self.assertNotIn(ast.unparse(base), ('unittest.TestCase', 'TestCase'), str(path))
 
     def test_declared_updater_dependencies_and_cycles(self):
-        from src.data.update.custom.basic import BasicCustomUpdater
+        from src.data.update.basic import BasicCustomUpdater
         price = SimpleNamespace(DEPENDS_ON=(), UPDATE_ORDER=10)
         consumer = SimpleNamespace(DEPENDS_ON=('price',), UPDATE_ORDER=-10)
-        with patch.object(BasicCustomUpdater, 'import_updaters'), patch.object(BasicCustomUpdater, 'registry', {'consumer':consumer,'price':price}):
-            self.assertEqual(list(BasicCustomUpdater.iter_updaters()), [price,consumer])
+        with patch.object(BasicCustomUpdater, 'registry', {'consumer':consumer,'price':price}):
+            self.assertEqual(list(BasicCustomUpdater.registered_updaters()), [price,consumer])
             price.DEPENDS_ON = ('consumer',)
             with self.assertRaisesRegex(ValueError, 'cyclic'):
-                list(BasicCustomUpdater.iter_updaters())
+                list(BasicCustomUpdater.registered_updaters())
 
     def test_invalid_dependencies_fail_before_any_updater_is_yielded(self):
-        from src.data.update.custom.basic import BasicCustomUpdater
+        from src.data.update.basic import BasicCustomUpdater
         price = SimpleNamespace(DEPENDS_ON=(), UPDATE_ORDER=0)
         consumer = SimpleNamespace(DEPENDS_ON=('missing',), UPDATE_ORDER=1)
-        with patch.object(BasicCustomUpdater, 'import_updaters'), patch.object(BasicCustomUpdater, 'registry', {'price': price, 'consumer': consumer}):
+        with patch.object(BasicCustomUpdater, 'registry', {'price': price, 'consumer': consumer}):
             with self.assertRaisesRegex(ValueError, 'Missing or cyclic'):
-                next(BasicCustomUpdater.iter_updaters())
+                next(BasicCustomUpdater.registered_updaters())
 
     def test_newly_ready_prices_precede_lower_priority_updates(self):
-        from src.data.update.custom.basic import BasicCustomUpdater
+        from src.data.update.basic import BasicCustomUpdater
         adj = SimpleNamespace(DEPENDS_ON=(), UPDATE_ORDER=-100)
         listing = SimpleNamespace(DEPENDS_ON=('adj',), UPDATE_ORDER=-90)
         risk = SimpleNamespace(DEPENDS_ON=(), UPDATE_ORDER=0)
-        with patch.object(BasicCustomUpdater, 'import_updaters'), patch.object(BasicCustomUpdater, 'registry', {'adj': adj, 'listing': listing, 'risk': risk}):
-            self.assertEqual(list(BasicCustomUpdater.iter_updaters()), [adj, listing, risk])
+        with patch.object(BasicCustomUpdater, 'registry', {'adj': adj, 'listing': listing, 'risk': risk}):
+            self.assertEqual(list(BasicCustomUpdater.registered_updaters()), [adj, listing, risk])
 
     def test_selective_updates_follow_declared_dependencies(self):
-        from src.data.update.custom.basic import BasicCustomUpdater
-        from src.data.update.updater import CustomDataUpdater
+        from src.data.update.basic import BasicCustomUpdater
+        from src.api.pkgs.custom import CustomDataUpdater
         from src.proj import Base
         events = []
         price = SimpleNamespace(__name__='price', DEPENDS_ON=(), UPDATE_ORDER=10,
                                 update=Mock(side_effect=lambda **kw: events.append('price') or Base.UpdateFlag.SUCCESS))
         consumer = SimpleNamespace(__name__='consumer', DEPENDS_ON=('price',), UPDATE_ORDER=-10,
                                    update=Mock(side_effect=lambda **kw: events.append('consumer') or Base.UpdateFlag.SUCCESS))
-        with patch.object(BasicCustomUpdater, 'import_updaters'), patch.object(BasicCustomUpdater, 'registry', {'price': price, 'consumer': consumer}):
+        with patch.object(BasicCustomUpdater, 'registry', {'price': price, 'consumer': consumer}):
             CustomDataUpdater.selective_update(['custom.consumer', 'custom.price'])
         self.assertEqual(events, ['price', 'consumer'])

@@ -100,19 +100,17 @@ src/data/
 │   ├── min_kline.py            # MinKLineAccess → MKLINE
 │   ├── exposure.py             # ExposureAccess → EXPO
 │   ├── data_vendor.py          # DataVendor → DATAVENDOR (facade)
-│   └── loader.py               # BlockLoader and FrameLoader, legacy factor exports
+│   └── loader.py               # BlockLoader and FrameLoader
 ├── preprocess/        # Preprocessing pipeline
 │   ├── core.py                 # PreProcessorMeta, PreProcessorProperty, PreProcessor hierarchy
 │   ├── jepa.py                 # Stock JEPA ridge prior from an existing daily panel
 │   ├── jepa_full.py            # Causal stock and market descriptors for full Stock JEPA
 │   ├── jepa_ridge.py           # Expanding path statistics and ridge calibration
-│   ├── processors/             # PrePro_* concrete subclasses + PrePros accessor
-│   └── task.py                 # PreProcessorTask (CLI entry point)
+│   └── processors/             # PrePro_* concrete subclasses + PrePros accessor
 ├── transform/         # ST, prices, multi-day bars and minute features
 ├── update/            # Update contracts and external download orchestration
 │   ├── updater.py              # CoreDataUpdater and SellsideDataUpdater
 │   ├── basic.py                # BasicCustomUpdater with class-bound logging
-│   ├── custom/                 # Legacy imports and local extensions
 │   └── hfm/                   # JSDataUpdater (JinMeng terminal → server pipeline)
 ├── download/          # External data acquisition
 │   ├── tushare/                # TushareDataDownloader + 9 task files
@@ -446,7 +444,10 @@ Any class named `PrePro_<key>` is registered automatically by `PreProcessorMeta`
 
 `PreProcessorMeta` registers processor subclasses. Consult
 `src/data/preprocess/processors/` for current keys and
-`src/data/preprocess/task.py` for the update entry point.
+[PreProcessorTask](../../src/api/pkgs/preprocess.py) for the update entry point.
+The CLI, model loader, rollback and nightly maintenance supply
+`factor_loader=FactorCategory1Loader` from `src.res.factor.loader.blocks`
+when composing factor processors. The raw data registry has no research imports.
 
 ### Shared index features for MASTER
 
@@ -614,7 +615,7 @@ JSDataUpdater.update()
 ## 10. Custom Update Layer
 
 ```python
-from src.data.update import CustomDataUpdater
+from src.api.pkgs.custom import CustomDataUpdater
 
 CustomDataUpdater.update()    # runs all registered BasicCustomUpdater subclasses
 ```
@@ -638,8 +639,7 @@ market facts or [res/derived](../../src/res/derived/) for research outputs. Nest
 modules are supported. The [base class](../../src/data/update/basic.py) registers
 subclasses automatically. No menu edits or package imports are needed. Prefix
 helper filenames with `_` to exclude them from discovery. Restart the Python
-process after adding modules. The old `data/update/custom` extension directory
-and existing import paths still work.
+process after adding modules. Move existing local modules from `data/update/custom` into one of the two discovery roots and update the base class import.
 
 ```python
 """Example of a research task that follows the risk stage."""

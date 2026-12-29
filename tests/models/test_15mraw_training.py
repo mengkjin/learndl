@@ -9,11 +9,11 @@ import torch
 
 from src.data import DataBlock
 from src.data.preprocess.processors.trade import PrePro_15mraw
-from src.res.model.runtime.data.batch_input_loader import DataloaderParam
-from src.res.model.runtime.data.data_module import DataModule
-from src.res.model.runtime.data.operations import DataOperator
-from src.res.model.runtime.data.prenorm import SpecialDataPrenorm
-from src.res.model.runtime.metric.stage_metrics import EpochMetrics
+from src.res.model.data.batch_input_loader import DataloaderParam
+from src.res.model.data.data_module import DataModule
+from src.res.model.data.operations import DataOperator
+from src.res.model.data.prenorm import SpecialDataPrenorm
+from src.res.model.evaluation.metric.stage_metrics import EpochMetrics
 
 
 class Raw15mTest(TestCase):

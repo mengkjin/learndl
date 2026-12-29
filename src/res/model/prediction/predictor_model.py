@@ -9,7 +9,7 @@ from copy import copy, deepcopy
 
 from abc import abstractmethod
 from functools import cached_property
-from typing import Any, Self
+from typing import Any, Self, TYPE_CHECKING
 
 from src.proj import Base
 from src.proj.util.functional.device import Device
@@ -19,7 +19,9 @@ from src.res.model.core.model_file import ModelDict, ModelFile
 from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
 from src.res.model.config.config import ModelConfig
 from src.res.model.training.pipeline import TrainerPipeline
-from src.res.model.training.base_trainer import BaseTrainer
+from src.res.model.bindings import factories
+if TYPE_CHECKING:
+    from src.res.model.training.base_trainer import BaseTrainer
 
 __all__ = ['PredictorModel']
 
@@ -93,16 +95,7 @@ class PredictorModel(TrainerPipeline):
 
     @classmethod
     def initialize(cls , trainer_or_config : BaseTrainer | ModelConfig , **kwargs):
-        from src.res.model.prediction.module.module_selector import get_predictor_module
-        binder = trainer_or_config
-        if isinstance(trainer_or_config , BaseTrainer):
-            config = trainer_or_config.config
-            kwargs = trainer_or_config.input_model_kwargs | kwargs
-        else:
-            config = trainer_or_config
-            kwargs = kwargs
-        model = get_predictor_module(config , **kwargs).bound_with(binder)
-        return model
+        return factories.build_predictor(trainer_or_config, kwargs)
 
     def print_out(self , vb_level : Base.lit.VerbosityLevel = 2 , min_key_len = 30):
         infos = {'Module Type' : self.__class__.__name__}

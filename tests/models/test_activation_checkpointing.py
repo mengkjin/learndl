@@ -27,18 +27,18 @@ from src.res.model.callback.fit.early_stop import EarlyStoppage
 from src.res.model.callback.fit.retrain import BadAttemptRetrain
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
 from src.res.model.callback.monitor.summary import SummaryWriter
-from src.res.model.runtime.advance.torch_compile import TorchCompiler
-from src.res.model.runtime.storage.deposition import Deposition
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
-from src.res.model.runtime.trainer.future_utils import FutureUtils
-from src.res.model.runtime.trainer.status import TrainerStatus
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.config.config import BaseModelConfig, ScheduleConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.trainer.base_callback import BaseCallBack
-from src.res.model.runtime.trainer.predictor_model import PredictorModel
-from src.res.model.runtime.storage.checkpoint import Checkpoint
-from src.res.model.runtime.core import BatchInput, BatchOutput
+from src.res.model.prediction.torch_compile import TorchCompiler
+from src.res.model.storage.deposition import Deposition
+from src.res.model.training.base_trainer import BaseTrainer
+from src.res.model.training.future_utils import FutureUtils
+from src.res.model.training.status import TrainerStatus
+from src.res.model.config.config import ModelConfig
+from src.res.model.config.config import BaseModelConfig, ScheduleConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.prediction.predictor_model import PredictorModel
+from src.res.model.storage.checkpoint import Checkpoint
+from src.res.model.core.batch import BatchInput, BatchOutput
 
 ROOT = Path(__file__).resolve().parents[2]
 

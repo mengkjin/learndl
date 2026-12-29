@@ -15,9 +15,9 @@ from src.ops.nightly_factor_repair import Repair
 from src.ops.scheduling.data_maintenance import MaintenanceYield
 from src.proj import DB, PATH
 from src.proj.db.io.dataframe import dfIOHandler
-from src.res.factor.core.classes.prepared_universe import PreparedUniverse, StaleUniverse
-from src.res.factor.core.classes.universe import Universe, UniverseExclusions
-from src.res.factor.fmp import annual_inputs as annual
+from src.res.universe import PreparedUniverse, StaleUniverse
+from src.res.universe.universe import Universe, UniverseExclusions
+from src.res.portfolio.construction import annual_inputs as annual
 
 __all__ = []
 

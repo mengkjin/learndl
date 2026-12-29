@@ -5,12 +5,14 @@ from __future__ import annotations
 import pandas as pd
 
 from src.proj import Base
-from src.res.factor.core import StockFactor
-from src.res.factor.fmp import PortfolioGroupBuilder
+from src.res.factor.core.classes.stock_factor import StockFactor
+from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.portfolio.construction import PortfolioGroupBuilder
 from src.res.portfolio.analytics.plot.top_pf import Plotter
 from src.res.portfolio.analytics import top_pf as Stat
 
-from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
+from src.res.portfolio.analytics.calculator import AnalyticCalculator
+from .test_basics import BaseFactorAnalyticTest
 
 test_type = Base.TestType.SCREEN
 plotter = Plotter(test_type.title())
@@ -20,7 +22,7 @@ __all__ = [
     'ScreenFMPTest', 'test_type', 'plotter',
 ]
 
-class ScreenCalc(BaseFactorAnalyticCalculator):
+class ScreenCalc(AnalyticCalculator):
     TEST_TYPE = test_type
     DEFAULT_BENCHMARKS = 'defaults'
 
@@ -96,6 +98,7 @@ class ScreenFMPTest(BaseFactorAnalyticTest):
         self.update_kwargs()
         backend = self.kwargs.pop('generator_backend', 'auto')
         prepared_root = self.kwargs.pop('prepared_market_root', None)
+        self.kwargs.setdefault('alpha_source', AlphaComponent)
         self.portfolio_group = PortfolioGroupBuilder(
             'screen' , alpha_models , benchmarks , analytic = False , attribution = False , trade_engine = 'yale' , 
             resume = self.resume , resume_path = self.resume_path , caller = self , 

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from src.proj import PATH, Base
 from src.res.algo import AlgoModule
 from src.res.model.core.model_path import ModelPath
-from src.res.model.core.basic import is_null_module_type, model_module_type
+from src.res.model.identity.names import is_null_module_type, model_module_type
 
 from .parameter_input import get_config_dict
 from .provenance import ConfigOrigin, ConfigTrace

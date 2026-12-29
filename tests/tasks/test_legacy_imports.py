@@ -44,14 +44,15 @@ class LegacyImportTest(unittest.TestCase):
 
     def test_model_runtime_has_no_legacy_module_aliases(self):
         for name, export in (
-            ('src.res.model.runtime', 'BatchOutput'),
-            ('src.res.model.runtime.config.config', 'ModelConfig'),
-            ('src.res.model.runtime.storage.checkpoint', 'Checkpoint'),
+            ('src.res.model.core.batch', 'BatchOutput'),
+            ('src.res.model.config.config', 'ModelConfig'),
+            ('src.res.model.storage.checkpoint', 'Checkpoint'),
         ):
             self.assertTrue(hasattr(import_module(name), export))
-        model = import_module('src.res.model')
-        self.assertIs(model.util, import_module('src.res.model.model_module.util'))
-        for name in ('src.res.model.util.config.config', 'src.res.model.util.storage.checkpoint'):
+        for name in ('src.res.model.util.config.config', 'src.res.model.util.storage.checkpoint',
+                     'src.res.model.runtime.config.config', 'src.res.model.model_module.application.trainer',
+                     'src.res.general_model', 'src.res.model_names', 'src.res.experiment_instances',
+                     'src.data.update.custom.st', 'src.res.factor.core.classes.alpha_model'):
             with self.subTest(name=name), self.assertRaises(ModuleNotFoundError):
                 import_module(name)
 

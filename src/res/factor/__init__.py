@@ -1,4 +1,4 @@
-"""Factor definitions, calculations, analysis and compatibility exports."""
+"""Factor definitions, calculations, and analysis."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -10,14 +10,12 @@ if TYPE_CHECKING:
         core as core,
         loader as loader,
         calculator as calculator,
-        fmp as fmp,
         analytic as analytic,
-        risk as risk,
     )
 
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
     },
-    modules={'core': '.core', 'loader': '.loader', 'calculator': '.calculator', 'fmp': '.fmp', 'analytic': '.analytic', 'risk': '.risk'},
+    modules={'core': '.core', 'loader': '.loader', 'calculator': '.calculator', 'analytic': '.analytic'},
 )

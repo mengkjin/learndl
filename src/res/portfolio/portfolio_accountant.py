@@ -10,7 +10,7 @@ import tarfile
 from dataclasses import dataclass , asdict
 from functools import cached_property
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Protocol, TypeAlias, runtime_checkable
 from collections.abc import Mapping
 
 from src.proj import CALENDAR , DB , Const , Base , Save , Load , Dates , Logger
@@ -19,15 +19,26 @@ from src.data import DATAVENDOR
 from src.res.risk.risk_model import RISK_MODEL
 
 from .port import Port
-from .portfolio import Portfolio
-from .benchmark import Benchmark
 from .stats import eval_drawdown
 from .aggregate import eval_period_ret
 
+if TYPE_CHECKING:
+    from .portfolio import Portfolio
+
 __all__ = ['PortfolioAccountant' , 'AccountConfig', 'PortfolioAccount', 'AccountInputDataType' , 'AccountInputType']
 
-AccountInputDataType : TypeAlias = pd.DataFrame | pd.Series | np.ndarray | list[float]
-AccountInputType : TypeAlias = Portfolio | AccountInputDataType
+
+
+@runtime_checkable
+class _AccountOwner(Protocol):
+    """Read an existing portfolio account without importing its concrete owner."""
+
+    @property
+    def account(self) -> PortfolioAccount: ...
+
+
+AccountInputDataType: TypeAlias = pd.DataFrame | pd.Series | np.ndarray | list[float]
+AccountInputType: TypeAlias = _AccountOwner | AccountInputDataType
 
 
 @dataclass(frozen=True)
@@ -91,7 +102,7 @@ class PortfolioAccount:
         self , input : AccountInputType | None = None ,
         config : AccountConfig | None = None , index : dict[Any, Any] | None = None
     ):
-        if isinstance(input , Portfolio):
+        if isinstance(input, _AccountOwner) and not isinstance(input, (pd.DataFrame, pd.Series)):
             config = input.account.config
             index = input.account.index
             input = input.account.input
@@ -426,7 +437,7 @@ class PortfolioAccountant(Base.BoundLogger):
 
     def accounting(
         self ,
-        config_or_benchmark : AccountConfig | Portfolio | Benchmark | str | None = None ,
+        config_or_benchmark : AccountConfig | Portfolio | Port | str | None = None ,
         start : int = -1 , end : int = 99991231 , analytic = True , attribution = True , * ,
         trade_engine : Base.lit.TradeEngine = 'default' ,
         daily = False , cache = False , with_index : dict[str, Any] | None = None ,
@@ -434,12 +445,12 @@ class PortfolioAccountant(Base.BoundLogger):
         resume_drop_last = True , save_after = True ,
     ):
         """Accounting portfolio through date, if cache is True, will cache the account"""
+        name, self.benchmark = self.portfolio.resolve_benchmark(config_or_benchmark)
         if isinstance(config_or_benchmark , AccountConfig):
             config = config_or_benchmark
         else:
-            config = AccountConfig(self.portfolio.name , Benchmark.get_benchmark_name(config_or_benchmark) , start , end , analytic , attribution ,
+            config = AccountConfig(self.portfolio.name , name , start , end , analytic , attribution ,
                                    trade_engine = trade_engine , daily = daily , )
-        self.benchmark = Benchmark.to_benchmark(config_or_benchmark)
         self.account.config = config
         self.resume_path = resume_path
 

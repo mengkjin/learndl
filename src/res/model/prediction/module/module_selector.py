@@ -4,10 +4,21 @@ select the appropriate predictor module based on input module name or ModelConfi
 
 from __future__ import annotations
 from src.res.model.config.config import ModelConfig
-from src.res.model.core.basic import is_null_module_type
+from src.res.model.identity.names import is_null_module_type
 from src.res.model.prediction.predictor_model import PredictorModel
 
-__all__ = ['get_predictor_module']
+__all__ = ['get_predictor_module', 'build_predictor']
+
+
+def build_predictor(binder, kwargs: dict) -> PredictorModel:
+    """Select and bind a predictor for a configured run or a standalone prediction."""
+    if isinstance(binder, ModelConfig):
+        config = binder
+    else:
+        config = binder.config
+        kwargs = binder.input_model_kwargs | kwargs
+    return get_predictor_module(config, **kwargs).bound_with(binder)
+
 
 def get_predictor_module(module : str | ModelConfig , *args , **kwargs) -> PredictorModel:
     if isinstance(module , str):

@@ -37,7 +37,7 @@ def train(
     from src.proj import PATH, CALENDAR, Save
     from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
-    from src.res.model.lifecycle.schedule_resume import find_schedule_runs
+    from src.res.model.config.saved_runs import find_schedule_runs
 
     script = resolve_entrypoint("schedule_model")
     suite_folder = Path(suite_folder)

@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 import torch
 from src.res.model.callback.test.basic import basic_group_stats, BasicTestResult
-from src.res.model.runtime.metric.stage_metrics import AttemptMetrics
-from src.res.model.runtime.metric.functions import RankICFunction
-from src.res.model.runtime.core import BatchInput, BatchOutput, BatchData
+from src.res.model.evaluation.metric.stage_metrics import AttemptMetrics
+from src.res.model.evaluation.metric.functions import RankICFunction
+from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
 from src.shared.numeric.metric import spearman
 
 

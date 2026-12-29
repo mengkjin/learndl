@@ -10,11 +10,11 @@ from unittest.mock import patch
 
 from src.proj import PATH
 from src.proj.env.schedules import available_schedules, find_schedule_path
-from src.res.model.runtime.schedule_output import save_model_source, validate_model_source
+from src.res.model.config.schedule_output import save_model_source, validate_model_source
 from src.res.model.workflow.schedule_revision import schedule_revision
 from src.res.model.workflow.worklist_state import WorklistState
 from src.res.model.workflow.worklists import load
-from src.res.model.runtime.training_history import file_revision
+from src.res.model.lifecycle.training_history import file_revision
 
 
 class ScheduleLayoutTest(unittest.TestCase):

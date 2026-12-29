@@ -6,7 +6,8 @@ import numpy as np
 import torch
 
 from src.data.preprocess.processors.labels import PrePro_y
-from src.data.preprocess.task import PreProcessorTask, PrePros
+from src.api.pkgs.preprocess import PreProcessorTask
+from src.data.preprocess.processors import PrePros
 from src.data.util import DataBlock
 from src.proj import CALENDAR
 
@@ -53,7 +54,7 @@ class IncrementalFitTest(TestCase):
         np.testing.assert_array_equal(result.date, dates)
 
     def test_both_extends_stale_fit_dump_without_waiting_for_weekly(self):
-        from src.res.model.runtime.data.module_data import ModuleData
+        from src.res.model.data.module_data import ModuleData
 
         self.enterContext(patch.object(CALENDAR, 'update_to', return_value=20261124))
         dates = CALENDAR.range(20261026, 20261124)

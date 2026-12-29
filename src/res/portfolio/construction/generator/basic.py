@@ -4,7 +4,6 @@ Basic portfolio utilities for Factor Model Portfolio
 from __future__ import annotations
 
 import enum
-from typing import ClassVar
 import pandas as pd
 import numpy as np
 
@@ -28,14 +27,6 @@ class BasicCreatorConfig:
     """
     Config for Generator of Basic Portfolio
     """
-    default_source: ClassVar[AlphaSource | None] = None
-    _source: AlphaSource | None = None
-
-    @property
-    def alpha_source(self) -> AlphaSource | None:
-        # Historical serialized objects have no instance-level source.
-        return type(self).default_source if self._source is None else self._source
-
     slots = ['n_best' , 'turn_control' , 'buffer_zone' , 'no_zone' , 'indus_control' , 'sorter' , 'screener' , 'screen_ratio']
 
     def __init__(
@@ -51,7 +42,7 @@ class BasicCreatorConfig:
         alpha_source: AlphaSource | None = None,
         **kwargs
     ):
-        self._source = alpha_source
+        self.alpha_source = alpha_source
         defaults = Const.Factor.FMP.creator['generator'] if _DefaultValue.CONFIG in (
             n_best, turn_control, buffer_zone, no_zone, indus_control, screen_ratio,
         ) else {}
@@ -98,10 +89,6 @@ class BasicCreatorConfig:
             sorting_alpha = alpha_model.get_model(model_date)
         return sorting_alpha
 
-    @staticmethod
-    def rebalance_candidates(universe, model_date):
-        return rebalance_candidates(universe, model_date)
-
     def get_candidate_pool(
         self ,
         model_date : int ,
@@ -113,7 +100,7 @@ class BasicCreatorConfig:
         universe = bench_port.secid if (bench_port and not bench_port.emtpy) else alpha_secid
         if universe is None:
             universe = alpha_secid
-        universe = self.rebalance_candidates(universe, model_date)
+        universe = rebalance_candidates(universe, model_date)
         candidates = np.intersect1d(alpha_secid, universe)
         if not len(candidates):
             return candidates

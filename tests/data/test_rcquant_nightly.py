@@ -724,7 +724,7 @@ class NightlyTest(unittest.TestCase):
 
     def test_downstream_extends_old_bounds_and_keeps_minchars_blocks(self):
         from src.ops.maintenance_jobs import sec_minute_downstream as replay
-        from src.data.update.custom.min_chars import daily, rolling, tagged
+        from src.data.transform.min_chars import daily, rolling, tagged
 
         rev = replay.RESUME_REVISION
         self.job.mark(rev, 'bounds', [20070104, 20261202])
@@ -795,7 +795,7 @@ class NightlyTest(unittest.TestCase):
             self.assertEqual(_review_production([])['models'], ['gru@gru_day'])
 
     def test_shared_table_merges_after_other_writer_commits(self):
-        from src.data.update.custom.market_daily_risk import MarketDailyRiskUpdater
+        from src.res.derived.market_daily_risk import MarketDailyRiskUpdater
         from src.proj import DB
         from src.proj.db.io.output_lock import output_lock
 

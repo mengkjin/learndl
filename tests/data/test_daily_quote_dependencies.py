@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.util.prices import adjusted as adjprice
-from src.data.update.custom import custom_index
+from src.res.derived import custom_index
 from src.proj import Dates
 from tests.calendar_fixture import historical_calendar
 
@@ -28,7 +28,7 @@ class DailyQuoteDependenciesTest(unittest.TestCase):
 
     def test_first_microcap_return_has_previous_close_holdings(self):
         self.enterContext(historical_calendar())
-        from src.data.maintenance.repair_microcap import checked_return
+        from src.ops.maintenance_jobs.repair_microcap import checked_return
 
         day = pd.DataFrame({'secid': [1, 2], 'close': [10.0, 20.0], 'adjfactor': [1.0, 1.0]})
         weights = pd.DataFrame({'secid': [1, 2], 'weight': [0.4, 0.6]})
@@ -85,7 +85,7 @@ class DailyQuoteDependenciesTest(unittest.TestCase):
 
     def test_microcap_start_and_repair_default_are_2005(self):
         import inspect
-        from src.data.maintenance.repair_microcap import rebuild_microcap
+        from src.ops.maintenance_jobs.repair_microcap import rebuild_microcap
 
         self.assertEqual(custom_index.MicroCap_400.START_DATE, 20050101)
         self.assertEqual(inspect.signature(rebuild_microcap).parameters['start'].default, 20050101)

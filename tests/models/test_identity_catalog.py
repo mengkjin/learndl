@@ -21,14 +21,10 @@ class ModelCatalogTest(TestCase):
         self.enterContext(patch.multiple(PATH, sched=self.root / 'current', sched_shared=self.root / 'shared',
                                         sched_linear=self.root / 'schedules'))
 
-    def test_legacy_modules_share_identity(self):
-        from src.res import experiment_instances as legacy_instances, model_names
-        from src.ops import experiment_instances
+    def test_factor_fallback_only_for_untyped_names(self):
         from src.res.model.identity import names
         from src.proj.bases import ModuleType
 
-        self.assertIs(model_names, names)
-        self.assertIs(legacy_instances, experiment_instances)
         with patch.object(names, 'check_null_module_type', return_value=ModuleType.FACTOR) as fallback:
             self.assertEqual(names.model_module_type('legacy_factor'), 'factor')
             self.assertEqual(names.model_module_type('legacy_nn', lookup_factor=False), '')
@@ -94,7 +90,7 @@ try:
     test.scan_with_receipts()
 finally:
     test.doCleanups()
-for package in ('src.res.model.callback', 'src.res.model.runtime.trainer', 'src.res.model.model_module',
+for package in ('src.res.model.callback',
                 'src.res.model.training', 'src.res.factor'):
     assert package not in sys.modules, package
 """], cwd=Path(__file__).resolve().parents[2], timeout=60, check=True)

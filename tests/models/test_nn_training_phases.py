@@ -13,8 +13,8 @@ from src.proj import Const
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.astgnn_base import AstgnnBase
 from src.res.algo.nn.phase import PhaseContext, PhaseSpec
-from src.res.model.runtime.core.batch import BatchData, BatchInput, BatchOutput
-from src.res.model.runtime.metric.functions import LossFunction
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.evaluation.metric.functions import LossFunction
 
 
 class ModelTrainingPhaseTest(unittest.TestCase):

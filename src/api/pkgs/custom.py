@@ -14,20 +14,15 @@ __all__ = ['CustomDataUpdater', 'discover_updaters']
 
 @cache
 def discover_updaters() -> None:
-    """Discover both production roots and support user modules in the legacy tree."""
-    published: set[str] = set()
-    for package in ('src.data.transform', 'src.res.derived', 'src.data.update.custom'):
+    """Import each producer from its owning domain once."""
+    for package in ('src.data.transform', 'src.res.derived'):
         root = PATH.main.joinpath(*package.split('.'))
         for path in sorted(root.rglob('*.py')):
             if path.name.startswith('_'):
                 continue
             relative = path.relative_to(root).with_suffix('')
             suffix = '.'.join(relative.parts)
-            # Do not bootstrap compatibility aliases as independent producers.
-            if package == 'src.data.update.custom' and (suffix == 'basic' or suffix in published):
-                continue
             import_module(f'{package}.{suffix}')
-            published.add(suffix)
 
 
 class CustomDataUpdater(Base.SelectiveUpdateSupport):

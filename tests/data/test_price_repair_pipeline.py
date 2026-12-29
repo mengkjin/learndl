@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from src.proj import Dates
 from src.data.util.prices import listing as listing_price, adjusted as adjprice
-from src.data.maintenance import repair_microcap as repair
+from src.ops.maintenance_jobs import repair_microcap as repair
 
 __all__ = ['PriceRepairPipelineTest']
 

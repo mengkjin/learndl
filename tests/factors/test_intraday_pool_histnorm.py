@@ -6,7 +6,7 @@ import torch
 import yaml
 from src.proj import PATH
 from src.res.algo.nn.model.CNN import mod_resnet_1d, mod_resnet_2d, _IntradayPool
-from src.res.model.runtime.data.prenorm import SingleDataPrenorm, SpecialDataPrenorm
+from src.res.model.data.prenorm import SingleDataPrenorm, SpecialDataPrenorm
 from src.data.preprocess.hist_norm import PreProHistNorm
 
 
@@ -80,7 +80,7 @@ class IntradayTests(unittest.TestCase):
             torch.testing.assert_close(later.std, norm.std)
 
     def test_schedule_expansion(self):
-        from src.res.model.runtime.config.config import AlgoConfig, ScheduleConfig
+        from src.res.model.config.config import AlgoConfig, ScheduleConfig
         modes = ['flatten', 'mean', 'linear', 'attention', 'conv']
         pools = []
         with TemporaryDirectory() as folder, patch.object(PATH, 'sched', Path(folder)):

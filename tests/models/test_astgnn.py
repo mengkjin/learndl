@@ -17,10 +17,10 @@ from src.res.model.callback.specific.astgnn import AstgnnStandardizedReturnDiagn
 from src.res.model.workflow import worklists
 from src.res.algo.nn.model.gnn import Astgnn, AstgnnLegacy, _AsymmetricStockGraph
 from src.res.algo.nn.api import get_nn_module
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.data.operations import DataOperator
-from src.res.model.runtime.core.batch import BatchInput, BatchOutput, BatchData
-from src.res.model.runtime.metric.functions import LossFunction
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.operations import DataOperator
+from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
+from src.res.model.evaluation.metric.functions import LossFunction
 
 
 class AstgnnTest(unittest.TestCase):

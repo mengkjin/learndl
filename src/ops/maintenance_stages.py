@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 __all__ = [
-    'reconcile', 'StageReports', 'stage', 'namespace', 'bounds', 'progress', 'stage_changed',
+    'DAY', 'SCHEMA', 'reconcile', 'StageReports', 'stage', 'namespace', 'bounds', 'progress', 'stage_changed',
     'receipt_revisions', 'confirm_stage_group', 'stat_receipt_dates', 'rebuild_data_block',
 ]
 
@@ -404,6 +404,7 @@ def rebuild_data_block(
     from functools import partial
 
     from src.data.preprocess.nightly_rebuild import RebuildHooks, rebuild_block
+    from src.res.factor.loader.blocks import FactorCategory1Loader
     from src.ops.scheduling.data_maintenance import checkpoint_item, show_progress
 
     guard = job.guard
@@ -411,7 +412,7 @@ def rebuild_data_block(
     hooks = RebuildHooks(partial(checkpoint_item, guard), partial(show_progress, guard), partial(progress, guard),
                          publication)
     return rebuild_block(job, revision, frame, key, repair_bounds=repair_bounds, repair_dates=repair_dates,
-                         source_stamps=source_stamps, hooks=hooks)
+                         source_stamps=source_stamps, hooks=hooks, factor_loader=FactorCategory1Loader)
 
 
 def stage_changed(guard, name, contract):

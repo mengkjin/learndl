@@ -15,8 +15,7 @@ from src.res.core.alpha import AlphaModel
 from src.res.factor.core.classes.stock_factor import StockFactor
 from src.res.portfolio.analytics.accounts import PortfolioAccountManager
 from src.res.portfolio import Benchmark, Portfolio
-from src.res.factor.fmp import PortfolioBuilder
-from src.res.portfolio.construction import parse_full_name, get_port_index
+from src.res.portfolio.construction import PortfolioBuilder, parse_full_name, get_port_index
 from src.res.model.core.model_path import PredictorPath
 
 __all__ = ['ModelPortfolioBuilder']

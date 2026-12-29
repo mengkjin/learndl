@@ -10,7 +10,7 @@ import yaml
 from src.res.algo.nn import layer as Layer
 from src.proj import PATH
 from src.res.algo.nn.model import RNN
-from src.res.model.runtime.config.config import AlgoConfig, ScheduleConfig
+from src.res.model.config.config import AlgoConfig, ScheduleConfig
 
 
 class LegacyDecoder(nn.Module):

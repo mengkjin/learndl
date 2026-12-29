@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.proj.db.io.tarfile import save_dfs_to_tar, load_dfs_from_tar, load_tar_meta
-from src.res.factor.core.agency.portfolio_accountant import AccountConfig, PortfolioAccount
+from src.res.portfolio.portfolio_accountant import AccountConfig, PortfolioAccount
 
 
 class AccountArchiveTest(unittest.TestCase):
@@ -76,7 +76,7 @@ class AccountArchiveTest(unittest.TestCase):
         broken.write_bytes(b'invalid tar')
         paths = {'empty': self.path, 'broken': broken, 'good': good}
         with patch.object(PortfolioAccount, 'eval_period_ret', return_value=pd.Series({'Total': 0.1})), \
-             patch('src.res.factor.core.agency.portfolio_accountant.Logger.warning') as warning:
+             patch('src.res.portfolio.portfolio_accountant.Logger.warning') as warning:
             result = PortfolioAccount.EvalPeriodRet(paths, skip_unreadable=True)
         self.assertEqual(list(result.columns), ['good'])
         self.assertEqual(warning.call_count, 2)
@@ -89,7 +89,7 @@ class AccountArchiveTest(unittest.TestCase):
 
     def test_all_unreadable_accounts_return_empty_summary(self):
         self.path.touch()
-        with patch('src.res.factor.core.agency.portfolio_accountant.Logger.warning'):
+        with patch('src.res.portfolio.portfolio_accountant.Logger.warning'):
             result = PortfolioAccount.EvalPeriodRet({'empty': self.path}, skip_unreadable=True)
         self.assertTrue(result.empty)
 

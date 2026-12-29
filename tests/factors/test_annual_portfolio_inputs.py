@@ -9,10 +9,11 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pandas as pd
 
-from src.res.factor.fmp import annual_inputs as annual
-from src.res.factor.fmp.generator_array import Inputs
-from src.res.factor.core.classes.analysis_inputs import CURRENT, return_label_scope, return_labels, risk_industry_labels
-from src.res.factor.core.classes.universe import Universe
+from src.res.portfolio.construction import annual_inputs as annual
+from src.res.portfolio.construction.generator_array import Inputs
+from src.res.portfolio.construction.market_inputs import CURRENT
+from src.res.factor.core.classes.analysis_inputs import return_label_scope, return_labels, risk_industry_labels
+from src.res.universe.universe import Universe
 
 
 class AnnualInputsTest(TestCase):

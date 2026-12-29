@@ -41,7 +41,7 @@ class ProductionArtifactExchangeTest(unittest.TestCase):
         paths = SimpleNamespace(pred=self.sender_root / 'data', trade_port=missing,
                                 fmp_port=missing, fmp_acc=missing, rslt_trade=missing)
         with (patch.object(production, 'publisher', return_value=(self.sender, self.sender_root)),
-              patch('src.res.model.runtime.lifecycle.ModelLifecycle.registrations', return_value=[]),
+              patch('src.res.model.lifecycle.state.LifecycleState.registrations', return_value=[]),
               patch('src.proj.PATH', paths)):
             yield
 

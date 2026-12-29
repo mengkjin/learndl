@@ -11,13 +11,13 @@ __all__ = ['resume_weight_paths', 'validate_resume']
 
 def resume_weight_paths(archive: Path, config) -> list[Path]:
     """Check materialized date directories without deserializing any tensors."""
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import LifecycleState
 
     dates = sorted(path for path in archive.glob('*/*')
                    if path.name.isdigit() and path.parent.name.isdigit() and path.is_dir())
     if not dates:
         return []
-    required = sorted(ModelLifecycle.required_weights(config))
+    required = sorted(LifecycleState.required_weights(config))
     paths = [date / submodel / name for date in dates for submodel in config.submodels for name in required]
     for path in paths:
         if not path.is_file() or not path.stat().st_size:

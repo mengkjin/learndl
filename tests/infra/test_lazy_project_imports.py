@@ -123,16 +123,16 @@ base = object()
 derived = object()
 factor = object()
 account = object()
-sys.modules['src.res.model.runtime.trainer.base_trainer'] = SimpleNamespace(
+sys.modules['src.res.model.training.base_trainer'] = SimpleNamespace(
     BaseTrainer=SimpleNamespace(_trainer=base),
 )
 assert Proj.instances.trainer is base
 cls = SimpleNamespace(_trainer=derived)
-sys.modules['src.res.model.model_module.application.trainer'] = SimpleNamespace(ModelTrainer=cls)
+sys.modules['src.res.model.training.trainer'] = SimpleNamespace(ModelTrainer=cls)
 sys.modules['src.res.factor.core.classes.stock_factor'] = SimpleNamespace(
     StockFactor=SimpleNamespace(_factor=factor),
 )
-sys.modules['src.res.factor.core.agency.portfolio_accountant'] = SimpleNamespace(
+sys.modules['src.res.portfolio.portfolio_accountant'] = SimpleNamespace(
     PortfolioAccount=SimpleNamespace(_account=account),
 )
 assert Proj.instances.status() == {'trainer': derived, 'factor': factor, 'account': account}
@@ -195,7 +195,7 @@ class CacheReadTest(unittest.TestCase):
                     self.assertEqual(block.date.tolist(), [20240102])
 
     def test_source_first_date_is_recomputed(self):
-        from src.data.update.custom.daily_risk import DailyRiskUpdater
+        from src.res.derived.daily_risk import DailyRiskUpdater
         from src.proj import PATH
 
         with TemporaryDirectory() as directory, patch.object(PATH, 'db', Path(directory)):

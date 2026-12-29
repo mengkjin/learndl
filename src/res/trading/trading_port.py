@@ -13,7 +13,8 @@ from src.ops.artifact_exchange.production import batched , saved as publish_save
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
 from src.data.loader.trade_data import delisted_price_grace
-from src.res.factor.core.classes.alpha_model import AlphaComponent, AlphaComposite
+from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.portfolio.construction.signals import AlphaComposite
 from src.res.portfolio import Benchmark, Portfolio, Port
 from src.res.portfolio.portfolio_accountant import PortfolioAccount
 from src.res.universe import Universe
@@ -88,7 +89,7 @@ class TradingPort(Base.BoundLogger):
         self.test_start = max(self.test_start , 20170101) if self.test_start > 0 else -1
         self.test_end = 20991231 if self.test_end < 0 else self.test_end
 
-        self.Alpha = AlphaComposite(self.alpha , self.components , self.weights)
+        self.Alpha = AlphaComposite(self.alpha, self.components, self.weights, alpha_source=AlphaComponent)
         self.Universe = Universe(self.universe)
 
         self.new_ports : dict[int , pd.DataFrame] = {}

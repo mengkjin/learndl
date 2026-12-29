@@ -19,6 +19,7 @@ import torch
 import numpy as np
 
 from abc import abstractmethod , ABCMeta
+from collections.abc import Callable
 from datetime import datetime
 from functools import cached_property
 from typing import Any , cast , get_args
@@ -32,7 +33,7 @@ from src.data.util.mem_trace import log_mem , mesh4d_bytes
 
 __all__ = [
     'PreProcessor', 'FactorPreProcessor', 'TradePreProcessor', 'MicellaneousPreProcessor',
-    'PreProcessorMeta', 'TRADE_FEAT', 'TURN_FL_BAR_CLIP',
+    'FactorLoaderFactory', 'PreProcessorMeta', 'TRADE_FEAT', 'TURN_FL_BAR_CLIP',
 ]
 
 TRADE_FEAT : tuple[str,...] = ('open','close','high','low','vwap','turn_fl')
@@ -501,6 +502,9 @@ class PreProcessor(Base.BoundLogger, metaclass=PreProcessorMeta):
             add_prefix = False)
         return Base.UpdateFlag.SUCCESS
     
+FactorLoaderFactory = Callable[..., BlockLoader]
+
+
 class FactorPreProcessor(PreProcessor):
     """
     Preprocessor that delegates entirely to ``FactorCategory1Loader``.
@@ -509,15 +513,17 @@ class FactorPreProcessor(PreProcessor):
     derived automatically from the class name.  No ``process`` or ``block_loaders``
     implementation is required.
     """
+    factor_loader: FactorLoaderFactory | None = None
     category0 = _FactorPPCategory0()
     category1 = _FactorPPCategory1()
 
     def block_loaders(self , **kwargs) -> dict[str,BlockLoader]:
         """Return a loader for all factors in ``category1`` using normalised values."""
-        from src.data.loader import FactorCategory1Loader
+        if self.factor_loader is None:
+            raise ValueError(f'{self.key} requires a factor category loader')
 
         return {
-            'factor' : FactorCategory1Loader(self.category1 , normalize = True , fill_method = 'drop' , notice_empty = False, **kwargs)}
+            'factor' : self.factor_loader(self.category1 , normalize = True , fill_method = 'drop' , notice_empty = False, **kwargs)}
 
     def final_feat(self) -> list[str] | None:
         """No feature filtering — return all factors from the loader."""

@@ -57,7 +57,8 @@ class ReconstructPreprocessedData(DirectCall):
                     continue
                 from src.api.task_monitor.interactive import reconstruction
                 for frame in (('fit', 'predict') if data_type == 'both' else (data_type,)):
-                    processor = PrePros.get_processor(flag_key.result, frame=frame)
+                    from src.res.factor.loader.blocks import FactorCategory1Loader
+                    processor = PrePros.get_processor(flag_key.result, frame=frame, factor_loader=FactorCategory1Loader)
                     with reconstruction(processor):
                         processor.build(reconstruct=True, confirm=False)
 

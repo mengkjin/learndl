@@ -173,10 +173,8 @@ class PortfolioBuilder(Base.BoundLogger):
     def account(self):
         return self.portfolio.account
 
-    creator_for = staticmethod(select_creator)
-
     def setup(self):
-        creator_class = self.creator_for(self.category)
+        creator_class = select_creator(self.category)
         self.creator = creator_class(self.full_name , indent = self.indent , vb_level = self.vb_level + 1 , **self.kwargs)
         return self
 
@@ -327,15 +325,13 @@ class PortfolioGroupBuilder(Base.BoundLogger):
             f'{self.n_builds} builds (x {len(self.relevant_dates)} dates , {Dates(self.relevant_dates)})'])
         self.logger.stdout(msg)
 
-    builder_type: type[PortfolioBuilder] = PortfolioBuilder
-
     def builders_setup(self):
         with self.logger.timer('setup' , enter_vb=3):
             self.builders.clear()
             self.accounted = False
             for (alpha , lag , bench , strategy) in itertools.product(self.alpha_models , self.lags , self.benchmarks , self.param_groups):
                 kwargs = self.param_groups[strategy] | {'strategy':strategy , 'indent':self.indent + 1 , 'vb_level':self.vb_level + 2 , 'resume_path':self.resume_path}
-                builder = self.builder_type(self.category , alpha , bench , lag , **kwargs).setup()
+                builder = PortfolioBuilder(self.category , alpha , bench , lag , **kwargs).setup()
                 self.builders.append(builder)
         return self
 

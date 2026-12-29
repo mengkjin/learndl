@@ -14,7 +14,8 @@ from unittest.mock import patch
 from src.ops.artifact_exchange.core import ArtifactSpec, Config, publish_artifacts, receive
 from src.ops.artifact_exchange.model_builds import archived_builds
 from src.res.model.workflow.model_management import ModelManagementContext, inventory, manage
-from src.res.model.workflow.model_management.tickets import TicketPeer, TicketStore, service_tick
+from src.res.model.workflow.model_management.ticket_status import TicketPeer
+from src.res.model.workflow.model_management.tickets import TicketStore, service_tick
 from src.shared.file_ops import atomic_json
 
 
@@ -331,9 +332,9 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertEqual(len(list(self.context.model_archive.rglob('*.zip'))), 1)
 
     def test_pause_and_rename_publication_sequence(self):
-        from src.res.model.runtime.core import ModelPath
-        from src.res.model.runtime.model_update import automatic_model_eligible, update_paused
-        from src.res.model.runtime.model_update_graph import collect_dependencies
+        from src.res.model.core.model_path import ModelPath
+        from src.res.model.workflow.model_update import automatic_model_eligible, update_paused
+        from src.res.model.workflow.model_update_graph import collect_dependencies
 
         model = ModelPath(self.name)
         with (self.model / 'metadata/property.jsonl').open('a') as file:
@@ -470,7 +471,7 @@ class ModelTicketsTest(unittest.TestCase):
         self.assertTrue(self.row(self.build)['archived'])
 
     def test_retry_rechecks_worklist_and_production_guard(self):
-        from src.res.model.runtime.lifecycle import ModelLifecycle
+        from src.res.model.lifecycle.manager import ModelLifecycle
 
         peer = TicketPeer(self.publisher)
         envelope = self.queue(self.build)
@@ -497,7 +498,7 @@ class ModelTicketsTest(unittest.TestCase):
         with (patch('src.proj.PATH.local', state.parent),
               patch.object(ticket_service.Config, 'load', return_value=config),
               patch.object(ticket_service, 'service_tick') as tick,
-              patch('src.res.experiment_instances.discover_instances', return_value=[]) as discover):
+              patch('src.ops.experiment_instances.discover_instances', return_value=[]) as discover):
             self.assertEqual(ticket_service.main(['tick']), 0)
             self.assertIs(tick.call_args.args[0], config)
             context = tick.call_args.args[1]

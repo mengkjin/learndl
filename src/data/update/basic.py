@@ -42,12 +42,6 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
     DEPENDS_ON : tuple[str, ...] = ()
 
     @classmethod
-    def iter_updaters(cls) -> Iterator[type[BasicCustomUpdater]]:
-        """Legacy discovery entry point for callers enumerating Custom tasks."""
-        cls.import_updaters()
-        yield from cls.registered_updaters()
-
-    @classmethod
     def registered_updaters(cls) -> Iterator[type[BasicCustomUpdater]]:
         """Validate the entire graph before exposing the first ready task."""
         names = ordered_names(cls.registry)
@@ -63,13 +57,6 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
                 aliases.add(key)
         for name in names:
             yield cls.registry[name]
-
-    @classmethod
-    def import_updaters(cls) -> None:
-        """Support direct registry callers through the legacy composition entry point."""
-        from .custom import discover_updaters
-
-        discover_updaters()
 
     @classmethod
     def force_range(cls, start: int, end: int, *, indent: int = 0,

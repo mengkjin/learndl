@@ -8,7 +8,7 @@ __all__ = [
 ]
 from src.proj import Base
 from src.data.util import DataBlock
-from ..core import PreProcessor
+from ..core import FactorLoaderFactory, FactorPreProcessor, PreProcessor
 
 TRADE_ALLOW_INACTIVE : bool = True
 
@@ -42,10 +42,14 @@ class PrePros:
     @classmethod
     def get_processor(
         cls , key : str , frame : Base.lit.DataBlockTimeFrame , 
-        indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 'max'
+        indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 'max',
+        *, factor_loader: FactorLoaderFactory | None = None,
     ) -> PreProcessor:
         """Instantiate and return the preprocessor registered under ``key``."""
-        return PreProcessor.registry[key](frame , indent = indent , vb_level = vb_level)
+        processor = PreProcessor.registry[key](frame, indent=indent, vb_level=vb_level)
+        if isinstance(processor, FactorPreProcessor):
+            processor.factor_loader = factor_loader
+        return processor
 
     @classmethod
     def allow_inactive(cls , key : str) -> bool:

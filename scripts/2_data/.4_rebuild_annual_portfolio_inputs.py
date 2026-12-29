@@ -17,7 +17,7 @@ from src.ops.tasks import ScriptTool
 
 @ScriptTool('rebuild_annual_portfolio_inputs')
 def main(years=None):
-    from src.res.factor.fmp.annual_inputs import rebuild
+    from src.res.portfolio.construction.annual_inputs import rebuild
 
     Logger.info(f'Published annual portfolio inputs for years {rebuild(years)}')
 

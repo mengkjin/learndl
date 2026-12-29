@@ -11,7 +11,6 @@ import uuid
 from importlib.metadata import PackageNotFoundError, version
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -20,15 +19,12 @@ from collections.abc import Callable
 import psutil
 
 from src.proj import MACHINE, PATH, Save
+from .records import now, write_json
 
-__all__ = ['TrainingRun', 'collect_training_runs', 'record_training', 'file_revision', 'write_json', 'now', 'git']
+__all__ = ['TrainingRun', 'collect_training_runs', 'record_training', 'file_revision', 'git']
 
 _OBSERVER: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar('training_observer', default=None)
 _RUNS: ContextVar[list[dict[str, Any]] | None] = ContextVar('training_runs', default=None)
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def git(*args: str) -> str | None:
@@ -53,20 +49,6 @@ def file_revision(path: Path) -> dict[str, Any]:
         'git_commit': git('log', '-1', '--format=%H', '--', relative),
         'content': content.decode('utf-8'),
     }
-
-
-def write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomic replacement so interruption cannot leave a half-written record."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
-    try:
-        with temp.open('w') as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2, default=str)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -122,7 +104,7 @@ class TrainingRun:
             collected.append(self.data)
         schedule_name = trainer._config_kwargs.get('schedule_name')
         if schedule_name:
-            from src.res.model.config.config import ScheduleConfig
+            from src.res.model.config.schedule import ScheduleConfig
             try:
                 source = ScheduleConfig.find_path(name=schedule_name)
                 if source:
@@ -184,11 +166,12 @@ def record_training(func):
     @wraps(func)
     def wrapped(self, *args, **kwargs):
         from src.proj.util.script.result import TrainingCudaUnavailable
-        from src.ops.scheduling.maintenance_gate import script_permit
-        from src.ops.scheduling.training_maintenance import TrainingPaused, previous_training_run
-        with script_permit():
+        from src.res.model.training.context import current_context
+
+        context = current_context()
+        with context.activate(), context.permit():
             run = TrainingRun(self)
-            if previous := previous_training_run():
+            if previous := context.previous_run():
                 run.data['resumed_from_training_run'] = previous
                 run.save()
             self.training_run = run
@@ -209,15 +192,16 @@ def record_training(func):
             except TrainingCudaUnavailable as exc:
                 run.finish('paused', exc)
                 raise
-            except TrainingPaused as pause:
-                run.data['maintenance'] = pause.ticket['maintenance']
-                run.data['checkpoint_node'] = pause.ticket['node']
-                if 'after_stage' in pause.ticket:
-                    run.data['checkpoint_stage'] = pause.ticket['after_stage']
-                run.finish('paused')
-                raise
             except BaseException as exc:
-                run.finish('interrupted' if isinstance(exc, (KeyboardInterrupt, SystemExit)) else 'failed', exc)
+                ticket = context.pause_ticket(exc)
+                if ticket is not None:
+                    run.data['maintenance'] = ticket['maintenance']
+                    run.data['checkpoint_node'] = ticket['node']
+                    if 'after_stage' in ticket:
+                        run.data['checkpoint_stage'] = ticket['after_stage']
+                    run.finish('paused')
+                else:
+                    run.finish('interrupted' if isinstance(exc, (KeyboardInterrupt, SystemExit)) else 'failed', exc)
                 raise
             else:
                 if saves is None:

@@ -172,7 +172,7 @@ class FreeCashFlowTest(unittest.TestCase):
 
 class FinancialRatioUnitsTest(unittest.TestCase):
     def test_cne5_warmup_covariance_explicitly_names_factor_rows(self):
-        from src.res.factor.risk.cne5 import CALENDAR, TuShareCNE5_Calculator
+        from src.res.risk.cne5 import CALENDAR, TuShareCNE5_Calculator
 
         model = TuShareCNE5_Calculator()
         factors = ['market', 'size']
@@ -200,7 +200,7 @@ class FinancialRatioUnitsTest(unittest.TestCase):
                 get.assert_called_once_with(field, 20261215)
 
     def test_cne5_market_leverage_converts_only_the_percentage(self):
-        from src.res.factor.risk.cne5 import DATAVENDOR, TuShareCNE5_Calculator
+        from src.res.risk.cne5 import DATAVENDOR, TuShareCNE5_Calculator
 
         model = object.__new__(TuShareCNE5_Calculator)
         ids = [1, 2, 3]

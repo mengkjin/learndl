@@ -5,11 +5,8 @@ from __future__ import annotations
 __all__ = [
     'Axis',
     'LabelParams',
-    'Quote',
     'LabelKey',
     'LABEL',
-    'MarketInputs',
-    'CURRENT',
     'return_label_scope',
     'risk_industry_labels',
     'return_labels',
@@ -25,7 +22,6 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import Base
-from src.res.portfolio.construction.market_inputs import CURRENT, MarketInputs, Quote
 
 Axis: TypeAlias = Sequence[int] | np.ndarray
 LabelParams: TypeAlias = tuple[int, int, Base.lit.ReturnType]

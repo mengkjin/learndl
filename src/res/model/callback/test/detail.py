@@ -8,7 +8,6 @@ from typing import Any , Literal , TypeAlias, TYPE_CHECKING
 
 from contextlib import ExitStack
 from pathlib import Path
-from src.shared.lazy_exports import lazy_exports
 from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
 
 from src.data.loader.trade_data import delisted_price_grace
@@ -23,13 +22,6 @@ from src.res.model.evaluation.report_saving import save_report
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from src.res.factor.core.classes.stock_factor import StockFactor
-    from src.res.factor.api import FactorTestAPI as FactorTestAPI
-
-# Preserve old report scripts and patch targets without loading research on import.
-__getattr__, __dir__, _compat = lazy_exports(globals(), {
-    'src.res.factor.api': ('FactorTestAPI',),
-    'src.res.factor.core.classes.stock_factor': ('StockFactor',),
-})
 
 __all__ = [
     'DetailedAlphaAnalysis', 'FactorChoice',

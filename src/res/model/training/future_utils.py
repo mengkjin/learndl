@@ -8,8 +8,8 @@ __all__ = ['FutureUtils']
 class FutureUtils:
     @classmethod
     def model(cls , trainer_or_config):
-        from src.res.model.prediction.predictor_model import PredictorModel
-        return PredictorModel.initialize(trainer_or_config)
+        from src.res.model.prediction.module.module_selector import build_predictor
+        return build_predictor(trainer_or_config, {})
     @classmethod
     def callback(cls , trainer_or_config):
         from src.res.model.callback import ConsolidateCallBack

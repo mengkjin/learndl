@@ -11,7 +11,7 @@ import re
 
 from src.res.algo import AlgoModule
 from src.res.model.core.model_path import ModelPath, PredictorPath
-from src.res.model.lifecycle.schedule_resume import validate_saved_configs
+from src.res.model.config.saved_runs import validate_saved_configs
 
 _REFERENCE = re.compile(
     r'(?:(st)@)?(?:(nn|boost)@)?([A-Za-z][A-Za-z0-9_]*)@'
@@ -47,8 +47,8 @@ def model_source_path(reference: str) -> PredictorPath:
 def validate_model_source_path(model: ModelPath, reference: str, number: int, submodel: str, *,
                                hidden: bool = False) -> PredictorPath:
     """Validate configuration and checkpoints at an already selected active directory."""
-    from src.res.model.lifecycle.manager import ModelLifecycle
-    model = ModelLifecycle.approved_path(model)
+    from src.res.model.lifecycle.state import LifecycleState
+    model = LifecycleState.approved_path(model)
     if not model.base.is_dir():
         raise FileNotFoundError(f'Model source {reference}: training directory does not exist: {model.base}')
     validate_saved_configs(model)
@@ -58,7 +58,7 @@ def validate_model_source_path(model: ModelPath, reference: str, number: int, su
         raise FileNotFoundError(f'Model source {reference}: model number {number} has no saved model dates: {archive}')
     checkpoints = ['state_dict.pt' if model.module_type == 'nn' else 'boost_dict.pt']
     if hidden and model.module_type == 'nn':
-        from src.res.model.config.config import get_config_dict
+        from src.res.model.config.parameter_input import get_config_dict
 
         saved = get_config_dict(model.conf_file('model'))
         if saved.get('model.module.nn.boost_head'):

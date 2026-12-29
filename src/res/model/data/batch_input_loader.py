@@ -5,13 +5,17 @@ from __future__ import annotations
 import numpy as np
 from dataclasses import dataclass
 from tqdm import tqdm
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
 from collections.abc import Sequence
+
+if TYPE_CHECKING:
+    from .data_module import DataModule
 
 from src.proj import Proj , Base , Dates
 from src.res.model.core.batch import BatchInput
 
-__all__ = ['BatchInputLoader' , 'DataloaderParam']
+__all__ = ['BatchTransfer', 'BatchInputLoader' , 'DataloaderParam']
 
 @dataclass
 class DataloaderParam:
@@ -46,15 +50,18 @@ class DataloaderParam:
             match_attrs.append('model_date')
         return all([getattr(self , attr) == getattr(other , attr) for attr in match_attrs])
 
+class BatchTransfer:
+    """Mark the data owner responsible for all three batch transfer hooks."""
+
+
 class BatchInputLoader:
     """wrap loader to impletement DataModule Callbacks"""
     def __init__(
-        self , raw_loader : Sequence[BatchInput] , data_module ,
+        self , raw_loader : Sequence[BatchInput] , data_module: DataModule ,
         exclude_dates = None , include_dates = None , tqdm = True ,
         desc : str | None = None
     ) -> None:
-        from src.res.model.data.data_module import DataModule
-        assert isinstance(data_module , DataModule) , f'data_module must be an instance of BaseDataModule, but got {type(data_module)}'
+        assert isinstance(data_module , BatchTransfer) , f'data_module must be an instance of BaseDataModule, but got {type(data_module)}'
         self.loader      = raw_loader
         self.data_module = data_module
         self.tqdm        = tqdm

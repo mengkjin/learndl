@@ -4,7 +4,7 @@
 
 ## 模块
 
-- [项目目录与依赖边界](architecture.md)记录代码归属、[按日信号与组合](architecture.md#按日信号与组合)、[模型分包](architecture.md#模型分包)和路径兼容约定。
+- [项目目录与依赖边界](architecture.md)记录代码归属、[按日信号与组合](architecture.md#按日信号与组合)、[模型分包](architecture.md#模型分包)和[旧导入迁移表](architecture.md#研究模块与中间数据)。
 - [异地服务器管理验收基线](references/remote_management_baseline.md)记录阶段回归与灾备范围。
 
 - [项目基础设施](modules/project_infra.md)与 [终端启动](modules/shell_opener.md)

@@ -1,22 +1,11 @@
 """Read database keys as DataBlocks or pandas frames."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pandas as pd
 
 from src.data.util import DataBlock
 from src.proj import Base, DB
-from src.shared.lazy_exports import lazy_exports
-
-if TYPE_CHECKING:
-    from src.res.factor.loader.blocks import FactorCategory1Loader, FactorLoader
-
-# Preserve the original entry points without importing research for raw table reads.
-__getattr__, __dir__, _ = lazy_exports(globals(), {
-    'src.res.factor.loader.blocks': ('FactorLoader', 'FactorCategory1Loader'),
-})
-__all__ = ['BlockLoader', 'FrameLoader', 'FactorLoader', 'FactorCategory1Loader']
+__all__ = ['BlockLoader', 'FrameLoader']
 
 
 class BlockLoader(Base.BoundLogger):

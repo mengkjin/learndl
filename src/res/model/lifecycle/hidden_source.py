@@ -125,9 +125,9 @@ def check_retired(model: ModelPath, *, phase: str, build: str | None = None) -> 
 
 def retire_hidden_build(model: ModelPath, fingerprint: str, reason: str) -> None:
     """Retire one identified build while preserving all its historical artifacts."""
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import LifecycleState
 
-    manager = ModelLifecycle(model.base)
+    manager = LifecycleState(model.base)
     with manager.lock(existing_only=True):
         if _build(model.base).get('fingerprint') != fingerprint or not reason.strip():
             raise ValueError('Retirement requires the current build fingerprint and a reason')
@@ -372,7 +372,7 @@ def persist_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *,
 @contextmanager
 def hold_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *, phase: str) -> Iterator[None]:
     """Hold source lifecycle locks and verify identity after acquiring them."""
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import LifecycleState
 
     if not sources:
         yield
@@ -390,7 +390,7 @@ def hold_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *, ph
             locks.callback(_reading.reset, token)
         for base, (index, source) in sorted(paths.items()):
             try:
-                locks.enter_context(ModelLifecycle(real_tree(base / '.lifecycle.lock').parent).lock(existing_only=True))
+                locks.enter_context(LifecycleState(real_tree(base / '.lifecycle.lock').parent).lock(existing_only=True))
             except LockException as exc:
                 raise HiddenSourceError(HiddenSourceIssue(
                     'busy', model.full_name, downstream, phase, f'Source is locked: {base}', 'Retry when available',
@@ -407,7 +407,7 @@ def hold_hidden_sources(model: ModelPath, sources: Sequence[HiddenSource], *, ph
                     'Resolve the fixed build again', source.binding['reference'], index,
                     expected=source.binding['build'], observed=actual))
             check_retired(ModelPath(base), phase=phase, build=actual['fingerprint'])
-            ModelLifecycle.approved_path(source.path)
+            LifecycleState.approved_path(source.path)
         yield
 
 
@@ -425,9 +425,9 @@ def inspect_hidden_sources(model: ModelPath, references: Sequence[str]) -> dict:
 def adopt_hidden_sources(model: ModelPath, references: Sequence[str], downstream: str,
                          builds: Sequence[dict[str, str]], evidence: Mapping[str, str]) -> None:
     """Backfill a proven historical binding without rewriting any historical node."""
-    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import LifecycleState
 
-    manager = ModelLifecycle(model.base)
+    manager = LifecycleState(model.base)
     with manager.lock(existing_only=True):
         if _build(model.base).get('fingerprint') != downstream or not references:
             raise ValueError('Historical migration requires the exact downstream build and saved hidden inputs')

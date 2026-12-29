@@ -20,9 +20,9 @@ from src.data.preprocess.factor_sequence.bundle import build, load, audit
 from src.data.preprocess.factor_sequence.processors import PrePro_factorperf, load_block
 from src.res.algo.nn.model.factor_sequence import MODELS as ALL_MODELS
 from src.res.model.experiment.factor_sequence.schedule_training import variants
-from src.res.model.runtime.data.operations import DataOperator
-from src.res.model.runtime.data.module_data import ModuleData
-from src.res.model.runtime.data.data_module import DataModule
+from src.res.model.data.operations import DataOperator
+from src.res.model.data.module_data import ModuleData
+from src.res.model.data.data_module import DataModule
 
 MODELS = {key: ALL_MODELS[key] for key, _ in variants()}
 
@@ -238,7 +238,7 @@ class TransformTests(unittest.TestCase):
             with (
                 patch.object(PrePro_y, "load", autospec=True, return_value=y),
                 patch(
-                    "src.res.model.runtime.data.module_data.CALENDAR.range",
+                    "src.res.model.data.module_data.CALENDAR.range",
                     return_value=d["dates"],
                 ),
                 patch.object(PreProHistNorm, "load_keys") as norms,
@@ -354,7 +354,7 @@ class ModelTests(unittest.TestCase):
             train_overrides,
             purged_split,
         )
-        from src.res.model.runtime.config.config import ModelConfig
+        from src.res.model.config.config import ModelConfig
 
         split = {"train": [20230103], "valid": [20240103], "test": [20250103]}
         config = ModelConfig(
@@ -371,7 +371,7 @@ class ModelTests(unittest.TestCase):
             config.Param["train.factor_sequence.train_dates"], split["train"]
         )
         self.assertEqual(config.Param["train.criterion.loss"], {"mse": {}})
-        from src.res.model.runtime.trainer.optimizer import Optimizer
+        from src.res.model.training.optimizer import Optimizer
 
         self.assertEqual(
             config.trainer_scheduler,
@@ -412,7 +412,7 @@ class ModelTests(unittest.TestCase):
         self.assertLess(max(result["valid"]) + 11, min(result["test"]))
 
     def test_shared_batch_integrity_and_optimizer(self):
-        from src.res.model.runtime.core.batch import BatchInput
+        from src.res.model.core.batch import BatchInput
 
         batch = BatchInput(
             self.x,

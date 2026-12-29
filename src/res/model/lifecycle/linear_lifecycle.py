@@ -10,7 +10,7 @@ from src.proj import PATH
 
 
 def prepare_linear_run(config):
-    from src.res.model.config.config import get_config_dict
+    from src.res.model.config.parameter_input import get_config_dict
     from src.res.model.prediction.final_source import FinalSource, final_weights
     weights = final_weights(config.input_final_weights, len(config.input_final_types))
     period = f'{config.beg_date}..{config.end_date}'

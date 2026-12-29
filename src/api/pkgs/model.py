@@ -4,28 +4,7 @@ API for model operations of this project.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from src.shared.lazy_exports import lazy_exports
 from src.proj.util.script.result import ScriptResult
-
-if TYPE_CHECKING:
-    from src.res.model.training.trainer import ModelTrainer as ModelTrainer
-
-# Some scripts historically imported the implementation classes through this module.
-__getattr__, __dir__, _legacy_exports = lazy_exports(
-    globals(),
-    {
-        'src.res.model.training': ('ModelTrainer',),
-        'src.res.model.evaluation': ('ModelTestor', 'ModelPortfolioBuilder'),
-        'src.res.model.prediction': ('ArchivedPredictorModel',),
-        'src.res.model.core': ('ModelPath',),
-        'src.data': ('PreProcessorTask',),
-        'src.proj': ('PATH', 'Logger', 'Proj'),
-        'src.proj.util.filesys.ttl_cache': ('DiskTTLCache',),
-        'src.ops.tasks.update_records': ('wrap_update',),
-    },
-)
 
 __all__ = ['ModelAPI']
 class ModelAPI:
@@ -284,7 +263,7 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
-        from src.data import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
 
         PreProcessorTask.update(frame='predict' , confirm = False)
 
@@ -303,7 +282,7 @@ class ModelAPI:
           execution_time: short
           memory_usage: medium
         """
-        from src.data import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
 
         PreProcessorTask.update(frame='fit' , confirm = False)
 
@@ -325,7 +304,7 @@ class ModelAPI:
           execution_time: long
           memory_usage: high
         """
-        from src.data import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
 
         if confirm:
             from src.api.cli.ask import AskFor

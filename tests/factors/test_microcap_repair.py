@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from src.data.maintenance import repair_microcap as repair
+from src.ops.maintenance_jobs import repair_microcap as repair
 from src.data.util.prices import adjusted as adjprice
 
 __all__ = ["MicrocapRepairTest"]

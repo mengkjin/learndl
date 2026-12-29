@@ -5,12 +5,14 @@ from __future__ import annotations
 import pandas as pd
 
 from src.proj import Base
-from src.res.factor.core import StockFactor
-from src.res.factor.fmp import PortfolioGroupBuilder
+from src.res.factor.core.classes.stock_factor import StockFactor
+from src.res.factor.core.classes.alpha_source import AlphaComponent
+from src.res.portfolio.construction import PortfolioGroupBuilder
 from src.res.portfolio.analytics.plot.top_pf import Plotter
 from src.res.portfolio.analytics import top_pf as Stat
 
-from .test_basics import BaseFactorAnalyticCalculator , BaseFactorAnalyticTest
+from src.res.portfolio.analytics.calculator import AnalyticCalculator
+from .test_basics import BaseFactorAnalyticTest
 
 test_type = Base.TestType.T50
 plotter = Plotter(test_type.title())
@@ -20,7 +22,7 @@ __all__ = [
     'T50FMPTest', 'test_type', 'plotter',
 ]
 
-class T50Calc(BaseFactorAnalyticCalculator):
+class T50Calc(AnalyticCalculator):
     TEST_TYPE = test_type
     DEFAULT_BENCHMARKS = 'defaults'
 
@@ -95,6 +97,7 @@ class T50FMPTest(BaseFactorAnalyticTest):
         self.update_kwargs()
         from src.res.portfolio.construction.generator_array import run_generator
         builder_kwargs = self.kwargs.copy()
+        builder_kwargs.setdefault('alpha_source', AlphaComponent)
         backend = builder_kwargs.pop('t50_backend', 'auto')
         generic_backend = builder_kwargs.pop('generator_backend', None)
         prepared_root = builder_kwargs.pop('prepared_market_root', None)

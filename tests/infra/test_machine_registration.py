@@ -126,7 +126,7 @@ from src.proj.db.interface.db_path import DBPath
 
 calendar = pd.DataFrame({'calendar': [20240102, 20240103], 'trade': [1, 1]})
 Save.df(calendar, DBPath.PathExact('information', 'calendar'))
-from src.res.factor.core.agency.portfolio_accountant import PortfolioAccountManager
+from src.res.portfolio.analytics.accounts import PortfolioAccountManager
 
 account_dir = PATH.fmp_acc / 'first portfolio'
 manager = PortfolioAccountManager(account_dir).load_dir()

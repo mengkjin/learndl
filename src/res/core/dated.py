@@ -6,7 +6,7 @@ from typing import Generic, Protocol, Self, TypeVar
 
 from src.proj import Base, Dates
 
-__all__ = ['DatedModel', 'GeneralModel']
+__all__ = ['DatedModel']
 
 
 class _Daily(Protocol):
@@ -99,6 +99,3 @@ class DatedModel(Generic[_T]):
         new = self.copy()
         new.models = {d: self.models[d] for d in Dates(dates) if d in self.models}
         return new
-
-
-GeneralModel = DatedModel

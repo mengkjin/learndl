@@ -65,10 +65,10 @@ def inventory(context, *, details=False):
     from src.proj import MACHINE
     from src.res.model.core.model_path import source_models
 
-    from .tickets import TicketStore
+    from .ticket_status import TicketStatus
 
     views = model_views(context.state)
-    status = TicketStore(context.config).status_by_build()
+    status = TicketStatus(context.config).status_by_build()
     rows = {}
 
     def add(host, origin, name, build, path, archived, external, preview_only=False):

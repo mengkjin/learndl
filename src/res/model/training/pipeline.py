@@ -96,14 +96,17 @@ from __future__ import annotations
 
 from abc import ABC , ABCMeta
 from functools import cached_property
-from typing import Any
+from typing import Any, TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from .base_trainer import BaseTrainer
 
 from src.proj import Logger , Base
 from src.res.model.config.config import ModelConfig
 from src.res.model.core.batch import BatchOutput, BatchInput
-from .future_utils import FutureUtils
+from src.res.model.bindings import factories
 
-__all__ = ['BasePipeline' , 'TrainerPipeline']
+__all__ = ['BasePipeline' , 'TrainerPipeline', 'TrainerBinding']
 
 def _hook_defining_class(obj, hook: str) -> type | None:
     for cls in type(obj).__mro__:
@@ -204,6 +207,10 @@ class _PipelineMeta(ABCMeta):
             Logger.warning(f'{new_cls.__name__} defines placeholder names for hooks: {placeholder_names}')
         return new_cls
 
+class TrainerBinding:
+    """Marker for the trainer that owns the pipeline components."""
+
+
 class BasePipeline(_Pipeline, Base.BoundLogger, Base.CacheProps, metaclass=_PipelineMeta):
     """Base class for all model pipelines , e.g. trainer, predictor, data module, etc."""
     def __init__(self , * , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs):
@@ -257,8 +264,7 @@ class TrainerPipeline(BasePipeline):
 
     def bound_with_trainer(self , trainer):
         self.reset()
-        from src.res.model.training.base_trainer import BaseTrainer
-        assert isinstance(trainer , BaseTrainer) , f'trainer must be an instance of BaseTrainer, but got {type(trainer)}'
+        assert isinstance(trainer , TrainerBinding) , f'trainer must be an instance of BaseTrainer, but got {type(trainer)}'
         self._trainer = trainer
         return self
 
@@ -272,12 +278,11 @@ class TrainerPipeline(BasePipeline):
 
     @property
     def trainer(self):
-        from src.res.model.training.base_trainer import BaseTrainer
         if not self.bounded_with_trainer:
             raise ValueError('Trainer is not bound')
         else:
-            assert isinstance(self._trainer , BaseTrainer) , f'trainer must be an instance of BaseTrainer, but got {type(self._trainer)}'
-        return self._trainer
+            assert isinstance(self._trainer , TrainerBinding) , f'trainer must be an instance of BaseTrainer, but got {type(self._trainer)}'
+        return cast("BaseTrainer", self._trainer)
 
     @property
     def config(self) -> ModelConfig:
@@ -286,7 +291,7 @@ class TrainerPipeline(BasePipeline):
         return config
 
     def get_config_bound_util(self , name : str) -> Any:
-        return self.cached_properties.query('config_bound_utils' , name , lambda: FutureUtils.get_util(name , self.config))
+        return self.cached_properties.query('config_bound_utils' , name , lambda: factories.component(name, self.config))
 
     @property
     def model(self):

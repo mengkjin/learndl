@@ -6,25 +6,24 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import shutil
-from copy import deepcopy
 from datetime import datetime , timedelta
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from src.shared.class_property import class_property
+from src.res.model.bindings import factories
 from src.shared.file_ops import real_tree
-from src.ops.artifact_exchange.production import saved as publish_saved
 from src.proj import PATH , DB , CALENDAR , Const , Logger , Base , Save , Load , Dates
 from src.proj.core import as_int_array
-from src.proj.bases import ModuleType
 
-from .basic import parse_model_input , combine_full_name , is_null_module_type
+from .basic import combine_full_name
 from .model_file import ModelFile
+from .directory import ModelDirectory
 
 __all__ = ['ModelPath' , 'PredictorPath', 'source_models']
 
-class ModelPath:
+class ModelPath(ModelDirectory):
     """
     model path
     access stored model in learndl/models
@@ -40,82 +39,6 @@ class ModelPath:
         index: optional, model index
 
     """
-    def __init__(self , model_input : str | Base.strPath | ModelPath | None , **kwargs) -> None:
-        super().__init__(**kwargs)
-
-        self.parse_input(model_input.base if isinstance(model_input , ModelPath) else model_input)
-
-    def __bool__(self):
-        return bool(self.full_name)
-    def __repr__(self) -> str:
-        return f'{self.__class__.__name__}(full_name={self.full_name})'
-    def __eq__(self , other : ModelPath):
-        return self.full_name == other.full_name
-
-    def parse_input(self , model_input : Base.strPath | None):
-        parsed_model_input = parse_model_input(model_input)
-        self.full_name : str = parsed_model_input.pop('full_name')
-        self.full_name_kwargs : dict[str,Any] = parsed_model_input
-        assert self.full_name_kwargs['st'] in ['st' , ''] , f'st {self.full_name_kwargs['st']} is not valid'
-        if isinstance(model_input , Path):
-            assert model_input == self.base , f'model_input {model_input} is not the same as base {self.base} , should adjust mannually'
-
-    def copy(self) -> ModelPath:
-        return deepcopy(self)
-
-    @property
-    def is_short_test(self) -> bool:
-        return self.full_name_kwargs['st'] == 'st'
-    @property
-    def is_null_model(self) -> bool:
-        return bool(self) and is_null_module_type(self.module_type)
-    @property
-    def requires_fit(self) -> bool:
-        """Execution capability, independent of null-model naming/config semantics."""
-        return self.module_type in ('nn', 'boost')
-    @property
-    def module_type(self) -> ModuleType:
-        return ModuleType(self.full_name_kwargs['module_type'])
-    @property
-    def model_module(self) -> str:
-        return self.full_name_kwargs['module_name']
-    @property
-    def full_module_name(self) -> str:
-        return f'{self.module_type}@{self.model_module}' if self else ''
-    @property
-    def model_clean_name(self) -> str:
-        return self.full_name_kwargs['model_clean_name']
-    @property
-    def model_name(self) -> str:
-        return f'{self.model_clean_name}@{self.model_name_index}' if self.model_name_index > 1 else self.model_clean_name
-    @property
-    def model_name_index(self) -> int:
-        index_str = self.full_name_kwargs['model_name_index']
-        if index_str:
-            index = int(index_str)
-            assert index >= 2 , f'model_name_index {index} must be greater than or equal to 2'
-        else:
-            index = 1
-        return index
-    @property
-    def base(self) -> Path:
-        if self.full_name == '':
-            return Path('')
-        if self.is_short_test:
-            return PATH.model_st / self.full_name.removeprefix('st@')
-        else:
-            match self.module_type:
-                case 'nn':
-                    return PATH.model_nn / f'{self.model_module}@{self.model_name}'
-                case 'boost':
-                    return PATH.model_boost / f'{self.model_module}@{self.model_name}'
-                case 'linear':
-                    return PATH.model_linear / self.model_clean_name
-                case 'factor':
-                    return PATH.model_factor / self.model_module
-                case _:
-                    raise ValueError(f'Invalid module type [{self.module_type}]')
-
     @property
     def relative_base(self) -> str:
         return str(self.base.relative_to(PATH.model))
@@ -234,11 +157,11 @@ class ModelPath:
             return new_model_path
 
     def rename(self , new_clean_name : str , new_index : int = 1):
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
 
         if not self.base.is_dir():
             return self._rename(new_clean_name, new_index)
-        with ModelLifecycle(self.base).lock(existing_only=True):
+        with LifecycleState(self.base).lock(existing_only=True):
             return self._rename(new_clean_name, new_index)
 
     def _rename(self, new_clean_name: str, new_index: int):
@@ -274,11 +197,11 @@ class ModelPath:
     def clear_model_path(self):
         """Preserve published results and start a new build on the next fit."""
         from src.res.model.identity.model_identity import preserve_build
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
 
         from src.ops.scheduling.model_dependency_changes import dependency_change
 
-        with ModelLifecycle(self.base).lock(), dependency_change(self.base):
+        with LifecycleState(self.base).lock(), dependency_change(self.base):
             if self.is_resumable and not self.is_short_test:
                 Logger.error(f'{self} is resumable and not a short test model, cannot clear , you have to delete it manually')
                 return
@@ -350,8 +273,7 @@ class ModelPath:
 
     def load_config(self):
         """load model config"""
-        from src.res.model.config.config import ModelConfig
-        return ModelConfig(self.base , stage = 0 , resume = 1)
+        return factories.load_config(self.base)
     def next_model_date(self):
         """next model date to train"""
         from src.proj import CALENDAR
@@ -359,9 +281,9 @@ class ModelPath:
         return CALENDAR.td(self.model_dates[-1] , config.interval).as_int()
     def collect_model_archives(self , start_model_date : int = -1 , end_model_date : int = 99991231) -> list[Path]:
         """collect model archive paths"""
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
         return ([p for _,_,_,p in self.iter_model_archives(start_model_date , end_model_date)]
-                + ModelLifecycle(self.base).portable_files())
+                + LifecycleState(self.base).portable_files())
 
     def log_operation(self , operation : str | None = None):
         if operation is None or not self:
@@ -391,28 +313,8 @@ class ModelPath:
         return last_time , time_elapsed , skip
 
     def move_to_archive(self):
-        """move model to archive"""
-        from src.res.model.lifecycle.manager import ModelLifecycle
-        from src.res.model.workflow.model_management.policy import check_downstream, check_references, check_restore
-        from src.shared.model_provenance import metadata_path, read_properties
-
-        source = self.base
-        assert source.is_dir(), f'{source} does not exist'
-        with ModelLifecycle(source).lock(existing_only=True):
-            fp = read_properties(metadata_path(source, 'property.jsonl')).get('build', {}).get('fingerprint', '')
-            check_references(self.full_name, fp)
-            if fp:
-                check_restore(source, fp)
-            check_downstream(self.full_name, fp)
-            self.log_operation('move_to_archive')
-            target = PATH.model_archive.joinpath(f'{self.full_name}.{datetime.now().strftime("%Y%m%d%H%M%S")}')
-            assert not target.exists(), f'{target} already exists'
-            from src.ops.scheduling.model_dependency_changes import dependency_change
-
-            with dependency_change(source):
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(source, target)
-        Logger.success(f'{PATH.relative(source)} has been moved to archive {PATH.relative(target)}')
+        """Move this directory after the workflow verifies its dependencies."""
+        return factories.archive(self)
 
     def get_creation_time(self , all_resumables : bool = False):
         if all_resumables:
@@ -425,39 +327,10 @@ class ModelPath:
             return datetime.fromtimestamp(self.base.stat().st_ctime)
 
     @classmethod
-    def resume_from_archive(cls , start_with : str):
-        """
-        revert model from archive
-        full_name can be the full name of the model, or the full name of the model with the datetime suffix
-        """
-        candidates = [path for path in PATH.model_archive.glob('*')
-                      if path.is_dir() and path.name != 'build_packages' and path.name.startswith(start_with)
-                      and not (path / '.build-preview-only').exists()]
-        if not candidates:
-            Logger.alert1(f'No candidates found for {start_with}')
-            return None
-        if len(candidates) == 1:
-            source = candidates[0]
-        else:
-            Logger.alert1(f'Multiple ({len(candidates)}) candidates found for {start_with}, please choose one by yourself:')
-            for i , candidate in enumerate(candidates):
-                Logger.note(f'{i+1:02d}. {PATH.relative(candidate)}')
-            source = candidates[int(input(f'Which one to choose? (1-{len(candidates)}): ').strip()) - 1]
-        model_path = cls(source.name.split('.')[0])
-        model_path = model_path.with_new_index(model_path.find_new_index(folder_not_exist = True))
-        target = model_path.base
-        from src.ops.scheduling.model_dependency_changes import dependency_change
+    def resume_from_archive(cls, start_with: str):
+        """Restore a matching archive under the workflow's lifecycle guard."""
+        return factories.restore(cls, start_with)
 
-        from src.res.model.lifecycle.manager import ModelLifecycle
-        from src.res.model.workflow.model_management.policy import prepare_directory_restore
-
-        with ModelLifecycle(source).lock(existing_only=True), dependency_change(target):
-            prepare_directory_restore(source, model_path.full_name)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(source, target)
-        Logger.success(f'{PATH.relative(source)} has been reverted from archive {PATH.relative(target)}')
-        model_path.log_operation('resume_from_archive')
-        return model_path
 
 def source_models(root):
     """Yield complete identities and actual paths, including archived copies."""
@@ -515,8 +388,7 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         )
 
     def to_model(self):
-        from src.res.model.prediction.predictor import ArchivedPredictorModel
-        return ArchivedPredictorModel(self)
+        return factories.predictor()(self)
 
     @property
     def is_stored_strategy(self) -> bool:
@@ -573,6 +445,8 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = DB.save(df , 'pred' , self.pred_name , date , overwrite = overwrite ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1 , reason = reason)
         if saved and not self.is_short_test:
+            from src.ops.artifact_exchange.production import saved as publish_saved
+
             publish_saved(DB.path('pred' , self.pred_name , date))
 
     def load_pred(self , date : int , closest = False , **kwargs) -> pd.DataFrame:
@@ -591,6 +465,8 @@ class PredictorPath(ModelPath , Base.BoundLogger):
         saved = Save.df(df , path , overwrite = overwrite , prefix = 'Model FMP' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 1)
         if not self.is_short_test:
+            from src.ops.artifact_exchange.production import saved as publish_saved
+
             publish_saved(path , saved)
 
     def load_fmp(self , date : int , **kwargs) -> pd.DataFrame:
@@ -616,10 +492,10 @@ class PredictorPath(ModelPath , Base.BoundLogger):
                 name     = reg_dict['name']
                 num      = reg_dict['num']
                 submodel = reg_dict['submodel']
-                from src.res.model.lifecycle.manager import ModelLifecycle
+                from src.res.model.lifecycle.state import LifecycleState
                 selected = cls(name, num, submodel, pred_name=key)
                 try:
-                    paths.append(ModelLifecycle.approved_path(selected, registered=True))
+                    paths.append(LifecycleState.approved_path(selected, registered=True))
                 except ValueError as exc:
                     Logger.warning(str(exc))
         return paths

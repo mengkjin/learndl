@@ -3,16 +3,20 @@ Predictor recorder for trainer
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.res.model.config.config import ModelConfig
+    from .base_trainer import BaseTrainer
+
 import numpy as np
 import pandas as pd
 from functools import cached_property
 from pathlib import Path
 
 from src.proj import PATH , Const , CALENDAR , Save , Load , Base , Dates
-from src.res.model.config.config import ModelConfig
 from src.res.model.prediction.prediction_scores import evaluation_score_names
 from .pipeline import TrainerPipeline
-from .base_trainer import BaseTrainer
 
 __all__ = ['PredRecorder']
 class PredRecorder(TrainerPipeline):
@@ -356,10 +360,10 @@ class PredRecorder(TrainerPipeline):
             return
         new_preds = pd.concat(self.pred_dict.values(), ignore_index=True)
         self.save_preds(new_preds , self.model_date , self.model_num , append = True , async_save = True)
-        from src.ops.scheduling.model_update_notifications import completed_node
+        from src.res.model.training.context import current_context
 
         if not new_preds.empty:
-            completed_node('test', int(self.model_date), int(self.model_num))
+            current_context().completed_node('test', int(self.model_date), int(self.model_num))
         self.pred_dict.clear()
         self.updated_test_nodes.add(int(self.model_date))
 

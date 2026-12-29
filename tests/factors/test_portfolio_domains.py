@@ -1,10 +1,9 @@
-"""Check research domain isolation, old imports and portfolio semantics."""
+"""Check research domain isolation and portfolio semantics."""
 from __future__ import annotations
 
 import subprocess
 import sys
 import unittest
-from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +11,6 @@ import numpy as np
 import pandas as pd
 
 from src.res.portfolio import Port, Portfolio
-from src.res.universe import Universe
 
 __all__ = ['PortfolioDomainTest']
 
@@ -34,30 +32,23 @@ for name in ('src.res.factor', 'src.res.model', 'src.res.derived', 'src.data.upd
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_legacy_module_state_and_exports_are_shared(self):
-        for group, domain, modules in (
-            ('classes', 'portfolio', ('port', 'portfolio', 'benchmark')),
-            ('agency', 'portfolio', ('portfolio_conditioner',)),
-            ('classes', 'universe', ('universe', 'prepared_universe')),
-        ):
-            for name in modules:
-                legacy = import_module(f'src.res.factor.core.{group}.{name}')
-                current = import_module(f'src.res.{domain}.{name}')
-                self.assertIs(legacy, current)
-        from src.res.factor import core
-        from src.res.portfolio import PortfolioAccountant, PortfolioAccount
-        from src.res.portfolio.stats import eval_drawdown
-        self.assertIs(core.Port, Port)
-        self.assertIs(core.Universe, Universe)
-        self.assertIs(core.PortfolioAccount, PortfolioAccount)
-        self.assertIs(core.PortfolioAccountant, PortfolioAccountant)
-        self.assertIs(core.stats.eval_drawdown, eval_drawdown)
+    def test_accounts_read_from_portfolios_and_keep_frame_inputs(self):
+        from src.res.portfolio import PortfolioAccount
+
+        owner = Portfolio('positions').activate_accountant()
+        owner.account.input = [0.02, -0.01]
+        account = PortfolioAccount(owner)
+        self.assertEqual(account.config, owner.account.config)
+        pd.testing.assert_frame_equal(account.df, owner.account.df)
+        frame = owner.account.df.assign(account='cash')
+        actual = PortfolioAccount(frame).df
+        self.assertEqual(actual.loc[actual.model_date >= 0, 'account'].tolist(), ['cash'])
 
     def test_position_return_and_drift_use_security_keys(self):
         weights = pd.DataFrame({'secid': [1, 2, 1, 3], 'weight': [.2, .4, .4, 0.]})
         port = Port(weights, date=20240103)
         quotes = pd.DataFrame({'secid': [2, 1], 'ret': [-.1, .2]})
-        with patch('src.res.factor.core.classes.port.DATAVENDOR') as market:
+        with patch('src.res.portfolio.port.DATAVENDOR') as market:
             market.td.side_effect = int
             market.get_quote_ret.return_value = quotes
             self.assertAlmostEqual(port.fut_ret(20240104), .08)

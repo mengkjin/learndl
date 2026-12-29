@@ -9,10 +9,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from src.data.util.prices import adjusted as adjprice
-from src.data.update.custom import custom_index
+from src.res.derived import custom_index
 from src.data.loader.trade_data import TradeDataAccess
 from src.data.loader.data_vendor import DataVendor
-from src.data.maintenance.repair_microcap import check_prices
+from src.ops.maintenance_jobs.repair_microcap import check_prices
 
 __all__ = ['AdjpriceCoverageTest']
 
@@ -54,8 +54,8 @@ class AdjpriceCoverageTest(unittest.TestCase):
 
     def test_index_projection_drops_inactive_members_before_requesting_returns(self):
         from src.proj import Dates
-        from src.res.factor.core.classes.benchmark import Benchmark
-        from src.res.factor.core.classes.port import Port
+        from src.res.portfolio.portfolio import Benchmark
+        from src.res.portfolio.port import Port
 
         base = pd.DataFrame({'secid': [600270, 2], 'weight': [.25, .75]})
         desc = pd.DataFrame({'secid': [600270, 2], 'list_dt': [20001228, 20000101],
@@ -68,7 +68,7 @@ class AdjpriceCoverageTest(unittest.TestCase):
                 return port
             return port.with_date(date)
 
-        with (patch('src.res.factor.core.classes.benchmark.cached_listing_description', return_value=desc),
+        with (patch('src.res.portfolio.portfolio.cached_listing_description', return_value=desc),
               patch.object(adjprice.DB, 'dates', return_value=Dates(20181227)),
               patch.object(adjprice.DB, 'load', return_value=base),
               patch.object(adjprice.DB, 'save'), patch.object(Port, 'evolve_to_date', evolve),
@@ -86,7 +86,7 @@ class AdjpriceCoverageTest(unittest.TestCase):
     def test_index_projection_persists_explicit_keys_after_weight_sorting(self):
         from src.proj import DB
         from src.proj.db.interface.db_path import DBPath
-        from src.res.factor.core.classes import benchmark, port
+        from src.res.portfolio import portfolio as benchmark, port
 
         source_date, target_date = 20260105, 20260106
         original = pd.DataFrame({'secid': [1, 2], 'weight': [.5, .5]})

@@ -82,6 +82,7 @@
     - src/res/derived/
     - src/data/transform/
     - src/api/pkgs/custom.py
+    - src/api/pkgs/preprocess.py
     - tests/infra/test_research_boundaries.py
     - tests/infra/test_research_split.py
     - tests/factors/test_construction_boundaries.py
@@ -265,6 +266,15 @@
     - src/ops/maintenance_logs.py
     - src/ops/scheduling/data_maintenance.py
     - tests/data/test_free_cash_flow.py
+
+- doc: src/res/universe/prepared_universe.md
+  sources:
+    - src/res/universe/
+    - tests/factors/test_prepared_universe.py
+
+- doc: src/res/portfolio/optimizer/read_me.md
+  sources:
+    - src/res/portfolio/optimizer/
 
 - doc: src/res/portfolio/construction/generator_array.md
   sources:
@@ -596,6 +606,10 @@
 
 - doc: doc/workflows/training_run.md
   sources:
+    - src/res/model/training/context.py
+    - src/res/model/composition.py
+    - src/ops/scheduling/training_context.py
+    - tests/models/test_training_context.py
     - src/res/model/data/data_module.py
     - src/res/model/data/jepa.py
     - src/ops/worklist_analysis.py

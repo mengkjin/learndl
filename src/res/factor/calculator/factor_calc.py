@@ -631,12 +631,6 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
         return factor
 
     @classmethod
-    def FullTest(cls , start : int | None = 20170101 , end : int | None = None , **kwargs):
-        """full test of factor values of a given date range"""
-        from ._compat import test_stored_factor
-        test_stored_factor(cls, start, end, **kwargs)
-
-    @classmethod
     def update_all(cls , start : int | None = None , end : int | None = None , overwrite = False , * , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 1) -> None:
         """update factor data and stats of a given date"""
         calc = cls(indent = indent , vb_level = vb_level)

@@ -13,12 +13,12 @@ from src.proj import PATH
 from src.data.preprocess import PrePros
 from src.data.preprocess.core import PreProcessor
 from src.data.preprocess.processors import PrePro_y, PrePro_y_lag0
-from src.data.preprocess.task import DATASET_FIT, DATASET_PREDICT
-from src.res.model.runtime.label_spec import LabelSpec, parse_labels
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.data.module_data import ModuleData
-from src.res.model.runtime.data.data_module import DataModule
-from src.res.model.runtime.data.operations import DataOperator
+from src.api.pkgs.preprocess import DATASET_FIT, DATASET_PREDICT
+from src.res.model.config.label_spec import LabelSpec, parse_labels
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.module_data import ModuleData
+from src.res.model.data.data_module import DataModule
+from src.res.model.data.operations import DataOperator
 
 DATES = np.array([20240102, 20240103, 20240104])
 
@@ -34,7 +34,7 @@ class LabelSourceTest(TestCase):
         data = ModuleData.initialize(['day'], labels, vb_level='never', **kwargs)
         with ExitStack() as stack:
             stack.enter_context(patch.object(ModuleData, 'target_start_end', return_value=(DATES[0], DATES[-1])))
-            stack.enter_context(patch('src.res.model.runtime.data.module_data.CALENDAR.range', return_value=DATES))
+            stack.enter_context(patch('src.res.model.data.module_data.CALENDAR.range', return_value=DATES))
             stack.enter_context(patch.object(ModuleData, '_load_norms'))
             loader = stack.enter_context(patch.object(data, 'load_one', side_effect=lambda key, **kw: sources[key].copy()))
             data.load()
@@ -110,16 +110,16 @@ class LabelSourceTest(TestCase):
         with patch.object(DataBlock, 'max_data_date', return_value=20240104) as maximum:
             self.assertEqual(data.target_start_end(), (20070101, 20240104))
             maximum.assert_called_once_with('y_lag0', 'fit')
-        with patch.object(DataBlock, 'max_data_date', return_value=None), patch('src.res.model.runtime.data.module_data.CALENDAR.updated', return_value=20240105):
+        with patch.object(DataBlock, 'max_data_date', return_value=None), patch('src.res.model.data.module_data.CALENDAR.updated', return_value=20240105):
             self.assertEqual(data.target_start_end()[1], 20240105)
-        with patch.object(DataBlock, 'min_data_date', side_effect=lambda key, frame: {'y': 20200102, 'y_lag0': 20190102, 'day': 20190603}[key]), patch('src.res.model.runtime.data.module_data.CALENDAR.td', side_effect=lambda date, **kw: SimpleNamespace(as_int=lambda: date)):
+        with patch.object(DataBlock, 'min_data_date', side_effect=lambda key, frame: {'y': 20200102, 'y_lag0': 20190102, 'day': 20190603}[key]), patch('src.res.model.data.module_data.CALENDAR.td', side_effect=lambda date, **kw: SimpleNamespace(as_int=lambda: date)):
             self.assertEqual(ModuleData.min_data_date(['day'], y_labels=['a', 'y_lag0@a']), 20190603)
 
     def test_fill_zero_only_in_source_coverage(self):
         op = DataOperator(Mock(spec=ModelConfig))
         coverage = torch.tensor([[[True, False]], [[False, True]]])
         y = torch.full((2, 1, 2), torch.nan)
-        with patch('src.res.model.runtime.data.operations.CALENDAR.td', side_effect=lambda date, lag=None: _Date(date)), patch('src.data.loader.RISK.get_res', return_value=pd.DataFrame({'secid': [1, 2]})):
+        with patch('src.res.model.data.operations.CALENDAR.td', side_effect=lambda date, lag=None: _Date(date)), patch('src.data.loader.RISK.get_res', return_value=pd.DataFrame({'secid': [1, 2]})):
             filled = op.fill_y_zero_no_trade(y, DATES[:1], np.array([1, 2]), ['std_lag1_10', 'y_lag0@std_lag0_10'], coverage)
         self.assertEqual(filled[0, 0, 0], 0)
         self.assertEqual(filled[1, 0, 1], 0)

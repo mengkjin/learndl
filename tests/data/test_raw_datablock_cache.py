@@ -11,7 +11,7 @@ import polars as pl
 
 from src.data.containers import data_block
 from src.data.containers.data_block import DataBlock
-from src.data.update.custom import week_rank_loser
+from src.res.derived import week_rank_loser
 
 
 class RawQuoteCacheTest(TestCase):

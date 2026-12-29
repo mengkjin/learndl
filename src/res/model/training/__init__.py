@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from src.shared.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from .context import TrainingContext as TrainingContext
     from src.res.model.training.pipeline import (
         BasePipeline as BasePipeline,
         TrainerPipeline as TrainerPipeline,
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     )
 
 __getattr__, __dir__, __all__ = lazy_exports(globals(), {
+    '.context': ('TrainingContext',),
     'src.res.model.training.pipeline': ('BasePipeline', 'TrainerPipeline'),
     'src.res.model.training.optimizer': ('Optimizer',),
     'src.res.model.training.status': ('EpochEvent', 'EpochRecord', 'FittingEpochs', 'TrainerStatus'),

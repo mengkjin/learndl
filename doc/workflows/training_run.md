@@ -59,6 +59,12 @@ its hidden-feature histogram absent.
 
 [Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning shares the unified training channel with model jobs. See [the RL experiment guide](../../src/res/rl_experimental/README.md) for the TOP50 study, configuration, and recovery.
 
+## Training context
+
+The normal API, scripts and direct trainer calls use [ManagedTrainingContext](../../src/ops/scheduling/training_context.py). It retains scheduler admission, checkpoint validation, pause tickets, notifications and research artifact delivery. A training failure or pause unwinds the model lock and scheduler admission in the original order. Batch updates and resumed testing always select the managed context.
+
+For an isolated research experiment, explicitly scope the call with `with TrainingContext().activate():` using `TrainingContext` from `src.res.model.training`. This opts out of scheduler admission, operational checkpoints, notifications and delivery for the scoped call. Model locks, training history and output verification still apply. Keep scheduled jobs, production runs and maintenance resumes on the default context.
+
 ## Effective configuration and resume precedence
 
 | Entry | Configuration layers |

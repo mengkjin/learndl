@@ -9,8 +9,8 @@ import torch
 from src.proj.bases import FittingEventType
 from src.res.model.callback.fit.retrain import BadAttemptRetrain
 from src.res.model.callback.specific.global2top import SpecificCB_Global2Top
-from src.res.model.model_module.util.swa import EnsembleBestOne, EnsembleSWA
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+from src.res.model.prediction.swa import EnsembleBestOne, EnsembleSWA
+from src.res.model.training.base_trainer import BaseTrainer
 
 
 def make_callback(**kwargs):
@@ -184,8 +184,8 @@ class PhaseStoppingTest(TestCase):
 
 class ProductionMetricIndexTest(TestCase):
     def test_stopping_reads_named_levels_from_real_metric_tables(self):
-        from src.res.model.runtime.metric.aggregator import MetricAggregator
-        from src.res.model.runtime.metric.stage_metrics import BatchMetrics, EpochMetrics, AttemptMetrics
+        from src.res.model.evaluation.metric.aggregator import MetricAggregator
+        from src.res.model.evaluation.metric.stage_metrics import BatchMetrics, EpochMetrics, AttemptMetrics
 
         for best_phase in (0, 1):
             for reordered in (False, True):

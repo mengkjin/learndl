@@ -12,7 +12,7 @@ from src.proj.util.script import TaskRecorder
 from src.proj.util.filesys.ttl_cache import DiskTTLCache
 from src.ops.tasks.update_records import wrap_update
 
-__all__ = ['NotificationAPI']
+__all__ = ['NotificationAPI', 'TempFile']
 
 class TempFile:
     """Context manager that deletes a filesystem path on exit."""
@@ -157,12 +157,13 @@ class NotificationAPI:
         with TempFile(attachments) as temp_file:
             df1 = DB.load('pred' , 'gru_day_V1' , use_date)
 
-            from src.res.factor.core import AlphaComposite
+            from src.res.factor.core import AlphaComponent
+            from src.res.portfolio.construction.signals import AlphaComposite
             df2 = AlphaComposite('use_daily' , [
                 'factor@ht_master_combined' ,
                 'factor@df_scores_v0' ,
                 'gru_day_V1'
-            ]).get(use_date).item().to_dataframe().rename(columns={'alpha' : 'use_daily'})
+            ], alpha_source=AlphaComponent).get(use_date).item().to_dataframe().rename(columns={'alpha' : 'use_daily'})
             df = pd.merge(df1 , df2 , on='secid' , how='left')
             df.to_csv(temp_file)
             try:

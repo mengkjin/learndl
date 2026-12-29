@@ -16,11 +16,11 @@ import yaml
 
 from src.api.cli import resume as cli_resume
 from src.proj import PATH
-from src.res.model.runtime import schedule_resume as recovery
-from src.res.model.runtime import training_history as history
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
+from src.res.model.lifecycle import schedule_resume as recovery
+from src.res.model.lifecycle import training_history as history
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.training.base_trainer import BaseTrainer
 
 __all__ = []
 
@@ -192,7 +192,7 @@ class LegacyScheduleTest(unittest.TestCase):
         self.assertEqual(self.auto_config().base_path.base, self.original)
 
     def test_automatic_rechecks_configuration_before_start(self):
-        from src.res.model.runtime import resume_validation
+        from src.res.model.lifecycle import resume_validation
         validate = resume_validation.validate_resume
         saved = self.original / 'configs' / 'model.yaml'
         calls = []
@@ -342,7 +342,7 @@ class LegacyScheduleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'archive-only'):
             ModelConfig(schedule_name='gru_day_new_rtn', short_test=False, vb_level='never')
         with patch.object(PATH, 'sched_archive', self.source.parent), patch(
-                'src.res.model.experiment.factor_sequence.worklist.resolve_schedule', return_value=generated):
+                'src.res.model.config.factor_sequence.worklist.resolve_schedule', return_value=generated):
             cfg = ModelConfig(schedule_name='gru_day_new_rtn', short_test=False, vb_level='never')
         record = cfg.effective_configuration()
         self.assertEqual(record['schedule_inputs']['declaration'], str(self.source))
@@ -377,7 +377,7 @@ class LegacyScheduleTest(unittest.TestCase):
 
     def test_legacy_history_records_winning_layers_without_rewriting_configs(self):
         from src.res.algo import AlgoModule
-        from src.res.model.runtime.storage.deposition import Deposition
+        from src.res.model.storage.deposition import Deposition
 
         model_path = ModelPath(self.original)
         model_file = model_path.conf_file('model')

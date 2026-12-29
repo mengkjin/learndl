@@ -13,10 +13,11 @@ import numpy as np
 
 from src.proj import PATH
 from tests.calendar_fixture import historical_calendar
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
-from src.shared.model_manifest import ModelManifest
-from src.res.model.runtime.lifecycle import ModelLifecycle, _read, _write, _digest, _target_digest
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.shared.model_manifest import ModelManifest, json_digest as _digest
+from src.res.model.lifecycle.manager import ModelLifecycle
+from src.res.model.lifecycle.state import LifecycleState, _read, _write, _target_digest
 
 
 class ModelUpdateOutcomeTest(unittest.TestCase):
@@ -25,7 +26,7 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         from src.proj.util.script.result import TrainingCudaUnavailable
         config = Mock(queue_of_stages=['data', 'fit'])
         with (patch.object(MACHINE, 'cuda_server', True),
-              patch('src.res.model.runtime.hidden_source.check_retired'),
+              patch('src.res.model.lifecycle.hidden_source.check_retired'),
               patch('src.ops.scheduling.cuda_health._probe', return_value=(False, 'driver unavailable'))):
             with self.assertRaisesRegex(TrainingCudaUnavailable, 'driver unavailable'):
                 ModelConfig.start_model(config)
@@ -50,14 +51,16 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
         from src.proj import MACHINE, Proj
         from src.proj.util.script.fit_lock import FitLock
         from src.ops.scheduling import training_scheduler
-        from src.res.model.model_module.application import ModelTrainer
+        from src.res.model.workflow.model_update_graph import UpdateGraph
+        from src.res.model.training.trainer import ModelTrainer
         from src.api.pkgs.model import ModelAPI
 
         requests = [{'name': name, 'base': name} for name in ('one', 'two')]
         with (patch.object(MACHINE, 'cuda_server', True), patch.object(Proj.exit_files, 'ban'),
               patch('src.ops.scheduling.cuda_health._probe', return_value=(True, '')),
+              patch('src.ops.scheduling.model_dependency_snapshot.load_graph', return_value=UpdateGraph()),
               patch.object(ModelLifecycle, 'inspect_registered', return_value=[]) as scan,
-              patch('src.res.model.runtime.model_update.scan_model_updates', return_value=[]),
+              patch('src.res.model.workflow.model_update.scan_model_updates', return_value=[]),
               patch.object(ModelLifecycle, 'repair') as repair,
               patch.object(training_scheduler, 'admit', return_value=nullcontext()) as admit,
               patch.object(FitLock, 'production_guard', return_value=nullcontext(0.))):
@@ -116,8 +119,8 @@ class ModelUpdateOutcomeTest(unittest.TestCase):
 
     def test_production_batch_reports_test_scan_errors(self):
         from src.proj import MACHINE, Proj
-        from src.res.model.model_module.application import ModelTrainer
-        from src.res.model.runtime import model_update
+        from src.res.model.training.trainer import ModelTrainer
+        from src.res.model.workflow import model_update
 
         def test_scan(*, production_only, on_error):
             self.assertTrue(production_only)
@@ -183,7 +186,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config()
         manager = ModelLifecycle(config.base_path.base)
         manager.save(short_test=True, stage='production')
-        with patch.object(ModelLifecycle, 'registrations', return_value=[{'base': str(config.base_path.base)}]), self.assertRaises(ValueError):
+        with patch.object(LifecycleState, 'registrations', return_value=[{'base': str(config.base_path.base)}]), self.assertRaises(ValueError):
             ModelLifecycle.prepare(config)
 
     def test_grid_is_sampled_before_range_filter(self):
@@ -206,8 +209,8 @@ class ModelLifecycleTest(unittest.TestCase):
         from src.data.util import DataBlock
         from src.data.preprocess import PreProHistNorm
         from src.proj import CALENDAR
-        from src.res.model.runtime.data.data_module import DataModule
-        from src.res.model.runtime.data.module_data import ModuleData
+        from src.res.model.data.data_module import DataModule
+        from src.res.model.data.module_data import ModuleData
 
         self.enterContext(patch.object(CALENDAR, 'update_to', return_value=20261231))
         config = self.config(training_mode='full', override={
@@ -304,7 +307,7 @@ class ModelLifecycleTest(unittest.TestCase):
     def test_registered_fit_uses_daily_entry(self):
         config = self.config()
         ModelLifecycle(config.base_path.base).save(stage='production')
-        self.enterContext(patch.object(ModelLifecycle, 'registrations', return_value=[{'base': str(config.base_path.base)}]))
+        self.enterContext(patch.object(LifecycleState, 'registrations', return_value=[{'base': str(config.base_path.base)}]))
         with self.assertRaises(ValueError):
             ModelLifecycle.validate_entry(config)
         config.queue_of_stages = ['test']
@@ -318,7 +321,7 @@ class ModelLifecycleTest(unittest.TestCase):
         approved = config.base_path.copy().with_new_index(2)
         approved.base.mkdir()
         manager.save(approved_path=str(approved.base))
-        with patch.object(ModelLifecycle, 'registrations', return_value=[{'base': str(config.base_path.base)}]):
+        with patch.object(LifecycleState, 'registrations', return_value=[{'base': str(config.base_path.base)}]):
             manager.save(stage='production', legacy=True)
             self.assertEqual(ModelLifecycle.approved_path(config.base_path, registered=True).base, config.base_path.base)
             with self.assertRaisesRegex(ValueError, 'not registered'):
@@ -326,7 +329,7 @@ class ModelLifecycleTest(unittest.TestCase):
 
     def test_prediction_registry_is_exact_and_hidden_or_stale_production_cannot_opt_in(self):
         from src.proj import Const
-        from src.res.model.runtime.core import PredictorPath
+        from src.res.model.core.model_path import PredictorPath
         from unittest.mock import PropertyMock
         def alias(name):
             return {'name': name, 'num': 0, 'submodel': 'best'}
@@ -353,7 +356,7 @@ class ModelLifecycleTest(unittest.TestCase):
 
     def test_resuming_predictions_keeps_unaffected_history_and_trims_at_new_node(self):
         import pandas as pd
-        from src.res.model.runtime.trainer.pred_recorder import PredRecorder
+        from src.res.model.training.pred_recorder import PredRecorder
 
         recorder = PredRecorder(self.config())
         for directory, prefix in [(recorder.folder_preds, '0.'), (recorder.folder_avg_preds, '')]:
@@ -380,8 +383,8 @@ class ModelLifecycleTest(unittest.TestCase):
 
         import pandas as pd
         from src.ops.scheduling import training_maintenance as maintenance
-        from src.res.model.runtime.trainer.base_trainer import BaseTrainer
-        from src.res.model.runtime.trainer.pred_recorder import PredRecorder
+        from src.res.model.training.base_trainer import BaseTrainer
+        from src.res.model.training.pred_recorder import PredRecorder
 
         dates = [20240102, 20240103]
         config = self.config()
@@ -395,9 +398,9 @@ class ModelLifecycleTest(unittest.TestCase):
         trainer.data.model_date_list = trainer.data.datas.date = dates
         trainer.data.d0, trainer.data.d1 = 0, 1
         self.enterContext(patch.object(type(config), 'model_num_list', new_callable=PropertyMock, return_value=[0]))
-        self.enterContext(patch('src.res.model.runtime.model_properties.track_phase', return_value=nullcontext()))
+        self.enterContext(patch('src.res.model.lifecycle.model_properties.track_phase', return_value=nullcontext()))
         self.enterContext(patch('src.ops.artifact_exchange.research.model_run', return_value=nullcontext()))
-        training_run = self.enterContext(patch('src.res.model.runtime.training_history.TrainingRun'))
+        training_run = self.enterContext(patch('src.res.model.lifecycle.training_history.TrainingRun'))
         training_run.return_value.data = {}
         self.enterContext(patch.object(maintenance, 'runtime_dir', return_value=self.root))
         self.enterContext(patch.object(maintenance, 'checkpoint_group', return_value='manual'))
@@ -459,7 +462,7 @@ class ModelLifecycleTest(unittest.TestCase):
     def test_earlier_refit_reopens_test_dates_with_later_cache_intact(self):
         from unittest.mock import PropertyMock
         from src.proj import Const
-        from src.res.model.runtime.trainer.pred_recorder import PredRecorder
+        from src.res.model.training.pred_recorder import PredRecorder
 
         recorder = PredRecorder(self.config())
         recorder.config.is_resuming = True
@@ -500,7 +503,7 @@ class ModelLifecycleTest(unittest.TestCase):
         target['model']['train.max_epoch'] = 300
         manager.update_target(target)
         self.assertIsNone(manager.state['accepted_request'])
-        from src.res.model.runtime.config.status_logger import rename_status_callback
+        from src.res.model.config.status_logger import rename_status_callback
 
         self.assertEqual(manager.state['target_version'], _target_digest(target))
         self.assertEqual(_target_digest(target), _digest(rename_status_callback(target, legacy=True)))
@@ -508,7 +511,7 @@ class ModelLifecycleTest(unittest.TestCase):
     def test_no_partial_json_on_replace(self):
         manager = ModelLifecycle(self.root / 'atomic')
         manager.save(stage='exploration')
-        with patch('src.res.model.runtime.lifecycle.os.replace', side_effect=OSError('disk')):
+        with patch('src.res.model.lifecycle.state.os.replace', side_effect=OSError('disk')):
             with self.assertRaises(OSError):
                 manager.save(stage='production')
         self.assertEqual(_read(manager.file)['stage'], 'exploration')
@@ -534,7 +537,7 @@ class ModelLifecycleTest(unittest.TestCase):
             return SimpleNamespace(config=candidate_config,
                                    data=SimpleNamespace(model_date_list=[20200102]))
 
-        with patch.object(ModelLifecycle, 'registrations', return_value=[request]):
+        with patch.object(LifecycleState, 'registrations', return_value=[request]):
             with patch.object(ModelLifecycle, '_validate_predictions', side_effect=ValueError('bad test')):
                 with self.assertRaisesRegex(ValueError, 'bad test'):
                     manager.repair(request, run)
@@ -546,7 +549,7 @@ class ModelLifecycleTest(unittest.TestCase):
                 manager.repair(request, run)
         self.assertEqual(candidates[0], candidates[1])
         self.assertEqual(manager.state['approved_path'], str(candidates[0]))
-        with patch.object(ModelLifecycle, 'registrations', return_value=[request]):
+        with patch.object(LifecycleState, 'registrations', return_value=[request]):
             self.assertEqual(manager.state['stage'], 'production')
         self.assertEqual(manager.state['accepted_request'], 'request-one')
         self.assertEqual(ModelLifecycle(config.base_path.base).state['budget']['max_epoch'], 20)
@@ -567,7 +570,7 @@ class ModelLifecycleTest(unittest.TestCase):
         _write(manager.target_file, target)
         self.artifact(config, 20200102)
         registration = {'base': str(manager.base), 'name': config.base_path.full_name, 'stage': 'production'}
-        with patch.object(ModelLifecycle, 'registrations', return_value=[registration]):
+        with patch.object(LifecycleState, 'registrations', return_value=[registration]):
             self.assertEqual(ModelLifecycle.inspect_registered(), [])
             self.assertEqual(ModelLifecycle.inspect_registered(), [])
 
@@ -600,7 +603,7 @@ class ModelLifecycleTest(unittest.TestCase):
     def test_november_daily_update_resumes_only_due_node_with_stale_fit_dump(self):
         self.enterContext(historical_calendar())
         from src.proj import CALENDAR
-        from src.res.model.runtime.data.module_data import ModuleData
+        from src.res.model.data.module_data import ModuleData
 
         model_day = 20261124
         previous = int(CALENDAR.range(20170103, model_day, until_today=False)[::120][-2])
@@ -608,7 +611,7 @@ class ModelLifecycleTest(unittest.TestCase):
         model = config.base_path
         manager = ModelLifecycle(model.base)
         registration = {'base': str(manager.base), 'name': model.full_name, 'stage': 'production', 'start': previous}
-        self.enterContext(patch.object(ModelLifecycle, 'registrations', return_value=[registration]))
+        self.enterContext(patch.object(LifecycleState, 'registrations', return_value=[registration]))
         self.enterContext(patch.object(CALENDAR, 'updated', return_value=20261109))
         self.enterContext(patch.object(ModuleData, 'fit_end_date', side_effect=AssertionError('fit-only gate')))
         manager.save(stage='production', legacy=True)
@@ -693,14 +696,14 @@ class ModelLifecycleTest(unittest.TestCase):
             self.assertTrue(ModelLifecycle(candidate.base).compatible(candidate_config, 0, 20200102))
             return SimpleNamespace(config=candidate_config, data=SimpleNamespace(model_date_list=[20200102]))
 
-        with patch.object(ModelLifecycle, 'registrations', return_value=[request]):
+        with patch.object(LifecycleState, 'registrations', return_value=[request]):
             with patch.object(ModelLifecycle, '_validate_predictions'):
                 manager.repair(request, run)
         self.assertEqual(manager.state['status'], 'ready')
 
     def test_explicit_upgrade_fills_an_isolated_candidate_and_requires_registration(self):
         from src.proj import CALENDAR, Const
-        from src.res.model.runtime import lifecycle_promotion
+        from src.res.model.lifecycle import lifecycle_promotion
         from unittest.mock import PropertyMock
 
         source = self.config(training_mode='sparse', override={
@@ -775,7 +778,7 @@ class ModelLifecycleTest(unittest.TestCase):
             self.artifact(candidate_config, 20200102)
             return SimpleNamespace(config=candidate_config, data=SimpleNamespace(model_date_list=[20200102]))
 
-        with patch.object(ModelLifecycle, 'registrations', return_value=[registration]):
+        with patch.object(LifecycleState, 'registrations', return_value=[registration]):
             plans = ModelLifecycle.inspect_registered()
             self.assertEqual(len(plans), 1)
             with patch.object(ModelLifecycle, '_validate_predictions'):
@@ -802,7 +805,7 @@ class ModelLifecycleTest(unittest.TestCase):
         config = self.config(override={'model.beg_date': 20200102, 'model.end_date': 20200103, 'model.interval': 1})
         manager = ModelLifecycle(config.base_path.base)
         registration = {'base': str(manager.base), 'name': config.base_path.full_name, 'stage': 'production'}
-        self.enterContext(patch.object(ModelLifecycle, 'registrations', return_value=[registration]))
+        self.enterContext(patch.object(LifecycleState, 'registrations', return_value=[registration]))
         cutoff = ModelLifecycle.fit_sample_cutoff(config, 20200103)
         with patch('src.proj.CALENDAR.updated', return_value=cutoff - 1):
             self.assertEqual(ModelLifecycle.inspect_registered(), [])

@@ -10,7 +10,10 @@ import torch
 from src.proj import Logger, Proj
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.stock_jepa_v3 import StockJEPAV3
-from src.res.model.runtime import BatchData, BatchInput, BatchOutput, ModelConfig, Optimizer, TrainerMetrics
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.config.config import ModelConfig
+from src.res.model.training.optimizer import Optimizer
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 from src.res.model.workflow.worklist_state import WorklistState
 from src.res.model.workflow.worklists import load
 

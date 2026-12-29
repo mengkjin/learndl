@@ -121,7 +121,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
 
         from src.ops.scheduling import idle_worklist, training_maintenance
         from src.proj import PATH
-        from src.res.model.runtime import model_update
+        from src.res.model.workflow import model_update
 
         root = self.store.path.parent.resolve()
         model = 'st@nn@gru@sample'
@@ -150,7 +150,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
             self.assertEqual(list(training_maintenance.candidates(self.store)), [])
             self.assertEqual(self.store.get(ticket_id)['phase'], 'cancelled')
             with patch.object(model_update.Const, 'Model', Mock(non_production_updates={'include_short_test': True})):
-                from src.res.model.runtime.model_properties import write_properties
+                from src.res.model.lifecycle.model_properties import write_properties
                 from src.shared.model_provenance import metadata_path
                 path = metadata_path(model_update.ModelPath(model).base, 'property.jsonl')
                 self.assertFalse(model_update.automatic_model_eligible(model_update.ModelPath(model)))
@@ -171,7 +171,7 @@ class ModelUpdateNotificationsTest(unittest.TestCase):
     def test_cycle_order_and_daily_warnings_use_one_delivery_id(self):
         from datetime import datetime, timezone
         from src.api.pkgs.notification import NotificationAPI
-        from src.res.model.runtime.model_update_graph import UpdateGraph
+        from src.res.model.workflow.model_update_graph import UpdateGraph
 
         graph = UpdateGraph({'a': {'b': ['hidden@b']}, 'b': {'c': ['model_pred@c']},
                              'c': {'a': ['hidden@a']}, 'unrelated': {}})

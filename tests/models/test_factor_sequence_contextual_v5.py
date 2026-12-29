@@ -25,11 +25,11 @@ from src.res.model.analytic.factor_sequence.compare_v5 import (
     compare_learning_rate,
     compare_v5,
 )
-from src.res.model.experiment.factor_sequence.repaired_schedule import (
+from src.res.model.config.factor_sequence.repaired_schedule import (
     GRAPH_LR_PROBE_NODES,
 )
-from src.res.model.experiment.factor_sequence.worklist import residual_config
-from src.res.model.runtime.lifecycle import ModelLifecycle
+from src.res.model.config.factor_sequence.worklist import residual_config
+from src.res.model.lifecycle.manager import ModelLifecycle
 
 __all__ = ["V5ModelTests", "V5ScheduleTests", "V5ReportTests"]
 
@@ -168,7 +168,7 @@ class V5ScheduleTests(unittest.TestCase):
         self.assertEqual(
             probe["train.factor_sequence.fit_nodes"], list(GRAPH_LR_PROBE_NODES)
         )
-        from src.res.model.runtime.config.config import ModelConfig
+        from src.res.model.config.config import ModelConfig
 
         config_v5 = ModelConfig(
             schedule_name="factorseq_v5_events_tracking", stage=0, override={"env.short_test": False}
@@ -186,7 +186,7 @@ class V5ScheduleTests(unittest.TestCase):
         loaded = np.array([dates[0], *[d + 1 for d in dates]])
         with (
             patch(
-                "src.res.model.runtime.data.factor_sequence_plan.validate_folds",
+                "src.res.model.data.factor_sequence_plan.validate_folds",
                 return_value=(dates, loaded[1:]),
             ),
             patch.object(ModelLifecycle, "selected_nodes", return_value=dates[::18]),

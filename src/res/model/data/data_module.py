@@ -18,13 +18,14 @@ from pathlib import Path
 from src.proj import CALENDAR , DB , Const, MACHINE , Base , Proj , Dates
 
 from src.shared.numeric.basic import match_values
+from src.res.model.bindings import factories
 from src.res.model.core.batch import BatchInput
 from src.res.model.config.config import ModelConfig
 from src.res.model.storage.torch_file import TorchFileStorage, StoredTorchFileLoader
 from src.shared.numeric.ht_master import COLUMNS as HT_KEYS
 from .module_data import ModuleData, SHARED_INPUT_KEYS
 from .dynamic_buffer import DynamicDataBuffer
-from .batch_input_loader import DataloaderParam , BatchInputLoader
+from .batch_input_loader import DataloaderParam , BatchInputLoader, BatchTransfer
 from .data_callback import DataCallbacks
 from .operations import DataOperator
 from .prenorm import PrenormOperator
@@ -60,7 +61,7 @@ class _IndexedRowLoader(StoredTorchFileLoader):
             yield self._expand(batch)
 
 
-class DataModule(Base.BoundLogger):
+class DataModule(Base.BoundLogger, BatchTransfer):
     """
     DataModule for model fitting / testing / predicting
     """
@@ -73,12 +74,14 @@ class DataModule(Base.BoundLogger):
     def __init__(
         self , config : ModelConfig | None = None ,
         use_data : Base.lit.DataBlockTimeFrames = 'fit' , * ,
+        predictor_type: type[ArchivedPredictorModel] | None = None,
         indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs
     ):
         super().__init__(indent=indent, vb_level=vb_level, **kwargs)
         self.config    : ModelConfig = config or ModelConfig(stage=0)
         self._use_data : Base.lit.DataBlockTimeFrames = use_data
         self.memory_tracker: Any | None = None
+        self.predictor_type = predictor_type
 
     def _memory_mark(self, phase: str, **details: Any) -> None:
         """Annotate the active trainer memory report without requiring one."""
@@ -332,7 +335,7 @@ class DataModule(Base.BoundLogger):
         if not self.config.input_final_types:
             return
         from src.res.model.prediction.final_source import FinalInputLoader
-        self._final_loader = FinalInputLoader(self.config)
+        self._final_loader = FinalInputLoader(self.config, predictor_type=self.predictor_type)
         linear = self.config.module_type == 'linear'
         dates = self.linear_pending_dates if linear else self.datas.date
         if linear and not len(dates) and not len(self.linear_completed_dates):
@@ -515,14 +518,14 @@ class DataModule(Base.BoundLogger):
 
     @contextmanager
     def hidden_predictors(self, phase: str) -> Iterator[list[tuple[str, ArchivedPredictorModel]]]:
-        from src.res.model.prediction.predictor import ArchivedPredictorModel
+        predictor = self.predictor_type or factories.predictor()
 
         config = self.config
         sources = config.value_dict.get('hidden_sources')
         if sources is None:
             sources = resolve_hidden_sources(config.base_path, config.input_hidden_types, phase=phase)
         with hold_hidden_sources(config.base_path, sources, phase=phase):
-            yield [(key, ArchivedPredictorModel.from_hidden_source(source))
+            yield [(key, predictor.from_hidden_source(source))
                    for key, source in zip(self.input_keys_hidden, sources, strict=True)]
 
     def hidden_checkpoint(self, key: str, predictor: ArchivedPredictorModel, model_date: int) -> int:

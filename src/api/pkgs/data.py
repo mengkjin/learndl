@@ -191,7 +191,7 @@ class DataAPI:
           execution_time: medium
           memory_usage: high
         """
-        from src.data import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
 
         wrap_update(PreProcessorTask.update , 'prepare predict data' , frame = 'predict')
 
@@ -214,7 +214,7 @@ class DataAPI:
           execution_time: long
           memory_usage: high
         """
-        from src.data import PreProcessorTask
+        from src.api.pkgs.preprocess import PreProcessorTask
 
         if confirm:
             from src.api.cli.ask import AskFor

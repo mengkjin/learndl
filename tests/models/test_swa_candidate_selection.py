@@ -14,21 +14,22 @@ from torch import nn
 
 from src.proj.util.functional.device import Device
 from src.res.algo.nn.model.resnet_gru import resnet_gru_simp
-from src.res.model.model_module.module.nn import NNPredictor
-from src.res.model.model_module.util.swa import EnsembleSWA, EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import BatchData, BatchInput, BatchOutput, ModelDict
-from src.res.model.runtime.metric.aggregator import MetricAggregator
-from src.res.model.runtime.metric.trainer_metrics import TrainerMetrics
-from src.res.model.runtime.storage.checkpoint import Checkpoint
-from src.res.model.runtime.storage.deposition import Deposition
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer
-from src.res.model.runtime.trainer.optimizer import Optimizer
+from src.res.model.prediction.module.nn import NNPredictor
+from src.res.model.prediction.swa import EnsembleSWA, EnsembleSWABest, EnsembleSWALast, SWAModel, update_swa_bn
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.core.model_file import ModelDict
+from src.res.model.evaluation.metric.aggregator import MetricAggregator
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
+from src.res.model.storage.checkpoint import Checkpoint
+from src.res.model.storage.deposition import Deposition
+from src.res.model.training.base_trainer import BaseTrainer
+from src.res.model.training.optimizer import Optimizer
 
 
 class SWASelectionTests(TestCase):
     def test_compiled_metrics_bind_to_eager_candidate(self):
-        from src.res.model.runtime.metric.trainer_metrics import _get_net, copy_metric_function
+        from src.res.model.evaluation.metric.trainer_metrics import _get_net, copy_metric_function
 
         net = nn.Sequential(nn.Linear(2, 1))
         compiled = torch.compile(net, backend='eager')
@@ -154,10 +155,10 @@ class SWASelectionTests(TestCase):
         metrics.new_model(model, {})
         # Keep compact workbook publication real. Patching Save.dfs on the
         # shared class also prevents the atomic writer from creating its file.
-        with patch('src.res.model.runtime.storage.checkpoint.PATH', SimpleNamespace(checkpoint=directory)), \
+        with patch('src.res.model.storage.checkpoint.PATH', SimpleNamespace(checkpoint=directory)), \
                 patch.object(cfg.base_path, 'snapshot', return_value=directory / 'metrics_full'), \
                 patch.object(cfg.base_path, 'rslt', return_value=directory / 'metrics'), \
-                patch('src.res.model.runtime.metric.stage_metrics.Save') as save:
+                patch('src.res.model.evaluation.metric.stage_metrics.Save') as save:
             # Produce and assess a real checkpoint using the regular metric path.
             for epoch in range(2):
                 trainer.status.epoch = epoch

@@ -14,7 +14,7 @@ from src.res.algo.nn.model.CNN import (
     _resnet_block_1d, _resnet_block_2d, mod_resnet_1d, mod_resnet_2d,
 )
 from src.res.algo.nn.model.RNN import resnet_gru as legacy_resnet_gru
-from src.res.model.runtime.config.config import AlgoConfig, ScheduleConfig
+from src.res.model.config.config import AlgoConfig, ScheduleConfig
 
 
 class ResNetTest(unittest.TestCase):

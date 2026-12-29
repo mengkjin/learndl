@@ -28,7 +28,7 @@ from .provenance import ConfigOrigin, ConfigTrace
 from .schedule import ScheduleConfig
 from src.res.model.config.label_spec import parse_labels
 from src.res.model.core.model_path import ModelPath
-from src.res.model.core.basic import model_module_type, is_null_module_type
+from src.res.model.identity.names import model_module_type, is_null_module_type
 
 __all__ = ['ModelConfig', 'InputType', 'SampleMethod', 'ShuffleOption', 'BaseModelConfig', 'ModelConfigOptions']
 
@@ -716,8 +716,8 @@ class ModelConfig(BaseModelConfig):
         self.lifecycle_promotion = kwargs.pop('lifecycle_promotion', None)
         self.prepared_build = kwargs.pop('prepared_build', None)
         self.preserve_saved_config = bool(kwargs.pop('preserve_saved_config', False))
-        from src.res.model.lifecycle.manager import ModelLifecycle
-        self.lifecycle_options = ModelLifecycle.training_options(
+        from src.res.model.lifecycle.state import LifecycleState
+        self.lifecycle_options = LifecycleState.training_options(
             kwargs.pop('training_mode', None), kwargs.pop('lifecycle_options', None))
         self.options = ModelConfigOptions(start, end, stage, resume, selection)
         self.model_config = BaseModelConfig(
@@ -825,7 +825,7 @@ class ModelConfig(BaseModelConfig):
     def _prepare_model(self, source: Path | None):
         from src.ops.scheduling.model_dependency_changes import dependency_change
         from src.shared.model_provenance import metadata_path, read_properties
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
         from src.res.model.lifecycle.hidden_source import check_retired, hold_hidden_sources, resolve_hidden_sources
 
         model = self.base_path
@@ -839,12 +839,12 @@ class ModelConfig(BaseModelConfig):
                      (saved.get('input.type') == 'combo' and 'hidden' in saved.get('input.combo.types', [])))):
                 raise ValueError('Saved hidden inputs cannot be removed from an existing model build')
             if model.base.is_dir() and model.module_type in ('nn', 'boost'):
-                with ModelLifecycle(model.base).lock(existing_only=True):
+                with LifecycleState(model.base).lock(existing_only=True):
                     check_retired(model, phase='setup')
                     return self._prepare_model_files(source)
             return self._prepare_model_files(source)
         mutation = nullcontext() if model.base.is_dir() else dependency_change(model.base)
-        with mutation, ModelLifecycle(model.base).lock():
+        with mutation, LifecycleState(model.base).lock():
             has_outputs = (any(model.archive().glob('*/*/*/*.pt'))
                            or metadata_path(model.base, 'model_manifest.json').exists()
                            or metadata_path(model.base, 'evaluation_manifest.json').exists())
@@ -865,10 +865,10 @@ class ModelConfig(BaseModelConfig):
 
     def _prepare_model_files(self, source: Path | None, *, hidden=None):
         from src.res.model.lifecycle.resume_validation import validate_resume
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
         from src.res.model.lifecycle.hidden_source import persist_hidden_sources
         from src.res.model.identity.model_identity import build_identity
-        ModelLifecycle.validate_entry(self)
+        LifecycleState.validate_entry(self)
         if not self.lifecycle_repair:
             validate_resume(self)
         existed = self.base_path.base.exists()
@@ -892,7 +892,7 @@ class ModelConfig(BaseModelConfig):
                 build_identity(self.base_path.base, fresh=not self.base_path.conf_file('model').exists())
                 persist_hidden_sources(self.base_path, hidden)
             before_lifecycle = self.Param.copy()
-            ModelLifecycle.prepare(self)
+            LifecycleState.prepare(self)
             self.model_config.trace.normalize(before_lifecycle, self.Param, 'lifecycle_budget')
             if self.training_phases:
                 # Quick exploration can lower max_epoch after saving the full training target.
@@ -907,7 +907,7 @@ class ModelConfig(BaseModelConfig):
                 build_identity(self.base_path.base, fresh=not existed, reset=reset)
             dump_kwargs = {'overwrite': (self.short_test or self.module_type == 'linear') and not self.preserve_saved_config,
                            'vb_level': 'never'}
-            ModelLifecycle.dump_training_config(self, dump_kwargs)
+            LifecycleState.dump_training_config(self, dump_kwargs)
             self.schedule_config.Param.dump_yaml(self.base_path.conf_file("schedule") , **dump_kwargs)
             self.algo_config.Param.dump_yaml(self.base_path.conf_file(f"algo.{self.algo_config.model_module}") , **dump_kwargs)
             if self.boost_head_config:
@@ -1011,9 +1011,9 @@ class ModelConfig(BaseModelConfig):
     def non_production_end(self) -> int | None:
         if self.module_type not in ('nn', 'boost') or self.is_null_model:
             return None
-        from src.res.model.lifecycle.manager import ModelLifecycle
+        from src.res.model.lifecycle.state import LifecycleState
 
-        manager = ModelLifecycle(self.base_path.base)
+        manager = LifecycleState(self.base_path.base)
         if manager.is_registered() or (self.lifecycle_promotion and manager.state.get('promotion_stage') == 'production'):
             return None
         return int(Const.Model.non_production_updates['end_date'])

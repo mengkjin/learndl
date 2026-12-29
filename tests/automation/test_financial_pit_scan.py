@@ -372,7 +372,7 @@ class ScanTest(unittest.TestCase):
               patch.object(Proj.email_attachments, 'append') as append,
               patch('src.data.CoreDataUpdater.update') as download,
               patch('src.data.SellsideDataUpdater.update') as sellside,
-              patch('src.data.CustomDataUpdater.update'), patch('src.res.factor.api.RiskModelUpdater.update'),
+              patch('src.api.pkgs.custom.CustomDataUpdater.update'), patch('src.res.risk.api.RiskModelUpdater.update'),
               patch('src.ops.maintenance_jobs.market_ticker_alias.prepare_daily', return_value=True),
               patch('src.data.crawler.AnnouncementAgent.update'), patch('src.data.crawler.announcement.daily.log_summary'),
               patch('src.ops.tasks.update_records._UpdateRecords', []),

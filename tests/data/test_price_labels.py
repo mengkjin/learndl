@@ -13,12 +13,12 @@ import torch
 from src.proj import CALENDAR, Dates
 from src.proj.db.io.output_lock import output_lock
 from src.data import DataBlock
-from src.data.update.custom.labels import ClassicLabelsUpdater, calc_price_labels
+from src.res.derived.labels import ClassicLabelsUpdater, calc_price_labels
 from src.data.preprocess.processors import PrePro_y, PrePro_y_lag0, PrePro_y_open, PrePro_y_vwap
-from src.data.preprocess.task import DATASET_FIT, DATASET_PREDICT
-from src.res.model.runtime.label_spec import LabelSpec
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.data.operations import DataOperator
+from src.api.pkgs.preprocess import DATASET_FIT, DATASET_PREDICT
+from src.res.model.config.label_spec import LabelSpec
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.operations import DataOperator
 
 
 class PriceLabelsTest(TestCase):
@@ -30,7 +30,7 @@ class PriceLabelsTest(TestCase):
                     expected_start = CALENDAR.td(20240105, 1).as_int()
                     expected_end = CALENDAR.td(expected_start, days).as_int()
                     raw = pd.DataFrame({'ret': [0.1, np.nan]}, index=pd.Index([1, 2], name='secid'))
-                    with patch('src.data.update.custom.labels.get_period_ret', return_value=raw) as read:
+                    with patch('src.res.derived.labels.get_period_ret', return_value=raw) as read:
                         result = calc_price_labels(20240105, days, price)
                     read.assert_called_once_with(expected_start, expected_end, price)
                     self.assertEqual(expected_start, 20240108)
@@ -41,7 +41,7 @@ class PriceLabelsTest(TestCase):
 
     def test_empty_and_invalid_requests(self):
         for raw in (None, pd.DataFrame()):
-            with patch('src.data.update.custom.labels.get_period_ret', return_value=raw):
+            with patch('src.res.derived.labels.get_period_ret', return_value=raw):
                 self.assertIsNone(calc_price_labels(20240102, 10, 'open'))
         for days, price in [(0, 'open'), (-1, 'vwap'), (10, 'close')]:
             with self.assertRaises(ValueError):
@@ -51,7 +51,7 @@ class PriceLabelsTest(TestCase):
 
     def test_incremental_jobs_skip_existing_and_overwrite(self):
         for existing, overwrite, expected in [(False, False, 13), (True, False, 0), (True, True, 13)]:
-            with patch.object(ClassicLabelsUpdater, 'START_DATE', 20240102), patch('src.data.update.custom.labels.CALENDAR.updated', return_value=20240229), patch('src.data.update.custom.labels.DB.dates', return_value=Dates([20240102]) if existing else Dates()), patch.object(ClassicLabelsUpdater, 'update_one') as update:
+            with patch.object(ClassicLabelsUpdater, 'START_DATE', 20240102), patch('src.res.derived.labels.CALENDAR.updated', return_value=20240229), patch('src.res.derived.labels.DB.dates', return_value=Dates([20240102]) if existing else Dates()), patch.object(ClassicLabelsUpdater, 'update_one') as update:
                 ClassicLabelsUpdater.proceed_update(start=20240102, end=20240102, overwrite=overwrite)
                 self.assertEqual(update.call_count, expected)
                 if expected:
@@ -61,15 +61,15 @@ class PriceLabelsTest(TestCase):
                             self.assertEqual(jobs[f'ret{days}_{price}'], (True, price))
                     self.assertEqual(jobs['ret10_lag'], (True, 'close'))
                     self.assertEqual(jobs['ret10'], (False, 'close'))
-        with patch.object(ClassicLabelsUpdater, 'START_DATE', 20240102), patch('src.data.update.custom.labels.CALENDAR.updated', return_value=20240103), patch('src.data.update.custom.labels.DB.dates', return_value=Dates()), patch.object(ClassicLabelsUpdater, 'update_one') as update:
+        with patch.object(ClassicLabelsUpdater, 'START_DATE', 20240102), patch('src.res.derived.labels.CALENDAR.updated', return_value=20240103), patch('src.res.derived.labels.DB.dates', return_value=Dates()), patch.object(ClassicLabelsUpdater, 'update_one') as update:
             ClassicLabelsUpdater.proceed_update(start=20240102, end=20240102)
             update.assert_not_called()
 
     def test_update_writes_new_key_without_close_residuals(self):
-        self.enterContext(patch('src.data.update.custom.labels.output_lock'))
+        self.enterContext(patch('src.res.derived.labels.output_lock'))
         for price in ('open', 'vwap'):
             raw = pd.DataFrame({'secid': [1], f'rtn_10_{price}': [0.1]})
-            with patch('src.data.update.custom.labels.calc_price_labels', return_value=raw) as calc, patch('src.data.update.custom.labels.DB.save') as save, patch('src.data.update.custom.labels.calc_classic_labels', side_effect=AssertionError('No close residuals')):
+            with patch('src.res.derived.labels.calc_price_labels', return_value=raw) as calc, patch('src.res.derived.labels.DB.save') as save, patch('src.res.derived.labels.calc_classic_labels', side_effect=AssertionError('No close residuals')):
                 ClassicLabelsUpdater.update_one(20240102, 10, True, f'ret10_{price}', price_type=price)
                 calc.assert_called_once_with(20240102, 10, price)
                 self.assertEqual(save.call_args.args[1:], ('labels', f'ret10_{price}', 20240102))
@@ -85,8 +85,8 @@ class PriceLabelsTest(TestCase):
 
         with (
             patch.object(ClassicLabelsUpdater, 'calculate', return_value=pd.DataFrame({'secid': [920821]})),
-            patch('src.data.update.custom.labels.DB.path', side_effect=destination) as target,
-            patch('src.data.update.custom.labels.DB.save', side_effect=lambda *a, **kw: published.set()),
+            patch('src.res.derived.labels.DB.path', side_effect=destination) as target,
+            patch('src.res.derived.labels.DB.save', side_effect=lambda *a, **kw: published.set()),
             ThreadPoolExecutor(max_workers=1) as pool,
         ):
             with output_lock(path):
@@ -100,7 +100,7 @@ class PriceLabelsTest(TestCase):
     def test_stale_recalculation_cannot_restore_duplicate_labels(self):
         with (
             patch.object(ClassicLabelsUpdater, 'calculate', return_value=pd.DataFrame({'secid': [837821, 920821]})),
-            patch('src.data.update.custom.labels.DB.save') as save,
+            patch('src.res.derived.labels.DB.save') as save,
         ):
             with self.assertRaisesRegex(ValueError, 'duplicate securities'):
                 ClassicLabelsUpdater.update_one(20261214, 3, True, 'ret3_lag')

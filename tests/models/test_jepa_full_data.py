@@ -15,9 +15,11 @@ from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.stock_jepa_full import StockJEPAFull
 from src.res.algo.nn.model.stock_jepa_v3 import StockJEPAV3
-from src.res.model.runtime import BatchOutput, DataModule, ModelConfig
-from src.res.model.runtime.data.jepa import JEPAPanel
-from src.res.model.runtime.data.module_data import ModuleData
+from src.res.model.core.batch import BatchOutput
+from src.res.model.data.data_module import DataModule
+from src.res.model.config.config import ModelConfig
+from src.res.model.data.jepa import JEPAPanel
+from src.res.model.data.module_data import ModuleData
 
 __all__ = []
 
@@ -43,7 +45,7 @@ class FullPanelTest(TestCase):
                                 torch.rand(n, t) * 5), -1).unsqueeze(2)
         self.y = torch.randn(n - 1, t, 1, 1)
         self.node = int(self.dates[-20])
-        self.enterContext(patch('src.res.model.runtime.data.jepa.load_benchmark',
+        self.enterContext(patch('src.res.model.data.jepa.load_benchmark',
                                 side_effect=lambda dates: self.levels[np.searchsorted(self.dates, dates)]))
 
     def _module(self, start=0, stop=None, *, inference=False, name='stock_jepa_full'):

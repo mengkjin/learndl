@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import yaml
 from src.res.model.experiment.factor_sequence import schedule_training as schedule
-from src.res.model.runtime.data.factor_sequence_plan import validate_folds, select_fold
+from src.res.model.data.factor_sequence_plan import validate_folds, select_fold
 
 
 class ScheduleTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class ScheduleTests(unittest.TestCase):
                 patch("src.proj.PATH.sched_shared", root / "schedules"),
                 patch("src.proj.CALENDAR.td", side_effect=lambda d, n: d + n),
                 patch(
-                    "src.res.model.runtime.schedule_resume.find_schedule_runs",
+                    "src.res.model.config.saved_runs.find_schedule_runs",
                     side_effect=[[], [SimpleNamespace(base=root / "single_model")]],
                 ),
                 patch(
@@ -88,7 +88,7 @@ class ScheduleTests(unittest.TestCase):
                 patch("src.proj.PATH.sched_shared", root / "schedules"),
                 patch("src.proj.CALENDAR.td", side_effect=lambda d, n: d + n),
                 patch(
-                    "src.res.model.runtime.schedule_resume.find_schedule_runs",
+                    "src.res.model.config.saved_runs.find_schedule_runs",
                     return_value=[SimpleNamespace(base=root / "single_model")],
                 ),
                 patch(
@@ -107,7 +107,7 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(len(list((root / "schedules").glob("*.yaml"))), 1)
 
     def test_real_schedule_config_retains_folds_and_replaces_scheduler(self):
-        from src.res.model.runtime.config.config import ModelConfig
+        from src.res.model.config.config import ModelConfig
 
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

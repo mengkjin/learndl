@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from src.data.update.custom.market_daily_risk import (
+from src.res.derived.market_daily_risk import (
     pandas_market_returns,
     polars_minutes,
     calc_market_daily_risk,
@@ -115,7 +115,7 @@ class MarketRiskTests(unittest.TestCase):
                          for date in (20200101, 20200102)], ignore_index=True)
         old.loc[1, "market_day_5min_ret_skewness"] = -999
         with (
-            patch("src.data.update.custom.market_daily_risk._get_inputs", return_value=self.data()),
+            patch("src.res.derived.market_daily_risk._get_inputs", return_value=self.data()),
             patch("src.proj.DB.load", return_value=old),
             patch("src.proj.DB.save") as save,
         ):

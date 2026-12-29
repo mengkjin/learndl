@@ -16,8 +16,8 @@ from src.api.pkgs.data import DataAPI
 from src.ops.tasks import ScriptHeader
 from src.data.preprocess import alpha158 as reader
 from src.data.preprocess.alpha158 import read_alpha158_day
-from src.data.update.custom import alpha158 as updater
-from src.data.update.custom.basic import BasicCustomUpdater
+from src.res.derived import alpha158 as updater
+from src.data.update.basic import BasicCustomUpdater
 from src.data.util import DataBlock
 from src.proj import Base, CALENDAR, DB, PATH
 from src.proj.db.interface.db_path import DBPath

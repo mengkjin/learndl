@@ -8,7 +8,10 @@ import torch
 from src.proj import Logger
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.stock_jepa_rank import StockJEPARank
-from src.res.model.runtime import BatchData, BatchInput, BatchOutput, ModelConfig, Optimizer, TrainerMetrics
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.config.config import ModelConfig
+from src.res.model.training.optimizer import Optimizer
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 
 __all__ = []
 

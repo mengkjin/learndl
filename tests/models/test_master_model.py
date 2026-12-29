@@ -10,8 +10,8 @@ from torch.nn import functional as F
 
 from src.res.algo import AlgoModule
 from src.res.algo.nn.model.master import MASTER
-from src.res.model.runtime.core.batch import BatchData, BatchInput, BatchOutput
-from src.res.model.runtime.metric.functions import LossFunction
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.evaluation.metric.functions import LossFunction
 
 __all__ = []
 

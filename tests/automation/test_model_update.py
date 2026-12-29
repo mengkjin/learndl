@@ -13,8 +13,8 @@ from unittest.mock import MagicMock, Mock, patch
 import pandas as pd
 
 from src.ops.scheduling import model_update_work
-from src.res.model.runtime import model_update
-from src.res.model.runtime.model_properties import Phase, has_completed_fit, write_properties
+from src.res.model.workflow import model_update
+from src.res.model.lifecycle.model_properties import Phase, has_completed_fit, write_properties
 from src.shared.model_provenance import metadata_path, read_properties
 
 __all__ = ['ModelUpdateTest']
@@ -207,7 +207,7 @@ class ModelUpdateTest(TestCase):
 
     def test_fixed_source_error_exits_without_generic_retry(self):
         from src.ops.scheduling import recovery
-        from src.res.model.runtime.hidden_source import HiddenSourceError, HiddenSourceIssue
+        from src.res.model.lifecycle.hidden_source import HiddenSourceError, HiddenSourceIssue
 
         issue = HiddenSourceIssue('retired', 'boost@lgbm@old', 'original', 'fit',
                                   'Build retired', 'Create a new build')
@@ -267,8 +267,8 @@ class ModelUpdateTest(TestCase):
     def test_worker_reopens_absolute_path_from_test_ticket(self):
         from src.ops.scheduling.model_update_health import AutomaticUpdateWaiting
         from src.proj import PATH
-        from src.res.model.model_module.application.trainer import ModelTrainer
-        from src.res.model.runtime.core import ModelPath
+        from src.res.model.training.trainer import ModelTrainer
+        from src.res.model.core.model_path import ModelPath
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -291,7 +291,7 @@ class ModelUpdateTest(TestCase):
 
     def test_non_production_alignment_never_enables_plots(self):
         from src.ops.scheduling import training_scheduler
-        from src.res.model.model_module.application.trainer import ModelTrainer
+        from src.res.model.training.trainer import ModelTrainer
 
         plan = model_update.ModelUpdate(model='nn@gru@test', build='build', production=False, target=20261204,
                                        limiting_dates={}, ready_through=20261204, missing_nodes=[],
@@ -318,7 +318,7 @@ class ModelUpdateTest(TestCase):
         self.assertEqual(covered, {(0, 20261110): {20261111}})
 
     def test_registered_scan_keeps_preceding_node_and_recovers_missing_reports(self):
-        from src.res.model.runtime.trainer.resume_evaluation import EvaluationResume
+        from src.res.model.evaluation.resume_evaluation import EvaluationResume
 
         with TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()

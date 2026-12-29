@@ -19,12 +19,12 @@ from src.proj.bases import FittingEventType
 from src.proj.util.functional.device import Device
 from src.res.model.callback.fit.phase_controller import PhaseController
 from src.res.model.callback.fit.retrain import BadAttemptRetrain
-from src.res.model.model_module.module.nn import NNPredictor
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import BatchInput
-from src.res.model.runtime.trainer.base_trainer import BaseTrainer, TrainerHookWrapper
-from src.res.model.runtime.trainer.future_utils import FutureUtils
-from src.res.model.runtime.storage.deposition import Deposition
+from src.res.model.prediction.module.nn import NNPredictor
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.batch import BatchInput
+from src.res.model.training.base_trainer import BaseTrainer, TrainerHookWrapper
+from src.res.model.training.future_utils import FutureUtils
+from src.res.model.storage.deposition import Deposition
 
 
 class PhaseTrainingTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class PhaseTrainingTest(unittest.TestCase):
         torch.manual_seed(17)
         self.enterContext(torch.set_grad_enabled(True))
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch('src.res.model.runtime.storage.checkpoint.PATH',
+        self.enterContext(patch('src.res.model.storage.checkpoint.PATH',
                                 SimpleNamespace(checkpoint=self.directory)))
         n = 20
         x = [torch.randn(n, 4, 6), F.one_hot(torch.arange(n) % 4, 6)[:, None].float(),
@@ -125,7 +125,7 @@ class PhaseTrainingTest(unittest.TestCase):
                         patch.object(trainer, 'on_before_dump_model'), \
                         patch.object(trainer.config.base_path, 'snapshot', return_value=directory / 'full'), \
                         patch.object(trainer.config.base_path, 'rslt', return_value=directory / 'metrics'), \
-                        patch('src.res.model.runtime.metric.stage_metrics.Save'):
+                        patch('src.res.model.evaluation.metric.stage_metrics.Save'):
                     model.fit()
                     model.stack_model()
                     model.dump_model()

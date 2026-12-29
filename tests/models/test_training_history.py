@@ -17,10 +17,10 @@ import torch
 from src.res.model.workflow.execution import ScheduleWorklist
 from src.res.model.workflow.worklist_state import WorklistState
 from src.proj import PATH
-from src.res.model.runtime import training_history as history
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.resume_validation import validate_resume
+from src.res.model.lifecycle import training_history as history
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.lifecycle.resume_validation import validate_resume
 
 
 def fake_config(folder):
@@ -106,8 +106,8 @@ class WorklistTest(unittest.TestCase):
         self.enterContext(patch.object(PATH, 'sched_worklists', self.worklist.parent))
         self.enterContext(patch('src.res.model.workflow.worklists.git_time', return_value=1))
         self.enterContext(patch.object(history, 'git', return_value=None))
-        self.enterContext(patch('src.res.model.runtime.config.config.ScheduleConfig.find_path', return_value=self.schedule))
-        self.enterContext(patch('src.res.model.runtime.config.config.ScheduleConfig.check_name_exist', return_value=True))
+        self.enterContext(patch('src.res.model.config.config.ScheduleConfig.find_path', return_value=self.schedule))
+        self.enterContext(patch('src.res.model.config.config.ScheduleConfig.check_name_exist', return_value=True))
         self.enterContext(patch('src.res.model.workflow.execution.MACHINE', SimpleNamespace(platform_server=True)))
         self.enterContext(patch('src.res.model.workflow.execution.as_script_main', side_effect=lambda *_: nullcontext()))
         self.enterContext(patch.object(history.Save, 'async_wait_all'))
@@ -246,7 +246,7 @@ class WorklistTest(unittest.TestCase):
         second = self.root / 'second.yaml'
         second.write_text('model.module: gru\n')
         self.worklist.write_text('fit: [example, second]\nresume: false\n')
-        with patch('src.res.model.runtime.config.config.ScheduleConfig.find_path',
+        with patch('src.res.model.config.config.ScheduleConfig.find_path',
                    side_effect=lambda name: self.schedule if name == 'example' else second):
             self.run_hub()
             self.main.reset_mock()

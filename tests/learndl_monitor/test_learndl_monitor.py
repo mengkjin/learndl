@@ -60,7 +60,12 @@ with TemporaryDirectory() as tmp:
     (run / 'event1').touch()
     (run / 'event2').touch()
     assert archived_tensorboard_index(root)['nn@gru']['day@2'] == [archive]
-for module in ('src.res.model', 'src.res.algo.nn', 'src.ops.scheduling.model_dependency_snapshot'):
+# Archive names now live under model.identity. Loading these should only
+# initialize the package's lightweight factory declarations and name parser.
+allowed = {'src.res.model', 'src.res.model.bindings', 'src.res.model.composition',
+           'src.res.model.identity', 'src.res.model.identity.names'}
+assert not {m for m in sys.modules if m.startswith('src.res.model.') and m not in allowed}
+for module in ('torch', 'pandas', 'src.res.algo.nn', 'src.ops.scheduling.model_dependency_snapshot'):
     assert module not in sys.modules, module
 """
         result = subprocess.run([sys.executable, '-B', '-c', code], cwd=services.ROOT, capture_output=True, text=True)

@@ -7,29 +7,14 @@ from typing import TYPE_CHECKING
 
 from src.ops.tasks.update_records import wrap_update
 from src.proj import Logger , Proj , Base
-from src.shared.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from src.data import DATAVENDOR as DATAVENDOR
-    from src.res.factor.core import StockFactor as StockFactor
-    from src.res.risk.api import RiskModelUpdater as RiskModelUpdater
-    from src.res.factor.api import FactorUpdaterAPI as FactorUpdaterAPI
-    from src.res.factor.api import FactorTestAPI as FactorTestAPI
-    from src.res.factor.calculator import FactorCalculator, StockFactorHierarchy as StockFactorHierarchy
-
-__getattr__, __dir__, _factor_exports = lazy_exports(globals(), {
-    'src.data': ('DATAVENDOR',),
-    'src.res.factor.core': ('StockFactor',),
-    'src.res.risk.api': ('RiskModelUpdater',),
-    'src.res.factor.api': ('FactorUpdaterAPI', 'FactorTestAPI'),
-    'src.res.factor.calculator': ('StockFactorHierarchy',),
-})
+    from src.res.factor.calculator import FactorCalculator
 
 __all__ = [
-    'FactorAPI' , 'test_stored_factor', 'available_test_factors', 'get_random_factor' , 'get_real_factor' , 'get_factor' ,
-    'RiskModelUpdater' , 'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy' ,
-    'StockFactor' , 'DATAVENDOR'
+    'FactorAPI', 'test_stored_factor', 'available_test_factors', 'get_random_factor', 'get_real_factor', 'get_factor',
 ]
+
 
 def test_stored_factor(calculator: type[FactorCalculator], start: int | None = 20170101,
                        end: int | None = None, **kwargs) -> None:

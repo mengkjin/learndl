@@ -8,29 +8,21 @@ CoreDataUpdater
     minute bars from BaoStock/RiceQuant).
 SellsideDataUpdater
     Drives sell-side SQL and FTP downloaders (Dongfang L2, broker factor data).
-CustomDataUpdater
-    Compatibility export of the application-level Custom dispatcher.
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 from src.proj import Base, CALENDAR, Logger
 from src.data.download import (
     TushareDataDownloader , OtherSourceDownloader , SellsideSQLDownloader , # SellsideFTPDownloader
 )
-from src.shared.lazy_exports import lazy_exports
 
 from .schedule import UpdateStage
 from .hfm import JSDataUpdater
 
-if TYPE_CHECKING:
-    from src.api.pkgs.custom import CustomDataUpdater as CustomDataUpdater
-
-
-__getattr__, __dir__, _compat = lazy_exports(globals(), {'src.api.pkgs.custom': ('CustomDataUpdater',)})
-__all__ = ['CoreDataUpdater' , 'SellsideDataUpdater' , 'JSDataUpdater' , 'CustomDataUpdater']
+__all__ = ['CoreDataUpdater' , 'SellsideDataUpdater' , 'JSDataUpdater']
 
 class CoreDataUpdater(Base.SelectiveUpdateSupport):
     """Orchestrate updates for core market data (Tushare + other sources)."""

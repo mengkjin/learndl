@@ -177,7 +177,7 @@ class ArchivedPredictorModel(Base.BoundLogger):
 
     @cached_property
     def data(self) -> DataModule:
-        return DataModule(self.config , 'predict')
+        return DataModule(self.config, 'predict', predictor_type=type(self))
 
     def load_data(self , min_date : int | None = None , max_date : int | None = None):
         """load data for predictor's DataModule, depending on the min_date to determine the use_data is 'predict' or 'both'"""

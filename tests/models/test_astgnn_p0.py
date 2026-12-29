@@ -17,9 +17,9 @@ from src.res.model.callback.fit import BadAttemptRetrain
 from src.res.model.callback.specific.astgnn import AstgnnStandardizedReturnDiagnostics
 from src.res.model.callback.test.basic import BasicTestResult
 from src.res.model.callback.test.detail import DetailedAlphaAnalysis
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.model_source import parse_model_source
+from src.res.model.config.config import ModelConfig
+from src.res.model.core.model_path import ModelPath
+from src.res.model.lifecycle.model_source import parse_model_source
 from src.res.model.workflow import worklists
 from src.res.model.workflow.worklist_state import WorklistState
 

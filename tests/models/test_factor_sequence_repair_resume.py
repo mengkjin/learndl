@@ -12,8 +12,8 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.data.preprocess.factor_sequence.bundle import file_digest
-from src.data.maintenance.factor_sequence.repair import Checkpoint, SOURCE_RULE, repair_source_digest
-from src.data.maintenance.factor_sequence.recovery import RecoverySource, run_recovery
+from src.ops.maintenance_jobs.factor_sequence_repair.repair import Checkpoint, SOURCE_RULE, repair_source_digest
+from src.ops.maintenance_jobs.factor_sequence_repair.recovery import RecoverySource, run_recovery
 from src.data.preprocess.factor_sequence.repaired_bundle import REPAIR_VERSION
 from src.proj import PATH
 from src.proj.db.io.snapshot import ReadSnapshot
@@ -301,7 +301,7 @@ class RecoveryTests(unittest.TestCase):
             with (
                 patch("src.proj.PATH", path),
                 patch(
-                    "src.data.maintenance.factor_sequence.repair.run_repair",
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair.run_repair",
                     side_effect=run,
                 ),
                 patch("src.data.DATAVENDOR"),
@@ -322,7 +322,7 @@ class RecoveryTests(unittest.TestCase):
     ):
         from contextlib import ExitStack
         import numpy as np
-        from src.data.maintenance.factor_sequence.repair import run_repair
+        from src.ops.maintenance_jobs.factor_sequence_repair.repair import run_repair
         import importlib
 
         for module in (
@@ -490,12 +490,12 @@ class RecoveryTests(unittest.TestCase):
             )
             stack.enter_context(
                 patch(
-                    "src.data.maintenance.factor_sequence.repair.FACTORS", ("dtop", "x")
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair.FACTORS", ("dtop", "x")
                 )
             )
             inventory = stack.enter_context(
                 patch(
-                    "src.data.maintenance.factor_sequence.repair._inventory",
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair._inventory",
                     side_effect=AssertionError("Must not scan live DB"),
                 )
             )
@@ -521,7 +521,7 @@ class RecoveryTests(unittest.TestCase):
 
             builder = stack.enter_context(
                 patch(
-                    "src.data.maintenance.factor_sequence.repair.build_repaired_project",
+                    "src.ops.maintenance_jobs.factor_sequence_repair.repair.build_repaired_project",
                     side_effect=build,
                 )
             )

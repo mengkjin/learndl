@@ -16,15 +16,10 @@ from src.proj import PATH , DB , Base , Save
 
 from src.data import DataBlock
 from src.proj.bases import TestType
-from src.res.portfolio.analytics.calculator import (
-    AnalyticCalculator as BaseFactorAnalyticCalculator, BenchAny, CalcWarningsManager,
-)
-from src.res.factor.core import StockFactor
+from src.res.portfolio.analytics.calculator import AnalyticCalculator
+from src.res.factor.core.classes.stock_factor import StockFactor
 
-__all__ = [
-    'BaseFactorAnalyticCalculator', 'BaseFactorAnalyticTest', 'TestType', 'BenchAny',
-    'CalcWarningsManager',
-]
+__all__ = ['BaseFactorAnalyticTest']
 
 
 def _camel_to_snake(name : str) -> str:
@@ -37,7 +32,7 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
     Base class for factor analytic tests
     """
     TEST_TYPE : TestType
-    TASK_LIST : list[type[BaseFactorAnalyticCalculator]] = []
+    TASK_LIST : list[type[AnalyticCalculator]] = []
 
     def __init__(
         self , test_path : Base.strPath | None = None , 
@@ -179,33 +174,3 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
 
     def load(self , path : Base.strPath):
         """load intermediate data from path for future use"""
-
-    @classmethod
-    def get_test_class(cls , test_type : TestType):
-        """
-        get the test class for the given test type
-        """
-        match test_type:
-            case TestType.FACTOR:
-                from src.res.factor.analytic.factor_perf import FactorPerfTest
-                return FactorPerfTest
-            case TestType.OPTIM:
-                from src.res.factor.analytic.fmp_optim import OptimFMPTest
-                return OptimFMPTest
-            case TestType.TOP:
-                from src.res.factor.analytic.fmp_top import TopFMPTest
-                return TopFMPTest
-            case TestType.T50:
-                from src.res.factor.analytic.fmp_t50 import T50FMPTest
-                return T50FMPTest
-            case TestType.SCREEN:
-                from src.res.factor.analytic.fmp_screen import ScreenFMPTest
-                return ScreenFMPTest
-            case TestType.REVSCREEN:
-                from src.res.factor.analytic.fmp_revscreen import RevScreenFMPTest
-                return RevScreenFMPTest
-            case TestType.REINFORCE:
-                from src.res.factor.analytic.fmp_reinforce import ReinforceFMPTest
-                return ReinforceFMPTest
-            case _:
-                raise ValueError(f'Invalid test type: {test_type}')

@@ -15,7 +15,11 @@ import torch
 from src.proj import CALENDAR, Logger, PATH
 from src.proj.util.functional.device import Device
 from src.res.algo import AlgoModule
-from src.res.model.runtime import BatchData, BatchInput, BatchOutput, DataModule, ModelConfig, Optimizer, TrainerMetrics
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.data.data_module import DataModule
+from src.res.model.config.config import ModelConfig
+from src.res.model.training.optimizer import Optimizer
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
 
 __all__ = []
 

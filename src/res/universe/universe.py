@@ -8,6 +8,7 @@ import numpy as np
 from src.data import DATAVENDOR , DataBlock
 from src.proj import DB , CALENDAR , Save , Load , Base , Dates
 from src.res.portfolio import Portfolio, Benchmark
+from .snapshots import StaleUniverse, UniverseSnapshots
 
 __all__ = ['Universe', 'UniverseExclusions']
 
@@ -110,13 +111,11 @@ class Universe:
             dates = Dates(dates)
 
         if self.prepared_mode != 'off':
-            from .prepared_universe import PreparedUniverse
             if self.prepared_root is None:
                 raise ValueError('prepared_root is required')
             try:
-                frame = PreparedUniverse(self.prepared_root, self.name).load(dates, exclusions)
+                frame = UniverseSnapshots(self.prepared_root, self.name).load(dates, exclusions)
             except (OSError, ValueError, KeyError) as exc:
-                from .prepared_universe import StaleUniverse
                 if isinstance(exc, StaleUniverse):
                     raise
                 if self.prepared_mode == 'required':

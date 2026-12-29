@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .universe import Universe, UniverseExclusions
-from .prepared_universe import PreparedUniverse, StaleUniverse, UniverseBuildReport
+from .prepared_universe import PreparedUniverse
+from .snapshots import StaleUniverse, UniverseBuildReport
 
 __all__ = ['Universe', 'UniverseExclusions', 'PreparedUniverse', 'StaleUniverse', 'UniverseBuildReport']

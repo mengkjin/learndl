@@ -99,7 +99,7 @@ _LEGACY_DATA_DIGESTS = {
 
 
 # Exact source pairs reviewed for the model package split. Never compare a
-# scientific receipt with the forwarding files left in runtime/data.
+# scientific receipt with an import shim. Only reviewed source moves qualify.
 _RUNTIME_DATA_DIGESTS = {
     '__init__.py': (
         '9fd3b690545681470c8a806c656bd3e8898bcae47945aa35871af920b5ced6e5',
@@ -148,6 +148,28 @@ _RUNTIME_DATA_DIGESTS = {
 }
 
 
+# Before and after the dependency split. Existing receipts can only follow a
+# reviewed pair, even though the file itself now lives at the same path.
+_SPLIT_DATA_DIGESTS = {
+    'application.py': (
+        'b4e80ae1bf7c3d78a2081bfdc68715e72be18a8e0456ccfaf347d9eaaf4a01d6',
+        '0d708b9504dcb8f3be9efae0beb7d6975bbb1088ae523489247aef19070d28cb',
+    ),
+    'batch_input_loader.py': (
+        'd072db803786f68492b3c0025778684e5e647805b7ed758764baa9ea30f078b9',
+        'c635488e84695242afd31589b56bed49b44b4aae837fa148aa1de261ac165fbf',
+    ),
+    'data_module.py': (
+        '9a42e9c27753e99da1a8b8a82a976abe0374635c84e9c86b3b54c1301a3e4190',
+        '5dc08308bb2a9bbac3c98ad5f7582b35c2d993b7f8ca6984f0a7d857faabd02c',
+    ),
+    'module_data.py': (
+        '82755a71082fc4ceea471e800b00b50422b620e9cb84a2e01d56825c8acda635',
+        '6001d59637ed3b8b59d2a922075473818805910657b670417c9755a00424b2fb',
+    ),
+}
+
+
 def _training_data_source_matches(root: Path, relative: str, digest: str) -> bool:
     path = Path(relative)
     if path.parent == Path('src/res/model/util/data'):
@@ -164,6 +186,9 @@ def _training_data_source_matches(root: Path, relative: str, digest: str) -> boo
         path = Path('src/res/model/data') / path.name
     if path.parent != Path('src/res/model/data') or path.suffix != '.py':
         return False
+    reviewed = _SPLIT_DATA_DIGESTS.get(path.name)
+    if reviewed and digest == reviewed[0]:
+        digest = reviewed[1]
     path = (root / path).resolve()
     return path.is_relative_to(root) and path.is_file() and file_digest(path) == digest
 

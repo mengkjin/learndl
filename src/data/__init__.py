@@ -44,23 +44,18 @@ if TYPE_CHECKING:
         DATAVENDOR as DATAVENDOR,
         BlockLoader as BlockLoader,
         FrameLoader as FrameLoader,
-        FactorLoader as FactorLoader,
-        FactorCategory1Loader as FactorCategory1Loader,
     )
     from .update import (
-        CustomDataUpdater as CustomDataUpdater,
         CoreDataUpdater as CoreDataUpdater,
         SellsideDataUpdater as SellsideDataUpdater,
         JSDataUpdater as JSDataUpdater,
     )
-    from .preprocess import PreProcessorTask as PreProcessorTask
 
 __getattr__, __dir__, __all__ = lazy_exports(
     globals(),
     {
         '.util': ('INFO', 'secid_adjust', 'col_reform', 'row_filter', 'adjust_precision', 'trade_min_fillna', 'trade_min_reform', 'trade_min_reform_pl', 'chinese_to_pinyin', 'DataCache', 'DataBlock', 'DFCollection', 'PLDFCollection'),
-        '.loader': ('DateDataAccess', 'TRADE', 'delisted_price_grace', 'RISK', 'MKLINE', 'EXPO', 'INDI', 'BS', 'CF', 'IS', 'FINA', 'FinData', 'DiffMethod', 'QtrMethod', 'financial_observation_cache', 'mask_unresolved_latest', 'financial_change', 'ANALYST', 'DataVendor', 'DATAVENDOR', 'BlockLoader', 'FrameLoader', 'FactorLoader', 'FactorCategory1Loader'),
-        '.update': ('CustomDataUpdater', 'CoreDataUpdater', 'SellsideDataUpdater', 'JSDataUpdater'),
-        '.preprocess': ('PreProcessorTask',),
+        '.loader': ('DateDataAccess', 'TRADE', 'delisted_price_grace', 'RISK', 'MKLINE', 'EXPO', 'INDI', 'BS', 'CF', 'IS', 'FINA', 'FinData', 'DiffMethod', 'QtrMethod', 'financial_observation_cache', 'mask_unresolved_latest', 'financial_change', 'ANALYST', 'DataVendor', 'DATAVENDOR', 'BlockLoader', 'FrameLoader'),
+        '.update': ('CoreDataUpdater', 'SellsideDataUpdater', 'JSDataUpdater'),
     },
 )

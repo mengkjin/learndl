@@ -7,10 +7,11 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from src.shared.model_provenance import metadata_path
-from src.shared.model_manifest import ModelManifest
+from src.shared.model_manifest import ModelManifest, json_digest as _digest
 
 from src.res.model.core.model_path import ModelPath
-from src.res.model.lifecycle.manager import ModelLifecycle, _digest, _read, _target_digest, _write
+from src.res.model.lifecycle.manager import ModelLifecycle
+from src.res.model.lifecycle.state import _read, _target_digest, _write
 
 __all__ = ['registration', 'plan', 'execute', 'still_requested']
 

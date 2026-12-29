@@ -13,9 +13,9 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, Const, Save
-from src.res.factor.fmp.builder import PortfolioGroupBuilder
-from src.res.factor.fmp.generator.basic import BasicCreatorConfig
-from src.res.factor.fmp.generator_array import (
+from src.res.portfolio.construction.builder import PortfolioGroupBuilder
+from src.res.portfolio.construction.generator.basic import BasicCreatorConfig
+from src.res.portfolio.construction.generator_array import (
     Position,
     Quotes,
     Inputs,
@@ -30,7 +30,9 @@ from src.res.factor.fmp.generator_array import (
     turnover,
     weighted_return,
 )
-from src.res.factor.core import AlphaModel, Amodel, Portfolio, Port, RISK_MODEL
+from src.res.core.alpha import AlphaModel, Amodel
+from src.res.portfolio import Portfolio, Port
+from src.res.risk import RISK_MODEL
 
 
 class Market:
@@ -60,7 +62,7 @@ class Market:
     def install(self, stack, resume=False, *, listing_filter=False):
         if not listing_filter:
             stack.enter_context(patch(
-                "src.res.factor.fmp.generator.basic.rebalance_candidates",
+                "src.res.portfolio.construction.generator.basic.rebalance_candidates",
                 side_effect=lambda ids, date: ids,
             ))
         stack.enter_context(
@@ -296,7 +298,7 @@ class T50ArraysTest(TestCase):
                 build.assert_called_once()
             group = market.group()
             with patch(
-                "src.res.factor.fmp.generator_array.generate_arrays",
+                "src.res.portfolio.construction.generator_array.generate_arrays",
                 side_effect=RuntimeError("bad code"),
             ):
                 with self.assertRaisesRegex(RuntimeError, "bad code"):
@@ -362,7 +364,7 @@ class T50ArraysTest(TestCase):
                 return select(*args)
 
             with patch(
-                "src.res.factor.fmp.generator_array.select", side_effect=late_failure
+                "src.res.portfolio.construction.generator_array.select", side_effect=late_failure
             ):
                 b = run_generator(fast, "auto")
             assert_groups(self, legacy, fast, a, b)
@@ -478,10 +480,10 @@ class T50ArraysTest(TestCase):
             test_figures={},
         )
         with (
-            patch("src.res.model.callback.test.detail.FactorTestAPI.run_test") as run,
+            patch("src.res.factor.api.FactorTestAPI.run_test") as run,
             TemporaryDirectory() as tmp,
-            patch("src.res.factor.fmp.annual_inputs._root", return_value=Path(tmp)),
-            patch("src.res.factor.core.classes.universe.Universe.get",
+            patch("src.res.portfolio.construction.annual_inputs._root", return_value=Path(tmp)),
+            patch("src.res.universe.universe.Universe.get",
                   return_value=market.group().benchmarks[0]) as get_universe,
         ):
             run.return_value.get_rslts.return_value = {}

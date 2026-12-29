@@ -198,7 +198,8 @@ def checkpoint(trainer, *, testing: bool = False,
     managed = os.environ.get('LEARNDL_MANAGED_RUN')
     from src.proj import Save
     from src.ops.artifact_exchange.research import CURRENT_TASK
-    from src.res.model.lifecycle.manager import ModelLifecycle, _checksum
+    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.state import _checksum
 
     config = trainer.config
     if config.module_type not in ('nn', 'boost') or config.is_null_model:
@@ -530,7 +531,7 @@ def allows_empty_fit_resume() -> bool:
 
 
 def validate_checkpoint(ticket, field='weights'):
-    from src.res.model.lifecycle.manager import _checksum
+    from src.res.model.lifecycle.state import _checksum
 
     base = Path(ticket['model_path'])
     if not base.is_dir():

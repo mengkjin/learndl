@@ -21,7 +21,7 @@ from src.data.preprocess.processors.original_15m import (
 )
 from src.data.preprocess.processors.trade import PrePro_15m
 from src.data.preprocess import PrePros
-from src.res.model.runtime.data.prenorm import SingleDataPrenorm
+from src.res.model.data.prenorm import SingleDataPrenorm
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGINAL_FEATURES = ['open', 'close', 'high', 'low', 'vwap', 'turn_fl']
@@ -147,10 +147,10 @@ class OriginalParity(TestCase):
             torch.testing.assert_close(after['hidden'], before['hidden'], rtol=0, atol=0)
 
     def test_real_input_selection_materializes_only_finite_batches(self):
-        from src.res.model.runtime.data.operations import DataOperator
-        from src.res.model.runtime.data.batch_input_loader import DataloaderParam
+        from src.res.model.data.operations import DataOperator
+        from src.res.model.data.batch_input_loader import DataloaderParam
         from typing import cast
-        from src.res.model.runtime.config import ModelConfig
+        from src.res.model.config.config import ModelConfig
         b = block()
         b.values[0, :, :, 4] = torch.inf
         b.values[1, 10, 0, 4] = torch.inf

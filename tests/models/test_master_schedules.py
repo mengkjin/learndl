@@ -19,10 +19,14 @@ from src.res.algo import AlgoModule
 from src.res.algo.nn.loss.loss import Loss
 from src.res.algo.nn.model.master import MASTER
 from src.res.model.callback.consolidate import ConsolidateCallBack
-from src.res.model.runtime import BatchData, BatchInput, BatchOutput, DataModule, ModelConfig, Optimizer, TrainerMetrics
-from src.res.model.runtime.core import ModelPath
-from src.res.model.runtime.data.module_data import ModuleData
-from src.res.model.runtime.data.operations import DataOperator
+from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
+from src.res.model.data.data_module import DataModule
+from src.res.model.config.config import ModelConfig
+from src.res.model.training.optimizer import Optimizer
+from src.res.model.evaluation.metric.trainer_metrics import TrainerMetrics
+from src.res.model.core.model_path import ModelPath
+from src.res.model.data.module_data import ModuleData
+from src.res.model.data.operations import DataOperator
 from src.shared.numeric.qlib import ALPHA158, alpha158
 from src.shared.numeric.metric import mse
 

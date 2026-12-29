@@ -124,9 +124,9 @@ class ContextualV4Tests(unittest.TestCase):
         )
 
     def test_loss_path_training_and_serialization(self):
-        from src.res.model.runtime.metric.functions import LossFunction
-        from src.res.model.runtime.metric.aggregator import LossAggregator
-        from src.res.model.runtime.core import BatchData, BatchInput, BatchOutput
+        from src.res.model.evaluation.metric.functions import LossFunction
+        from src.res.model.evaluation.metric.aggregator import LossAggregator
+        from src.res.model.core.batch import BatchData, BatchInput, BatchOutput
 
         model = FactorResidual([12, 12], mode="contextual_v4", dropout=0)
         stock, perf = inputs()

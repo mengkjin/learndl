@@ -30,15 +30,15 @@ from src.shared.commands import format_python_argv, to_shell_string
 from src.data import DATAVENDOR
 from src.data.containers.data_block import DataBlock
 from src.data.preprocess.resume_window import read_window
-from src.data.update.custom.multi_kline import nday_kline
+from src.data.transform.multi_kline import nday_kline
 from src.data.util.prices import adjusted
 from src.proj import CALENDAR, DB, MACHINE, PATH
 from src.proj.db.interface.db_path import DBPath
 from src.res.algo import AlgoModule
-from src.res.factor.fmp import annual_inputs as annual
-from src.res.model.runtime.config import ModelConfig
-from src.res.model.runtime.storage.checkpoint import Checkpoint
-from src.res.model.runtime.storage.deposition import Deposition
+from src.res.portfolio.construction import annual_inputs as annual
+from src.res.model.config.config import ModelConfig
+from src.res.model.storage.checkpoint import Checkpoint
+from src.res.model.storage.deposition import Deposition
 from src.ops.tasks.recorder import BackendTaskRecorder
 from src.ops.tasks.script import iter_runnable_scripts
 from src.ops.tasks.task import TaskDatabase, TaskQueue
@@ -157,7 +157,7 @@ def _environment(base: Path):
         )))
         patches.enter_context(patch.object(rollback_preprocess.PrePros, 'enabled_keys', return_value=['y', 'minc', 'mincr', '15m', '30m']))
         patches.enter_context(patch.object(rollback_preprocess.PrePros, 'get_processor',
-                                            side_effect=lambda key, frame: _Processor(frame)))
+                                            side_effect=lambda key, frame, *, factor_loader: _Processor(frame)))
         hierarchy = 'src.ops.rollback.export.StockFactorHierarchy'
         patches.enter_context(patch(f'{hierarchy}.factor_table_paths', return_value=(
             base / 'data' / 'factor.csv', base / 'mirror' / 'factor.csv',

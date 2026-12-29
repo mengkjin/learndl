@@ -11,19 +11,19 @@ import pandas as pd
 import torch
 from torch import nn
 
-from src.res.model.runtime.metric.aggregator import MetricAggregator
-from src.res.model.runtime.metric.stage_metrics import (
+from src.res.model.evaluation.metric.aggregator import MetricAggregator
+from src.res.model.evaluation.metric.stage_metrics import (
     BatchMetrics,
     EpochMetrics,
     AttemptMetrics,
 )
-from src.res.model.runtime.metric.fast_metrics import (
+from src.res.model.evaluation.metric.fast_metrics import (
     FastBatchMetrics,
     FastEpochMetrics,
     ReusingAccuracyFunction,
 )
-from src.res.model.runtime.metric.functions import AccuracyFunction, RankICFunction
-from src.res.model.runtime.core import BatchInput, BatchOutput, BatchData
+from src.res.model.evaluation.metric.functions import AccuracyFunction, RankICFunction
+from src.res.model.core.batch import BatchInput, BatchOutput, BatchData
 from src.res.model.callback.monitor.summary import SummaryWriter
 
 
@@ -185,7 +185,7 @@ class FastpathTest(TestCase):
 
     def test_gru_updates_and_gradients_unchanged(self):
         from src.res.algo.nn.model.RNN import gru
-        from src.res.model.runtime.metric.functions import LossFunction
+        from src.res.model.evaluation.metric.functions import LossFunction
 
         torch.manual_seed(41)
         models = [gru(input_dim=3, hidden_dim=4, dropout=0.1, hidden_as_factors=True)]
