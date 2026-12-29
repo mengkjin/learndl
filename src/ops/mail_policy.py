@@ -13,6 +13,8 @@ def routine_task(task: str, status: str) -> bool:
 
 
 def routine_run(kind: str, run: dict, current: dict, evidence: dict) -> bool:
+    if run.get('task') in {'announcement_update', 'storage_insights'}:
+        return True
     if kind in {'production_waiting', 'production_training'}:
         return True
     if (run.get('owner') != 'idle_worklist' or run.get('training_priority') == 'promotion'

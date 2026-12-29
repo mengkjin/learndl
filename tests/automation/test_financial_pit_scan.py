@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+import gzip
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -95,6 +96,23 @@ class ScanTest(unittest.TestCase):
                          {(833819, self.day, 20210424), (920819, 20210425, self.end),
                           (688395, 20210423, 20210423), (688395, 20210428, self.end)})
         self.assertIn('missing', {r['kind'] for r in issues})
+
+        def scoped_reader(ids, table, period):
+            self.assertEqual(ids, {833819, 920819})
+            rows = self.sources.get(table, pd.DataFrame())
+            return rows if rows.empty else rows.loc[rows.secid.isin(ids)].reset_index(drop=True)
+
+        with (patch.object(financial_pit, '_read_daily', side_effect=scoped_reader) as read,
+              patch.object(gate, 'FinancialPIT', side_effect=[view, view]),
+              patch.object(gate, '_rules', return_value='same'), patch.object(gate, '_identity', return_value='same'),
+              patch.object(gate, 'Logger')):
+            payload, complete = gate.daily_scan(self.end, {('income', self.period): {833819}})
+            self.assertTrue(complete)
+            assert payload is not None
+            self.assertTrue(read.called)
+            scoped = json.loads(gzip.decompress(payload))['issues']
+            self.assertEqual([(i['secid'], i['from'], i['through']) for i in scoped if i['kind'] == 'conflict'],
+                             [(833819, self.day, 20210424), (920819, 20210425, self.end)])
 
     def test_select_expiry_and_changed_candidates_restore_protection(self):
         rows = self._rows()
@@ -303,7 +321,8 @@ class ScanTest(unittest.TestCase):
     def test_daily_logs_clean_and_conflicting_changes_without_replay_admission(self):
         self.sources['income'] = self._rows().iloc[:1]
         changes = {('income', self.period): {688565}}
-        with (patch.object(gate, 'FinancialPIT', return_value=self.view),
+        with (patch.object(financial_pit, '_read_daily', side_effect=lambda ids, t, p: self.sources.get(t, pd.DataFrame())),
+              patch.object(gate, 'FinancialPIT', return_value=self.view),
               patch.object(gate, '_rules', return_value='rules'), patch.object(gate, '_identity', return_value='same'),
               patch.object(gate, 'Logger') as log, patch.object(gate, 'passed', side_effect=AssertionError)):
             self.assertEqual(gate.daily_scan(self.end, changes), (None, True))
@@ -351,12 +370,18 @@ class ScanTest(unittest.TestCase):
               patch.object(update.DiskTTLCache, 'get', return_value=SimpleNamespace(valid_value=self.end)),
               patch.object(history, '_root', return_value=self.root), patch.object(history, 'Logger') as log,
               patch.object(Proj.email_attachments, 'append') as append,
-              patch.object(update.DataAPI, 'update') as download,
+              patch('src.data.CoreDataUpdater.update') as download,
+              patch('src.data.SellsideDataUpdater.update') as sellside,
+              patch('src.data.CustomDataUpdater.update'), patch('src.res.factor.api.RiskModelUpdater.update'),
+              patch('src.ops.maintenance_jobs.market_ticker_alias.prepare_daily', return_value=True),
+              patch('src.data.crawler.AnnouncementAgent.update'), patch('src.data.crawler.announcement.daily.log_summary'),
+              patch('src.ops.tasks.update_records._UpdateRecords', []),
               patch.object(update.UpdateAPI, '_after_data_update') as downstream,
               patch.object(gate, '_rules', return_value='rules'), patch.object(gate, 'Logger') as audit_log,
               patch.object(gate, '_identity', side_effect=OSError('test unreadable'))):
             update.UpdateAPI.daily()
             self.assertIn('no changes due', log.info.call_args.args[0])
+            sellside.side_effect = lambda: self.assertTrue(append.called)
             download.side_effect = lambda: history.record_pit_change('income', self.period, pd.DataFrame(), self._rows())
             update.UpdateAPI.daily()
             self.assertEqual(downstream.call_count, 2)

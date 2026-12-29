@@ -33,6 +33,22 @@ rows is a valid empty response.
 
 ### Announcement recovery
 
+The [scheduled announcement task](../../scripts/1_autorun/9_announcement_update.py)
+runs at 07:15 and 18:05 Beijing time. At the normal 18:00 cutoff the morning
+target is yesterday and the evening target is today. Each run forces all three
+exchanges for its target and also picks up missing or stale partitions.
+After the parallel pass it retries unfinished dates serially under the same
+download lock, using the proxy and direct limits below. The scheduled task has
+a one-hour timeout. An unchanged old file cannot confirm a forced refresh.
+Unverified target files stay eligible for the daily pass. If the receipt is
+damaged or carries the wrong date, the partition must be newer than the
+receipt. A successful retry preserves the damaged receipt for review.
+
+During a daily run the English summary lists each exchange's unique row count,
+additions from the last matching write, update time and route. It also reports
+the scheduled outcome, retries and any gaps when the download is skipped.
+Unknown additions indicate a missing or superseded receipt.
+
 When the first pass fails, `UpdateAPI.daily()` launches one [recovery process](../../src/data/crawler/announcement/recovery.py)
 for unfinished exchange days. Downstream work continues as soon as the core
 freshness check passes. Standalone data updates and forced refreshes keep
@@ -70,6 +86,15 @@ The worker continues and publishes one atomic result there without sending
 mail. Check this file and the affected partitions before marking gaps resolved.
 If the worker has exited without a result, verify those partitions directly.
 A skipped `already completed` invocation performs no downloads.
+
+### Storage and delivery
+
+The [storage task](../../scripts/1_autorun/10_storage_insights.py) is scheduled
+for 08:30 Beijing time and waits for the daily execution lock. Daily updates
+keep production synchronization and [summarize saved storage reports](../../runs/artifact_exchange/README.md#存储洞察日报)
+without walking the tree. Both scheduled tasks use Task Center and Mail Archive
+only, including failures. Check the archive for the final result. Daily email
+delivery remains enabled.
 
 ### Data quality
 
@@ -158,6 +183,12 @@ requires the matching old source and installation snapshot, not mixed entrypoint
 回滚执行器对计划中的写入文件先做备份，校验通过后才记录阶段完成。使用相同参数续跑时，执行器复核已完成的阶段，按备份还原中断阶段后重算。全部校验通过后，恢复排队工作。队列与训练断点处理见[回滚暂停与恢复](../../configs/automation/README.md#回滚暂停与恢复)。
 
 ## 财务非首次版本附件
+
+日更在最后一个财务下载任务结束时整理财务附件并串行执行当日 PIT 检查。核心下载提前退出时，仍会处理已登记的变化。按表和报告期在 `financial_disclosures/windows/` 记录 Tushare 截止日和分区文件标识。成功且内容未变也写回执，保留原分区修改时间。同一截止日重试只补未完成、回执损坏或分区变化的报告期。仅对未来报告期的预告、快报和披露日历复用已确认的空响应，文件出现即失效。
+
+三表及指标继续按实际披露日回查最近三天并追赶游标缺口，保留历史轮查。当前进程可复用已核验的同一份下载。次日早上仍检查迟到的调整前报表。手工覆盖和回滚沿用原路径。日志分别记录下载、比对、存证、写入、附件和 PIT 耗时。
+
+Polars 提取候选差异后逐值确认，保留重复次数和空值。类型或精度不适用时回到原比对。存证、候选检查、附件和 PIT 共用增删明细。新待补包只裁去无关证券，变动组保留全部候选，旧格式待补包可继续处理。
 
 当已有证券及报告口径发生新披露、同日改值、日期更正、撤行或重现时，日更原邮件附带 `financial-revisions-YYYYMMDD.zip`。压缩包含 `manifest.json` 以及每组完整的前后 Feather，记录字段变化、供应商日、归档时间、已知下载时间、入库或待审状态。没有需报告的变更或待补明细时无此附件。原始下载证据继续由服务器留存。
 

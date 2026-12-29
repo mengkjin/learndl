@@ -38,6 +38,8 @@ class DailyRecovery:
 
     def __init__(self) -> None:
         self.pending: dict[str, FetcherTask] = {}
+        self.tried: dict[str, set[str]] = {}
+        self.updated: dict[str, tuple[list[int], int]] = {}
         self.pool: AsyncAdaptiveProxyPool | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.directory: Path | None = None
@@ -45,22 +47,27 @@ class DailyRecovery:
 
     def _partition(self, task: FetcherTask, limit: int) -> Partition:
         proxies: list[str] = []
-        if limit and self.pool is not None:
+        if limit and self.pool is not None and task.url in self.pool.proxies:
             candidates = [p for p in self.pool.proxies[task.url] if p.valid]
-            candidates.sort(key=lambda p: p.stats['error'])
+            tried = self.tried.get(task.title, set())
+            candidates.sort(key=lambda p: (p.url in tried, p.stats['error']))
             proxies = [p.url for p in candidates[:limit]]
         return Partition(exchange=task.exchange.value, date=task.start, proxies=proxies)
+
+    def jobs(self) -> list[Partition]:
+        """Use the same serial retry policy in the scheduled run and daily recovery."""
+        limit = MACHINE.preference('project', 'announcement_recovery_max_proxies', default=5)
+        if type(limit) is not int or limit < 0:
+            Logger.warning('Invalid announcement_recovery_max_proxies, using 5')
+            limit = 5
+        jobs = [self._partition(task, limit) for task in self.pending.values()]
+        return sorted(jobs, key=lambda job: (-job['date'], job['exchange']))
 
     def start(self) -> bool:
         if not self.pending:
             return False
         try:
-            limit = MACHINE.preference('project', 'announcement_recovery_max_proxies', default=5)
-            if type(limit) is not int or limit < 0:
-                Logger.warning('Invalid announcement_recovery_max_proxies, using 5')
-                limit = 5
-            jobs = [self._partition(task, limit) for task in self.pending.values()]
-            jobs.sort(key=lambda job: (-job['date'], job['exchange']))
+            jobs = self.jobs()
             PATH.runtime.mkdir(parents=True, exist_ok=True)
             folder = Path(mkdtemp(prefix='announcement-', dir=PATH.runtime))
             self.directory = folder

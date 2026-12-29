@@ -17,9 +17,9 @@ __all__ = ['FILENAME', 'snapshot']
 
 FILENAME = 'business-schedule.json'
 _CALENDAR = ('daily_update', 'daily_update_force', 'weekly_update', 'production_model_update',
-             'nightly_maintenance', 'rcquant_sec_none')
+             'nightly_maintenance', 'rcquant_sec_none', 'announcement_update', 'storage_insights')
 _SERVICES = ('daily_update', 'weekly_update', 'production_model_update', 'nightly_maintenance',
-             'continuous_maintenance', 'idle_worklist')
+             'continuous_maintenance', 'idle_worklist', 'announcement_update', 'storage_insights')
 _READ_ERRORS = (OSError, ValueError, KeyError, TypeError, ZoneInfoNotFoundError, subprocess.SubprocessError)
 
 

@@ -479,6 +479,15 @@
 
 - doc: doc/workflows/daily_update.md
   sources:
+    - configs/automation/updates.yaml
+    - configs/automation/tasks.yaml
+    - src/ops/artifact_exchange/storage_insights.py
+    - src/ops/artifact_exchange/storage_summary.py
+    - src/ops/financial_pit_preflight.py
+    - tests/data/test_financial_window.py
+    - tests/data/test_financial_delta_reuse.py
+    - tests/data/test_announcement_daily.py
+    - tests/automation/test_storage_insights_exchange.py
     - configs/preference/project.yaml
     - scripts/1_autorun/
     - scripts/2_data/0_train_data.py

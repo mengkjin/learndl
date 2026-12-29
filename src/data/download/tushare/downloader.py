@@ -105,7 +105,9 @@ class TushareDataDownloader(Base.BasicUpdater , Base.SelectiveUpdateSupport):
         rollback_date = rollback_date if update_type == Base.UpdateType.ROLLBACK else None
         use_overwrite = bool(overwrite) and rollback_date is None
         TSBackUpDataTransform.clear(rollback_date = rollback_date)
-        for fetcher in cls.iter_fetchers(keys = keys):
+        fetchers = list(cls.iter_fetchers(keys=keys))
+        last_financial = next((item for item in reversed(fetchers) if item.DB_SRC == 'financial'), None)
+        for fetcher in fetchers:
             flags += fetcher.update(
                 rollback_date = rollback_date ,
                 overwrite = use_overwrite ,
@@ -114,5 +116,9 @@ class TushareDataDownloader(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 indent = cls.indent + 1 ,
                 vb_level = cls.vb_level + 1 ,
             )
+            if fetcher is last_financial and not use_overwrite and rollback_date is None:
+                from .basic.financial_window import finish_downloads
+
+                finish_downloads()
         TSBackUpDataTransform.update()
         return flags.summarize()

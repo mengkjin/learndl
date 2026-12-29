@@ -34,6 +34,8 @@ from src.ops.paths import ROOT, config_directory
 
 _AUTORUN = Path('scripts/1_autorun')
 _ENTRYPOINT_NAMES = {
+    'announcement_update': 'announcement_update',
+    'storage_insights': 'storage_insights',
     'daily_update': 'daily_update',
     'production_model_update': 'production_model_update',
     'weekly_update': 'weekly_update',

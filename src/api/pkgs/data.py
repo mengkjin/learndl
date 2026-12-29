@@ -3,11 +3,39 @@ API for data operations of this project.
 """
 
 from __future__ import annotations
-from src.proj import Base , Logger
+from contextlib import ExitStack, contextmanager
+from functools import partial
+
+from src.proj import Base, Logger, PATH
 
 from src.ops.tasks.update_records import wrap_update
 
 __all__ = ['DataAPI']
+
+
+@contextmanager
+def _financial_review(day: int | None):
+    """Finish at the last financial fetcher, with a fallback for interrupted core downloads."""
+    if day is None:
+        yield
+        return
+    from src.data.download.tushare.basic.financial_history import daily_revision_report
+    from src.data.download.tushare.basic.financial_store import daily_financial_download
+    from src.data.download.tushare.basic.financial_window import daily_windows
+    from src.ops.artifact_exchange.mail_spool import retained_attachment
+    from src.proj import CALENDAR
+    from src.ops.artifact_exchange.research import CURRENT_TASK
+    from src.ops.financial_pit_preflight import daily_scan
+
+    notification = getattr(CURRENT_TASK.get(), 'task_run_id', None)
+    with ExitStack() as review:
+        review.enter_context(daily_windows(CALENDAR.update_to(key='tushare'), on_complete=review.close))
+        review.enter_context(daily_financial_download(day))
+        review.enter_context(daily_revision_report(
+            day, notification_id=notification, retained=partial(retained_attachment, PATH.email_outbox), scan=daily_scan,
+        ))
+        yield
+
 
 class DataAPI:
     """API for data operations of this project."""
@@ -78,7 +106,8 @@ class DataAPI:
         recovery = current_recovery.get()
         target = CALENDAR.update_to() if recovery is not None else None
         repair_ready = target is None or prepare_daily(target, allow_missing_sources=True)
-        wrap_update(CoreDataUpdater.update , 'download core data')
+        with _financial_review(target):
+            wrap_update(CoreDataUpdater.update, 'download core data')
         if target is not None and not repair_ready:
             prepare_daily(target)
 
@@ -92,6 +121,7 @@ class DataAPI:
         wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
 
         announcement_error = None
+        announcement_status = None
         try:
             announcement_status = wrap_update(AnnouncementAgent.update, 'update announcement data', recovery=recovery)
         except Exception as exc:
@@ -106,6 +136,10 @@ class DataAPI:
             else:
                 Logger.error(announcement_error)
                 Logger.conclude(announcement_error, level='warning')
+        if target is not None:
+            from src.data.crawler.announcement.daily import log_summary
+
+            log_summary(CALENDAR.update_to(key='crawler_announcement'), skipped=announcement_status == Base.UpdateFlag.SKIPPED)
 
 
     @classmethod

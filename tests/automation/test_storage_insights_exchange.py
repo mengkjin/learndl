@@ -11,7 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from src.ops.artifact_exchange.storage_insights import (
-    ReportCatalog, daily_storage_reports, metadata, publish_daily, refresh_daily_safe,
+    ReportCatalog, daily_storage_reports, metadata, publish_daily, refresh_daily_safe, log_summary, run_scheduled,
 )
 from src.proj.util.filesys.storage_report import scan_storage, render_html
 
@@ -204,7 +204,7 @@ class StorageInsightsExchangeTest(TestCase):
         publish_daily(self.root, completed, config=self.config, now=self.now)
         self.assertNotEqual(metadata(self.target.read_text())['report_id'], scan.report_id)
 
-    def test_daily_hook_skips_incomplete_update_and_report_failure_is_contained(self):
+    def test_daily_hook_only_reads_existing_report_even_if_data_incomplete(self):
         from src.api.pkgs.data import DataAPI
         from src.api.pkgs.update import UpdateAPI
         from src.ops.artifact_exchange import production, storage_insights
@@ -221,20 +221,20 @@ class StorageInsightsExchangeTest(TestCase):
               patch.object(MACHINE, 'updatable', True),
               patch.object(PATH, 'production', self.root),
               patch.object(production, 'sync_current_safe') as production_sync,
-              patch.object(storage_insights, 'publish_daily', side_effect=OSError('failed')) as publish,
+              patch.object(storage_insights, 'log_summary') as summary,
+              patch('src.proj.util.filesys.storage_report.scan_storage') as scanner,
               patch.object(Logger, 'error') as error):
             self.assertEqual(main().outcome, 'success')
             production_sync.assert_not_called()
-            publish.assert_not_called()
+            summary.assert_called_once_with(self.root)
+            scanner.assert_not_called()
             error.assert_not_called()
             updated.return_value = True
             self.assertEqual(main().outcome, 'success')
             production_sync.assert_called_once_with()
-            self.assertEqual(publish.call_count, 1)
-            self.assertEqual(publish.call_args.args[0], self.root.resolve())
-            self.assertTrue(publish.call_args.kwargs['force'])
-            self.assertEqual(publish.call_args.kwargs['report'].parent, daily_storage_reports(self.root.resolve()))
-            error.assert_called_once()
+            self.assertEqual(summary.call_count, 2)
+            scanner.assert_not_called()
+            error.assert_not_called()
             self.assertEqual(shared_sync.call_count, 2)
             self.assertEqual(daily.call_count, 2)
 
@@ -251,3 +251,78 @@ class StorageInsightsExchangeTest(TestCase):
         self.assertNotEqual(previous, scan.report_id)
         self.assertEqual(ReportCatalog(self.config.shared_root).refresh()[0]['report_id'], scan.report_id)
         self.assertFalse((self.config.shared_root / 'storage_insights').exists())
+
+    def test_read_only_summary_does_not_start_scan_and_warns_of_low_space(self):
+        from src.proj import Logger
+
+        folder = daily_storage_reports(self.root)
+        with (patch('src.proj.util.filesys.storage_report.scan_storage') as scanner,
+              patch('src.ops.artifact_exchange.storage_summary.shutil.disk_usage',
+                    return_value=SimpleNamespace(total=100, free=4)),
+              patch.object(Logger, 'warning') as warning, patch.object(Logger, 'stdout') as output):
+            log_summary(self.root)
+        scanner.assert_not_called()
+        self.assertFalse(folder.exists())
+        self.assertIn('LOW', str(warning.call_args_list))
+        self.assertIn('No usable snapshot', str(warning.call_args_list))
+        self.assertIn('08:30 Beijing', str(output.call_args_list))
+
+    def test_scheduled_scan_logs_partial_coverage_permissions_growth_and_staleness(self):
+        from src.proj import Logger
+        from src.ops.artifact_exchange import storage_summary
+        from zoneinfo import ZoneInfo
+
+        denied = self.root / 'restricted'
+        actual = os.scandir
+
+        def scandir(path):
+            if path == denied:
+                raise PermissionError('denied')
+            return actual(path)
+
+        with (patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config),
+              patch.object(Logger, 'stdout') as output, patch.object(Logger, 'warning') as warning,
+              patch.object(Logger, 'conclude') as conclude):
+            self.assertTrue(run_scheduled(self.root))
+            denied.mkdir()
+            (self.root / 'changed').mkdir()
+            (self.root / 'changed' / 'large.bin').write_bytes(os.urandom(1024 * 128))
+            with patch('os.scandir', side_effect=scandir):
+                self.assertTrue(run_scheduled(self.root))
+            latest = metadata(self.target.read_text())
+            self.assertFalse(latest['complete'])
+            self.assertEqual(latest['permission_errors'], 1)
+            self.assertIn('permission denied: 1', str(warning.call_args_list))
+            self.assertIn('partial', str(conclude.call_args_list))
+            self.assertIn('changed +', str(output.call_args_list))
+            self.assertIn('Task time:', str(output.call_args_list))
+            self.assertIn('Report:', str(output.call_args_list))
+            with (patch('src.proj.util.filesys.storage_report.scan_storage') as scanner,
+                  patch.object(storage_summary, 'datetime', wraps=datetime) as stamp):
+                finished = datetime.fromisoformat(latest['finished']).astimezone(ZoneInfo('Asia/Shanghai'))
+                stamp.now.return_value = (finished + timedelta(days=1)).replace(hour=8, minute=30)
+                log_summary(self.root)
+            scanner.assert_not_called()
+            self.assertIn('STALE', str(warning.call_args_list))
+
+    def test_scheduled_failures_remain_visible_with_previous_report(self):
+        from src.proj import Logger
+
+        with (patch('src.ops.artifact_exchange.storage_insights.Config.load', return_value=self.config),
+              patch.object(Logger, 'stdout') as output, patch.object(Logger, 'warning') as warning,
+              patch.object(Logger, 'conclude'), patch.object(Logger, 'error')):
+            self.assertTrue(run_scheduled(self.root))
+            previous = self.target.read_bytes()
+            with patch('src.ops.artifact_exchange.storage_insights.publish_daily', side_effect=OSError('offline')):
+                self.assertFalse(run_scheduled(self.root))
+            warning.reset_mock()
+            log_summary(self.root)
+            self.assertIn('publication failed', str(warning.call_args_list))
+            with patch('src.proj.util.filesys.storage_report.generate_report', side_effect=OSError('full')):
+                self.assertFalse(run_scheduled(self.root))
+            warning.reset_mock()
+            output.reset_mock()
+            log_summary(self.root)
+            self.assertIn('scan failed', str(warning.call_args_list))
+            self.assertIn('Report:', str(output.call_args_list))
+            self.assertEqual(self.target.read_bytes(), previous)

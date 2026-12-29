@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 import os
 from pathlib import Path
+from time import perf_counter
 
 import pandas as pd
 
@@ -17,6 +18,8 @@ from src.shared.file_ops import atomic_json
 from .fetcher import TushareIterateFetcher
 from .financial import APIS, INDICATOR_FIELDS, fetch_period, publish_period
 from .financial_history import IndicatorImportPending, audit_period, row_hashes
+from .financial_store import vendor_delta
+from .financial_window import current_snapshot
 
 __all__ = ['STATEMENTS', 'fetch_snapshot', 'refresh_disclosures']
 
@@ -112,7 +115,8 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
         stored = observed_rows(Load.df(path, key_column=None))
         matching = _matches(table, stored, events)
         if matching:
-            if table == 'indicator':
+            if table == 'indicator' or current_snapshot(table, period) is not None:
+                # This run already queried both full slices. A prior run never silences a late type 5 check.
                 return False
             # A type 5 row can arrive later than its corresponding type 1 restatement.
             revised = events.loc[events.ann_date.astype(str).lt(events.f_ann_date.astype(str))]
@@ -120,12 +124,15 @@ def _refresh(table: str, period: int, events: pd.DataFrame, request: _Request) -
             earliest = pd.to_numeric(originals.f_ann_date, errors='coerce').groupby(originals.ts_code).min()
             if revised.ts_code.map(earliest).lt(pd.to_numeric(revised.f_ann_date)).all():
                 return False
+    started = perf_counter()
     frame = fetch_snapshot(table, period, request, keep_originals=True)
+    Logger.info(f'Financial disclosure {table}/{period} download took {perf_counter() - started:.2f}s')
     if not _matches(table, frame, events):
         raise ValueError(f'{table}/{period}: report period inconsistent with actual disclosure feed')
     fresh = frame.drop(columns=LEGACY_ROW, errors='ignore')
     if matching and set(fresh) == set(stored).difference({LEGACY_ROW}):
-        if sorted(row_hashes(fresh)) == sorted(row_hashes(stored[fresh.columns])):
+        delta = vendor_delta(stored[fresh.columns], fresh)
+        if delta.added.empty and delta.removed.empty:
             return False
     if not publish_period(table, period, frame, expected=before, expect_absent=before is None):
         raise RuntimeError(f'{table}/{period}: concurrent disclosure refresh, retry required')
@@ -140,6 +147,7 @@ def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: P
     cursor = cursor or PATH.local / MACHINE.name / 'financial_disclosures' / f'{table}.json'
     end = datetime.strptime(str(cutoff), '%Y%m%d').date()
     changed = 0
+    started = perf_counter()
     with output_lock(cursor):
         start = end - timedelta(days=2)
         if cursor.exists():
@@ -170,11 +178,19 @@ def refresh_disclosures(table: str, cutoff: int, request: _Request, *, cursor: P
                 break
             atomic_json(cursor, {'through': int(stop.strftime('%Y%m%d'))})
             start = stop + timedelta(days=1)
-    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, refreshed {changed} periods')
+    Logger.info(f'financial/{table}: actual disclosures through {cutoff}, refreshed {changed} periods '
+                f'in {perf_counter() - started:.2f}s')
     if audit:
+        def audit_snapshot(period: int) -> pd.DataFrame:
+            current = current_snapshot(table, period)
+            if current is None:
+                current = fetch_snapshot(table, period, request, keep_originals=True)
+            return current.drop(columns=LEGACY_ROW, errors='ignore')
+
+        started = perf_counter()
         try:
-            audit_period(table, cutoff, lambda period: fetch_snapshot(table, period, request, keep_originals=True)
-                         .drop(columns=LEGACY_ROW, errors='ignore'))
+            audit_period(table, cutoff, audit_snapshot)
         except Exception as exc:
             Logger.warning(f'Financial history audit failed {table}/{cutoff}: {type(exc).__name__}: {exc}')
+        Logger.info(f'Financial history audit {table}/{cutoff} took {perf_counter() - started:.2f}s')
     return changed

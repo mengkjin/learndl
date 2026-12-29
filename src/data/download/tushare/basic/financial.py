@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import os
+from time import perf_counter
 
 import pandas as pd
 
@@ -13,8 +14,9 @@ from src.proj.db.io.vendor_versions import LEGACY_ROW, observed_rows
 
 from .core import TS
 from .fetcher import TushareIterateFetcher
+from .financial_window import record_download
 from .financial_history import IndicatorImportPending, indicator_import_pending, preserve_change, record_pit_change, report_revision
-from .financial_store import financial_issuer_aliases, invalid_filing_dates, record_snapshot
+from .financial_store import financial_issuer_aliases, invalid_filing_dates, record_snapshot, vendor_delta
 
 __all__ = ['APIS', 'INDICATOR_FIELDS', 'fetch_period', 'publish_period', 'coverage_issues']
 
@@ -170,13 +172,15 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
         old = observed_rows(stored)
         if table == 'indicator' and not frame.empty and indicator_import_pending(period):
             downloaded = pd.Timestamp.now(tz='UTC')
+            delta = vendor_delta(old, frame)
             receipt = preserve_change(table, period, old, frame, source='pending', cutoff=CALENDAR.today(),
-                                      downloaded_at=downloaded)
-            report_revision(receipt, table, old, frame, status='pending', history=stored)
+                                      downloaded_at=downloaded, delta=delta)
+            report_revision(receipt, table, old, frame, status='pending', history=stored, delta=delta)
             raise IndicatorImportPending(f'{label}: archived pending the pinned indicator import')
         if frame.empty:
             if not old.empty or expected is not None or (table in _CORE and period <= CALENDAR.today(-120)):
                 raise ValueError(f'{label}: empty response, preserving stored period')
+            record_download(table, period, path, frame)
             return False
         invalid = invalid_filing_dates(table, frame)
         if table in _CORE:
@@ -206,18 +210,28 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
         if issues:
             Logger.warning(f'{label} coverage: {", ".join(issues)}')
         downloaded = pd.Timestamp.now(tz='UTC')
+        started = perf_counter()
         outcome = record_snapshot(table, stored, frame, downloaded, financial_issuer_aliases())
         if outcome is None:
+            record_download(table, period, path, frame)
+            Logger.info(f'{label} unchanged, comparison took {perf_counter() - started:.2f}s')
             return True
         receipt = None
         fresh = frame.drop(columns=LEGACY_ROW, errors='ignore')
+        delta = outcome.delta
+        compared = perf_counter()
         if table in _CORE and (outcome.added or outcome.disappeared):
+            delta = delta or vendor_delta(old, fresh)
             receipt = preserve_change(table, period, old, fresh, source='versions', cutoff=CALENDAR.today(),
-                                      downloaded_at=downloaded)
+                                      downloaded_at=downloaded, delta=delta)
+        archived = perf_counter()
         if not DB.save(outcome.rows, 'financial', table, date=period):
             raise OSError(f'{label}: publication failed')
-        record_pit_change(table, period, old, fresh, published=outcome.rows)
-        report_revision(receipt, table, old, fresh, status='published', history=stored)
+        published = perf_counter()
+        record_pit_change(table, period, old, fresh, published=outcome.rows, delta=delta)
+        report_revision(receipt, table, old, fresh, status='published', history=stored, delta=delta)
+        Logger.info(f'{label} comparison {compared - started:.2f}s, archive {archived - compared:.2f}s, '
+                    f'publication {published - archived:.2f}s, review staging {perf_counter() - published:.2f}s')
         if invalid.any():
             axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
             sample = frame.loc[invalid, ['secid', axis]].head(5).values.tolist()
@@ -226,6 +240,7 @@ def publish_period(table: str, period: int, frame: pd.DataFrame, *, expected: os
         if outcome.held:
             Logger.warning(f'Financial vendor disappearance {table}/{period}: {outcome.held} held for review, '
                            f'versions={path}')
+        record_download(table, period, path, frame)
         Logger.stdout(f'{label}: {len(frame)} observed rows, {outcome.added} new versions, '
                       f'{outcome.disappeared} disappeared, {frame.secid.nunique()} securities', vb_level=0)
         return True

@@ -216,7 +216,18 @@ def daily_scan(day: int, changes: dict[tuple[str, int], set[int]]) -> tuple[byte
     for (table, period), codes in sorted(parts.items()):
         try:
             identity = _identity(view, rules, table, period, day)
-            found, summary = audit_period(view, table, period, day, issuers=codes)
+            # Include both tickers for every transfer. Keep all events and reviewed versions for
+            # these issuers, while the full partition still participates in both integrity checks.
+            raw_codes = set(codes)
+            if view.supplements is not None:
+                for code in codes:
+                    pair = view.supplements.issuer_transition(code, period)
+                    if pair:
+                        raw_codes.update(pair[:2])
+            scope = frozenset(raw_codes)
+            scoped = FinancialPIT(view.versions.for_issuers(period, scope), view.supplements)
+            with financial_pit_cache(issuers=scope):
+                found, summary = audit_period(scoped, table, period, day, issuers=codes)
             if identity != _identity(view, rules, table, period, day):
                 raise ValueError('Daily financial inputs changed during review')
             signatures.append([identity, sorted(codes)])

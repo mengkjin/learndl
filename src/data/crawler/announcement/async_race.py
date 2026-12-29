@@ -190,4 +190,5 @@ class AsyncProxyRaceExecutor:
             f"[race-summary] exchange={tasks[0].exchange} total_tasks={len(task_map)} "
             f"success={len(results)} failed={len(errors)}"
         )
-        return {"ok": not errors, "results": results, "errors": errors, "winner_attempt": winner_attempt}
+        return {"ok": not errors, "results": results, "errors": errors, "winner_attempt": winner_attempt,
+                "tried_proxies": tried_proxies}

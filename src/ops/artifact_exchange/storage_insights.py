@@ -6,16 +6,17 @@ import json
 import re
 from datetime import datetime
 from threading import Lock
+from time import monotonic
 from html.parser import HTMLParser
 from pathlib import Path
 
 import portalocker
 
-from .core import Config, component, sandboxed
+from .core import Config, atomic_json, component, sandboxed
 from .share import STORAGE_REPORTS
 
 __all__ = ['metadata', 'embed_metadata', 'daily_storage_reports', 'refresh_daily_safe',
-           'publish_daily', 'publish_daily_safe', 'ReportCatalog']
+           'publish_daily', 'publish_daily_safe', 'ReportCatalog', 'run_scheduled', 'log_summary']
 
 
 class _Metadata(HTMLParser):
@@ -67,28 +68,79 @@ def daily_storage_reports(root):
     return storage_reports(root) / 'daily'
 
 
-def refresh_daily_safe(root):
-    """Save the local snapshot and publish its HTML from the same scan."""
+def log_summary(root: Path) -> None:
+    """Log saved results and live free space without starting a new scan."""
     from src.proj import Logger
-    from src.proj.util.filesys.storage_report import generate_report
+    from .storage_summary import log_storage_summary
 
     if sandboxed():
         return
     try:
-        root = Path(root).resolve(strict=True)
+        root = root.resolve(strict=True)
+        log_storage_summary(root, daily_storage_reports(root))
+    except Exception as exc:
+        Logger.warning(f'Storage | Summary unavailable ({type(exc).__name__})')
+
+
+def _scan_and_publish(root: Path, folder: Path) -> bool:
+    from src.proj import Logger
+    from src.proj.util.filesys.storage_report import generate_report
+
+    receipt = folder / 'last_attempt.json'
+    start = monotonic()
+    started = datetime.now().astimezone().isoformat(timespec='seconds')
+    atomic_json(receipt, {'started': started, 'status': 'scan started, no final result yet'})
+    stage = 'scan'
+    try:
+        report_path = folder / f'storage_{datetime.now():%Y%m%d_%H%M%S_%f}.html'
+        with Logger.Paragraph('Storage Insights Scan', 1):
+            _, report = generate_report(root, report_path)
+        stage = 'retention'
+        # Keep two local pairs even when publication is unavailable.
+        for stale in sorted(folder.glob('storage_*.html'), reverse=True)[2:]:
+            stale.unlink(missing_ok=True)
+            stale.with_suffix('.sqlite3').unlink(missing_ok=True)
+        stage = 'publication'
+        status = publish_daily(root, 0, force=True, report=report)
+        if status != 'published':
+            status = f'publication skipped ({status})'
+    except Exception as exc:
+        status = f'{stage} failed ({type(exc).__name__})'
+    atomic_json(receipt, {'started': started, 'status': status, 'duration': monotonic() - start})
+    if status != 'published':
+        Logger.error(f'Storage | {status}')
+        return False
+    return True
+
+
+def _refresh(root: Path) -> bool:
+    from src.proj import Logger
+
+    if sandboxed():
+        return False
+    try:
+        root = root.resolve(strict=True)
         folder = daily_storage_reports(root)
         folder.mkdir(parents=True, exist_ok=True)
         with portalocker.Lock(str(folder / '.daily.lock'), timeout=0):
-            report_path = folder / f'storage_{datetime.now():%Y%m%d_%H%M%S_%f}.html'
-            with Logger.Paragraph('Storage Insights Scan', 1):
-                _, report = generate_report(root, report_path)
-            publish_daily_safe(root, 0, force=True, report=report, quiet=True)
-            # Keep a prior complete pair for recovery and leave manually saved reports intact.
-            for stale in sorted(folder.glob('storage_*.html'), reverse=True)[2:]:
-                stale.unlink(missing_ok=True)
-                stale.with_suffix('.sqlite3').unlink(missing_ok=True)
+            return _scan_and_publish(root, folder)
+    except portalocker.LockException:
+        Logger.warning('Storage | Another scan holds the report lock')
     except Exception as exc:
-        Logger.error(f'Storage insights local report failed: {exc}')
+        Logger.error(f'Storage | Local report unavailable ({type(exc).__name__})')
+    return False
+
+
+def refresh_daily_safe(root):
+    """Compatibility entry point for older daily callers."""
+    _refresh(Path(root))
+
+
+def run_scheduled(root: Path) -> bool:
+    """Build and publish one snapshot, then include the same summary as the daily log."""
+    ok = _refresh(root)
+    log_summary(root)
+    return ok
 
 
 def publish_daily(root, updated_at, *, config=None, now=None, force=False, report=None):

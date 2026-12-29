@@ -33,6 +33,7 @@ class FetcherTask(Base.BoundLogger):
         self.start = start
         self.end = end
         self.redownload = redownload
+        self.added: int | None = None
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(exchange={self.exchange}, start={self.start}, end={self.end}, redownload={self.redownload})"
@@ -86,7 +87,7 @@ class FetcherTask(Base.BoundLogger):
             return e
 
     def persist_payload(self, payload: list[Announcement]) -> bool:
-        self.exporter.save_data(payload, self.start, self.end)
+        self.added = self.exporter.save_data(payload, self.start, self.end)
         return True
 
     def crawl_and_persist(self, proxy: str | None) -> SuccessResult:

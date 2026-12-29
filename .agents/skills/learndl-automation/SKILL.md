@@ -24,6 +24,12 @@ Before project initialization/code-lock admission, use the lightweight standard-
   Keep the nonblocking announcement lock separate from daily execution.
   On systemd, verify the independent user service and parent lock release.
   See [announcement recovery](../../../doc/workflows/daily_update.md#announcement-recovery).
+- Verify the independent announcement refresh at 07:15 and 18:05 Beijing and
+  the storage scan queued behind daily work at 08:30. Check Task Center and
+  Mail Archive for both tasks, including failures. Keep their server logs in
+  English. Daily runs reuse verified financial windows, check actual filings,
+  then run the scoped serial PIT check before sellside updates. Inspect the
+  saved storage summary without launching a scan.
 - Check active, paused and sealed continuous maintenance logs for financial
   conflicts. Use complete segments and the actual disclosure day to deduplicate.
   From v0.8.13, use the [single v4 generation](../../../configs/automation/README.md#财务版本隔离回放).

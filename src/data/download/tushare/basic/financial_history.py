@@ -10,7 +10,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from shutil import rmtree
-from time import time_ns
+from time import perf_counter, time_ns
 from typing import TypedDict
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -24,7 +24,7 @@ from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, observ
 from src.shared.file_ops import atomic_bytes, atomic_json
 
 from .financial_candidates import candidate_changes
-from .financial_store import vendor_row_hashes as row_hashes
+from .financial_store import VendorDelta, vendor_delta, vendor_row_hashes as row_hashes
 
 __all__ = ['audit_period', 'preserve_change', 'row_hashes', 'snapshot_identity',
            'daily_revision_report', 'report_revision', 'indicator_import_pending', 'indicator_import_receipts',
@@ -87,18 +87,6 @@ def snapshot_identity(path: Path) -> tuple[int, int, int, int] | None:
     return state.st_dev, state.st_ino, state.st_mtime_ns, state.st_size
 
 
-def _delta(left: pd.DataFrame, right: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    if set(left) != set(right) or left.empty or right.empty:
-        return left, right
-
-    def identity(frame: pd.DataFrame):
-        hashes = row_hashes(frame)
-        return pd.MultiIndex.from_arrays([hashes, hashes.groupby(hashes).cumcount()])
-
-    prior, current = identity(left), identity(right)
-    return left.loc[~prior.isin(current)], right.loc[~current.isin(prior)]
-
-
 @contextmanager
 def daily_revision_report(day: int, *, notification_id: str | None = None,
                           retained: Callable[[str, str], bool] | None = None,
@@ -118,10 +106,12 @@ def daily_revision_report(day: int, *, notification_id: str | None = None,
                     f'Financial revision requires manual attachment recovery from {receipt}: '
                     f'no queue copy could be retained ({type(exc).__name__}: {exc})', level='error',
                 )
+        started = perf_counter()
         try:
             _attach_revisions(day, notification_id, retained)
         except Exception as exc:
             Logger.warning(f'Financial revision attachment deferred for {day}: {type(exc).__name__}: {exc}')
+        Logger.info(f'Financial revision processing for {day} took {perf_counter() - started:.2f}s')
         if scan is not None:
             try:
                 _attach_pit(day, notification_id, retained, scan)
@@ -130,15 +120,15 @@ def daily_revision_report(day: int, *, notification_id: str | None = None,
 
 
 def record_pit_change(table: str, period: int, before: pd.DataFrame, after: pd.DataFrame, *,
-                      published: pd.DataFrame | None = None) -> None:
+                      published: pd.DataFrame | None = None, delta: VendorDelta | None = None) -> None:
     """Retain changed issuers until the daily PIT attachment is durable, including first-day ties."""
     report = _REVISIONS.get()
     if report is None or report.scan is None or table not in (
             'income', 'cashflow', 'balance', 'indicator', 'disclosure', 'express', 'forecast'):
         return
     try:
-        removed, added = _delta(before, after)
-        codes = sorted({int(code) for rows in (removed, added) if not rows.empty for code in rows.secid.dropna()
+        delta = delta or vendor_delta(before, after)
+        codes = sorted({int(code) for rows in (delta.removed, delta.added) if not rows.empty for code in rows.secid.dropna()
                         if int(code) >= 0})
         if not codes:
             return
@@ -185,7 +175,9 @@ def _attach_pit(day: int, notification_id: str | None, retained: Callable[[str, 
         if not tasks:
             Logger.info(idle)
             return
+        started = perf_counter()
         payload, complete = scan(day, tasks)
+        Logger.info(f'Daily PIT scan for {day} took {perf_counter() - started:.2f}s')
         if payload is None:
             if complete:
                 for file in ready:
@@ -249,7 +241,8 @@ def _attach_revisions(day: int, notification_id: str | None,
                     meta, before, after, known = _read_revision(pending)
                     if meta['report_day'] > day:
                         continue
-                    details = _revision_details(meta['table'], meta['period'], before, after, known)
+                    details = _revision_details(meta['table'], meta['period'], before, after, known,
+                                                meta.pop('changed_keys', None))
                     if details is None:
                         _remove_revision(directories, name)
                         continue
@@ -328,8 +321,16 @@ def _revision_keys(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
     return ['secid', 'report_type'] if 'report_type' in before and 'report_type' in after else ['secid']
 
 
+def _identities(rows: pd.DataFrame, keys: list[str]) -> pd.MultiIndex:
+    return pd.MultiIndex.from_frame(rows.reindex(columns=keys).astype('string').fillna(''))
+
+
+def _changed_keys(delta: VendorDelta, keys: list[str]) -> pd.MultiIndex:
+    return _identities(delta.removed, keys).unique().union(_identities(delta.added, keys).unique())
+
+
 def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, after: pd.DataFrame, *,
-                    status: str, history: pd.DataFrame | None = None) -> None:
+                    status: str, history: pd.DataFrame | None = None, delta: VendorDelta | None = None) -> None:
     """Stage the source snapshots independently of financial publication and email rendering."""
     if receipt is None or (report := _REVISIONS.get()) is None:
         return
@@ -347,8 +348,20 @@ def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, afte
                 if (recovery / 'receipt.json').is_file():
                     return
         meta = dict(PATH.read_json(receipt), table=table, status=status, receipt=str(receipt), report_day=day)
-        known = (before if history is None else history).reindex(columns=_revision_keys(before, after))
-        frames = (('before.feather', before), ('after.feather', after), ('known.feather', known.drop_duplicates()))
+        keys = _revision_keys(before, after)
+        known = (before if history is None else history).reindex(columns=keys)
+        previous, latest = before, after
+        if delta is not None:
+            # Keep complete peer groups for retries, including disappeared and reappearing securities.
+            # Older queued snapshots omit changed_keys and are still compared at attachment time.
+            try:
+                previous, latest = delta.affected(before, after)
+                meta['changed_keys'] = _changed_keys(delta, keys).tolist()
+            except Exception as exc:
+                previous, latest = before, after
+                Logger.warning(f'Financial revision key selection failed for {receipt}, '
+                               f'retaining full snapshots: {type(exc).__name__}')
+        frames = (('before.feather', previous), ('after.feather', latest), ('known.feather', known.drop_duplicates()))
         buffer = BytesIO()
         try:
             with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
@@ -385,20 +398,20 @@ def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, afte
 
 
 def _revision_details(table: str, period: int, before: pd.DataFrame, after: pd.DataFrame,
-                      known: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, list[_RevisionGroup]] | None:
-    removed, added = _delta(before, after)
+                      known: pd.DataFrame, changed_keys: list[list[str]] | None = None
+                      ) -> tuple[pd.DataFrame, pd.DataFrame, list[_RevisionGroup]] | None:
     keys = _revision_keys(before, after)
-
-    def identities(rows: pd.DataFrame):
-        return pd.MultiIndex.from_frame(rows.reindex(columns=keys).astype('string').fillna(''))
-
     # Identify affected groups without reducing the candidate rows in each group.
-    changed = identities(removed).unique().union(identities(added).unique()).intersection(identities(known).unique())
+    if changed_keys is None:
+        changed = _changed_keys(vendor_delta(before, after), keys)
+    else:
+        changed = pd.MultiIndex.from_tuples([tuple(key) for key in changed_keys], names=keys)
+    changed = changed.intersection(_identities(known, keys).unique())
     if changed.empty:
         return None
-    left = before.loc[identities(before).isin(changed)]
-    right = after.loc[identities(after).isin(changed)]
-    left_keys, right_keys = identities(left), identities(right)
+    left = before.loc[_identities(before, keys).isin(changed)]
+    right = after.loc[_identities(after, keys).isin(changed)]
+    left_keys, right_keys = _identities(left, keys), _identities(right, keys)
     axis = 'ann_date' if table == 'indicator' else 'f_ann_date'
     summary: list[_RevisionGroup] = []
     for key in changed:
@@ -422,12 +435,13 @@ def _revision_details(table: str, period: int, before: pd.DataFrame, after: pd.D
 
 def preserve_change(table: str, period: int, stored: pd.DataFrame, fetched: pd.DataFrame, *,
                     source: str, cutoff: int, event_days: tuple[int, ...] = (),
-                    downloaded_at: pd.Timestamp | None = None) -> Path | None:
+                    downloaded_at: pd.Timestamp | None = None, delta: VendorDelta | None = None) -> Path | None:
     """Capture removed and added vendor rows. These files are never loader inputs."""
-    removed, added = _delta(stored, fetched)
+    delta = delta or vendor_delta(stored, fetched)
+    removed, added = delta.removed, delta.added
     if removed.empty and added.empty:
         return None
-    changes, prior, current = candidate_changes(table, stored, fetched)
+    changes, prior, current = candidate_changes(table, *delta.affected(stored, fetched))
     # A new period has no previous revision to preserve. Keep initial ties.
     if source == 'versions' and stored.empty and not changes:
         return None
@@ -492,9 +506,10 @@ def audit_period(table: str, cutoff: int, fetch: Callable[[int], pd.DataFrame]) 
                     raise RuntimeError(f'{table}/{period}: changed during historical comparison')
                 history = Load.df(path, key_column=None) if before else pd.DataFrame()
                 old = observed_rows(history)
+                delta = vendor_delta(old, fresh)
                 receipt = preserve_change(table, period, old, fresh, source='audit', cutoff=cutoff,
-                                          downloaded_at=downloaded)
-                report_revision(receipt, table, old, fresh, status='pending', history=history)
+                                          downloaded_at=downloaded, delta=delta)
+                report_revision(receipt, table, old, fresh, status='pending', history=history, delta=delta)
             record.pop('failure', None)
             record.update(checked=cutoff, status='different' if receipt else 'matched',
                           receipt=str(receipt) if receipt else None)

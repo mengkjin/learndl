@@ -13,6 +13,7 @@ import copy
 from contextlib import closing
 import json
 import os
+import runpy
 import shutil
 import signal
 import sqlite3
@@ -28,6 +29,7 @@ import psutil
 
 from src.ops.scheduling.config import EntrypointError, duration, load_config, resolve_entrypoint, schedule_slots
 from src.ops import version_patch
+from src.ops.mail_policy import routine_run
 from src.ops.scheduling.installer import apply_plan, build_plan, command, service, validate_unit
 from src.ops.scheduling.maintenance_gate import MaintenanceBusy
 from src.ops.scheduling.runtime import RunStore, inspect_timeouts, members
@@ -142,6 +144,33 @@ class ScheduleConfigTest(unittest.TestCase):
             self.assertEqual(plan['report']['rcquant_sec_backfill']['managed_slots'], 0)
             self.assertFalse(any('rcquant_sec_backfill' in unit for unit in plan['units']))
             self.assertNotIn('cron', plan)
+
+    def test_daily_companions_calendar_locks_and_archive_only_delivery(self):
+        from src.ops.tasks import ScriptHeader
+
+        plan = build_plan(self.config, ROOT, Path(sys.executable))
+        self.assertEqual(self.config['timezone'], 'Asia/Shanghai')
+        for task, times, lock, overlap in [
+            ('announcement_update', ['07:15', '18:05'], 'announcement_update', 'skip'),
+            ('storage_insights', ['08:30'], 'daily_update', 'wait'),
+        ]:
+            settings = self.config['tasks'][task]
+            self.assertEqual((settings['lock_group'], settings['overlap']), (lock, overlap))
+            self.assertEqual(plan['report'][task]['managed_slots'], len(times) * 7)
+            for when in times:
+                self.assertIn(when + ':00', plan['units'][f'learndl-schedule-{task}.timer'])
+            header = ScriptHeader.read_from_file(resolve_entrypoint(task), strict=True)
+            self.assertIs(header.email, False)
+            self.assertIs(header.mail_sync, True)
+            with patch('src.ops.tasks.ScriptTool') as tool:
+                runpy.run_path(str(resolve_entrypoint(task)))
+                self.assertEqual(tool.call_args.args, (task,))
+                self.assertIs(tool.call_args.kwargs['email'], False)
+                self.assertIs(tool.call_args.kwargs['mail_sync'], True)
+                self.assertEqual(tool.call_args.kwargs.get('lock_name', task), lock)
+            for kind in ('started', 'finished', 'timeout'):
+                self.assertTrue(routine_run(kind, {'task': task}, {'phase': 'error'}, {}))
+        self.assertFalse(routine_run('finished', {'task': 'daily_update'}, {}, {}))
 
     def test_calendar_ownership_follows_backend(self):
         plan = build_plan(self.config, ROOT, Path(sys.executable))

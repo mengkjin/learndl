@@ -18,11 +18,12 @@ _PROXY_SECONDS = 45
 _DIRECT_SECONDS = 90
 
 
-async def _recover(job: Partition) -> str:
+async def _recover(job: Partition, *, force: bool = False) -> str:
+    """The caller owns the crawler lock. A forced retry must replace even a fresh file."""
     day = job['date']
     task = FetcherTask(ExchangeType(job['exchange']), day, day)
     for proxy in [*job['proxies'], None]:
-        if task.should_be_skipped:
+        if not force and task.should_be_skipped:
             return 'existing'
         try:
             async with asyncio.timeout(_DIRECT_SECONDS if proxy is None else _PROXY_SECONDS):
@@ -37,7 +38,7 @@ async def _recover(job: Partition) -> str:
             if proxy is None:
                 return 'unexpected rows'
             continue
-        task.exporter.save_data(payload, day, day, missing_only=True)
+        task.exporter.save_data(payload, day, day, missing_only=not force)
         if not task.should_be_skipped:
             return 'write failed'
         return 'direct' if proxy is None else 'proxy'

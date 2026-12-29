@@ -1,10 +1,13 @@
 """Complete Tushare financial report periods shared by daily and manual downloads."""
 from __future__ import annotations
 
+from time import perf_counter
+
 from src.data.download.tushare.basic import FinaFetcher
 from src.data.download.tushare.basic.financial import APIS, publish_period
 from src.data.download.tushare.basic.financial_versions import STATEMENTS, fetch_snapshot, refresh_disclosures
-from src.proj import Base, CALENDAR, DB, Dates
+from src.data.download.tushare.basic.financial_window import in_daily_window, reuse_window
+from src.proj import Base, CALENDAR, DB, Dates, Logger
 
 __all__ = [
     'FinaIndicator', 'IncomeStatement', 'BalanceSheet', 'CashFlow',
@@ -13,6 +16,15 @@ __all__ = [
 
 
 class _PeriodFetcher(FinaFetcher):
+    def target_dates(self) -> Dates:
+        if not in_daily_window() or self.rollback_date is not None or self.overwrite:
+            return super().target_dates()
+        window = self._fina_fetcher_update_dates(self.DATA_FREQ, self.CONSIDER_FUTURE, check_mtime=False)
+        pending = [int(day) for day in window if not reuse_window(self.DB_KEY, int(day))]
+        Logger.info(f'Financial window {self.DB_KEY}: reused {len(window) - len(pending)}/{len(window)} periods, '
+                    f'{len(pending)} pending')
+        return Dates(pending)
+
     def get_data(self, date=None, date2=None):
         if date is None:
             raise ValueError('A report period is required')
@@ -40,7 +52,9 @@ class _PeriodFetcher(FinaFetcher):
             period = int(day)
             path = DB.DBPath(self.DB_SRC, self.DB_KEY).path_exact(period)
             before = path.stat() if path.exists() else None
+            started = perf_counter()
             frame = self.get_data(day)
+            Logger.info(f'Financial window {self.DB_KEY}/{period} download took {perf_counter() - started:.2f}s')
             if publish_period(self.DB_KEY, period, frame, expected=before, expect_absent=before is None):
                 completed.append(period)
             elif not frame.empty:

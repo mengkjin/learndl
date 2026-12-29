@@ -17,7 +17,7 @@ from src.proj.util.web.proxy.ppool import AsyncAdaptiveProxyPool , UrlsType
 
 from .const import ExchangeType
 from .fetcher_task import FetcherTask
-from .recovery import DailyRecovery, announcement_lock
+from .recovery import DailyRecovery, announcement_lock, current_recovery
 from .async_race import AsyncProxyRaceExecutor
 from .util import CrawlerLogger
 
@@ -217,6 +217,8 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
             )
             CrawlerLogger.stdout(f"[async-race] Running {exchange} with {len(ex_tasks)} tasks and {workers} workers")
             ex_result = await executor.run_exchange_tasks(ex_tasks, workers=min(max(1, workers), 50))
+            if recovery is not None:
+                recovery.tried.update(ex_result.get('tried_proxies', {}))
             for task in ex_tasks:
                 payload = ex_result["results"].get(task.title)
                 if payload is None:
@@ -225,6 +227,8 @@ class AnnouncementAgent(Base.BasicUpdater , Base.SelectiveUpdateSupport):
                 task.persist_payload(payload)
                 if recovery is not None:
                     recovery.pending.pop(task.title, None)
+                    if recovery is current_recovery.get() and task.start == end and task.added is not None:
+                        recovery.updated[task.title] = task.exporter.stamp(end), task.added
                 winner_attempt = ex_result.get("winner_attempt", {}).get(task.title)
                 task.exporter.cleanup_temp_attempts(task_key)
                 CrawlerLogger.success(

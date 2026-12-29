@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime
 
-from src.proj import CALENDAR , DB , Proj , Base , Save , Load
+from src.proj import CALENDAR , DB , Proj , Base , Save , Load , PATH , Logger
 from src.proj.db.io.output_lock import output_lock
 from .const import ExchangeType , BJTZ
 
@@ -55,7 +55,7 @@ def parse_jsonp(text: str) -> object:
     text = text.strip()
     m = re.match(r"^[a-zA-Z0-9_$]+\((.*)\)\s*;?\s*$", text, re.DOTALL)
     if not m:
-        CrawlerLogger.error(f"Response is not JSONP format: {text}")
+        CrawlerLogger.error(f"Invalid JSONP response ({len(text)} characters)")
         raise ValueError("Response is not JSONP format")
     return json.loads(m.group(1))
 
@@ -261,6 +261,46 @@ class AnnouncementExporter:
         """``{yyyymmdd}.{SSE|SZSE|BSE}.feather``"""
         return DB.path('crawler' , f'announcement_{self.exchange}' , date)
 
+    @staticmethod
+    def receipt_path(date: int) -> Path:
+        return PATH.lc_machine / 'announcement_refresh' / f'{date}.json'
+
+    def stamp(self, date: int) -> list[int]:
+        try:
+            stat = self.export_path(date).stat()
+        except FileNotFoundError:
+            return []
+        return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
+
+    def _failed_refresh(self, date: int) -> bool:
+        """A fresh file from before a failed forced pass is still due for a daily retry."""
+        path = self.receipt_path(date)
+        try:
+            receipt = json.loads(path.read_bytes())
+            if receipt['day'] != date or receipt['status'] not in ('started', 'complete', 'incomplete'):
+                raise ValueError('Invalid announcement receipt')
+            retry = receipt['retry']
+            if not isinstance(retry, dict):
+                raise ValueError('Invalid announcement retry map')
+            if self.exchange not in retry:
+                if self.exchange not in receipt['partitions']:
+                    raise ValueError('Missing announcement outcome')
+                return False
+            stamp = retry[self.exchange]
+            if not isinstance(stamp, list) or len(stamp) not in (0, 4) or any(type(n) is not int for n in stamp):
+                raise ValueError('Invalid announcement retry stamp')
+            return stamp == self.stamp(date)
+        except FileNotFoundError:
+            return False
+        except (KeyError, OSError, TypeError, ValueError):
+            # A successful daily retry replaces the partition after the damaged receipt.
+            # Keep the old evidence and avoid retrying the same repaired day indefinitely.
+            Logger.warning(f'Invalid announcement receipt for {date}. Requiring a newer partition.')
+            try:
+                return self.export_path(date).stat().st_mtime_ns <= path.stat().st_mtime_ns
+            except OSError:
+                return True
+
     def temp_attempt_path(self, task_key: str, attempt_id: str) -> Path:
         """Per-attempt temp path used by async race executor."""
         sample = self.export_path(CALENDAR.update_to(key = 'crawler_announcement'))
@@ -316,8 +356,8 @@ class AnnouncementExporter:
         return removed
 
     def save_data(self, data: pd.DataFrame | list[Announcement] | Announcement, start: int, end: int,
-                  *, missing_only: bool = False) -> None:
-        """Save single exchange, single day data, and merge duplicates with existing file."""
+                  *, missing_only: bool = False) -> int:
+        """Merge one exchange's announcements and return the number of new unique entries."""
         if isinstance(data, Announcement):
             data = pd.DataFrame([data.to_dict()])
         elif isinstance(data, list):
@@ -328,6 +368,7 @@ class AnnouncementExporter:
             df = pd.DataFrame(columns=Announcement.df_columns())
         if not df.empty and not (df["exchange"].eq(self.exchange) & df["date"].between(start, end)).fillna(False).all():
             raise ValueError("Announcement rows outside the requested exchange or date range")
+        added = 0
         for date in CALENDAR.range(start, end , 'cd'):
             df_date = df.query("date == @date").reset_index(drop=True)
             path = self.export_path(date)
@@ -335,14 +376,20 @@ class AnnouncementExporter:
                 if missing_only and self.should_skip_download(date, date):
                     continue
                 old = Load.df(path)
+                if not old.empty:
+                    old = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
                 if df_date.empty and not old.empty:
-                    df_date = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
+                    df_date = old
                 elif not old.empty:
                     df_date = pd.concat([old, df_date], ignore_index=True).drop_duplicates(
                         subset=self.DEDUPE_SUBSET, keep="last"
                     )
+                elif not df_date.empty:
+                    df_date = df_date.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
                 if not Save.df(df_date, path, empty_ok=True):
                     raise OSError(f"Announcement publication failed for {self.exchange}/{date}")
+                added += len(df_date) - len(old)
+        return added
 
     def should_skip_download(self, start: int, end: int, *, redownload: bool = False,) -> bool:
         """Reuse today's download and confirm yesterday once after Beijing midnight."""
@@ -355,6 +402,8 @@ class AnnouncementExporter:
         for date in CALENDAR.range(start, end, 'cd'):
             path = self.export_path(date)
             if not path.is_file() or (date >= yesterday and CALENDAR.get_modified_time(path) < midnight):
+                return False
+            if date >= yesterday and self._failed_refresh(date):
                 return False
         return True
 

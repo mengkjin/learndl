@@ -44,3 +44,18 @@ tasks:
     channel: independent
     overlap: skip
     timeout: null
+  announcement_update:
+    entrypoint: announcement_update
+    args: []
+    lock_group: announcement_update
+    channel: independent
+    overlap: skip
+    timeout: 1h
+  storage_insights:
+    entrypoint: storage_insights
+    args: []
+    lock_group: daily_update
+    channel: independent
+    priority: -1
+    overlap: wait
+    timeout: 1h

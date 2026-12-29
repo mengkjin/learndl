@@ -22,6 +22,7 @@ const rlKeywordMigration = 'learndl-tasks-category-rl-added';
 const defaultKeywords = [
   modelUpdateKeyword, rlExperimentKeyword, 'schedule_model', 'daily_update', 'weekly_update',
   'nightly_maintenance', 'production_model_update', 'continuous_maintenance',
+  'announcement_update', 'storage_insights',
 ];
 const maxKeywords = 32;
 const words = {
@@ -94,6 +95,8 @@ const words = {
   continuous_maintenance: ['持续维护', 'Continuous maintenance'],
   daily_update: ['日更', 'Daily update'], weekly_update: ['周更', 'Weekly update'],
   production_model_update: ['生产模型更新', 'Production model update'],
+  announcement_update: ['公告下载', 'Announcement update'],
+  storage_insights: ['存储盘点', 'Storage insights'],
   idle_worklist: ['模型训练', 'Model training'],
   businessSchedule: ['Watchdog 业务调度', 'Watchdog business schedule'],
   lastCompleted: ['上次完成', 'Last completed'], nextTrigger: ['下次计划触发', 'Next scheduled trigger'],

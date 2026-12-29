@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from functools import lru_cache
 
+import numpy as np
 import pandas as pd
+import polars as pl
+from numpy.typing import NDArray
+from pandas.api.types import infer_dtype
 
 from src.proj import PATH
 from src.proj.db.io.vendor_versions import (
@@ -16,7 +20,7 @@ from src.proj.db.io.vendor_versions import (
 )
 
 __all__ = ['FinancialSnapshot', 'daily_financial_download', 'record_snapshot', 'vendor_row_hashes', 'invalid_filing_dates',
-           'financial_issuer_aliases']
+           'financial_issuer_aliases', 'VendorDelta', 'vendor_delta']
 
 _BATCH_DAY: ContextVar[int | None] = ContextVar('financial_daily_batch_day', default=None)
 _STATEMENTS = frozenset(('income', 'balance', 'cashflow'))
@@ -40,6 +44,22 @@ def daily_financial_download(day: int):
 
 
 @dataclass(frozen=True)
+class VendorDelta:
+    """Changed observations, with scope reduction allowed only after exact peer verification."""
+
+    removed: pd.DataFrame
+    added: pd.DataFrame
+    verified: bool = False
+
+    def affected(self, before: pd.DataFrame, after: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Keep every candidate of an affected security, including unchanged rows."""
+        if not self.verified or 'secid' not in before or 'secid' not in after:
+            return before, after
+        codes = pd.concat([self.removed.secid, self.added.secid]).unique()
+        return before.loc[before.secid.isin(codes)], after.loc[after.secid.isin(codes)]
+
+
+@dataclass(frozen=True)
 class FinancialSnapshot:
     """Result of comparing a complete download with the previously observed rows."""
 
@@ -47,14 +67,20 @@ class FinancialSnapshot:
     added: int
     disappeared: int
     held: int
+    delta: VendorDelta | None = None
 
 
-def vendor_row_hashes(rows: pd.DataFrame) -> pd.Series:
-    """Compare business rows across API page dtypes, including missing and text values."""
+def _business_columns(rows: pd.DataFrame) -> list[str]:
     names = sorted(name for name in rows.columns if name not in _LOCAL | {'secid'})
     # Some historical fixtures and imported partitions lack the provider ticker.
     if 'ts_code' not in names and 'secid' in rows:
         names.append('secid')
+    return names
+
+
+def vendor_row_hashes(rows: pd.DataFrame) -> pd.Series:
+    """Stable historical evidence format, including missing and text values."""
+    names = _business_columns(rows)
     normalized = {
         name: rows[name].astype('string').str.replace(r'(?<=\d)\.0$', '', regex=True)
         if pd.api.types.is_numeric_dtype(rows[name]) else rows[name].astype('string')
@@ -67,6 +93,53 @@ def vendor_row_hashes(rows: pd.DataFrame) -> pd.Series:
 
 def _occurrences(digests: pd.Series) -> pd.MultiIndex:
     return pd.MultiIndex.from_arrays([digests, digests.groupby(digests).cumcount()])
+
+
+def _typed_rows(frame: pd.DataFrame) -> pl.DataFrame | None:
+    """Allow lossless types only. The historical text comparison distinguishes signed zero."""
+    for name, dtype in frame.dtypes.items():
+        if dtype.kind in 'iub' or isinstance(dtype, pd.StringDtype):
+            continue
+        if dtype.kind == 'f' and dtype.itemsize in (4, 8):
+            values = frame[name].to_numpy(dtype='float64', na_value=np.nan)
+            if np.any((values == 0) & np.signbit(values)):
+                return None
+        elif dtype.kind != 'O' or infer_dtype(frame[name], skipna=True) not in ('string', 'empty'):
+            return None
+    return pl.from_pandas(frame)
+
+
+def _match_rows(left: pd.DataFrame, right: pd.DataFrame) -> tuple[NDArray[np.intp], NDArray[np.bool_], bool]:
+    """Pair equal occurrences in order. Polars hashes only propose pairs and are never persisted."""
+    names = _business_columns(left)
+    if names and not left.empty and not right.empty:
+        try:
+            prior = _typed_rows(left[names])
+            current = _typed_rows(right[names])
+            if prior is not None and current is not None and prior.schema == current.schema:
+                old = _occurrences(prior.hash_rows().to_pandas())
+                new = _occurrences(current.hash_rows().to_pandas())
+                positions = old.get_indexer(new)
+                matched = positions >= 0
+                if prior[positions[matched]].equals(current[np.flatnonzero(matched)], null_equal=True):
+                    # secid is local when ts_code is supplied. A mapping change requires full candidate review.
+                    verified = ('secid' in left and 'secid' in right and
+                                left.secid.iloc[positions[matched]].reset_index(drop=True).equals(
+                                    right.secid.loc[matched].reset_index(drop=True)))
+                    return positions, ~old.isin(new), verified
+        except (pl.exceptions.PolarsError, TypeError, ValueError, OverflowError):
+            pass
+    old = _occurrences(vendor_row_hashes(left))
+    new = _occurrences(vendor_row_hashes(right))
+    return old.get_indexer(new), ~old.isin(new), False
+
+
+def vendor_delta(left: pd.DataFrame, right: pd.DataFrame) -> VendorDelta:
+    """Compare raw observations, preserving the original schema-change evidence policy."""
+    if set(left) != set(right) or left.empty or right.empty:
+        return VendorDelta(left, right)
+    positions, missing, verified = _match_rows(left, right)
+    return VendorDelta(left.loc[missing], right.loc[positions < 0], verified)
 
 
 def _keys(table: str, rows: pd.DataFrame, aliases: dict[int, int]) -> pd.MultiIndex:
@@ -145,8 +218,17 @@ def record_snapshot(table: str, stored: pd.DataFrame, fetched: pd.DataFrame, obs
             raise ValueError(f'{table}: download omitted columns {sorted(missing)}')
     current = version_columns(stored.reset_index(drop=True))
     fresh = fetched.drop(columns=list(VERSION_COLUMNS), errors='ignore').reset_index(drop=True)
+    reusable = confirmed_scope is None and set(current).difference(_LOCAL) == set(fresh)
+    source_types_changed = False
     for field in _IDENTIFIERS:
         if field in fresh and field in current and fresh[field].dtype != current[field].dtype:
+            # Identifier normalization can treat a literal text suffix differently from raw evidence.
+            for data in (current, fresh):
+                if pd.api.types.is_numeric_dtype(data[field]):
+                    # Raw source annotations distinguish a numeric 1.0 from the string "1".
+                    source_types_changed = True
+                elif data[field].astype('string').str.endswith('.0').any():
+                    reusable = False
             current[field] = current[field].astype('string').str.removesuffix('.0')
             fresh[field] = fresh[field].astype('string').str.removesuffix('.0')
     invalid = invalid_filing_dates(table, fresh, report_period)
@@ -154,12 +236,10 @@ def record_snapshot(table: str, stored: pd.DataFrame, fetched: pd.DataFrame, obs
     present = current.loc[current[OBSERVED_UNTIL].isna()]
     # Compare on a common schema even when several new vendor fields were added.
     names = sorted(set(fresh.columns).union(present.columns).difference(VERSION_COLUMNS))
-    old_ids = _occurrences(vendor_row_hashes(present.reindex(columns=names)))
-    new_ids = _occurrences(vendor_row_hashes(fresh.reindex(columns=names)))
-    new_positions = old_ids.get_indexer(new_ids)
+    new_positions, missing_mask, verified = _match_rows(present.reindex(columns=names), fresh.reindex(columns=names))
     matched = new_positions >= 0
     added = fresh.loc[~matched].copy()
-    missing_ids = present.index[~old_ids.isin(new_ids)]
+    missing_ids = present.index[missing_mask]
     matched_ids = present.index[new_positions[matched]]
     matched_flags = legacy[matched]
     if confirmed_scope is not None:
@@ -199,4 +279,10 @@ def record_snapshot(table: str, stored: pd.DataFrame, fetched: pd.DataFrame, obs
         return None
     current.loc[replaced, REPLACED_FROM] = current.loc[replaced, AVAILABLE_FROM].fillna(from_day).clip(lower=from_day)
     history = pd.concat([current, added], ignore_index=True) if not current.empty else added.reset_index(drop=True)
-    return FinancialSnapshot(history, len(added), len(missing_ids), len(missing_ids.difference(replaced)))
+    delta = None
+    if reusable:
+        # Select from the original frames, before identifier normalization or local metadata additions.
+        delta = VendorDelta(stored.iloc[missing_ids].drop(columns=list(_LOCAL), errors='ignore'),
+                            fetched.loc[~matched].drop(columns=LEGACY_ROW, errors='ignore'),
+                            verified and not source_types_changed)
+    return FinancialSnapshot(history, len(added), len(missing_ids), len(missing_ids.difference(replaced)), delta)

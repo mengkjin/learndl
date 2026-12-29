@@ -32,7 +32,7 @@ _WAIT_REASONS = {'disabled', 'busy', 'gpu_memory', 'backoff', 'maintenance', 'pa
 _BACKUP_PHASES = {'initial', 'scan', 'upload', 'pack', 'commit', 'catchup', 'idle',
                   'awaiting_activation', 'awaiting_first_tick', 'unknown'}
 _SERVICE_NAMES = ('daily_update', 'weekly_update', 'production_model_update',
-                  'nightly_maintenance', 'continuous_maintenance')
+                  'nightly_maintenance', 'continuous_maintenance', 'announcement_update', 'storage_insights')
 _SERVICE_STATES = {'idle', 'disabled', 'waiting', 'running'}
 
 

@@ -6,12 +6,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from csv import DictReader
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from src.proj import DB, PATH
+from src.proj import DB, Logger, PATH
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
 from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
@@ -41,13 +41,35 @@ def _read(table: str, period: int) -> pd.DataFrame:
     return DB.load('financial', table, period, vendor_history=True, check_na_cols=False)
 
 
+def _read_daily(issuers: frozenset[int], table: str, period: int) -> pd.DataFrame:
+    """Filter complete issuer histories before converting to pandas, preserving Feather dtypes."""
+    import polars as pl
+    import pyarrow as pa
+
+    path = DB.DBPath('financial', table).path_exact(period)
+    if path.suffix == '.feather' and path.is_file():
+        try:
+            rows = DB.load_pl('financial', table, period, vendor_history=True, check_na_cols=False, missing_ok=False)
+            if 'secid' in rows.columns and rows.schema['secid'].is_integer():
+                subset = rows.filter(pl.col('secid').is_in(sorted(issuers)))
+                # Pandas extension columns (especially nullable date boundaries) must survive the round trip.
+                with path.open('rb') as source:
+                    schema = pa.ipc.open_file(source).schema
+                return subset.to_arrow().cast(schema).to_pandas().reset_index(drop=True)
+        except (OSError, ValueError, TypeError, pa.ArrowException, pl.exceptions.PolarsError) as exc:
+            Logger.warning(f'Daily PIT {table}/{period} using standard reader: {type(exc).__name__}')
+    frame = _read(table, period)
+    return frame if frame.empty else frame.loc[frame.secid.isin(issuers)].reset_index(drop=True)
+
+
 @contextmanager
-def financial_pit_cache():
+def financial_pit_cache(*, issuers: frozenset[int] | None = None):
     """Keep bounded raw partition caches within one input generation."""
-    if _STORE.get() is not None:
+    if issuers is None and _STORE.get() is not None:
         yield
         return
-    token = _STORE.set(lru_cache(maxsize=24)(_read))
+    reader = _read if issuers is None else partial(_read_daily, issuers)
+    token = _STORE.set(lru_cache(maxsize=24)(reader))
     prepared_token = _PREPARED.set(lru_cache(maxsize=24)(statement_history))
     history_token = _HISTORY.set(lru_cache(maxsize=24)(_reviewed_history))
     selection_token = _SELECTED.set(lru_cache(maxsize=24)(FinancialPIT._statement))

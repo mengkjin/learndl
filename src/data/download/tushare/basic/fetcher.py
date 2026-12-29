@@ -470,12 +470,12 @@ class TushareFetcher(Base.BoundLogger , metaclass=TushareFetcherMeta):
         assert self.UPDATE_FREQ , f'{self.__class__.__name__} UPDATE_FREQ must be set'
         return TS.dates_to_update(self.last_date() , self.UPDATE_FREQ) 
     
-    def _fina_fetcher_update_dates(self , data_freq : Base.lit.FreqFinData = 'q' , consider_future : bool = False) -> Dates:
+    def _fina_fetcher_update_dates(self , data_freq : Base.lit.FreqFinData = 'q' , consider_future : bool = False,
+                                   *, check_mtime: bool = True) -> Dates:
         """update dates for fina fetcher"""
         assert self.UPDATE_FREQ , f'{self.__class__.__name__} UPDATE_FREQ must be set'
         update_to = CALENDAR.update_to(key = 'tushare')
-        update = self.updatable(self.last_update_date() , self.UPDATE_FREQ , update_to)
-        if not update: 
+        if check_mtime and not self.updatable(self.last_update_date(), self.UPDATE_FREQ, update_to):
             return Dates()
 
         dates = CALENDAR.qe_trailing(update_to , n_past = 3 , n_future = 4 if consider_future else 0 , another_date = self.last_date())

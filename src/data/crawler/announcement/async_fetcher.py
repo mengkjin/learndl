@@ -9,7 +9,7 @@ metadata records.
 from __future__ import annotations
 
 import random
-from curl_cffi import requests
+from curl_cffi import CurlOpt, requests
 from datetime import datetime
 from functools import cached_property
 from typing import Any
@@ -43,7 +43,10 @@ class AsyncAnnoucementFetcher(ABC, Base.BoundLogger):
         self.proxy = proxy
 
     def init_session(self) -> requests.AsyncSession:
-        self.session = async_http_session(proxy=self.proxy , trust_env=self.proxy is None)
+        self.session = async_http_session(proxy=self.proxy, trust_env=False)
+        if self.proxy is None:
+            # Scheduled recovery stays in this process. Disable libcurl's own env lookup too.
+            self.session.curl_options[CurlOpt.PROXY] = ''
         return self.session
 
     @cached_property

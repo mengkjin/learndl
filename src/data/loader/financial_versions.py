@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import copy
 from datetime import date
 from functools import lru_cache
 from hashlib import sha256
@@ -196,6 +197,14 @@ class FinancialVersions:
                     raise ValueError(f'Invalid financial version correction: {table}/{period}/{entry["secid"]}')
                 _day(entry['vendor_date'])
             self._periods[str(table), int(str(period))] = group
+
+    def for_issuers(self, period: int, issuers: frozenset[int]) -> FinancialVersions:
+        """Limit an already validated daily view, including related tables, without altering its source."""
+        view = copy(self)
+        view._periods = {key: rows.loc[rows.secid.isin(issuers)]
+                         for key, rows in self._periods.items() if key[1] == period}
+        view.records = self.records.loc[self.records.end_date.eq(period) & self.records.secid.isin(issuers)]
+        return view
 
     def period(self, table: str, period: int) -> pd.DataFrame:
         """Return the reviewed exceptions for a report period."""

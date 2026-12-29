@@ -15,6 +15,8 @@ from src.ops.scheduling.config import load_config
 from src.ops.scheduling.recovery import record
 from src.ops.scheduling.runtime import RunStore
 
+__all__ = []
+
 
 class BusinessScheduleTest(unittest.TestCase):
     def test_continuous_maintenance_uses_job_switch_with_task_still_enabled(self):
@@ -63,6 +65,8 @@ class BusinessScheduleTest(unittest.TestCase):
             plan.assert_called_once_with({'astgnn_15m'})
             self.assertEqual(result['paused_until'], now + 30)
             services = result['services']
+            for name, hour, minute in [('announcement_update', 7, 15), ('storage_insights', 8, 30)]:
+                self.assertEqual(services[name].get('next_at'), datetime(2026, 12, 5, hour, minute, tzinfo=zone).timestamp())
             production = services['production_model_update']
             next_at = production.get('next_at')
             assert next_at is not None

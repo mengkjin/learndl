@@ -15,3 +15,11 @@ schedules:
     task: weekly_update
     days: [sat]
     times: ['06:00']
+  announcement_update:
+    task: announcement_update
+    days: daily
+    times: ['07:15', '18:05']
+  storage_insights:
+    task: storage_insights
+    days: daily
+    times: ['08:30']

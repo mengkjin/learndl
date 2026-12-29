@@ -25,11 +25,12 @@ def main(forfeit_if_done : bool = True , **kwargs):
     UpdateAPI.daily()
     from src.proj import PATH, MACHINE
     from src.api.pkgs.data import DataAPI
-    from src.ops.artifact_exchange.storage_insights import refresh_daily_safe
+    from src.ops.artifact_exchange.storage_insights import log_summary
     if MACHINE.updatable and DataAPI.is_updated():
         from src.ops.artifact_exchange.production import sync_current_safe
         sync_current_safe()
-        refresh_daily_safe(PATH.production)
+    if MACHINE.updatable:
+        log_summary(PATH.production)
     return ScriptResult.success()
 
 if __name__ == '__main__':

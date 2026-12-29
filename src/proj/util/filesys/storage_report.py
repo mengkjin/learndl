@@ -92,6 +92,7 @@ class StorageScan:
     filesystems: dict[int, FilesystemUsage] = field(default_factory=dict)
     interim_warning: str = ''
     interim_source: str = ''
+    permission_errors: int = 0
 
 
 def display_depth(parts: tuple[str, ...]) -> int:
@@ -130,12 +131,14 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
         raise RuntimeError('This platform does not expose allocated disk blocks (st_blocks).')
     started = datetime.now().astimezone().isoformat(timespec='seconds')
     errors: list[str] = []
-    error_count = entries = 0
+    permission_errors = error_count = entries = 0
     seen: set[tuple[int, int]] = set()
     last_progress = time.monotonic()
 
     def error(node: StorageNode, exc: OSError) -> None:
-        nonlocal error_count
+        nonlocal error_count, permission_errors
+        if isinstance(exc, PermissionError):
+            permission_errors += 1
         node.complete = False
         error_count += 1
         if len(errors) < 100:
@@ -265,7 +268,8 @@ def scan_storage(root: str | Path, progress: Callable[[str], None | Any] | None 
         progress(f'Scan complete: {entries:,} entries, {format_size(node.size)}, {error_count} errors')
     return StorageScan(root, node, started, datetime.now().astimezone().isoformat(timespec='seconds'),
                        entries, disk.total, disk.free, errors, error_count,
-                       filesystems=filesystems, interim_warning=warning, interim_source=str(expected or ''))
+                       filesystems=filesystems, interim_warning=warning, interim_source=str(expected or ''),
+                       permission_errors=permission_errors)
 
 
 def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
@@ -310,7 +314,8 @@ def render_node(node: StorageNode, parent_size: int, depth: int = 1) -> str:
 def render_html(scan: StorageScan) -> str:
     escape = html.escape
     report_metadata = dict(version=1, root=str(scan.root), started=scan.started, finished=scan.finished,
-                           report_id=scan.report_id, complete=scan.node.complete, error_count=scan.error_count)
+                           report_id=scan.report_id, complete=scan.node.complete, error_count=scan.error_count,
+                           permission_errors=scan.permission_errors, entries=scan.entries, interim_warning=scan.interim_warning)
     metadata_tag = '<script id="storage-metadata" type="application/json">' + json.dumps(report_metadata).replace('<', '\\u003c') + '</script>'
 
     fs_lines = []
