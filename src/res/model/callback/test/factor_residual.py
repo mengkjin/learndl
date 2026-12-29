@@ -8,6 +8,7 @@ import sys
 import time
 import pandas as pd
 import torch
+from src.proj.db.io.dataframe import dfIOHandler
 from src.res.model.runtime import BaseCallBack
 
 __all__ = ["FactorResidualDiagnostics"]
@@ -127,7 +128,7 @@ class FactorResidualDiagnostics(BaseCallBack):
                 if key not in out.other:
                     continue
                 frame[key] = out.other[key].detach().cpu().numpy().reshape(-1)
-        frame.to_feather(self.folder / f"{batch.date0}.feather")
+        dfIOHandler.save_df(frame, self.folder / f"{batch.date0}.feather")
         if "film_gamma" in out.other:
             folder = self.folder / "context"
             folder.mkdir(exist_ok=True)

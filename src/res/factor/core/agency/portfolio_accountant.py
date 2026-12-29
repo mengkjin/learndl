@@ -224,7 +224,8 @@ class PortfolioAccount:
     def to_dfs(self) -> dict[str,pd.DataFrame]:
         dfs = {}
         dfs['basic'] = self.input.loc[:,self.columns_basic]
-        dfs['index'] = pd.DataFrame(self.index , index=[0]).reset_index(drop=True)
+        if self.index:
+            dfs['index'] = pd.DataFrame(self.index, index=pd.RangeIndex(1))
         
         dfs.update(RISK_MODEL.Analytics_to_dfs(dict(zip(self.model_date,self.analytic))))
         dfs.update(RISK_MODEL.Attributions_to_dfs(dict(zip(self.model_date,self.attribution))))
@@ -244,7 +245,7 @@ class PortfolioAccount:
         account = dfs['basic'].assign(analytic=None, attribution=None).set_index('model_date')
         analytics = RISK_MODEL.Analytics_from_dfs({k:v for k,v in dfs.items() if k.startswith('analytic_')})
         attributions = RISK_MODEL.Attributions_from_dfs({k:v for k,v in dfs.items() if k.startswith('attribution_')})
-        index = dfs['index'].iloc[0].to_dict() if 'index' in dfs else {}
+        index = dfs['index'].iloc[0].to_dict() if 'index' in dfs and not dfs['index'].empty else {}
         for date , v in analytics.items():
             account.loc[date , 'analytic'] = v #type:ignore
         for date , v in attributions.items():

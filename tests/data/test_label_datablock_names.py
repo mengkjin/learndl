@@ -6,6 +6,8 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import torch
 
 from src.data import DataBlock
@@ -47,6 +49,25 @@ class LabelDumpNamesTest(TestCase):
             self.assertTrue((folder / 'Y_open.pt').exists())
             loaded = DataBlock.load_dump(category='preprocess', preprocess_key='y_open', frame='fit')
             torch.testing.assert_close(loaded.values, torch.full((2, 1, 1, 1), 2.))
+
+    def test_feather_dump_flattens_all_coordinates_and_reads_legacy_index(self):
+        block = DataBlock(torch.arange(8., dtype=torch.float32).reshape(2, 2, 2, 1),
+                          [1, 2], [20260105, 20260106], ['index'])
+        block.set_flags(category='preprocess', preprocess_key='test', frame='fit')
+        expected = block.to_dataframe(drop_inday=False)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'block.feather'
+            # A pre-upgrade dump stores all three coordinates in a MultiIndex.
+            expected.to_feather(path)
+            with patch.object(DataBlock, 'path_preprocess', return_value=path):
+                loaded = DataBlock.load_dump(category='preprocess', preprocess_key='test', frame='fit')
+                pd.testing.assert_frame_equal(loaded.to_dataframe(drop_inday=False), expected)
+                block.save_dump()
+                with pa.memory_map(str(path), 'r') as source:
+                    self.assertEqual(pa.ipc.open_file(source).schema.names, ['secid', 'date', 'inday', 'index'])
+                pd.testing.assert_frame_equal(pd.read_feather(path), expected.reset_index())
+                loaded = DataBlock.load_dump(category='preprocess', preprocess_key='test', frame='fit')
+                pd.testing.assert_frame_equal(loaded.to_dataframe(drop_inday=False), expected)
 
 
 if __name__ == '__main__':

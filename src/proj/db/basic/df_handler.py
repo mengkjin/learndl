@@ -7,7 +7,7 @@ from contextvars import ContextVar
 
 import numpy as np
 import pandas as pd
-from typing import Any   , TypeVar , TYPE_CHECKING
+from typing import Any, TypeVar, TYPE_CHECKING, cast
 from collections.abc import Callable, Iterable
 
 from src.proj.core import lit
@@ -16,7 +16,7 @@ from .code_mapper import secid2secid, secid2secid_polars
 
 if TYPE_CHECKING:
     import polars as pl
-    T = TypeVar('T' , bound = pd.DataFrame | pl.DataFrame)
+    T = TypeVar('T', bound=pd.DataFrame | pl.DataFrame)
 
 __all__ = ['dfHandler', 'quiet_empty_stock_factors']
 
@@ -53,38 +53,29 @@ def _quiet_empty(syntax: str):
 class dfHandler:
     @classmethod
     def reset_index_pandas(cls , df : T , reset = True) -> T:
-        """reset index which are not None"""
-        if not isinstance(df , pd.DataFrame):
-            return df
-        if not reset or df is None or df.empty:
-            return df
-        old_index = [index for index in df.index.names if index]
-        df = df.reset_index(old_index , drop = False)
-        if df.index.__class__.__qualname__ == 'RangeIndex':
-            df = df.reset_index(drop = True)
+        """Expose named in-memory coordinates using the table write contract."""
+        if isinstance(df, pd.DataFrame) and reset:
+            from src.proj.db.io.table_schema import normalize_frame
+            return normalize_frame(df)
         return df
 
     @classmethod
-    def default_mapper(cls , df : T) -> T:
-        """reset index which default mapper not None"""
-        ret : Any = df
+    def default_mapper(cls, df: T) -> T:
+        """Apply the security ID mapping once to the explicit key column."""
         import polars as pl
-        if isinstance(df , pd.DataFrame):
-            if 'date' in df.index.names and 'date' in df.columns:
-                df = df.reset_index('date' , drop = True)
-            old_index = [idx for idx in df.index.names if idx]
-            df = cls.reset_index_pandas(df)
-            if 'secid' in df.columns:  
-                df['secid'] = secid2secid(df['secid'])
-            if old_index: 
-                df = df.set_index(old_index)
-            ret = df
-        elif isinstance(df , pl.DataFrame):
-            if 'secid' in df.columns: 
-                ret = df.with_columns(secid2secid_polars(df['secid']).alias('secid'))
-        else:
-            raise ValueError(f'Unsupported dataframe type: {type(df)}')
-        return ret
+
+        if isinstance(df, pd.DataFrame) and 'secid' in df.columns:
+            result = df.copy(deep=False)
+            secids = result['secid']
+            valid = secids.notna()
+            if valid.all():
+                result['secid'] = secid2secid(secids)
+            else:
+                result['secid'] = secid2secid(secids.loc[valid]).astype('Int64').reindex(secids.index)
+            return cast('T', result)
+        if isinstance(df, pl.DataFrame) and 'secid' in df.columns:
+            return cast('T', df.with_columns(secid2secid_polars(df['secid']).alias('secid')))
+        return df
 
     @classmethod
     def load_process_pandas(
@@ -106,7 +97,6 @@ class dfHandler:
                 Logger.only_once(f'{syntax} has columns [{str(df.columns[na_cols])}] all-NA' , mark = f'{syntax} all_cols_na' , 
                                  printer = 'alert1' , indent = indent , vb_level = vb_level)
 
-        df = cls.reset_index_pandas(df , reset_index)
         if ignored_fields: 
             df = df.drop(columns=ignored_fields , errors='ignore')
         return df

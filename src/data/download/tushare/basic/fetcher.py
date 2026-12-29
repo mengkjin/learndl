@@ -258,7 +258,8 @@ class TushareIterateFetcher(Base.BoundLogger):
             if path.name not in keep_names:
                 path.unlink()
         for offset , df in datas.items():
-            Save.df(df , self.breakpoint_path.joinpath(f'bkpt.{offset}.feather') , vb_level = 'never')
+            # The vendor page offset is recorded in the filename and cursor.
+            Save.df(df.reset_index(drop=True), self.breakpoint_path.joinpath(f'bkpt.{offset}.feather'), vb_level='never')
         metadata = {
             'save_time' : CALENDAR.now().timestamp(),
             'next_offset' : next_offset,
@@ -802,7 +803,7 @@ class RollingFetcher(TushareFetcher):
                 continue
             assert self.ROLLING_DATE_COL in df.columns , f'{self.ROLLING_DATE_COL} not in {df.columns}'
             for date in df[self.ROLLING_DATE_COL].unique():
-                subdf = df.query(f'{self.ROLLING_DATE_COL} == @date').copy()
+                subdf = df.query(f'{self.ROLLING_DATE_COL} == @date').reset_index(drop=True)
                 if not self.SAVEING_DATE_COL: 
                     subdf = subdf.drop(columns = [self.ROLLING_DATE_COL])
                 DB.save(subdf , self.DB_SRC , self.DB_KEY , date = date , indent = self.indent + 1 , vb_level = self.vb_level + 1)

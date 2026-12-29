@@ -29,7 +29,7 @@ def drop_weights(factor: WeightedPoolingCalculator , after : int | None = None ,
         return
     if after is not None:
         factor.logger.alert1(f'Dropping pooling weight of {factor.factor_name} after {after}!', idt = 1)
-        df = factor.load_pooling_weight().query('date < @after')
+        df = factor.load_pooling_weight().query('date < @after').reset_index(drop=True)
         DB.save(df , 'pooling_weight' , factor.db_key , indent = factor.indent , vb_level = factor.vb_level)
     else:
         factor.purge_pooling_weight(confirm = True)
@@ -73,7 +73,9 @@ def update_weights(
             else:
                 new_weight = new_weight.loc[~new_weight['date'].isin(old_weights['date'])]
         if not new_weight.empty:
-            weights = pd.concat([old_weights, new_weight]).drop_duplicates('date', keep='last').sort_values('date')
+            weights = pd.concat([old_weights, new_weight], ignore_index=True).drop_duplicates(
+                'date', keep='last'
+            ).sort_values('date', ignore_index=True)
             if not DB.save(weights, 'pooling_weight', factor.db_key, indent=factor.indent, vb_level=factor.vb_level):
                 raise OSError(f'Could not publish pooling weights for {factor.factor_name}')
     try:

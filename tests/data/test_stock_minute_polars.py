@@ -8,6 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 import polars as pl
+from pyarrow import feather
 
 from src.data.download.other_source.rcquant import bar_min
 from src.data.loader.min_kline import MKLINE
@@ -40,7 +41,7 @@ class StockMinutePolarsTest(TestCase):
                         path.parent.mkdir(parents=True, exist_ok=True)
                         source.to_feather(path, compression='lz4')
                         with patch.object(pd, 'read_feather', side_effect=AssertionError('pandas read')), \
-                             patch.object(pl, 'read_ipc', wraps=pl.read_ipc) as read:
+                             patch.object(feather, 'read_table', wraps=feather.read_table) as read:
                             pd.testing.assert_frame_equal(DB.load('trade_ts', key, date, use_alt=True), source)
                             pd.testing.assert_frame_equal(DB.load('trade', key, date), source)
                             pd.testing.assert_frame_equal(DB.loads('trade_ts', key, dates=[date], use_alt=True),
@@ -65,7 +66,7 @@ class StockMinutePolarsTest(TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 pl.from_pandas(minute_frame().assign(secid=839729)).write_ipc(path, compression=codec)
             with patch.object(pd, 'read_feather', side_effect=AssertionError('pandas read')), \
-                 patch.object(pl, 'read_ipc', wraps=pl.read_ipc) as read:
+                 patch.object(feather, 'read_table', wraps=feather.read_table) as read:
                 pandas = DB.loads('trade_ts', 'min', dates=dates)
                 polars = DB.loads_pl('trade_ts', 'min', dates=dates).to_pandas()
                 self.assertEqual(read.call_count, 6)

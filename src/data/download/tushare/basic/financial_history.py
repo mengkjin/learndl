@@ -15,11 +15,14 @@ from typing import TypedDict
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pandas as pd
+from pyarrow import feather
 
 from src.data.loader.financial_versions import exclude_vendor_versions, source_row_digest
 from src.proj import CALENDAR, DB, Logger, MACHINE, PATH, Proj
 from src.proj.db import Load, Save
+from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.table_schema import frame_to_arrow
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, observed_rows
 from src.shared.file_ops import atomic_bytes, atomic_json
 
@@ -247,7 +250,8 @@ def _attach_revisions(day: int, notification_id: str | None,
                         _remove_revision(directories, name)
                         continue
                     previous, current, groups = details
-                    previous_bytes, current_bytes = _feather_bytes(previous), _feather_bytes(current)
+                    previous_bytes = _feather_bytes(previous.reset_index(drop=True))
+                    current_bytes = _feather_bytes(current.reset_index(drop=True))
                 except Exception as exc:
                     Logger.warning(f'Financial revision still pending {pending}: {type(exc).__name__}: {exc}')
                     continue
@@ -302,7 +306,7 @@ def _needs_revision(directories: tuple[Path, ...], name: str, handoff: Path,
 
 def _feather_bytes(rows: pd.DataFrame) -> bytes:
     buffer = BytesIO()
-    rows.reset_index(drop=True).to_feather(buffer)
+    dfIOHandler.save_df(rows, buffer)
     return buffer.getvalue()
 
 
@@ -361,14 +365,18 @@ def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, afte
                 previous, latest = before, after
                 Logger.warning(f'Financial revision key selection failed for {receipt}, '
                                f'retaining full snapshots: {type(exc).__name__}')
-        frames = (('before.feather', previous), ('after.feather', latest), ('known.feather', known.drop_duplicates()))
+        # These are selections from explicitly keyed vendor tables. Their pandas
+        # row labels identify positions in the unfiltered inputs only.
+        frames = (('before.feather', previous.reset_index(drop=True)),
+                  ('after.feather', latest.reset_index(drop=True)),
+                  ('known.feather', known.drop_duplicates(ignore_index=True)))
         buffer = BytesIO()
         try:
             with ZipFile(buffer, 'w', ZIP_DEFLATED) as bundle:
                 bundle.writestr('receipt.json', json.dumps(meta, ensure_ascii=False))
                 for label, rows in frames:
                     with bundle.open(label, 'w') as entry:
-                        rows.reset_index(drop=True).to_feather(entry)
+                        feather.write_feather(frame_to_arrow(rows), entry)
             atomic_bytes(pending, buffer.getvalue(), replace=False)
             return
         except FileExistsError:
@@ -381,7 +389,7 @@ def report_revision(receipt: Path | None, table: str, before: pd.DataFrame, afte
             try:
                 with output_lock(recovery / 'receipt.json'):
                     for label, rows in frames:
-                        if not Save.df(rows.reset_index(drop=True), recovery / label, empty_ok=True, vb_level='never'):
+                        if not Save.df(rows, recovery / label, empty_ok=True, vb_level='never'):
                             raise OSError(f'Could not retain financial revision input {recovery / label}')
                     atomic_json(recovery / 'receipt.json', meta)
                 return

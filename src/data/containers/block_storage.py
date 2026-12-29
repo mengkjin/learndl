@@ -13,6 +13,7 @@ import torch
 
 from src.proj import Base, Dates, Load, Save
 from src.proj.db.basic.const import canonical_db_source
+from src.proj.db.io.dataframe import dfIOHandler
 
 if TYPE_CHECKING:
     from .data_block import DataBlock
@@ -196,8 +197,7 @@ def save_dump(block: DataBlock) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix == '.feather':
         assert not path.exists() or path.is_file() , path
-        df = block.to_dataframe()
-        df.to_feather(path)
+        dfIOHandler.save_df(block.to_dataframe(), path)
     elif path.suffix == '.mmap':
         assert not path.exists() or path.is_dir() , path
         path.mkdir(parents=True, exist_ok=True)

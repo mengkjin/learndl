@@ -234,7 +234,9 @@ class Portfolio:
             if not prev_port.empty:
                 prev_port = prev_port.query('date < @self.port_date.min()')
             new_port = self.to_dataframe()
-            port = pd.concat([prev_port , new_port]).sort_values(by=['date' , 'secid'])
+            port = pd.concat([prev_port , new_port], ignore_index=True).sort_values(
+                by=['date' , 'secid'], ignore_index=True
+            )
         else:
             port = self.to_dataframe()
         # A zero-weight row preserves the date and value of an all-cash rebalance.

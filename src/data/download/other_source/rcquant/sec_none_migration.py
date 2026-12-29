@@ -21,6 +21,8 @@ import rqdatac
 
 from src.proj import Base, CALENDAR, DB, Dates, Logger, PATH, Save
 from src.proj.db.interface.db_path import DBPath
+from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.table_schema import normalize_frame
 
 from . import bar_min
 from .initializer import MinDataType, RQInitializer
@@ -30,7 +32,7 @@ from .sec_history_polars import (
     daily_volume_mismatches, normalize_bars, restore_factors, vwap_audit,
 )
 from .storage import (
-    BAR_IPC, RAW_IPC, SpaceDeferred, atomic_frame, check_space, date_lock, disk_full, frame_bytes,
+    BAR_IPC, RAW_IPC, SpaceDeferred, atomic_frame, check_space, date_lock, disk_full, frame_bytes, require_flat_ipc,
 )
 
 __all__ = ['collect_daily_actions_through', 'publication_outputs', 'publication_target', 'run']
@@ -426,7 +428,7 @@ class Migration:
         if not isinstance(data, pd.DataFrame) or data.empty:
             return pd.DataFrame()
         # Keep canonical IDs until joining to the exact legacy stock-minute keys.
-        frame = data.reset_index().rename(columns={'total_turnover': 'amount'})
+        frame = normalize_frame(data).rename(columns={'total_turnover': 'amount'})
         frame['datetime'] = pd.to_datetime(frame['datetime'])
         if not frame['order_book_id'].isin(ids).all():
             raise ValueError(f'{date}: unexpected IDs in none response')
@@ -690,19 +692,21 @@ class Migration:
         for item in publication_outputs(date, revision, prepared):
             target, pending = Path(item['target']), Path(item['staged'])
             digest = item['digest']
-            if file_matches(target, digest):
-                if file_matches(pending, digest):
-                    pending.unlink()
+            with output_lock(target):
+                if file_matches(target, digest):
+                    if file_matches(pending, digest):
+                        pending.unlink()
+                        sync_directory(pending.parent)
+                elif pending.exists():
+                    if not file_matches(pending, digest):
+                        raise RuntimeError(f'{date}: staged file changed: {pending}')
+                    require_flat_ipc(pending)
+                    os.replace(pending, target)
+                    sync_directory(target.parent)
                     sync_directory(pending.parent)
-            elif pending.exists():
-                if not file_matches(pending, digest):
-                    raise RuntimeError(f'{date}: staged file changed: {pending}')
-                os.replace(pending, target)
-                sync_directory(target.parent)
-                sync_directory(pending.parent)
-            else:
-                raise RuntimeError(f'{date}: cannot reconcile interrupted publication: {target}')
-            self.mark(f'{revision}_published', str(date) + '/' + target.name, digest)
+                else:
+                    raise RuntimeError(f'{date}: cannot reconcile interrupted publication: {target}')
+                self.mark(f'{revision}_published', str(date) + '/' + target.name, digest)
         for period in bar_min.SEC_PERIODS:
             DBPath('trade', bar_min.src_key(SEC, period)).clear_date_cache()
 

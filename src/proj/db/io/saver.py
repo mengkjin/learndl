@@ -1,4 +1,4 @@
-"""Async save utilities"""
+"""Synchronous and asynchronous publication of project artifacts."""
 from __future__ import annotations
 import pandas as pd
 from pathlib import Path
@@ -207,9 +207,10 @@ class Save:
         from src.proj.db.io.async_saver import AsyncSaver
         match save_type:
             case 'df':
-                assert data.__class__.__qualname__ in ['DataFrame'], f'data must be a pandas or polars dataframe, got {type(data)}'
+                pass  # AsyncSaver validates the original DataFrame before submission.
             case 'dfs':
-                assert isinstance(data, dict), f'data must be a dictionary of dataframes, got {type(data)}'
+                if not isinstance(data, Mapping):
+                    raise TypeError(f'Expected a mapping of DataFrames, got {type(data).__name__}')
             case 'figs':
                 assert isinstance(data, dict), f'data must be a dictionary of figures, got {type(data)}'
             case 'torch':

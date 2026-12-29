@@ -19,8 +19,6 @@ if TYPE_CHECKING:
     
 __all__ = ['dfIOHandler' , 'save' , 'load' , 'loads' , 'load_pl' , 'loads_pl']
 
-STOCK_MINUTE_KEYS = frozenset(('min', '5min', '10min', '15min', '30min', '60min'))
-
 def save(
     df : pd.DataFrame | pl.DataFrame | None , 
     db_src : str , db_key : str , date = None , *, 
@@ -39,8 +37,6 @@ def save(
     date: int, default None
         date to be saved, if the db is by date, date is required
     """
-    if df is not None:
-        df = dfHandler.reset_index_pandas(df , reset = True)
     db_path = DBPath(db_src , db_key)
     mark = save_df(
         df , db_path.path_exact(date) , overwrite = overwrite , 
@@ -73,13 +69,14 @@ def load(
             if True, return empty dataframe if the file does not exist
         ignored_fields: list, default []
             fields to be dropped , consider ['wind_id' , 'stockcode' , 'ticker' , 's_info_windcode' , 'code']
-        reset_index: bool, default True
-            if True, reset index (no drop index)
+        reset_index: bool
+            Retained for callers of the legacy option. Stored keys are always columns.
     """
     db_path = DBPath(db_src , db_key)
-    df = load_df(db_path.path(date , use_alt = use_alt , closest = closest , indent = indent , vb_level = vb_level) , 
-                 missing_ok = missing_ok , key_column = None,
-                 read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
+    df = load_df(
+        db_path.path(date, use_alt=use_alt, closest=closest, indent=indent, vb_level=vb_level),
+        missing_ok=missing_ok, key_column=None,
+    )
     if db_path.src == 'financial' and not vendor_history:
         df = legacy_rows(df)
     df = dfHandler.load_process_pandas(df , date , reassign_date_col = key_column , syntax = db_path.syntax(date) , indent = indent , vb_level = vb_level , **kwargs)
@@ -118,8 +115,7 @@ def loads(
     paths = db_path.get_paths(dates , start , end , use_alt = use_alt , closest = closest)
     if not paths:
         return pd.DataFrame()
-    df = load_df(paths , key_column = key_column , override_existing_key = override_existing_key , accelerator = accelerator,
-                 read_with_polars = db_path.src == 'trade' and db_key in STOCK_MINUTE_KEYS)
+    df = load_df(paths, key_column=key_column, override_existing_key=override_existing_key, accelerator=accelerator)
     if db_path.src == 'financial' and not vendor_history:
         df = legacy_rows(df)
     df = dfHandler.load_process_pandas(df , syntax = db_path.syntax(dates) , indent = indent , vb_level = vb_level , **kwargs)

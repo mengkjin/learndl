@@ -37,7 +37,7 @@ class IndexBasic(InfoFetcher):
             df = self.iterate_fetch(self.api.index_basic , limit = 5000 , exchange=market.split('-')[0])
             dfs.append(df)
 
-        df = pd.concat([d for d in dfs if not d.empty]).drop_duplicates()
+        df = pd.concat([d for d in dfs if not d.empty], ignore_index=True).drop_duplicates(ignore_index=True)
         return df
 
 class IndexDaily(TimeSeriesFetcher):
@@ -102,7 +102,9 @@ class IndexDaily(TimeSeriesFetcher):
                     start = int(old_df['trade_date'].max()) + 1
                     old_df = _df
             df = self.get_data(index , start , end)
-            df = pd.concat([old_df , df]).drop_duplicates(subset = ['trade_date']).astype({'trade_date':int}).sort_values('trade_date')
+            df = pd.concat([old_df , df], ignore_index=True).drop_duplicates(subset=['trade_date']).astype(
+                {'trade_date':int}
+            ).sort_values('trade_date', ignore_index=True)
             DB.save(df , self.DB_SRC , index , indent = self.indent + 1 , vb_level = self.vb_level + 1)
             updated_dates.extend(df['trade_date'].unique())
         return Dates(updated_dates)
@@ -131,7 +133,7 @@ class ZXIndexDaily(DayFetcher):
         if data.empty:
             return date_dfs , index_dfs
         for date , df in data.groupby('trade_date' , group_keys = True):
-            date_dfs[date] = df
+            date_dfs[date] = df.reset_index(drop=True)
         for index , df in data.groupby('ts_code' , group_keys = True):
             index_dfs[index] = df
         return date_dfs , index_dfs

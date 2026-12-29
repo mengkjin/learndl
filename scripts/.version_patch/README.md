@@ -211,3 +211,58 @@ Hosts with an interface recovery journal from an older runner can still restore
 previously stopped services. The automatic Git maintenance worker retries a
 `ready` journal under the maintenance and code leases. Use
 `python -m src.ops.version_patch restore-services` for a manual attempt.
+
+## v0.8.20 business table migration
+
+Patch `0.8.20/001` scans each host's configured data root. The plan includes
+active database and export tables, retired provider tables, reviewed hidden
+features, standalone DataBlock Feather dumps and factor account Tar tables.
+Feather, IPC and Parquet are read as raw Arrow data. The patch promotes named
+keys, removes confirmed import ordinals, and handles the CNE5 covariance row
+labels and old trading portfolio ordinals. It preserves row order, raw security
+identifiers, data types, null masks and values. Already compliant tables keep
+their original files. Financial version evidence, checksum-bound active minute
+files, linked evidence, frozen snapshots and unclassified archives are
+protected. Retired tables are inventoried without enabling any retired source.
+
+For a read-only estimate before admission, scan into a private directory outside
+the configured data root. The output is independent of the version ledger.
+
+```bash
+.venv/bin/python -c 'from pathlib import Path; from src.ops.version_patch import load_patch_support; from src.proj.env import PATH; import sys; load_patch_support("0.8.20", "flat_tables").scan(PATH.data, Path(sys.argv[1]).resolve())' '<preflight-report-directory>'
+```
+
+Allow a maintenance window sized for the local inventory and storage
+throughput. The patch timeout is 24 hours. Plan for a full copy of candidate
+originals, the recovery inventory and staged files. The preflight logs
+candidate count and original bytes, and checks capacity before publishing.
+Managed readers and writers follow the existing upgrade leases. Stop any
+external writers that bypass those leases before the patch starts.
+
+During the run, Task Center shows inventory, publication and verification
+progress from `patch.log`. Each attempt records `storage-summary.json` and
+`storage-exceptions.csv` under its `backup/` directory. The portable report
+lists protected and unresolved paths with reasons. It includes the
+`cfev`, `cfev_rank3y` and `cfev_stability` partitions of 2024-01-04 when
+present and missing `secid`. These files require independent key evidence.
+Other hosts can have different exceptions. Keep the inventory database and
+all attempt directories with the host's existing version ledger.
+
+A prepared receipt records both original and replacement digests before
+publication. The patch retries by reusing recorded originals and checking
+both hashes. After an interruption or failed attempt, resolve the reported
+cause and run `python -m src.ops.version_patch retry 0.8.20/001`. Each retry
+can have its own `backup/originals/` files. The journal's `backup` field
+identifies the actual copy for each migrated path.
+
+Recover an individual file from the checkout with the project Python.
+The command acquires the existing exclusive maintenance and code leases,
+checks the live and backup digests, then restores the original and records the
+recovery. Supply a data-root relative path from the report.
+
+```bash
+.venv/bin/python -c 'from src.ops.version_patch import load_patch_support; import sys; load_patch_support("0.8.20", "flat_tables").recover(sys.argv[1])' 'Export/stock_factor/<factor>/<year>/<factor>.<date>.feather'
+```
+
+Keep the compatible reader during recovery. A code downgrade requires
+coordinated restoration of the version ledger and any other affected artifacts.

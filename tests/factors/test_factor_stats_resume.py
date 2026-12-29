@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from pyarrow import feather
 
 from src.proj import CALENDAR, Const
 from src.res.factor.analytic.factor_perf import FactorPerfTest
@@ -47,6 +48,26 @@ class FactorStatsResumeTest(unittest.TestCase):
 
     def saved(self):
         return FactorPerfTest.factor_stats_saved_dates(self.root)
+
+    def test_indexed_ic_cache_survives_flat_republication_and_append(self):
+        params = {'bm': 'market'}
+        first = pd.DataFrame({'score': [.4]}, index=pd.Index(self.dates[:1], name='date'))
+        first = first.rename_axis(columns='factor_name')
+        latest = pd.DataFrame({'score': [.3]}, index=pd.Index(self.dates[1:2], name='date'))
+        latest = latest.rename_axis(columns='factor_name')
+        original = self.path / 'ic' / 'bm=market.feather'
+        first.to_feather(original)
+
+        stat = FactorStats('ic')
+        stat.load(original.parent)
+        stat.append_stat(params, latest, keys=['date'])
+        stat.save(original.parent)
+        round_trip = feather.read_table(original).to_pandas()
+        pd.testing.assert_frame_equal(round_trip, pd.concat([first, latest]).reset_index().rename_axis(columns=None))
+
+        loaded = FactorStats('ic')
+        loaded.load(original.parent)
+        pd.testing.assert_frame_equal(loaded.get_stat(params), round_trip)
 
     def test_unversioned_history_is_not_complete(self):
         self.groups(old=True)

@@ -42,7 +42,7 @@ def _save_frame(job, frame, src, key, date=None):
     if frame.empty:
         raise ValueError(f'{src}/{key} produced no rows for {date}')
     descriptor = DBPath(src, key)
-    job.write_frame(dfHandler.reset_index_pandas(frame), descriptor.path_exact(date))
+    job.write_frame(frame, descriptor.path_exact(date))
     descriptor.clear_date_cache()
 
 

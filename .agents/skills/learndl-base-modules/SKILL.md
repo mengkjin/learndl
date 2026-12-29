@@ -29,6 +29,12 @@ Use this file as a route map only; behavior and APIs live in source and module d
 - Before finishing Python changes, inspect direct `print` calls in changed files
   and convert ordinary diagnostics to the appropriate Logger.
 
+## Business table storage
+
+Use DB and Load/Save for business DataFrames. Preserve explicit keys and consult
+the [flat table contract](../../../doc/modules/project_infra.md#flat-business-tables)
+before adding an encoder, replacing an existing file, or handling a legacy index.
+
 ## Router table
 
 | Need | Open first |

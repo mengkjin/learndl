@@ -26,6 +26,7 @@ from src.data.preprocess.factor_sequence.repaired_bundle import load_repaired_ma
 from src.data.preprocess.factor_sequence.schema import EVENTS
 from src.data.util import DataBlock
 from src.proj import CALENDAR, DB, Load, Logger, MACHINE, PATH
+from src.proj.db.io.dataframe import dfIOHandler
 from src.proj.db.io.output_lock import output_lock
 from src.res.factor.defs.market.level0.market.event import high_level_switch, platform_breakout, selloff_rebound
 
@@ -98,9 +99,7 @@ def _quotes(ledger, manifest, folder, **_):
         if (not np.array_equal(quotes.trade_date, expected)
                 or not np.isfinite(quotes.close).all() or not quotes.close.gt(0).all()):
             raise ValueError(f'Incomplete live ci_daily history for {code}')
-        tmp = path.with_suffix('.tmp')
-        quotes.to_feather(tmp)
-        tmp.replace(path)
+        dfIOHandler.save_df(quotes, path)
         ledger.mark('quotes', code, file_digest(path))
         progress(ledger.guard, i + 1, f'{i + 1} industry histories verified')
 

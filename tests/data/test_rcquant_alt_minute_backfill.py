@@ -138,17 +138,20 @@ class AltBackfillTest(unittest.TestCase):
             return alt.backfill_alt_minutes(lambda: None, 0, quota_day='20261204', revision=job.revision)
 
         with (patch.object(alt, '_ASSETS', (CB,)),
+              patch.object(alt.CALENDAR, 'cd', return_value=20230531),
               patch.object(work, 'runtime_dir', return_value=self.root),
               patch('src.ops.scheduling.data_maintenance.runtime_dir', return_value=self.root)):
             for run in ('initial', 'retry'):
                 nights.begin(slot, slot + 10800, [job], run)
                 work.run_work(channel, [job], execute, lambda: None, night=slot)
             with closing(work._db()) as db:
-                notices = db.execute('SELECT status,detail FROM notices WHERE channel=? AND smtp=1', (channel,)).fetchall()
+                notices = db.execute('SELECT status,detail,smtp FROM notices WHERE channel=? AND status=?',
+                                     (channel, '2026-12-04 complete')).fetchall()
             self.assertTrue(execute(job)[1].startswith('no work'))
         self.assertEqual(json.loads(self.receipt.read_text())['cb']['date'], DATES[-1])
         self.assertEqual([row[0] for row in notices], ['2026-12-04 complete'])
         self.assertIn('no listed instruments', notices[0][1])
+        self.assertEqual(notices[0][2], 0)
         self.instruments.assert_called_once()
         self.price.assert_not_called()
 

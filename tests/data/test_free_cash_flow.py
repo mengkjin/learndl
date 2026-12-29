@@ -171,6 +171,20 @@ class FreeCashFlowTest(unittest.TestCase):
 
 
 class FinancialRatioUnitsTest(unittest.TestCase):
+    def test_cne5_warmup_covariance_explicitly_names_factor_rows(self):
+        from src.res.factor.risk.cne5 import CALENDAR, TuShareCNE5_Calculator
+
+        model = TuShareCNE5_Calculator()
+        factors = ['market', 'size']
+        date = model.START_DATE
+        with patch.object(CALENDAR, 'trailing', return_value=np.array([date])), \
+                patch.object(model, 'get_coef', return_value=pd.DataFrame({'factor_name': factors})):
+            covariance = model.calc_common_risk(date)
+
+        self.assertEqual(covariance.columns.tolist(), ['factor_name', *factors])
+        self.assertEqual(covariance['factor_name'].tolist(), factors)
+        self.assertTrue(covariance[factors].isna().all().all())
+
     def test_stock_ratios_keep_the_supplier_multiple(self):
         from src.data.loader import DATAVENDOR
         from src.res.factor.calculator import FactorCalculator

@@ -1,8 +1,9 @@
 """Load, save, and path helpers for versioned tables under ``PATH.data`` (feather/parquet, tar, parallel IO)."""
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
+import pyarrow as pa
+from pyarrow import feather, parquet
 import io
 import os
 from uuid import uuid4
@@ -16,8 +17,10 @@ from src.proj.log import Logger
 from src.proj.core import strPath , strPaths , lit
 from src.proj.core.literals import PandasAccelerator , PolarsAccelerator
 
-from src.proj.db.basic import DF_SUFFIX , path_date , dfHandler
+from src.proj.db.basic import DF_SUFFIX, TAR_SUFFIXES, path_date, dfHandler
+from .output_lock import output_lock
 from .snapshot import snapshot_read_path, snapshot_active
+from .table_schema import frame_to_arrow, normalize_arrow, normalize_frame, validate_write_path
 
 WriteMode : TypeAlias = Literal['a' , 'w']
 if TYPE_CHECKING:
@@ -29,87 +32,101 @@ if TYPE_CHECKING:
 
     
 __all__ = [
-    'save_df' , 'append_df' , 
+    'dfIOHandler', 'save_df', 'append_df', 'save_dfs_router',
     'load_df' , 'load_dfs' , 'load_df_pl' , 'load_dfs_pl' , 
     'load_df_max_date' , 'load_df_min_date' , 'dfs_to_excel'
 ]
 
+def _is_parquet(path: strPath | io.BytesIO) -> bool:
+    if isinstance(path, strPath):
+        suffix = Path(path).suffix.lower()
+        if suffix in ('.feather', '.ipc', '.arrow', '.parquet'):
+            return suffix == '.parquet'
+    return DF_SUFFIX == 'parquet'
+
+
 class dfIOHandler:
-    """File IO operations handler"""
-    @classmethod
-    def load_pandas(
-        cls , path : strPath | io.BytesIO , * , 
-        missing_ok = True , 
-        mapper : PdMapper = None
-    ) -> pd.DataFrame:
-        """load dataframe from path"""
-        path = snapshot_read_path(path)
-        if isinstance(path , strPath) and not Path(path).exists() and missing_ok: 
-            return pd.DataFrame()
-        try:
-            if DF_SUFFIX == 'feather':
-                df = pd.read_feather(path)
-            else:
-                df = pd.read_parquet(path , engine='fastparquet')
-        except Exception as e:
-            Logger.error(f'Error loading {path}: {e}')
-            raise
-        df = dfHandler.apply_mapper(df , mapper)
-        return df
+    """Read a canonical raw table before applying the selected business mapper."""
 
     @classmethod
-    def load_polars(cls , path : strPath | io.BytesIO , * , missing_ok = True , mapper : PlMapper = None) -> pl.DataFrame:
-        """load dataframe from path"""
-        import polars as pl
-        path = snapshot_read_path(path)
-        if isinstance(path , strPath) and not Path(path).exists() and missing_ok: 
-            return pl.DataFrame()
-        if DF_SUFFIX == 'feather':
-            df = pl.read_ipc(path , memory_map = False)
-        else:
-            df = pl.read_parquet(path , memory_map = False)
-        df = dfHandler.apply_mapper(df , mapper)
-        return df
-    
-    @classmethod
-    def save_df(cls , df : pd.DataFrame | pl.DataFrame , path : strPath | io.BytesIO):
-        """save dataframe to path"""
-        import polars as pl
-        if isinstance(df , pd.DataFrame) and None in df.index.names:
-            df = df.reset_index(None , drop = True)
-        # Atomic write for filesystem paths: write to a temp file in the same directory,
-        # then replace the target path. Prevents partially-written files on crashes.
-        tmp_path: Path | None = None
-        target_path: Path | None = None
-        if isinstance(path, (str, Path)):
-            target_path = Path(path)
-            tmp_path = target_path.with_name(
-                f"{target_path.name}.tmp.{os.getpid()}.{uuid4().hex[:8]}"
-            )
+    def _load_arrow(
+        cls, source: strPath | io.BytesIO, *, missing_ok: bool,
+        logical_path: Path | None = None,
+    ) -> pa.Table | None:
+        path = snapshot_read_path(source)
+        path_hint = logical_path or (Path(source) if isinstance(source, strPath) else None)
+        if isinstance(path, strPath) and not Path(path).exists() and missing_ok:
+            return None
         try:
-            write_path = tmp_path if tmp_path is not None else path
-            if isinstance(df , pd.DataFrame) and DF_SUFFIX == 'feather':
-                df.to_feather(write_path)
-            elif isinstance(df , pd.DataFrame) and DF_SUFFIX == 'parquet':
-                df.to_parquet(write_path , engine='fastparquet')
-            elif isinstance(df , pl.DataFrame) and DF_SUFFIX == 'feather':
-                df.write_ipc(write_path)
-            elif isinstance(df , pl.DataFrame) and DF_SUFFIX == 'parquet':
-                df.write_parquet(write_path)
-            else:
-                raise ValueError(f'Unsupported dataframe type {type(df)} with suffix {DF_SUFFIX}')
-            if tmp_path is not None and target_path is not None:
-                os.replace(tmp_path, target_path)
-        except Exception as e:
-            Logger.error(f'Error saving {path}: {e}')
-            Logger.display(df , title = 'Error saving DataFrame')
+            table = parquet.ParquetFile(path).read() if _is_parquet(source) else feather.read_table(path)
+            return normalize_arrow(table, path=path_hint, strict=False)
+        except Exception as error:
+            Logger.error(f'Error loading {source}: {error}')
             raise
-        finally:
-            if tmp_path is not None and tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except Exception:
-                    ...
+
+    @classmethod
+    def load_pandas(
+        cls, path: strPath | io.BytesIO, *, missing_ok=True, mapper: PdMapper = None,
+        logical_path: Path | None = None,
+    ) -> pd.DataFrame:
+        """Read a flat pandas table and then apply any requested mapper."""
+        table = cls._load_arrow(path, missing_ok=missing_ok, logical_path=logical_path)
+        if table is None:
+            return pd.DataFrame()
+        frame = table.to_pandas()
+        for field, values in zip(table.schema, table.columns, strict=True):
+            if not values.null_count:
+                continue
+            dtype = frame[field.name].dtype
+            if pa.types.is_integer(field.type) and pd.api.types.is_float_dtype(dtype):
+                prefix = 'UInt' if pa.types.is_unsigned_integer(field.type) else 'Int'
+                frame[field.name] = values.to_pandas(types_mapper=pd.ArrowDtype).astype(
+                    f'{prefix}{field.type.bit_width}',
+                )
+            elif pa.types.is_boolean(field.type) and pd.api.types.is_object_dtype(dtype):
+                frame[field.name] = values.to_pandas(types_mapper=pd.ArrowDtype).astype('boolean')
+        return dfHandler.apply_mapper(frame, mapper)
+
+    @classmethod
+    def load_polars(
+        cls, path: strPath | io.BytesIO, *, missing_ok=True, mapper: PlMapper = None,
+    ) -> pl.DataFrame:
+        """Read the same flat Arrow table into Polars before mapping."""
+        import polars as pl
+
+        table = cls._load_arrow(path, missing_ok=missing_ok)
+        frame = pl.DataFrame() if table is None else pl.from_arrow(table)
+        assert isinstance(frame, pl.DataFrame)
+        return dfHandler.apply_mapper(frame, mapper)
+
+    @classmethod
+    def save_df(
+        cls, df: pd.DataFrame | pl.DataFrame, path: strPath | io.BytesIO, *,
+        compression: str | None = None,
+    ) -> None:
+        """Serialize a flat table and atomically publish filesystem outputs."""
+        df = normalize_frame(df)
+        target = Path(path) if isinstance(path, strPath) else None
+        validate_write_path(df, target)
+        table = frame_to_arrow(df)
+
+        def write(destination: Path | io.BytesIO) -> None:
+            if _is_parquet(path):
+                parquet.write_table(table, destination, compression=compression or 'snappy')
+            else:
+                feather.write_feather(table, destination, compression=compression)
+
+        if target is None:
+            assert isinstance(path, io.BytesIO)
+            write(path)
+            return
+        temporary = target.with_name(f'{target.name}.tmp.{os.getpid()}.{uuid4().hex[:8]}')
+        with output_lock(target):
+            try:
+                write(temporary)
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     @classmethod
     def to_path_dict(cls , paths : strPaths) -> dict[int | Any, Path]:
@@ -124,264 +141,203 @@ class dfIOHandler:
 
     @classmethod
     def load_pandas_multiple(
-        cls , paths : strPaths , * ,
-        accelerator : PandasAccelerator | None = 'thread' , 
-        mapper : PdMapper = None,
-        read_with_polars: bool = False,
+        cls, paths: strPaths, *, accelerator: PandasAccelerator | None = 'thread',
+        mapper: PdMapper = None, missing_ok: bool = True,
     ) -> dict[int | Any, pd.DataFrame]:
-        """load dataframe from multiple paths in accelerating mode"""
+        """Read each partition in request order, retaining typed empty partitions."""
+        # The former Polars accelerators now share Arrow decoding so that conversion
+        # through Polars cannot lose pandas nullable/categorical dtype metadata.
+        if accelerator == 'polars_thread':
+            accelerator = 'thread'
+        elif accelerator == 'polars':
+            accelerator = None
+        items = cls._existing_paths(paths, missing_ok)
         if snapshot_active():
             accelerator = None
-            paths = {d:Path(snapshot_read_path(p)) for d,p in cls.to_path_dict(paths).items()}
-        paths = {d:p for d,p in cls.to_path_dict(paths).items() if p.exists()}
-        if not paths:
-            return {}
 
-        if accelerator in ['polars' , 'polars_thread']:
-            polars_accelerator = 'thread' if accelerator == 'polars_thread' else None
-            dfs = cls.load_polars_multiple(paths , accelerator = polars_accelerator , mapper = None)
-            dfs = {d:dfHandler.apply_mapper(df.to_pandas() , mapper) for d,df in dfs.items()}
-            return dfs
+        def loader(path: Path) -> pd.DataFrame:
+            return cls.load_pandas(path, missing_ok=missing_ok, mapper=mapper)
 
-        def loader(p : strPath) -> pd.DataFrame:
-            if read_with_polars:
-                return dfHandler.apply_mapper(cls.load_polars(p).to_pandas(), mapper)
-            return cls.load_pandas(p , mapper = mapper)
-        if accelerator is None:
-            dfs = {d: df for d, p in paths.items() if not (df := loader(p)).empty}
-        elif accelerator == 'dask':
+        if accelerator == 'dask' and items:
             from dask.delayed import delayed
             from dask.base import compute
-            ddfs = [delayed(loader)(p) for d,p in paths.items()]
-            dfs = {d:df for d,df in zip(paths.keys() , compute(ddfs)[0])}
-        elif accelerator == 'thread':
-            from concurrent.futures import ThreadPoolExecutor, as_completed
-            max_workers = min(MACHINE.max_workers , max(len(paths) // 5 , 1))
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                futures = {pool.submit(loader , p):d for d,p in paths.items()}
-                dfs = {futures[future]:future.result() for future in as_completed(futures)}
-        else:
-            raise ValueError(f'Unsupported accelerator: {accelerator}')
-        return dfs
+            values = compute([delayed(loader)(path) for path in items.values()])[0]
+            return dict(zip(items, values))
+        return cls._read_multiple(items, loader, accelerator)
 
     @classmethod
     def load_polars_multiple(
-        cls , paths : strPaths , * , 
-        accelerator : PolarsAccelerator | None = 'thread' , 
-        mapper : PlMapper = None ,
+        cls, paths: strPaths, *, accelerator: PolarsAccelerator | None = 'thread',
+        mapper: PlMapper = None, missing_ok: bool = True,
     ) -> dict[int | Any, pl.DataFrame]:
-        """
-        load dataframe from multiple paths in accelerating mode
-        """
-        def loader(p : strPath) -> pl.DataFrame:
-            return cls.load_polars(p , mapper = mapper)
-
-        if snapshot_active():
+        """Normalize every partition before Polars concatenation or callbacks."""
+        items = cls._existing_paths(paths, missing_ok)
+        if snapshot_active() or accelerator == 'lazy':
             accelerator = None
-            paths = {d:Path(snapshot_read_path(p)) for d,p in cls.to_path_dict(paths).items()}
-        paths = {d:p for d,p in cls.to_path_dict(paths).items() if p.exists()}
-        if not paths:
-            return {}
-        if accelerator is None:
-            dfs = {d:loader(p) for d,p in paths.items()}
-        elif accelerator == 'lazy':
-            dfs = {d:pl.scan_ipc(p) for d,p in paths.items()}
-            dfs = {d:df.collect() for d,df in dfs.items()}
-        elif accelerator == 'thread':
-            from concurrent.futures import ThreadPoolExecutor, as_completed
-            max_workers = min(MACHINE.max_workers , max(len(paths) // 5 , 1))
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                futures = {pool.submit(loader , p):d for d,p in paths.items()}
-                dfs = {futures[future]:future.result() for future in as_completed(futures)}
-        else:
+
+        def loader(path: Path) -> pl.DataFrame:
+            return cls.load_polars(path, missing_ok=missing_ok, mapper=mapper)
+
+        return cls._read_multiple(items, loader, accelerator)
+
+    @classmethod
+    def _existing_paths(cls, paths: strPaths, missing_ok: bool) -> dict[int | Any, Path]:
+        items = cls.to_path_dict(paths)
+        existing = {}
+        for key, path in items.items():
+            if Path(snapshot_read_path(path)).exists():
+                existing[key] = path
+            elif not missing_ok:
+                raise FileNotFoundError(path)
+        return existing
+
+    @staticmethod
+    def _read_multiple[T](
+        paths: dict[int | Any, Path], loader: Callable[[Path], T], accelerator: str | None,
+    ) -> dict[int | Any, T]:
+        if accelerator is None or not paths:
+            return {key: loader(path) for key, path in paths.items()}
+        if accelerator != 'thread':
             raise ValueError(f'Unsupported accelerator: {accelerator}')
-        return dfs
-  
+        from concurrent.futures import ThreadPoolExecutor
+
+        max_workers = min(MACHINE.max_workers, max(len(paths) // 5, 1))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            return dict(zip(paths, pool.map(loader, paths.values())))
+
 
 def save_df(
-    df : pd.DataFrame | pl.DataFrame | None , path : strPath , *, 
-    overwrite = True , prefix : str | None = None , empty_ok = False , 
-    indent : int = 1 , vb_level : lit.VerbosityLevel = 1 , footnote = False):
-    """save dataframe to path"""
-    if df is None or (not empty_ok and len(df) == 0): 
+    df: pd.DataFrame | pl.DataFrame | None, path: strPath, *,
+    overwrite=True, prefix: str | None = None, empty_ok=False,
+    indent: int = 1, vb_level: lit.VerbosityLevel = 1, footnote=False,
+) -> bool:
+    """Validate even empty input, then publish under the table writer lock."""
+    if df is None:
         return False
-    prefix = prefix or ''
+    df = normalize_frame(df)
     path = Path(path)
-    if overwrite or not path.exists(): 
-        status = 'Overwritten ' if path.exists() else 'File Created'
-        path.parent.mkdir(parents=True , exist_ok=True)
-        dfIOHandler.save_df(df , path)
-        if footnote:
-            Logger.footnote(f'{prefix} {status}: {path}' , indent = indent , vb_level = vb_level)
-        else:
-            Logger.stdout(f'{prefix} {status}: {path}' , indent = indent , vb_level = vb_level , italic = True)
-        return True
-    else:
-        status = 'File Exists '
-        Logger.alert1(f'{prefix} {status}: {path}' , indent = indent , vb_level = vb_level)
+    if not empty_ok and len(df) == 0:
         return False
+    validate_write_path(df, path)
+    prefix = prefix or ''
+    with output_lock(path):
+        exists = path.exists()
+        if exists and not overwrite:
+            Logger.alert1(f'{prefix} File Exists: {path}', indent=indent, vb_level=vb_level)
+            return False
+        dfIOHandler.save_df(df, path)
+    status = 'Overwritten ' if exists else 'File Created'
+    _write_status(f'{prefix} {status}: {path}', indent, vb_level, footnote)
+    return True
+
+
+def _write_status(message: str, indent: int, vb_level: lit.VerbosityLevel, footnote: bool) -> None:
+    if footnote:
+        Logger.footnote(message, indent=indent, vb_level=vb_level)
+    else:
+        Logger.stdout(message, indent=indent, vb_level=vb_level, italic=True)
+
 
 def append_df(
-    df : pd.DataFrame | None , path : strPath , * , 
-    drop_duplicate_cols : list[str] | None = None , prefix : str | None = None , 
-    indent : int = 1 , vb_level : lit.VerbosityLevel = 1 , footnote = False):
-    """append dataframe to path , can pass drop_duplicate_cols to drop duplicate columns"""
-    if df is None or df.empty: 
+    df: pd.DataFrame | None, path: strPath, *,
+    drop_duplicate_cols: list[str] | None = None, prefix: str | None = None,
+    indent: int = 1, vb_level: lit.VerbosityLevel = 1, footnote=False,
+) -> bool:
+    """Append raw rows under the same lock as overwrite and migration."""
+    if df is None:
+        return False
+    df = normalize_frame(df)
+    if df.empty:
         return False
     path = Path(path)
-    if not path.exists():
-        return save_df(df , path , overwrite = True , prefix = prefix , indent = indent , vb_level = vb_level)
-    else:
-        status = 'Appended'
-        df = pd.concat([load_df(path) , df])
+    validate_write_path(df, path)
+    with output_lock(path):
+        if not path.exists():
+            return save_df(df, path, prefix=prefix, indent=indent, vb_level=vb_level, footnote=footnote)
+        df = pd.concat([dfIOHandler.load_pandas(path, missing_ok=False), df], ignore_index=True)
         if drop_duplicate_cols:
-            df = df.drop_duplicates(subset=drop_duplicate_cols , keep='last')
-            status += f'with unique ({",".join(drop_duplicate_cols)})'
-        dfIOHandler.save_df(df , path)
-        if footnote:
-            Logger.footnote(f'{prefix} {status}: {path}' , indent = indent , vb_level = vb_level)
-        else:
-            Logger.stdout(f'{prefix} {status}: {path}' , indent = indent , vb_level = vb_level , italic = True)
+            df = df.drop_duplicates(subset=drop_duplicate_cols, keep='last', ignore_index=True)
+        dfIOHandler.save_df(df, path)
+    _write_status(f'{prefix or ""} Appended: {path}', indent, vb_level, footnote)
+    return True
+
 
 def load_df(
-    path : strPath | strPaths , * , 
-    missing_ok = True , key_column : str | None = 'date' , override_existing_key = False ,
-    accelerator : PandasAccelerator | None = 'thread' , 
-    mapper : PdMapper = None,
-    read_with_polars: bool = False,
-):
-    """
-    load dataframe from path or paths
-    Parameters
-    ----------
-    path : strPath | strPaths
-        path or paths to load , key is date
-    missing_ok : bool
-        if True, return empty dataframe for missing path(s)
-    key_column : str | None
-        key column name , if None, use date column
-    accelerator : 'thread' | 'dask' | 'polars' | 'polars_thread' | None
-        accelerating mode
-    mapper : Callable[[pd.DataFrame], pd.DataFrame]
-        mapper function to execute on each dataframe
-    """
-    if isinstance(path , strPath):
-        if read_with_polars:
-            df = dfIOHandler.load_polars(path, missing_ok=missing_ok).to_pandas()
-        else:
-            df = dfIOHandler.load_pandas(path , missing_ok = missing_ok , mapper = None)
-    
+    path: strPath | strPaths, *,
+    missing_ok=True, key_column: str | None = 'date', override_existing_key=False,
+    accelerator: PandasAccelerator | None = 'thread', mapper: PdMapper = None,
+) -> pd.DataFrame:
+    """Read pandas data with optional per-partition key assignment and a single mapping."""
+    if isinstance(path, strPath):
+        frame = dfIOHandler.load_pandas(path, missing_ok=missing_ok)
     else:
-        if accelerator in ['polars' , 'polars_thread']:
-            polars_accelerator = 'thread' if accelerator == 'polars_thread' else None
-            df = load_df_pl(path , missing_ok = missing_ok , key_column = key_column , override_existing_key = override_existing_key , accelerator = polars_accelerator , mapper = None).to_pandas()
-        else:
-            dfs = dfIOHandler.load_pandas_multiple(path , accelerator = accelerator , mapper = None,
-                                                   read_with_polars=read_with_polars)
-            if not dfs and missing_ok:
-                return pd.DataFrame()
-            # A targeted historical repair can leave older partitions with a
-            # named secid index beside new partitions with an explicit column.
-            if any('secid' in frame.columns for frame in dfs.values()):
-                dfs = {key: frame.reset_index('secid') if 'secid' in frame.index.names
-                       and 'secid' not in frame.columns else frame for key, frame in dfs.items()}
-            temp_key = f'_concat_index_{np.random.randint(1000000)}'
-            df = pd.concat(dfs , names = [temp_key])
-            if key_column is None:
-                df = df.reset_index([temp_key] , drop = True)
-            elif (key_column in df.columns or key_column in df.index.names) and not override_existing_key:
-                Logger.alert1(f'key_column {key_column} already exists in dataframe columns [{df.columns}] or '
-                                f'index names [{df.index.names}] , if you want to override it, set override_existing_key to True')
-                df = df.reset_index([temp_key] , drop = True)
-            else:
-                if key_column in df.index.names:
-                    df = df.reset_index([key_column] , drop = True)
-                df = df.drop(columns = [key_column], errors='ignore').\
-                    reset_index([temp_key] , drop = False).rename(columns = {temp_key:key_column})
-    return dfHandler.wrapped_mapper(mapper)(df)
+        parts = dfIOHandler.load_pandas_multiple(
+            path, accelerator=accelerator, missing_ok=missing_ok,
+        )
+        frames = []
+        for key, part in parts.items():
+            if key_column is not None and (override_existing_key or key_column not in part.columns):
+                part = part.copy(deep=False)
+                if key_column in part:
+                    part[key_column] = key
+                else:
+                    part.insert(0, key_column, key)
+            frames.append(part)
+        frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    return dfHandler.wrapped_mapper(mapper)(frame)
+
 
 def load_dfs(
-    paths : strPath | strPaths , * ,  
-    accelerator : PandasAccelerator | None = 'thread' , 
-    mapper : PdMapper = None , **kwargs
+    paths: strPath | strPaths, *, accelerator: PandasAccelerator | None = 'thread',
+    mapper: PdMapper = None, missing_ok: bool = True,
 ) -> dict[int | Any, pd.DataFrame]:
-    """
-    load dataframe from multiple paths , return dict of date and dataframe
-    Parameters
-    ----------
-    paths : strPaths | strPath
-        paths to load , key is date
-    accelerator : 'thread' | 'dask' | 'polars' | 'polars_thread' | None
-        accelerating mode
-    mapper : Iterable[Callable[[pd.DataFrame], pd.DataFrame]] | Callable[[pd.DataFrame], pd.DataFrame] | None
-        mapper function to execute on each dataframe
-    """
-    if isinstance(paths , strPath):
+    """Read individually mapped pandas partitions in request order."""
+    if isinstance(paths, strPath):
         paths = [paths]
-    return dfIOHandler.load_pandas_multiple(paths , accelerator = accelerator , mapper = dfHandler.wrapped_mapper(mapper))
+    return dfIOHandler.load_pandas_multiple(
+        paths, accelerator=accelerator, mapper=dfHandler.wrapped_mapper(mapper), missing_ok=missing_ok,
+    )
+
 
 def load_df_pl(
-    path : strPath | strPaths , *, 
-    missing_ok = True , key_column : str | None = 'date' , override_existing_key = False ,
-    accelerator : PolarsAccelerator | None = 'thread' , 
-    mapper : PlMapper = None
+    path: strPath | strPaths, *,
+    missing_ok=True, key_column: str | None = 'date', override_existing_key=False,
+    accelerator: PolarsAccelerator | None = 'thread', mapper: PlMapper = None,
 ) -> pl.DataFrame:
-    """
-    load polars dataframe from path or paths
-    Parameters
-    ----------
-    path : strPath | strPaths
-        path or paths to load , key is date
-    missing_ok : bool
-        if True, return empty dataframe for missing path(s)
-    accelerator : 'thread' | 'lazy' | None
-        accelerating mode
-    mapper : Iterable[Callable[[pl.DataFrame], pl.DataFrame]] | Callable[[pl.DataFrame], pd.DataFrame] | None
-        mapper function to execute on each dataframe
-    """
+    """Read Polars data with the same partition and mapping rules as pandas."""
     import polars as pl
-    if isinstance(path , strPath):
-        df = dfIOHandler.load_polars(path , missing_ok = missing_ok , mapper = None)
+
+    if isinstance(path, strPath):
+        frame = dfIOHandler.load_polars(path, missing_ok=missing_ok)
     else:
-        if accelerator == 'lazy':
-            path_dict = dfIOHandler.to_path_dict(path)
-            dfs = {key:pl.scan_ipc(path) for key,path in path_dict.items() if path.exists()}
-        else:
-            dfs = dfIOHandler.load_polars_multiple(path , accelerator = accelerator , mapper = None)
-            
-        if not dfs and missing_ok:
-            return pl.DataFrame()
-        if key_column:
-            old_columns = dfs[list(dfs.keys())[0]].collect_schema().names()
-            if key_column in old_columns and not override_existing_key:
-                Logger.alert1(f'key_column {key_column} already exists in dataframe columns [{old_columns}] , if you want to override it, set override_existing_key to True')
-            else:
-                dfs = {key:df.with_columns(pl.lit(key).alias(key_column)) for key,df in dfs.items()}
-        df_list : list[Any] = list(dfs.values())
-        df = pl.concat(df_list , how = 'diagonal_relaxed')
-        if isinstance(df , pl.LazyFrame):
-            df = df.collect()
-    return dfHandler.wrapped_mapper(mapper)(df)
+        parts = dfIOHandler.load_polars_multiple(path, accelerator=accelerator, missing_ok=missing_ok)
+        frames = []
+        for key, part in parts.items():
+            if key_column is not None and (override_existing_key or key_column not in part.columns):
+                key_expr = pl.lit(key, dtype=pl.Int64 if isinstance(key, int) else None).alias(key_column)
+                existing_key = key_column in part.columns
+                if part.width:
+                    part = part.with_columns(key_expr)
+                else:
+                    part = pl.DataFrame({key_column: [key]}).head(0)
+                if not existing_key:
+                    part = part.select(key_column, pl.exclude(key_column))
+            frames.append(part)
+        frame = pl.concat(frames, how='diagonal_relaxed') if frames else pl.DataFrame()
+    return dfHandler.wrapped_mapper(mapper)(frame)
+
 
 def load_dfs_pl(
-    paths : strPaths , * ,  
-    accelerator : PolarsAccelerator | None = 'thread' , 
-    mapper : PlMapper = None
+    paths: strPath | strPaths, *, accelerator: PolarsAccelerator | None = 'thread',
+    mapper: PlMapper = None, missing_ok: bool = True,
 ) -> dict[int | Any, pl.DataFrame]:
-    """
-    load dataframe from multiple paths
-    Parameters
-    ----------
-    paths : dict[int, Path]
-        paths to load , key is date
-    key_column : str | None
-        key column name , if None, use date column
-    accelerator : 'thread' | 'lazy' | None
-        accelerating mode
-    mapper : Iterable[Callable[[pl.DataFrame], pl.DataFrame]] | Callable[[pl.DataFrame], pd.DataFrame] | None
-        mapper function to execute on each dataframe
-    """
-    return dfIOHandler.load_polars_multiple(paths , accelerator = accelerator , mapper = dfHandler.wrapped_mapper(mapper))
+    """Read individually mapped Polars partitions in request order."""
+    if isinstance(paths, strPath):
+        paths = [paths]
+    return dfIOHandler.load_polars_multiple(
+        paths, accelerator=accelerator, mapper=dfHandler.wrapped_mapper(mapper), missing_ok=missing_ok,
+    )
+
 
 def load_df_max_date(path : strPath , key_column : str = 'date') -> int:
     """load dataframe from path"""
@@ -432,7 +388,7 @@ def save_dfs_router(
         if meta:
             Logger.alert1(f'{prefix} saving to {path} with meta: {meta} , please check if you should use tar instead')
         dfs_to_excel(dfs, path, prefix = prefix, **kwargs)
-    elif path.suffix in ['.tar', '.tar.gz', '.tar.bz2', '.tar.xz', '.tar.zst']:
+    elif path.name.endswith(TAR_SUFFIXES):
         from src.proj.db.io.tarfile import save_dfs_to_tar
         save_dfs_to_tar(dfs, path, meta = meta, prefix = prefix, **kwargs)
     else:

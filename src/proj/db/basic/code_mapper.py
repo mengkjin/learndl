@@ -10,7 +10,7 @@ from collections.abc import Iterable
 
 from src.proj.env import MACHINE
 
-__all__ = ['code2secid' , 'code2code' , 'secid2secid' , 'secid2code']
+__all__ = ['code2secid' , 'code2code' , 'secid2secid', 'secid2secid_polars', 'secid2code']
 
 T = TypeVar("T")
 
@@ -79,15 +79,24 @@ def secid2secid(secid : T) -> T:
         Same container shape/type as ``secid`` where possible.
     """
     new_secid = _to_series(secid)
-    new_secid = new_secid.astype(str).map(MACHINE.dfdata.get('mapping/code/secid')).fillna(new_secid).astype(int)
+    lookup = new_secid.astype(str)
+    if pd.api.types.is_float_dtype(new_secid.dtype):
+        values = new_secid.to_numpy(dtype=float, na_value=np.nan)
+        integral = np.isfinite(values) & (values == np.trunc(values))
+        lookup.loc[integral] = new_secid.loc[integral].astype(int).astype(str)
+    new_secid = lookup.map(MACHINE.dfdata.get('mapping/code/secid')).fillna(new_secid).astype(int)
     new_secid = _from_series(new_secid , secid)
     return new_secid
 
 def secid2secid_polars(secid):
     """Apply the same rewrites to the integer security IDs used by standard tables."""
     import polars as pl
-    if not secid.dtype.is_integer() or secid.null_count():
-        return pl.from_pandas(secid2secid(secid.to_pandas()))
+    if not secid.dtype.is_integer():
+        values = secid.to_pandas()
+        valid = values.notna()
+        mapped = secid2secid(values.loc[valid]).astype('Int64').reindex(values.index)
+        return pl.from_pandas(mapped)
+
     mapping = {
         int(key): value for key, value in MACHINE.dfdata.get('mapping/code/secid').items()
         if isinstance(key, str) and re.fullmatch(r'0|-?[1-9][0-9]*', key) and value is not None

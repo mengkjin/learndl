@@ -8,9 +8,10 @@ import unittest
 from unittest.mock import patch
 
 import pandas as pd
+import polars as pl
 
 from src.data.download.other_source.rcquant import bar_min
-from src.data.download.other_source.rcquant.storage import atomic_frame, sample_size
+from src.data.download.other_source.rcquant.storage import BAR_IPC, RAW_IPC, atomic_frame, require_flat_ipc, sample_size
 
 
 def provider(root):
@@ -117,3 +118,23 @@ class DownloadLockTest(unittest.TestCase):
         self.assertEqual(log.count(f'RcQuant Overwritten : {path}'), 1)
         self.assertNotIn('.tmp', log)
         pd.testing.assert_frame_equal(pd.read_feather(path), frame)
+
+    def test_compressed_publication_preserves_index_keys_and_nan(self):
+        path = self.root / 'data.feather'
+        frame = pd.DataFrame({'score': [float('nan'), 1.5]}, index=pd.Index([20, 10], name='secid'))
+        for compression in (BAR_IPC, RAW_IPC):
+            with self.subTest(compression=compression):
+                atomic_frame(frame, path, ipc_compression=compression)
+                require_flat_ipc(path)
+                stored = pl.read_ipc(path, memory_map=False)
+                self.assertEqual(stored.columns, ['secid', 'score'])
+                self.assertEqual(stored['secid'].to_list(), [20, 10])
+                self.assertEqual(stored['score'].null_count(), 0)
+                self.assertEqual(stored['score'].is_nan().to_list(), [True, False])
+                before = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, 'Unnamed index'):
+                    atomic_frame(frame.rename_axis(None), path, ipc_compression=compression)
+                self.assertEqual(path.read_bytes(), before)
+        frame.to_feather(path)
+        with self.assertRaisesRegex(ValueError, 'legacy index layout'):
+            require_flat_ipc(path)

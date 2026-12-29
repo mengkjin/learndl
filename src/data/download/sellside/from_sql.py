@@ -451,14 +451,17 @@ class SellsideSQLDownloader(Base.BasicUpdater):
     def save_data(self , data : pd.DataFrame | None) -> int:
         if data is None or data.empty or len(data) == 0: 
             return 0
-        data = data.sort_values(['date' , 'secid']).set_index('date')
+        if not pd.api.types.is_integer_dtype(data['date']) or data['date'].isna().any():
+            raise ValueError(f'Expected non-null integer partition dates for {self.db_key}')
+        data = data.sort_values(['date', 'secid'], ignore_index=True)
         status = 0
         rows : list[dict[str , int | bool]] = []
-        for d in data.index.unique():
-            data_at_d = data.loc[d]
-            if len(data_at_d) == 0: 
-                continue
-            day = int(d)
+        for _, group in data.groupby('date', sort=False):
+            data_at_d = group.reset_index(drop=True)
+            date = data_at_d['date'].iat[0]
+            if not isinstance(date, (int, np.integer)):
+                raise ValueError(f'Expected an integer partition date for {self.db_key}, got {date!r}')
+            day = int(date)
             # Keep the file even when the cross-section is all-null so date diffs
             # treat the vendor day as already stored. Stats still record the day.
             stats = cross_section_stats(data_at_d , day)

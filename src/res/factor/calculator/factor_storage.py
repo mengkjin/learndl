@@ -56,7 +56,7 @@ def trim_market_history(factor_type: type[MarketFactorCalculator] , date : int) 
         df = Load.df(path)
         if df.empty:
             return False
-        df = df.loc[df['date'] <= date]
+        df = df.loc[df['date'] <= date].reset_index(drop=True)
         Save.df(df , path , overwrite = True , prefix = f'MarketFactor')
         return True
 

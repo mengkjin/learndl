@@ -19,7 +19,7 @@ class FuturesCalendar(InfoFetcher):
             df = self.iterate_fetch(self.api.trade_cal , limit = 5000 , exchange=market.split('-')[0])
             dfs.append(df)
 
-        df = pd.concat([d for d in dfs if not d.empty])
+        df = pd.concat([d for d in dfs if not d.empty], ignore_index=True)
         return df
 
 class FuturesBasic(InfoFetcher):
@@ -34,7 +34,7 @@ class FuturesBasic(InfoFetcher):
             df = self.iterate_fetch(self.api.fut_basic , limit = 5000 , exchange=market.split('-')[0])
             dfs.append(df)
 
-        df = pd.concat([d for d in dfs if not d.empty])
+        df = pd.concat([d for d in dfs if not d.empty], ignore_index=True)
         return df
 
 class FuturesDailyQuote(DayFetcher):

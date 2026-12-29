@@ -111,6 +111,12 @@
     - src/shared/resource/
     - configs/preference/
 
+- doc: scripts/.version_patch/README.md
+  sources:
+    - scripts/.version_patch/0.8.20/
+    - src/ops/version_patch.py
+    - src/proj/db/io/table_schema.py
+
 - doc: doc/modules/shell_opener.md
   sources:
     - src/ops/terminal/

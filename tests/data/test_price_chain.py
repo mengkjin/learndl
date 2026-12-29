@@ -201,7 +201,7 @@ class PriceChainTest(unittest.TestCase):
         self.assertTrue(update_listing_prices())
         output = self.path('information', 'list_day_price')
         original = output.read_bytes()
-        for invalid in (frame.drop(columns='preclose'), frame.assign(preclose=-1.), pd.concat([frame, frame])):
+        for invalid in (frame.drop(columns='preclose'), frame.assign(preclose=-1.), pd.concat([frame, frame], ignore_index=True)):
             prices.atomic_frame(invalid, self.path('trade', 'day', 20041230))
             with self.assertRaisesRegex(ValueError, 'Invalid'):
                 update_listing_prices()

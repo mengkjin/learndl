@@ -103,7 +103,11 @@ def from_pandas(cls: type[DataBlock], df : pd.DataFrame | None) -> DataBlock:
     try:
         import xarray as xr
         from src.data.containers.nd import NdData
-        df = df.reset_index().drop(columns = ['index'] , errors = 'ignore').set_index(['secid' , 'date'])
+        coordinates = ['secid', 'date', *INDAY_MARK_COLUMNS]
+        levels = [key for key in coordinates if key in df.index.names]
+        if levels:
+            df = df.reset_index(level=levels)
+        df = df.set_index(['secid', 'date'])
         inday_marks = [inday_mark for inday_mark in INDAY_MARK_COLUMNS if inday_mark in df.columns]
         assert len(inday_marks) <= 1 , f'{df.columns} must contain less than one of {INDAY_MARK_COLUMNS}'
         if inday_marks:

@@ -235,6 +235,34 @@ source/key table layout and exposes table reads such as `load` and
 `loads_pl`. File-format helpers live in the `io/` subpackage. Use the
 table facade when the source/key and trading date identify the dataset.
 
+### Flat business tables
+
+Persist business tables as pandas or Polars DataFrames with unique single-level
+string column names. Use explicit columns for `secid`, `minute` and
+`factor_name`. A date can be carried by its documented partition. Use a named
+value column for a one-column result. At the producer, remove a temporary
+ordinal only after confirming that the business keys are already available.
+
+The shared writer expands named index levels, verifies a duplicate key against
+the same-named column, and omits a default row ordinal. Ambiguous index levels,
+column labels and bare Series fail before publication. Feather, IPC, Parquet,
+append, asynchronous saves and business Tar members use this rule. Append
+reads raw rows and holds the output lock through replacement.
+
+Pandas remains the default business backend. Shared readers normalize each old
+or current partition before appending rows in the supplied path order. DB uses
+its usual date resolution to build that path list. The explicit
+partition key survives unless `override_existing_key=True`; partitions that
+lack the requested key get it from the path mapping. Business reads perform
+security code mapping once and preserve the existing financial version view.
+For physical verification use Arrow readers with no business mapping. Existing
+unknown unnamed indexes remain visible under their physical field names and
+must be resolved before saving.
+
+Use project table writers for new code. Dedicated report formats, frozen input
+copies, model objects, NumPy maps and source evidence retain their own
+protocols. See the [v0.8.20 migration and recovery runbook](../../scripts/.version_patch/README.md#v0820-business-table-migration).
+
 ## 4. Logging and shared helpers
 
 Use `Logger` from `src.proj` or `src.proj.log`. Use its level-specific

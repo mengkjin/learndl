@@ -121,7 +121,9 @@ class ArchivedOutputProvider:
                         if df.duplicated(['secid', 'date']).any():
                             raise ValueError(f'Duplicate inferred {kind} keys')
                         old = self._read(paths[kind])
-                        saved = pd.concat([old, df], ignore_index=True).drop_duplicates(['secid', 'date'], keep='last')
+                        saved = pd.concat([old, df], ignore_index=True).drop_duplicates(
+                            ['secid', 'date'], keep='last', ignore_index=True
+                        )
                         from src.proj import Save
                         Save.df(saved, paths[kind], overwrite=True, async_save=False, vb_level='never')
                         self.frames[paths[kind]] = saved

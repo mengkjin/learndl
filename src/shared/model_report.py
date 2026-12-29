@@ -11,11 +11,16 @@ import json
 import os
 from pathlib import Path
 import tarfile
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 __all__ = [
     'BASIC_REPORT', 'DETAIL_REPORT', 'REPORT_NAMES', 'legacy_model_reports', 'report_name',
-    'resolve_report', 'ReportReader', 'write_report', 'replace_sheets', 'convert_workbook',
+    'resolve_report', 'ReportReader', 'write_report', 'write_report_snapshot', 'is_report_snapshot',
+    'replace_sheets', 'convert_workbook',
 ]
 
 BASIC_REPORT = 'basic_test.tar'
@@ -192,6 +197,24 @@ def _member_name(name):
 def write_report(path: Path, frames: Mapping) -> None:
     """Atomically publish a TAR with one Feather member per worksheet."""
     _write_members(path, ((_member_name(name), _encode(frame, False)) for name, frame in frames.items()))
+
+
+def write_report_snapshot(path: Path, frame: pd.DataFrame) -> None:
+    """Write an existing individual display snapshot, including its pandas headers."""
+    from src.shared.file_ops import atomic_bytes
+
+    if frame.empty:
+        return
+    buffer = BytesIO()
+    frame.to_feather(buffer)
+    atomic_bytes(path, buffer.getvalue())
+
+
+def is_report_snapshot(path: Path) -> bool:
+    """Recognize the individual Basic Test display exports in a model snapshot."""
+    return (path.parent.name == 'basic_test' and path.parent.parent.name == 'snapshot'
+            and path.suffix == '.feather'
+            and (path.stem in ('test_summary', 'test_by_model') or path.stem.isdecimal()))
 
 
 def replace_sheets(path: Path, frames: Mapping) -> None:

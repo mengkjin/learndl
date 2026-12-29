@@ -20,6 +20,7 @@ import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import CALENDAR, DB, Load, Logger, PATH
+from src.proj.db.io.dataframe import dfIOHandler
 from src.res.factor.core.classes.analysis_inputs import CURRENT, Quote
 from src.res.factor.core.classes.universe import Universe, UniverseExclusions
 
@@ -157,7 +158,7 @@ def rebuild(years: Iterable[int] | None = None, *, daily: bool = False) -> list[
                     frame = make(dates)
                     _validate(kind, frame, dates)
                     path = folder / f'{year}-{kind}.feather'
-                    frame.to_feather(path, compression='lz4')
+                    dfIOHandler.save_df(frame, path, compression='lz4')
                     _validate(kind, pd.read_feather(path), dates)
                 manifest['years'][str(year)] = dates
             (folder / 'manifest.json').write_text(json.dumps(manifest))

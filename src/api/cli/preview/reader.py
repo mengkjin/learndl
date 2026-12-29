@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from src.proj import Load
 from src.proj.db.basic import TAR_SUFFIXES
+from src.proj.db.io.dataframe import dfIOHandler
+from src.shared.model_report import is_report_snapshot
 
 __all__ = ['AutomaticReader', 'ReadResult']
 
@@ -98,12 +100,13 @@ class AutomaticReader:
         return ReadResult(mode='text', path=path, payload=None, summary=summary)
 
     def _read_dataframe(self, path: Path, *, loader: str) -> ReadResult:
-        import pandas as pd
-
-        if loader == 'feather':
-            obj = Load.df(path)
+        if loader == 'feather' and is_report_snapshot(path):
+            import pandas as pd
+            obj = pd.read_feather(path)
+        elif loader == 'parquet':
+            obj = dfIOHandler.load_pandas(path, missing_ok=False)
         else:
-            obj = pd.read_parquet(path, engine='fastparquet')
+            obj = Load.df(path)
         summary = self._object_summary(obj, path)
         return ReadResult(mode='object', path=path, payload=obj, summary=summary)
 

@@ -150,7 +150,7 @@ class JSFetcher:
                  'spec_risk':Path(f'D:/Coding/ChinaShareModel/ModelData/6_risk_model/C_specific_risk/jm2018_model/jm2018_model_{date}.Rdata')}
         with np.errstate(invalid='ignore' , divide = 'ignore'):
             df = pd.concat([pyreadr.read_r(paths[k])['data'].rename(columns={'data':k}) for k in paths.keys()] , axis = 1)
-            df = adjust_precision(secid_adjust(df , 'wind_id' , drop_old=True))
+            df = adjust_precision(secid_adjust(df , 'wind_id' , drop_old=True)).reset_index(drop=True)
             df['spec_risk'] = df['spec_risk'] * np.sqrt(252)
         if with_date: 
             df['date'] = date

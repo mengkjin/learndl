@@ -323,7 +323,7 @@ class AnnouncementExporter:
         elif isinstance(data, list):
             df = pd.DataFrame([ann.to_dict() for ann in data if ann])
         else:
-            df = data.copy()
+            df = data.reset_index(drop=True)
         if df.empty:
             return None
         df["_attempt_id"] = attempt_id
@@ -377,15 +377,15 @@ class AnnouncementExporter:
                     continue
                 old = Load.df(path)
                 if not old.empty:
-                    old = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
+                    old = old.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last', ignore_index=True)
                 if df_date.empty and not old.empty:
                     df_date = old
                 elif not old.empty:
                     df_date = pd.concat([old, df_date], ignore_index=True).drop_duplicates(
-                        subset=self.DEDUPE_SUBSET, keep="last"
+                        subset=self.DEDUPE_SUBSET, keep="last", ignore_index=True
                     )
                 elif not df_date.empty:
-                    df_date = df_date.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last')
+                    df_date = df_date.drop_duplicates(subset=self.DEDUPE_SUBSET, keep='last', ignore_index=True)
                 if not Save.df(df_date, path, empty_ok=True):
                     raise OSError(f"Announcement publication failed for {self.exchange}/{date}")
                 added += len(df_date) - len(old)

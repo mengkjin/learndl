@@ -5,11 +5,18 @@ from collections.abc import Mapping
 from concurrent.futures import Future
 from pathlib import Path
 
+import pandas as pd
+
 from src.proj import Logger
 from src.proj.db.io.async_saver import AsyncSaver
-from src.shared.model_report import write_report
+from src.shared.model_report import write_report, write_report_snapshot
 
-__all__ = ['save_report']
+__all__ = ['save_report', 'save_report_snapshot']
+
+
+def save_report_snapshot(path: Path, frame: pd.DataFrame) -> Future:
+    """Schedule a display table with its existing header and row labels."""
+    return AsyncSaver.submit(write_report_snapshot, path, frame)
 
 
 def save_report(path: Path, frames: Mapping, *, prefix: str) -> Future:

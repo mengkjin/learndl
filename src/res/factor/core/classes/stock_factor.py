@@ -397,26 +397,24 @@ class FactorStats:
     def append_stat(self , params : dict[str,Any] , stat : pd.DataFrame , keys : list[str] | None = None):
         if stat.empty:
             return
+        index_names = [key for key in stat.index.names if key is not None]
+        if index_names:
+            stat = stat.reset_index(index_names)
         old_stat = self.get_stat(params)
         if not old_stat.empty:
             from src.proj.util.catcher import WarningCatcher
             try:
                 with WarningCatcher(['behavior of DataFrame concatenation']):
-                    stat = pd.concat([old_stat , stat])
+                    stat = pd.concat([old_stat , stat], ignore_index=True)
             except Exception as e:
                 Logger.error(f'Error concatenating stats: {e}')
                 Logger.stdout(old_stat)
                 Logger.stdout(stat)
                 raise
-        index_names = [key for key in stat.index.names if key is not None]
-        if index_names:
-            stat = stat.reset_index(drop=False)
         if keys is None:
             keys = self.unique_keys[self.name]
         if keys:
-            stat = stat.drop_duplicates(subset=keys , keep='last').sort_values(by=keys)
-        if index_names:
-            stat = stat.set_index(index_names)
+            stat = stat.drop_duplicates(subset=keys , keep='last').sort_values(by=keys, ignore_index=True)
         self.update_stat(params , stat)
 
     def get_stat(self , params : dict[str,Any]) -> pd.DataFrame:
@@ -455,6 +453,8 @@ class FactorStats:
                     cutoff = int(CALENDAR.td(CALENDAR.updated(), -horizon))
                     dates = stat.index.get_level_values('date') if 'date' in stat.index.names else stat['date']
                     stat = stat.loc[dates <= cutoff]
+            if stat.index.names == [None] and (stat.empty or 'date' in stat.columns):
+                stat = stat.reset_index(drop=True)
             Save.df(stat, path / f'{name}.feather', empty_ok=True, vb_level='never')
         return len(self.stats)
 
@@ -1091,6 +1091,8 @@ class StockFactor:
             ic = grouped.apply(df_ic , include_groups = False).rename_axis('factor_name',axis='columns')
             self.cache_factor_stats.ic.append_stat(params , ic , keys = ['date'])
         stat = self.cache_factor_stats.ic.get_stat(params)
+        if 'date' in stat.columns:
+            stat = stat.set_index('date').rename_axis(columns='factor_name')
         return stat if all_dates else self._slice_stat_by_date(stat)
     
     def eval_ic_indus(self , nday : int = 10 , lag : int = 2 , ic_type  : Base.lit.ICType = 'spearman' ,
@@ -1176,6 +1178,8 @@ class StockFactor:
             pnl = pd.concat(dfs).set_index(['weight_type' , 'date'])
             self.cache_factor_stats.weighted_pnl.append_stat(params , pnl , keys = ['weight_type' , 'date'])
         stat = self.cache_factor_stats.weighted_pnl.get_stat(params)
+        if {'weight_type', 'date'}.issubset(stat.columns):
+            stat = stat.set_index(['weight_type', 'date'])
         return stat if all_dates else self._slice_stat_by_date(stat)
 
     def coverage(self , benchmark : Base.alias.SingleBenchmark = None , use_cache = True , all_dates = False) -> pd.DataFrame:
@@ -1194,6 +1198,8 @@ class StockFactor:
                 coverage[factor_name] = (coverage[factor_name] / benchmark_size).clip(0 , 1)
             self.cache_factor_stats.coverage.append_stat(params , coverage , keys = ['date'])
         stat = self.cache_factor_stats.coverage.get_stat(params)
+        if 'date' in stat.columns:
+            stat = stat.set_index('date')
         return stat if all_dates else self._slice_stat_by_date(stat)
 
     def time_series_stats(self , nday : int = 1 , lag : int = 1) -> pd.DataFrame:

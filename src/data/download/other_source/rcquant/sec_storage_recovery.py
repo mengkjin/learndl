@@ -25,13 +25,14 @@ from pyarrow import feather
 
 from src.proj import Logger, PATH
 from src.proj.db.interface.db_path import DBPath
+from src.proj.db.io.output_lock import output_lock
 
 from . import bar_min
 from .sec_native_revision import FLAGGED_REVISION, REVISION
 from .sec_none_migration import (
     REPAIR, SEC, file_matches, fingerprint, publication_outputs, publication_target, sync_directory, write_frame,
 )
-from .storage import BAR_IPC, GIB, MIB, RAW_IPC, check_space, date_lock, frame_bytes
+from .storage import BAR_IPC, GIB, MIB, RAW_IPC, check_space, date_lock, frame_bytes, require_flat_ipc
 
 TRANSCODE = 'secmin_zstd_v1'
 PERIOD_TRANSCODE = 'trade_ts_minute_feather_lz4_v1'
@@ -87,6 +88,7 @@ def _transcode_period(job, target, output):
         job.mark(PERIOD_TRANSCODE, str(target), {'before': before, 'after': before, 'identity': identity})
         return 0
 
+    require_flat_ipc(target)
     reclaimable = _allocated(target)
     if not (receipt and receipt['before'] == before and file_matches(pending, receipt['after'])):
         # A hard stop can leave one unfinished temporary file. Reclaim it before the space check.
@@ -114,6 +116,7 @@ def _transcode_period(job, target, output):
         return 0
     if saved <= 0:
         job.check_space(target.parent, 0, operation=f'replace {target.name} without net savings')
+    require_flat_ipc(pending)
     os.replace(pending, target)
     sync_directory(target.parent)
     return saved
@@ -150,7 +153,8 @@ def transcode_periods(job, history_dates):
                     job.guard()
                     if date in history and target not in outputs:
                         raise RuntimeError(f'{date}: missing historical publication receipt for {target}')
-                    saved += _transcode_period(job, target, outputs.get(target))
+                    with output_lock(target):
+                        saved += _transcode_period(job, target, outputs.get(target))
                     if flagged:
                         item = outputs[target]
                         identity = bar_min.minute_identity(target)
@@ -205,7 +209,7 @@ def transcode_raw(job, date, prepared):
     if output is None or output.get('ipc_compression') == RAW_IPC:
         return None
     stage = target.with_name(f'.{target.name}.{TRANSCODE}.pending')
-    with date_lock(job.root, SEC, date):
+    with date_lock(job.root, SEC, date), output_lock(target):
         receipt = job.read(TRANSCODE, date)
         if receipt and receipt['before'] != output['digest']:
             receipt = None
@@ -217,6 +221,7 @@ def transcode_raw(job, date, prepared):
             return receipt['saved']
         if current != output['digest']:
             raise RuntimeError(f'{date}: published secmin checksum differs, cannot transcode {target}')
+        require_flat_ipc(target)
         reclaimable = _allocated(target)
         if not receipt or not file_matches(stage, receipt['after']):
             frame = pl.read_ipc(target, memory_map=False)
@@ -235,6 +240,7 @@ def transcode_raw(job, date, prepared):
             job.mark(TRANSCODE, date, receipt)
         if receipt['saved'] <= 0:
             job.check_space(target.parent, 0, operation=f'{date} replace secmin without net savings')
+        require_flat_ipc(stage)
         os.replace(stage, target)
         sync_directory(target.parent)
         _finish(job, date, target, receipt)

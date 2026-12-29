@@ -591,7 +591,7 @@ def _run_repair(
             if not old.empty:
                 new = pd.concat(
                     [new, old.loc[old.date > affected_end]], ignore_index=True
-                ).sort_values("date")
+                ).sort_values("date", ignore_index=True)
             DB.save(new, event_cls.db_src, event_cls.db_key)
             new[
                 [
@@ -637,9 +637,9 @@ def _run_repair(
                         new["grouping_version"] = GROUPING_VERSION
                         old = DB.load(f"factor_stats_{period}", cls.db_key)
                         result = (
-                            pd.concat([old, new])
+                            pd.concat([old, new], ignore_index=True)
                             .drop_duplicates("date", keep="last")
-                            .sort_values("date")
+                            .sort_values("date", ignore_index=True)
                         )
                         DB.save(result, f"factor_stats_{period}", cls.db_key)
 
@@ -669,9 +669,9 @@ def _run_repair(
                         raise ValueError(f"Incomplete pooling weights: {name}")
                     old = DB.load("pooling_weight", cls.db_key)
                     result = (
-                        pd.concat([old, new])
+                        pd.concat([old, new], ignore_index=True)
                         .drop_duplicates("date", keep="last")
-                        .sort_values("date")
+                        .sort_values("date", ignore_index=True)
                     )
                     DB.save(result, "pooling_weight", cls.db_key)
                     calc.__dict__.pop("loaded_weight", None)

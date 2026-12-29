@@ -157,19 +157,20 @@ def calc_classic_labels(
         label_ret = get_period_ret(d0 , d1 , 'close')
         if label_ret is None: 
             return
-        label_ret = label_ret.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}'})
+        label_ret = label_ret.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}'}).reset_index('secid')
         res1 = RISK.get_res(d1)
         if res1.empty: 
             return
-        label_res = RISK.get_exret(d0 , d1).sum().rename(f'res_lag{int(lag1)}_{days}')
-        label = pd.merge(label_ret , label_res , on = 'secid').reset_index()
+        label_res = RISK.get_exret(d0 , d1).sum().to_frame(f'res_lag{int(lag1)}_{days}').reset_index('secid')
+        label = pd.merge(label_ret , label_res , on = 'secid')
     else:
         label_close = get_period_ret(d0 , d1 , 'close')
         label_open = get_period_ret(d0 , d1 , 'open')
         label_vwap = get_period_ret(d0 , d1 , 'vwap')
         if label_close is None or label_open is None or label_vwap is None: 
             return
-        label = label_close.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}'}).\
-            merge(label_open.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}_open'}) , on = 'secid').\
-            merge(label_vwap.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}_vwap'}) , on = 'secid').reset_index()
+        close = label_close.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}'}).reset_index('secid')
+        open_ = label_open.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}_open'}).reset_index('secid')
+        vwap = label_vwap.rename(columns={'ret':f'rtn_lag{int(lag1)}_{days}_vwap'}).reset_index('secid')
+        label = close.merge(open_, on='secid').merge(vwap, on='secid')
     return label

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from src.proj.db.io.table_schema import normalize_frame
+
 __all__ = [
     'PRICE', 'Events', 'EMPTY_EVENTS', 'event_series', 'normalize_events',
     'inverted_prices', 'restore_stock_day', 'round_half_up', 'vwap_outside',
@@ -46,7 +48,7 @@ def normalize_events(method: str, ids: list[str], response) -> pd.DataFrame:
         return pd.DataFrame(columns=EVENT_COLUMNS[method])
     if not isinstance(response, pd.DataFrame):
         raise ValueError(f'{method}: invalid response type {type(response).__name__}')
-    frame = response.reset_index()
+    frame = normalize_frame(response).copy(deep=False)
     fields = EVENT_COLUMNS[method]
     if not set(fields).issubset(frame) or not frame['order_book_id'].isin(ids).all():
         raise ValueError(f'{method}: unexpected response fields or instrument IDs')

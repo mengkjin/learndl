@@ -1,18 +1,31 @@
 """Publish and import JinMeng risk-model and longcl updater archives."""
 from __future__ import annotations
+from io import BytesIO
+import os
 import tarfile
 import numpy as np
 import pandas as pd
+from pyarrow import feather
 
 from datetime import datetime
 from functools import reduce
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 
 from src.proj import PATH , MACHINE , DB , Base , Save
+from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.table_schema import normalize_arrow
+from src.shared.file_ops import fsync_dir
 
 from .jsfetcher import JSFetcher
 
 __all__ = ['JSDataUpdater']
+
+def _transfer_table(source, target: Path, destination: Path | BytesIO) -> None:
+    """Re-encode an incoming HFM table while retaining physical values and types."""
+    table = normalize_arrow(feather.read_table(source), path=target)
+    feather.write_feather(table, destination, compression='lz4')
+
 
 class JSDataUpdater(Base.BoundLogger):
     """
@@ -58,18 +71,43 @@ class JSDataUpdater(Base.BoundLogger):
             skipped = 0
             retained = archive.with_name(f'.retired-{archive.name}')
             with tarfile.open(archive, 'r') as tar:
-                members = []
+                members: dict[Path, tarfile.TarInfo] = {}
                 for member in tar:
                     path = PurePosixPath(member.name)
+                    target = cls.UPDATER_BASE / path
                     if (path.parts[:len(prefix)] != prefix or '..' in path.parts
                             or not (member.isfile() or member.isdir())
-                            or not (cls.UPDATER_BASE / path).resolve().is_relative_to(models)):
+                            or not target.resolve().is_relative_to(models)):
                         skipped += 1
                         continue
-                    members.append(member)
+                    if member.isfile():
+                        if path.suffix != '.feather':
+                            skipped += 1
+                            continue
+                        if target in members:
+                            raise ValueError(f'Duplicate HFM table {member.name} in {archive}')
+                        members[target] = member
                 if skipped and del_after_dumping and (retained.exists() or retained.is_symlink()):
                     raise FileExistsError(retained)
-                tar.extractall(path=cls.UPDATER_BASE, members=members, filter='data')
+                if members:
+                    models.mkdir(parents=True, exist_ok=True)
+                    # Validate and stage each member before publishing any live table.
+                    with TemporaryDirectory(dir=models, prefix='.hfm-import-') as directory:
+                        staged: dict[Path, Path] = {}
+                        for index, (target, member) in enumerate(members.items()):
+                            source = tar.extractfile(member)
+                            if source is None:
+                                raise ValueError(f'Missing HFM table {member.name} in {archive}')
+                            pending = Path(directory) / f'{index}.feather'
+                            with source:
+                                _transfer_table(source, target, pending)
+                            with pending.open('rb') as stream:
+                                os.fsync(stream.fileno())
+                            staged[target] = pending
+                        for target, pending in staged.items():
+                            with output_lock(target):
+                                pending.replace(target)
+                                fsync_dir(target.parent)
             if skipped:
                 cls.logger.warning(f'{archive}: skipped {skipped} entries outside the supported models data')
                 if del_after_dumping:
@@ -92,23 +130,30 @@ class JSDataUpdater(Base.BoundLogger):
         """
         Persist a fetcher result and add it to the current tar archive.
 
-        Supports ``pd.DataFrame`` (saves to DB format), ``Path`` (adds raw file),
+        Supports ``pd.DataFrame`` (saves to DB format), ``Path`` (adds a normalized table),
         and ``None`` (no-op).  Appends to ``self.Success`` or ``self.Failed``
         accordingly.
         """
         abs_path = str(target_path.absolute())
-        rel_path = str(target_path.relative_to(self.UPDATER_BASE))
+        rel_path = PurePosixPath(*target_path.relative_to(self.UPDATER_BASE).parts).as_posix()
         if isinstance(result, (pd.DataFrame, Path)):
             self.Updater.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(result , pd.DataFrame):
-            Save.df(result , target_path , prefix = f'JS Data')
-            with tarfile.open(self.Updater, 'a') as tar:  
-                tar.add(abs_path , arcname = rel_path) 
+            with output_lock(target_path):
+                if not Save.df(result, target_path, prefix='JS Data'):
+                    raise OSError(f'Could not publish HFM table: {target_path}')
+                with tarfile.open(self.Updater, 'a') as tar:
+                    tar.add(abs_path, arcname=rel_path)
             self.Success.append(target_path)
             target_str = f'Updated ~ {rel_path}'
         elif isinstance(result , Path):
-            with tarfile.open(self.Updater, 'a') as tar:  
-                tar.add(result , arcname = rel_path) 
+            contents = BytesIO()
+            _transfer_table(result, target_path, contents)
+            member = tarfile.TarInfo(rel_path)
+            member.size = contents.getbuffer().nbytes
+            contents.seek(0)
+            with tarfile.open(self.Updater, 'a') as tar:
+                tar.addfile(member, contents)
             self.Success.append(target_path)
             target_str = f'Updated ~ {rel_path}'
         elif result is None:

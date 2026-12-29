@@ -10,7 +10,10 @@ import pandas as pd
 import pyarrow as pa
 
 from src.proj import Logger
+from src.proj.db.io.dataframe import dfIOHandler
+from src.proj.db.io.output_lock import output_lock
 from src.proj.db.io.snapshot import snapshot_active
+from src.proj.db.io.table_schema import normalize_frame
 
 __all__ = ['repair_level_zero']
 
@@ -24,7 +27,7 @@ def repair_level_zero(path: Path, name: str):
             return
 
     import fcntl
-    with path.open('rb') as source:
+    with output_lock(path), path.open('rb') as source:
         fcntl.flock(source, fcntl.LOCK_EX)
         if not os.path.samestat(os.fstat(source.fileno()), path.stat()):
             # Another reader repaired or a producer replaced the file. Loads rereads it.
@@ -44,11 +47,11 @@ def repair_level_zero(path: Path, name: str):
         if (len(fields) != 1 or not isinstance(fields[0], str) or not fields[0].strip()
                 or (labels.isna() & frame[name].notna()).any()):
             raise ValueError(f'{path}: unexpected level_0 labels or missing label for a populated signal')
-        clean = frame.drop(columns='level_0')
-        with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        clean = normalize_frame(frame.drop(columns='level_0'))
+        with NamedTemporaryFile(dir=path.parent, suffix='.feather', delete=False) as stream:
             temporary = Path(stream.name)
         try:
-            clean.to_feather(temporary)
+            dfIOHandler.save_df(clean, temporary)
             pd.testing.assert_frame_equal(pd.read_feather(temporary), clean, check_exact=True)
             shutil.copymode(path, temporary)
             if not os.path.samestat(os.fstat(source.fileno()), path.stat()):

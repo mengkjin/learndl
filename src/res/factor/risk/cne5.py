@@ -34,7 +34,7 @@ def parse_ts_input(
     
 def parse_cov_output(cov : np.ndarray , feat : np.ndarray) -> pd.DataFrame:
     """parse covariance matrix output to dataframe"""
-    return pd.DataFrame(cov , index=feat , columns=feat)
+    return pd.DataFrame(cov , index=pd.Index(feat, name='factor_name') , columns=feat).reset_index()
 
 def parse_sd_output(sd : np.ndarray , feat : np.ndarray , feat_name = 'sd') -> pd.DataFrame:
     """parse standard deviation output to dataframe"""
@@ -487,8 +487,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         dates = dates[dates >= self.START_DATE]
         if dates.size < (504 // 4): 
             factors = self.get_coef(date,True)['factor_name'].to_numpy()
-            cov = pd.DataFrame(None , index=factors , columns = factors).reset_index()
-            return cov
+            return pd.DataFrame(None , index=pd.Index(factors, name='factor_name') , columns=factors).reset_index()
 
         coefs = pd.concat([self.get_coef(d,True).assign(date = d) for d in dates])
         coefs = coefs.rename(columns={'coef':'value'})
@@ -497,7 +496,6 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
             corr = ewma_cov(ts , 504 , 180 , 0.33 , True)
             sd   = ewma_sd(ts , 504 , 90)
         cov  = parse_cov_output(sd[:,None].dot(sd[None]) * corr , feat)
-        cov  = cov.reset_index().rename(columns={'index':'factor_name'})
         self.common_risk.add(cov , date)
         return cov
 

@@ -185,7 +185,7 @@ class VersionsTest(unittest.TestCase):
             publish.assert_not_called()
 
     def test_audit_failure_is_separate_from_disclosure_cursor(self):
-        Save.df(pd.concat([self.current, self.original]).assign(secid=976), self.path)
+        Save.df(pd.concat([self.current, self.original], ignore_index=True).assign(secid=976), self.path)
         with (patch.object(DB, 'DBPath', return_value=self.table),
               patch.object(versions, 'audit_period', side_effect=TimeoutError),
               patch.object(versions.Logger, 'warning') as warning):
@@ -274,7 +274,7 @@ class VersionsTest(unittest.TestCase):
             publish.assert_called_once()
 
     def test_matching_event_records_a_lost_verified_original(self):
-        old = pd.concat([self.current, self.original.assign(ts_code='000002.SZ')]).assign(secid=[976, 2])
+        old = pd.concat([self.current, self.original.assign(ts_code='000002.SZ')], ignore_index=True).assign(secid=[976, 2])
         Save.df(old, self.path)
         snapshot = self.current.assign(secid=976)
         with (patch.object(DB, 'DBPath', return_value=self.table),

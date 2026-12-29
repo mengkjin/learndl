@@ -17,6 +17,19 @@ from src.shared.model_report import (
 
 
 class ModelReportBundleTest(TestCase):
+    def test_individual_display_snapshot_keeps_the_row_and_column_labels(self):
+        from src.api.cli.preview.reader import AutomaticReader
+        from src.shared.model_report import write_report_snapshot
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'snapshot' / 'basic_test' / 'test_by_model.feather'
+            frame = pd.DataFrame([[.5]], index=pd.Index([3], name='model'),
+                                 columns=pd.MultiIndex.from_tuples([('best', 'ic')], names=['submodel', 'metric']))
+            write_report_snapshot(path, frame)
+            result = AutomaticReader().read(path).payload
+            assert isinstance(result, pd.DataFrame)
+            pd.testing.assert_frame_equal(result, frame)
+
     def test_native_sheet_index_headers_and_selective_replacement(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / BASIC_REPORT

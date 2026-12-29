@@ -83,7 +83,10 @@ class PredRecorder(TrainerPipeline):
         assert len(old_path) <= 1 , f'Multiple old paths found for model {model_num} at date {model_date}: {old_path}'
         if old_path and append:
             old_df = Load.df(old_path[0])
-            df = pd.concat([old_df , df]).drop_duplicates(subset=self.PRED_KEYS + self.PRED_IDXS , keep='last').sort_values(by=self.PRED_KEYS + self.PRED_IDXS)
+            keys = self.PRED_KEYS + self.PRED_IDXS
+            df = pd.concat([old_df , df], ignore_index=True).drop_duplicates(subset=keys, keep='last').sort_values(
+                by=keys, ignore_index=True
+            )
             
         min_pred_date , max_pred_date = df['date'].min() , df['date'].max()
         path = self.folder_preds.joinpath(f'{model_num}.{model_date}.{min_pred_date}.{max_pred_date}.feather')
@@ -116,7 +119,7 @@ class PredRecorder(TrainerPipeline):
             else:
                 old_path = None
                 old_df = pd.DataFrame()
-            new_df = avg_df.query('model_date == @model_date')
+            new_df = avg_df.query('model_date == @model_date').reset_index(drop=True)
             if not old_df.empty:
                 new_df = pd.concat([old_df , new_df]).drop_duplicates(subset=['model_date' , 'submodel' , 'secid' , 'date'] , keep='last').\
                     sort_values(by=['model_date' , 'submodel' , 'secid' , 'date']).reset_index(drop=True)
@@ -206,7 +209,7 @@ class PredRecorder(TrainerPipeline):
                 old_path = Path(row['path'])
                 if row['model_date'] < cutoff and row['min_pred_date'] <= cutoff:
                     frame = Load.df(old_path)
-                    frame = frame.loc[frame['date'] <= cutoff]
+                    frame = frame.loc[frame['date'] <= cutoff].reset_index(drop=True)
                     if not frame.empty:
                         prefix = old_path.name.rsplit('.', 3)[0]
                         path = old_path.with_name(f'{prefix}.{frame.date.min()}.{frame.date.max()}.feather')
@@ -227,7 +230,7 @@ class PredRecorder(TrainerPipeline):
         purge_info = f'Purged outdated predictions, {len(df)} models(date/num) partially purged :'
         self.logger.display(df , title = purge_info)
         for _ , (model_date , model_num , path , next_model_date) in df.loc[:,['model_date' , 'model_num' , 'path' , 'next_model_date']].iterrows():
-            df = Load.df(path).query('date <= @next_model_date and date >= @model_date')
+            df = Load.df(path).query('date <= @next_model_date and date >= @model_date').reset_index(drop=True)
             Path(path).unlink()
             self.save_preds(df , model_date , model_num)
         self.has_purged_preds = True
@@ -351,7 +354,7 @@ class PredRecorder(TrainerPipeline):
     def collect_model_preds(self) -> None:
         if not self.pred_dict:
             return
-        new_preds = pd.concat(self.pred_dict.values())
+        new_preds = pd.concat(self.pred_dict.values(), ignore_index=True)
         self.save_preds(new_preds , self.model_date , self.model_num , append = True , async_save = True)
         from src.ops.scheduling.model_update_notifications import completed_node
 

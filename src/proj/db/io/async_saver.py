@@ -3,6 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 import pandas as pd
 import threading
+from pathlib import Path
 from datetime import datetime
 from copy import deepcopy
 from contextlib import contextmanager
@@ -14,14 +15,16 @@ from src.proj.core import strPath , strPaths
 from src.proj.log import Logger
 from concurrent.futures import Future , CancelledError
 from .torch import torch_save
-from .tarfile import packing
+from .tarfile import normalize_tar_members, packing
 from .dataframe import save_df , save_dfs_router
 from .figure import figs_to_pdf
+from .table_schema import normalize_frame, validate_write_path
+from src.proj.db.basic import TAR_SUFFIXES
 
 if TYPE_CHECKING:
     import polars as pl
 
-__all__ = ['AsyncSaver']
+__all__ = ['AsyncSaver', 'async_prefix']
 
 T = TypeVar('T')
 _verified_writes: ContextVar[dict[Future, str] | None] = ContextVar('verified_async_writes', default=None)
@@ -276,6 +279,9 @@ class AsyncSaver:
         Returns:
             future: concurrent.futures.Future object
         """
+        df = normalize_frame(df)
+        if len(df) or kwargs.get('empty_ok', False):
+            validate_write_path(df, Path(path))
         df = _prepare_data(df, copy_for_safety = copy_for_safety)
         kwargs = kwargs | {'footnote': True , 'prefix': async_prefix(prefix) , 'future_group': future_group}
         return cls.submit(save_df, df, path, **kwargs)
@@ -298,6 +304,8 @@ class AsyncSaver:
         Returns:
             future: concurrent.futures.Future object
         """
+        if Path(path).name.endswith(TAR_SUFFIXES):
+            dfs = normalize_tar_members(dfs)
         dfs = _prepare_data(dfs, copy_for_safety = copy_for_safety)
         kwargs = kwargs | {'prefix': async_prefix(prefix) , 'future_group': future_group}
         return cls.submit(save_dfs_router, dfs, path, meta = meta, **kwargs)

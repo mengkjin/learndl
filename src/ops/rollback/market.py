@@ -74,7 +74,7 @@ def market_factor_stage(
             output = replacement
             if not old.empty:
                 preserved = old.loc[~old['date'].isin(job.dates)]
-                output = pd.concat([preserved, replacement], ignore_index=True).sort_values('date')
+                output = pd.concat([preserved, replacement], ignore_index=True).sort_values('date', ignore_index=True)
             if not DB.save(output, calc.db_src, calc.db_key, vb_level='never'):
                 raise OSError(f'Could not publish market factor {calc.factor_name}')
             saved = calc.load_factor()

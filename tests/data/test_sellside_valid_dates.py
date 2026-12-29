@@ -12,6 +12,7 @@ from src.data.download.sellside.from_sql import SellsideSQLDownloader
 from src.data.quality.valid_dates import (
     asof_map,
     backfill_valid_values,
+    cross_section_stats,
     finite_value_count,
     load_valid_dates,
     read_valid_values,
@@ -63,7 +64,10 @@ class SellsideValidDatesTest(unittest.TestCase):
         saved: list[int] = []
 
         def fake_save(df, src, key, date, **kwargs):
-            del df, src, key, kwargs
+            del src, key, kwargs
+            self.assertIsInstance(df, pd.DataFrame)
+            self.assertEqual(df['date'].unique().tolist(), [date])
+            pd.testing.assert_index_equal(df.index, pd.RangeIndex(len(df)))
             saved.append(int(date))
             return True
 
@@ -161,6 +165,16 @@ class SellsideValidDatesTest(unittest.TestCase):
         self.assertEqual(finite_value_count(frame), 0)
         frame.loc[0, 'scores_v5'] = 1.0
         self.assertEqual(finite_value_count(frame), 1)
+
+    def test_legacy_index_evidence_cannot_make_missing_scores_valid(self):
+        frame = pd.DataFrame({
+            'secid': [1, 2], 'score': [np.nan, np.nan], '__index_level_0__': [11, 13],
+        })
+        self.assertEqual(finite_value_count(frame), 0)
+        self.assertEqual(cross_section_stats(frame, 20240104), {
+            'date': 20240104, 'secid_count': 2, 'nan_count': 2, 'is_valid': False,
+        })
+        self.assertEqual(frame['__index_level_0__'].tolist(), [11, 13])
 
     def test_missing_file_scans_history_and_a_gap_scans_only_the_gap(self):
         frames = {
@@ -424,6 +438,7 @@ class SellsidePortfolioFreshnessTest(unittest.TestCase):
             with patch.object(backtest, 'end_date', return_value=-1), \
                     patch.object(backtest, 'get_last_port'), \
                     patch.object(backtest.Universe, 'get'), \
+                    patch.object(CALENDAR, 'range', return_value=np.array([20240329, 20240401, 20240402])), \
                     patch('src.res.trading.trading_port.PortfolioBuilder') as builder:
                 portfolio = pd.DataFrame({'date': [20240402], 'secid': [1], 'weight': [1.]})
                 builder.return_value.setup.return_value.port.to_dataframe.return_value = portfolio

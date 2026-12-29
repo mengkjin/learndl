@@ -90,7 +90,7 @@ class Universe:
                 df = Benchmark(self.name).get(date).to_dataframe().loc[:,['date' , 'secid']]
             elif '+' in self.name:
                 dfs = [Benchmark(univ).get(date).to_dataframe().loc[:,['date' , 'secid']] for univ in self.name.split('+')]
-                df = pd.concat(dfs)
+                df = pd.concat(dfs, ignore_index=True)
             else:
                 raise Exception(f'{self.name} is not a valid benchmark')
  
@@ -272,7 +272,7 @@ class UniverseExclusions:
             return np.array([])
         pats = [r"可能.*(?:风险警示)",r"可能.*(?:退市)"]
         cond = pd.concat([df["title"].str.contains(pat, regex=True, na=False) for pat in pats] , axis = 1).any(axis = 1)
-        df = df.loc[cond].loc[:,['sec_name','secid','title','date']].sort_values(by = 'secid')
+        df = df.loc[cond].loc[:,['sec_name','secid','title','date']].sort_values('secid', ignore_index=True)
         if write_cache:
             Save.df(df , DB.path('exposure' , f'warns_st_and_delist_{window}' , date))
         return df['secid'].astype(int).unique()

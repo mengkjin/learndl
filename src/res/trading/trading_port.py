@@ -258,7 +258,8 @@ class TradingPort(Base.BoundLogger):
         """
         path = self.export_path(date)
         path.parent.mkdir(parents=True, exist_ok=True)
-        saved = Save.df(pf.loc[:,['secid' , 'weight' , 'value']] , path , prefix = 'Portfolio' ,
+        rows = pf.loc[:, ['secid', 'weight', 'value']].reset_index(drop=True)
+        saved = Save.df(rows , path , prefix = 'Portfolio' ,
                         indent = self.indent + 1 , vb_level = self.vb_level + 2)
         publish_saved(path , saved)
     

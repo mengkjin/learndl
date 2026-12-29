@@ -34,6 +34,8 @@ import pandas as pd
 
 from src.proj import DB
 from src.proj.db.interface.db_path import DBPath
+from src.proj.db.io.dataframe import dfIOHandler
+from src.proj.db.io.table_schema import is_legacy_index_field
 
 STATS_DIR = '.data_stats'
 VALID_VALUES_DIR = 'valid_values'
@@ -52,42 +54,30 @@ def valid_values_path(db_key : str , db_src : str = 'sellside') -> Path:
     return stats_root(db_src).joinpath(VALID_VALUES_DIR , f'{db_key}.feather')
 
 
-def _as_frame(df : pd.DataFrame | pd.Series) -> pd.DataFrame:
-    if isinstance(df , pd.Series):
-        return df.to_frame().T
-    return df
-
-
-def cross_section_stats(df : pd.DataFrame | pd.Series , date : int) -> dict[str , int | bool]:
+def cross_section_stats(frame : pd.DataFrame , date : int) -> dict[str , int | bool]:
     """Row count, non-finite factor cells, and whether any finite score remains."""
-    frame = _as_frame(df)
     if 'secid' in frame.columns and len(frame):
         secid_count = int(frame['secid'].nunique(dropna = True))
     else:
         secid_count = int(len(frame))
-    values = frame.drop(columns = ['secid' , 'date'] , errors = 'ignore')
-    if values.empty or values.shape[1] == 0 or len(frame) == 0:
-        return {'date' : int(date) , 'secid_count' : secid_count , 'nan_count' : 0 , 'is_valid' : False}
-    numeric = values.apply(pd.to_numeric , errors = 'coerce')
-    finite = np.isfinite(numeric.to_numpy(dtype = float , na_value = np.nan))
-    nan_count = int((~finite).sum())
+    finite = _finite_scores(frame)
     return {
-        'date' : int(date) ,
-        'secid_count' : secid_count ,
-        'nan_count' : nan_count ,
-        'is_valid' : bool(finite.sum() > 0) ,
+        'date': int(date),
+        'secid_count': secid_count,
+        'nan_count': int((~finite).sum()),
+        'is_valid': bool(finite.any()),
     }
 
 
-def finite_value_count(df : pd.DataFrame | pd.Series) -> int:
-    """Count finite factor cells. ``secid`` and ``date`` are identifiers, not scores."""
-    frame = _as_frame(df)
-    values = frame.drop(columns = ['secid' , 'date'] , errors = 'ignore')
-    if values.empty or values.shape[1] == 0 or len(frame) == 0:
-        return 0
-    numeric = values.apply(pd.to_numeric , errors = 'coerce')
-    finite = np.isfinite(numeric.to_numpy(dtype = float , na_value = np.nan))
-    return int(finite.sum())
+def _finite_scores(frame: pd.DataFrame) -> np.ndarray:
+    columns = [name for name in frame if name not in ('secid', 'date') and not is_legacy_index_field(name)]
+    numeric = frame.loc[:, columns].apply(pd.to_numeric, errors='coerce')
+    return np.isfinite(numeric.to_numpy(dtype=float, na_value=np.nan))
+
+
+def finite_value_count(frame: pd.DataFrame) -> int:
+    """Count finite score cells, excluding identifiers and legacy index evidence."""
+    return int(_finite_scores(frame).sum())
 
 
 def read_valid_values(path : Path) -> pd.DataFrame | None:
@@ -107,16 +97,13 @@ def read_valid_values(path : Path) -> pd.DataFrame | None:
 def write_valid_values(path : Path , frame : pd.DataFrame) -> None:
     """Replace the stats table atomically."""
     path.parent.mkdir(parents = True , exist_ok = True)
-    out = frame.loc[:, list(VALUE_COLUMNS)].copy() if len(frame) else pd.DataFrame(columns = list(VALUE_COLUMNS))
-    if len(out):
-        out['date'] = out['date'].astype(np.int64)
-        out['secid_count'] = out['secid_count'].astype(np.int64)
-        out['nan_count'] = out['nan_count'].astype(np.int64)
-        out['is_valid'] = out['is_valid'].astype(bool)
-        out = out.drop_duplicates('date' , keep = 'last').sort_values('date')
-    tmp = path.with_suffix('.feather.tmp')
-    out.reset_index(drop = True).to_feather(tmp)
-    tmp.replace(path)
+    out = frame.loc[:, list(VALUE_COLUMNS)] if len(frame) else pd.DataFrame(columns=list(VALUE_COLUMNS))
+    out = out.astype({
+        'date': np.int64, 'secid_count': np.int64, 'nan_count': np.int64, 'is_valid': bool,
+    })
+    # The date is the stored key. Sorting changes only the temporary row labels.
+    out = out.drop_duplicates('date', keep='last').sort_values('date', ignore_index=True)
+    dfIOHandler.save_df(out, path)
 
 
 def _lock_for(db_src : str , db_key : str) -> threading.Lock:

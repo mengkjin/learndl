@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.proj import DB, Load
+from src.proj.db.io.dataframe import dfIOHandler
 
 
 class UniverseBuildReport(TypedDict):
@@ -211,7 +212,7 @@ class PreparedUniverse:
                 if int(path.stem) not in months:
                     os.link(path, folder/path.name)
         for month, frame in packs.items():
-            frame.to_feather(folder/f'{month}.feather')
+            dfIOHandler.save_df(frame, folder / f'{month}.feather')
         manifest = dict(version=self.VERSION, name=self.name, generation=generation,
                         sources=all_sources, dependencies=all_deps, coverage=coverage)
         (folder/'manifest.json').write_text(json.dumps(manifest))

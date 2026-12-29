@@ -13,7 +13,7 @@ from src.proj import Save , Load
 
 from src.res.model.runtime import BaseCallBack
 from src.res.model.runtime.prediction_scores import evaluation_score_names
-from src.res.model.runtime.report_saving import save_report
+from src.res.model.runtime.report_saving import save_report, save_report_snapshot
 
 __all__ = ['BasicTestResult', 'basic_group_stats']
 
@@ -139,7 +139,7 @@ class BasicTestResult(BaseCallBack):
             df = df[self.test_df_cols]
 
         Save.df(
-            df, self.path_test_df, empty_ok=True, async_save=True, copy_for_safety=False, overwrite=True,
+            df.reset_index(drop=True), self.path_test_df, empty_ok=True, async_save=True, copy_for_safety=False, overwrite=True,
             prefix = f'Basic Test Result' , vb_level = self.vb_level + 1 , indent = self.indent + 1)
 
         return df
@@ -227,8 +227,10 @@ class BasicTestResult(BaseCallBack):
                 )
                 df = self._revert_col_names(df_day).merge(df_cum , on = 'date')
                 rslt[f'{model_num}'] = df
-            for key,df in rslt.items():
-                Save.df(df , self.snap_folder.joinpath(f'{key}.feather') , async_save = True , copy_for_safety = False , overwrite = True , vb_level = 'never') 
+            for key, df in rslt.items():
+                self.trainer.test_report_futures.append(
+                    save_report_snapshot(self.snap_folder.joinpath(f'{key}.feather'), df)
+                )
             self.trainer.test_report_futures.append(save_report(self.path_result, rslt, prefix='Test Summary'))
 
     @staticmethod

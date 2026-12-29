@@ -30,6 +30,7 @@ from typing import Any , Literal , TypeAlias
 from collections.abc import Sequence
 
 from src.proj import MACHINE , CALENDAR , Dates , DB , Base , Save , Load , Logger
+from src.proj.db.io.table_schema import normalize_frame
 from src.proj.util.catcher import IOCatcher
 from src.data.util import secid_adjust , trade_min_reform_pl
 
@@ -155,15 +156,13 @@ def sec_none_published(date: int) -> bool:
 
 def _save_bar(df, db_src, db_key, date=None, **kwargs):
     from src.proj.db.interface.db_path import DBPath
-    from src.proj.db.basic import dfHandler
     descriptor = DBPath(db_src, db_key)
     path = descriptor.path_exact(date)
     if sample_size.get() > 0:
         path = RQ_PATH / '.samples' / str(sample_size.get()) / db_key / f'{date}{path.suffix}'
     stock_keys = {src_key(MinDataType.SEC, period) for period in SEC_PERIODS}
     compression = BAR_IPC if db_src == 'trade' and db_key in stock_keys else None
-    result = atomic_frame(dfHandler.reset_index_pandas(df, reset=True), path,
-                          ipc_compression=compression, **kwargs)
+    result = atomic_frame(df, path, ipc_compression=compression, **kwargs)
     if sample_size.get() <= 0:
         descriptor.clear_date_cache()
     return result
@@ -309,7 +308,7 @@ def rq_get_price(code_list, date: int, *, raise_on_quota: bool = False, adjust_t
     )
 
 def provider_min_frame(data: pd.DataFrame, data_type: MinDataType) -> pd.DataFrame:
-    frame = data.reset_index().rename(columns={'total_turnover': 'amount', 'order_book_id': 'code'})
+    frame = normalize_frame(data).rename(columns={'total_turnover': 'amount', 'order_book_id': 'code'})
     if data_type == MinDataType.SEC:
         frame['code'] = frame['code'].str.replace('.XSHE', '.SZ', regex=False).str.replace(
             '.XSHG', '.SH', regex=False,
@@ -336,12 +335,20 @@ def rcquant_instrument_list(
         return pd.DataFrame()
     secdf = rq_call(rqdatac.all_instruments, type=data_type.instrument, date=str(date),
                     raise_on_quota=raise_on_quota)
-    if strict and (not isinstance(secdf, pd.DataFrame)
-                   or (len(secdf.index) > 0 and 'order_book_id' not in secdf)):
+    if strict and not isinstance(secdf, pd.DataFrame):
         raise ValueError(f'{date} {data_type}: invalid RCQuant instrument response')
     if not isinstance(secdf, pd.DataFrame) or secdf.empty:
         return pd.DataFrame()
-    secdf = secdf.rename(columns = {'order_book_id':'code'})
+    # Instrument identity is provided by order_book_id. The provider's row
+    # positions can reflect filters applied to the full instrument inventory.
+    if ('order_book_id' in secdf and not isinstance(secdf.index, pd.MultiIndex)
+            and secdf.index.name is None and pd.api.types.is_integer_dtype(secdf.index.dtype)):
+        secdf = secdf.reset_index(drop=True)
+    else:
+        secdf = normalize_frame(secdf)
+    if 'order_book_id' not in secdf:
+        raise ValueError(f'{date} {data_type}: RCQuant instruments missing order_book_id')
+    secdf = secdf.rename(columns={'order_book_id': 'code'})
     if 'status' in secdf.columns:
         secdf['is_active'] = secdf['status'] == 'Active'
     else:

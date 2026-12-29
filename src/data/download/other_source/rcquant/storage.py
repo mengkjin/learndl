@@ -1,14 +1,6 @@
 """RCQuant per-day exclusion and atomic publication; no provider calls here."""
 from __future__ import annotations
 
-from typing import Any
-
-__all__ = [
-    'sample_size',
-    'date_lock',
-    'locked_day',
-    'atomic_frame',
-]
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -17,9 +9,25 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 import uuid
 
 import portalocker
+import pyarrow as pa
+
+from src.proj.core.literals import VerbosityLevel
+from src.proj.db.io.output_lock import output_lock
+from src.proj.db.io.table_schema import normalize_frame, table_plan, validate_write_path
+
+if TYPE_CHECKING:
+    import pandas as pd
+    import polars as pl
+
+__all__ = [
+    'BAR_IPC', 'GIB', 'MIB', 'RAW_IPC', 'SpaceDeferred', 'atomic_frame',
+    'check_space', 'date_lock', 'disk_full', 'filesystem_path', 'frame_bytes',
+    'locked_day', 'require_flat_ipc', 'sample_size',
+]
 
 RAW_IPC = 'zstd'
 BAR_IPC = 'lz4'
@@ -63,7 +71,14 @@ def frame_bytes(frame):
                else frame.memory_usage(index=True, deep=True).sum()) + MIB
 
 
-sample_size = ContextVar('rcquant_sample_size', default=-1)
+def require_flat_ipc(path: Path) -> None:
+    """Validate schema before reusing RCQuant's digest-bound physical files."""
+    with pa.memory_map(str(path), 'r') as source:
+        if table_plan(pa.ipc.open_file(source).schema, strict=True).changed:
+            raise ValueError(f'{path}: cannot republish a legacy index layout under the existing RCQuant receipt')
+
+
+sample_size: ContextVar[int] = ContextVar('rcquant_sample_size', default=-1)
 
 
 @contextmanager
@@ -89,12 +104,18 @@ def locked_day(func):
     return wrapped
 
 
-def atomic_frame(frame, path, *, prefix=None, indent=1, vb_level: Any = 1,
-                 ipc_compression=None, empty_ok=False, **kwargs):
+def atomic_frame(frame: pd.DataFrame | pl.DataFrame | None, path: str | Path, *, prefix=None, indent=1,
+                 vb_level: VerbosityLevel = 1, ipc_compression: Literal['lz4', 'zstd', 'uncompressed'] | None = None,
+                 empty_ok=False, **kwargs):
     from src.proj import Logger, Save
-    if frame is None or (not empty_ok and len(frame) == 0):
+
+    if frame is None:
         raise OSError(f'RCQuant publication has no rows: {path}')
     path = Path(path)
+    frame = normalize_frame(frame)
+    validate_write_path(frame, path)
+    if not empty_ok and len(frame) == 0:
+        raise OSError(f'RCQuant publication has no rows: {path}')
     path.parent.mkdir(parents=True, exist_ok=True)
     # Keep the final extension so the existing serializer chooses the same format.
     temp = path.with_name(f'.{path.stem}-{uuid.uuid4().hex}.tmp{path.suffix}')
@@ -116,10 +137,13 @@ def atomic_frame(frame, path, *, prefix=None, indent=1, vb_level: Any = 1,
             result = True
         if result is False or not temp.exists():
             raise OSError(f'RCQuant publication failed: {path}')
+        if ipc_compression is not None:
+            require_flat_ipc(temp)
         with temp.open('rb') as stream:
             os.fsync(stream.fileno())
-        status = 'Overwritten ' if path.exists() else 'File Created'
-        os.replace(temp, path)
+        with output_lock(path):
+            status = 'Overwritten ' if path.exists() else 'File Created'
+            os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
     if vb_level == 'never':
