@@ -243,7 +243,10 @@ class FilingTest(unittest.TestCase):
                                 update_flag=1, inventories=[0., 23.])).set_index('end_date')
         with patch.object(BS, 'gets', return_value=raw):
             self.assertEqual(BS.acc_latest('inventories', 20251205)[600927], 1500430000.24)
-            self.assertTrue(np.isnan(BS.acc_latest('inventories', 20251206)[600927]))
+            # balance/600927.json dates the notice to Dec 6 and makes it available the next day.
+            self.assertEqual(BS.acc_latest('inventories', 20251206)[600927], 1500430000.24)
+            self.assertTrue(np.isnan(BS.acc_latest('inventories', 20251207)[600927]))
+            self.assertTrue(np.isnan(BS.acc_latest('inventories', 20260104)[600927]))
             self.assertEqual(BS.acc_latest('inventories', 20260105)[600927], 23.)
 
     def test_missing_expenses_and_quarters_remain_missing(self):
