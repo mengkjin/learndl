@@ -1,3 +1,6 @@
+"""Verify stock filtering, minute-characteristic writes, and historical cleanup."""
+from __future__ import annotations
+
 import importlib.util
 import tempfile
 import unittest
@@ -15,6 +18,9 @@ from src.data.util.minchars_stock import stock_rows
 from src.data.preprocess.minchars_input import load_selected
 from src.data.update.custom.min_chars import daily, rolling, tagged
 from src.data.update.custom.min_chars import _common
+from src.proj.db.interface.db_path import DBPath
+
+__all__ = []
 
 spec = importlib.util.spec_from_file_location('clean_min_chars', Path(__file__).resolve().parents[2] / 'scripts/0_check/.clean_min_chars.py')
 assert spec is not None and spec.loader is not None
@@ -65,6 +71,31 @@ class StockFilterTest(unittest.TestCase):
             self.assertEqual(tag_result['secid'].to_list(), [1])
             with patch.object(daily.DB, 'load_pl', return_value=minute_bars.filter(pl.col('secid') == 99)):
                 self.assertTrue(daily.calc_min_chars(20220104).empty)
+
+    def test_stage_write_preserves_business_columns_after_filter(self):
+        date = 20220104
+        frame = pd.DataFrame({'date': [date] * 3, 'secid': [1, 99, 2], 'value': [1., 2., 3.]})
+        for key in (daily.MinCharsDailyUpdater.DB_KEY, rolling.MinCharsRollUpdater.DB_KEY, tagged.MinCharsTaggedUpdater.DB_KEY):
+            for known in ([1, 99, 2], [1, 2]):
+                with self.subTest(key=key, known=known), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / f'{key}.{date}.feather'
+                    with (patch('src.data.util.minchars_stock.historical_stock_ids', return_value=np.array(known)),
+                          patch.object(DBPath, 'path_exact', return_value=path),
+                          patch.object(DBPath, 'clear_date_cache')):
+                        self.assertTrue(_common.save_stage_df(frame, key, date, indent=0, vb_level=1))
+                    expected = frame.loc[frame['secid'].isin(known)].reset_index(drop=True)
+                    pd.testing.assert_frame_equal(pd.read_feather(path), expected)
+
+    def test_stage_write_rejects_invalid_partition_keys(self):
+        date = 20220104
+        with (patch('src.data.util.minchars_stock.historical_stock_ids', return_value=np.array([1, 2])),
+              patch.object(_common.DB, 'save') as save):
+            for rows in ({'date': [date, date], 'secid': [1, 1]},
+                         {'date': [date, date + 1], 'secid': [1, 2]},
+                         {'date': [date]}, {'secid': [1]}):
+                with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, 'min_chars save 20220104'):
+                    _common.save_stage_df(pd.DataFrame(rows), 'min_chars', date, indent=0, vb_level=1)
+            save.assert_not_called()
 
 
 class CleanupTest(unittest.TestCase):

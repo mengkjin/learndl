@@ -218,11 +218,20 @@ def save_stage_df(
     vb_level : int ,
 ) -> bool:
     """Save ``df``; return False when empty so the caller can skip without raising."""
-    df = stock_rows(df, source=f'{db_key} save {date}')
+    source = f'{db_key} save {date}'
+    if not df.empty and not {'date', 'secid'}.issubset(df.columns):
+        raise ValueError(f'{source}: expected explicit date and secid columns')
+    df = stock_rows(df, source=source)
     if df.empty:
         return False
-    with output_lock(DB.path(DB_SRC, db_key, int(date))):
-        DB.save(df , DB_SRC , db_key , int(date) , indent = indent , vb_level = vb_level)
+    if not df['date'].eq(date).fillna(False).all() or not df['secid'].is_unique:
+        raise ValueError(f'{source}: expected one row per secid on the partition date')
+    # These producers already carry their business keys in columns. A stock
+    # filter may leave an unnamed pandas index containing temporary row numbers.
+    if df.index.nlevels == 1 and df.index.name is None:
+        df = df.reset_index(drop=True)
+    with output_lock(DB.path(DB_SRC, db_key, date)):
+        DB.save(df, DB_SRC, db_key, date, indent=indent, vb_level=vb_level)
     return True
 
 
