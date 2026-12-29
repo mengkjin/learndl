@@ -139,6 +139,7 @@ def setup_jepa_loaders(data: DataModule, panel: JEPAPanel) -> None:
     effective = panel.eligible[:, times]
     data.y_std = data.labels[:, data.d0:data.d1].clone()
     if data.is_fitting:
+        effective = data.filter_st_samples(effective)
         # The readout needs a usable label cross section. Retain unlabeled stocks for JEPA.
         observed = torch.isfinite(data.y_std[:, data.step_idx, 0]) & effective
         effective &= observed.sum(0) > 50

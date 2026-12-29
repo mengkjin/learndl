@@ -198,7 +198,7 @@ class DBPath:
                   use_alt = False , closest = False) -> dict[int, Path]:
         """get paths from database"""
         if dates is None:
-            assert start is not None or end is not None , f'start or end must be provided if dates is not provided'
+            assert start is not None or end is not None or year is not None, 'Specify dates, start, end or year'
             dates = self.dates(start, end, year, use_alt=use_alt)
         else:
             dates = Dates(dates)

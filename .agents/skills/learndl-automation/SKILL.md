@@ -18,6 +18,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
 ## Find the implementation
 
 - `src/ops/watchdog.py`: bounded lifecycle inspection and dispatch.
+- For daily intermediate calculations, use the [Custom registry](../../../doc/modules/data_pipeline.md#10-custom-update-layer-updatecustom).
+  Verify both full and selective order, the independent risk and affiliated switches,
+  and one CNE5 invocation. Preserve the separate rollback and v4 replay paths.
 - For daily announcement failures, check the affected exchange dates and the
   parent’s summary. If recovery was still running, read the final receipt at
   the reported path. A completed daily task can still have gaps.

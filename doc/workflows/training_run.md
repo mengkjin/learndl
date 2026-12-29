@@ -18,6 +18,9 @@ Use `resume: true` with `resume_build` in a worklist to select an exact saved mo
 
 Set `min_code_version` at the top of a worklist to hold its entries out of idle training until the host runs the required project version. Check the waiting reason in `worklist-status`. See [idle worklist training](../../configs/automation/README.md#idle-worklist-training).
 
+<a id="fit-st-filter"></a>
+**Optional ST sample filter.** Set `train.dataloader.exclude_st: true` in the training configuration for a new build. The default and missing legacy value are false. Ensure [daily ST partitions](../modules/data_pipeline.md#10-custom-update-layer-updatecustom) cover the sampled dates before fitting. The filter uses the sample endpoint and security ID, removes confirmed ST observations before label standardization and train/validation splitting, and reports retained unknowns. A missing required partition or invalid date/key fails the fit. Test, prediction and retrospective loaders retain their original coverage. Historical input windows, JEPA prior calibration, portfolio risk rules and stored labels remain unchanged.
+
 For [daily MASTER](../modules/master.md), start with `master/master_day_latent`. Verify the three index histories and the daily price and target blocks. The guide covers the single-date sampler, comparison schedules and peak-memory test.
 
 For the [daily Stock JEPA experiments](../modules/stock_jepa.md), prepare the existing day and y blocks. The 121-session encoder allows up to six missing interior bars. The ridge prior and future teacher paths use the original observations. Start fresh builds for the five schedules if the saved configurations required zero missing bars. The guide includes the [historical coverage check](../modules/stock_jepa.md#历史样本覆盖复核), paired controls and a full-date CUDA check.

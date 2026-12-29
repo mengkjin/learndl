@@ -66,6 +66,27 @@ class FullPanelTest(TestCase):
             data.load_data()
         return data
 
+    def test_st_filter_schedule_override(self):
+        key = 'train.dataloader.exclude_st'
+        self.assertFalse(_config().Param.get(key))
+        self.assertTrue(_config('stock_jepa_full', **{key: True}).Param[key])
+
+    def test_st_filter_shared_with_full_panel(self):
+        data = self._module()
+        param, = data.config.model_param
+
+        def without_first(effective):
+            keep = effective.clone()
+            keep[0] = False
+            return keep
+
+        with patch.object(data, 'filter_st_samples', side_effect=without_first) as apply_filter:
+            data.setup('fit', param, self.node)
+        apply_filter.assert_called_once()
+        for batch in (data.train_dataloader()[0], data.val_dataloader()[0]):
+            self.assertNotIn(0, batch.i[:, 0].tolist())
+            self.assertEqual(len(batch), len(self.day) - 1)
+
     def test_schedule_contract(self):
         for variant, revision in [('stock_jepa_full', True), ('stock_jepa_full_no_revision', False)]:
             cfg = _config(variant)

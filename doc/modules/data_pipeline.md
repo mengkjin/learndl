@@ -614,10 +614,36 @@ from src.data.update import CustomDataUpdater
 CustomDataUpdater.update()    # runs all registered BasicCustomUpdater subclasses
 ```
 
+The [Custom registry](../../src/data/update/custom/basic.py) owns intermediate
+calculations. The [daily plan](../../src/api/pkgs/data_schedule.py) inserts the
+sellside download between Custom stages. Calling `CustomDataUpdater.update()`
+directly runs every registered calculation including CNE5 and assumes external
+inputs are already available. To run CNE5 alone, use
+`CustomDataUpdater.selective_update(['risk.cne5'])`. The legacy key and
+`custom.CNE5Updater` resolve to the same job and run once if selected together.
+The old `RiskModelUpdater` API delegates to this job. The factor package retains
+the [calculator](../../src/res/factor/risk/cne5.py), its separate exposure and
+risk date windows, and its existing formulas.
+
+Declare [`UPDATE_STAGE`](../../src/data/update/schedule.py) on each Custom class that
+needs to run earlier than the default. Use `AFTER_CORE` for core-only inputs such
+as ST, `AFTER_SELLSIDE` for work between sellside and risk, and `AFTER_RISK`
+for labels and other default tasks. Reserve `SELLSIDE` for the download.
+`RISK` runs under the independent risk switch. Use `DEPENDS_ON` for prerequisite
+Custom class names. CNE5 follows ST and precedes residual labels. Daily minute
+features precede rolling features, which feed minute tags. These are ordering
+constraints for selected tasks. Unselected prerequisites are never run implicitly.
+Within a stage, the lowest `UPDATE_ORDER` among ready items runs first.
+Missing dependencies, cycles, invalid stages and dependencies on later stages
+fail validation before work starts. Selection and switches still restrict writes.
+
 Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`):
 
 | Updater | Output DB |
 |---------|-----------|
+| [CNE5Updater](../../src/data/update/custom/cne5.py) | `models/tushare_cne5_{exp,coef,res,cov,spec}` |
+| `AdjPriceUpdater`, `ListingPriceUpdater` | Adjusted prices and listing reference prices |
+| `MinCharsDailyUpdater`, `MinCharsRollUpdater`, `MinCharsTaggedUpdater` | `min_chars/min_chars`, `min_chars_roll`, `min_chars_tag` |
 | `ClassicLabelsUpdater` | `labels/ret5`, `ret10`, `ret20`, `ret5_lag`, ... |
 | `DailyRiskUpdater` | `exposure/daily_risk` |
 | [Alpha158Updater](../../src/data/update/custom/alpha158.py) | `exposure/alpha158` with 158 raw features per eligible stock |
@@ -625,6 +651,17 @@ Registered updaters (auto-discovered via `BasicCustomUpdater.import_updaters()`)
 | `CustomIndexUpdater` | `index_daily_custom/<index_name>` |
 | `MarketDailyRiskUpdater` | `market_daily/risk` |
 | `WeekRankLoserUpdater` | `exposure/week_rank_loser` |
+| [STUpdater](../../src/data/update/custom/st.py) | `exposure/st` by trading date, with `date, secid, st, st_days` |
+
+The incremental `custom.STUpdater` fills missing ST partitions for available
+`trade/day` dates within the last 20 trading sessions and the configured update
+window. This limit also applies on first deployment. An explicit maintenance
+range passed to `STUpdater.proceed_update` can start in 2005. A forced menu
+range rewrites its dates within the configured window. After correcting the name history, include the remaining affected run through its end when rebuilding. During a rollback, existing ST partitions inside the rollback window follow the restored reference data.
+
+Read a session with `DB.load('exposure', 'st', date)`. Each listed SSE, SZSE or BSE security has one row. Use the effective name in `information/change_name` from the later of its start and announcement dates through its inclusive end. ST and *ST names, including historical S and G prefixes, count from one on the first confirmed exchange session. Weekends do not add days. Suspension does not stop the exchange calendar. Consecutive ST renames continue the count, normal sessions have zero, and unavailable names leave both fields null. A gap breaks the confirmed run. Partial builds read the earlier history before the requested start. Today's security name is never projected backward.
+
+This table serves [optional fit filtering](../workflows/training_run.md#fit-st-filter). The portfolio `INFO.get_st` rule independently includes advance risk announcements and other abnormal statuses.
 
 The continuous maintenance job `alpha158_backfill` builds the first history from 20100101 on each server. See the [MASTER backfill guide](master.md#alpha158-日更与首次回补) for the standalone script, parallel batches, overwrite bounds after corrections and temporary disk usage.
 

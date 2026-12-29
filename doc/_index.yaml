@@ -133,6 +133,8 @@
     - src/ops/nightly_maintenance.py
     - src/data/
     - src/api/pkgs/data.py
+    - src/api/pkgs/data_schedule.py
+    - src/res/factor/api.py
     - src/res/model/runtime/data/module_data.py
     - src/proj/db/
 
@@ -487,6 +489,11 @@
 
 - doc: doc/workflows/daily_update.md
   sources:
+    - src/api/pkgs/data_schedule.py
+    - src/api/cli/data.py
+    - src/res/factor/api.py
+    - tests/data/test_update_schedule.py
+    - tests/data/test_st_updater.py
     - configs/automation/updates.yaml
     - configs/automation/tasks.yaml
     - src/ops/artifact_exchange/storage_insights.py
@@ -525,8 +532,32 @@
     - src/data/maintenance/
     - src/data/download/tushare/
 
+- doc: doc/workflows/st_repair_plan.md
+  sources:
+    - src/api/pkgs/data_schedule.py
+    - src/data/update/schedule.py
+    - configs/automation/continuous.yaml
+    - src/api/pkgs/data.py
+    - src/data/update/updater.py
+    - src/data/update/custom/basic.py
+    - src/ops/financial_version_replay.py
+    - src/ops/maintenance_jobs/financial_replay.py
+    - src/ops/maintenance_stages.py
+    - src/data/download/tushare/basic/fetcher.py
+    - src/data/download/tushare/task/t00_info.py
+    - src/data/util/stock_info.py
+    - src/data/update/custom/st.py
+    - src/data/update/custom/cne5.py
+    - src/data/update/custom/custom_index.py
+    - src/data/maintenance/repair_microcap.py
+    - src/res/factor/core/classes/universe.py
+    - src/res/factor/core/classes/prepared_universe.py
+    - src/res/factor/risk/cne5.py
+
 - doc: doc/workflows/training_run.md
   sources:
+    - src/res/model/runtime/data/data_module.py
+    - src/res/model/runtime/data/jepa.py
     - src/ops/worklist_analysis.py
     - src/ops/worklist_evidence.py
     - src/ops/worklist_origin.py

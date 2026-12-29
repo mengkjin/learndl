@@ -222,6 +222,7 @@ class MinCharsRollUpdater(MinCharsSchedule , BasicCustomUpdater):
     ``ROLL_WINDOW`` aligned files exist.  Sequential dates reuse a sliding cache.
     """
     ENABLED = True
+    DEPENDS_ON = ('MinCharsDailyUpdater',)
     UPDATE_ORDER = 111
     START_DATE = START_DATE
     DB_SRC = DB_SRC

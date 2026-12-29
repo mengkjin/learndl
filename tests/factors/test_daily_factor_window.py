@@ -13,7 +13,6 @@ class DailyFactorWindowTest(unittest.TestCase):
     def test_daily_verifies_legacy_prices_before_starting_the_updates(self):
         from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
-        from src.res.factor.api import RiskModelUpdater
 
         target = 20261221
         events = []
@@ -27,17 +26,17 @@ class DailyFactorWindowTest(unittest.TestCase):
             patch.object(update.CALENDAR, 'update_to', return_value=target),
             patch.object(update.DiskTTLCache, 'get', return_value=SimpleNamespace(valid_value=target)),
             patch('src.ops.maintenance_jobs.market_ticker_alias.prepare_daily', side_effect=prepare) as repair,
-            patch('src.api.pkgs.data.wrap_update', side_effect=lambda fn, label, **kw: fn()),
+            patch('src.api.pkgs.data.wrap_update', side_effect=lambda fn, label, skip=False, **kw: fn(**kw)),
             patch.object(CoreDataUpdater, 'update', side_effect=lambda: events.append(('core', target))) as core,
             patch.object(SellsideDataUpdater, 'update'),
-            patch.object(RiskModelUpdater, 'update', side_effect=lambda: events.append(('risk', target))),
-            patch.object(CustomDataUpdater, 'update', side_effect=lambda: events.append(('custom', target))),
+            patch.object(CustomDataUpdater, 'update', side_effect=lambda *, only: events.append(
+                ('st' if 'STUpdater' in only else 'risk' if 'CNE5Updater' in only else 'custom', target))),
             patch.object(AnnouncementAgent, 'update', return_value=Base.UpdateFlag.SUCCESS),
             patch.object(update.UpdateAPI, '_after_data_update',
                          side_effect=lambda: events.append(('downstream', target))) as downstream,
         ):
             update.UpdateAPI.daily()
-            self.assertEqual([name for name, _ in events], ['repair', 'core', 'repair', 'risk', 'custom', 'downstream'])
+            self.assertEqual([name for name, _ in events], ['repair', 'core', 'repair', 'st', 'risk', 'custom', 'downstream'])
 
             core.reset_mock()
             downstream.reset_mock()

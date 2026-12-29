@@ -78,7 +78,7 @@ class UpdateProjectData(DirectCall):
     def get_description(cls , **kwargs) -> str:
         return (
             'Update project data: full pipeline (DataAPI.update) or selective subtrees '
-            '(Core/Sellside/Risk/Custom/Announcement) with optional force start/end.'
+            '(Core/Sellside/Custom (including CNE5)/Announcement) with optional force start/end.'
         )
 
     def run(self) -> None:
@@ -92,7 +92,7 @@ class UpdateProjectData(DirectCall):
                 allow_back=False,
                 title='Data update mode',
                 help_description=(
-                    'Full Update runs DataAPI.update (core → sellside → risk → custom → announcement). '
+                    'Full Update runs DataAPI.update (core → ST → sellside → CNE5 → other Custom → announcements). '
                     'Partial Update drills into a selection tree, then asks whether to force a date range.'
                 ),
                 option_help={
@@ -126,14 +126,12 @@ class UpdateProjectData(DirectCall):
     def _root_tree(cls) -> Base.UpdateMenuNode:
         from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater
         from src.data.crawler import AnnouncementAgent
-        from src.res.factor.api import RiskModelUpdater
 
         return Base.UpdateMenuNode(
             label='Partial Update',
             children=[
                 CoreDataUpdater.selection_tree(),
                 SellsideDataUpdater.selection_tree(),
-                RiskModelUpdater.selection_tree(),
                 CustomDataUpdater.selection_tree(),
                 AnnouncementAgent.selection_tree(),
             ],
@@ -280,30 +278,21 @@ class UpdateProjectData(DirectCall):
         start: int | None,
         end: int | None,
     ) -> None:
-        from src.data import CoreDataUpdater , SellsideDataUpdater , CustomDataUpdater
+        from src.api.pkgs.data_schedule import update_plan
+        from src.data import CoreDataUpdater
         from src.data.crawler import AnnouncementAgent
-        from src.res.factor.api import RiskModelUpdater
 
-        groups: dict[str , list[str]] = {
-            'core': [] ,
-            'sellside': [] ,
-            'risk': [] ,
-            'custom': [] ,
-            'announcement': [] ,
-        }
-        for key in selection:
-            prefix = key.split('.' , 1)[0]
-            if prefix not in groups:
-                raise ValueError(f'Unknown selection key prefix: {key}')
-            groups[prefix].append(key)
-
-        if groups['core']:
-            CoreDataUpdater.selective_update(groups['core'] , force=force , start=start , end=end)
-        if groups['sellside']:
-            SellsideDataUpdater.selective_update(groups['sellside'] , force=force , start=start , end=end)
-        if groups['risk']:
-            RiskModelUpdater.selective_update(groups['risk'] , force=force , start=start , end=end)
-        if groups['custom']:
-            CustomDataUpdater.selective_update(groups['custom'] , force=force , start=start , end=end)
-        if groups['announcement']:
-            AnnouncementAgent.selective_update(groups['announcement'] , force=force , start=start , end=end)
+        plan = update_plan()
+        groups = [(batch, batch.selected(selection)) for batch in plan]
+        core = [key for key in selection if key.startswith('core.')]
+        announcements = [key for key in selection if key.startswith('announcement.')]
+        unknown = set(selection).difference(core, announcements, *(keys for _, keys in groups))
+        if unknown:
+            raise ValueError(f'Unknown selection keys: {sorted(unknown)}')
+        if core:
+            CoreDataUpdater.selective_update(core, force=force, start=start, end=end)
+        for batch, keys in groups:
+            if keys:
+                batch.check(batch.handler.selective_update(keys, force=force, start=start, end=end))
+        if announcements:
+            AnnouncementAgent.selective_update(announcements, force=force, start=start, end=end)

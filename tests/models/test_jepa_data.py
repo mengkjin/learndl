@@ -7,12 +7,13 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 import torch
 
 from src.data import DataBlock
 from src.data.preprocess.core import TRADE_FEAT
 from src.data.preprocess.jepa import rolling_prior
-from src.proj import CALENDAR
+from src.proj import CALENDAR, DB
 from src.res.model.runtime.config import ModelConfig
 from src.res.model.runtime.data.data_module import DataModule
 from src.res.model.runtime.data.module_data import ModuleData
@@ -66,6 +67,42 @@ class JepaDataTest(TestCase):
         module.d0, module.d1 = d0, days
         module.step_idx = torch.tensor([120, 121, 122, 142, 143, 144] if stage == 'fit' else [120])
         return module
+
+    def test_st_filter_before_label_normalization_only_during_fit(self):
+        key = 'train.dataloader.exclude_st'
+        module = self.module()
+        module.config.Param[key] = True
+        dates = module.y_date[module.step_idx.numpy()].tolist()
+
+        def statuses(source, name, day, **kwargs):
+            self.assertEqual((source, name), ('exposure', 'st'))
+            self.assertIn(day, dates)
+            self.assertFalse(kwargs['missing_ok'])
+            return pd.DataFrame({'date': day, 'secid': [1, 5, 0],
+                                 'st': pd.array([None, False, day == dates[0]], dtype='boolean')})
+
+        with patch.object(DB, 'load', side_effect=statuses):
+            module.setup_loader_static()
+        train = module.train_dataloader()[0]
+        self.assertNotIn(0, train.i[:, 0].tolist())
+        self.assertIn(1, train.i[:, 0].tolist())
+        self.assertTrue(module.y_std[0, module.step_idx[0]].isnan().all())
+        self.assertIn(0, module.val_dataloader()[-1].i[:, 0].tolist())
+        with patch.object(DB, 'load', side_effect=AssertionError('unexpected ST lookup')):
+            self.module().setup_loader_static()
+            for stage in ('predict', 'test', 'retrospective'):
+                other = self.module(stage)
+                other.config.Param[key] = True
+                other.setup_loader_static()
+
+    def test_st_filter_requires_matching_partition(self):
+        module = self.module()
+        module.config.Param['train.dataloader.exclude_st'] = True
+        with patch.object(DB, 'load', side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
+            module.setup_loader_static()
+        frame = pd.DataFrame({'date': [19990101], 'secid': [1], 'st': [False]})
+        with patch.object(DB, 'load', return_value=frame), self.assertRaisesRegex(ValueError, 'exposure/st'):
+            module.setup_loader_static()
 
     def test_rank_uses_short_history_and_only_training_gets_the_raw_target(self):
         module = self.module(model='stock_jepa_rank', purge=11)

@@ -19,19 +19,21 @@ from src.proj.db.io.output_lock import output_lock
 from src.data.loader import TRADE , RISK
 
 from src.data.update.custom.basic import BasicCustomUpdater
+from src.data.update.schedule import UpdateStage
 
 __all__ = ['ClassicLabelsUpdater']
 
 PriceType : TypeAlias = Literal['open' , 'vwap' , 'close'] | str
 
 class ClassicLabelsUpdater(BasicCustomUpdater):
-    DEPENDS_ON = ('AdjPriceUpdater', 'ListingPriceUpdater')
     """
     Registered updater for forward return labels.
 
     Computes labels for all combinations of ``DAYS × LAGS`` and stores them
     incrementally in ``labels``.
     """
+    UPDATE_STAGE = UpdateStage.AFTER_RISK
+    DEPENDS_ON = ('AdjPriceUpdater', 'ListingPriceUpdater', 'CNE5Updater')
     ACCEPTABLE_UPDATE_TYPES = (Base.UpdateType.UPDATE , Base.UpdateType.ROLLBACK)
     START_DATE = 20050101
     DB_SRC = 'labels'

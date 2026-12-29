@@ -16,6 +16,7 @@ callbacks:
   - MemoryOptimization
   - ActivationCheckpointing
 
+dataloader.exclude_st: false  # effective ST at fit/validation sample endpoints
 dataloader.sample_method:   sequential # sequential , both_shuffle , train_shuffle
 dataloader.shuffle_option:  epoch # static , init , epoch
 dataloader.train_ratio:     0.8

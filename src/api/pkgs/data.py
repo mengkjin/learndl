@@ -75,14 +75,14 @@ class DataAPI:
     @classmethod
     def update(cls , sellside : bool = True , risk : bool = True , affiliated : bool = True): 
         """
-        Update core, sellside, risk, custom, and announcement data pipelines for laptop and server roles.
+        Run core downloads, staged custom and risk updates, then announcements.
 
         Announcement failures are reported without interrupting the full update.
 
         Args:
           sellside: When false, skip sellside download/update.
           risk: When false, skip risk-model update.
-          affiliated: When false, skip custom/affiliated data update.
+          affiliated: When false, skip non-risk Custom updaters, including ST.
 
         [API Interaction]:
           expose: true
@@ -96,13 +96,15 @@ class DataAPI:
           memory_usage: high
         """
         # download data from tushare and other sources
-        from src.data import CoreDataUpdater, SellsideDataUpdater, CustomDataUpdater
+        from src.data import CoreDataUpdater, CustomDataUpdater, SellsideDataUpdater
         from src.data.crawler import AnnouncementAgent
+        from src.data.update.schedule import UpdateStage
         from src.data.crawler.announcement.recovery import current_recovery
         from src.ops.maintenance_jobs.market_ticker_alias import prepare_daily
         from src.proj import CALENDAR
-        from src.res.factor.api import RiskModelUpdater
+        from .data_schedule import update_plan
 
+        plan = update_plan()
         recovery = current_recovery.get()
         target = CALENDAR.update_to() if recovery is not None else None
         repair_ready = target is None or prepare_daily(target, allow_missing_sources=True)
@@ -111,14 +113,13 @@ class DataAPI:
         if target is not None and not repair_ready:
             prepare_daily(target)
 
-        # download sellside data
-        wrap_update(SellsideDataUpdater.update , 'download sellside data' , skip = not sellside)
-
-        # update risk models
-        wrap_update(RiskModelUpdater.update , 'update risk models' , skip = not risk)
-
-        # update other datas , include labels , so must be after RiskModelUpdater
-        wrap_update(CustomDataUpdater.update , 'update affiliated data' , skip = not affiliated)
+        for batch in plan:
+            if batch.stage == UpdateStage.SELLSIDE:
+                result = wrap_update(SellsideDataUpdater.update, batch.message, skip=not sellside)
+            else:
+                enabled = risk if batch.stage == UpdateStage.RISK else affiliated
+                result = wrap_update(CustomDataUpdater.update, batch.message, skip=not enabled, only=batch.names)
+            batch.check(result)
 
         announcement_error = None
         announcement_status = None

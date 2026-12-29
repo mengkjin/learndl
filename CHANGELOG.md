@@ -4,6 +4,14 @@
 
 历史版本　[v0.7.x](doc/changelog/v0.7.md)　·　[维护规则](doc/README.md#版本日志)
 
+## v0.8.21
+
+- 日更由 Custom Updater 统一管理中间数据的计算顺序。核心下载和校验后先算 ST，再下载卖方数据、运行 CNE5，随后计算标签、微盘指数和其他中间数据。分钟特征按每日、滚动、打标顺序执行。CNE5 在 Custom 菜单中显示一次，保留 `risk.cne5` 和独立风险开关。直接执行全部 Custom 更新也会运行 CNE5。[日更顺序](doc/workflows/daily_update.md#data-prerequisites)
+- 新增 `exposure/st` 日表，记录当日生效状态及连续 ST 交易日数。日更只在最近 20 个交易日和配置窗口交集内补缺。新训练可选 `train.dataloader.exclude_st`，默认关闭，开启前须备齐样本日期分区。训练和验证剔除已确认 ST 的样本，保留并报告未知状态，预测与测试覆盖不变。[训练选项](doc/workflows/training_run.md#fit-st-filter)
+- 分区发现、最近日期读取和存储报告按正式文件名识别日期，忽略隐藏备份、错误年份及无效日期。支持仅按年份查询分区路径，修正 HFM 特质风险文件识别、分钟特征筛选后的写入和基准权重的临时行号处理。[分区约定](doc/modules/project_infra.md#dated-partition-paths)
+- 公告下载默认对未完成交易所最多追加三轮代理竞速，随后串行尝试代理，最后对剩余下载失败的分区直连一次。直连会向交易所暴露主机出口 IP。写入失败的分区保留为未完成。[重试设置](doc/workflows/daily_update.md#announcement-recovery)
+- 本版无需数据版本补丁。旧财报备份可用 `python -m src.ops.financial_filing_archive` 只读预览，核对后另行迁出。升级不会自动启动历史 ST、Universe、微盘或 CNE5 回放，现有风控口径保持不变。保留 v4 冻结输入与账本，跨提交按原流程重新核验准入。[历史修复计划](doc/workflows/st_repair_plan.md)
+
 ## v0.8.20
 
 - 统一 DB、Load、Save、异步写入和业务 Tar 的表存储。证券、交易日、分钟和因子名以普通列或已定义的分区键表达。Feather、IPC 和 Parquet 写入展开具名索引，校验列名与键冲突，拒绝裸 Series 和含义未确认的无名索引。现有业务计算继续默认使用 pandas。[数据表规范](doc/modules/project_infra.md#flat-business-tables)

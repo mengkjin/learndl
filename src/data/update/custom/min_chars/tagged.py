@@ -117,6 +117,7 @@ class MinCharsTaggedUpdater(MinCharsSchedule , BasicCustomUpdater):
     ``min_chars/min_chars_roll``.  Missing either side skips the date.
     """
     ENABLED = True
+    DEPENDS_ON = ('MinCharsRollUpdater',)
     UPDATE_ORDER = 112
     START_DATE = START_DATE
     DB_SRC = DB_SRC

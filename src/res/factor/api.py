@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from src.proj import Base
+from src.data.update.custom.cne5 import CNE5Updater
 from src.res.factor.core import StockFactor
-from src.res.factor.risk import TuShareCNE5_Calculator
 from src.res.factor.analytic import (
     FactorPerfTest , OptimFMPTest , BaseFactorAnalyticTest , TopFMPTest)
 from src.res.factor.calculator import (
@@ -22,8 +22,10 @@ __all__ = [
 ]
 
 class RiskModelUpdater(Base.SelectiveUpdateSupport):
+    """Compatibility entry point for the registered CNE5 job."""
+
     SELECTION_PREFIX = 'risk'
-    SELECTION_KEY = 'risk.cne5'
+    SELECTION_KEY = CNE5Updater.SELECTION_KEY
 
     @classmethod
     def selection_tree(cls) -> Base.UpdateMenuNode:
@@ -54,19 +56,19 @@ class RiskModelUpdater(Base.SelectiveUpdateSupport):
         force , start , end = Base.resolve_force_range(force , start , end)
         if force:
             assert start is not None and end is not None
-            return TuShareCNE5_Calculator.recalculate(start , end)
-        return TuShareCNE5_Calculator.update()
+            return CNE5Updater.recalculate(start , end)
+        return CNE5Updater.update()
 
     @classmethod
     def update(cls) -> Base.UpdateFlagList:
         flags = Base.UpdateFlagList()
-        flags += TuShareCNE5_Calculator.update()
+        flags += CNE5Updater.update()
         return flags
 
     @classmethod
     def rollback(cls , rollback_date : int) -> Base.UpdateFlagList:
         flags = Base.UpdateFlagList()
-        flags += TuShareCNE5_Calculator.rollback(rollback_date)
+        flags += CNE5Updater.rollback(rollback_date)
         return flags
 
 class FactorUpdaterAPI:

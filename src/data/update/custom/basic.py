@@ -16,6 +16,7 @@ from collections.abc import Iterator
 
 from src.proj import PATH , Base , CALENDAR
 from src.proj.db.interface.db_path import DBPath
+from ..schedule import UpdateStage, ordered_names
 
 __all__ = ['BasicCustomUpdater']
 
@@ -46,30 +47,27 @@ class BasicCustomUpdater(Base.BasicUpdater , metaclass=BasicCustomUpdaterMeta):
     _imported : bool = False
     START_DATE : int = 20170101
     SOURCE_DATE_FLOOR: tuple[str, str] | None = None
+    SELECTION_KEY: str | None = None
+    UPDATE_STAGE: UpdateStage = UpdateStage.AFTER_RISK
     UPDATE_ORDER : int = 0
     DEPENDS_ON : tuple[str, ...] = ()
 
     @classmethod
     def iter_updaters(cls) -> Iterator[type[BasicCustomUpdater]]:
         cls.import_updaters()
-        # Stable on UPDATE_ORDER so default-0 updaters keep import order.
-        items = list(cls.registry.items())
-        items.sort(key = lambda kv: getattr(kv[1] , 'UPDATE_ORDER' , 0))
-        pending = dict(items)
-        emitted = set()
-        ordered = []
-        while pending:
-            ready = [(name, updater) for name, updater in pending.items()
-                     if set(updater.DEPENDS_ON).issubset(emitted)]
-            if not ready:
-                raise ValueError(f'Missing or cyclic custom updater dependencies: {list(pending)}')
-            # Reconsider newly available dependencies before lower-priority work.
-            name, updater = ready[0]
-            ordered.append(updater)
-            emitted.add(name)
-            del pending[name]
-        # Reject the entire invalid graph before any updater can run.
-        yield from ordered
+        names = ordered_names(cls.registry)
+        aliases: set[str] = set()
+        for name in names:
+            updater = cls.registry[name]
+            if getattr(updater, 'UPDATE_STAGE', None) == UpdateStage.SELLSIDE:
+                raise ValueError(f'{name} cannot run inside the sellside download')
+            key = getattr(updater, 'SELECTION_KEY', None)
+            if key is not None:
+                if key in aliases or key.split('.')[0] in ('core', 'custom', 'sellside', 'announcement'):
+                    raise ValueError(f'Duplicate or reserved updater key: {key}')
+                aliases.add(key)
+        for name in names:
+            yield cls.registry[name]
 
     @classmethod
     def import_updaters(cls):

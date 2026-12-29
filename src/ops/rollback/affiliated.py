@@ -19,6 +19,7 @@ from src.data.update.custom.min_chars.daily import calc_min_chars
 from src.data.update.custom.min_chars.rolling import calc_min_chars_roll
 from src.data.update.custom.min_chars.tagged import calc_min_chars_tag
 from src.data.update.custom.multi_kline import MultiKlineUpdater, nday_kline
+from src.data.update.custom.st import STHistory, STUpdater
 from src.data.update.custom.week_rank_loser import WeekRankLoserUpdater, calc_week_rank_loser
 from src.data.util.prices.adjusted import atomic_frame
 from src.proj import CALENDAR, DB
@@ -27,7 +28,7 @@ from src.res.factor.core.classes.universe import Universe
 
 from .transaction import RollbackStage
 
-__all__ = ['affiliated_stages']
+__all__ = ['affiliated_stages', 'st_stage']
 
 
 def _save(frame: pd.DataFrame, source: str, key: str, date: int | None = None) -> None:
@@ -56,6 +57,23 @@ def _dated(
                 raise ValueError(f'Invalid {source}/{key} output at {date}')
 
     return RollbackStage(name, paths, write, verify)
+
+
+def st_stage(window: RollbackWindow) -> RollbackStage | None:
+    """Refresh existing ST partitions after source restoration and before the risk model."""
+    dates = tuple(int(d) for d in CALENDAR.range(window.source_start, window.cutoff, 'td', until_today=False)
+                  if DB.path(STUpdater.DB_SRC, STUpdater.DB_KEY, int(d)).is_file())
+    if not dates:
+        return None
+    history: STHistory | None = None
+
+    def st_day(date: int) -> pd.DataFrame:
+        nonlocal history
+        if history is None:
+            history = STHistory.load(dates[-1])
+        return history.day(date)
+
+    return _dated('st-status', STUpdater.DB_SRC, STUpdater.DB_KEY, dates, st_day)
 
 
 def affiliated_stages(

@@ -17,7 +17,7 @@ from src.proj.util.functional.parallel import serial_execution
 from src.res.factor.calculator import PoolingFactorUpdater, StockFactorUpdater
 from src.shared.file_ops import fsync_dir
 
-from .affiliated import affiliated_stages
+from .affiliated import affiliated_stages, st_stage
 from .annual import annual_portfolio_stage
 from .export import factor_export_stage
 from .labels import label_stage
@@ -108,7 +108,10 @@ def _stages(window: RollbackWindow, frozen: FrozenSources) -> tuple[tuple[Rollba
     source = frozen.stage()
     quotes = quote_stage(window, frozen.quotes())
     fallbacks = tushare_backup_stage(window)
-    stages = [source, quotes, fallbacks, listing_price_stage(window), risk_model_stage(window, ()), label_stage(window)]
+    stages = [source, quotes, fallbacks, listing_price_stage(window)]
+    if (st := st_stage(window)) is not None:
+        stages.append(st)
+    stages.extend((risk_model_stage(window, ()), label_stage(window)))
     stages.extend(affiliated_stages(window, (*source.outputs, *quotes.outputs)))
     if (market := market_factor_stage(window, rebuilt_sources=source.outputs)) is not None:
         stages.append(market)

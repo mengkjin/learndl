@@ -4,20 +4,33 @@ The current entry is `scripts/1_autorun/0_daily_update.py`, calling `UpdateAPI.d
 
 ## Data prerequisites
 
-`DataAPI.update()` runs core downloads, sellside downloads, risk-model updates,
-registered custom updaters, then announcements. Within DailyQuote, validated
+`DataAPI.update()` validates the [shared update plan](../../src/api/pkgs/data_schedule.py)
+before starting core downloads. Once the financial review and any required
+price-source checks finish, ST runs before sellside downloads. CNE5 follows
+sellside and precedes labels, custom indices and the other registered updates.
+Announcements still run last with their separate retry policy.
+
+The Custom registry owns ST, CNE5 and the other intermediate calculations.
+`risk` controls CNE5, `affiliated` controls the remaining Custom stages including
+ST, and `sellside` controls the external sellside download. The partial-update
+menu shows CNE5 once under Custom and retains the `risk.cne5` selection key.
+Both daily and partial updates follow the same dependency order. Partial updates
+preserve forced date ranges and run only selected keys. A failed Custom job
+stops subsequent calculations. A skipped update may mean its output already exists.
+Ordering does not certify historical input coverage. See the
+[updater declarations](../modules/data_pipeline.md#10-custom-update-layer-updatecustom).
+
+After the data pipeline returns, `UpdateAPI._after_data_update` checks the
+latest trade date before starting factors and models. Financial replay and
+protected rollback keep their own isolated calculation and verification steps.
+
+Within DailyQuote, validated
 `trade/day` is published before the shared adjusted-price service runs. This
 intentional completion hook does not import or invoke CustomUpdater classes.
 
-Announcement requests run independently by exchange. If an exchange exhausts
-its proxies with work still eligible for retry, the crawler starts one more
-discovery cycle for that exchange. It queries the existing providers for up to
-five rounds and bypasses the discovery cache. Each round reports how many
-candidate endpoints it received, how many were repeats, and how many were new.
-The crawler filters addresses from the exhausted pool and earlier rounds by
-host and port before verification. Default race mode can run five replicas per
-date in parallel and permits up to ten fetch attempts for that date. Successful
-partitions are retained.
+Announcement requests run independently by exchange. The crawler refreshes
+unfinished exchanges under the [configured retry limits](#announcement-recovery).
+Completed partitions leave the race.
 
 Daily runs track completion by exchange and Beijing calendar date. A successful
 write covers the rest of that day. Yesterday's file is fetched once after Beijing
@@ -185,7 +198,7 @@ requires the matching old source and installation snapshot, not mixed entrypoint
 
 ### 重算与恢复
 
-统一回滚依次发布源表、日行情和停牌复权价、上市参考价、CNE5、前瞻收益标签、附属数据、市场和股票因子、组合权重及因子、日周统计、因子表导出、年度组合输入以及 fit 和 predict 的数据块。市场因子和 CNE5 读取保留的预热历史。前瞻标签与统计按收益期和交易滞后回推起点，并且只重算截至本次截止日已成熟的结果。年度组合输入从 D 重算跨日收益，从下一交易日重算成分。数据块保留受影响窗口外的日期，按正常处理器应用上市掩码，写入新的训练恢复签名，再清理原始数据块缓存。有高频因子纳入回滚计划时，预检要求对应日期的一分钟和五分钟输入已入库或包含在冻结批次。其他分钟输入尚未到达且没有受影响的已发布数据时，由后续日更填补对应分钟特征。
+统一回滚依次发布源表、日行情和停牌复权价、上市参考价、回滚窗口内已发布的每日 ST 分区、CNE5、前瞻收益标签、附属数据、市场和股票因子、组合权重及因子、日周统计、因子表导出、年度组合输入以及 fit 和 predict 的数据块。市场因子和 CNE5 读取保留的预热历史。前瞻标签与统计按收益期和交易滞后回推起点，并且只重算截至本次截止日已成熟的结果。年度组合输入从 D 重算跨日收益，从下一交易日重算成分。数据块保留受影响窗口外的日期，按正常处理器应用上市掩码，写入新的训练恢复签名，再清理原始数据块缓存。有高频因子纳入回滚计划时，预检要求对应日期的一分钟和五分钟输入已入库或包含在冻结批次。其他分钟输入尚未到达且没有受影响的已发布数据时，由后续日更填补对应分钟特征。
 
 输入包如更改股票上市或退市日期，新旧日期都必须落在冻结的回滚区间内。增加或删除证券、改变区间外的日期时，执行器在写入前报错。此类订正需单独规划历史重算。
 

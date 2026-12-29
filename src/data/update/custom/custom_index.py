@@ -154,7 +154,7 @@ class CustomIndex(metaclass=CustomIndexMeta):
             yield custom_index_cls()
 
 class CustomIndexUpdater(BasicCustomUpdater):
-    DEPENDS_ON = ('AdjPriceUpdater', 'ListingPriceUpdater')
+    DEPENDS_ON = ('AdjPriceUpdater', 'ListingPriceUpdater', 'STUpdater')
     START_DATE = START_DATE
 
     @classmethod

@@ -240,7 +240,8 @@ table facade when the source/key and trading date identify the dataset.
 Under each database table directory, a daily partition is a regular file named
 `YYYY/<table>.YYYYMMDD.feather`. The filename carries a valid calendar date and
 its year matches the parent directory. The DB date listing, bounds and nearest
-partition queries use that layout. Reads skip a partition symlink or a symlinked
+partition queries use that layout. Both `DB.dates` and `DB.paths` accept a
+year without explicit start or end bounds. Reads skip a partition symlink or a symlinked
 year directory. Flat trading and model portfolio stores use
 the same leaf filename directly in the portfolio directory. Imports declare
 their own source prefix and extension.

@@ -15,7 +15,7 @@ from functools import cached_property
 from typing import Any , Callable, TYPE_CHECKING
 from pathlib import Path
 
-from src.proj import CALENDAR , Const, MACHINE , Base , Proj , Dates
+from src.proj import CALENDAR , DB , Const, MACHINE , Base , Proj , Dates
 
 from src.shared.numeric.basic import match_values
 from src.res.model.runtime.core import BatchInput
@@ -539,6 +539,37 @@ class DataModule(Base.BoundLogger):
         from .jepa import JEPAPanel
         return JEPAPanel(self.datas)
 
+    def filter_st_samples(self, effective: torch.Tensor) -> torch.Tensor:
+        """Filter known ST endpoints before fitting labels and splitting train/validation."""
+        if not self.is_fitting:
+            return effective
+        enabled = getattr(self.config, 'Param', {}).get('train.dataloader.exclude_st', False)
+        if not isinstance(enabled, bool):
+            raise ValueError('train.dataloader.exclude_st must be a boolean')
+        if not enabled:
+            return effective
+
+        dates = self.y_date[self.step_idx.cpu().numpy()]
+        ids = self.y_secid
+        keep = effective.cpu().numpy().copy()
+        unknown = removed = 0
+        for j, day in enumerate(dates):
+            rows = np.flatnonzero(keep[:, j])
+            if not len(rows):
+                continue
+            frame = DB.load('exposure', 'st', int(day), missing_ok=False, vb_level='never')
+            if (frame.empty or frame.date.isna().any() or not frame.date.eq(day).all()
+                    or frame.secid.isna().any() or not frame.secid.is_unique
+                    or not pd.api.types.is_bool_dtype(frame.st)):
+                raise ValueError(f'Invalid exposure/st at {day}')
+            state = frame.set_index('secid')['st'].reindex(ids[rows])
+            unknown += int(state.isna().sum())
+            excluded = state.to_numpy(dtype=bool, na_value=False)
+            removed += int(excluded.sum())
+            keep[rows[excluded], j] = False
+        self.logger.note(f'Fit ST filter: removed {removed} samples, kept {unknown} unknown')
+        return torch.as_tensor(keep, device=effective.device)
+
     def setup_loader_static(self) -> None:
         if self.day_len == 0:
             self.emptry_dataloader()
@@ -620,9 +651,6 @@ class DataModule(Base.BoundLogger):
             eff_mask = x_finite[key][:, self.step_idx, 0, 0].clone()
             if 'market84' in x_finite:
                 eff_mask &= x_finite['market84'][0, self.step_idx].flatten(1).all(-1)
-            if self.is_fitting:
-                observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
-                eff_mask &= observed.sum(dim=0) > 50
         else:
             eff_mask = self.data_operator.effective_samples(
                 x_input , y_to_check , self.step_idx , x_finite = x_finite ,
@@ -637,9 +665,10 @@ class DataModule(Base.BoundLogger):
             eff_mask &= x_finite[key][:, self.step_idx].flatten(2).all(-1)
             if daily_jepa:
                 eff_mask &= x_input['day'][:, self.step_idx, 0, 5] > 0
-            elif self.is_fitting:
+        if eff_mask is not None and self.is_fitting:
+            eff_mask = self.filter_st_samples(eff_mask)
+            if master:
                 observed = torch.isfinite(self.y_std[:, self.step_idx, 0]) & eff_mask
-                # Apply the loader's existing >50-stock minimum at date level.
                 eff_mask &= observed.sum(dim=0) > 50
         if self.datas.observed_risk is not None:
             assert eff_mask is not None
