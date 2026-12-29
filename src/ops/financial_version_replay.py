@@ -25,6 +25,7 @@ import pandas as pd
 import portalocker
 
 from src.data.loader.financial_pit import FinancialPIT
+from src.data.util.st_history import STHistory
 from src.ops.financial_replay_admission import PRIORITY_REQUEST, WAITING_FOR_BASELINE, baseline_ready
 from src.ops.scheduling.autofix_sandbox import preflight
 from src.ops.scheduling.data_maintenance import Checkpoint, MaintenanceYield, show_progress
@@ -482,6 +483,7 @@ def _run_inside(root: Path, *, scan_only: bool = False) -> None:
             frozen: dict = dict(source=policy['snapshot'], policy=sha256((root / 'comparison.json').read_bytes()).hexdigest(),
                                 commit=identity.commit, inputs=identity.inputs, versions=versions.digest,
                                 through=policy['through'], formula=formula_digest, financial_source=financial_snapshot_digest(),
+                                st_source=STHistory.load(policy['through']).fingerprint(policy['through']),
                                 indicator_import=_verify_indicator_import(root))
             if scan_only:
                 proof = dict(scope=frozen, report=sha256((scan / 'report.json').read_bytes()).hexdigest(),
@@ -729,6 +731,14 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
                 raise ReplayDifference(message)
             if (root / 'paused.json').exists() or (root / 'stop').exists():
                 raise ReplayDifference('Financial replay was paused during preflight')
+            from src.ops.maintenance_jobs.st_history import verify_replay_source
+
+            scope = json.loads((scan / 'clearance.json').read_bytes())['scope']
+            try:
+                verify_replay_source(scope['through'], scope['st_source'])
+            except (ValueError, FileNotFoundError) as exc:
+                atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=str(exc))).encode())
+                raise ReplayDifference(str(exc)) from exc
             command = _isolated_command(root, baseline, checkout, executable)
             code = _coordinate(root, root, command, guard)
             if code or not (root / 'computed.json').is_file():

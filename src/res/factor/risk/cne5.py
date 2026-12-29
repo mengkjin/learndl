@@ -3,6 +3,7 @@ CNE5 risk model calculator
 """
 
 from __future__ import annotations
+from collections.abc import Callable
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
@@ -13,7 +14,10 @@ from src.proj.util.catcher import WarningCatcher
 from src.data import DATAVENDOR
 from src.shared.numeric.transform import (time_weight , descriptor , apply_ols , lm_resid , ewma_cov , ewma_sd)
 
-__all__ = ['TuShareCNE5_Calculator']
+__all__ = [
+    'TuShareCNE5_Calculator', 'ModelJobType', 'DateDfs', 'DateSeriesDict',
+    'parse_ts_input', 'parse_cov_output', 'parse_sd_output',
+]
 
 ModelJobType : TypeAlias = Literal['exposure' , 'risk']
 
@@ -215,7 +219,7 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
         if new_desc.index.has_duplicates:
             new_desc = new_desc[~new_desc.index.duplicated(keep = 'last')]
 
-        st_secid = DATAVENDOR.INFO.get_st(date)['secid'].to_numpy()
+        st_secid = DATAVENDOR.INFO.get_data_exclusions(date)['secid'].to_numpy()
         new_list_dt = DATAVENDOR.INFO.get_list_dt(date , list_days)['list_dt']
         if new_list_dt.index.has_duplicates:
             new_list_dt = new_list_dt[~new_list_dt.index.duplicated(keep = 'last')]
@@ -422,7 +426,10 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
 
         return self.descriptor(v , date , 'leverage' , 'median')
     
-    def calc_model(self , date : int) -> tuple[pd.DataFrame , pd.DataFrame]:
+    def calc_model(
+        self, date: int, *,
+        audit_sample: Callable[[pd.DataFrame, pd.Series, pd.Index], None] | None = None,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """
         Estimate CNE5 factor returns and stock residual returns for ``date``.
 
@@ -447,6 +454,8 @@ class TuShareCNE5_Calculator(Base.BasicUpdater):
 
         # Estimation universe: estuniv flag ∩ positive volume today.
         est_idx = exp_all.index[(exp_all['estuniv'] == 1) & has_volume.to_numpy()]
+        if audit_sample is not None:
+            audit_sample(exp_all, has_volume, est_idx)
         exp_est = exp_all.loc[est_idx]
         ret_est = ret_all.loc[est_idx]
 

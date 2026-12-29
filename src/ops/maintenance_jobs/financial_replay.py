@@ -12,6 +12,7 @@ import sqlite3
 from typing import Literal
 
 import numpy as np
+import pandas as pd
 
 from src.ops.factor_replay import parallel_values, worker_limit
 from src.ops.factor_replay_worker import Value
@@ -401,12 +402,53 @@ def _prior_risk(ledger, *, inherit_legacy=True) -> tuple[list[int], list[int]]:
     return sorted(exposures), sorted(regressions)
 
 
+def _estimation_digest(frame: pd.DataFrame) -> str:
+    """Bind the ordered security keys, sample flags and WLS weights to the next regression."""
+    values = pd.util.hash_pandas_object(frame[['estuniv', 'weight']], index=True)
+    return sha256(values.to_numpy().tobytes()).hexdigest()
+
+
+def _repair_estuniv(model: TuShareCNE5_Calculator, ledger: Repair, day: int, frame: pd.DataFrame) -> bool:
+    """Apply the ST delta only. Keep unrelated historical membership and weight differences visible."""
+    estimates = model.get_estuniv(day)
+    for table in (frame, estimates):
+        if (table.empty or not table.index.is_unique or table.index.hasnans
+                or not table.estuniv.isin([0, 1]).all() or not np.isfinite(table.weight).all()):
+            raise ValueError(f'Invalid CNE5 estimation universe at {day}')
+    if not frame.index.isin(estimates.index).all():
+        raise ValueError(f'Missing CNE5 estimation keys at {day}')
+    aligned = estimates.reindex(frame.index)
+    excluded = frame.index.isin(DATAVENDOR.INFO.get_data_exclusions(day)['secid'])
+    previously = frame.index.isin(DATAVENDOR.INFO.get_st(day)['secid'])
+    if aligned.estuniv[excluded].any():
+        raise ValueError(f'Excluded CNE5 securities remain eligible at {day}')
+    # A historical quote correction can also change calc_estuniv. Do not
+    # introduce such a name solely because today's input coverage is better.
+    revised = frame.estuniv.where(~(excluded | previously), aligned.estuniv).astype(frame.estuniv.dtype)
+    changed = revised.ne(frame.estuniv)
+    added = frame.index[changed & revised.eq(1)]
+    removed = frame.index[changed & revised.eq(0)]
+    frame['estuniv'] = revised
+    digest = _estimation_digest(frame)
+    existing = ledger.read('st_estuniv', str(day))
+    if existing is None:
+        ledger.mark('st_estuniv', str(day), dict(
+            digest=digest, added=list(map(int, added)), removed=list(map(int, removed)),
+            retained=list(map(int, frame.index[revised.ne(aligned.estuniv)])),
+            weight_differences=int(frame.weight.ne(aligned.weight).sum()),
+        ))
+    elif existing['digest'] != digest:
+        raise ValueError(f'CNE5 estimation input changed during resume at {day}')
+    return bool(changed.any())
+
+
 def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_only=False,
                  handoff: ReplayHandoff | None = None, full_through: int | None = None):
     """Replay exposures and next-session regressions in causal date order."""
     model = TuShareCNE5_Calculator()
     start, last = bounds(guard, model.START_DATE, None)
     full = full_through is not None
+    reviewed = full and active_financial_versions() is not None
     if full:
         if handoff or inherit_legacy or exposure_only:
             raise RuntimeError('Full CNE5 rebuild cannot inherit legacy receipts')
@@ -427,6 +469,8 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
                      'regressions': inventory(('coef', 'res'), first),
                      'prior': prior, 'inherited': inherited}
             if full_through is not None:
+                if reviewed:
+                    scope['st_estuniv_v1'] = [first, full_through]
                 # Both regression outputs may be absent together. Production
                 # CNE5 requires every trading day from START_DATE, including
                 # the first one (its prior exposure is bootstrapped by calc_model).
@@ -447,7 +491,33 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
 
         def regress(following):
             guard(item=f'{following}/regression')
-            coef, resid = model.calc_model(following)
+            if reviewed:
+                previous = CALENDAR.td(following, -1).as_int()
+                if previous < first:
+                    # The first regression can have a stored seed or a model
+                    # bootstrap. Neither may publish outside the frozen scope.
+                    seed = model.get_exposure(previous, read=True).copy()
+                    _repair_estuniv(model, ledger, previous, seed)
+                    model.exposure.add(seed, previous)
+                expected = ledger.read('st_estuniv', str(previous))
+
+                def audit(frame: pd.DataFrame, traded: pd.Series, sample: pd.Index) -> None:
+                    if not expected or _estimation_digest(frame) != expected['digest']:
+                        raise ValueError(f'Unverified CNE5 exposure {previous} for {following}')
+                    if not frame.index[frame.estuniv.eq(1) & traded].equals(sample):
+                        raise ValueError(f'Incorrect CNE5 regression sample at {following}')
+                    active = frame.index[traded]
+                    ledger.mark('st_sample', str(following), dict(
+                        exposure=previous, size=len(sample), rows=len(frame),
+                        added=list(map(int, active.intersection(expected['added']))),
+                        removed=list(map(int, active.intersection(expected['removed']))),
+                    ))
+
+                coef, resid = model.calc_model(following, audit_sample=audit)
+                if not resid.index.equals(model.get_exposure(previous).index):
+                    raise ValueError(f'Incomplete CNE5 residual coverage at {following}')
+            else:
+                coef, resid = model.calc_model(following)
             ledger.mark('regression_writes', str(following))
             _publish(ledger, coef, 'models', 'tushare_cne5_coef', following)
             _publish(ledger, resid, 'models', 'tushare_cne5_res', following)
@@ -464,6 +534,10 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
 
         def update(day):
             frame = DB.load('models', 'tushare_cne5_exp', day).set_index('secid')
+            if reviewed:
+                guard(item=f'{day}/estuniv')
+                if _repair_estuniv(model, ledger, day, frame):
+                    changed.add(day)
             keys = ['leverage', 'earnings_yield', 'growth']
             if full or (regressions and any(int(d) in regressions for d in CALENDAR.trailing(day, 253, 'td')[:-1])):
                 keys.append('residual_volatility')
@@ -484,6 +558,8 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
             if day in changed:
                 ledger.mark('exposure_writes', str(day))
                 _publish(ledger, frame, 'models', 'tushare_cne5_exp', day)
+            if reviewed:
+                model.exposure.trim(day)
             if not full and (day in changed or day in prior):
                 following = CALENDAR.td(day, 1).as_int()
                 written = ledger.read('regression_done', str(following))
@@ -516,7 +592,20 @@ def _risk_stages(guard, run_stage, ledger_for, *, inherit_legacy=True, exposure_
         ledger.mark('scope', 'new_regression', sorted(map(int, ledger.receipts('regression_done'))))
         ledger.mark('scope', 'style', scope['exposures'] if full else sorted(changed | prior.intersection(scope['exposures'])))
 
-    run_stage('exposure', replay)
+    if reviewed and full_through is not None:
+        from src.data.util.stock_info import use_st_history
+
+        baseline = exposure.read('scope', 'chronology')
+        if baseline is not None and baseline.get('st_estuniv_v1') != [first, full_through]:
+            raise RuntimeError('Frozen CNE5 chronology predates the ST repair. Preserve the previous generation.')
+        with use_st_history(full_through):
+            run_stage('exposure', replay)
+        scope = exposure.read('scope', 'chronology')
+        if (not scope or set(scope['regressions']) != set(map(int, exposure.receipts('st_sample')))
+                or set(scope['exposures']).difference(map(int, exposure.receipts('st_estuniv')))):
+            raise RuntimeError('Incomplete ST receipts for reviewed CNE5 replay')
+    else:
+        run_stage('exposure', replay)
     regressions = exposure.read('scope', 'regression')
     if regressions is None:
         # A completed containing interval can satisfy the stage without invoking

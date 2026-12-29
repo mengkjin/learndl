@@ -9,14 +9,44 @@ The ``INFO`` singleton is instantiated at import time and loaded from the
 - Tushare level-2 industry classification (``industry`` table)
 """
 from __future__ import annotations
-import numpy as np
-import pandas as pd
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any
 
+import numpy as np
+import pandas as pd
+
+from src.data.util.st_history import STHistory
 from src.proj import MACHINE , CALENDAR , DB , Base
 
-__all__ = ['INFO']
+__all__ = ['INFO', 'InfoDataAccess', 'use_st_history']
+
+_ST_SOURCE: ContextVar[Callable[[int], pd.DataFrame] | None] = ContextVar('st_source', default=None)
+
+
+@contextmanager
+def use_st_history(end: int, *, history: STHistory | None = None, first_partition: int | None = None):
+    """Pin one source for maintenance, or derive status entirely inside a frozen replay."""
+    source = history if history is not None else STHistory.load(end)
+
+    @lru_cache(maxsize=16)
+    def read(day: int) -> pd.DataFrame:
+        expected = source.day(day)
+        if first_partition is None or day < first_partition:
+            return expected
+        actual = DB.load('exposure', 'st', day, missing_ok=False)
+        pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+        return actual
+
+    token = _ST_SOURCE.set(read)
+    try:
+        yield
+    finally:
+        _ST_SOURCE.reset(token)
+        read.cache_clear()
+
 
 class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
     """
@@ -167,6 +197,33 @@ class InfoDataAccess(Base.BoundLogger , metaclass=Base.Singleton):
         marked['del_st_dt'] = marked['del_st_dt'].fillna(-1).astype(int)
         marked = marked.query('entry_dt >= del_st_dt').reset_index(drop=False)
         return marked
+
+    def get_data_exclusions(self, date: Base.intDate) -> pd.DataFrame:
+        """Exclude effective ST, unresolved names and the independent risk events for data products."""
+        day = int(date)
+        source = _ST_SOURCE.get()
+        if source is not None:
+            status = source(day)
+        elif DB.path('exposure', 'st', day).is_file():
+            status = DB.load('exposure', 'st', day, missing_ok=False)
+            if status.empty or not status.date.eq(day).all() or status.secid.duplicated().any():
+                raise ValueError(f'Invalid ST keys for {day}')
+        else:
+            # Early warm-up and selective updates can precede the first published partition.
+            status = STHistory.load(day).day(day)
+        self.ensure_initiation()
+        events = self._st_add
+        # Keep advance notices, PT, suspension and delisting. Effective ST itself
+        # comes from the short name, even when its change reason was "other".
+        active = events.entry_dt.le(day) & events.remove_dt.gt(day)
+        advance = events.start_date.gt(day) & events.ann_dt.between(1, day)
+        other = events.change_reason.isin(['终止上市', '暂停上市', '退市整理期', 'PT', '高风险警示'])
+        extra = events.loc[active & (advance | other)]
+        recover = self._st_del
+        cleared = recover.loc[recover.entry_dt.le(day) & recover.remove_dt.gt(day)].groupby('secid').entry_dt.max()
+        extra = extra.loc[extra.entry_dt.ge(extra.secid.map(cleared).fillna(-1))]
+        excluded = status.st.fillna(True) | status.secid.isin(extra.secid)
+        return status.loc[excluded, ['secid', 'st']].reset_index(drop=True)
 
     def get_indus(self , date : Base.intDateNone = None):
         """

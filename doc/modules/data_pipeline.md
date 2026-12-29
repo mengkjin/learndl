@@ -661,7 +661,7 @@ range rewrites its dates within the configured window. After correcting the name
 
 Read a session with `DB.load('exposure', 'st', date)`. Each listed SSE, SZSE or BSE security has one row. Use the effective name in `information/change_name` from the later of its start and announcement dates through its inclusive end. ST and *ST names, including historical S and G prefixes, count from one on the first confirmed exchange session. Weekends do not add days. Suspension does not stop the exchange calendar. Consecutive ST renames continue the count, normal sessions have zero, and unavailable names leave both fields null. A gap breaks the confirmed run. Partial builds read the earlier history before the requested start. Today's security name is never projected backward.
 
-This table serves [optional fit filtering](../workflows/training_run.md#fit-st-filter). The portfolio `INFO.get_st` rule independently includes advance risk announcements and other abnormal statuses.
+This table serves [optional fit filtering](../workflows/training_run.md#fit-st-filter). Universe, MicroCap_400 and CNE5 use `INFO.get_data_exclusions` for effective ST and independent risk events including advance notices. Unknown names are excluded from eligibility while their ST fields remain null. Portfolio callers retain the existing `INFO.get_st` rule. The [historical repair](../workflows/st_repair_plan.md) runs before financial v4 and verifies the frozen ST inputs for its risk stage.
 
 The continuous maintenance job `alpha158_backfill` builds the first history from 20100101 on each server. See the [MASTER backfill guide](master.md#alpha158-日更与首次回补) for the standalone script, parallel batches, overwrite bounds after corrections and temporary disk usage.
 

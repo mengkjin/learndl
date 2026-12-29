@@ -10,7 +10,7 @@ from src.proj import DB , CALENDAR , Save , Load , Base , Dates
 from .portfolio import Portfolio
 from .benchmark import Benchmark
 
-__all__ = ['Universe']
+__all__ = ['Universe', 'UniverseExclusions']
 
 class Universe:
     """
@@ -49,8 +49,9 @@ class Universe:
         if not dfs:
             return pd.DataFrame(columns = ['date' , 'secid' , 'weight'])
         df = pd.concat(dfs, ignore_index=True)
+        requested = set(exclusions.split('_'))
         for exclusion in UniverseExclusions.get_possible_exclusions():
-            if exclusion not in exclusions or exclusion not in df.columns:
+            if exclusion not in requested or exclusion not in df.columns:
                 continue
             df = df.query(f'~{exclusion}').reset_index(drop = True)
         df['weight'] = 1.0 / df.groupby('date')['secid'].transform('size')
@@ -233,7 +234,7 @@ class UniverseExclusions:
         """
         Suspended or ST stocks
         """
-        st = DATAVENDOR.INFO.get_st(date)
+        st = DATAVENDOR.INFO.get_data_exclusions(date)
         if st.empty:
             return np.array([])
         return st['secid'].to_numpy()

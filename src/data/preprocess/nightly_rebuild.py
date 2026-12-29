@@ -19,7 +19,7 @@ from typing import Protocol
 import numpy as np
 
 from src.data.preprocess.core import FactorPreProcessor
-from src.data.preprocess.processors import PrePros
+from src.data.preprocess.processors import PrePros, PrePro_market
 from src.data.util import DataBlock
 from src.proj import Base, Dates, Logger, Save
 from src.proj.db.io.mmap import ArrayMemoryMap, ArrayMeta
@@ -417,6 +417,9 @@ def rebuild_block(job, revision: str, frame: Base.lit.DataBlockTimeFrame, key: s
     hooks.checkpoint(f'{item}/publish')
     with DataBlock.preprocess_lock(key, frame):
         original = DataBlock.path_preprocess(key, frame)
+        if isinstance(processor, PrePro_market) and not processor.repair_source_current():
+            job.block_wait_reason = f'{item} source or published panel changed while preparing repair'
+            return False
         if published and (not canonical.is_dir() or receipt != {'inode': canonical.stat().st_ino}):
             return False
         if repair_bounds is not None and _identity(original) != live_identity:

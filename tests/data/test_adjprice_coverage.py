@@ -266,7 +266,7 @@ class AdjpriceCoverageTest(unittest.TestCase):
         valuation = pd.DataFrame({'secid': ids, 'free_share': 1., 'close': [10., 20., 30., 40., 1., 2., 3.]})
         with (patch.object(custom_index.DATAVENDOR.TRADE, 'get_val', return_value=valuation),
               patch.object(custom_index.DATAVENDOR.INFO, 'get_desc', return_value=pd.DataFrame({'secid': ids[:4]})) as desc,
-              patch.object(custom_index.DATAVENDOR.INFO, 'get_st', return_value=pd.DataFrame({'secid': []}))):
+              patch.object(custom_index.DATAVENDOR.INFO, 'get_data_exclusions', return_value=pd.DataFrame({'secid': []}))):
             weights = custom_index.MicroCap_400().rebalance_portfolio(20261029)
         self.assertEqual(weights.secid.tolist(), [1, 2])
         self.assertEqual(desc.call_args.kwargs['exchange'], ['SZSE', 'SSE'])

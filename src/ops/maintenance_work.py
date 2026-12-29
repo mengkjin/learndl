@@ -1,7 +1,7 @@
 """Track maintenance worklist outcomes and publish deduplicated notifications."""
 from __future__ import annotations
 
-__all__ = ['Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs',
+__all__ = ['StageContract', 'Job', 'ready', 'finish_empty', 'failure', 'deliver', 'run_continuous', 'run_work', 'nightly_jobs',
            'nightly_idle', 'timeout', 'reconcile_continuous', 'continuous_wait_reason']
 
 from collections.abc import Callable
@@ -127,7 +127,9 @@ def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
     replay = next((job for job in jobs if job.key == JOB_KEY), None)
     exclusive = resumed = False
-    if replay and replay.identity not in done and set(replay.after) <= done:
+    # An explicit v4 focus also covers its ST prerequisite. Keep unrelated
+    # backfills parked during a repair retry without starving the repair itself.
+    if replay and replay.identity not in done and set(replay.after) - done <= {'st_history'}:
         from src.proj import PATH
 
         root = PATH.lc_machine / 'financial_version_replays' / 'v4'
@@ -136,12 +138,12 @@ def _remaining(jobs, states):
         resumed = exclusive and not (root / 'paused.json').exists()
 
     def retry_at(job):
-        if exclusive and job.key != JOB_KEY:
+        if exclusive and job.key != JOB_KEY and job.identity != 'st_history':
             return float('inf')
         if not set(job.after) <= done:
             return float('inf')
         status, detail, retry = states.get(job.key, ('', '', 0.))
-        if resumed and status == 'paused':
+        if resumed and job.key == JOB_KEY and status == 'paused':
             return 0.
         if job.key == JOB_KEY and status == 'waiting on data' and detail == WAITING_FOR_BASELINE:
             from src.proj import PATH

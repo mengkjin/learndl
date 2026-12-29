@@ -534,6 +534,12 @@
 
 - doc: doc/workflows/st_repair_plan.md
   sources:
+    - src/ops/maintenance_jobs/st_history.py
+    - src/ops/maintenance_jobs/st_universe.py
+    - src/ops/maintenance_jobs/st_microcap.py
+    - src/data/util/st_history.py
+    - src/data/preprocess/processors/market.py
+    - src/ops/maintenance_work.py
     - src/api/pkgs/data_schedule.py
     - src/data/update/schedule.py
     - configs/automation/continuous.yaml

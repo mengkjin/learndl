@@ -61,7 +61,7 @@ class DailyQuoteDependenciesTest(unittest.TestCase):
                 with (patch.object(custom_index.DATAVENDOR.TRADE, 'get_val', return_value=valuation),
                       patch.object(custom_index.DATAVENDOR.TRADE, 'get_trd', return_value=valuation.assign(status=1)),
                       patch.object(info, 'get_desc', return_value=pd.DataFrame({'secid': secids})) as description,
-                      patch.object(info, 'get_st', return_value=pd.DataFrame({'secid': secids[:st_count]}))):
+                      patch.object(info, 'get_data_exclusions', return_value=pd.DataFrame({'secid': secids[:st_count]}))):
                     weights = custom_index.MicroCap_400().rebalance_portfolio(20041231)
                 count = min(400, population // 2, population - st_count)
                 self.assertEqual(len(weights), count)
@@ -78,7 +78,7 @@ class DailyQuoteDependenciesTest(unittest.TestCase):
         with (patch.object(custom_index.DATAVENDOR.TRADE, 'get_val', return_value=valuation),
               patch.object(custom_index.DATAVENDOR.TRADE, 'get_trd', return_value=trading) as quotes,
               patch.object(custom_index.DATAVENDOR.INFO, 'get_desc', return_value=pd.DataFrame({'secid': secids})),
-              patch.object(custom_index.DATAVENDOR.INFO, 'get_st', return_value=pd.DataFrame({'secid': []}))):
+              patch.object(custom_index.DATAVENDOR.INFO, 'get_data_exclusions', return_value=pd.DataFrame({'secid': []}))):
             weights = custom_index.MicroCap_400().rebalance_portfolio(20041231)
         np.testing.assert_array_equal(weights.secid, [1, 2, 3])
         quotes.assert_not_called()

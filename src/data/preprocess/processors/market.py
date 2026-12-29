@@ -4,11 +4,18 @@ from __future__ import annotations
 __all__ = [
     'PrePro_market',
 ]
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 import pandas as pd
 from src.proj import DB, CALENDAR, Base
 from src.data.util import DataBlock
 from ..core import MicellaneousPreProcessor
+
+_repair: ContextVar[tuple[DataBlock, Callable[[], bool]] | None] = ContextVar('market_repair', default=None)
+
 
 class PrePro_market(MicellaneousPreProcessor):
     """
@@ -82,6 +89,27 @@ class PrePro_market(MicellaneousPreProcessor):
         z = z.loc[z.index >= start]
         return z.loc[:end] if end else z
 
+    @classmethod
+    def start_date(cls, frame: Base.lit.DataBlockTimeFrame = 'predict') -> int:
+        repair = _repair.get()
+        return int(repair[0].date[0]) if repair is not None else super().start_date(frame)
+
+    @staticmethod
+    @contextmanager
+    def repair_source(block: DataBlock, current: Callable[[], bool]):
+        """Slice an already checked market panel for the checkpointed maintenance writer."""
+        token = _repair.set((block, current))
+        try:
+            yield
+        finally:
+            _repair.reset(token)
+
+    @staticmethod
+    def repair_source_current() -> bool:
+        """Check the source under the publishing lock, after any maintenance pause."""
+        repair = _repair.get()
+        return repair is None or repair[1]()
+
     def pre_process(
         self , start : int | None = None , end : int | None = None , * ,
         secid : Base.alias.SecidType = None ,
@@ -91,6 +119,9 @@ class PrePro_market(MicellaneousPreProcessor):
         end = end or self.load_end
         if start > end:
             return DataBlock()
+
+        if (source := _repair.get()) is not None:
+            return source[0].copy().slice_date(start, end)
 
         load_start = CALENDAR.td(start , -self.CalculationWindow + 1).td
         frames : list[pd.DataFrame] = []

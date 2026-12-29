@@ -127,10 +127,19 @@ tasks:
     after: [financial_replay]
     stages:
       versions: {revision: v1}
+  - id: st_history
+    revision: st_history_v1
+    handler: src.ops.maintenance_jobs.st_history:run
+    stages:
+      status: {revision: v1}
+      universe: {revision: v1, after: [status]}
+      caches: {revision: v1, after: [universe]}
+      microcap: {revision: v1, after: [caches]}
+      market: {revision: v1, after: [microcap]}
   - id: financial_history_replay
     revision: financial_history_replay_v4
     handler: src.ops.financial_version_replay:run_managed
-    after: [financial_versions]
+    after: [financial_versions, st_history]
     stages:
       publication: {revision: v1}
   - id: factorseq_stock_blocks

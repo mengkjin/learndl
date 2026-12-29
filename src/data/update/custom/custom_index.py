@@ -21,7 +21,9 @@ from src.proj import CALENDAR , DB , Load , Save , Base , Dates
 from src.data.loader.data_vendor import DATAVENDOR
 from src.data.update.custom.basic import BasicCustomUpdater
 
-__all__ = ['CustomIndex' , 'CustomIndexUpdater' , 'MicroCap_400']
+__all__ = [
+    'CustomIndex', 'CustomIndexUpdater', 'MicroCap_400', 'CustomIndexMeta', 'CustomIndexName', 'START_DATE', 'DB_SRC',
+]
 
 START_DATE = 20050101
 DB_SRC = 'index_daily_custom'
@@ -188,18 +190,25 @@ class MicroCap_400(CustomIndex):
         first_holdings = CALENDAR.td(first_return, -1).as_int()
         return Dates(first_holdings, CALENDAR.updated())
 
-    def rebalance_portfolio(self , date : int) -> pd.DataFrame:
-        prev_date = CALENDAR.td(date , -1)
-        prev_val = DATAVENDOR.TRADE.get_val(prev_date)
-        df = pd.DataFrame({'secid' : prev_val['secid'] , 'free_cap' : prev_val['free_share'] * prev_val['close']})
-        pool = DATAVENDOR.INFO.get_desc(prev_date , exchange = ['SZSE', 'SSE'] , set_index=False)['secid']
-        st_stocks = DATAVENDOR.INFO.get_st(prev_date)['secid']
+    @staticmethod
+    def selection_inputs(signal_date: int) -> tuple[pd.DataFrame, int]:
+        """Keep the same quoted, listed population for controlled exclusion comparisons."""
+        valuation = DATAVENDOR.TRADE.get_val(signal_date)
+        pool = DATAVENDOR.INFO.get_desc(signal_date, exchange=['SZSE', 'SSE'], set_index=False)['secid']
+        quotes = pd.DataFrame({'secid': valuation['secid'], 'free_cap': valuation['free_share'] * valuation['close']})
         # Count the listed SSE/SZSE universe before excluding ST constituents.
-        # Floor odd counts so the index never exceeds half of that universe.
-        count = min(400, pool.nunique() // 2)
-        df = df[df['secid'].isin(pool) & ~df['secid'].isin(st_stocks)].sort_values('free_cap' , ascending=True).\
-            head(count).reset_index(drop=True).drop(columns=['free_cap'])
-        if df.empty:
-            raise ValueError(f'Cannot build {self.index_name} holdings at {date}: no eligible constituents')
-        df['weight'] = 1 / len(df)
-        return df
+        return quotes.loc[quotes.secid.isin(pool)], min(400, pool.nunique() // 2)
+
+    @staticmethod
+    def select_portfolio(quotes: pd.DataFrame, count: int, excluded: pd.Series, date: int) -> pd.DataFrame:
+        """Rank after exclusion to retain the existing tie ordering and equal weights."""
+        selected = quotes.loc[~quotes.secid.isin(excluded)].sort_values('free_cap').head(count)
+        if selected.empty:
+            raise ValueError(f'Cannot build microcap_400 holdings at {date}: no eligible constituents')
+        return selected[['secid']].reset_index(drop=True).assign(weight=1 / len(selected))
+
+    def rebalance_portfolio(self, date: int) -> pd.DataFrame:
+        signal_date = CALENDAR.td(date, -1).as_int()
+        quotes, count = self.selection_inputs(signal_date)
+        excluded = DATAVENDOR.INFO.get_data_exclusions(signal_date)['secid']
+        return self.select_portfolio(quotes, count, excluded, date)
