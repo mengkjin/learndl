@@ -64,7 +64,7 @@ def _move(source: Path, target: Path) -> None:
 
 
 def _configuration_updates(target: Path, name: str) -> list[tuple[Path, bytes]]:
-    from src.res.model.runtime.core.basic import parse_model_input
+    from src.res.model.core.basic import parse_model_input
 
     clean_name = parse_model_input(name)['model_clean_name']
     updates = []
@@ -114,7 +114,7 @@ def _finish_cleanup(context, packed, identity):
 
 
 def _plan(context, request, packed, *, retry=False):
-    from src.res.model.runtime.core.model_path import ModelPath, source_models
+    from src.res.model.core.model_path import ModelPath, source_models
 
     if request.get('prior_ticket') != (packed['id'] if packed else None):
         raise ValueError('Server build state changed. Review a new ticket.')

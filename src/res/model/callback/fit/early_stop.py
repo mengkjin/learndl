@@ -6,10 +6,10 @@ import numpy as np
 from typing import Literal , TypeAlias
 
 from src.proj.bases import FittingEventType
-from src.res.model.runtime.trainer.status import EpochRecord
-from src.res.model.runtime import BaseCallBack
+from src.res.model.training.status import EpochRecord
+from src.res.model.training.base_callback import BaseCallBack
 
-__all__ = ['EarlyStoppage']
+__all__ = ['EarlyStoppage', 'arr_plateau', 'arr_peaked', 'arr_converge']
 
 def arr_plateau(arr , n : int , eps = 0.) -> bool:
     """Last n element of arr are all smaller than the previous one"""

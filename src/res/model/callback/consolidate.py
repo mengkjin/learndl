@@ -2,17 +2,19 @@
 Consolidate all callbacks into one
 """
 from __future__ import annotations
-import inspect , itertools
+import itertools
 from collections.abc import Callable
 
 from src.proj import Proj , Base
-from src.res.model.runtime import BaseCallBack , BaseTrainer , ModelConfig
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.training.base_trainer import BaseTrainer
+from src.res.model.config.config import ModelConfig
 from . import monitor, fit, test, specific
 
 VbLevelCallback = Proj.vb.get('callback')
 CallbackModules = frozenset([fit , monitor , test])
 
-__all__ = ['ConsolidateCallBack']
+__all__ = ['ConsolidateCallBack', 'VbLevelCallback', 'CallbackModules']
 
 class ConsolidateCallBack(BaseCallBack):
     """consolidate all callbacks into one"""
@@ -102,18 +104,14 @@ class ConsolidateCallBack(BaseCallBack):
         return callbacks
 
     @classmethod
-    def _get_callback_classes(cls) -> dict[str,type[BaseCallBack]]:
-        if not hasattr(cls , '_callback_classes'):
-            cbs = {}
-            for cb_mod in CallbackModules:
-                for name , obj in inspect.getmembers(cb_mod , lambda x: inspect.isclass(x) and issubclass(x , BaseCallBack)):
-                    if obj is BaseCallBack:
-                        continue
-                    assert name not in cbs , f'{name} is defined in {cb_mod} and {cbs[name].__module__}'
-                    cbs[name] = obj
-            cls._callback_classes = cbs
-        return cls._callback_classes
-    
-    @classmethod
-    def get_callback_class(cls , cb_name : str) -> type[BaseCallBack]:
-        return cls._get_callback_classes()[cb_name]
+    def get_callback_class(cls, cb_name: str) -> type[BaseCallBack]:
+        """Look up an exported callback without importing unrelated fit or test code."""
+        owners = [module for module in CallbackModules if cb_name in module.__all__]
+        if not owners:
+            raise KeyError(cb_name)
+        if len(owners) > 1:
+            raise ValueError(f'Duplicate callback {cb_name} in {[m.__name__ for m in owners]}')
+        candidate = getattr(owners[0], cb_name)
+        if not isinstance(candidate, type) or not issubclass(candidate, BaseCallBack):
+            raise KeyError(cb_name)
+        return candidate

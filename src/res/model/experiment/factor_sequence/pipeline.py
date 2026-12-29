@@ -26,7 +26,8 @@ import sys
 import numpy as np
 import pandas as pd
 from src.data.preprocess.factor_sequence.bundle import build, load, audit, write_json, file_digest
-from src.data.preprocess.factor_sequence.schema import BuildConfig, KEYS
+from src.data.preprocess.factor_sequence.schema import BuildConfig
+from src.res.model.config.factor_sequence.parameters import train_overrides, variants
 
 
 def purged_split(dates, ends, train=252, valid=63, test=63, warmup=239):
@@ -102,34 +103,6 @@ def available_splits(dataset, start, end=None):
             'latest_mature_label':int(dates[last]),'folds':folds}
 
 
-def train_overrides(dataset, name, model, split, model_date, research=False, seed=17):
-    return {
-        'model.name':name, 'model.module':model, 'model.labels':['std_lag1_10'],
-        'model.beg_date':int(model_date), 'model.end_date':split['test'][-1],
-        'model.interval':100000, 'model.window':400, 'model.submodels':['best'],
-        'input.type':'data', 'input.data.types':'+'.join(KEYS),
-        'input.factor_sequence.dataset':str(Path(dataset).resolve()),
-        'input.sequence.lens':{'factorseq':60,'factorperf':120,'factormarket':120},
-        'input.sequence.steps':dict.fromkeys(KEYS,1),
-        'input.verify.x.max_nan_ratio':0.,
-        'train.max_epoch':30 if research else 3, 'train.fitting_step':1,
-        'train.skip_horizon':0,  # exact purged date lists below supersede blanket gap
-        'train.dataloader.sample_method':'sequential',
-        'train.dataloader.train_ratio':.8, 'train.dataloader.purge_horizon':11,
-        'train.factor_sequence.train_dates':split['train'],
-        'train.factor_sequence.valid_dates':split['valid'],
-        'train.criterion.loss':{'mse':{}},
-        'train.criterion.accuracy':{'spearman':{'which_output':[0],'which_label':[0]}},
-        'train.criterion.weight':{'fit':'equal','test':'equal'},
-        'model.special.global2top':False, 'train.trainer.optimizer':{'name':'Adam','param':{}},
-        'train.trainer.learn_rate':{'base':.001,'transfer_multiplier':{}},
-        'train.trainer.scheduler':{'name':'step','param':{'step_size':1000,'gamma':1.}},
-        'env.random_seed':seed, 'env.short_test':False, 'env.mem_storage':False,
-        'train.callbacks':['StatusLogger','SummaryWriter','BasicTestResult','EarlyStoppage','CallbackTimer'],
-        'callbacks.EarlyStoppage':{'peak_patience':5 if research else 100,'converge_patience':100},
-    }
-
-
 def read_predictions(model_path):
     paths=sorted((Path(model_path)/'snapshot'/'pred_recorder'/'preds').glob('*.feather'))
     if not paths:
@@ -150,9 +123,8 @@ def smoke(dataset, folder, research=False, ablations=False, test_start=None, tes
     from src.proj import CALENDAR, Save
     from src.data.util import DataBlock
     from src.data import DATAVENDOR
-    from src.res.model.model_module.application.trainer import ModelTrainer
+    from src.res.model.training.trainer import ModelTrainer
     from src.res.algo.nn.model.factor_sequence import CATALOG
-    from .schedule_training import variants
     if training_email:
         raise ValueError('Per-fold email is retired; use the ordinary schedule suite for model-level mail')
     manifest=load(dataset)
@@ -211,7 +183,7 @@ def smoke(dataset, folder, research=False, ablations=False, test_start=None, tes
                   'manifest_sha256':file_digest(Path(dataset)/'manifest.json')}
     from src.proj import PATH
     provenance['training_data_code']={str(path.relative_to(PATH.main)):file_digest(path)
-        for path in (PATH.main/'src/res/model/runtime/data').glob('*.py')}
+        for path in (PATH.main/'src/res/model/data').glob('*.py')}
     for model, extra in candidates:
         for seed in ((17,29,43) if research else (17,)):
             suffix='_'.join(extra) if extra else 'full'

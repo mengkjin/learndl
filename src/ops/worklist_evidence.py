@@ -68,7 +68,7 @@ def _time(value: str) -> float:
 
 
 def _check_run(run: dict, ref: str, source: dict, saved: dict, props: dict) -> None:
-    from src.res.model.runtime.model_properties import has_completed_fit
+    from src.res.model.lifecycle.model_properties import has_completed_fit
 
     rid = run['run_id']
     _require(run['status'] == 'success' and run['short_test'] is False and
@@ -102,10 +102,10 @@ def _check_run(run: dict, ref: str, source: dict, saved: dict, props: dict) -> N
 def _evidence(row: Member, ref: str, saved: dict, options: dict) -> None:
     from src.proj import PATH
     from src.proj.env.schedules import find_schedule_path
-    from src.res.model.runtime.core.model_path import ModelPath
-    from src.res.model.runtime.model_update import update_paused
-    from src.res.model.runtime.schedule_output import validate_model_source
-    from src.res.model.runtime.training_history import file_revision
+    from src.res.model.core.model_path import ModelPath
+    from src.res.model.workflow.model_update import update_paused
+    from src.res.model.config.schedule_output import validate_model_source
+    from src.res.model.lifecycle.training_history import file_revision
     from src.res.model.workflow.model_management.policy import check_restore
     from src.shared.file_ops import real_tree
     from src.shared.model_provenance import metadata_path, read_properties, validate_build
@@ -148,7 +148,7 @@ def _evidence(row: Member, ref: str, saved: dict, options: dict) -> None:
 
 def _signature(doc: dict) -> tuple[str, str]:
     from src.proj.env.schedules import find_schedule_path, schedule_source
-    from src.res.model.runtime.training_history import file_revision
+    from src.res.model.lifecycle.training_history import file_revision
 
     def identity(rev: dict) -> tuple:
         return rev['git_commit'], rev['sha256']

@@ -5,16 +5,21 @@ Use `ModelAPI.schedule_model` for named runs and `ModelAPI.train_model` for dire
 ## Configuration and inputs
 
 - Use an active example under `configs/schedule/current/`. Schedule names are resolved by `src/proj/env/schedules.py`, and overrides are combined with the training framework settings under `configs/model/` and algorithm settings under `configs/algo/nn/`.
-- `ModelConfig` in `src/res/model/runtime/config/config.py` owns the model configuration and lifecycle setup. Its sibling modules handle schedule selection, parameter precedence, algorithm settings and architecture validation. Use the current `model.module`, label and `input` keys from a matching schedule. Keep label availability and input windows aligned to the prediction date.
-- `src/res/model/runtime/data/module_data.py` loads and aligns input blocks and labels. `src/res/model/runtime/data/data_module.py` prepares training data and batches. Batch contracts live in `src/res/model/runtime/core/batch.py`.
+- `ModelConfig` in `src/res/model/config/config.py` owns the model configuration and lifecycle setup. Its sibling modules handle schedule selection, parameter precedence, algorithm settings and architecture validation. Use the current `model.module`, label and `input` keys from a matching schedule. Keep label availability and input windows aligned to the prediction date.
+- `src/res/model/data/module_data.py` loads and aligns input blocks and labels. `src/res/model/data/data_module.py` prepares training data and batches. Batch contracts live in `src/res/model/core/batch.py`.
 
 ## Architecture and lifecycle
 
 - Neural models live under `src/res/algo/nn/model/`. For a new architecture, implement `BaseNNModel.forward_tensor(x, **kwargs)`, then add its public name and constructor path to [the registry](../../src/res/algo/registry.py). The base class adapts `BatchInput` and unpacked tensors to this method.
 - `AlgoModule.available_modules_str()` and the keys of `AlgoModule.available_modules()` use the registry metadata. Looking up a constructor loads its implementation and checks that the class is concrete. Use `AlgoModule` or `ModelAPI` to create models.
-- `src/res/model/model_module/application/trainer.py` implements `ModelTrainer`. Training and evaluation callbacks live under `src/res/model/callback/`. The configured lifecycle governs dates, stage, checkpoints and evaluation.
-- `src/res/model/runtime/core/model_path.py` resolves named builds and artifact paths. For checkpoint selection, exploratory training and production promotion, consult `configs/strategy/MODEL_LIFECYCLE.md`.
+- `src/res/model/training/trainer.py` implements `ModelTrainer`. Training and evaluation callbacks live under `src/res/model/callback/`. The configured lifecycle governs dates, stage, checkpoints and evaluation.
+- `src/res/model/core/model_path.py` resolves named builds and artifact paths. For checkpoint selection, exploratory training and production promotion, consult `configs/strategy/MODEL_LIFECYCLE.md`.
 - Use the model comparison guide at `src/res/model/analytic/compare/README.md` to compare existing reports and optional prediction or hidden representations.
+
+Use [model package boundaries](../architecture.md#模型分包) for new imports.
+Declare a new general callback in the lazy exports of `callback/fit`, `callback/monitor` or
+`callback/test`. The registry resolves the selected name and rejects ambiguous names.
+Model-specific hooks remain in `callback/specific`.
 
 ## Model-defined training phases
 

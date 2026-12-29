@@ -1,19 +1,16 @@
-"""Names of separately evaluated scores produced by each trained checkpoint."""
+"""Compatibility alias for src.res.model.prediction.prediction_scores."""
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from src.res.model.runtime.config import ModelConfig
+    from src.res.model.prediction.prediction_scores import (
+        evaluation_score_names as evaluation_score_names,
+    )
+
+from src.res.model.prediction import prediction_scores as _implementation
 
 __all__ = ['evaluation_score_names']
 
-
-def evaluation_score_names(config: ModelConfig) -> list[str]:
-    """Include the decomposed ASTGNN's stock-only score without adding a weight node."""
-    names = config.submodels
-    if getattr(config, 'model_module', None) == 'astgnn_base' and all(
-        member.get('variant') == 'decomposed' for member in config.model_param
-    ):
-        return [*names, *(f'{name}_stock' for name in names)]
-    return names
+sys.modules[__name__] = _implementation

@@ -1,28 +1,16 @@
-"""
-Data callbacks for the data module
-"""
+"""Compatibility alias for src.res.model.data.data_callback."""
 from __future__ import annotations
 
-from collections import defaultdict
-from typing import Callable
+import sys
+from typing import TYPE_CHECKING
 
-from src.res.model.runtime.core import BatchInput
+if TYPE_CHECKING:
+    from src.res.model.data.data_callback import (
+        DataCallbacks as DataCallbacks,
+    )
+
+from src.res.model.data import data_callback as _implementation
 
 __all__ = ['DataCallbacks']
 
-class DataCallbacks:
-    """callbacks for data module"""
-    def __init__(self):
-        self.callbacks = defaultdict(list)
-    def register_callbacks(self , hook_name : str , *callbacks : Callable):
-        assert hook_name in ['on_before_batch_transfer' , 'on_after_batch_transfer'] , hook_name
-        for callback in callbacks:
-            self.callbacks[hook_name].append(callback)
-    def on_before_batch_transfer(self , batch : BatchInput) -> BatchInput: 
-        for callback in self.callbacks['on_before_batch_transfer']:
-            batch = callback(batch)
-        return batch
-    def on_after_batch_transfer(self , batch : BatchInput) -> BatchInput: 
-        for callback in self.callbacks['on_after_batch_transfer']:
-            batch = callback(batch)
-        return batch
+sys.modules[__name__] = _implementation

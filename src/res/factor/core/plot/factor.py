@@ -11,7 +11,7 @@ from src.proj.util.functional.plot import (
     set_xaxis , set_yaxis , sns_lineplot , sns_barplot
 )
 
-from .plot_basic import PlotDfFigIterator
+from src.res.portfolio.analytics.plot.plot_basic import PlotDfFigIterator
 
 __all__ = ['Plotter']
 

@@ -11,7 +11,7 @@ from src.ops.artifact_exchange.model_metadata import read_inventory
 from src.shared.file_ops import real_tree
 from src.shared.model_provenance import PROPERTY_FILE, read_properties
 
-__all__ = ['describe_models', 'describe_html_logs', 'html_log_run']
+__all__ = ['describe_models', 'describe_html_logs', 'html_log_run', 'HTML_LOG', 'HTML_TITLE', 'PHASE_LOGS', 'versions']
 
 HTML_LOG = re.compile(r'([0-9a-f]{32})(?:\.legacy-[0-9a-f]{64})?\.html')
 HTML_TITLE = re.compile(r'<title\b[^>]*>(.*?)</title>', re.IGNORECASE | re.DOTALL)
@@ -136,7 +136,7 @@ def versions(rows):
 
 
 def _describe_builds(rows, identifier):
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.lifecycle.manager import ModelLifecycle
     registered = ModelLifecycle.production_names()
     groups = defaultdict(list)
     for row in rows:

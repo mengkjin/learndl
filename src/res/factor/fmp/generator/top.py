@@ -1,33 +1,16 @@
-"""
-Top portfolio creator for Factor Model Portfolio
-"""
+"""Supply default factor signals to the portfolio generator."""
 from __future__ import annotations
 
-from src.proj import Const , Base
-from src.proj.bases import TestType
-from src.res.factor.fmp.generator.basic import BasicCreatorConfig, BasicPortfolioCreator, _DefaultValue
+from src.res.portfolio.construction.generator import top
+from src.res.portfolio.construction.generator.top import test_type
+from .basic import BasicCreatorConfig, BasicPortfolioCreator
 
-test_type = TestType.TOP
+__all__ = ['TopStocksPortfolioCreatorConfig', 'TopStocksPortfolioCreator', 'test_type']
 
-__all__ = ['TopStocksPortfolioCreatorConfig' , 'TopStocksPortfolioCreator']
 
-class TopStocksPortfolioCreatorConfig(BasicCreatorConfig):
-    """
-    Config for PortfolioGenerator (Top Portfolio Generator)
-    kwargs:
-        no additioanl kwargs
-    """
-    slots = ['n_best' , 'screener' , 'screen_ratio' , 'turn_control' , 'buffer_zone' , 'no_zone' , 'indus_control']
-    def __init__(
-        self , 
-        n_best : int | _DefaultValue = _DefaultValue.CONFIG ,
-        sorter : Base.SELF = 'self' ,
-        **kwargs
-    ):
-        resolved = Const.Factor.FMP.creator[test_type.value]['n_best'] if isinstance(n_best, _DefaultValue) else n_best
-        super().__init__(n_best = resolved , sorter = 'self' , **kwargs)
+class TopStocksPortfolioCreatorConfig(top.TopStocksPortfolioCreatorConfig, BasicCreatorConfig):
+    """Resolve named signals using the factor source."""
 
-class TopStocksPortfolioCreator(BasicPortfolioCreator):
-    def setup(self , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 'max' , **kwargs):
-        self.conf = TopStocksPortfolioCreatorConfig.init_from(indent = indent , vb_level = vb_level , **kwargs)
-        return self
+
+class TopStocksPortfolioCreator(top.TopStocksPortfolioCreator, BasicPortfolioCreator):
+    config_type = TopStocksPortfolioCreatorConfig

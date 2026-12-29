@@ -6,12 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from src.proj import Load
-from src.proj.db.basic import TAR_SUFFIXES
-from src.proj.db.io.dataframe import dfIOHandler
 from src.shared.model_report import is_report_snapshot
 
-__all__ = ['AutomaticReader', 'ReadResult']
+__all__ = ['AutomaticReader', 'ReadResult', 'ReadMode']
 
 ReadMode = Literal['text', 'object']
 
@@ -56,6 +53,7 @@ class AutomaticReader:
             return self._read_dataframe(path, loader='parquet')
         if suffix in {'.pt', '.pth'}:
             return self._read_torch(path)
+        from src.proj.db.basic import TAR_SUFFIXES
         if any(name.endswith(tar_suffix) for tar_suffix in TAR_SUFFIXES):
             return self._read_tar(path)
         if suffix in self.TEXT_SUFFIXES or self._looks_like_text(path):
@@ -100,10 +98,13 @@ class AutomaticReader:
         return ReadResult(mode='text', path=path, payload=None, summary=summary)
 
     def _read_dataframe(self, path: Path, *, loader: str) -> ReadResult:
+        from src.proj import Load
+
         if loader == 'feather' and is_report_snapshot(path):
             import pandas as pd
             obj = pd.read_feather(path)
         elif loader == 'parquet':
+            from src.proj.db.io.dataframe import dfIOHandler
             obj = dfIOHandler.load_pandas(path, missing_ok=False)
         else:
             obj = Load.df(path)
@@ -111,6 +112,8 @@ class AutomaticReader:
         return ReadResult(mode='object', path=path, payload=obj, summary=summary)
 
     def _read_torch(self, path: Path) -> ReadResult:
+        from src.proj import Load
+
         try:
             obj = Load.torch(path, weights_only=True)
         except Exception as exc:
@@ -122,12 +125,16 @@ class AutomaticReader:
         return ReadResult(mode='object', path=path, payload=obj, summary=summary)
 
     def _read_tar(self, path: Path) -> ReadResult:
+        from src.proj import Load
+
         obj = Load.dfs(path)
         keys = list(obj.keys()) if isinstance(obj, dict) else []
         summary = self._object_summary(obj, path, extra=f'keys={keys[:10]}')
         return ReadResult(mode='object', path=path, payload=obj, summary=summary)
 
     def _read_mmap(self, path: Path) -> ReadResult:
+        from src.proj import Load
+
         obj = Load.mmap(path, values=True, index=True)
         extra_parts: list[str] = []
         if isinstance(obj, dict):

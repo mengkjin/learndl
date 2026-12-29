@@ -17,7 +17,7 @@ import yaml
 
 from .context_diagnostics import residual_snapshot
 
-__all__ = ["compare_v5", "compare_learning_rate", "main"]
+__all__ = ["compare_v5", "compare_learning_rate", "main", 'CAMPAIGN_FIELDS', 'SOURCES', 'BRANCHES']
 
 CAMPAIGN_FIELDS = (
     "input.factor_sequence.dataset",
@@ -413,7 +413,7 @@ def compare_v5(graph, market, events, output):
 def _fit_detail(root, node):
     report = root / "results/factor_context_v4/fit" / f"{node}.0.json"
     best = json.loads(report.read_text())
-    from src.res.model.runtime.metric.workbooks import EPOCH_KEYS, metric_workbooks, read_epoch_totals
+    from src.res.model.evaluation.metric.workbooks import EPOCH_KEYS, metric_workbooks, read_epoch_totals
 
     path = metric_workbooks(root)[f"model.0.{node}.xlsx"]
     with pd.ExcelFile(path, engine="openpyxl") as book:
@@ -444,7 +444,7 @@ def _fit_detail(root, node):
 
 
 def compare_learning_rate(graph, probe, output):
-    from src.res.model.experiment.factor_sequence.repaired_schedule import (
+    from src.res.model.config.factor_sequence.repaired_schedule import (
         GRAPH_LR_PROBE_NODES,
     )
 

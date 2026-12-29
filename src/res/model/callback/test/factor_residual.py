@@ -9,7 +9,7 @@ import time
 import pandas as pd
 import torch
 from src.proj.db.io.dataframe import dfIOHandler
-from src.res.model.runtime import BaseCallBack
+from src.res.model.training.base_callback import BaseCallBack
 
 __all__ = ["FactorResidualDiagnostics"]
 

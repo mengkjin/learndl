@@ -8,12 +8,13 @@ import pandas as pd
 import statsmodels.api as sm
 
 from dataclasses import dataclass
+from threading import RLock
 from typing import TYPE_CHECKING , Any , ClassVar , Literal , TypeAlias
 
 from src.proj import DB , Const , Proj , Dates , Base
 from src.data import BlockLoader , FrameLoader , DATAVENDOR
 
-from src.res.general_model import GeneralModel
+from src.res.core.dated import DatedModel
 
 if TYPE_CHECKING:
     from src.res.portfolio.port import Port
@@ -151,10 +152,13 @@ class Rmodel:
                 new_df = new_df.fillna(new_df)
         return new_df
 
-class RiskModel(GeneralModel):
+class RiskModel(DatedModel[Rmodel]):
     """
     risk model instance for multiple days
     """
+    # F, C and S can cost several MB per date. Bound the process-wide working set.
+    CACHE_DAYS = 32
+    _lock = RLock()
     _instance_dict : dict = {}
     _singleton_names = ['cne5']
 
@@ -170,8 +174,8 @@ class RiskModel(GeneralModel):
 
     def __init__(self , model_name = 'cne5') -> None:
         self.name = model_name
-        if not getattr(self , 'models' , None):
-            self.models : dict[int,Rmodel] = {}
+        if not hasattr(self, 'models'):
+            super().__init__(model_name)
             self.init_loaders()
 
     def init_loaders(self):
@@ -183,13 +187,35 @@ class RiskModel(GeneralModel):
         self.S_loader = BlockLoader('models' , 'tushare_cne5_spec')
 
     def append(self , model : Rmodel , override = False):
-        return super().append(model , override)
+        with self._lock:
+            super().append(model, override)
+            while len(self.models) > self.CACHE_DAYS:
+                del self.models[next(iter(self.models))]
+        return self
+
+    def load_models(self, dates: Base.alias.DateType = None, start: int = -1, end: int = -1):
+        """Warm at most one cache window. Further dates load on demand."""
+        with self._lock:
+            selected = self._preload_dates(dates, start, end)
+            for date in selected[:self.CACHE_DAYS]:
+                if date in self.models:
+                    self.models[date] = self.models.pop(date)
+                else:
+                    self._load(date)
+        return self
+
     def available_dates(self) -> Dates:
         return DB.dates('models' , 'tushare_cne5_exp')
     def get(self , date : int , closest = True) -> Rmodel:
-        model = super().get(date , closest)
-        assert isinstance(model , Rmodel) , f'rmodel at {date} does not exists!'
-        return model
+        with self._lock:
+            model = super().get(date, closest)
+            assert isinstance(model, Rmodel), f'rmodel at {date} does not exist!'
+            # Keep recently used dates when multiple portfolios share the cache.
+            self.models[model.date] = self.models.pop(model.date)
+            return model
+
+    def get_model(self, date: int, closest=True) -> Rmodel:
+        return self.get(date, closest)
     def load_day_model(self , date : int):
         with Proj.silence:
             F = self.F_loader.load(date , date)

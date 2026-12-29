@@ -12,7 +12,7 @@ import math
 
 from src.proj import Logger , Const
 
-__all__ = ['TemporalFusionTransformer']
+__all__ = ['TemporalFusionTransformer', 'GatedResidualNetwork', 'VariableSelectionNetwork', 'MultiHeadAttentionNew']
 
 class GatedResidualNetwork(nn.Module):
     """Gated Residual Network (GRN) building block for TFT.
@@ -452,7 +452,7 @@ class TemporalFusionTransformer(nn.Module):
 
 
 if __name__ == '__main__' :
-    from src.res.model.runtime import get_realistic_batch_data
+    from src.res.model.data.application import get_realistic_batch_data
     batch_input = get_realistic_batch_data('day+style+indus')
 
     rau = TemporalFusionTransformer(indus_embed=True)

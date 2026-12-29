@@ -8,12 +8,13 @@
 | `src/proj/` | 机器配置、项目路径、交易日历、数据库、日志和锁 |
 | `src/data/` | 下载、标准化、质量与维护、预处理及数据容器 |
 | `src/data/transform/` | 基础行情与证券状态加工，包括 ST、复权价、上市参考价、多日 K 线和分钟特征 |
-| `src/res/portfolio/` | 单日持仓、多日组合、基准、账户核算和组合约束 |
+| `src/res/core/` | 按日对象、单日 Alpha 和多日 Alpha 集合 |
+| `src/res/portfolio/` | 持仓、组合、基准、账户、约束，以及通用构建、优化和组合分析 |
 | `src/res/universe/` | 股票池、排除规则及按月准备的股票池快照 |
 | `src/res/risk/` | CNE5 计算、风险模型、分析与归因 |
 | `src/res/derived/` | CNE5、微盘指数、标签和研究特征的更新任务 |
-| `src/res/factor/` | 因子定义、发现、计算、读取、评估和因子组合构建 |
-| `src/res/algo/`、`src/res/model/` | 算法注册及实现、模型工作流和回调。模型运行所需的配置、数据、指标、存储和训练支持位于 `runtime/` |
+| `src/res/factor/` | 因子定义、发现、计算、读取、评估和具名信号解析 |
+| `src/res/algo/`、`src/res/model/` | 算法注册与实现、模型配置、训练、预测、评估与工作流。见[模型分包](#模型分包) |
 | `src/res/gp/`、`src/res/rl_experimental/`、`src/res/trading/` | 分属遗传规划、强化学习研究和交易业务 |
 | `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
 | `src/ops/rollback/` | 跨域数据回滚、重算和验证。调度层管理回滚期间的任务准入 |
@@ -46,14 +47,37 @@
 | `src.data.update.custom.basic` | `src.data.update.basic.BasicCustomUpdater` |
 | `src.data.CustomDataUpdater` | `src.api.pkgs.custom.CustomDataUpdater` |
 | `src.res.factor.core.classes` 中的持仓、组合和基准 | `from src.res.portfolio import Port, Portfolio, Benchmark` |
-| `src.res.factor.core.agency` 中的账户及约束 | `src.res.portfolio`。依赖因子分析的 `PortfolioAccountManager` 留在原处 |
+| `src.res.factor.core.agency` 中的账户及约束 | `src.res.portfolio`。账户管理移入 `src.res.portfolio.analytics.accounts` |
 | `src.res.factor.core.classes.universe` 和 `prepared_universe` | `src.res.universe` |
 | `src.res.factor.risk`、`core.classes.risk_model` 和 `factor.api.RiskModelUpdater` | `src.res.risk` |
-| `src.res.factor.core.classes.general_model` | `src.res.general_model`，供 Alpha 和风险模型复用 |
+| `src.res.factor.core.classes.general_model`、`src.res.general_model` | `src.res.core.dated.DatedModel`，保留 `GeneralModel` 别名 |
+| `src.res.factor.core.classes.alpha_model` 中的 `Amodel`、`AlphaModel` | `src.res.core.alpha` |
+| `src.res.factor.fmp` 中的生成器和优化器 | `src.res.portfolio.construction`、`src.res.portfolio.optimizer`。由 `select_creator` 选择实现 |
+| `src.res.model_names`、`src.res.experiment_instances` | `src.res.model.identity.names`、`src.ops.experiment_instances` |
 | `src.data.loader` 中的因子读取器 | `src.res.factor.loader`，具体加载时解析因子 |
 | 微盘修复、分钟数据下游回放、FactorSeq 手工修复 | `src.ops.maintenance_jobs` 下的 `repair_microcap`、`sec_minute_downstream`、`factor_sequence_repair` |
 
 旧入口保留兼容导出。新增调用直接使用所属领域，避免通过兼容入口绕回上层。原有 FactorSeq 手工修复检查点绑定源码摘要，未完成任务须在原代码版本续跑。财务回放使用独立的 `src.ops.maintenance_jobs.factor_sequence` 入口。
+
+### 按日信号与组合
+
+`res.core` 只承载可复用的日期和信号对象。查询缺日时只回退到不晚于请求日的最近可用日，`closest=False` 要求精确匹配。预加载按可用日期和首尾闭区间取交集，`-1` 表示该端开放。内存 Alpha 集合保留全部输入。风险模型按需读取同一日期的暴露、协方差和特异风险，单例最多缓存最近使用的 32 日。长区间预热仅取首个窗口，余下日期按需读取。`StockFactor.risk_model(load=False)` 只返回单例。
+
+通用构建器接受内存 Alpha，需要解析名称时传入 `alpha_source`。因子入口 `src.res.factor.fmp` 和旧 `PortCreator.select_creator` 保留默认名称解析。交易入口显式传入 `AlphaComponent`。详见[组合生成](../src/res/portfolio/construction/generator_array.md)。`FactorCalculator.FullTest` 兼容入口延迟转发到 [test_stored_factor](../src/api/pkgs/factor.py)，由应用层按已发布日期调用 `ModelAPI.test_factor`。
+
+### 模型分包
+
+| `src/res/model/` 子包 | 主要职责 |
+| --- | --- |
+| `identity`、`core` | 目录枚举、名称和构建身份，以及路径、批次和模型文件类型 |
+| `config`、`data`、`storage` | 配置解析和校验、数据装配、权重与检查点存取 |
+| `training`、`callback` | 训练循环、优化器和按名称装配的回调 |
+| `prediction`、`evaluation`、`analytic` | 预测器、指标与续测回执、报告和横向比较 |
+| `lifecycle`、`workflow`、`experiment` | 构建与恢复、更新与管理、专项实验 |
+
+`runtime`、`model_module` 仅保留旧导入路径。旧叶模块转发到唯一实现，旧检查点反序列化和已有测试桩共享相同类与状态。新增代码使用表中领域或公开接口。CLI 目录选择与训练候选枚举分别保留斜线和 `@` 格式。普通模型目录查询不加载训练库。更新扫描读取配置、清单和评估回执，执行阶段才按需加载训练器。裸名称仍支持按需解析因子。
+
+FactorSeq 冻结配置位于 `config/factor_sequence`，实验入口使用同一套参数。新训练回执记录 `model/data` 的实际源码。历史训练数据回执按[已核对的文件摘要对](../src/res/model/experiment/factor_sequence/resume.py)核验，不能用兼容文件替代实现。完整实验仍须通过原始计划、数据和其他科学源码校验。
 
 ## 第七阶段路径对照
 
@@ -72,7 +96,7 @@
 | `src.api.interactive.util`、`src.api.util.st_frontend` | 研究工作台已退役。脚本参数由 `src.api.cli.script_params` 处理 |
 | `src.data.util.classes` | `src.data.containers` |
 | `src.res.factor.util` | `src.res.factor.core` |
-| `src.res.model.util` | `src.res.model.runtime` |
+| `src.res.model.util` | 先迁至 `src.res.model.runtime`，现按[模型分包](#模型分包)使用各领域入口 |
 | `src.res.trading.util.trade_suggestion` | `src.res.trading.trade_suggestion` |
 | `src.ops.version_autofix` | `src.ops.version_patch` |
 

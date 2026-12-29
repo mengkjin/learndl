@@ -53,7 +53,7 @@ def check_restore(base: Path, fingerprint: str) -> None:
 
 
 def check_production(name: str) -> None:
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.lifecycle.manager import ModelLifecycle
 
     if name in ModelLifecycle.production_names():
         raise ValueError(f'Production configuration references {name}')
@@ -86,7 +86,7 @@ def _worklist():
 
 
 def check_references(name: str, fingerprint: str = '') -> None:
-    from src.res.model.runtime.core.basic import parse_model_input
+    from src.res.model.core.basic import parse_model_input
 
     check_production(name)
     names, builds = _worklist()
@@ -95,7 +95,7 @@ def check_references(name: str, fingerprint: str = '') -> None:
 
 
 def _dependencies():
-    from src.res.model.runtime.model_update_graph import collect_dependencies
+    from src.res.model.workflow.model_update_graph import collect_dependencies
 
     return collect_dependencies(all_models=True)['entries']
 
@@ -130,11 +130,11 @@ def _usage(base: Path):
 
 def catalog(context, state: Path) -> dict:
     """Signed source inventory includes builds that have never received a ticket."""
-    from src.res.model.runtime.core.basic import parse_model_input
-    from src.res.model.runtime.core.model_path import source_models
-    from src.res.model.runtime.lifecycle import ModelLifecycle
-    from src.res.model.runtime.model_properties import has_completed_fit
-    from src.res.model.runtime.model_update import automatic_model_policy, update_paused
+    from src.res.model.core.basic import parse_model_input
+    from src.res.model.core.model_path import source_models
+    from src.res.model.lifecycle.manager import ModelLifecycle
+    from src.res.model.lifecycle.model_properties import has_completed_fit
+    from src.res.model.workflow.model_update import automatic_model_policy, update_paused
 
     production = ModelLifecycle.production_names()
     names, pinned = _worklist()

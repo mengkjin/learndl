@@ -1,7 +1,7 @@
 """Matched TOP50 counterfactuals and supervised portfolio decisions."""
 from __future__ import annotations
 
-__all__ = ['DayMarket', 'Account', 'Ridge', 'Swap', 'HORIZONS', 'intersection', 'replay', 'swap_labels', 'tilt_labels', 'tape_target']
+__all__ = ['DayMarket', 'Account', 'Ridge', 'Swap', 'HORIZONS', 'intersection', 'replay', 'swap_labels', 'tilt_labels', 'tape_target', 'Position']
 
 from dataclasses import dataclass, replace
 from typing import Callable, Literal
@@ -22,7 +22,7 @@ Position = Literal['robust', 'threshold', 'single', 'multi', 'tilt']
 
 def intersection(panel: PanelData) -> PanelData:
     """Construct the T50 intersection without altering the original snapshot."""
-    from src.res.factor.fmp.annual_inputs import AnnualPortfolioInputs
+    from src.res.portfolio.construction.annual_inputs import AnnualPortfolioInputs
 
     eligible = panel.investable.copy()
     required = ['st', 'lowprice', 'bse', 'loser', 'warnst']

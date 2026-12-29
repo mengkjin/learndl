@@ -1,22 +1,20 @@
-"""
-Setup solvers for Factor Model Portfolio
-"""
+"""Compatibility import for src.res.portfolio.optimizer.solver.setup."""
 from __future__ import annotations
 
-__all__ = ['setup_solvers' , 'setup_mosek_lic']
+import sys
+from typing import TYPE_CHECKING
 
-def setup_mosek_lic():
-    import shutil
-    from src.proj import MACHINE , PATH , Logger
-    source_lic = PATH.resource.joinpath('certificate' , 'mosek.lic')
-    target_lic = MACHINE.mosek_lic_path
+from src.res.portfolio.optimizer.solver import setup as _implementation
 
-    if target_lic and target_lic.exists():
-        if source_lic.stat().st_mtime > target_lic.stat().st_mtime:
-            shutil.copy(target_lic , target_lic.with_suffix('.bak'))
-            shutil.copy(source_lic , target_lic)
-            Logger.success(f'{source_lic} is newer, replaced {target_lic} with it')
+if TYPE_CHECKING:
+    from src.res.portfolio.optimizer.solver.setup import (
+        setup_solvers,
+        setup_mosek_lic,
+    )
 
-def setup_solvers():
-    setup_mosek_lic()
-            
+__all__ = [
+    'setup_solvers',
+    'setup_mosek_lic',
+]
+
+sys.modules[__name__] = _implementation

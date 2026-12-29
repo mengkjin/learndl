@@ -12,7 +12,7 @@ from torch.distributions import Normal , kl_divergence
 from src.proj import Logger
 from ..layer.MLP import MLP
 
-__all__ = ['FactorVAE']
+__all__ = ['FactorVAE', 'FeatureExtractor', 'PortfolioLayer', 'VAESampling', 'DistributionLayer', 'FactorEncoder', 'BetaLayer', 'AlphaLayer', 'FactorDecoder', 'FactorPredictor']
 
 class FactorVAE(nn.Module):
     """FactorVAE: VAE-based factor model for stock return prediction.
@@ -293,7 +293,7 @@ class FactorPredictor(nn.Module):
         return self.factor_net(a.flatten())
     
 if __name__ == '__main__':
-    from src.res.model.runtime import BatchInput
+    from src.res.model.core.batch import BatchInput
 
     batch_input = BatchInput.random(batch_size=40)
     x = batch_input.x

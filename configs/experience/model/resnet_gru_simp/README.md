@@ -53,7 +53,7 @@ PreProHistNorm.calculate(DataBlock.load_preprocess('15m', frame='fit'), '15m',
 首次训练使用独立名称及 resume=0，不使用旧模型权重：
 
 ```python
-from src.res.model.model_module.application.trainer import ModelTrainer
+from src.res.model.training.trainer import ModelTrainer
 ModelTrainer.schedule(schedule_name='resnet_gru_simp_15m', resume=0)
 ```
 

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from src.res.risk.api import RiskModelUpdater as RiskModelUpdater
     from src.res.factor.api import FactorUpdaterAPI as FactorUpdaterAPI
     from src.res.factor.api import FactorTestAPI as FactorTestAPI
-    from src.res.factor.calculator import StockFactorHierarchy as StockFactorHierarchy
+    from src.res.factor.calculator import FactorCalculator, StockFactorHierarchy as StockFactorHierarchy
 
 __getattr__, __dir__, _factor_exports = lazy_exports(globals(), {
     'src.data': ('DATAVENDOR',),
@@ -26,10 +26,22 @@ __getattr__, __dir__, _factor_exports = lazy_exports(globals(), {
 })
 
 __all__ = [
-    'FactorAPI' , 'available_test_factors', 'get_random_factor' , 'get_real_factor' , 'get_factor' ,
+    'FactorAPI' , 'test_stored_factor', 'available_test_factors', 'get_random_factor' , 'get_real_factor' , 'get_factor' ,
     'RiskModelUpdater' , 'FactorUpdaterAPI' , 'FactorTestAPI' , 'StockFactorHierarchy' ,
     'StockFactor' , 'DATAVENDOR'
 ]
+
+def test_stored_factor(calculator: type[FactorCalculator], start: int | None = 20170101,
+                       end: int | None = None, **kwargs) -> None:
+    """Run full model evaluation over the requested range of stored observations."""
+    from src.api.pkgs.model import ModelAPI
+
+    dates = calculator.stored_dates().slice(start, end)
+    if dates.empty:
+        raise ValueError(f'No stored dates for {calculator.factor_name} in [{start}, {end}]')
+    # FullTest historically supplies False as the second (stage) argument.
+    ModelAPI.test_factor(calculator.factor_name, stage=False, start=dates[0], end=dates[-1], **kwargs)
+
 
 def get_random_factor(start = 20240101 , end = 20240331 , step = 5 , default_random_n = 2):
     """

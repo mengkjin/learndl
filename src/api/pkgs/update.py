@@ -17,7 +17,7 @@ from .notification import NotificationAPI
 
 from src.ops.rollback.workflow import rollback_update
 from src.ops.tasks.update_records import wrap_update , print_update_records
-from src.res.factor.fmp.annual_inputs import refresh_daily
+from src.res.portfolio.construction.annual_inputs import refresh_daily
 
 __all__ = ['UpdateAPI']
 

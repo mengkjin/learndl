@@ -7,7 +7,7 @@ import torch
 from functools import cached_property
 from torch.utils.tensorboard import SummaryWriter as TsboardWriter
 
-from src.res.model.runtime import BaseCallBack
+from src.res.model.training.base_callback import BaseCallBack
 
 __all__ = ['SpecificCB_MOE']
 

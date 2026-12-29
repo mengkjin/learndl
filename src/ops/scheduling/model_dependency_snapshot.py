@@ -11,7 +11,7 @@ from src.proj import Const, Logger, PATH
 from src.proj.db.io.output_lock import output_lock
 from src.shared.file_ops import atomic_json
 from src.shared.model_manifest import json_digest
-from src.res.model.runtime.model_update_graph import UpdateGraph, collect_dependencies, dependency_roots, resolve_dependencies
+from src.res.model.workflow.model_update_graph import UpdateGraph, collect_dependencies, dependency_roots, resolve_dependencies
 
 from .model_dependency_state import (
     SCHEMA, SNAPSHOT_FILE, read_document as _document, read_snapshot, snapshot_cycle,

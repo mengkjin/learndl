@@ -15,7 +15,7 @@ from src.shared.model_report import REPORT_NAMES
 from .core import Config, atomic_json, digest, locked, publish_artifacts, safe_path, sandboxed
 from .model_builds import ARCHIVE_RECONCILE_TASK, archived_builds
 
-__all__ = ['inventory', 'publish', 'verify', 'run', 'main']
+__all__ = ['inventory', 'publish', 'verify', 'run', 'main', 'TASK', 'REVISION']
 
 TASK = ARCHIVE_RECONCILE_TASK
 REVISION = 'model_archive_reconcile_v1'
@@ -49,7 +49,7 @@ def _source_build(base: Path) -> dict | None:
 
 
 def _find_source(base: Path, fingerprint: str) -> Path:
-    from src.res.model.runtime.core.model_path import source_models
+    from src.res.model.core.model_path import source_models
 
     if (_source_build(base) or {}).get('fingerprint') == fingerprint:
         return base
@@ -61,8 +61,8 @@ def _find_source(base: Path, fingerprint: str) -> Path:
 
 def publish(config: Config, observed: dict, state: Path, *, checkpoint=None) -> dict:
     """Persist per-build package receipts. Reuse the immutable outbox on retry."""
-    from src.res.model.runtime.core.model_path import source_models
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.core.model_path import source_models
+    from src.res.model.lifecycle.manager import ModelLifecycle
 
     from .research import model_result_specs
     from dataclasses import replace

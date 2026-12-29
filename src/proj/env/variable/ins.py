@@ -24,11 +24,16 @@ class InstanceCollection(metaclass=SingletonMeta):
     """
     @property
     def trainer(self):
-        return _loaded_instance(
-            'src.res.model.model_module.application.trainer', 'ModelTrainer', '_trainer',
-        ) or _loaded_instance(
-            'src.res.model.runtime.trainer.base_trainer', 'BaseTrainer', '_trainer',
-        )
+        for module, cls in (
+            ('src.res.model.training.trainer', 'ModelTrainer'),
+            ('src.res.model.model_module.application.trainer', 'ModelTrainer'),
+            ('src.res.model.training.base_trainer', 'BaseTrainer'),
+            ('src.res.model.runtime.trainer.base_trainer', 'BaseTrainer'),
+        ):
+            instance = _loaded_instance(module, cls, '_trainer')
+            if instance is not None:
+                return instance
+        return None
 
     @property
     def account(self):

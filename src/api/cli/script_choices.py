@@ -16,7 +16,7 @@ def dynamic_choices(source: ChoiceSource) -> list[str]:
 
         return [f'boost/{name}' for name in AVAILABLE_BOOSTS] + [f'nn/{name}' for name in AVAILABLE_NNS]
     if source == 'models':
-        from src.res.model_names import available_model_directories
+        from src.res.model.identity.names import available_model_directories
 
         return available_model_directories()
     if source == 'factors':

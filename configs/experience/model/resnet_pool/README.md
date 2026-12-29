@@ -26,7 +26,7 @@ for key in ('day', '15m', '30mcont'):
 在同一环境逐份运行（本次代码交付未执行）：
 
 ```python
-from src.res.model.model_module.application.trainer import ModelTrainer
+from src.res.model.training.trainer import ModelTrainer
 ModelTrainer.schedule(schedule_name='resnet_gru_new_15m_pool', resume=0)
 ModelTrainer.schedule(schedule_name='resnet_gru_new_15m_pool_conv2', resume=0)
 ```

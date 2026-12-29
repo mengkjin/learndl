@@ -50,7 +50,7 @@ def management_context(
         instance_state = root / 'experiments'
         instance_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if running_instances is None and instance_state is not None:
-        from src.res.experiment_instances import discover_instances
+        from src.ops.experiment_instances import discover_instances
         running_instances = partial(discover_instances, instance_state, PATH.main)
     lock = None if instance_state is None else instance_state / 'operations.lock'
     return ModelManagementContext(config, state, PATH.model, PATH.model_archive, lock, running_instances)
@@ -63,7 +63,7 @@ def model_views(state: Path) -> dict:
 
 def inventory(context, *, details=False):
     from src.proj import MACHINE
-    from src.res.model.runtime.core.model_path import source_models
+    from src.res.model.core.model_path import source_models
 
     from .tickets import TicketStore
 
@@ -92,9 +92,9 @@ def inventory(context, *, details=False):
         add(context.config.source_host, model.full_name, model.full_name, build, path, bool(stamp),
             False, (path / '.build-preview-only').exists())
     from yaml import safe_load
-    from src.res.model.runtime.core.basic import parse_model_input
-    from src.res.model.runtime.core.model_path import ModelPath
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.core.basic import parse_model_input
+    from src.res.model.core.model_path import ModelPath
+    from src.res.model.lifecycle.manager import ModelLifecycle
     registered = ModelLifecycle.production_names()
     for row in rows.values():
         model = ModelPath(row['name'])

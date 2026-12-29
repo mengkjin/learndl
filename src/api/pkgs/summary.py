@@ -5,9 +5,9 @@ API for summary operations of this project.
 from __future__ import annotations
 import pandas as pd
 from pathlib import Path
-from src.res.factor.fmp.builder import FMP_RESUME_VERSION
+from src.res.portfolio.construction.builder import FMP_RESUME_VERSION
 from src.res.portfolio.portfolio_accountant import PortfolioAccount
-from src.res.model.model_module.application.trainer import ModelTrainer
+from src.res.model.training.trainer import ModelTrainer
 from src.res.factor.core.stats.aggregate import eval_period_ic_multi
 from src.proj import Logger , PATH , Const , Load
 

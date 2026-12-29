@@ -23,7 +23,7 @@ MOVE_JOURNAL = 'model_move.json'
 
 
 def _model_lock(path):
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.lifecycle.manager import ModelLifecycle
 
     return ModelLifecycle(real_tree(path / '.lifecycle.lock').parent).lock(existing_only=True)
 
@@ -62,7 +62,7 @@ def _apply_move(context, journal, operation, row, source, target, name, action):
     if source.exists() and target.exists():
         raise ValueError('Both model locations exist. Resolve the conflict before continuing.')
     if source.exists():
-        from src.res.model.runtime.core.model_path import ModelPath
+        from src.res.model.core.model_path import ModelPath
 
         if not row['external'] and source.parent == context.model_archive and target.parent != context.model_archive:
             from .policy import prepare_directory_restore
@@ -81,7 +81,7 @@ def _apply_move(context, journal, operation, row, source, target, name, action):
     if row['external']:
         update_state(context.config, context.state.parent, {source: target})
     else:
-        from src.res.model.runtime.core.model_path import ModelPath
+        from src.res.model.core.model_path import ModelPath
         from src.proj import PATH
 
         if name != row['source_name']:

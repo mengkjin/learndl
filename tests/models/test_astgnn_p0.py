@@ -33,16 +33,16 @@ class AstgnnP0Test(unittest.TestCase):
         for mode in ('no_graph', 'learned', 'uniform'):
             name = f'astgnn_day_p0_z5_{mode}'
             options = worklist['_sources'][name]['options']
-            self.assertEqual(options['after_maintenance'], 'financial_replay')
+            self.assertEqual(options['after_maintenance'], 'financial_history_replay')
             with self.subTest(name=name), patch('src.ops.maintenance_work.continuous_wait_reason') as maintenance:
                 with patch.object(Proj, 'version', '0.7.34'):
                     self.assertEqual(WorklistState.wait_reason(worklist, name, options),
                                      'Waiting for code version >= 0.8.0 (current 0.7.34)')
                     maintenance.assert_not_called()
                 with patch.object(Proj, 'version', '0.8.0'):
-                    maintenance.return_value = 'Waiting for financial_replay: pending'
+                    maintenance.return_value = 'Waiting for financial_history_replay: pending'
                     self.assertEqual(WorklistState.wait_reason(worklist, name, options), maintenance.return_value)
-                    maintenance.assert_called_once_with('financial_replay')
+                    maintenance.assert_called_once_with('financial_history_replay')
                     maintenance.return_value = None
                     self.assertIsNone(WorklistState.wait_reason(worklist, name, options))
 

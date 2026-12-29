@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from src.proj import PATH
-from src.res.model.runtime import training_history
+from src.res.model.lifecycle import training_history
 
 __all__ = ['schedule_revision']
 

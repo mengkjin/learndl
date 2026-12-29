@@ -16,7 +16,7 @@ def main():
 
     from src.api.pkgs.data import DataAPI
     from src.ops.scheduling.runtime import RunStore, members
-    from src.res.model.model_module.application import ModelTrainer
+    from src.res.model.training.trainer import ModelTrainer
 
     if not (MACHINE.updatable and MACHINE.cuda_server):
         return ScriptResult.skipped('Production training requires an updatable CUDA server.')

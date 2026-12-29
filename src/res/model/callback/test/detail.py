@@ -4,11 +4,11 @@ Callback to perform detailed factor and portfolio level analysis
 from __future__ import annotations
 import pandas as pd
 import numpy as np
-from typing import Any , Literal , TypeAlias
-from matplotlib.figure import Figure
+from typing import Any , Literal , TypeAlias, TYPE_CHECKING
 
 from contextlib import ExitStack
 from pathlib import Path
+from src.shared.lazy_exports import lazy_exports
 from src.shared.model_report import DETAIL_REPORT, report_name, replace_sheets
 
 from src.data.loader.trade_data import delisted_price_grace
@@ -16,11 +16,20 @@ from src.proj import Proj , Const
 from src.proj.util.catcher.html import HtmlCatcher
 
 from src.proj.bases import TestType
-from src.res.factor.core import StockFactor
-from src.res.factor.api import FactorTestAPI
-from src.res.model.runtime import BaseCallBack
-from src.res.model.runtime.prediction_scores import evaluation_score_names
-from src.res.model.runtime.report_saving import save_report
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.evaluation.report_saving import save_report
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
+    from src.res.factor.core.classes.stock_factor import StockFactor
+    from src.res.factor.api import FactorTestAPI as FactorTestAPI
+
+# Preserve old report scripts and patch targets without loading research on import.
+__getattr__, __dir__, _compat = lazy_exports(globals(), {
+    'src.res.factor.api': ('FactorTestAPI',),
+    'src.res.factor.core.classes.stock_factor': ('StockFactor',),
+})
 
 __all__ = [
     'DetailedAlphaAnalysis', 'FactorChoice',
@@ -96,6 +105,8 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def test_dates(self) -> np.ndarray: return self.trainer.data.test_full_dates
 
     def get_factor(self , pred_dates : np.ndarray , which : FactorChoice = 'avg') -> StockFactor:
+        from src.res.factor.core.classes.stock_factor import StockFactor
+
         if which == 'first':
             df = self.record.get_preds(pred_dates = pred_dates , model_num = 0 , closest = True)
         elif which == 'avg' and getattr(self, 'repair_dates', None) is not None:
@@ -115,6 +126,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
         if Const.Model.resume_factor_perf is False:
             return self.get_factor(test_dates)
         else:
+            from src.res.factor.api import FactorTestAPI
             saved_dates = FactorTestAPI.factor_stats_saved_dates(self.snap_folder)
             if self.record.retrained_models:
                 cutoff = min(int(node) for node, _ in self.record.retrained_models)
@@ -132,6 +144,7 @@ class DetailedAlphaAnalysis(BaseCallBack):
             trailing_days = int(Const.Model.resume_fmp.removeprefix('trailing_'))
             assert trailing_days > 0 , f'trailing_days must be greater than 0 , but got {trailing_days}'
             pred_last_date = self.config.resumed_max_pred_date
+            from src.res.factor.api import FactorTestAPI
             port_last_date = FactorTestAPI.last_portfolio_date(self.snap_folder , self.fmp_tasks)
             last_date = min(pred_last_date , port_last_date)
             recovered = self.recovered_fmp_dates
@@ -150,12 +163,13 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def factor_test(self):
         if not self.factor_tasks:
             return
+        from src.res.factor.api import FactorTestAPI
         self.logger.note('Factor Perf Test')
         with self.logger.subprocess(idt = 1):
             with self.logger.timer(f'FactorPerfTest.get_factor'):
                 factor = self.get_factor_for_factor_test()
             with self.logger.timer(f'FactorPerfTest.load_day_rets'):
-                from src.res.factor.core.classes.analysis_inputs import CURRENT
+                from src.res.portfolio.construction.market_inputs import CURRENT
                 if CURRENT.get() is None:
                     factor.day_returns()
             with self.logger.timer(f'FactorPerfTest.within_benchmarks'):
@@ -180,16 +194,15 @@ class DetailedAlphaAnalysis(BaseCallBack):
     def fmp_test(self):
         if not self.fmp_tasks:
             return
+        from src.res.factor.api import FactorTestAPI
         self.logger.note('Factor FMP Test')
         with self.logger.subprocess(idt = 1), ExitStack() as inputs:
             with self.logger.timer(f'FactorFMPTest.get_factor'):
                 factor = self.get_factor_for_fmp_test()
             with self.logger.timer(f'FactorFMPTest.load_alpha_models'):
                 factor.alpha_models()
-            with self.logger.timer(f'FactorFMPTest.load_risk_models'):
-                factor.risk_model()
             with self.logger.timer('FactorFMPTest.load_universe'):
-                from src.res.factor.fmp.annual_inputs import AnnualPortfolioInputs
+                from src.res.portfolio.construction.annual_inputs import AnnualPortfolioInputs
                 from src.res.universe.universe import Universe
 
                 annual = inputs.enter_context(AnnualPortfolioInputs.activate(factor.date))

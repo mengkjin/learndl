@@ -27,7 +27,7 @@ def _same_build(saved: dict, reference: dict) -> bool:
 
 def _server_report(reference: dict) -> Path:
     from src.proj import PATH
-    from src.res.model.runtime.core.model_path import source_models
+    from src.res.model.core.model_path import source_models
 
     matches = []
     for model, base, _ in source_models(PATH.model):

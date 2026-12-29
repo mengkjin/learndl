@@ -52,14 +52,19 @@ Stock and pooling publications require one row per security for the requested cr
 
 Use [portfolio](../../src/res/portfolio/) for holdings, benchmarks and accounting,
 [universe](../../src/res/universe/) for eligibility and prepared snapshots,
-and [risk](../../src/res/risk/) for CNE5 and attribution. Factor-specific portfolio
-construction and account report dispatch remain in this package. Use
+and [risk](../../src/res/risk/) for CNE5 and attribution. Use [daily alphas](../../src/res/core/alpha.py) for in-memory signals. Named
+factors, predictions and sellside inputs are resolved by `AlphaComponent` in
+`factor/core/classes/alpha_model.py`. The factor FMP entry point supplies this
+resolver automatically. Generic construction accepts an explicit `alpha_source`. Use
 `src.res.factor.loader` for named or category-based factor blocks. See the
 [domain boundaries](../architecture.md#研究模块与中间数据) for legacy paths.
 
 - `src/api/pkgs/factor.py` exposes `fast_analyze`, `full_analyze` and factor or FMP performance tests. Use `scripts/3_factor/.2_analyze.py` for script-based analysis and inspect the header for arguments.
 - `core/classes/stock_factor.py` contains the `StockFactor` research wrapper. Follow the normalization settings of the caller before comparing results.
-- `analytic/` provides performance checks and `fmp/` builds factor-model portfolios. Optimizer settings live under `configs/algo/opt_portfolio/`. Portfolio definitions live in `configs/strategy/trading_port.yaml`.
+- `analytic/` provides performance checks and `fmp/` binds factor inputs to [portfolio construction](../../src/res/portfolio/construction/). Account reports live in `src.res.portfolio.analytics`. Optimizer settings live under `configs/algo/opt_portfolio/`. Portfolio definitions live in `configs/strategy/trading_port.yaml`.
+
+The existing `FullTest` method delegates to `src.api.pkgs.factor.test_stored_factor`.
+It bounds the test by stored observations and rejects an empty range before starting a trainer.
 
 For a new signal, use the [strategy development workflow](../workflows/strategy_dev.md) and preserve point-in-time data availability during evaluation.
 

@@ -480,7 +480,7 @@ Processors load existing dumps and only compute new date spans, merging with an 
 
 ## 8. Model input loading
 
-`ModuleData` and `ModuleDataConfig` live in `src/res/model/runtime/data/module_data.py`.
+`ModuleData` and `ModuleDataConfig` live in `src/res/model/data/module_data.py`.
 This boundary loads blocks for fit or prediction, aligns features and labels,
 and manages input caches. Label references use the configured source and
 feature. An omitted source refers to the default `y` source. See

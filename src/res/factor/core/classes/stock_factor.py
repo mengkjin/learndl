@@ -27,7 +27,7 @@ from src.shared.numeric.transform import standard_normal , winsorize
 from src.shared.numeric.factor_groups import GROUPING_VERSION, factor_groups
 from src.data import DataBlock , DATAVENDOR
 
-from .alpha_model import AlphaModel
+from src.res.core.alpha import AlphaModel
 from src.res.risk.risk_model import RISK_MODEL
 from src.res.portfolio import Benchmark
 from src.res.universe import Universe
@@ -992,7 +992,7 @@ class StockFactor:
         """
         load the risk model for the factor
         """
-        return RISK_MODEL.load_models(self.date if load else None)
+        return RISK_MODEL.load_models(self.date) if load else RISK_MODEL
 
     def universe(self , name : str = 'top-1000' , load = True):
         """

@@ -42,7 +42,8 @@ def _sources(ledger: Repair, through: int, *, allow_repair: bool = True) -> bool
                     daily.read_partition(name, day)
                 except (FileNotFoundError, ValueError, OSError):
                     if not allow_repair or name in daily.CNE:
-                        raise FileNotFoundError(f'Invalid source partition {name}@{day}')
+                        source = 'CNE5' if name in daily.CNE else 'factor'
+                        raise FileNotFoundError(f'Invalid {source} source partition {name}@{day}')
                     # The calculator takes its ordinary publication lock and revalidates the output.
                     calc = FactorCalculator.get(name)
                     if not calc.calc_and_deploy(day, strict_validation=False, overwrite=True):

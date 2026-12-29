@@ -98,19 +98,75 @@ _LEGACY_DATA_DIGESTS = {
 }
 
 
+# Exact source pairs reviewed for the model package split. Never compare a
+# scientific receipt with the forwarding files left in runtime/data.
+_RUNTIME_DATA_DIGESTS = {
+    '__init__.py': (
+        '9fd3b690545681470c8a806c656bd3e8898bcae47945aa35871af920b5ced6e5',
+        '6d0f9725f3828bb8e8e3ae27e91c638287aa1b3b22b416c61225910000fb36b2',
+    ),
+    'application.py': (
+        'b4e80ae1bf7c3d78a2081bfdc68715e72be18a8e0456ccfaf347d9eaaf4a01d6',
+        'b4e80ae1bf7c3d78a2081bfdc68715e72be18a8e0456ccfaf347d9eaaf4a01d6',
+    ),
+    'batch_input_loader.py': (
+        'c59531f2a15c181952e2a6811b9150f893be3c6dfe06176528828c5819d11ee9',
+        'd072db803786f68492b3c0025778684e5e647805b7ed758764baa9ea30f078b9',
+    ),
+    'data_callback.py': (
+        'a17e02ef0b6b280ad1a48c301aff4c64c00a545b4905d0304b00fdb94893ff6d',
+        '33ad5c29d77edeac5a04fb0d4763e7ed68fad7b738a6f670d122dd65f6d02109',
+    ),
+    'data_module.py': (
+        'c3b72c5f2b64e8711e762c5b0be95ec9a1cebbdfb418d3597976db90c509cf2c',
+        '9a42e9c27753e99da1a8b8a82a976abe0374635c84e9c86b3b54c1301a3e4190',
+    ),
+    'dynamic_buffer.py': (
+        '1280d35b0ad6058bc8db7920c401613227c49b7a72b9204a4b34762be4399897',
+        '8d446a77601d033e7d21cac03cd51965f6393caf6b20e17ec60901cb424a39f0',
+    ),
+    'factor_sequence_plan.py': (
+        '7b33de2d3ddbdd10f06abb65adf0dd4714eccf3cdda8084fe8705dd465e75388',
+        '7b33de2d3ddbdd10f06abb65adf0dd4714eccf3cdda8084fe8705dd465e75388',
+    ),
+    'jepa.py': (
+        'cc70055fd41b67e4d8c59d680260ba75f0b08ae5fb629cd51af758065019cad8',
+        '4d63f6f50b936c1c923a089494f715738dec34bf1b56bfedf786b99bae1e07e7',
+    ),
+    'module_data.py': (
+        '898a875ca3cb44a0f144866d4247c20b0e7a65f2d0d66d1887e16a0108a97c76',
+        '82755a71082fc4ceea471e800b00b50422b620e9cb84a2e01d56825c8acda635',
+    ),
+    'operations.py': (
+        '39bb89c056482020ce6f11b23168478ed20496eee4947be1c60512798b7988cb',
+        '19e20044a8167aac39c19504b412114f43260dffa74dd6e7c5c7d8f8d3a2d758',
+    ),
+    'prenorm.py': (
+        '9111db434875aca8c2f87da559a3949fd849d15649cb3a57c2f83f8bf0bbae2d',
+        '701a8072b678ccef1f21fb8105456b3837b49cbb0ec06db9475ed013f64a0353',
+    ),
+}
+
+
 def _training_data_source_matches(root: Path, relative: str, digest: str) -> bool:
-    path = (root / relative).resolve()
-    if not path.is_relative_to(root):
-        return False
-    old_prefix = Path("src/res/model/util/data")
-    if Path(relative).parent == old_prefix:
-        match = _LEGACY_DATA_DIGESTS.get(path.name)
-        if match is None or digest != match[0]:
+    path = Path(relative)
+    if path.parent == Path('src/res/model/util/data'):
+        legacy = _LEGACY_DATA_DIGESTS.get(path.name)
+        if legacy is None or digest != legacy[0]:
             return False
-        digest = match[1]
-        path = root / "src/res/model/runtime/data" / path.name
-    path = path.resolve()
+        digest = legacy[1]
+        path = Path('src/res/model/runtime/data') / path.name
+    if path.parent == Path('src/res/model/runtime/data'):
+        moved = _RUNTIME_DATA_DIGESTS.get(path.name)
+        if moved is None or digest != moved[0]:
+            return False
+        digest = moved[1]
+        path = Path('src/res/model/data') / path.name
+    if path.parent != Path('src/res/model/data') or path.suffix != '.py':
+        return False
+    path = (root / path).resolve()
     return path.is_relative_to(root) and path.is_file() and file_digest(path) == digest
+
 
 def copy_completed_fold(root, source, destination, split, data_version, research, ablations):
     """Return False for an unfinished fold; reject a supposedly completed but corrupt fold."""

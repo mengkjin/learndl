@@ -52,8 +52,8 @@ def _source(plan: str, worklist: dict) -> tuple[Path, str, bool]:
 
 
 def _plan(plan: str, role: str, worklist: dict, policy: dict) -> tuple[str, str, dict, bool]:
-    from src.res.model.runtime.config.config import ModelConfig
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.config.config import ModelConfig
+    from src.res.model.lifecycle.manager import ModelLifecycle
     from src.res.model.workflow.worklist_state import WorklistState
     from src.proj import Proj
     from src.proj.env.schedules import schedule_stem
@@ -147,7 +147,7 @@ def validate_marker(marker: dict, worklist: dict) -> None:
 def _deliveries(config: Config, model_path: object, runs: list[str]) -> list[dict[str, object]] | None:
     """Locate the exact original model-training publication ledgers."""
     from src.proj import PATH
-    from src.res.model.runtime.core.model_path import ModelPath
+    from src.res.model.core.model_path import ModelPath
     from src.shared.model_provenance import metadata_path, read_properties
 
     if not isinstance(model_path, str) or not runs:

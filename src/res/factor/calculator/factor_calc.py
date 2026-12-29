@@ -38,6 +38,7 @@ __all__ = [
     'MomentumFactor' , 'VolatilityFactor' , 'CorrelationFactor' , 'LiquidityFactor' , 'HoldingFactor' , 'TradingFactor' ,
     'StyleFactor' , 'SellsideFactor' , 'MarketEventFactor' , 'WeightedPoolingCalculator' , 'NonlinearPoolingCalculator',
     'existing_factor_inputs',
+    'FactorPropertyType', 'FactorDBSrcType', 'FactorCalendarType', 'FactorStoredDatesType', 'AlternativeDBs', 'PoolingCalculator',
 ]
 
 FactorPropertyType : TypeAlias = Literal['is_pooling' , 'is_market']
@@ -632,9 +633,8 @@ class FactorCalculator(Base.BoundLogger , metaclass=_FactorCalculatorMeta):
     @classmethod
     def FullTest(cls , start : int | None = 20170101 , end : int | None = None , **kwargs):
         """full test of factor values of a given date range"""
-        from src.res.model.model_module.application import ModelTrainer
-        dates = cls.stored_dates().slice(start , end)
-        ModelTrainer.test_factor(cls.factor_name , False , start = dates[0] , end = dates[-1] , **kwargs)
+        from ._compat import test_stored_factor
+        test_stored_factor(cls, start, end, **kwargs)
 
     @classmethod
     def update_all(cls , start : int | None = None , end : int | None = None , overwrite = False , * , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 1) -> None:

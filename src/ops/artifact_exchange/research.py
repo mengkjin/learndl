@@ -34,6 +34,7 @@ __all__ = [
     'final_model_delivery',
     'model_result_specs',
     'delivered_report_paths',
+    'MODEL_ARTIFACTS', 'CURRENT_TASK',
 ]
 
 MODEL_ARTIFACTS: contextvars.ContextVar[list[ArtifactSpec] | None] = contextvars.ContextVar('artifact_model', default=None)
@@ -449,7 +450,7 @@ def model_run(trainer):
                     if close is not None:
                         close()
                 from src.proj import Save
-                from src.res.model.runtime.model_identity import build_identity
+                from src.res.model.identity.model_identity import build_identity
 
                 if saves is None:
                     Save.async_wait_all(caller_name='artifact_exchange')

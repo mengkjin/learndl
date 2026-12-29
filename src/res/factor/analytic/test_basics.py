@@ -3,22 +3,22 @@ Basic classes for factor analytic tests
 """
 
 from __future__ import annotations
-import warnings , re
+import re
 import pandas as pd
 import numpy as np
 
-from abc import ABC , abstractmethod
+from abc import ABC
 from datetime import datetime
-from matplotlib.figure import Figure
 from pathlib import Path
-from typing import Any  , TypeAlias
-from collections.abc import Callable
+from typing import Any
 
 from src.proj import PATH , DB , Base , Save
 
 from src.data import DataBlock
 from src.proj.bases import TestType
-from src.res.portfolio import Benchmark
+from src.res.portfolio.analytics.calculator import (
+    AnalyticCalculator as BaseFactorAnalyticCalculator, BenchAny, CalcWarningsManager,
+)
 from src.res.factor.core import StockFactor
 
 __all__ = [
@@ -26,78 +26,11 @@ __all__ = [
     'CalcWarningsManager',
 ]
 
-BenchAny : TypeAlias = Benchmark | Any
 
 def _camel_to_snake(name : str) -> str:
     """Convert CamelCase (or mixed) identifiers to lower_snake_case."""
     s1 = re.sub(r'(.)([A-Z][a-z]+)', r'\1_\2', name)
     return re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', s1).lower()
-    
-class CalcWarningsManager(Base.BoundLogger):
-    def __init__(self , *args , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , **kwargs):
-        super().__init__(indent=indent, vb_level=vb_level, **kwargs)
-        self.timer = self.logger.timer(*args , **kwargs)
-    def __enter__(self):
-        self.timer.__enter__()
-        warnings.filterwarnings('ignore', message='Degrees of freedom <= 0 for slice', category=RuntimeWarning)
-        warnings.filterwarnings('ignore', message='divide by zero encountered in divide', category=RuntimeWarning)
-        warnings.filterwarnings('ignore', message='invalid value encountered in multiply', category=RuntimeWarning)
-    def __exit__(self , *args):
-        warnings.resetwarnings()
-        self.timer.__exit__(*args)
-
-class BaseFactorAnalyticCalculator(ABC, Base.BoundLogger):
-    """
-    Base class for factor analytic calculators
-    """
-    TEST_TYPE : TestType
-    DEFAULT_BENCHMARKS : list[BenchAny] | BenchAny = [None]
-
-    def __init__(self , params : dict[str, Any] | None = None , **kwargs) -> None:
-        super().__init__(**kwargs)
-        self.params : dict[str,Any] = params or {} 
-        self.kwargs = kwargs
-    def __repr__(self):
-        return f'{self.__class__.__name__} of task {self.TEST_TYPE}(params={self.params})'
-    @classmethod
-    def task_name(cls): 
-        return cls.__name__.lower().removeprefix(f'{cls.TEST_TYPE}_')
-    
-    @classmethod
-    def match_name(cls , name : str):
-        return name.lower() in [cls.__name__.lower() , cls.task_name()]
-
-    def calc_manager(self):
-        return CalcWarningsManager(f'{self.__class__.__name__} calc' , indent = self.indent , vb_level = self.vb_level)
-
-    @abstractmethod
-    def calculator(self) -> Callable[...,pd.DataFrame]: 
-        """Define calculator"""
-    @abstractmethod
-    def plotter(self) -> Callable: 
-        """Define plotter"""
-    @abstractmethod
-    def calc(self , *args , **kwargs):
-        self.calc_rslt = self.calculator()(*args , **kwargs)
-        return self
-    def plot(self , show = False): 
-        with self.logger.timer('plot'):
-            if self.calc_rslt.empty: 
-                self.figs = {}
-                return self
-            try:
-                figs = self.plotter()(self.calc_rslt , show = show , title_prefix = self.title_prefix)
-                self.figs = {'all':figs} if isinstance(figs , Figure) else figs
-            except Exception as e:
-                self.logger.error(f"Error when plotting {self.__class__.__name__}: {e}")
-                self.logger.print_exc(e)
-                self.figs = {}    
-        return self
-    @property
-    def title_prefix(self) -> str:
-        if title_prefix := self.kwargs.get('title_prefix' , None):
-            return f'{title_prefix} {self.TEST_TYPE.title()}'
-        return self.TEST_TYPE.title()
         
 class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
     """
@@ -192,7 +125,7 @@ class BaseFactorAnalyticTest(ABC, Base.BoundLogger):
         if test_path is None:
             return 19000101
         else:
-            from src.res.factor.fmp.builder import FMP_RESUME_VERSION
+            from src.res.portfolio.construction.builder import FMP_RESUME_VERSION
 
             portfolio_resume_path = Path(test_path) / _camel_to_snake(cls.__name__) / FMP_RESUME_VERSION / 'portfolio'
             last_dates = [DB.load_df_max_date(path) for path in portfolio_resume_path.glob('*.feather')]

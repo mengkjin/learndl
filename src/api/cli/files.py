@@ -18,6 +18,7 @@ __all__ = [
     'ClearOutdatedCatcherLogs',
     'ReplaceWeztermConfig' ,
     'ProjectAutoFix' ,
+    'CheckFixAllConfigFiles',
 ]  
 
 def _manage_model_paths(paths, action, value=None):
@@ -116,7 +117,7 @@ class ModelArchiveOperations(DirectCall):
 
     @classmethod
     def show_model_creation_time(cls):
-        from src.res.model.runtime import ModelPath
+        from src.res.model.core.model_path import ModelPath
         paths = cls._iter_current_models(parents = ('nn' , 'boost' , 'factor') , print_paths = False)
         results = {
             str(PATH.relative(path)) : ModelPath(path).get_creation_time() for path in paths
@@ -197,8 +198,8 @@ class CheckFixAllConfigFiles(DirectCall):
     """Check and auto modify all config files."""
     category = 'Research'
     def run(self) -> None:
-        from src.res.model.runtime.config.inspector import ModelConfigsInspector
-        from src.res.model.runtime.config.modifier import ModelConfigsBatchModifier
+        from src.res.model.config.inspector import ModelConfigsInspector
+        from src.res.model.config.modifier import ModelConfigsBatchModifier
         from src.proj import Logger
         Logger.stdout('Checking all config files...')
         modifier = ModelConfigsBatchModifier()

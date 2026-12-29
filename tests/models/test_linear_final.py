@@ -313,7 +313,10 @@ class LinearScheduleTest(unittest.TestCase):
 
             # A hole before the last saved date is the only date read on resume.
             for path in trainer.record.folder_preds.glob('*.feather'):
-                frame_on_disk = Load.df(path).query('date != 20240103')
+                original = Load.df(path)
+                self.assertIsInstance(original.index, pd.RangeIndex)
+                self.assertTrue({'secid', 'date'} <= set(original))
+                frame_on_disk = original.query('date != 20240103').reset_index(drop=True)
                 Save.df(frame_on_disk, path, overwrite=True, vb_level='never')
             read.reset_mock()
             trainer = ModelTrainer.initialize(schedule_name='linear_unit', short_test=False, vb_level='never')

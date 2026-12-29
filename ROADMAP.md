@@ -18,6 +18,7 @@
 
 ## 架构与代码优化
 
+- **训练核心与运维依赖**。~~模型目录、更新扫描与训练执行分开，配置与数据不再加载实验实现，回调按需装配。~~ 后续通过训练上下文隔离 [BaseTrainer](src/res/model/training/base_trainer.py) 与调度、交付实现，保留现有租约、暂停、续跑和发布回执，并核对跨进程恢复。
 - **基于 GPU 时间账本优化算力调度**。用积累的实测数据区分自然空闲、存在可运行任务时的闲置、数据加载与锁等待，优先改善影响最大的准入或任务切换瓶颈。
 - **FactorSeq 标准化迁移**。~~33 个输入日更、市场块、股票与表现处理器、常规滚动配置~~。待服务器完成股票块验收、旧构建归档和 V4 Graph／V5 Events 首训、续测及非生产 Top 50 跟踪。[迁移计划](configs/experience/model/factor_sequence/STANDARD_MIGRATION.md)
 - **拆分 Project Console 请求入口**。下一次相关功能改动时，逐步将 `experiments.py` 中的页面组装、服务代理和 API 路由拆到各自模块。[当前入口](src/api/learndl_monitor/experiments.py)

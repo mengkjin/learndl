@@ -27,10 +27,10 @@ ModelAPI.schedule_model(
 )
 ```
 
-用以下命令做[配对回放](../../tests/test_stock_jepa_pilot.py)。取 2022、2023、2024 年各 9 至 10 月，使用本地可用股票、200 日窗口、每 5 日一个训练截面、种子 42、每次 5 轮。只把 `jepa_weight` 从 0.1 改成 0，保留分散损失和选股损失。比较留出集每日 RankIC 及预测前 5% 的标签截面标准分均值。短窗只用于排查实现和检查增量方向。正式比较需另做多节点、多种子和含交易成本的 Top 50 回测。
+用以下命令做[配对回放](../../tests/models/test_stock_jepa_pilot.py)。取 2022、2023、2024 年各 9 至 10 月，使用本地可用股票、200 日窗口、每 5 日一个训练截面、种子 42、每次 5 轮。只把 `jepa_weight` 从 0.1 改成 0，保留分散损失和选股损失。比较留出集每日 RankIC 及预测前 5% 的标签截面标准分均值。短窗只用于排查实现和检查增量方向。正式比较需另做多节点、多种子和含交易成本的 Top 50 回测。
 
 ```bash
-LEARNDL_JEPA_RANK_PILOT=1 .venv/bin/python -m unittest tests.test_stock_jepa_pilot.StockJEPAPilot.test_rank_ablation
+LEARNDL_JEPA_RANK_PILOT=1 .venv/bin/python -m unittest tests.models.test_stock_jepa_pilot.StockJEPAPilot.test_rank_ablation
 .venv/bin/python -m unittest tests.test_stock_jepa_rank.RankJEPATest.test_full_date_cuda
 ```
 
@@ -73,7 +73,7 @@ LEARNDL_JEPA_RANK_PILOT=1 .venv/bin/python -m unittest tests.test_stock_jepa_pil
 | `jepa_future` | T+1 至 T+21，共 21 行 | 仅训练时构造教师目标，T+1 收盘为起点，T+6 和 T+21 为两个终点 |
 | `y@std_lag1_10` | T+1 到 T+11 的收益加工而成 | 监督排序头、选择权重、样本外打分 |
 
-- [数据加载器](../../src/res/model/runtime/data/data_module.py)按单日截面取样，保留项目日线字段顺序，关闭窗口末值归一化和历史标准化。五个调度都用 `input.verify.x.max_nan_ratio=0.05`。121 日窗口的首尾必须真实有效，T 日换手为正。按补值前的缺失比例筛选，最多允许 6 个内部整行空日。
+- [数据加载器](../../src/res/model/data/data_module.py)按单日截面取样，保留项目日线字段顺序，关闭窗口末值归一化和历史标准化。五个调度都用 `input.verify.x.max_nan_ratio=0.05`。121 日窗口的首尾必须真实有效，T 日换手为正。按补值前的缺失比例筛选，最多允许 6 个内部整行空日。
 - [历史编码器输入](../../src/data/preprocess/jepa.py)把空日的开、收、高、低、VWAP 都设成最近可见的复权收盘价，换手率记零，避免重复上一交易日的振幅。局部字段缺失、非正价格、负换手率和整个输入股票池都没有行情的日期保留为无效。只改动组批副本，岭回归先验和教师目标都读原始数据。
 - 拟合阶段只使用可观测的收益标签，缺失标签不填零。测试和预测的样本筛选不依赖收益标签。先验拟合从加载范围内的完整历史面板取数，再按样本行取出，不能先按当日收益标签筛股。手动缩小股票池也会改变岭回归的拟合总体。
 - `train.dataloader.purge_horizon=21` 保证最后一个训练目标严格早于首个验证日，按交易日索引检查。`train.skip_horizon=22` 使拟合样本最晚止于模型日往前第 23 个交易日。即使把收益标签改短，也要为最长教师路径留足空间。
@@ -107,7 +107,7 @@ LEARNDL_JEPA_RANK_PILOT=1 .venv/bin/python -m unittest tests.test_stock_jepa_pil
 2. 修正损失为 `MSE(Δ, z − ā)`，仅更新历史编码器与修正网络。读取锚点和构造目标都截断梯度。`direct` 直接用 `z` 作目标，省去先验计算。双周期按各自有效股票算均值，再等权平均。
 3. 在历史状态上加入权重 0.1 的正则项，惩罚截面标准差低于 0.5 的坐标和非对角相关系数平方，降低表示坍缩风险。
 4. 两层 MLP 预测头使用项目 MSE。收益标签经项目行业和规模中性化、去极值及排序处理，再在有效截面标准化。JEPA 各组的预测头只能读取截断梯度后的表征。纯监督对照允许 MSE 更新编码器。
-5. [项目优化器](../../src/res/model/runtime/trainer/optimizer.py)成功更新权重后，以 0.99 衰减率更新教师与锚点映射。两者随权重一起保存和恢复。重复前向和验证不会改变它们。
+5. [项目优化器](../../src/res/model/training/optimizer.py)成功更新权重后，以 0.99 衰减率更新教师与锚点映射。两者随权重一起保存和恢复。重复前向和验证不会改变它们。
 
 这版沿用 STOCK-JEPA 的先验锚定与梯度隔离思路。为适配滚动训练，采用四个已兑现截面、5/20 日路径和同步训练的独立探针。探针训练期间底层表征仍随自监督目标变化，区别于先预训练再完全冻结的评测。有限样本中，修正可能使预测变差。
 

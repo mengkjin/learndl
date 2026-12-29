@@ -18,40 +18,8 @@ import numpy as np
 import pandas as pd
 import yaml
 from src.data.preprocess.factor_sequence.bundle import load, write_json, file_digest
-from src.res.model.experiment.factor_sequence.pipeline import train_overrides, read_predictions, compare
-
-
-def schedule_config(dataset, name, model, folds, research=False, seed=17, variant=None):
-    first = folds[0]
-    config = train_overrides(
-        dataset, name, model, first, first["model_date"], research, seed
-    )
-    config.update(
-        {
-            "model.end_date": folds[-1]["test"][-1],
-            "model.interval": 63,
-            "train.factor_sequence.train_dates": [],
-            "train.factor_sequence.valid_dates": [],
-            "train.factor_sequence.folds": folds,
-        }
-    )
-    for key, value in (variant or {}).items():
-        config[f"algo.{model}.{key}"] = [value]
-    return config
-
-
-def variants(ablations=False):
-    from src.res.algo.nn.model.factor_sequence import MODELS
-
-    values = [(model, {}) for model in MODELS
-              if model not in ('factorseq_residual', 'factorseq_contextual_v4', 'factorseq_contextual_v5')]
-    if ablations:
-        values += [
-            ("factorseq_m1", {"use_performance": False}),
-            ("factorseq_m1", {"use_market": False}),
-            ("factorseq_m2", {"modulation": False}),
-        ]
-    return values
+from src.res.model.experiment.factor_sequence.pipeline import read_predictions, compare
+from src.res.model.config.factor_sequence.parameters import schedule_config, variants
 
 
 def train(
@@ -69,7 +37,7 @@ def train(
     from src.proj import PATH, CALENDAR, Save
     from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
-    from src.res.model.runtime.schedule_resume import find_schedule_runs
+    from src.res.model.lifecycle.schedule_resume import find_schedule_runs
 
     script = resolve_entrypoint("schedule_model")
     suite_folder = Path(suite_folder)

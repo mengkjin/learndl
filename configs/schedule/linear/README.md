@@ -43,7 +43,7 @@ under `models/linear/<schedule_name>/` and includes a schedule config editor.
 Or run through the existing trainer:
 
 ```python
-from src.res.model.model_module.application import ModelTrainer
+from src.res.model.training import ModelTrainer
 
 ModelTrainer.schedule('gru_df_equal', short_test=False, resume=0,
                       start=20240102, end=20241231)

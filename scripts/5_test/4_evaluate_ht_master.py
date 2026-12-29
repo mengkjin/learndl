@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 from src.ops.tasks import ScriptTool
-from src.shared.numeric.ht_master import integer_list
 
 __all__ = ['main']
 
@@ -35,6 +34,7 @@ __all__ = ['main']
 @ScriptTool('evaluate_ht_master')
 def main(start: int = 20170103, end: int = 0, builds: str | int | tuple[int, ...] | list[int] = '1', refresh: bool = True) -> None:
     from src.api.pkgs.model import ModelAPI
+    from src.shared.numeric.ht_master import integer_list
     from src.res.model.analytic.ht_master import BRANCHES
 
     indices = list(integer_list(builds))

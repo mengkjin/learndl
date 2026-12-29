@@ -34,7 +34,7 @@ from src.ops.tasks import ScriptTool
 @ScriptTool('test_linear', '@schedule_name', lock_num=0)
 def main(schedule_name: str | None = None, resume: bool = False,
          start: int | None = None, end: int | None = None, **kwargs):
-    from src.res.model.model_module.application import ModelTrainer
+    from src.res.model.training.trainer import ModelTrainer
     if not is_linear_schedule(schedule_name):
         raise ValueError(f'A schedule in configs/schedule/linear is required: {schedule_name!r}')
     return ModelTrainer.schedule(schedule_name, short_test=False, resume=int(bool(resume)), start=start, end=end)

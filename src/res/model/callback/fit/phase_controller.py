@@ -6,9 +6,9 @@ from dataclasses import dataclass, field, replace
 
 from src.proj.bases import FittingEventType
 from src.res.algo.nn.phase import PhaseContext, PhaseSpec, TrainingPhaseMixin
-from src.res.model.runtime import BaseCallBack
-from src.res.model.runtime.config.phases import PhaseOptions
-from src.res.model.runtime.metric.metric_result import EpochMetricResult
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.config.phases import PhaseOptions
+from src.res.model.evaluation.metric.metric_result import EpochMetricResult
 
 __all__ = ['PhaseController']
 

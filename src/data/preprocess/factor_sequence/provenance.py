@@ -17,7 +17,7 @@ COMPONENTS = {
     'rebuild_data.py': 'src/data/preprocess/factor_sequence/repaired_bundle.py',
     'recovery.py': 'src/ops/maintenance_jobs/factor_sequence_repair/recovery.py',
     'repair.py': 'src/ops/maintenance_jobs/factor_sequence_repair/repair.py',
-    'repaired_schedule.py': 'src/res/model/experiment/factor_sequence/repaired_schedule.py',
+    'repaired_schedule.py': 'src/res/model/config/factor_sequence/repaired_schedule.py',
     'resume.py': 'src/res/model/experiment/factor_sequence/resume.py',
     'risk_audit.py': 'src/data/preprocess/factor_sequence/risk_audit.py',
     'schedule_training.py': 'src/res/model/experiment/factor_sequence/schedule_training.py',
@@ -25,7 +25,9 @@ COMPONENTS = {
     'server_suite.py': 'src/res/model/experiment/factor_sequence/server_suite.py',
     'sources.py': 'src/res/model/experiment/factor_sequence/sources.py',
     'training_mail.py': 'src/res/model/experiment/factor_sequence/training_mail.py',
-    'worklist.py': 'src/res/model/experiment/factor_sequence/worklist.py',
+    'parameters.py': 'src/res/model/config/factor_sequence/parameters.py',
+    'label_snapshot.py': 'src/res/model/data/label_snapshot.py',
+    'worklist.py': 'src/res/model/config/factor_sequence/worklist.py',
 }
 
 

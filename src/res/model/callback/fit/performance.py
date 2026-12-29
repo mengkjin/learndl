@@ -5,9 +5,9 @@ Callback to optimize performance of trainer
 from __future__ import annotations
 import torch
 
-from src.res.model.runtime import BaseCallBack
+from src.res.model.training.base_callback import BaseCallBack
 
-__all__ = ['MemoryOptimization']
+__all__ = ['MemoryOptimization', 'MemoryOptimizationOption']
 
 MemoryOptimizationOption: dict[str, bool] = {
     'cuda' : False,

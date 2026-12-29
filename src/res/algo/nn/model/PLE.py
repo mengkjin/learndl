@@ -10,7 +10,7 @@ import torch.nn as nn
 from .. import layer as Layer
 from ..loss import MultiHeadLosses
 
-__all__ = ['ple_gru']
+__all__ = ['ple_gru', 'ExpertLayer', 'GatingNetwork', 'ExpertNetwork']
 
 class ple_gru(nn.Module):
     """Progressive Layered Extraction multi-task GRU.  Registry key: ``'ple_gru'``.
@@ -194,7 +194,7 @@ class ExpertNetwork(nn.Module):
         return self.expert(x)[0]
     
 if __name__ == '__main__' :
-    from src.res.model.runtime import get_realistic_batch_data
+    from src.res.model.data.application import get_realistic_batch_data
     batch_input = get_realistic_batch_data('day')
 
     rau = ple_gru(indus_embed=True)

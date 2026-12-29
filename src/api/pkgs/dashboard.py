@@ -9,7 +9,9 @@ from src.proj import PATH , Logger , Base
 from src.api.cli import AskFor
 
 __all__ = ['DashboardAPI', 'OptunaDBAPI', 'TSBoardAPI', 'archived_tensorboard_index',
-           'model_tensorboard', 'saved_optuna_databases']
+           'model_tensorboard', 'saved_optuna_databases',
+    'get_free_port', 'open_url',
+]
 
 def get_free_port(start_port=8080):
     """Finds an available TCP port starting from start_port."""
@@ -204,7 +206,7 @@ def _archived_model_keys(name : str) -> tuple[str , str] | None:
     ``module`` is ``{module_type}@{module_name}``, with an ``st@`` prefix for short tests.
     ``model_name`` appends ``@{index}`` only when the index is at least 2.
     """
-    from src.res.model_names import split_full_name
+    from src.res.model.identity.names import split_full_name
 
     stem , sep , stamp = name.rpartition('.')
     if sep != '.' or len(stamp) != 14 or not stamp.isdigit():
@@ -292,7 +294,7 @@ class TSBoardAPI:
         Interactively pick a trained model with preserved tensorboard snapshots and launch TB.
         """
         from src.api.pkgs.model import ModelAPI
-        from src.res.model.runtime import ModelPath
+        from src.res.model.core.model_path import ModelPath
         candidates = [ModelPath(model) for model in ModelAPI.available_models(include_short_test = True)]
         candidates = [model for model in candidates if _tensorboard_snapshot_ready(model_tensorboard(model.base))]
         if len(candidates) == 0:

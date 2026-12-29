@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 from src.ops.tasks import ScriptTool
-from src.shared.numeric.ht_master import integer_list
 
 __all__ = ['main']
 
@@ -35,6 +34,7 @@ __all__ = ['main']
 @ScriptTool('train_ht_master')
 def main(branches: str = 'all', seeds: str | int | tuple[int, ...] | list[int] = '42', start: int = 0, end: int = 0) -> None:
     from src.api.pkgs.model import ModelAPI
+    from src.shared.numeric.ht_master import integer_list
     from src.proj import Logger
 
     builds = ModelAPI.train_ht_master(branches=branches, seeds=integer_list(seeds),

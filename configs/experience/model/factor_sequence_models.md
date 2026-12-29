@@ -10,7 +10,7 @@
 - [市场事件定义](../../../src/res/factor/defs/market/level0/market/event.py) 提供反弹、突破、切换标签及部分触发指标。连续通道宽度、市场涨幅等信息仍需从底层行情补齐；不能把布尔条件当作完整连续状态。
 - [RNN.py](../../../src/res/algo/nn/model/RNN.py) 已有单流、多流编码器，常见输出为 `(pred, {'hidden': ...})`。候选结构以此为后续接入参考，不宣称现有数据加载器已能提供本文全部输入。
 - [gnn.py](../../../src/res/algo/nn/model/gnn.py) 的股票图实现要求完整单日期股票批次，现有图具有股票数平方级内存开销。本文 M5 是稀疏图候选，不能直接把现有实现视为相同结构。
-- [gru_day_new](../../schedule/current/gru_day_new.yaml) 当前使用 `std_lag1_10` 和 30 日输入。新实验暂以相同标签为对齐参考，因子回看窗口独立设置；实际可交易收益需另按明确成交口径评价。
+- [gru_day_new](../../schedule/current/gru/gru_day_new.yaml) 当前使用 `std_lag1_10` 和 30 日输入。新实验暂以相同标签为对齐参考，因子回看窗口独立设置；实际可交易收益需另按明确成交口径评价。
 
 本文的五种结构是可替代或局部组合的候选，不是必须依次叠加的五层。优先比较 M1 与 M2，再按证据选择 M3、M4、M5。
 
@@ -157,7 +157,7 @@ hidden + neighbors --> one graph layer --> residual fusion --> prediction
 
 源头长期有效的财务状态应先沿用底层状态，再重新计算每日估值/截面标准化。不要直接前填旧的截面 z-score 来假装当天重新计算过。
 
-仓库接入边界：[ModuleData.load](../../../src/res/model/runtime/data/module_data.py) 已有 `DataBlock.blocks_ffill`；[data_module.py](../../../src/res/model/runtime/data/data_module.py) 又在 loader 内保存 finite mask 后做 autofill。后者的“填充前”只是该阶段之前，并不保证是源数据首次填充之前。未来输入准备必须在更早的数据来源保留元信息，而非从最终 tensor 反推。本轮不修改现有填充逻辑。
+仓库接入边界：[ModuleData.load](../../../src/res/model/data/module_data.py) 已有 `DataBlock.blocks_ffill`；[data_module.py](../../../src/res/model/data/data_module.py) 又在 loader 内保存 finite mask 后做 autofill。后者的“填充前”只是该阶段之前，并不保证是源数据首次填充之前。未来输入准备必须在更早的数据来源保留元信息，而非从最终 tensor 反推。本轮不修改现有填充逻辑。
 
 高缺失因子不按统一覆盖率阈值先行删除。保留缺失/覆盖信息单独模型作为诊断，按覆盖率、行业与规模分层，检查收益是否主要来自覆盖偏差。没有任何真实输入的样本必须标记，不把其预测解释为因子证据。
 

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
-from src.res.factor.core.classes.alpha_model import Amodel
+from src.res.core.alpha import Amodel
 
 __all__ = ['BRANCHES', 'GROUPS', 'combine', 'daily_controls']
 

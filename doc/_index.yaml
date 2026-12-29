@@ -73,16 +73,19 @@
     - doc/references/architecture_inventory.tsv
     - src/ops/tasks/
     - src/ops/rollback/
-    - src/res/model/runtime/
+    - src/res/model/
     - src/res/factor/core/
     - src/res/portfolio/
     - src/res/risk/
     - src/res/universe/
-    - src/res/general_model.py
+    - src/res/core/
     - src/res/derived/
     - src/data/transform/
     - src/api/pkgs/custom.py
     - tests/infra/test_research_boundaries.py
+    - tests/infra/test_research_split.py
+    - tests/factors/test_construction_boundaries.py
+    - tests/models/test_identity_catalog.py
     - src/data/containers/
 
 - doc: doc/references/remote_management_baseline.md
@@ -149,7 +152,7 @@
     - src/api/pkgs/data.py
     - src/api/pkgs/data_schedule.py
     - src/res/factor/api.py
-    - src/res/model/runtime/data/module_data.py
+    - src/res/model/data/module_data.py
     - src/proj/db/
 
 - doc: doc/modules/factor_engine.md
@@ -164,6 +167,7 @@
     - src/data/loader/financial_reconciliation.py
     - src/shared/numeric/ratios.py
     - src/res/factor/
+    - src/res/core/
     - src/res/portfolio/
     - src/res/universe/
     - src/res/risk/
@@ -262,9 +266,17 @@
     - src/ops/scheduling/data_maintenance.py
     - tests/data/test_free_cash_flow.py
 
-- doc: src/res/factor/fmp/annual_inputs.md
+- doc: src/res/portfolio/construction/generator_array.md
   sources:
-    - src/res/factor/fmp/annual_inputs.py
+    - src/res/portfolio/construction/generator_array.py
+    - src/res/portfolio/construction/builder.py
+    - src/res/portfolio/construction/factory.py
+    - src/res/portfolio/construction/generator/
+    - tests/factors/test_construction_boundaries.py
+
+- doc: src/res/portfolio/construction/annual_inputs.md
+  sources:
+    - src/res/portfolio/construction/annual_inputs.py
     - src/api/pkgs/update.py
     - src/data/download/tushare/basic/financial_history.py
     - src/ops/rollback/workflow.py
@@ -274,8 +286,13 @@
   sources:
     - src/res/algo/registry.py
     - src/res/algo/nn/
-    - src/res/model/model_module/
-    - src/res/model/runtime/
+    - src/res/model/training/
+    - src/res/model/prediction/
+    - src/res/model/config/
+    - src/res/model/core/
+    - src/res/model/data/
+    - src/res/model/evaluation/
+    - src/res/model/lifecycle/
     - src/res/model/callback/
     - src/res/model/analytic/compare/README.md
     - src/api/pkgs/model.py
@@ -290,10 +307,10 @@
     - src/data/preprocess/jepa_ridge.py
     - src/res/algo/nn/model/stock_jepa_v3.py
     - src/res/algo/registry.py
-    - src/res/model/runtime/config/config.py
-    - src/res/model/runtime/config/validation.py
-    - src/res/model/runtime/data/data_module.py
-    - src/res/model/runtime/data/jepa.py
+    - src/res/model/config/config.py
+    - src/res/model/config/validation.py
+    - src/res/model/data/data_module.py
+    - src/res/model/data/jepa.py
     - configs/algo/nn/stock_jepa_v3.yaml
     - configs/schedule/worklists/jepa_v3.yaml
     - configs/schedule/current/stock_jepa/
@@ -306,11 +323,11 @@
     - src/data/preprocess/jepa_ridge.py
     - src/res/algo/nn/model/stock_jepa_full.py
     - src/res/algo/registry.py
-    - src/res/model/runtime/config/config.py
-    - src/res/model/runtime/config/validation.py
-    - src/res/model/runtime/data/jepa.py
-    - src/res/model/runtime/data/data_module.py
-    - src/res/model/runtime/data/module_data.py
+    - src/res/model/config/config.py
+    - src/res/model/config/validation.py
+    - src/res/model/data/jepa.py
+    - src/res/model/data/data_module.py
+    - src/res/model/data/module_data.py
     - src/res/algo/nn/phase.py
     - src/res/model/callback/fit/phase_controller.py
     - configs/algo/nn/stock_jepa_full.yaml
@@ -326,12 +343,12 @@
     - src/res/algo/nn/model/base.py
     - src/res/algo/nn/model/stock_jepa.py
     - src/res/algo/nn/model/stock_jepa_rank.py
-    - src/res/model/runtime/metric/functions.py
+    - src/res/model/evaluation/metric/functions.py
     - src/res/algo/registry.py
-    - src/res/model/runtime/config/config.py
-    - src/res/model/runtime/config/validation.py
-    - src/res/model/runtime/data/data_module.py
-    - src/res/model/runtime/trainer/optimizer.py
+    - src/res/model/config/config.py
+    - src/res/model/config/validation.py
+    - src/res/model/data/data_module.py
+    - src/res/model/training/optimizer.py
     - configs/algo/nn/stock_jepa.yaml
     - configs/algo/nn/stock_jepa_rank.yaml
     - configs/schedule/worklists/jepa_rank.yaml
@@ -357,9 +374,9 @@
     - src/data/preprocess/special_dataset.py
     - src/res/algo/nn/model/ht_master.py
     - src/res/model/analytic/ht_master/
-    - src/res/model/runtime/config/validation.py
-    - src/res/model/runtime/data/
-    - src/res/model/runtime/model_update.py
+    - src/res/model/config/validation.py
+    - src/res/model/data/
+    - src/res/model/workflow/model_update.py
     - tests/models/test_ht_master.py
     - tests/models/test_ht_master_replay.py
 
@@ -389,9 +406,9 @@
     - src/res/algo/nn/model/master_alpha.py
     - src/res/algo/nn/model/master_features.py
     - src/res/algo/registry.py
-    - src/res/model/runtime/config/config.py
-    - src/res/model/runtime/config/validation.py
-    - src/res/model/runtime/data/
+    - src/res/model/config/config.py
+    - src/res/model/config/validation.py
+    - src/res/model/data/
     - configs/algo/nn/master.yaml
     - configs/schedule/current/master/
     - configs/schedule/worklists/master_day_round1.yaml
@@ -437,8 +454,8 @@
     - tests/task_monitor/test_task_launch.py
     - src/ops/scheduling/host_status.py
     - src/api/learndl_monitor/
-    - src/res/model_names.py
-    - src/res/experiment_instances.py
+    - src/res/model/identity/names.py
+    - src/ops/experiment_instances.py
     - src/ops/scheduling/model_dependency_state.py
     - src/api/task_monitor/
     - src/ops/tasks/
@@ -494,8 +511,8 @@
 
 - doc: runs/artifact_exchange/README.md
   sources:
-    - src/res/model/runtime/trainer/deferred_saves.py
-    - src/res/experiment_instances.py
+    - src/res/model/training/deferred_saves.py
+    - src/ops/experiment_instances.py
     - src/ops/mail_policy.py
     - src/ops/artifact_exchange/core.py
     - src/ops/artifact_exchange/production.py
@@ -579,29 +596,31 @@
 
 - doc: doc/workflows/training_run.md
   sources:
-    - src/res/model/runtime/data/data_module.py
-    - src/res/model/runtime/data/jepa.py
+    - src/res/model/data/data_module.py
+    - src/res/model/data/jepa.py
     - src/ops/worklist_analysis.py
     - src/ops/worklist_evidence.py
     - src/ops/worklist_origin.py
     - tests/automation/test_worklist_analysis.py
-    - src/res/model/runtime/config/
-    - src/res/model/runtime/training_history.py
-    - src/res/model/runtime/storage/checkpoint.py
+    - src/res/model/config/
+    - src/res/model/lifecycle/training_history.py
+    - src/res/model/storage/checkpoint.py
     - scripts/2_data/0_train_data.py
     - scripts/4_train/
     - src/api/pkgs/model.py
     - src/proj/env/schedules.py
     - src/res/model/workflow/
     - src/shared/model_provenance.py
-    - src/res/model/runtime/lifecycle.py
-    - src/res/model/runtime/model_update.py
-    - src/res/model/runtime/report_saving.py
+    - src/res/model/lifecycle/manager.py
+    - src/res/model/workflow/model_update.py
+    - src/res/model/identity/
+    - src/res/model/evaluation/coverage.py
+    - src/res/model/evaluation/report_saving.py
     - src/shared/model_report.py
-    - src/res/model/runtime/resume_validation.py
-    - src/res/model/runtime/model_update_graph.py
-    - src/res/model/runtime/hidden_provenance.py
-    - src/res/model/runtime/model_properties.py
+    - src/res/model/lifecycle/resume_validation.py
+    - src/res/model/workflow/model_update_graph.py
+    - src/res/model/lifecycle/hidden_provenance.py
+    - src/res/model/lifecycle/model_properties.py
     - src/ops/scheduling/model_update_health.py
     - src/ops/scheduling/model_dependency_snapshot.py
     - src/ops/scheduling/model_dependency_state.py

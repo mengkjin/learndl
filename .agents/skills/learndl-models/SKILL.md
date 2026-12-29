@@ -47,8 +47,9 @@ Do not modify a worklist just to backfill metadata or ask users to register it.
 
 - Implement new architectures in `src/res/algo/nn/model/` using `BaseNNModel.forward_tensor(x, **kwargs)`. Declare the public name and constructor path in `src/res/algo/registry.py`. Keep catalog listing free of training imports.
 - For FactorSeq use [standard tracking schedules](../../../configs/experience/model/factor_sequence/STANDARD_MIGRATION.md). Keep the template outside active worklists until approved. Require the stock maintenance receipt for Graph and the joint receipt for Events. Historical bundles and fixed splits belong to the archived experiments. Resume a retired worklist fit only through its matching maintenance ticket. Keep archive paths outside schedule discovery.
-- Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/runtime/config/config.py`.
-- Training entry: `src/res/model/model_module/application/trainer.py`; NN training: `src/res/model/model_module/module/nn.py`.
+- Parameters: `configs/algo/nn/`; schedules: `configs/schedule/`; effective configuration merging: `src/res/model/config/config.py`.
+- Training entry: `src/res/model/training/trainer.py`; NN training: `src/res/model/prediction/module/nn.py`.
+- Use [model packages](../../../doc/architecture.md#模型分包) for new imports. Register general callbacks in the lazy exports of their fit, monitor or test package. Keep catalog and update scans independent of trainer initialization.
 - For multi-phase NN fits, use `TrainingPhaseMixin` in `src/res/algo/nn/phase.py`. Implement `phase_specs()`, idempotent `set_phase(name)` and optional `phase_ready(context)` in the model. The schedule's `train.phases` selects order and budgets. The shared `PhaseController` handles switching and excludes Global2Top. Check the effective plan, freezing after `train()`, retry reset and final-phase selection. See `doc/workflows/training_run.md#training-phase-schedules`.
 - Identify the actual class behind the registry key, input axes and dtype, prediction/hidden output contract, losses and cross-sectional normalization. Verify that `model.module` matches `algo.<module>`; similar filenames do not establish model identity.
 - Read dimensions from effective configuration, not unused YAML fields. Check constructor defaults when saved configurations omit parameters.
@@ -73,8 +74,8 @@ Read and reuse the existing implementation:
 - `src/res/algo/nn/layer/checkpoint.py`: `ActivationCheckpointMixin`.
 - `src/res/model/callback/fit/activation_checkpointing.py`: switch, recovery semantics and integration example.
 - `src/res/model/callback/consolidate.py`: Callback registration.
-- `src/res/model/runtime/trainer/base_trainer.py`: `fit_current_model` and failed-state cleanup.
-- `src/res/model/runtime/advance/torch_compile.py`: OOM propagation.
+- `src/res/model/training/base_trainer.py`: `fit_current_model` and failed-state cleanup.
+- `src/res/model/prediction/torch_compile.py`: OOM propagation.
 - `tests/models/test_activation_checkpointing.py`: regression coverage and optional CUDA tests.
 
 Inherit `ActivationCheckpointMixin`, declare nonempty callable `activation_checkpoint_regions`, and invoke them through `checkpoint_region` in forward. Exclude BatchNorm running-stat updates, cache writes, counters and other side effects. Reuse `use_reentrant=False` and `preserve_rng_state=True`; eval/no-grad bypass recomputation. Declaring regions without calling the helper is insufficient.

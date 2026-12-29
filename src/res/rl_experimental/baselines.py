@@ -153,8 +153,8 @@ def project_robust_target(
     constraints: PortfolioConstraints,
 ) -> np.ndarray:
     """Reference wrapper used to check the translation against learndl."""
-    from src.res.factor.fmp.generator.top import TopStocksPortfolioCreator
-    from src.res.factor.core import Amodel
+    from src.res.portfolio.construction.generator.top import TopStocksPortfolioCreator
+    from src.res.core.alpha import Amodel
     from src.res.portfolio import Port
 
     date = int(panel.decision_dates[time_index])

@@ -477,8 +477,8 @@ def sync_current(config=None):
         _link_recovered_attempts(config)
         return [{'status': 'failed', 'error': str(exc), 'attempt_receipt': 'prepared package retry deferred'}]
     from src.proj import PATH
-    from src.res.model.runtime.core import ModelPath
-    from src.res.model.runtime.lifecycle import ModelLifecycle
+    from src.res.model.core.model_path import ModelPath
+    from src.res.model.lifecycle.manager import ModelLifecycle
     from .research import delivery_log
 
     paths = []

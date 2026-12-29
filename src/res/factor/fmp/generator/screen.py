@@ -1,37 +1,16 @@
-"""
-Screening portfolio creator for Factor Model Portfolio
-"""
+"""Supply default factor signals to the portfolio generator."""
 from __future__ import annotations
 
-from src.proj import Const , Base
-from src.res.factor.analytic.test_basics import TestType
-from src.res.factor.fmp.generator.basic import BasicCreatorConfig, BasicPortfolioCreator, _DefaultValue
+from src.res.portfolio.construction.generator import screen
+from src.res.portfolio.construction.generator.screen import test_type
+from .basic import BasicCreatorConfig, BasicPortfolioCreator
 
-test_type = TestType.SCREEN
+__all__ = ['ScreeningPortfolioCreatorConfig', 'ScreeningPortfolioCreator', 'test_type']
 
-__all__ = ['ScreeningPortfolioCreatorConfig' , 'ScreeningPortfolioCreator']
 
-class ScreeningPortfolioCreatorConfig(BasicCreatorConfig):
-    """
-    Config for Screening Portfolio Generator
-    Screen (by target alpha) + Sorting (by sorter) = Screening
-    Screening is based on the target alpha to screen stocks (e.g. choose top 50% of stocks with the target alpha)
-    Then, the stocks are sorted by a sorting alpha (e.g. choose top 50 of gru_day_V1)
+class ScreeningPortfolioCreatorConfig(screen.ScreeningPortfolioCreatorConfig, BasicCreatorConfig):
+    """Resolve named signals using the factor source."""
 
-    kwargs:
-        sorter : Base.alias.FeatureType = Const.Factor.FMP.creator[test_type.value]['sorter'] , source and key of alpha to be used for sorting
-    """
 
-    def __init__(
-        self , 
-        sorter : Base.alias.NamesType | _DefaultValue = _DefaultValue.CONFIG ,
-        screener : Base.SELF = 'self' ,
-        **kwargs
-    ):
-        resolved = Const.Factor.FMP.creator[test_type.value]['sorter'] if isinstance(sorter, _DefaultValue) else sorter
-        super().__init__(sorter = resolved , screener = 'self' , **kwargs)
-    
-class ScreeningPortfolioCreator(BasicPortfolioCreator):
-    def setup(self , indent : int = 1 , vb_level : Base.lit.VerbosityLevel = 'max' , **kwargs):
-        self.conf = ScreeningPortfolioCreatorConfig.init_from(indent = indent , vb_level = vb_level , **kwargs)
-        return self
+class ScreeningPortfolioCreator(screen.ScreeningPortfolioCreator, BasicPortfolioCreator):
+    config_type = ScreeningPortfolioCreatorConfig

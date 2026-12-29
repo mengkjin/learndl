@@ -28,7 +28,7 @@ from src.api.task_monitor.model_update_history import mail_classification, publi
 from src.shared.model_update_activity import MODEL_UPDATE
 
 
-__all__ = ['Library', 'open_folder', 'open_local']
+__all__ = ['Library', 'open_folder', 'open_local', 'LOCAL_DATA_TYPES', 'read_json', 'existing']
 
 LOCAL_DATA_TYPES = frozenset({
     '.txt', '.md', '.log', '.csv', '.json', '.jsonl', '.yaml', '.yml', '.toml',
@@ -275,7 +275,7 @@ class Library:
                     continue
 
             from src.proj import PATH
-            from src.res.model.runtime.core.model_path import source_models
+            from src.res.model.core.model_path import source_models
             from src.api.pkgs.dashboard import model_tensorboard
 
             studies = list(PATH.optuna.glob('*/*.sqlite3'))

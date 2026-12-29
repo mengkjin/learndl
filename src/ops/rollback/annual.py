@@ -10,7 +10,7 @@ from src.ops.scheduling.rollback_control import RollbackWindow
 from src.data import DATAVENDOR
 from src.data.util.prices.adjusted import atomic_frame
 from src.proj import CALENDAR
-from src.res.factor.fmp import annual_inputs as annual
+from src.res.portfolio.construction import annual_inputs as annual
 from src.shared.file_ops import atomic_bytes, atomic_json
 
 from .transaction import RollbackStage

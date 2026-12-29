@@ -1,13 +1,13 @@
-"""Compatibility alias for src.res.general_model, sharing the original module state."""
+"""Compatibility alias for src.res.core.dated, sharing the original module state."""
 from __future__ import annotations
 
 import sys
 from typing import TYPE_CHECKING
 
-from src.res import general_model as _implementation
+from src.res.core import dated as _implementation
 
 if TYPE_CHECKING:
-    from src.res.general_model import (
+    from src.res.core.dated import (
         GeneralModel as GeneralModel,
     )
 

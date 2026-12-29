@@ -13,7 +13,8 @@ from functools import cached_property
 from typing import Any
 
 from src.proj import Base , Proj
-from src.res.model.runtime import BaseCallBack , BatchInputLoader
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.data.batch_input_loader import BatchInputLoader
 
 __all__ = ['CallbackTimer' , 'StatusLogger']
 
@@ -58,7 +59,7 @@ class StatusLogger(BaseCallBack):
         
     @contextmanager
     def log_phase(self, phase):
-        from src.res.model.runtime.model_identity import build_identity
+        from src.res.model.identity.model_identity import build_identity
 
         trainer = self.trainer
         if trainer.training_run is None:

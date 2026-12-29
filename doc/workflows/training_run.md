@@ -195,7 +195,7 @@ date before charging turnover. The configured `trailing_5` replays up to five
 previous signal dates for FMP evaluation. Prediction coverage and the dates
 on which forward returns become available are tracked separately.
 
-Daily update publishes the [annual portfolio inputs](../../src/res/factor/fmp/annual_inputs.md)
+Daily update publishes the [annual portfolio inputs](../../src/res/portfolio/construction/annual_inputs.md)
 before resume testing. Training and testing read the published annual files and use daily source
 data for missing dates. Neither training nor a standalone resume-testing batch builds the cache.
 Factor evaluation reads risk exposures and forward labels through the original data interfaces.

@@ -215,8 +215,8 @@ def _defer_retired_requests(store: RunStore) -> None:
         if run['phase'] != 'queued':
             continue
         if run.get('task_kind') == MODEL_UPDATE:
-            from src.res.model.runtime.core import ModelPath
-            from src.res.model.runtime.model_update import automatic_model_eligible
+            from src.res.model.core.model_path import ModelPath
+            from src.res.model.workflow.model_update import automatic_model_eligible
 
             eligible = automatic_model_eligible(ModelPath(run['task']))
             if eligible is None:
@@ -347,7 +347,7 @@ def _blocked_update_resumes(store):
     """Preflight pending tickets outside the scheduler queue lock."""
     from . import training_maintenance as maintenance
     from .model_update_health import AutomaticUpdateWaiting, inspect_health, pending_updates
-    from src.res.model.runtime.model_update import scan_model_updates
+    from src.res.model.workflow.model_update import scan_model_updates
 
     queued = [row for row in store.owned(OWNER) if row['phase'] == 'queued']
     tickets = {row.get('resume_ticket_id', row['id']): row['model_update_model']
@@ -591,7 +591,7 @@ def _run_child(run_id: str) -> int:
         return model_update_work.execute(request, store)
 
     if request.get('task_kind') == maintenance.TASK:
-        from src.res.model.runtime.hidden_source import HiddenSourceError
+        from src.res.model.lifecycle.hidden_source import HiddenSourceError
         from .model_update_health import AutomaticUpdateWaiting
         from src.res.model.workflow.worklist_state import AutomaticDeferred
         try:
@@ -674,7 +674,7 @@ def reset_worklist(store: RunStore | None = None) -> str:
     """
     from src.proj import PATH
     from src.res.model.workflow.worklist_state import WorklistState
-    from src.res.model.runtime.training_history import now, write_json
+    from src.res.model.lifecycle.training_history import now, write_json
     store = store or RunStore()
     with queue_lock(), ExitStack() as locks:
         if any(run['phase'] in ACTIVE for run in store.owned(OWNER)):

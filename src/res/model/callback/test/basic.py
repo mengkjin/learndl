@@ -11,9 +11,10 @@ from typing import Any, cast
 
 from src.proj import Save , Load
 
-from src.res.model.runtime import BaseCallBack
-from src.res.model.runtime.prediction_scores import evaluation_score_names
-from src.res.model.runtime.report_saving import save_report, save_report_snapshot
+from src.res.model.evaluation import coverage
+from src.res.model.training.base_callback import BaseCallBack
+from src.res.model.prediction.prediction_scores import evaluation_score_names
+from src.res.model.evaluation.report_saving import save_report, save_report_snapshot
 
 __all__ = ['BasicTestResult', 'basic_group_stats']
 
@@ -40,8 +41,8 @@ class BasicTestResult(BaseCallBack):
     """Basic Test of RankIC against unified eval labels (rtn/std_lag1_10)."""
 
     EVAL_LABELS : tuple[str, ...] = ('rtn_lag1_10' , 'std_lag1_10')
-    EVAL_LABEL_MATURITY = 11
-    _stat_cols : tuple[str, ...] = ('rankic_rtn' , 'rankic_std' , 'top5pct' , 'mid20pct' , 'bot5pct')
+    EVAL_LABEL_MATURITY = coverage.EVAL_LABEL_MATURITY
+    _stat_cols : tuple[str, ...] = coverage.STAT_COLS
     
     def __init__(self , trainer , **kwargs) -> None:
         super().__init__(trainer , **kwargs)
@@ -73,12 +74,7 @@ class BasicTestResult(BaseCallBack):
 
     @classmethod
     def complete_dates(cls, frame, members, submodels) -> np.ndarray:
-        if not set(cls._stat_cols).issubset(frame.columns):
-            return np.array([], dtype=int)
-        complete = frame.dropna(subset=list(cls._stat_cols))
-        complete = complete[complete.model_num.isin(members) & complete.submodel.isin(submodels)]
-        counts = complete.drop_duplicates(['date', 'model_num', 'submodel']).groupby('date').size()
-        return counts.index[counts == len(members) * len(submodels)].to_numpy()
+        return coverage.complete_dates(frame, members, submodels, cls._stat_cols)
 
     @classmethod
     def pending_dates(cls, frame, dates, members, submodels) -> np.ndarray:

@@ -18,27 +18,21 @@ __all__ = [
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Protocol, TypeAlias
+from typing import TypeAlias
 
 import numpy as np
 import pandas as pd
 
 from src.data import DATAVENDOR
 from src.proj import Base
+from src.res.portfolio.construction.market_inputs import CURRENT, MarketInputs, Quote
 
 Axis: TypeAlias = Sequence[int] | np.ndarray
 LabelParams: TypeAlias = tuple[int, int, Base.lit.ReturnType]
-Quote: TypeAlias = tuple[np.ndarray, np.ndarray]
 LabelKey: TypeAlias = tuple[LabelParams, tuple[int, ...], tuple[int, ...]]
 LABEL: LabelParams = (10, 2, "close")
 
 
-class MarketInputs(Protocol):
-    def quote(self, date: int, end: int, price: str) -> Quote | None: ...
-    def industry(self, date: int) -> pd.DataFrame | None: ...
-
-
-CURRENT: ContextVar[MarketInputs | None] = ContextVar("portfolio_inputs", default=None)
 _RETURN_LABELS: ContextVar[dict[LabelKey, pd.DataFrame] | None] = ContextVar(
     "training_return_labels", default=None
 )

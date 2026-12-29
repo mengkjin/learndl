@@ -23,7 +23,7 @@ from urllib.request import urlopen
 import portalocker
 import psutil
 
-from src.res.experiment_instances import KINDS, argument, discover_instances
+from src.ops.experiment_instances import KINDS, argument, discover_instances
 from src.shared.resource.host import sample_resources
 
 from src.api.learndl_monitor.restart_control import restart_button, restart_frame_source
@@ -38,7 +38,7 @@ from src.api.learndl_monitor.warnings import warning_response
 from src.api.learndl_monitor.services import ARCHIVE_SERVICES, ROOT, STATE, SERVICES, Manager, stop_processes, guard_service_actions
 from src.api.learndl_monitor.access import ADMIN_REQUIRED, is_guest, permits_guest_action, project_origin, role_page
 
-__all__ = ['Instances', 'main', 'argument', 'KINDS']
+__all__ = ['Instances', 'main', 'argument', 'KINDS', 'synced_sources']
 _RESTART_REASONS = {
     'dirty': ('工作区有未提交的修改或未跟踪的文件，工作区干净并稳定 30 秒后再检查', 'Local changes or untracked files. The checkout must stay clean for 30 seconds.'),
     'git_unavailable': ('无法确认 Git 工作区状态，稍后重试', 'Cannot check the Git workspace. Will retry.'),

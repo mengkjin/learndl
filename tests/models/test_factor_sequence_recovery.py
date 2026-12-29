@@ -131,11 +131,22 @@ class RecoveryTests(unittest.TestCase):
 
         filename = "batch_input_loader.py"
         old = f"src/res/model/util/data/{filename}"
-        target = f"src/res/model/runtime/data/{filename}"
+        middle = f"src/res/model/runtime/data/{filename}"
+        target = f"src/res/model/data/{filename}"
         before, after = resume._LEGACY_DATA_DIGESTS[filename]
-        self.assertEqual(file_digest(ROOT / target), after)
+        moved_from, current = resume._RUNTIME_DATA_DIGESTS[filename]
+        self.assertEqual(after, moved_from)
+        self.assertEqual(file_digest(ROOT / target), current)
+        self.assertFalse(resume._training_data_source_matches(ROOT, middle, file_digest(ROOT / middle)))
+        indirect = f"src/res/model/runtime/data/../data/{filename}"
+        self.assertFalse(resume._training_data_source_matches(ROOT, indirect, file_digest(ROOT / middle)))
+        for name, (prior, _) in resume._RUNTIME_DATA_DIGESTS.items():
+            with self.subTest(source=name):
+                relative = f"src/res/model/runtime/data/{name}"
+                self.assertTrue(resume._training_data_source_matches(ROOT, relative, prior))
+        self.assertTrue(resume._training_data_source_matches(ROOT, middle, after))
         self.assertTrue(resume._training_data_source_matches(ROOT, old, before))
-        self.assertTrue(resume._training_data_source_matches(ROOT, target, after))
+        self.assertTrue(resume._training_data_source_matches(ROOT, target, current))
         self.assertFalse(resume._training_data_source_matches(ROOT, old, after))
         with TemporaryDirectory() as folder:
             root = Path(folder)

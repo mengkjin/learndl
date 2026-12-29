@@ -13,12 +13,12 @@ from src.ops.artifact_exchange.production import batched , saved as publish_save
 from src.proj import PATH , CALENDAR , DB , Const , Base , Save , Load , Dates
 from src.data import DATAVENDOR
 from src.data.loader.trade_data import delisted_price_grace
-from src.res.factor.core import AlphaComposite
+from src.res.factor.core.classes.alpha_model import AlphaComponent, AlphaComposite
 from src.res.portfolio import Benchmark, Portfolio, Port
 from src.res.portfolio.portfolio_accountant import PortfolioAccount
 from src.res.universe import Universe
-from src.res.factor.fmp import PortfolioBuilder
-from src.res.factor.analytic.fmp_top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
+from src.res.portfolio.construction import PortfolioBuilder
+from src.res.portfolio.analytics.top import FrontFace , Perf_Curve , Perf_Excess , Drawdown , Perf_Year , TopCalc
 
 __all__ = [
     'TradingPort', 'TrackingPort', 'BacktestPort', 'TradingPortCategory', 'WeightsType', 'TASK_LIST',
@@ -404,7 +404,7 @@ class TrackingPort(TradingPort):
 
             self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date)}')
             builder = PortfolioBuilder(
-                self.category , alpha , universe , build_on = last_port ,
+                self.category , alpha , universe , build_on = last_port , alpha_source=AlphaComponent,
                 n_best = self.top_num , turn_control = self.turn_control ,
                 buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
                 indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
@@ -505,7 +505,7 @@ class BacktestPort(TradingPort):
             univ_port = self.Universe.get(date_list , self.exclusion)
             last_port = self.get_last_port(date_list[0])
             self.logger.stdout(f'Perform portfolio building for {self.name} at {Dates(date_list)}')
-            builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port ,
+            builder = PortfolioBuilder(self.category , alpha , univ_port , build_on = last_port , alpha_source=AlphaComponent,
                                        n_best = self.top_num , turn_control = self.turn_control ,
                                        buffer_zone = self.buffer_zone , no_zone = self.no_zone ,
                                        indus_control = self.indus_control , sorter = self.sorter , screener = self.screener ,
