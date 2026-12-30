@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import replace
+import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -59,6 +62,34 @@ class STMaintenanceTest(TestCase):
         self.reports.confirmed.clear()
         with self.reports.capture():
             return job.run(self.guard, 0.)[0]
+
+    def test_reviewed_rename_requires_both_cutoffs_and_all_four_sources(self):
+        directory = PATH.lc_machine / 'st_history_v1'
+        directory.mkdir(parents=True, exist_ok=True)
+        approved = job._REVIEWED_NAME_UPDATE
+        with closing(sqlite3.connect(directory / 'progress.sqlite')) as db:
+            db.execute('CREATE TABLE checkpoints (stage TEXT, item TEXT, value TEXT)')
+
+            def verify(case: job._ReplaySources) -> None:
+                with db:
+                    db.execute('DELETE FROM checkpoints')
+                    receipt = dict(through=case.accepted_through, source=case.accepted)
+                    db.execute('INSERT INTO checkpoints VALUES (?,?,?)',
+                               ('st_history_v1', 'accepted', json.dumps(receipt)))
+                sources = {case.through: case.live_at_replay_cutoff,
+                           case.accepted_through: case.live_at_acceptance_cutoff}
+                with patch.object(self.history, 'fingerprint', side_effect=sources.__getitem__):
+                    job.verify_replay_source(case.through, case.frozen)
+
+            verify(approved)
+            for case in (replace(approved, through=20261224),
+                         replace(approved, accepted_through=20261230),
+                         replace(approved, accepted='different'),
+                         replace(approved, frozen='different'),
+                         replace(approved, live_at_acceptance_cutoff='different'),
+                         replace(approved, live_at_replay_cutoff='different')):
+                with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'ST sources differ'):
+                    verify(case)
 
     def test_interruption_resume_backup_and_v4_source_guard(self):
         first = DB.path('exposure', 'st', 20240104)

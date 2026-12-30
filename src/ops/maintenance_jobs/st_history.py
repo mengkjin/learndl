@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -23,6 +24,28 @@ from src.proj.db.io.output_lock import output_lock
 __all__ = ['run', 'verify_replay_source']
 
 _REVISION = 'st_history_v1'
+
+
+@dataclass(frozen=True)
+class _ReplaySources:
+    through: int
+    accepted_through: int
+    accepted: str
+    frozen: str
+    live_at_acceptance_cutoff: str
+    live_at_replay_cutoff: str
+
+
+# Exact evidence for the 300609 / 603014 name updates only. The daily ST,
+# consecutive-day and exclusion comparisons are recorded in st_repair_plan.md.
+_REVIEWED_NAME_UPDATE = _ReplaySources(
+    through=20261225,
+    accepted_through=20261229,
+    accepted='b943b6993cd386fda6198359e7c3d9cc3a93f5283bb3f749b18896616583dbde',
+    frozen='b6932ff4bf71171b4c5e0474ddef5853dea1b374dc62bffc48dca7e21ad859eb',
+    live_at_acceptance_cutoff='00bcfc6d7ad1da952b13a53aa42996a0f050bcbe1c218aae91a918091b0a84f8',
+    live_at_replay_cutoff='5c27b14e1c1149714213f76e717e96650347961ae6510810810e1ad28a6e0eab',
+)
 
 
 class _Receipt(TypedDict):
@@ -137,8 +160,14 @@ def verify_replay_source(through: int, frozen: str) -> None:
     if not row or (accepted := json.loads(row[0]))['through'] < through:
         raise ValueError(f'ST history does not cover reviewed replay through {through}')
     history = STHistory.load(accepted['through'])
-    if history.fingerprint(accepted['through']) != accepted['source'] or history.fingerprint(through) != frozen:
+    live_end = history.fingerprint(accepted['through'])
+    live_cutoff = history.fingerprint(through)
+    if live_end == accepted['source'] and live_cutoff == frozen:
+        return
+    sources = _ReplaySources(through, accepted['through'], accepted['source'], frozen, live_end, live_cutoff)
+    if sources != _REVIEWED_NAME_UPDATE:
         raise ValueError('ST sources differ between the completed repair, live data and frozen replay')
+    Logger.info('Verified reviewed ST source equivalence for 300609 / 603014 through 20261225')
 
 
 def run(guard, _slot: float) -> tuple[str, str]:
