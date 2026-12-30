@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import groupby
 import json
+import os
 from multiprocessing.connection import Connection
 from time import perf_counter, time_ns
 from typing import Literal
 
 import pandas as pd
 
+from src.ops.financial_replay_admission import REPLAY_GENERATION_ENV
 from src.ops.tasks.launch import capture_launch
 from src.res.factor.calculator.family_timings import TimingKey, TimingSample
 
@@ -95,12 +97,14 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
 
     from src.data.loader import DATAVENDOR, financial_observation_cache
     from src.data.loader.financial_data import financial_conflict_context
+    from src.data.loader.pit_windows import replay_windows
     from src.ops.maintenance_jobs.financial_archive import replay_conflict_archive
     from src.proj import CALENDAR, Logger
     from src.res.factor.calculator.factor_calc import existing_factor_inputs
     from src.res.factor.calculator import FactorCalculator
     from src.res.factor.calculator.factor_families import factor_family
     from src.res.factor.defs.stock.level0.highfreq.hf_correlation import shared_correlation_window
+    from src.res.factor.defs.stock.level0.fundamental.valuation_static import _replay_valuation_cache
     from src.shared.resource.memory import hwm_bytes, rss_bytes
 
     torch.set_num_threads(threads)
@@ -152,7 +156,10 @@ def run_worker(fd: int, profile: Profile, threads: int) -> None:
             channel.send(identity)
             archive = replay_conflict_archive() if profile == 'financial' else nullcontext()
             hook = after_snapshot if profile == 'financial' else None
-            with archive, existing_factor_inputs(), financial_observation_cache(after_snapshot=hook):
+            indexed = profile == 'financial' and bool(os.environ.get(REPLAY_GENERATION_ENV))
+            windows = replay_windows(after_snapshot) if indexed else nullcontext()
+            valuation = _replay_valuation_cache() if indexed else nullcontext()
+            with archive, existing_factor_inputs(), financial_observation_cache(after_snapshot=hook), windows, valuation:
                 while True:
                     day, names = await_command()
                     if not isinstance(day, int):

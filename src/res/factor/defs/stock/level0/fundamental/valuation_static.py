@@ -2,6 +2,11 @@
 Static valuation factors for the project
 """
 from __future__ import annotations
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
 
@@ -32,6 +37,27 @@ __all__ = [
 
 ReindexLike : TypeAlias = Literal['numerator' , 'denominator']
 DenominatorType : TypeAlias = Literal['mv' , 'cp' , 'ev'] | str
+
+_DENOMINATORS: ContextVar[Callable[[str, int, int, int], pd.DataFrame] | None] = ContextVar(
+    'replay_valuation_denominators', default=None)
+_BANKS: ContextVar[Callable[[int], pd.Series] | None] = ContextVar('replay_bank_membership', default=None)
+
+
+def _banks(day: int) -> pd.Series:
+    return DATAVENDOR.INFO.get_indus(day)['indus'].eq('bank')
+
+
+@contextmanager
+def _replay_valuation_cache():
+    """Share immutable market and EV inputs for the rolling ranks in one frozen worker."""
+    denominator = _DENOMINATORS.set(lru_cache(maxsize=4)(get_denominator_hist))
+    banks = _BANKS.set(lru_cache(maxsize=800)(_banks))
+    try:
+        yield
+    finally:
+        _BANKS.reset(banks)
+        _DENOMINATORS.reset(denominator)
+
 
 def calc_valuation(
     numerator : pd.DataFrame | pd.Series | float | int , 
@@ -77,7 +103,8 @@ def get_ev_hist(date: int , n_year : int = 1 , date_step : int = 1):
     with financial_observation_cache():
         liab, debt, cash = (FinData.latest_panel(f'bs@{field}@acc', mv.index, absent=0).reindex(
             columns=mv.columns, fill_value=0) for field in ('total_liab', 'bond_payable', 'money_cap'))
-    bank = pd.DataFrame([DATAVENDOR.INFO.get_indus(int(day))['indus'].eq('bank')
+    bank_at = _BANKS.get() or _banks
+    bank = pd.DataFrame([bank_at(int(day))
                          for day in mv.index], index=mv.index).reindex(columns=mv.columns).eq(True)
     return mv + debt.where(bank, liab - cash)
 
@@ -113,7 +140,7 @@ def valuation_latest(numerator : str , denominator , date : int , qtr_method = '
 def _valuation_panel(numerator: str, denominator: DenominatorType, date: int,
                      years: int, step: int, qtr_method: QtrMethod = 'diff') -> pd.DataFrame:
     with financial_observation_cache():
-        den = get_denominator_hist(denominator, date, years, step)
+        den = (_DENOMINATORS.get() or get_denominator_hist)(denominator, date, years, step)
         num = FinData.latest_panel(numerator, den.index, qtr_method)
     ratio = num / den
     return ratio.where(np.isfinite(ratio)).rename_axis(columns='secid')

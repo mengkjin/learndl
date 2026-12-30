@@ -141,7 +141,8 @@ class _Weights:
         self.history = history
         self.identity = identity
         self.replay = history.replay_estimates(identity)
-        self.factors = {name: FactorCalculator.get(name).level for names in pending.values() for name in names}
+        distinct = dict.fromkeys(name for names in pending.values() for name in names)
+        self.factors = {name: FactorCalculator.get(name).level for name in distinct}
         levels = set(self.factors.values())
         self.daily = {}
         for level in levels:

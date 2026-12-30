@@ -242,6 +242,8 @@
     - src/ops/financial_replay_review.py
     - tests/automation/test_financial_replay_review.py
     - src/data/loader/financial_timeline.py
+    - src/data/loader/pit_windows.py
+    - tests/data/test_pit_windows.py
     - src/ops/financial_pit_scan.py
     - src/ops/financial_pit_preflight.py
     - src/ops/financial_pit_types.py
