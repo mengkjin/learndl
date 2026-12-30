@@ -70,7 +70,8 @@ assert 'src.res.factor.defs' not in sys.modules
         self.assertEqual(component_paths()['recovery.py'], Path(recovery_job.__file__))
         with TemporaryDirectory() as tmp:
             src = Path(tmp) / 'src'
-            for folder in ('ops/maintenance_jobs/factor_sequence_repair', 'res/portfolio', 'res/risk', 'res/universe'):
+            for folder in ('ops/maintenance_jobs/factor_sequence_repair', 'res/portfolio', 'res/risk', 'res/universe',
+                           'res/core', 'res/model/config/factor_sequence'):
                 code = src / folder / 'fixture.py'
                 code.parent.mkdir(parents=True)
                 before = repair_job.repair_source_digest(src)

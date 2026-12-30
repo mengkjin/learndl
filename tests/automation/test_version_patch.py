@@ -529,7 +529,8 @@ def verify(ctx): return True
         origin = self.desktop_upstream()
         before = self.git('rev-parse', 'HEAD')
         self.enterContext(patch.object(git_update, 'queue_update_email', side_effect=AssertionError))
-        for mode in ('mixed', 'tamper', 'extra', 'missing', 'baseline', 'downgrade', 'reset', 'parent', 'migration'):
+        for mode in ('mixed', 'tamper', 'extra', 'missing', 'baseline', 'downgrade', 'reset', 'parent',
+                     'migration', 'patch_ledger'):
             with self.subTest(mode=mode):
                 self.git('-C', str(origin), 'reset', '--hard', before.decode().strip())
                 if mode == 'mixed':
@@ -538,6 +539,8 @@ def verify(ctx): return True
                 if mode == 'extra':
                     (origin / 'unrelated').write_text('extra')
                 name = f'{version.PATCH_DIRECTORY}/0.7.1/001_test.py' if mode == 'migration' else 'test.txt'
+                if mode == 'patch_ledger':
+                    name = 'src/ops/patch_ledger.py'
                 (origin / name).parent.mkdir(exist_ok=True, parents=True)
                 self._experiment(origin, 'one', name, 'one', tamper=mode == 'tamper')
                 path = origin / MANIFEST

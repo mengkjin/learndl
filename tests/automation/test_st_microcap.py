@@ -171,3 +171,45 @@ class MicrocapHistoryTest(unittest.TestCase):
         np.testing.assert_array_equal(result.date, self.dates)
         np.testing.assert_array_equal(result.values[0, :, 0, 0].numpy(), [8., 1.])
         np.testing.assert_allclose(result.values[0, :, 0, -1].numpy(), np.log1p([0.01, -0.02]))
+
+    def test_legacy_index_first_order_survives_gap_fill_and_retry(self):
+        Save.df(pd.DataFrame({'trade_date': self.dates, 'pct_chg': [1., -2.]}), self.index)
+        processor = job.PrePro_market
+        fields = [*processor.INDEX_SOURCES, *processor.RISK_FEATURES]
+        risk = pd.DataFrame({name: [i + 10., i + 20.] for i, name in enumerate(processor.RISK_FEATURES)},
+                            index=self.dates)
+        self.enterContext(patch.object(processor, '_load_risk_frame', return_value=risk))
+        self.enterContext(patch.object(processor, '_load_index_logret', return_value=pd.Series([3., 4.], index=self.dates)))
+        values = torch.arange(12, dtype=torch.float32).reshape(1, 1, 1, -1)
+        values[..., 5] = float('nan')
+        for frame in ('fit', 'predict'):
+            index = {'date': np.array([20240105]), 'secid': np.array([0]), 'feature': np.array(fields)}
+            Save.mmap(values, self.root / frame / 'X_market.mmap', index=index)
+        self.enterContext(patch.object(processor, 'start_date', return_value=20240104))
+        self.assertTrue(job.market(self.book))
+        with patch.object(job, 'rebuild_data_block') as rebuild:
+            self.assertTrue(job.market(self.book))
+            rebuild.assert_not_called()
+        for frame in ('fit', 'predict'):
+            block = job.DataBlock.load_preprocess('market', frame)
+            np.testing.assert_array_equal(block.feature, fields)
+            np.testing.assert_array_equal(block.date, self.dates)
+            expected = np.array([[3., 3., 3., 0., *range(10, 18)], values.flatten().tolist()], dtype=np.float32)
+            expected[:, 3] = np.log1p([0.01, -0.02])
+            np.testing.assert_array_equal(block.values[0, :, 0].numpy(), expected)
+
+    def test_malformed_axes_cannot_publish(self):
+        fields = [*job.PrePro_market.RISK_FEATURES, *job.PrePro_market.INDEX_SOURCES]
+        for feature, dates, secid in (
+            (fields[:-1], self.dates, 0), (fields + ['unknown'], self.dates, 0),
+            (fields[:-1] + fields[:1], self.dates, 0), (fields + fields[:1], self.dates, 0),
+            (fields, self.dates[::-1], 0), (fields, self.dates * 2, 0), (fields, self.dates, 1),
+        ):
+            with self.subTest(feature=feature, dates=dates, secid=secid):
+                path = self.root / 'fit/X_market.mmap'
+                index = {'date': np.array(dates), 'secid': np.array([secid]), 'feature': np.array(feature)}
+                Save.mmap(torch.ones((1, len(dates), 1, len(feature))), path, index=index)
+                before = job.digest(path)
+                with self.assertRaisesRegex(ValueError, 'market block'):
+                    job._market_candidate('fit', pd.Series([1., -2.], index=self.dates))
+                self.assertEqual(before, job.digest(path))

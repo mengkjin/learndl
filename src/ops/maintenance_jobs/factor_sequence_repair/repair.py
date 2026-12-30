@@ -30,6 +30,7 @@ _SOURCE_DIRS = (
     "data/loader",
     "data/util",
     "data/containers",
+    "res/core",
     "res/factor",
     "res/portfolio",
     "res/universe",
@@ -37,11 +38,12 @@ _SOURCE_DIRS = (
     "data/preprocess/factor_sequence",
     "ops/maintenance_jobs/factor_sequence_repair",
     "res/model/experiment/factor_sequence",
+    "res/model/config/factor_sequence",
     "res/model/analytic/factor_sequence",
 )
 _SOURCE_EXCLUSIONS = frozenset({
     # Iterator used to paginate and render portfolio figures.
-    "src/res/factor/core/plot/plot_basic.py",
+    "src/res/portfolio/analytics/plot/plot_basic.py",
     # Experiment attempt mail and its output capture.
     "src/res/model/experiment/factor_sequence/training_mail.py",
 })

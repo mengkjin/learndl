@@ -192,9 +192,16 @@ def _market_candidate(frame: Literal['fit', 'predict'], returns: pd.Series) -> t
     fields = [*processor.RISK_FEATURES, *processor.INDEX_SOURCES]
 
     def validate(panel: DataBlock) -> None:
-        if (panel.empty or list(panel.feature) != fields or list(panel.secid) != [processor.MARKET_SECID]
-                or panel.shape[2] != 1 or not np.all(np.diff(panel.date) > 0)):
-            raise ValueError(f'{frame}: incomplete market block or invalid axes')
+        if panel.empty:
+            raise ValueError(f'{frame}: empty market block')
+        # Yearly shards stack columns in first-seen order. Early shards may
+        # contain the index series before any risk observations are available.
+        if (sorted(panel.feature) != sorted(fields) or list(panel.secid) != [processor.MARKET_SECID]
+                or tuple(panel.shape) != (1, len(panel.date), 1, len(fields))
+                or not np.all(panel.date[1:] > panel.date[:-1])):
+            raise ValueError(f'{frame}: invalid market block shape={tuple(panel.shape)} '
+                             f'secid={panel.secid[:4].tolist()} features={panel.feature.tolist()} '
+                             f'nonascending={np.count_nonzero(panel.date[1:] <= panel.date[:-1])}')
 
     expected = returns.index[returns.index >= processor.load_start].to_numpy()
     live = DataBlock.load_preprocess('market', frame) if path.exists() else None
@@ -211,14 +218,14 @@ def _market_candidate(frame: Literal['fit', 'predict'], returns: pd.Series) -> t
             # For a partially built historical block take only the absent dates
             # from the processor. Keep the exact existing values on all others.
             combined = live.align_date(np.union1d(live.date, missing))
-            combined.values[:, np.searchsorted(combined.date, missing)] = block.values
+            combined.values[:, np.searchsorted(combined.date, missing)] = block.align_feature(live.feature).values
             block = combined
     elif live is not None:
         block = live.copy()
     else:
         raise ValueError(f'{frame}: no market sessions in repair scope')
     selected = np.isin(block.date, returns.index)
-    column = block.values[0, :, 0, fields.index(_FEATURE)].numpy()
+    column = block.values[0, :, 0, list(block.feature).index(_FEATURE)].numpy()
     logret = np.log1p(returns.reindex(block.date[selected]).to_numpy(float) / 100)
     if not np.isfinite(logret).all():
         raise ValueError(f'{frame}: invalid microcap log return')

@@ -4,6 +4,14 @@
 
 历史版本　[v0.7.x](doc/changelog/v0.7.md)　·　[维护规则](doc/README.md#版本日志)
 
+## v0.8.22
+
+- 持续维护在财务 v4 前补算并验收每日 ST、股票池、相关缓存、微盘指数和市场数据块。fit、predict 按字段名更新微盘收益，补缺日期时沿用各自列序，保留其他通道及空值。缺列、重复字段和错误坐标继续阻断。升级前预留分区和数据块备份空间。[历史修复与恢复](doc/workflows/st_repair_plan.md)
+- 拆分研究模块和中间数据生产，日更沿用 Custom 调度。按日对象和 Alpha 移到 `src.res.core`，组合与股票池分别从 `src.res.portfolio`、`src.res.universe` 使用。模型按需装配组件，训练与预测共享执行逻辑，读取旧预测只在内存整理列名。外部脚本按[研究模块路径](doc/architecture.md#研究模块与中间数据)更新导入。
+- GP、RL 迁入 `src.res.experimental`，保留历史产物目录和旧模型读取。FactorSeq 修复校验覆盖迁移后的计算与配置文件，排除绘图代码。未完成实验按原提交和输入指纹续跑。[实验与模型入口](doc/architecture.md#模型分包)
+- 分离任务状态查询、进度发布与运维执行，统一远程归档、邮件回执和补丁账本读取。实验升级保护拆分后的补丁账本。既有 Watchdog、正式升级入口及账本格式保持兼容。[任务与运维边界](doc/architecture.md#任务与运维边界)
+- 无需数据版本补丁。ST 完成后核对线上和冻结来源，按新提交重新预检准入。保留 v3、旧 v4 账本及暂停记录，升级不会自行解除暂停或切换生产。[财务回放验收](doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)
+
 ## v0.8.21
 
 - 日更由 Custom Updater 统一管理中间数据的计算顺序。核心下载和校验后先算 ST，再下载卖方数据、运行 CNE5，随后计算标签、微盘指数和其他中间数据。分钟特征按每日、滚动、打标顺序执行。CNE5 在 Custom 菜单中显示一次，保留 `risk.cne5` 和独立风险开关。直接执行全部 Custom 更新也会运行 CNE5。[日更顺序](doc/workflows/daily_update.md#data-prerequisites)

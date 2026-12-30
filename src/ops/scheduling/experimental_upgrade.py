@@ -49,7 +49,7 @@ def _verify_changes(git: Git, commit: str, entry: dict) -> None:
                 or new not in {'100644', '000000'}):
             raise ValueError('Unsupported experiment file mode or change')
         if (path.startswith((PATCH_DIRECTORY + '/', 'scripts/.version_autofix/', 'configs/automation/'))
-                or path in {VERSION_FILE, 'src/ops/version_patch.py'}):
+                or path in {VERSION_FILE, 'src/ops/version_patch.py', 'src/ops/patch_ledger.py'}):
             raise ValueError('Experiment cannot change release, migration or automation contracts')
         if path != MANIFEST:
             changes[path] = blob

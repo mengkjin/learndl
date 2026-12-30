@@ -53,7 +53,7 @@ class RecoveryTests(unittest.TestCase):
             root = Path(tmp)
             names = (
                 "res/factor/calculation.py",
-                "res/factor/core/plot/plot_basic.py",
+                "res/portfolio/analytics/plot/plot_basic.py",
                 "proj/db/io/snapshot.py",
             )
             source, moved = (root / folder / "src" for folder in ("old", "new"))
