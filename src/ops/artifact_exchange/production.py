@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import member_delta, production_delta
 from .core import (ArtifactSpec, Config, _copy, atomic_json, digest, fsync_dir, locked,
                    publish_artifacts, real_tree, retry, safe_path, sandboxed)
 
@@ -30,7 +31,7 @@ CATEGORY = 'production'
 PAYLOAD = 'production'
 WEIGHTS = {'state_dict.pt', 'boost_dict.pt', 'boost_head.pt'}
 _SaveResult = bool | Future[bool]
-_SAVES: ContextVar[tuple[tuple[Config, Path], list[tuple[Path, _SaveResult]]] | None] = ContextVar(
+_SAVES: ContextVar[tuple[tuple[Config, Path], list[tuple[Path, _SaveResult]], dict[Path, bool]] | None] = ContextVar(
     'production_artifact_saves', default=None)
 
 
@@ -77,10 +78,14 @@ def members(manifest):
     targets = {}
     for item in manifest['files']:
         path = safe_path(item['path'])
+        if 'delta' in item and not member_delta.production_eligible(item['path']):
+            raise ValueError('Unsupported production member delta')
         if (path.parts[0] != PAYLOAD or type(item.get('mtime_ns')) is not int
                 or not 0 < item['mtime_ns'] < 2**63):
             raise ValueError('Invalid production file metadata')
         targets[item['path']] = relative_path(Path(*path.parts[1:]).as_posix())
+    if len(set(targets.values())) != len(manifest['files']):
+        raise ValueError('Duplicate production destination')
     return targets
 
 
@@ -95,11 +100,12 @@ def finished_report(path):
     return True
 
 
-def install(config, manifest, staging, mapped, *, receipt_files=None):
+def install(config, manifest, staging, mapped, *, receipt_files=None, archive_hash=''):
     """Install verified bytes with per-file atomic replacement and version checks."""
     root = config.production
     updates = []
     retained = 0
+    missing: member_delta.MissingBaseError | None = None
     targets = members(manifest)
     for item in manifest['files']:
         name = item['path']
@@ -118,10 +124,21 @@ def install(config, manifest, staging, mapped, *, receipt_files=None):
                 action = 'identical' if previous.st_mtime_ns == stamp else 'newer_local'
                 retained += 1
         if action == 'installed':
-            updates.append((staging / mapped[name], target, stamp, previous))
+            source = staging / mapped[name]
+            if 'delta' in item:
+                try:
+                    member_delta.restore(config, manifest, archive_hash, item, target, source)
+                except member_delta.MissingBaseError as exc:
+                    # Collect all missing bases before retrying, without any native writes.
+                    missing = exc
+                    continue
+            updates.append((source, target, stamp, previous))
         if receipt_files is not None:
             receipt_files.append({'path': targets[name].as_posix(), 'mtime_ns': stamp, 'size': item['size'],
                                   'sha256': item['sha256'], 'action': action})
+
+    if missing is not None:
+        raise missing
 
     from src.ops.scheduling.model_dependency_changes import dependency_change
 
@@ -181,7 +198,7 @@ def _file_versions(paths, root):
 
 
 def publish(paths, config, root, *, versions: dict[str, list[int]] | None = None,
-            reconciled: dict[str, list[int]] | None = None):
+            reconciled: dict[str, list[int]] | None = None, resumed: frozenset[str] = frozenset()):
     """Send only new file versions, in generation order, using the existing outbox."""
     if sandboxed() or not config.enabled or config.role != 'publisher':
         return []
@@ -217,10 +234,13 @@ def publish(paths, config, root, *, versions: dict[str, list[int]] | None = None
             run = sha256(json.dumps(batch, sort_keys=True).encode()).hexdigest()
             spec = ArtifactSpec(root, category=CATEGORY, members=tuple(batch),
                                 experiment=config.source_host, destination=PAYLOAD)
+            token = production_delta.RESUMED.set(resumed)
             try:
                 result = publish_artifacts('production', run, [spec], config=config, production_versions=batch)
             except BlockingIOError as exc:
                 result = [{'status': 'failed', 'error': str(exc)}]
+            finally:
+                production_delta.RESUMED.reset(token)
             output.extend(record | {'production_versions': dict(batch)} for record in result)
             if result and all(record['status'] == 'published' for record in result):
                 previous.update(batch)
@@ -358,7 +378,7 @@ def _link_recovered_attempts(config):
             delivery_log(f'production recovery receipt unavailable for {path.name}: {exc}', failed=True)
 
 
-def _publish_safe(saves, active):
+def _publish_safe(saves, active, resumed=()):
     from .delivery_log import delivery_log
 
     files = []
@@ -375,7 +395,8 @@ def _publish_safe(saves, active):
     versions = {}
     try:
         versions = _file_versions(files, real_tree(root))
-        outcomes = publish(files, config, root, versions=versions)
+        eligible = frozenset(path.absolute().relative_to(active[1]).as_posix() for path in resumed)
+        outcomes = publish(files, config, root, versions=versions, resumed=eligible)
         for item in outcomes:
             if item['status'] != 'published':
                 delivery_log(f'production publication {item["status"]}: {item.get("error") or item.get("reason")} '
@@ -406,12 +427,16 @@ def batch_outputs():
         yield
         return
     queue: list[tuple[Path, _SaveResult]] = []
-    token = _SAVES.set((active, queue))
+    resumed: dict[Path, bool] = {}
+    token = _SAVES.set((active, queue, resumed))
     try:
         yield
     finally:
         _SAVES.reset(token)
-        _publish_safe(queue, active)
+        if eligible := [path for path, allowed in resumed.items() if allowed]:
+            _publish_safe(queue, active, eligible)
+        else:
+            _publish_safe(queue, active)
 
 
 def batched(function):
@@ -423,7 +448,7 @@ def batched(function):
     return wrapped
 
 
-def saved(path: Path, result: _SaveResult = True):
+def saved(path: Path, result: _SaveResult = True, *, resumed: bool = False):
     """Record a known successful save or a future for a known production output."""
     if result is False:
         return
@@ -437,8 +462,10 @@ def saved(path: Path, result: _SaveResult = True):
         return
     if pending is not None:
         pending[1].append((path, result))
+        # A rebuild followed by an append in the same batch still needs a full transfer.
+        pending[2][path] = resumed and pending[2].get(path, True)
     else:
-        _publish_safe([(path, result)], active)
+        _publish_safe([(path, result)], active, (path,) if resumed else ())
 
 
 def model_files(base):

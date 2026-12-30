@@ -1913,9 +1913,9 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 ### ST 历史补算
 
-`st_history` 独立冻结本机自 2005 年起的交易日期。按[补算与恢复手册](../../doc/workflows/st_repair_plan.md)依次处理状态、Universe、活动缓存、MicroCap_400 和市场数据块。机器账本在 `PATH.lc_machine/st_history_v1/progress.sqlite`。沿用磁盘保留额、检查点与阶段回执。缺源、历史修订和摘要不符均阻断交接。回测、组合和训练不在任务范围内。
+服务器已完成[五阶段 ST 历史补算](../../doc/workflows/st_repair_plan.md)。v0.8.24 起移除一次性任务。保留 `PATH.lc_machine/st_history_v1/progress.sqlite` 和备份，日更照常更新线上数据。
 
-`financial_history_replay` 同时等待 `financial_versions` 与 `st_history`。正式计算前比较 ST 维护回执、线上来源与 PIT 预检的冻结来源。CNE5 在原风险阶段按同一规则更新估计池，保留原回放准入和财务差异政策。
+`financial_history_replay` 在 `financial_versions` 完成后使用冻结的上市、简称、交易日历和财务表。线上表更新不触发重新准入。CNE5 在原风险阶段按冻结来源更新估计池。切换前检查新增交易日和历史修订。
 
 ### 财务版本隔离回放
 
@@ -1923,7 +1923,7 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 在 `PATH.lc_machine/financial_version_snapshots/v4` 准备同一截止日的生产比较底表。冻结下层包含 `data`、`interim`、`results`、`snapshot-id` 和一致性备份的 `formula.sqlite`。冻结时确认原始输入和计算覆盖，保护可变文件，复用可核实的旧分区。公式账本从 `stock_factor_formulas_v1/progress-v2.sqlite` 做 SQLite 一致性备份。隔离阶段从该备份承接待补的日频、周频统计和 fit/predict 数据块，与本轮范围去重。统计成熟日和块可读范围以阶段冻结清单为准。
 
-在 `PATH.lc_machine/financial_version_replays/v4` 准备 `comparison.json`。要求 `snapshot` 对应冻结标识、`through` 对应冻结交易日历、`formula_sha256` 对应公式账本。冻结时从生产环境调用 `src.ops.maintenance_jobs.financial_replay.formula_carry_identity(through, source=冻结公式账本路径)`，将其结果写入 `formula_carry`。覆盖层复核同一摘要，统计分区或可读训练块缺失时阻断。已解释的因子变化用 `differences` 按因子登记 `from`、`through`、`securities`，有横截面证据时登记 `cross_section`。实际股票池变化用 `universe` 按因子和交易日登记。已审查的保护用 `protected` 按冲突键、候选集合和有效边界登记。未齐备时显示等待，补丁验证六期 indicator 后才准入。
+在 `PATH.lc_machine/financial_version_replays/v4` 准备 `comparison.json`。新代次要求 `st_source` 对应已核验的冻结 ST 来源摘要（旧代次从原准入账本读取）、`snapshot` 对应冻结标识、`through` 对应冻结交易日历、`formula_sha256` 对应公式账本。冻结时从生产环境调用 `src.ops.maintenance_jobs.financial_replay.formula_carry_identity(through, source=冻结公式账本路径)`，将其结果写入 `formula_carry`。覆盖层复核同一摘要，统计分区或可读训练块缺失时阻断。已解释的因子变化用 `differences` 按因子登记 `from`、`through`、`securities`，有横截面证据时登记 `cross_section`。实际股票池变化用 `universe` 按因子和交易日登记。已审查的保护用 `protected` 按冲突键、候选集合和有效边界登记。未齐备时显示等待，补丁验证六期 indicator 后才准入。
 
 日常从持续维护启动。手动启动同一代次时使用：
 
@@ -1936,9 +1936,9 @@ Project Console 的 **远程科研** 区分暂停新任务和安全让出。两�
 
 基线和比较清单就绪时，持续维护跳过之前因缺基线登记的等待间隔。显式使用 `--prioritize` 时，华泰回补在月度检查点交还计算租约，之后按原月度回执续跑。日更等既有优先工作仍可让 v4 交还租约。
 
-在已准入的 v4 目录放置 `focus-v4`，其他前置任务完成后只调度 ST 补算和 v4。前置任务完成后，即使 v4 因冲突暂停，其他持续维护也保留原回执等待。核定新输入并恢复时，跳过旧暂停的重试间隔。出现 `computed.json`、`stop` 或移出该标记即解除限制。日更、周更和夜间任务保持原调度。
+在已准入的 v4 目录放置 `focus-v4`，其他前置任务完成后只调度 v4。前置任务完成后，即使 v4 因冲突暂停，其他持续维护也保留原回执等待。核定新输入并恢复时，跳过旧暂停的重试间隔。出现 `computed.json`、`stop` 或移出该标记即解除限制。日更、周更和夜间任务保持原调度。
 
-v0.8.17 起，调度器在同一计算租约内先做[串行预检](../../doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)。专用 v4 暂停时，在调度重试点识别新提交、比较政策和冻结文件变更。输入相同且检查已完整时复用报告。检查期间用临时覆盖层，只有 `pit-scan/` 单独留存，日更可在检查点取回资源。手动 `--scan-only` 可复查分区，退出码 0 表示预检通过，1 表示检查有阻断或失败，75 表示让行。调度和手动诊断均保留原暂停。
+调度器在同一计算租约内先做[串行预检](../../doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)。v0.8.24 起，提交、比较政策和冻结清单相同且预检报告及回执有效时，普通续跑跳过扫描进程，隔离入口仍逐项验证冻结输入和准入凭据。准入前的暂停可自动诊断，准入后暂停等待复核，避免因子差异引发重复扫描。手动 `--scan-only` 可强制诊断，退出码 0 表示通过，1 表示阻断或失败，75 表示让行。诊断不解除暂停。
 
 仍有 `paused.json` 时，即使检查通过也需核对原暂停原因及 `admission.sqlite`。v0.8.16 及更早代次缺少预检凭据，代码及补充变化也会阻断原地恢复。取得协调锁且确认无进程写入后，核对旧发布及未结写入并整体保留旧代次。仅为已复核的冻结底表准备新代次的比较政策和必要的调度标志，重新预检准入，不能改写旧凭据、合并覆盖层或只清除暂停。
 

@@ -288,6 +288,56 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(replay.run_managed(guard, 0.)[0], 'paused')
             launch.assert_called_once_with(root, self.root / 'financial_version_snapshots/v4', guard, scan_only=True)
             self.assertEqual((root / 'paused.json').read_text(), '{}')
+            (root / 'admission.sqlite').touch()
+            launch.reset_mock()
+            self.assertEqual(replay.run_managed(guard, 0.)[0], 'paused')
+            launch.assert_not_called()
+
+    def test_resume_reuses_approved_scan_without_opening_live_st(self):
+        root, baseline = self.root / 'v4', self.root / 'baseline'
+        root.mkdir()
+        baseline.mkdir()
+        policy = dict(snapshot='fixture', through=self.end, differences={}, st_source='a' * 64)
+        (root / 'comparison.json').write_text(json.dumps(policy))
+        (baseline / 'snapshot-id').write_text('fixture')
+        scope = dict(source='fixture', through=self.end, st_source=policy['st_source'])
+        calls = []
+
+        def simulate(work, source, checkout, exe, *, scan_output=None):
+            calls.append('scan' if scan_output else 'factors')
+            if scan_output:
+                report = dict(through=self.end, identity='id', issues=[], errors=[], checked=4, partitions=4)
+                payload = json.dumps(report).encode()
+                proof = dict(scope=scope, report=sha256(payload).hexdigest(), disclosures=sha256(b'[]').hexdigest())
+                (scan_output / 'report.json').write_bytes(payload)
+                (scan_output / 'disclosures.json').write_bytes(b'[]')
+                (scan_output / 'clearance.json').write_text(json.dumps(proof))
+            return ['test']
+
+        def run(_root, work, _command, _guard):
+            if work == root:
+                raise MaintenanceYield('daily priority')
+            return 0
+
+        with (patch('src.ops.version_patch.business_lease', return_value=nullcontext()),
+              patch('src.ops.version_patch.git', side_effect=lambda _, cmd, *args: b'123' if cmd == 'rev-parse' else b''),
+              patch.object(replay, 'preflight', return_value='test'), patch.object(replay, 'tarfile'),
+              patch.object(replay.subprocess, 'run'), patch.object(replay, '_isolated_command', side_effect=simulate),
+              patch.object(replay, '_coordinate', side_effect=run),
+              patch.object(replay.STHistory, 'load', side_effect=AssertionError('live production read')),
+              patch('src.ops.financial_pit_report.deliver_scan')):
+            for _ in range(2):
+                with self.assertRaises(MaintenanceYield):
+                    replay._launch(root, baseline, Mock())
+            self.assertEqual(calls, ['scan', 'factors', 'factors'])
+            replay._launch(root, baseline, Mock(), scan_only=True, force=True)
+            self.assertEqual(calls[-1], 'scan')
+            (root / 'pit-scan' / 'disclosures.json').write_bytes(b'corrupt')
+            scope['st_source'] = 'b' * 64
+            with self.assertRaisesRegex(replay.ReplayDifference, 'Frozen ST'):
+                replay._launch(root, baseline, Mock())
+            self.assertEqual(calls, ['scan', 'factors', 'factors', 'scan', 'scan'])
+            self.assertTrue((root / 'paused.json').is_file())
 
     def test_daily_initial_ties_dedup_and_same_day_change_survive_earlier_delivery(self):
         scan = Mock(return_value=(b'evidence', True))

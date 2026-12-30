@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from src.proj import DB, Logger, PATH
+from src.proj import CALENDAR, DB, Logger, PATH
 from src.proj.db.io.vendor_versions import AVAILABLE_FROM, REPLACED_FROM, VERSION_COLUMNS
 
 from .financial_versions import FinancialVersions, canonical_dates, exclude_vendor_versions, source_row_digest
@@ -28,6 +28,19 @@ _DATES = ['published_date', 'available_date']
 _IDENTITY = {*_KEYS, *_DATES, *VERSION_COLUMNS, 'ann_date', 'f_ann_date', 'ts_code', 'date', 'date_quality',
              'update_flag', 'report_type', 'end_type'}
 _CORE = frozenset(('income', 'balance', 'cashflow', 'indicator'))
+# Independently evidenced statements released alongside preliminary earnings.
+# Only RecoveredFilings can supply these rows after verifying every amount.
+# Keys include both knowledge boundaries so a different version is not exempt.
+_COMPARISONS = frozenset({
+    ('income', 600908, 20171231, 20180110, 20180111, 20180330),
+    ('income', 600908, 20181231, 20190125, 20190126, 20190330),
+    ('income', 601009, 20171231, 20180123, 20180124, 20180426),
+    ('income', 601128, 20171231, 20180104, 20180105, 20180331),
+    ('balance', 601231, 20260630, 20260729, 20260730, 20260827),
+    ('income', 601231, 20260630, 20260729, 20260730, 20260827),
+    ('income', 603323, 20171231, 20180116, 20180117, 20180426),
+    ('income', 603323, 20181231, 20190117, 20190118, 20190426),
+})
 _CASH_DERIVATIVES = {'cashflow': frozenset({'free_cashflow'}),
                      'indicator': frozenset({'fcff', 'fcfe', 'fcff_ps', 'fcfe_ps'})}
 _STORE: ContextVar[Callable[..., pd.DataFrame] | None] = ContextVar('financial_pit_partitions', default=None)
@@ -153,7 +166,10 @@ def _without_preliminary(rows: pd.DataFrame, period: int, asof: int | pd.Series)
             continue
         preliminary = pd.MultiIndex.from_arrays([published.secid, published.published_date])
         dates = pd.MultiIndex.from_arrays([rows.secid, rows['_vendor_day']])
-        rows = rows.loc[~(early.reindex(rows.index) & dates.isin(preliminary))]
+        remove = early.reindex(rows.index) & dates.isin(preliminary)
+        if table == 'express':
+            remove &= ~rows.date_quality.eq('recovered_comparison')
+        rows = rows.loc[~remove]
     return rows
 
 
@@ -212,6 +228,10 @@ def statement_history(table: str, period: int, versions: FinancialVersions,
         return rows.reset_index(drop=True)
     extra = recovered.assign(available_date=recovered.ann_date, published_date=recovered.published,
                              _vendor_day=recovered.published, update_flag=-2, date_quality='recovered')
+    scope = recovered[['secid', 'published', 'ann_date', '_until']].itertuples(index=False, name=None)
+    comparison = [(table, code, period, published, start, stop) in _COMPARISONS
+                  for code, published, start, stop in scope]
+    extra.loc[comparison, 'date_quality'] = 'recovered_comparison'
     if not rows.empty:
         first = supplements.alias(rows[[*_KEYS, 'available_date']], 99991231).groupby('secid').available_date.min()
         code = supplements.alias(extra[_KEYS], 99991231).secid
@@ -444,6 +464,22 @@ class FinancialPIT:
         if self.supplements is not None:
             live = self.supplements.alias(live, asof)
         return live
+
+    def announcement_events(self, table: str, period: int, asof: int, *, latest: bool) -> pd.DataFrame:
+        """Keep first disclosures for calendars and let formal reports take over in latest-event reads."""
+        events = self.observations(table, period, asof, include_superseded=True)
+        if latest and '_until' in events:
+            # An expired statement no longer supplies values. Its publication remains a historical
+            # event even if a machine is missing the successor, so never fall back to an older period.
+            expired = events.date_quality.eq('recovered_comparison') & events['_until'].le(asof)
+            if expired.any():
+                # The event reader uses the next session for a weekend release. Until then
+                # the new announcement has no observed quote with which to replace the old one.
+                eligible = ~expired & events.available_date.le(int(CALENDAR.td(asof)))
+                successors = events.loc[eligible].groupby('secid').available_date.max()
+                replaced = events.secid.map(successors).ge(events['_until']).fillna(False)
+                events = events.loc[~(expired & replaced)]
+        return events.reindex(columns=[*_KEYS, *_DATES])
 
     def apply_reviews(self, prepared: pd.DataFrame, observed: pd.DataFrame, table: str, period: int, asof: int,
                       *, only_issuer: int | None = None) -> pd.DataFrame:

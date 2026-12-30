@@ -261,7 +261,7 @@ class PortfolioAccount:
             account.loc[date , 'attribution'] = v #type:ignore
         return cls(account.reset_index(drop = False) , index = index)
 
-    def save(self , path : Base.strPath | None = None , vb_level : Base.lit.VerbosityLevel = 1 , indent : int = 0 , async_save = True):
+    def save(self , path : Base.strPath | None = None , vb_level : Base.lit.VerbosityLevel = 1 , indent : int = 0 , async_save = True , *, resumed: bool = False):
         if path is None or self.empty:
             return self
         path = Path(path)
@@ -279,7 +279,7 @@ class PortfolioAccount:
                 account_dfs , path , async_save = async_save , meta = meta ,
                 prefix = 'Account' , indent = indent , vb_level = vb_level)
             from src.res.services import output_saved
-            output_saved(path , saved)
+            output_saved(path , saved, resumed=resumed)
         return self
 
     @classmethod
@@ -474,7 +474,8 @@ class PortfolioAccountant(Base.BoundLogger):
         self.go(cache = cache)
         self.account.with_index(with_index)
         if save_after:
-            self.account.save(self.resume_path , indent = self.indent , vb_level = self.vb_level + 1)
+            self.account.save(self.resume_path , indent = self.indent , vb_level = self.vb_level + 1,
+                              resumed=not self.resumed_account.empty)
         return self
 
     @property

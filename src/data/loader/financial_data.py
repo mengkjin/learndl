@@ -604,15 +604,16 @@ class FDataAccess(DateDataAccess):
         return frame if supplements is None else supplements.append(table, date, frame)
 
     def get_ann_dt(self, date, latest_n=1, within_days=365):
-        """Return first-disclosure events known by the cutoff, with distinct publication and PIT dates."""
+        """Return first disclosures, using formal successors of comparison reports in latest-event reads."""
         assert self.SINGLE_TYPE, 'SINGLE_TYPE must be set'
         quarters = tuple(map(int, CALENDAR.qe_trailing(date, latest_n + 5, 0)))
         policy = _reviewed_pit()
         raw = (self.gets(list(quarters), self.SINGLE_TYPE, rename_date_key='end_date')
                if policy is None else pd.DataFrame())
         if policy is not None:
-            frames = [policy.observations(self.SINGLE_TYPE, period, date, include_superseded=True) for period in quarters]
-            events = pd.concat(frames, ignore_index=True).reindex(columns=[*_PIT_KEYS, 'published_date', 'available_date'])
+            frames = [policy.announcement_events(self.SINGLE_TYPE, period, date, latest=latest_n > 0)
+                      for period in quarters]
+            events = pd.concat(frames, ignore_index=True)
         elif raw.empty:
             events = pd.DataFrame(columns=[*_PIT_KEYS, 'published_date', 'available_date'])
         else:

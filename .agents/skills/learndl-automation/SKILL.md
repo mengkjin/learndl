@@ -41,8 +41,9 @@ Before project initialization/code-lock admission, use the lightweight standard-
   From v0.8.13, use the [single v4 generation](../../../configs/automation/README.md#财务版本隔离回放).
   Retain v3 receipts for historical checks. Require the six-period indicator
   patch, frozen production cutoff and formula ledger before admitting v4.
-  Verify the [ST maintenance receipt](../../../doc/workflows/st_repair_plan.md) before v4.
-  Match the live, accepted and frozen ST sources through the replay cutoff.
+  Preserve the completed [ST repair](../../../doc/workflows/st_repair_plan.md).
+  Bind st_source to the reviewed snapshot. Compare live updates at catch-up.
+  Reuse a confirmed PIT scan on resume and keep post-admission pauses for review.
   Keep CNE5 estimation eligibility in the existing risk pass and preserve the
   original pause and admission records. Exclude portfolio and backtest repairs.
   For v0.8.17 and later inspect the [serial PIT scan](../../../doc/workflows/financial_pit_review.md#全历史区间预检与本机分流)

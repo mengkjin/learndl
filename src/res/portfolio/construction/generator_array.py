@@ -399,8 +399,9 @@ def publish(group, records, plans):
         builder.portfolio.accountant.account = account
     group.accounted = True
     group.save_portfolios()
-    for builder in group.builders:
-        builder.account.save(builder.resume_path_account, indent=builder.indent + 1, vb_level=builder.vb_level)
+    for builder, plan in zip(group.builders, plans, strict=True):
+        builder.account.save(builder.resume_path_account, indent=builder.indent + 1, vb_level=builder.vb_level,
+                             resumed=not plan['resumed'].empty)
 
 
 def run_generator(

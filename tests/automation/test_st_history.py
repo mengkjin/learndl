@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import replace
-import json
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -52,7 +49,10 @@ class STMaintenanceTest(TestCase):
             DB.save(pd.DataFrame({'secid': [1]}), 'trade', 'day', day, vb_level='never')
         self.guard = control.Checkpoint()
         self.pulse = self.enterContext(patch.object(control.Checkpoint, '__call__'))
-        self.task = next(j for j in work._continuous() if j.identity == 'st_history')
+        names = ['status', 'universe', 'caches', 'microcap', 'market']
+        self.task = work.Job('st_history', 'st_history_v1', 'src.ops.maintenance_jobs.st_history:run',
+                             stages={name: work.StageContract(revision='v1', after=names[i-1:i] if i else [])
+                                     for i, name in enumerate(names)})
         stages.reconcile([self.task], 1, 'test')
         self.reports = stages.StageReports()
         self.reports.job = self.task
@@ -62,34 +62,6 @@ class STMaintenanceTest(TestCase):
         self.reports.confirmed.clear()
         with self.reports.capture():
             return job.run(self.guard, 0.)[0]
-
-    def test_reviewed_rename_requires_both_cutoffs_and_all_four_sources(self):
-        directory = PATH.lc_machine / 'st_history_v1'
-        directory.mkdir(parents=True, exist_ok=True)
-        approved = job._REVIEWED_NAME_UPDATE
-        with closing(sqlite3.connect(directory / 'progress.sqlite')) as db:
-            db.execute('CREATE TABLE checkpoints (stage TEXT, item TEXT, value TEXT)')
-
-            def verify(case: job._ReplaySources) -> None:
-                with db:
-                    db.execute('DELETE FROM checkpoints')
-                    receipt = dict(through=case.accepted_through, source=case.accepted)
-                    db.execute('INSERT INTO checkpoints VALUES (?,?,?)',
-                               ('st_history_v1', 'accepted', json.dumps(receipt)))
-                sources = {case.through: case.live_at_replay_cutoff,
-                           case.accepted_through: case.live_at_acceptance_cutoff}
-                with patch.object(self.history, 'fingerprint', side_effect=sources.__getitem__):
-                    job.verify_replay_source(case.through, case.frozen)
-
-            verify(approved)
-            for case in (replace(approved, through=20261224),
-                         replace(approved, accepted_through=20261230),
-                         replace(approved, accepted='different'),
-                         replace(approved, frozen='different'),
-                         replace(approved, live_at_acceptance_cutoff='different'),
-                         replace(approved, live_at_replay_cutoff='different')):
-                with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'ST sources differ'):
-                    verify(case)
 
     def test_interruption_resume_backup_and_v4_source_guard(self):
         first = DB.path('exposure', 'st', 20240104)
@@ -112,8 +84,6 @@ class STMaintenanceTest(TestCase):
               patch.object(st_microcap, '_market', return_value=True) as market):
             self.assertEqual(self.execute(), 'waiting on data')
             market.assert_not_called()
-            with self.assertRaisesRegex(ValueError, 'does not cover'):
-                job.verify_replay_source(20240105, '')
             self.assertEqual(self.execute(), 'complete')
             self.assertEqual(self.execute(), 'complete')
             self.assertEqual(micro.call_count, 2)
@@ -121,9 +91,6 @@ class STMaintenanceTest(TestCase):
         self.assertEqual(first.stat().st_ino, stamp)
         with closing(work._db()) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM continuous_stages WHERE state='complete'").fetchone(), (5,))
-        job.verify_replay_source(20240104, self.history.fingerprint(20240104))
-        with self.assertRaisesRegex(ValueError, 'differ'):
-            job.verify_replay_source(20240104, 'mismatch')
         self.load.return_value = STHistory(self.stocks, self.names.replace('ST甲', '甲'), self.sessions)
         self.assertEqual(self.execute(), 'paused')
 
@@ -167,19 +134,14 @@ class STMaintenanceTest(TestCase):
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
             STHistory(self.stocks, pd.concat([names, names]), self.sessions).fingerprint(20240105)
 
-    def test_st_precedes_focused_replay_and_does_not_unpause_it(self):
+    def test_retired_repair_preserves_existing_receipts_and_no_longer_blocks_replay(self):
         jobs = work._continuous()
-        root = PATH.lc_machine / 'financial_version_replays' / 'v4'
-        root.mkdir(parents=True)
-        for name in ('paused.json', 'focus-v4'):
-            (root / name).touch()
-        waiting = {self.task.key, work.JOB_KEY, next(j.key for j in jobs if j.identity == 'ht_master_backfill')}
-        states = {j.key: ('complete', '', 0.) for j in jobs if j.key not in waiting}
-        states[work.JOB_KEY] = ('paused', 'review', 900.)
-        with patch.object(work, 'baseline_ready', return_value=True):
-            remaining = work._remaining(jobs, states)
-            self.assertEqual([k for k, deadline in remaining.items() if deadline == 0], [self.task.key])
-            self.assertEqual(remaining[work.JOB_KEY], float('inf'))
-            states[self.task.key] = ('complete', '', 0.)
-            self.assertEqual(work._remaining(jobs, states)[work.JOB_KEY], 900.)
-            self.assertTrue((root / 'paused.json').exists())
+        self.assertNotIn('st_history', {j.identity for j in jobs})
+        replay = next(j for j in jobs if j.key == work.JOB_KEY)
+        self.assertEqual(replay.after, ('financial_versions',))
+        with closing(work._db()) as db, db:
+            db.execute("INSERT INTO work VALUES (?,?,?,?,?)",
+                       (control.TASK, self.task.key, 'complete', 'verified', 0.))
+        stages.reconcile(jobs, 1, 'retired')
+        with closing(work._db()) as db:
+            self.assertEqual(work._states(db, control.TASK)[self.task.key][0], 'complete')

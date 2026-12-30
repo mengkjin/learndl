@@ -600,6 +600,13 @@
     - src/res/model/training/deferred_saves.py
     - src/ops/experiment_instances.py
     - src/ops/mail_policy.py
+    - src/ops/artifact_exchange/share.py
+    - src/ops/artifact_exchange/binary_delta.py
+    - src/ops/artifact_exchange/member_delta.py
+    - src/ops/artifact_exchange/delta_repair.py
+    - src/ops/artifact_exchange/production_delta.py
+    - tests/automation/test_model_delta.py
+    - tests/automation/test_production_delta.py
     - src/ops/artifact_exchange/core.py
     - src/ops/artifact_exchange/production.py
     - src/ops/artifact_exchange/mail_archive.py

@@ -13,10 +13,23 @@ from typing import Literal
 from src.shared.artifact_config import PACKAGE_DIRECTORY, TASK_LOG_CLEANUP
 from src.shared.file_ops import atomic_bytes, atomic_json, fsync_dir, real_tree
 
-__all__ = ['component', 'Cleanup', 'ShareRoute', 'PACKAGES', 'STORAGE_REPORTS', 'RUNTIME_STATE',
+__all__ = ['component', 'copy_frozen', 'Cleanup', 'ShareRoute', 'PACKAGES', 'STORAGE_REPORTS', 'RUNTIME_STATE',
            'TASK_LOGS', 'EXPIRING_TASK_LOGS']
 
 Cleanup = Literal['keep', 'on_receive', 'publisher_expiry', 'receiver_archive']
+
+
+def copy_frozen(source: Path, target: Path) -> None:
+    """Copy a regular file into private staging and reject changes during capture."""
+    before = source.stat()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with source.open('rb') as src, target.open('xb') as dst:
+        shutil.copyfileobj(src, dst, 1024 * 1024)
+        dst.flush()
+        os.fsync(dst.fileno())
+    after = source.stat()
+    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise ValueError(f'Source changed during snapshot: {source}')
 
 
 def component(value):

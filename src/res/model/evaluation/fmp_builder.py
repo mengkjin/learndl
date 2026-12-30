@@ -158,10 +158,17 @@ class ModelPortfolioBuilder(Base.BoundLogger):
 
             last_model_dates = self.account_last_model_dates(update_fmp_names)
             account_dates = [date for date in self.pred_path.fmp_dates if date >= min(list(last_model_dates.values()))]
-            if not account_dates:
-                return Base.UpdateFlag.SKIPPED
+        else:
+            update_fmp_names = list(self.iter_fmp_names())
+            account_dates = list(self.pred_path.fmp_dates)
+        if not account_dates or not update_fmp_names:
+            return Base.UpdateFlag.SKIPPED
 
-        self.load_accounts(resume = resume)
+        if resume:
+            self.load_accounts()
+        else:
+            self.account_manager.clear()
+        resumed: set[str] = set()
         all_fmp_dfs = pd.concat([self.pred_path.load_fmp(date) for date in account_dates])
 
         for fmp_name in update_fmp_names:
@@ -170,11 +177,19 @@ class ModelPortfolioBuilder(Base.BoundLogger):
                 portfolio = Portfolio.from_dataframe(all_fmp_dfs , name = fmp_name)
                 portfolio.accounting(Benchmark(elements['benchmark']) , analytic = elements['lag'] == 0 , attribution = elements['lag'] == 0 ,
                                     with_index = get_port_index(fmp_name) , indent = self.indent + 1 , vb_level = self.vb_level + 2)
+                previous = self.account_manager.accounts.get(fmp_name)
+                if resume and previous is not None and not previous.empty and not portfolio.account.empty:
+                    # Both accounts contain a synthetic opening row with model_date = -1.
+                    dates = portfolio.account.model_date
+                    first = dates[dates >= 0].min()
+                    if previous.model_date.between(0, first - 1).any():
+                        resumed.add(fmp_name)
                 self.account_manager.append_accounts(**{fmp_name : portfolio.account})
 
         if deploy:
             with self.logger.timer(f'Deploy accounts for {self.pred_path} at {Dates(account_dates)}' , vb = 1 , enter_vb = 4):
-                self.account_manager.deploy(update_fmp_names , overwrite = True , indent = self.indent + 2 , vb_level = self.vb_level + 4)
+                self.account_manager.deploy(update_fmp_names, overwrite=True, indent=self.indent + 2,
+                                            vb_level=self.vb_level + 4, resumed=frozenset(resumed))
 
         self.updated_account_dates.extend(account_dates)
 
@@ -202,5 +217,5 @@ class ModelPortfolioBuilder(Base.BoundLogger):
             md = cls(model , indent = indent , vb_level = vb_level)
             with md.logger.subprocess(idt = 1 , vb = 1):
                 flags += md.update_fmps(update = update , overwrite = overwrite)
-                flags += md.accounting(resume = True , deploy = True)
+                flags += md.accounting(resume=not overwrite, deploy=True)
         return flags.summarize()

@@ -21,7 +21,9 @@ from typing import Any
 
 from src.shared.artifact_config import Config, DEFAULT_CONFIG, ROOT, MAX_BYTES, MAX_FILES
 from src.shared.file_ops import atomic_json, fsync_dir, real_tree, file_sha256 as digest
-from .share import PACKAGES, component
+from .share import PACKAGES, component, copy_frozen as _copy
+from . import member_delta
+from .delta_repair import repair_requests
 
 __all__ = [
     'MAX_BYTES',
@@ -166,18 +168,6 @@ def checked_entries(archive, config):
     if any(any(str(p) in files for p in PurePosixPath(n).parents if str(p) != '.') for n in names):
         raise ValueError('File/directory collision')
     return entries
-
-
-def _copy(source, target):
-    before = source.stat()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with source.open('rb') as src, target.open('xb') as dst:
-        shutil.copyfileobj(src, dst, 1024 * 1024)
-        dst.flush()
-        os.fsync(dst.fileno())
-    after = source.stat()
-    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
-        raise ValueError(f'Source changed during snapshot: {source}')
 
 
 def _snapshot(spec, payload, config):
@@ -367,6 +357,7 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
                     'artifacts': artifacts, 'files': files}
         if production_versions is not None:
             from .production import PAYLOAD, finished_report, members
+            from .production_delta import prepare_production
 
             if {item['path'] for item in files} != {f'{PAYLOAD}/{name}' for name in production_versions}:
                 raise ValueError('Production file inventory changed')
@@ -380,17 +371,26 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
                     raise ValueError(f'Production report is still incomplete: {path}')
                 item['mtime_ns'] = stamp
             members(manifest)
+            prepare_production(config, manifest, payload, key)
         if build is not None:
             from .model_builds import validate_model_members
 
             manifest.update(model_build=build, build_sequence=state['sequence'], adopt_legacy=adopt_legacy)
             validate_model_members(manifest)
+            member_delta.prepare(config, manifest, payload, state['files'], key,
+                                full=adopt_legacy or receiver_inventory is not None)
         filename = batch + '.transfer.zip'
         archive = ledger.parent / 'package.zip'
         with zipfile.ZipFile(work / 'package.zip', 'w', zipfile.ZIP_STORED, allowZip64=True) as z:
-            z.writestr('manifest.json', json.dumps(manifest))
+            raw = json.dumps(manifest).encode()
+            if len(raw) > 16 * 1024**2 or len(raw) + sum(item['size'] for item in files) > config.max_bytes:
+                raise ValueError('Archive exceeds configured limits')
+            z.writestr('manifest.json', raw, compress_type=zipfile.ZIP_DEFLATED)
             for item in files:
-                z.write(payload / item['path'], 'payload/' + item['path'])
+                path = payload / item['path']
+                packed = path.suffix.lower() in {'.zip', '.pdf', '.gz', '.xlsx', '.png', '.jpg', '.pt', '.feather'}
+                z.write(path, member_delta.wire_path(item),
+                        compress_type=zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED, compresslevel=1)
         with zipfile.ZipFile(work / 'package.zip') as z:
             checked_entries(z, config)
         os.replace(work / 'package.zip', archive)
@@ -400,6 +400,9 @@ def _prepare(task, run_id, specs, status, config, category, experiment, prepare_
                   'route': (Path(exchange_category(category)) / component(experiment)).as_posix(), 'sha256': digest(archive),
                   'sources': [str(s.source) for s in specs], 'manifest': manifest,
                   'source_files': [source_files[item['path']] for item in files if item['path'] in source_files]}
+        if 'delta_key' in manifest:
+            os.replace(work / 'recovery', ledger.parent / package_id)
+            fsync_dir(ledger.parent)
         atomic_json(ledger, record)
         if build is not None:
             state['files'].update((item['path'], item['sha256']) for item in files)
@@ -460,6 +463,8 @@ def retry(config, *, category=None):
         return []
     output = []
     with locked(config, 'publish', production=category == 'production'):
+        if category in (None, 'production', 'model_training'):
+            output.extend(repair_requests(config))
         pending = []
         for p in sorted((config.state / 'outbox').glob('*/delivery.json')):
             record = json.loads(p.read_text())
@@ -658,7 +663,9 @@ def _receive(archive, config):
         if len(paths) != len(mapped) or any(str(parent).casefold() in paths
                                            for p in mapped.values() for parent in p.parents):
             raise ValueError('Overlapping received artifact paths')
-        if not listed or set(i.filename for i in entries) != {'manifest.json', *('payload/' + n for n in listed)}:
+        patches = member_delta.validate(config, manifest, z.getinfo('manifest.json').file_size)
+        expected = {'manifest.json', *(member_delta.wire_path(f) for f in listed.values())}
+        if not listed or set(i.filename for i in entries) != expected:
             raise ValueError('Manifest/payload mismatch')
         receipt = config.state / 'received' / (manifest['id'] + '.json')
         previous = json.loads(receipt.read_text()) if receipt.exists() else None
@@ -669,9 +676,12 @@ def _receive(archive, config):
 
             deleted = deletion_record(config, manifest['host'], manifest['model_build']['fingerprint'])
             if deleted.is_file():
-                return _finish_receive(archive, archive_hash, manifest, deleted)
+                return _finish_receive(config, archive, archive_hash, manifest, deleted)
         if previous and production:
-            return _finish_receive(archive, archive_hash, manifest, previous['target'])
+            from .production_delta import acknowledge_production
+
+            acknowledge_production(config, manifest, previous.get('files', []))
+            return _finish_receive(config, archive, archive_hash, manifest, previous['target'])
         if previous and (build_update or legacy_update):
             from .model_builds import locate_build
 
@@ -679,21 +689,27 @@ def _receive(archive, config):
             current = locate_build(config, manifest, stored)
             if stored != current:
                 atomic_json(receipt, previous | {'target': str(current)})
-            return _finish_receive(archive, archive_hash, manifest, str(current))
+            return _finish_receive(config, archive, archive_hash, manifest, str(current))
         if previous and manifest.get('host') == config.source_host:
             legacy = config.results / 'custom/legacy' / _target(manifest, config).relative_to(config.results)
             if previous['target'] == str(legacy):
                 target = real_tree(legacy)
         if previous and manifest['schema_version'] == 2 and manifest.get('category') in ('model_training', 'mail_archive'):
-            return _finish_receive(archive, archive_hash, manifest, target)
+            return _finish_receive(config, archive, archive_hash, manifest, target)
+        if patches and build_update:
+            from .model_builds import locate_build
+
+            target = locate_build(config, manifest, target)
         staging_parent = config.state if production else target.parent
         staging_parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=staging_parent, prefix='.receive-') as tmp:
             staging = Path(tmp) / 'result'
             staging.mkdir()
+            missing = None
             for name, item in listed.items():
-                info = z.getinfo('payload/' + name)
-                if info.file_size != item['size']:
+                wire = item.get('delta', item)
+                info = z.getinfo(member_delta.wire_path(item))
+                if info.file_size != wire['size']:
                     raise ValueError('Manifest size mismatch')
                 p = staging / mapped[name]
                 p.parent.mkdir(parents=True, exist_ok=True)
@@ -701,18 +717,29 @@ def _receive(archive, config):
                     shutil.copyfileobj(src, dst, 1024 * 1024)
                     dst.flush()
                     os.fsync(dst.fileno())
-                if digest(p) != item['sha256']:
+                if digest(p) != wire['sha256']:
                     raise ValueError('Payload checksum mismatch')
+                if 'delta' in item and build_update:
+                    try:
+                        member_delta.restore(config, manifest, archive_hash, item, target / mapped[name], p)
+                    except member_delta.MissingBaseError as exc:
+                        missing = exc
+                        continue
                 if name in experiments:
                     with zipfile.ZipFile(p) as inner:
                         checked_entries(inner, config)
                         if inner.testzip() is not None:
                             raise ValueError('Damaged experiment archive')
+            if missing is not None:
+                raise missing
             if production:
+                from .production_delta import acknowledge_production
+
                 files = []
-                result = install(config, manifest, staging, mapped, receipt_files=files)
+                result = install(config, manifest, staging, mapped, receipt_files=files, archive_hash=archive_hash)
                 atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, 'files': files, **result})
-                return _finish_receive(archive, archive_hash, manifest, result['target']) | result
+                acknowledge_production(config, manifest, files)
+                return _finish_receive(config, archive, archive_hash, manifest, result['target']) | result
             if build_update or legacy_update:
                 from .model_builds import adopt_history, apply_update, legacy_target, locate_build
 
@@ -730,7 +757,7 @@ def _receive(archive, config):
                         target = adopt_history(target, manifest, config, monitor, origin)
                 apply_update(target, staging, manifest, mapped, experiments, legacy=legacy_update, normalize=True)
                 atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, 'target': str(target)})
-                return _finish_receive(archive, archive_hash, manifest, target)
+                return _finish_receive(config, archive, archive_hash, manifest, target)
             atomic_json(staging / 'source.json', manifest)
             for directory in sorted((p for p in staging.rglob('*') if p.is_dir()), reverse=True):
                 fsync_dir(directory)
@@ -741,12 +768,13 @@ def _receive(archive, config):
                 staging.rename(target)
                 fsync_dir(target.parent)
         atomic_json(receipt, {'id': manifest['id'], 'sha256': archive_hash, 'target': str(target)})
-    return _finish_receive(archive, archive_hash, manifest, target)
+    return _finish_receive(config, archive, archive_hash, manifest, target)
 
 
-def _finish_receive(archive, archive_hash, manifest, target):
+def _finish_receive(config, archive, archive_hash, manifest, target):
     if digest(archive) != archive_hash:
         raise ValueError('Package changed before cleanup')
+    member_delta.acknowledge(config, manifest, archive_hash, Path(target))
     PACKAGES.remove(archive, after='on_receive')
     return {'status': 'received', 'id': manifest['id'], 'target': str(target)}
 

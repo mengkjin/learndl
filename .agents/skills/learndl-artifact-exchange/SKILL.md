@@ -12,7 +12,7 @@ Follow the [project logging convention](../learndl-base-modules/SKILL.md#project
 use `Logger.stdout` or an existing Logger for script status and diagnostics, never
 direct `print`. Preserve machine-readable CLI results and lightweight bootstrap imports.
 
-Use `src.res.services.output_saved(path, result)` for production saves and `batch_outputs()` for nested groups. Pass through the original boolean or Future. Reserve `src.ops.artifact_exchange.production_sync` for explicit inventory and reconciliation. Use `services()` for research bundles. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
+Use `src.res.services.output_saved(path, result)` for production saves and `batch_outputs()` for nested groups. Pass through the original boolean or Future. Use `output_saved(path, result, resumed=True)` only for an account continuation that preserves historical rows. Omit `resumed` for ordinary saves and for rebuilds. Reserve `src.ops.artifact_exchange.production_sync` for explicit inventory and reconciliation. Use `services()` for research bundles. Keep RL bundle validation in `src.res.experimental.rl.bundle` and transport and receipts in `src.ops.artifact_exchange.rl`.
 
 Resolve roles and limits with `src.shared.artifact_config.Config`. Reuse `src.proj.util.web.mail_notifications` for message retention and receipts, and `src.ops.artifact_exchange.mail_spool` for delivery. Task archive workers use `src.ops.tasks.remote_archive` directly.
 
@@ -61,6 +61,14 @@ and indexes them in `build.json`. Cumulative phase logs are `logs/train.md` and 
 stable source_host, not a fresh Wi-Fi-dependent hostname. Server originals remain; only a checked,
 committed package with durable receipt is removed. Existing protocol v1 packets and legacy panel
 ZIPs remain supported. Do not move historical directories when adding a new research producer.
+
+Use the [incremental delivery contract](../../../runs/artifact_exchange/README.md#各类传递与增量恢复)
+for mutable members. Keep logical sizes and SHA-256 digests in the manifest.
+The sender checks the receiver acknowledgement and the private base. Mark only
+real account continuations as resumed. Full rebuilds transfer complete accounts.
+Always verify reconstructed bytes before installation or build merge. On a missing
+base, retain the packet and request the exact frozen members through the existing
+retry path. Never wait for Syncthing to drain before reporting a local handoff.
 
 For production contention, use the saved file versions to match the failed
 attempt, resumed package and receiving receipt. See the

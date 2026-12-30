@@ -643,14 +643,28 @@ def _coordinate(root: Path, work: Path, command: list[str], guard: Checkpoint) -
 
 
 def _scan_request(commit: str, root: Path, baseline: Path) -> str:
-    """Recognize repeated paused polls. Actual admission separately verifies every input byte."""
+    """Identify frozen files, ignoring link-count changes when live partitions are replaced."""
     folder = baseline / 'data' / DB.DBPath.Parent('financial', 'income').parent.relative_to(PATH.data)
     digest = sha256(commit.encode() + (root / 'comparison.json').read_bytes()
                     + (baseline / 'snapshot-id').read_bytes())
     for path in sorted(folder.rglob('*.feather')):
         stat = path.stat()
-        digest.update(f'{path.relative_to(folder)} {stat.st_ino} {stat.st_ctime_ns} {stat.st_size}\n'.encode())
+        digest.update(f'{path.relative_to(folder)} {stat.st_dev} {stat.st_ino} {stat.st_mtime_ns} {stat.st_size}\n'.encode())
     return digest.hexdigest()
+
+
+def _verify_frozen_st(root: Path, scope: dict) -> None:
+    """Require the ST source pinned at snapshot review or in a prior admission."""
+    policy = _policy(root)
+    expected = policy.get('st_source')
+    admission = root / 'admission.sqlite'
+    if expected is None and admission.is_file():
+        with closing(sqlite3.connect(admission.as_uri() + '?mode=ro', uri=True)) as db:
+            expected = _frozen_admission(db).get('st_source')
+    if (not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{64}', expected)
+            or scope.get('st_source') != expected or scope.get('through') != policy['through']
+            or scope.get('source') != policy['snapshot']):
+        raise ReplayDifference('Frozen ST source does not match the reviewed snapshot')
 
 
 def _confirmed_report(scan: Path, request: str) -> bool:
@@ -696,7 +710,7 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             completed = _confirmed_report(scan, request)
             if completed or (report.is_file() and not passed(json.loads(report.read_bytes()))):
                 queue_report(scan)
-                if scan_only and completed and not force:
+                if completed and scan_only and not force:
                     return
             archive = checkout / 'checkout.tar'
             with archive.open('wb') as stream:
@@ -704,24 +718,28 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
             with tarfile.open(archive) as source:
                 source.extractall(checkout, filter='data')
             archive.unlink()
-            # Always use disposable upper layers for the scan. A pause or priority exit
-            # cannot create an unadmitted factor generation or alter earlier receipts.
-            scan.mkdir(exist_ok=True)
-            work = checkout / 'diagnostic'
-            atomic_bytes(work / 'comparison.json', (root / 'comparison.json').read_bytes())
-            command = _isolated_command(work, baseline, checkout, executable, scan_output=scan)
-            code = _coordinate(root, work, command, guard)
-            if code or not report.is_file():
-                raise ReplayDifference('Isolated PIT scan failed, no factor workers admitted')
-            raw = report.read_bytes()
-            result = json.loads(raw)
-            if request != _scan_request(commit, root, baseline):
-                raise ReplayDifference('The frozen financial inventory changed during the scan')
-            if passed(result):
-                _scan_approval(scan, json.loads((scan / 'clearance.json').read_bytes())['scope'])
-            if not result['errors']:
-                atomic_bytes(stamp, (request + sha256(raw).hexdigest()).encode())
-            queue_report(scan)
+            if completed and not force:
+                result = json.loads(report.read_bytes())
+                Logger.info('Reusing the completed frozen PIT scan. Admission will verify all input digests.')
+            else:
+                # Always use disposable upper layers for the scan. A pause or priority exit
+                # cannot create an unadmitted factor generation or alter earlier receipts.
+                scan.mkdir(exist_ok=True)
+                work = checkout / 'diagnostic'
+                atomic_bytes(work / 'comparison.json', (root / 'comparison.json').read_bytes())
+                command = _isolated_command(work, baseline, checkout, executable, scan_output=scan)
+                code = _coordinate(root, work, command, guard)
+                if code or not report.is_file():
+                    raise ReplayDifference('Isolated PIT scan failed, no factor workers admitted')
+                raw = report.read_bytes()
+                result = json.loads(raw)
+                if request != _scan_request(commit, root, baseline):
+                    raise ReplayDifference('The frozen financial inventory changed during the scan')
+                if passed(result):
+                    _scan_approval(scan, json.loads((scan / 'clearance.json').read_bytes())['scope'])
+                if not result['errors']:
+                    atomic_bytes(stamp, (request + sha256(raw).hexdigest()).encode())
+                queue_report(scan)
             if scan_only:
                 return
             if not passed(result):
@@ -731,14 +749,14 @@ def _launch(root: Path, baseline: Path, guard: Checkpoint, *, scan_only: bool = 
                 raise ReplayDifference(message)
             if (root / 'paused.json').exists() or (root / 'stop').exists():
                 raise ReplayDifference('Financial replay was paused during preflight')
-            from src.ops.maintenance_jobs.st_history import verify_replay_source
-
+            # Only the frozen snapshot is mounted for computation. Never compare
+            # with today's production data, even when resuming after a daily update.
             scope = json.loads((scan / 'clearance.json').read_bytes())['scope']
             try:
-                verify_replay_source(scope['through'], scope['st_source'])
-            except (ValueError, FileNotFoundError) as exc:
+                _verify_frozen_st(root, scope)
+            except ReplayDifference as exc:
                 atomic_bytes(root / 'paused.json', json.dumps(dict(at=time(), reason=str(exc))).encode())
-                raise ReplayDifference(str(exc)) from exc
+                raise
             command = _isolated_command(root, baseline, checkout, executable)
             code = _coordinate(root, root, command, guard)
             if code or not (root / 'computed.json').is_file():
@@ -753,6 +771,8 @@ def run_managed(guard: Checkpoint, _slot: float) -> tuple[str, str]:
     root = PATH.lc_machine / 'financial_version_replays' / 'v4'
     baseline = PATH.lc_machine / 'financial_version_snapshots' / 'v4'
     if (root / 'paused.json').exists():
+        if (root / 'admission.sqlite').is_file():
+            return 'paused', f'Financial replay awaiting review after admission: {root}'
         if ((root / 'focus-v4').is_file() and baseline_ready(PATH.lc_machine)
                 and not any((root / name).exists() for name in ('computed.json', 'stop'))):
             try:

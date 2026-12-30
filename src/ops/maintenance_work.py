@@ -127,9 +127,7 @@ def _remaining(jobs, states):
     done = {job.identity for job in jobs if states.get(job.key, ('',))[0] == 'complete'}
     replay = next((job for job in jobs if job.key == JOB_KEY), None)
     exclusive = resumed = False
-    # An explicit v4 focus also covers its ST prerequisite. Keep unrelated
-    # backfills parked during a repair retry without starving the repair itself.
-    if replay and replay.identity not in done and set(replay.after) - done <= {'st_history'}:
+    if replay and replay.identity not in done and set(replay.after) <= done:
         from src.proj import PATH
 
         root = PATH.lc_machine / 'financial_version_replays' / 'v4'
@@ -138,7 +136,7 @@ def _remaining(jobs, states):
         resumed = exclusive and not (root / 'paused.json').exists()
 
     def retry_at(job):
-        if exclusive and job.key != JOB_KEY and job.identity != 'st_history':
+        if exclusive and job.key != JOB_KEY:
             return float('inf')
         if not set(job.after) <= done:
             return float('inf')

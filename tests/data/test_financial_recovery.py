@@ -11,11 +11,17 @@ import numpy as np
 import pandas as pd
 
 from src.data.loader import financial_data as fin
+from src.data.loader import financial_pit as pit
 from src.data.loader.financial_recovery import RecoveredFilings
+from src.data.loader.financial_supplements import FinancialSupplements
+from src.data.loader.financial_timeline import statement_intervals
+from src.data.loader.financial_versions import FinancialVersions
 from src.ops.factor_replay_worker import replay_identity
+from src.ops.financial_pit_scan import audit_period
 from src.ops.maintenance_jobs import financial_archive
 from src.proj import PATH
 from src.proj.db import Load
+from src.res.factor.defs.stock.level0.behavior.behavior_anndt import anndt_phigh
 from src.res.factor.defs.stock.level0.behavior.momentum_pead import PeadCalculator
 
 __all__ = []
@@ -28,6 +34,115 @@ def _previous(day: int) -> int:
 
 
 class RecoveryTest(TestCase):
+    def _view(self) -> pit.FinancialPIT:
+        versions = FinancialVersions(_ROOT.parent / 'versions.feather').for_issuers(20181231, frozenset())
+        supplements = FinancialSupplements(Path(self.enterContext(TemporaryDirectory())), {})
+        supplements.recovered = RecoveredFilings(_ROOT)
+        return pit.FinancialPIT(versions, supplements)
+
+    def test_only_eight_verified_comparisons_survive_express_filter(self):
+        view = self._view()
+        evidence = Load.df(_ROOT / 'evidence.feather', key_column=None, missing_ok=False)
+        events = evidence.drop_duplicates(['table', 'secid', 'end_date', 'available'])
+        # Simulate a same-day express release even for all 87 other recovered originals.
+        accepted = set()
+        for (table, period), group in events.groupby(['table', 'end_date']):
+            express = group[['secid', 'published']].rename(columns={'published': 'ann_date'})
+            with patch.object(pit, '_read', side_effect=lambda name, _: express if name == 'express' else pd.DataFrame()):
+                rows = view.observations(str(table), int(str(period)), 20261225, include_superseded=True)
+            hits = rows.loc[rows.date_quality.eq('recovered_comparison')]
+            self.assertFalse(rows.date_quality.eq('recovered').any())
+            accepted.update((table, r.secid, r.end_date) for r in hits.itertuples())
+        self.assertEqual(accepted, {
+            ('income', 600908, 20171231), ('income', 600908, 20181231), ('income', 601009, 20171231),
+            ('income', 601128, 20171231), ('income', 603323, 20171231), ('income', 603323, 20181231),
+            ('income', 601231, 20260630), ('balance', 601231, 20260630),
+        })
+
+    def test_comparison_boundaries_match_audit_and_general_reads(self):
+        view = self._view()
+        evidence = Load.df(_ROOT / 'evidence.feather', key_column=None, missing_ok=False)
+        for table, code, period, published, start, stop in sorted(pit._COMPARISONS):
+            amounts = evidence.loc[evidence.table.eq(table) & evidence.secid.eq(code)
+                                   & evidence.end_date.eq(period) & evidence.available.eq(start)]
+            self.assertFalse(amounts.empty)
+            field = 'total_profit' if table == 'income' else 'total_assets'
+            data = {
+                'express': pd.DataFrame([dict(secid=code, ann_date=published)]),
+                'disclosure': pd.DataFrame([dict(secid=code, actual_date=stop)]),
+                table: pd.DataFrame([dict(secid=code, end_date=period, f_ann_date=stop, ann_date=published,
+                                          report_type='1', comp_type='1' if code == 601231 else '2', update_flag=1,
+                                          ebit=999., **{field: 222.})]),
+            }
+            key = (code, period)
+            with (self.subTest(key=key, table=table),
+                  patch.object(pit, '_read', side_effect=lambda name, _: data.get(name, pd.DataFrame())),
+                  pit.financial_pit_cache()):
+                for day in (_previous(published), published):
+                    self.assertNotIn(key, view.statement(table, period, day)[0].index)
+                for day in (start, _previous(stop)):
+                    selected, conflicts = view.statement(table, period, day)
+                    self.assertNotIn(code, conflicts.secid.values)
+                    self.assertEqual(selected.at[key, 'available_date'], start)
+                    self.assertTrue(pd.isna(selected.at[key, 'ebit']))
+                    for r in amounts.itertuples():
+                        self.assertEqual(selected.at[key, str(r.field)], r.value)
+                    general, _ = view.statement(table, period, day, general_only=True)
+                    self.assertEqual(key in general.index, code == 601231)
+                official, _ = view.statement(table, period, stop)
+                self.assertEqual(official.at[key, field], 222.)
+                self.assertEqual(official.at[key, 'ebit'], 999.)
+                spans = list(statement_intervals(view, table, period, stop, issuers={code}))
+                self.assertEqual([w.events.at[code, 'start'] for w in spans], [start, stop])
+                self.assertEqual(spans[0].rows.date_quality.item(), 'recovered_comparison')
+                issues, counts = audit_period(view, table, period, stop, issuers={code})
+                self.assertEqual(issues, [])
+                self.assertEqual(counts['standard_unique'], 2)
+
+    def test_announcement_price_and_formal_event_handoff(self):
+        view = self._view()
+        period, code = 20181231, 603323
+        official = dict(secid=code, end_date=period, ann_date=20190117, f_ann_date=20190426,
+                        report_type='1', comp_type='2', update_flag=1, total_profit=222.)
+        data = {
+            'express': pd.DataFrame([dict(secid=code, ann_date=20190117)]),
+            'disclosure': pd.DataFrame([dict(secid=code, actual_date=20190426)]),
+            'income': pd.DataFrame([official]),
+        }
+        key = (code, period)
+        quotes = pd.DataFrame([dict(secid=code, date=20190118, close=6.50 * 1.331, high=6.54 * 1.331)])
+        with (patch.object(fin, '_reviewed_pit', return_value=view),
+              patch.object(pit, '_read', side_effect=lambda name, _: data.get(name, pd.DataFrame())),
+              patch.object(fin.CALENDAR, 'qe_trailing', return_value=[period]),
+              patch('src.data.DATAVENDOR.secid', return_value=pd.Index([code], name='secid')),
+              patch('src.data.DATAVENDOR.TRADE.get_quotes', return_value=quotes.set_index(['secid', 'date']))):
+            self.assertNotIn(key, fin.IS.get_ann_dt(20190117).index)
+            self.assertEqual(fin.IS.get_ann_dt(20190118).at[key, 'published_date'], 20190117)
+            values = anndt_phigh()(20190123).set_index('secid')
+            self.assertEqual(values.at[code, 'anndt_phigh'], -0.006116207951070152)
+            self.assertEqual(fin.IS.get_ann_dt(20190425).at[key, 'td_forward'], 20190118)
+            self.assertEqual(fin.IS.get_ann_dt(20190426).at[key, 'td_forward'], 20190426)
+            self.assertEqual(fin.IS.get_ann_dt(20190426, 0).at[key, 'td_forward'], 20190118)
+            data['income'] = pd.DataFrame()
+            self.assertNotIn(key, view.statement('income', period, 20190426)[0].index)
+            self.assertEqual(fin.IS.get_ann_dt(20190426).at[key, 'td_forward'], 20190118)
+
+    def test_weekend_successor_waits_for_its_first_quote(self):
+        view = self._view()
+        key = (600908, 20181231)
+        data = {
+            'express': pd.DataFrame([dict(secid=600908, ann_date=20190125)]),
+            'disclosure': pd.DataFrame([dict(secid=600908, actual_date=20190330)]),
+            'income': pd.DataFrame([dict(secid=600908, end_date=20181231, ann_date=20190125, f_ann_date=20190330,
+                                         report_type='1', comp_type='2', update_flag=1, total_profit=222.)]),
+        }
+        with (patch.object(fin, '_reviewed_pit', return_value=view),
+              patch.object(pit, '_read', side_effect=lambda name, _: data.get(name, pd.DataFrame())),
+              patch.object(fin.CALENDAR, 'qe_trailing', return_value=[20181231])):
+            self.assertEqual(view.statement('income', 20181231, 20190330)[0].at[key, 'total_profit'], 222.)
+            self.assertEqual(fin.IS.get_ann_dt(20190330).at[key, 'td_forward'], 20190128)
+            self.assertEqual(fin.IS.get_ann_dt(20190401).at[key, 'td_forward'], 20190401)
+
     def test_all_shipped_intervals(self):
         evidence = Load.df(_ROOT / 'evidence.feather', key_column=None, missing_ok=False)
         keys = ['table', 'secid', 'end_date', 'available', 'stop_exclusive']

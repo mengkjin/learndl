@@ -90,14 +90,16 @@ class PortfolioAccountManager(Base.BoundLogger):
         self.accounts.clear()
         return self
 
-    def deploy(self , fmp_names : Base.alias.NamesType = None , overwrite = False , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 , async_save = True):
+    def deploy(self , fmp_names : Base.alias.NamesType = None , overwrite = False , indent : int = 0 , vb_level : Base.lit.VerbosityLevel = 1 ,
+               async_save=True, *, resumed: frozenset[str] = frozenset()):
         fmp_names = Base.ensure_name_list(fmp_names , list(self.accounts.keys()))
         fmp_paths = {name:self.account_dir.joinpath(f'{name}.tar') for name in fmp_names}
         if not overwrite:
             existed = [path for path in fmp_paths.values() if path.exists()]
             assert not existed , f'Existed paths : {existed}'
         for name in fmp_names:
-            self.accounts[name].save(fmp_paths[name] , indent = indent , vb_level = vb_level , async_save = async_save)
+            self.accounts[name].save(fmp_paths[name] , indent = indent , vb_level = vb_level ,
+                                     async_save=async_save, resumed=name in resumed)
         return self
 
     def select_analytic(self , category : PortCreatorType , task_name : str , **kwargs):
