@@ -1,62 +1,25 @@
-# Genetic Programming Strategy
-**Purpose:** Evolve symbolic factor expressions using DEAP-based genetic programming. Discovers non-linear combinations of base signals optimized for IC/rank-IC fitness.
-**Key source paths:** `src/res/gp/`
-**Depends on:** [data pipeline](data_pipeline.md), [factor engine](factor_engine.md), [project infra](project_infra.md)
+# Genetic programming strategy
 
----
+[GP](../../src/res/experimental/gp/) uses DEAP to search for symbolic factors. It shares market data and numeric routines with the rest of the project. It has a separate training entry point and does not load the [RL experiments](../../src/res/experimental/rl/README.md).
 
-## Core Concepts
+## Entry point
 
-GP generates symbolic expression trees where:
-- **Leaves (terminals):** base feature signals (price, volume, turnover, etc.)
-- **Internal nodes (primitives):** operators (arithmetic, time-series, cross-sectional)
-- **Fitness:** IC or rank-IC of the evaluated expression against forward returns
+Run from the repository root in the project environment. Importing the package does not start a job.
 
-DEAP handles population management, crossover, and mutation. The main loop iterates over `n_iter` outer loops, each running `n_gen` generations of evolution.
+```python
+from src.res.experimental.gp import main, gpGenerator
+from src.res.experimental.gp.func.primas import all_prim_names
 
----
+operators = all_prim_names()
+```
 
-## Entry Point
+[Training](../../src/res/experimental/gp/main.py) requires the project CUDA checks to pass. Call `gp, profiler = main(job_id=job_id)` with an unused nonnegative integer. The [notebook](../../src/res/experimental/gp/gp_main.ipynb) contains separate examples for training, continuation and expression evaluation. Start a new kernel between jobs because training and recording use process-local singletons.
 
-### `src/res/gp/main.py` — `main()`
-Top-level function. Instantiates `GeneticProgramming` and calls the lifecycle in order:
-1. `gp.load_data()` — load base feature data
-2. `gp.preparation()` — set up DEAP toolbox, primitives, population
-3. `gp.population()` — generate initial population
-4. `gp.evolution()` — run generational evolution (`n_iter × n_gen`)
-5. `gp.selection()` — extract elite expressions to hall of fame
+**Directory safety.** A fresh run can clear an existing job directory. `job_id=None` selects the shared `bendi` test directory. With `test_code=True` the smaller test parameters apply and a fresh run can delete the previous test output without prompting. Use a new job ID for exploratory training.
 
----
+## Configuration
 
-## `GeneticProgramming` Class
-
-Central orchestrator.
-
-**Key attributes:**
-| Attribute | Type | Description |
-|-----------|------|-------------|
-| `param` | `gpParameters` | All hyperparameters |
-| `status` | `gpStatus` | Runtime state (current iter/gen, timing) |
-| `memory` | `EliteGroup` | Hall-of-fame expressions surviving across iters |
-| `logger` | Logger | Per-session log file (from [project infra](project_infra.md)) |
-| `input` | `gpInput` | Loaded base feature tensors |
-| `timer` | `gpTimer` | Elapsed time tracking (from [project infra](project_infra.md)) |
-| `evaluator` | `gpEvaluator` | Fitness evaluation engine |
-
-**Key methods:**
-| Method | Purpose |
-|--------|---------|
-| `load_data()` | Load feature tensors via `DataAPI` |
-| `preparation()` | Register primitives in DEAP `PrimitiveSet`, configure toolbox |
-| `population()` | Generate initial population via `gpGenerator` |
-| `evolution()` | Outer loop: `n_iter × n_gen` DEAP `eaMuPlusLambda` |
-| `selection()` | Pareto / NSGA-II selection into `EliteGroup` |
-
----
-
-## `gpParameters` — Configuration
-
-All GP hyperparameters. Loaded from `configs/algo/gp/params.yaml`.
+[gpParameters](../../src/res/experimental/gp/param/params.py) reads [params.yaml](../../configs/algo/gp/params.yaml) unless the numbered job supplies its own `params.yaml`. Test overrides apply before explicit keyword arguments.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -71,139 +34,31 @@ All GP hyperparameters. Loaded from `configs/algo/gp/params.yaml`.
 | `ir_floor` | 3.0 | Minimum IC ratio for an expression to survive |
 | `corr_cap` | 0.6 | Max allowed pairwise correlation between retained elites |
 
----
+## Inputs and operators
 
-## Primitive Function Set
+[gpInput](../../src/res/experimental/gp/util/input.py) assembles feature blocks, the sample masks and raw and residual labels. Check `gp_fac_list` and `gp_raw_list` in the selected configuration. The input mapping includes the following fields.
 
-### Unary operators
-```
-abs, sign, log, sqrt, square, inv,
-ts_mean, ts_std, ts_skew, ts_kurt,
-ts_rank, ts_zscore, ts_delta, ts_delay,
-ts_max, ts_min, ts_argmax, ts_argmin,
-cs_rank, cs_zscore, cs_demean,
-sigmoid, tanh, relu
-```
+| Names | Source | Inputs |
+| --- | --- | --- |
+| `cp`, `op`, `hp`, `lp`, `vp` | `trade/day` | Close, open, high, low and VWAP |
+| `turn`, `vol`, `amt`, `rtn` | `trade/day` | Turnover, volume, amount and percentage change |
+| `bp`, `ep`, `dp` | `trade/day_val` | Inverse PB, inverse PE and dividend ratio |
 
-### Binary operators
-```
-add, sub, mul, div, pow,
-ts_corr, ts_beta, ts_cov,
-ts_decay_linear, ts_decay_exp,
-cs_corr, greater, less, if_else
-```
+[Primitive functions](../../src/res/experimental/gp/func/primas.py) include `add`, `signedpower`, `ts_rank` and `ts_corr`. The [typed primitive set](../../src/res/experimental/gp/util/primative.py) limits argument combinations and rolling windows. Use `all_prim_names()` to inspect the active registry.
 
-Many `ts_*` functions accept an implicit or explicit window length parameter. The window is controlled by `gpGenerator`'s `window_type` and `halflife` parameters at population-generation time.
+## Evolution and selection
 
----
+1. [GeneticProgramming](../../src/res/experimental/gp/util/gp.py) loads data and the expression history. At each outer iteration it prepares the toolbox and updates residual labels.
+2. Each generation repopulates and normalizes the expression trees. [gpEvaluator](../../src/res/experimental/gp/util/evaluator.py) computes RankIC and RankIR for raw and residual labels, separately in sample and out of sample. The default `fitness_wgt` selects only in-sample residual metrics.
+3. Valid individuals update the hall of fame. The selected offspring undergo crossover and mutation. Each generation records the next population, hall of fame and forbidden expressions.
+4. Elite selection checks both absolute in-sample RankIR values against `ir_floor * ir_floor_decay ** i_iter`, then applies the correlation cap and the elite count limit.
 
-## Input Data — `gpInput`
+## Results and continuation
 
-### `InputElement` (dataclass)
-```python
-@dataclass
-class InputElement:
-    name: str           # feature name (e.g., 'close_price')
-    data: torch.Tensor  # shape: (N_date, N_secid)
-    weight: float       # sampling weight for this feature
-```
+[gpRecorder](../../src/res/experimental/gp/util/recorder.py) keeps the existing `PATH.rslt_gp / str(job_id)` layout. `logbook/` holds generation records and `historybook.pkl`. `tensors/` holds iteration tensors. `records/` holds result tables and supporting data. Use only trusted local joblib files. The reader resolves the previous `SyntaxRecord` class location in memory without rewriting logbooks.
 
-### `INPUT_MAPPING` — short name → data source
-| Key | Source | Description |
-|-----|--------|-------------|
-| `cp` | TRADE | Close price |
-| `turn` | TRADE | Turnover rate |
-| `vol` | TRADE | Volume |
-| `vwap` | TRADE | VWAP |
-| `ret` | TRADE | Daily return |
-| `ret_inday` | TRADE | Intraday return |
-| `amount` | TRADE | Trading amount |
-| `mktcap` | TRADE | Market capitalization |
+To resume a numbered job, use its original ID with `main(job_id=job_id, start_iter=i, start_gen=g)`. At least one position must be positive. Verify the preceding generation or previous iteration summary exists before starting. Both positions are zero-based.
 
-Additional features can be added to `INPUT_MAPPING` without changing the GP framework.
+[gpGenerator](../../src/res/experimental/gp/util/generator.py) reconstructs saved expressions and combines factors. Its weighting choices are `ic`, `ir` and `ew`. Its estimation window is `insample` or `rolling`. Review discovered expressions under the [factor publication rules](factor_engine.md#definitions-and-publication) before using them in production.
 
----
-
-## Fitness Evaluation — `gpEvaluator`
-
-| Method | Purpose |
-|--------|---------|
-| `to_value(individual)` | Evaluate expression tree to `FactorValue` tensor `(N_date, N_secid)` |
-| `assess(factor_value)` | Compute multi-objective fitness: `(ic_mean, ic_ir, ic_stability)` |
-
-Fitness is multi-objective for NSGA-II selection. The `ir_floor` parameter gates which expressions enter the elite pool.
-
-### `FactorValue` (dataclass)
-```python
-@dataclass
-class FactorValue:
-    value:   torch.Tensor   # (N_date, N_secid) evaluated factor
-    name:    str            # serialized expression string
-    fitness: tuple          # (ic_mean, ic_ir, ic_stability)
-```
-
----
-
-## Population Management
-
-### `Population` / `BaseIndividual`
-DEAP `Individual` subclass representing one expression tree.
-
-| Method | Purpose |
-|--------|---------|
-| `purify()` | Simplify / canonicalize the expression tree |
-| `revert()` | Undo last mutation (used in rejection sampling) |
-| `prune()` | Trim branches exceeding `max_depth` |
-
-### `EliteGroup`
-Hall-of-fame storage with diversity enforcement:
-- Keeps top `hof_num` individuals by fitness
-- Rejects entries with pairwise correlation > `corr_cap` with existing elites
-- Persists across outer iterations (`n_iter` loop)
-
-### `gpGenerator`
-Controls how new individuals are generated:
-
-| Parameter | Description |
-|-----------|-------------|
-| `weight_scheme` | How to sample primitives: `'uniform'`, `'depth_weighted'` |
-| `window_type` | How rolling windows are chosen: `'fixed'`, `'sampled'` |
-| `halflife` | Halflife for exponential window weighting |
-
----
-
-## Configuration — `configs/algo/gp/params.yaml`
-
-Use the checked-in configuration for accepted keys and defaults. The
-`test_params` section defines a smaller test run with explicit in-sample
-and out-of-sample windows. The GP entry point can resume from a saved job
-using its job ID and iteration or generation position.
-
-## Data Flow
-
-```
-configs/algo/gp/params.yaml
-        ↓
-GeneticProgramming.load_data()   → gpInput (feature tensors from DataAPI)
-        ↓
-GeneticProgramming.preparation() → DEAP PrimitiveSet + toolbox
-        ↓
-GeneticProgramming.population()  → initial Population (gpGenerator)
-        ↓ [n_iter outer loop]
-GeneticProgramming.evolution()   → eaMuPlusLambda + gpEvaluator.assess()
-        ↓
-GeneticProgramming.selection()   → EliteGroup (hof_num surviving expressions)
-        ↓
-Serialize expressions → factor definitions or export to factor engine
-```
-
----
-
-## Common Patterns / Gotchas
-
-- Full GP runs are long (hours) — reduce `n_iter` and `pop_num` for exploration
-- `corr_cap` prevents the elite pool from converging to near-identical expressions; lower it to force more diversity
-- `ir_floor` is a hard gate — expressions below this IC ratio are discarded regardless of other fitness components
-- Expressions found by GP can be translated into explicit `FactorCalculator` subclasses for production use in [factor engine](factor_engine.md)
-- Always call `purify()` before serializing — raw evolved trees often contain redundant sub-expressions
-- Parallelized fitness evaluation via multiprocessing; `Device` from [project infra](project_infra.md) controls CPU/GPU allocation
+Run the [import and logbook tests](../../tests/experimental/gp/test_records.py) with `.venv/bin/python -m unittest tests.experimental.gp.test_records`.

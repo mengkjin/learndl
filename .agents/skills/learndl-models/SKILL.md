@@ -31,6 +31,8 @@ Choose a remedy from the observed cause. Activation recomputation can reduce ten
 
 ## Entry points and model contracts
 
+Use [GP](../../../doc/modules/gp_strategy.md) and [RL](../../../src/res/experimental/rl/README.md) from `src.res.experimental.gp` and `src.res.experimental.rl`. Keep the existing job and snapshot directories. Load trusted historical PPO archives with `training.load_ppo` and use the recorded Git revision for quarterly recovery.
+
 Use `ModelAPI.schedule_model(schedule_name)` for schedules in `configs/schedule/current/`. Use `AlgoModule` or `ModelAPI` instead of instantiating NN or boost classes directly. When idle training depends on historical repairs, set `after_maintenance` on the dependent entry in `configs/schedule/worklists/` to the task ID in [continuous.yaml](../../../configs/automation/continuous.yaml). See [worklist prerequisites](../../../configs/automation/README.md#idle-worklist-training).
 
 For saved models, follow the [directory and manifest rules](../../../doc/workflows/training_run.md#model-directories-since-v0723). Use [model management tickets](../../../runs/artifact_exchange/README.md#服务器模型管理工单) keyed by build fingerprint for pauses, archival, retirement and deletion. Restored builds default to paused. Retirement is irreversible. Keep deletion receipts so old packages cannot recreate a copy.

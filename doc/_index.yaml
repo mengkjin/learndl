@@ -83,6 +83,7 @@
     - src/res/universe/
     - src/res/core/
     - src/res/derived/
+    - src/res/experimental/
     - src/data/transform/
     - src/api/pkgs/custom.py
     - src/api/pkgs/preprocess.py
@@ -102,6 +103,7 @@
 
 - doc: doc/overview.md
   sources:
+    - src/res/experimental/__init__.py
     - src/__version__.py
     - cli.py
     - src/api/pkgs/update.py
@@ -444,8 +446,21 @@
 
 - doc: doc/modules/gp_strategy.md
   sources:
-    - src/res/gp/
+    - src/res/experimental/gp/
+    - tests/experimental/gp/
     - configs/algo/gp/
+
+- doc: src/res/experimental/rl/README.md
+  sources:
+    - src/res/experimental/rl/
+    - tests/experimental/rl/
+    - tests/automation/test_rl_scheduling.py
+    - tests/models/test_rl_top50_supervised.py
+    - src/ops/scheduling/rl_experiment.py
+    - src/ops/scheduling/rl_resume.py
+    - scripts/4_train/.3_train_rl_experiment.py
+    - scripts/4_train/.4_resume_rl_experiment.py
+    - configs/strategy/rl_experiment.yaml
 
 - doc: doc/modules/trading.md
   sources:
@@ -664,7 +679,7 @@
     - src/ops/scheduling/model_update_work.py
     - src/ops/scheduling/training_maintenance.py
     - src/res/model/analytic/compare/README.md
-    - src/res/rl_experimental/README.md
+    - src/res/experimental/rl/README.md
     - configs/schedule/current/
     - configs/schedule/linear/
     - configs/schedule/worklists/

@@ -149,6 +149,8 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
                       'src.res.derived', 'src.res.universe', 'src.ops')),
             ('factor', ('src.res.model', 'src.res.model.identity.names')),
             ('universe', ('src.res.portfolio',)),
+            ('experimental/gp', ('src.res.experimental.rl',)),
+            ('experimental/rl', ('src.res.experimental.gp',)),
             ('model/config', ('src.res.model.experiment', 'src.res.model.training', 'src.res.model.lifecycle')),
             ('model/data', ('src.res.model.experiment', 'src.res.model.training')),
             ('model', ('src.res.model.runtime', 'src.res.model.model_module')),
@@ -168,6 +170,19 @@ for package in ('src.res.model.callback.test.detail', 'src.res.factor', 'src.res
                 for name in imported_modules(path, node):
                     self.assertFalse(name == 'src.ops' or name.startswith('src.ops.'),
                                      f'{path.relative_to(ROOT)} imports {name}')
+
+    def test_experiments_have_independent_imports_and_no_old_packages(self):
+        subprocess.run([sys.executable, '-B', '-c', """
+import importlib.util
+import sys
+import src.res.experimental
+assert not any(name.startswith('src.res.experimental.') for name in sys.modules)
+assert importlib.util.find_spec('src.res.gp') is None
+assert importlib.util.find_spec('src.res.rl_experimental') is None
+from src.res.experimental.rl import PanelData
+assert 'src.res.experimental.gp' not in sys.modules
+assert 'stable_baselines3' not in sys.modules
+"""], cwd=ROOT, check=True, timeout=60)
 
     def test_research_root_contains_only_domain_packages(self):
         root = ROOT / 'src/res'

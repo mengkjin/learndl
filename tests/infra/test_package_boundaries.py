@@ -47,7 +47,7 @@ class PackageBoundaryTest(unittest.TestCase):
         rules = [
             ('src/data/preprocess', ('src.res', 'src.ops', 'src.data.maintenance')),
             ('src/data/util/prices', ('src.data.loader', 'src.data.preprocess', 'src.data.update')),
-            ('src/ops/artifact_exchange', ('src.res.rl_experimental',)),
+            ('src/ops/artifact_exchange', ('src.res.experimental.rl',)),
             ('src/shared', ('src.proj', 'src.data', 'src.res', 'src.ops', 'src.api')),
             ('src/ops/model_management', ('src.api',)),
         ]

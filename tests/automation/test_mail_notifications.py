@@ -587,7 +587,7 @@ class MailNotificationTest(unittest.TestCase):
                          [attachment.read_bytes() for attachment in attachments])
 
     def test_rl_volumes_share_an_archive_when_retry_sends_only_failed_volume(self):
-        from src.res.rl_experimental.bundle import send_bundle
+        from src.res.experimental.rl.bundle import send_bundle
 
         metadata = self.root / 'run.json'
         metadata.write_text('{}')
@@ -598,7 +598,7 @@ class MailNotificationTest(unittest.TestCase):
         error = OSError('SMTP submission failed')
         setattr(error, 'mail_stage', 'submit')
         self.smtp.side_effect = [error, None, None]
-        with patch('src.res.rl_experimental.bundle._parts', return_value=({'run_id': 'run'}, parts)), \
+        with patch('src.res.experimental.rl.bundle._parts', return_value=({'run_id': 'run'}, parts)), \
                 patch('src.ops.artifact_exchange.research.bundle_delivery', return_value=None):
             send_bundle(metadata)
             for ledger in self.outbox.glob('.external/*/payload/manifest.json'):

@@ -655,8 +655,8 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(report.read_bytes(), b'old')
 
     def test_bundle_handoff_excludes_weights_and_preserves_logs(self):
-        from src.res.rl_experimental.bundle import handoff_result as handoff_bundle
-        from src.res.rl_experimental.bundle import create_bundle, bundle_attachments
+        from src.res.experimental.rl.bundle import handoff_result as handoff_bundle
+        from src.res.experimental.rl.bundle import create_bundle, bundle_attachments
         (self.source/'final_model.zip').write_bytes(b'weights')
         (self.source/'stdout.log').write_text('research log')
         metadata = create_bundle(self.source, self.root/'bundles')
@@ -675,10 +675,10 @@ class ExchangeTest(unittest.TestCase):
             self.assertFalse(list(Path(r['target']).rglob('final_model.zip')))
 
     def test_disabled_handoff_does_not_eagerly_validate_rl_parts(self):
-        from src.res.rl_experimental.bundle import handoff_result
+        from src.res.experimental.rl.bundle import handoff_result
         self.pub.enabled = False
         with patch('src.ops.artifact_exchange.core.Config.load', return_value=self.pub), \
-                patch('src.res.rl_experimental.bundle._parts', side_effect=ValueError('broken attachment')) as parts:
+                patch('src.res.experimental.rl.bundle._parts', side_effect=ValueError('broken attachment')) as parts:
             records = handoff_result(self.root / 'missing.parts.json', self.source, 'rl')
         self.assertTrue(all(record['status'] == 'skipped' for record in records))
         parts.assert_not_called()
@@ -1062,9 +1062,9 @@ class ExchangeTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from src.proj.env.variable.files import UniqueFileList
-        from src.res.rl_experimental.bundle import create_bundle, bundle_attachments
+        from src.res.experimental.rl.bundle import create_bundle, bundle_attachments
         from src.ops.artifact_exchange.research import CURRENT_TASK, finalize_task_artifacts
-        from src.res.rl_experimental.bundle import handoff_result as handoff_bundle
+        from src.res.experimental.rl.bundle import handoff_result as handoff_bundle
         metadata = create_bundle(self.source, self.root/'bundles')
         originals = bundle_attachments(metadata)
         files = UniqueFileList('test_bundle_queued')

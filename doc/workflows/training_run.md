@@ -57,7 +57,11 @@ TensorBoard averages valid batches and reports the share of features with a
 valid epoch statistic. An epoch with no valid values logs a warning and leaves
 its hidden-feature histogram absent.
 
-[Genetic programming](../modules/gp_strategy.md) uses its own training entry point. Experimental reinforcement learning shares the unified training channel with model jobs. See [the RL experiment guide](../../src/res/rl_experimental/README.md) for the TOP50 study, configuration, and recovery.
+## Experimental research
+
+[Genetic programming](../modules/gp_strategy.md) starts from `src.res.experimental.gp.main`. The [RL experiment](../../src/res/experimental/rl/README.md) uses `src.res.experimental.rl`. The managed training script [train_rl_experiment](../../scripts/4_train/.3_train_rl_experiment.py) shares model admission and defaults to [rl_experiment.yaml](../../configs/strategy/rl_experiment.yaml). Run `python -m src.res.experimental.rl --help` for direct commands.
+
+Keep the original result directories. For quarterly recovery the [resume worker](../../scripts/4_train/.4_resume_rl_experiment.py) selects the RL package from the recorded Git revision. Existing TOP50 work still requires a matching source fingerprint. Use the original revision for unfinished work or a separate output directory for a new study.
 
 ## Training context
 

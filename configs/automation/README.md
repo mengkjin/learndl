@@ -1077,6 +1077,8 @@ without this option use the default of `true`.
 
 ## RL 实验：Git 配置变更后空闲运行一次
 
+[实验代码与示例](../../src/res/experimental/rl/README.md)在 `src.res.experimental.rl`。脚本名、调度任务名、历史结果目录和续跑请求路径保持不变。只移动源码不会产生新的 YAML 请求。
+
 `configs/strategy/rl_experiment.yaml` 是完整配置入口。`mode: single` 使用
 `single` 参数；`mode: walk_forward` 使用 `walk_forward` 参数；`mode: top50_supervised` 使用 `top50_supervised` 参数。`enabled` 只控制
 自动调度，手动脚本仍可执行。`rerun_mark` 是重跑标记：修改并提交即可在下一次

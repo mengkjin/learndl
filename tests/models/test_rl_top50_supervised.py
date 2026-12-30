@@ -10,12 +10,12 @@ from unittest.mock import patch
 import numpy as np
 
 from src.proj import CALENDAR, DB
-from src.res.rl_experimental.baselines import replay_baseline
-from src.res.rl_experimental.data import make_synthetic_panel
-from src.res.rl_experimental.handoff import RLPause
-from src.res.rl_experimental.portfolio import PortfolioConstraints
-from src.res.rl_experimental.top50 import DayMarket, Ridge, replay, swap_labels
-from src.res.rl_experimental.top50_study import (
+from src.res.experimental.rl.baselines import replay_baseline
+from src.res.experimental.rl.data import make_synthetic_panel
+from src.res.experimental.rl.handoff import RLPause
+from src.res.experimental.rl.portfolio import PortfolioConstraints
+from src.res.experimental.rl.top50 import DayMarket, Ridge, replay, swap_labels
+from src.res.experimental.rl.top50_study import (
     _full_development, _holdout, _holdout_end, _replay, _snapshot, research_gate,
 )
 
@@ -74,7 +74,7 @@ class Top50SupervisedTest(TestCase):
                 raise RLPause({'kind': 'training_priority', 'priority': 'idle'})
 
         with TemporaryDirectory() as folder:
-            with patch('src.res.rl_experimental.top50_study.check_priority', side_effect=pause):
+            with patch('src.res.experimental.rl.top50_study.check_priority', side_effect=pause):
                 with self.assertRaises(RLPause):
                     _replay(m, Path(folder), 'same', 'multi', 48, kind='multi', model=model)
             rows, result = _replay(m, Path(folder), 'same', 'multi', 48, kind='multi', model=model)
@@ -91,7 +91,7 @@ class Top50SupervisedTest(TestCase):
             self.assertFalse(_full_development(truncated))
 
     def test_preparation_cannot_read_the_next_research_period(self):
-        with TemporaryDirectory() as tmp, patch('src.res.rl_experimental.top50_study.prepare_real_data') as prepare:
+        with TemporaryDirectory() as tmp, patch('src.res.experimental.rl.top50_study.prepare_real_data') as prepare:
             for name, end in (('valid', 20221230), ('development', 20251231)):
                 with self.assertRaisesRegex(ValueError, 'settlement'):
                     _snapshot({}, name, Path(tmp), end - 10, end)
@@ -122,8 +122,8 @@ class Top50SupervisedTest(TestCase):
         self.assertFalse(research_gate(primary, {'delta_pp': 0.1}, False)['passed'])
 
     def test_ppo_pause_restores_rollout_account_and_optimizer(self):
-        from src.res.rl_experimental import training
-        from src.res.rl_experimental.handoff import RLPause
+        from src.res.experimental.rl import training
+        from src.res.experimental.rl.handoff import RLPause
 
         panel = make_synthetic_panel(n_steps=60, n_stocks=55, n_features=6, seed=13)
         config = training.ExperimentConfig(total_timesteps=24, n_envs=1, rollout_steps=8,

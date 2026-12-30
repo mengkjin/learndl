@@ -38,8 +38,8 @@ def main(
     no_email: bool = False,
     **kwargs,
 ):
-    from src.res.rl_experimental.bundle import bundle_attachments
-    from src.res.rl_experimental.experiment import run_experiment
+    from src.res.experimental.rl.bundle import bundle_attachments
+    from src.res.experimental.rl.experiment import run_experiment
     from src.ops.scheduling.rl_experiment import parse_config
 
     task = AutoRunTask.current()
@@ -74,12 +74,12 @@ def main(
         resolved = Path(temporary) / 'experiment.json'
         resolved.write_text(json.dumps(supplied, ensure_ascii=False, indent=2))
         if launch['mode'] == 'walk_forward':
-            from src.res.rl_experimental.walk_forward import run_walk_forward
+            from src.res.experimental.rl.walk_forward import run_walk_forward
             status = run_walk_forward(resolved, stage=supplied.get('stage', 'all'), bundle_ready=attach_bundle)
         elif launch['mode'] == 'top50_supervised':
-            from src.res.rl_experimental.top50_study import run_top50
-            from src.res.rl_experimental.bundle import create_bundle, handoff_result
-            from src.res.rl_experimental.walk_forward import write_json
+            from src.res.experimental.rl.top50_study import run_top50
+            from src.res.experimental.rl.bundle import create_bundle, handoff_result
+            from src.res.experimental.rl.walk_forward import write_json
 
             def deliver(summary: Path, outcome: str) -> None:
                 run = summary.parent

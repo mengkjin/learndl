@@ -2,21 +2,9 @@
 from __future__ import annotations
 
 __all__ = [
-    'CONFIG_PATH',
-    'TASK',
-    'ConfigurationPending',
-    'GitProbeUnavailable',
-    'parse_config',
-    'read_config',
-    'settings',
-    'git_revision',
-    'observe',
-    'save_state',
-    'status',
-    'waiting',
-    'fit_guard',
-    'execute',
-    'paused_candidate',
+    'CONFIG_PATH', 'TASK', 'ConfigurationPending', 'GitProbeUnavailable', 'parse_config',
+    'read_config', 'settings', 'git_revision', 'observe', 'save_state', 'status', 'waiting',
+    'fit_guard', 'execute', 'paused_candidate', 'MODES', 'relocated_config',
 ]
 
 import hashlib
@@ -291,7 +279,7 @@ def execute(request: dict, store) -> int:
     from src.shared.python_script import as_script_main
     from src.shared.dynamic_import import dynamic_modules
     from .recovery import evidence, record
-    from src.res.rl_experimental.handoff import RLPause
+    from src.res.experimental.rl.handoff import RLPause
     with ExitStack() as guards:
         try:
             guards.enter_context(fit_guard())

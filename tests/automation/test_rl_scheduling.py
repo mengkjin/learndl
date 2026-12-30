@@ -451,8 +451,8 @@ class RLSchedulingTest(unittest.TestCase):
         from src.proj import Proj
         from src.shared.python_script import as_script_main
         from src.shared.dynamic_import import dynamic_modules
-        from src.res.rl_experimental.data import make_synthetic_panel
-        from src.res.rl_experimental import experiment
+        from src.res.experimental.rl.data import make_synthetic_panel
+        from src.res.experimental.rl import experiment
         script = resolve_entrypoint('train_rl_experiment')
         snapshot = self.root / 'snapshot'
         snapshot.mkdir()

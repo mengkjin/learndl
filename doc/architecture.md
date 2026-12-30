@@ -15,7 +15,8 @@
 | `src/res/derived/` | CNE5、微盘指数、标签和研究特征的更新任务 |
 | `src/res/factor/` | 因子定义、发现、计算、读取、评估和具名信号解析 |
 | `src/res/algo/`、`src/res/model/` | 算法注册与实现、模型配置、训练、预测、评估与工作流。见[模型分包](#模型分包) |
-| `src/res/gp/`、`src/res/rl_experimental/`、`src/res/trading/` | 分属遗传规划、强化学习研究和交易业务 |
+| `src/res/experimental/` | [遗传规划](modules/gp_strategy.md)在 `gp`，[强化学习和 TOP50 实验](../src/res/experimental/rl/README.md)在 `rl`。两者各自加载依赖，父包不启动实验 |
+| `src/res/trading/` | 交易组合和跟踪 |
 | `src/ops/model_management/` | 模型工单、清单盘点、归档、恢复和显式预测列修复 |
 | `src/ops/tasks/` | 脚本发现、任务提交、状态判定、执行记录与队列 |
 | `src/ops/rollback/` | 跨域数据回滚、重算和验证。调度层管理回滚期间的任务准入 |
@@ -48,6 +49,8 @@
 | `src.data.update.custom.basic` | `src.data.update.basic.BasicCustomUpdater` |
 | `src.data.preprocess.task` | `src.api.pkgs.preprocess.PreProcessorTask`，应用层为因子预处理器提供读取器 |
 | `src.res.model.runtime`、`src.res.model.model_module` | 见[模型分包](#模型分包)，训练用 `src.res.model.training.trainer.ModelTrainer` |
+| `src.res.gp` | `src.res.experimental.gp`，配置仍为 `configs/algo/gp/params.yaml` |
+| `src.res.rl_experimental` | `src.res.experimental.rl`，直接命令改用 `python -m src.res.experimental.rl`，示例 JSON 和 notebooks 随包迁移 |
 | `src.res.rl_experimental.task_mail` | `src.proj.util.web.task_mail`，重试命令使用该模块的 `main` |
 | `src.data.CustomDataUpdater` | `src.api.pkgs.custom.CustomDataUpdater` |
 | `src.res.factor.core.classes` 中的持仓、组合和基准 | `from src.res.portfolio import Port, Portfolio, Benchmark` |
